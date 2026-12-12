@@ -32,10 +32,14 @@ struct Host {
     /// `context.claudeUserSetup`: read at each turn.
     user_setup: Arc<dyn Fn() -> bool + Send + Sync>,
     chrome: Arc<dyn Fn() -> bool + Send + Sync>,
+    user_mcp: super::ClaudeUserMcpSource,
 }
 
 #[async_trait]
 impl ClaudeHost for Host {
+    async fn user_mcp(&self) -> Option<codebot_claude::user_mcp::UserMcpChoice> {
+        (self.user_mcp)().await
+    }
     fn user_setup(&self) -> bool {
         (self.user_setup)()
     }
@@ -84,7 +88,7 @@ impl ClaudeRuntimeClient {
         environment: Vec<(String, String)>,
         api_key: Option<String>,
     ) -> Self {
-        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false))
+        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), super::no_user_mcp())
     }
 
     pub fn with_switches(
@@ -94,8 +98,9 @@ impl ClaudeRuntimeClient {
         api_key: Option<String>,
         user_setup: Arc<dyn Fn() -> bool + Send + Sync>,
         chrome: Arc<dyn Fn() -> bool + Send + Sync>,
+        user_mcp: super::ClaudeUserMcpSource,
     ) -> Self {
-        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome });
+        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome, user_mcp });
         let source = match cli.source {
             cli::CliSource::System => CliSource::System,
             cli::CliSource::Managed => CliSource::Managed,
@@ -120,6 +125,7 @@ impl ClaudeRuntimeClient {
             fallback_api_key(context),
             context.claude_user_setup(),
             context.claude_chrome(),
+            context.claude_user_mcp(),
         )
     }
 }
@@ -299,6 +305,7 @@ mod tests {
             api_key: None,
             user_setup: context.claude_user_setup(),
             chrome: context.claude_chrome(),
+            user_mcp: super::no_user_mcp(),
         };
         assert!(!host.user_setup());
         flag.store(true, Ordering::SeqCst);

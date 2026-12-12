@@ -73,6 +73,7 @@ import {
   type ChannelFolderList,
   type ClaudeChromeSetting,
   type ClaudeCompactWindowSetting,
+  type ClaudeMcpServer,
   type ClaudeUserSetupSetting,
   type ClientAgentModelOption,
   type ClientAgentSummary,
@@ -683,6 +684,42 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     return value;
   }
   let mcpServers = clone(STORY_MCP_SERVERS);
+  let claudeMcpServers: ClaudeMcpServer[] = [
+    {
+      key: "user:docs",
+      name: "docs",
+      scope: "user",
+      project: null,
+      plugin: null,
+      transport: "http",
+      target: "https://docs.example/mcp",
+      argCount: 0,
+      env: [],
+      headers: [{ key: "Authorization", value: "••••" }],
+      enabled: true,
+      approved: true,
+      appServerWins: false,
+      shadowed: false,
+      importable: false,
+    },
+    {
+      key: "user:files",
+      name: "files",
+      scope: "user",
+      project: null,
+      plugin: null,
+      transport: "stdio",
+      target: "files-mcp",
+      argCount: 0,
+      env: [],
+      headers: [],
+      enabled: true,
+      approved: true,
+      appServerWins: false,
+      shadowed: false,
+      importable: true,
+    },
+  ];
   let mcpAccess: Record<string, McpServerAccess> = {};
   let mcpAccessRevision = 0;
   const mcpAccessSnapshot = (): McpAccessSnapshot => ({
@@ -2609,6 +2646,32 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
       },
       setMcpServerEnabled: async ({ mcpServerId, enabled }) => {
         mcpServers = mcpServers.map((server) => (server.id === mcpServerId ? { ...server, enabled } : server));
+        return clone(mcpServers);
+      },
+      listClaudeMcpServers: async () => clone(claudeMcpServers),
+      setClaudeMcpServerEnabled: async ({ key, enabled }) => {
+        claudeMcpServers = claudeMcpServers.map((server) => (server.key === key ? { ...server, enabled } : server));
+        return clone(claudeMcpServers);
+      },
+      importClaudeMcpServer: async ({ key, id }) => {
+        const server = claudeMcpServers.find((candidate) => candidate.key === key);
+        if (!server?.importable) throw new Error("This server cannot be imported.");
+        mcpServers = [
+          ...mcpServers,
+          {
+            id,
+            name: server.name,
+            transport: server.transport === "stdio" ? "stdio" : "http",
+            enabled: true,
+            command: server.transport === "stdio" ? server.target : "",
+            args: [],
+            env: [],
+            envPassthrough: [],
+            workingDirectory: "",
+            url: server.transport === "stdio" ? "" : server.target,
+            headers: [],
+          },
+        ];
         return clone(mcpServers);
       },
       testMcpServer: async ({ config }) => {

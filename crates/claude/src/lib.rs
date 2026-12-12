@@ -18,6 +18,7 @@ pub mod sessions;
 pub mod slash;
 pub mod spawn_plan;
 pub mod trace;
+pub mod user_mcp;
 
 pub use client::{
     CanUseToolRequest, ClaudeSession, ControlCall, Event, Handler, HookRegistration, LaunchOptions, PermissionDecision,

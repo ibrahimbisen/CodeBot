@@ -202,6 +202,73 @@ export function decodeMcpServerConfigs(value: unknown): McpServerConfig[] {
   return value;
 }
 
+export const CLAUDE_MCP_SCOPES = ["user", "local", "project", "plugin"] as const;
+
+export type ClaudeMcpScope = (typeof CLAUDE_MCP_SCOPES)[number];
+
+export interface ClaudeMcpServer {
+  key: string;
+  name: string;
+  scope: ClaudeMcpScope;
+  project: string | null;
+  plugin: string | null;
+  transport: string;
+  target: string;
+  argCount: number;
+  env: McpKeyValue[];
+  headers: McpKeyValue[];
+  enabled: boolean;
+  approved: boolean;
+  appServerWins: boolean;
+  shadowed: boolean;
+  importable: boolean;
+}
+
+export interface SetClaudeMcpServerEnabledInput {
+  key: string;
+  enabled: boolean;
+}
+
+export interface ImportClaudeMcpServerInput {
+  key: string;
+  id: string;
+}
+
+const CLAUDE_MCP_SERVER_LIMIT = 1_000;
+
+function isNullableText(value: unknown, limit: number): value is string | null {
+  return value === null || isBounded(value, limit);
+}
+
+function isClaudeMcpServer(value: unknown): value is ClaudeMcpServer {
+  return (
+    isDynamicRecord(value) &&
+    isBounded(value.key, INPUT_LIMITS.path + INPUT_LIMITS.mcpServerName * 4) &&
+    isBounded(value.name, INPUT_LIMITS.path) &&
+    isOneOf(CLAUDE_MCP_SCOPES, value.scope) &&
+    isNullableText(value.project, INPUT_LIMITS.path) &&
+    isNullableText(value.plugin, INPUT_LIMITS.path) &&
+    isBounded(value.transport, INPUT_LIMITS.identifier) &&
+    isBounded(value.target, INPUT_LIMITS.path) &&
+    isNumber(value.argCount) &&
+    Array.isArray(value.env) &&
+    value.env.every(isMcpKeyValue) &&
+    Array.isArray(value.headers) &&
+    value.headers.every(isMcpKeyValue) &&
+    isBoolean(value.enabled) &&
+    isBoolean(value.approved) &&
+    isBoolean(value.appServerWins) &&
+    isBoolean(value.shadowed) &&
+    isBoolean(value.importable)
+  );
+}
+
+export function decodeClaudeMcpServers(value: unknown): ClaudeMcpServer[] {
+  if (!Array.isArray(value) || value.length > CLAUDE_MCP_SERVER_LIMIT || !value.every(isClaudeMcpServer))
+    throw new Error("Invalid Claude Code MCP server response.");
+  return value;
+}
+
 export function decodeMcpTestResult(value: unknown): McpTestResult {
   if (!isMcpTestResult(value)) throw new Error("Invalid MCP server response.");
   return value;

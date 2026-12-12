@@ -489,7 +489,9 @@ import type {
 import type { McpAccessSnapshot, SetMcpAccessInput } from "./ipc-mcp-access";
 import type {
   CancelMcpSignInInput,
+  ClaudeMcpServer,
   CompleteMcpSignInRelayInput,
+  ImportClaudeMcpServerInput,
   McpServerConfig,
   McpSignInAppInput,
   McpSignInAppState,
@@ -499,6 +501,7 @@ import type {
   RemoveMcpServerInput,
   SaveMcpServerInput,
   SaveMcpSignInAppInput,
+  SetClaudeMcpServerEnabledInput,
   SetMcpServerEnabledInput,
   SignOutMcpServerInput,
   TestMcpServerInput,
@@ -2178,6 +2181,13 @@ export const IPC_ENDPOINTS = {
     ),
     getMcpAccess: scopedQuery<McpAccessSnapshot, "required">()("servers:mcp:get-access"),
     setMcpAccess: scopedRequest<SetMcpAccessInput, McpAccessSnapshot, "required">()("servers:mcp:set-access"),
+    listClaudeMcpServers: scopedQuery<ClaudeMcpServer[], "required">()("servers:mcp:claude-list"),
+    setClaudeMcpServerEnabled: scopedRequest<SetClaudeMcpServerEnabledInput, ClaudeMcpServer[], "required">()(
+      "servers:mcp:claude-set-enabled",
+    ),
+    importClaudeMcpServer: scopedRequest<ImportClaudeMcpServerInput, McpServerConfig[], "required">()(
+      "servers:mcp:claude-import",
+    ),
   },
   storage: {
     getUsage: scopedRequest<GetStorageUsageInput, StorageUsage | null, "required">()("storage:get-usage"),

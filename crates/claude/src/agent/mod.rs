@@ -124,6 +124,9 @@ pub trait ClaudeHost: Send + Sync {
     fn sdk_mcp_servers(&self, _thread_id: &str, _channel_tools: bool) -> Vec<(String, Value)> {
         Vec::new()
     }
+    async fn user_mcp(&self) -> Option<crate::user_mcp::UserMcpChoice> {
+        None
+    }
 }
 
 #[derive(Clone)]
@@ -392,6 +395,32 @@ impl Inner {
             env_set(&mut env, "DISABLE_AUTOUPDATER", "1");
         }
         env
+    }
+
+    fn config_directory_variable(&self) -> Option<String> {
+        self.host
+            .agent_environment()
+            .and_then(|env| env_get(&env, "CLAUDE_CONFIG_DIR").map(str::to_string))
+            .or_else(|| env_get(&self.host.process_environment(), "CLAUDE_CONFIG_DIR").map(str::to_string))
+            .filter(|dir| !dir.is_empty())
+    }
+
+    async fn user_mcp_file(&self, thread_id: &str, config: &ThreadConfig, taken: &[String]) -> Option<PathBuf> {
+        let choice = self.host.user_mcp().await?;
+        let locations = crate::user_mcp::Locations::new(&self.host.os_home(), self.config_directory_variable().as_deref());
+        let found = crate::user_mcp::for_folder(&locations, &config.cwd);
+        let servers = crate::user_mcp::launch_servers(&found, &choice, taken);
+        if servers.is_empty() {
+            return None;
+        }
+        let folder = self.host.state_directory().map_or_else(|| std::env::temp_dir().join("codebot-claude-mcp"), |dir| dir.join("claude-mcp"));
+        match crate::user_mcp::write_launch_file(&folder, thread_id, &servers) {
+            Ok(path) => Some(path),
+            Err(error) => {
+                tracing::warn!(%error, "CodeBot gives Claude no MCP servers of the user's Claude Code setup: the config file does not write.");
+                None
+            }
+        }
     }
 
     fn config_directory(&self) -> PathBuf {
@@ -694,6 +723,21 @@ impl ClaudeAgentClient {
             env.insert("NODE_OPTIONS".into(), json!(node_options));
             flag_settings.insert("env".into(), Value::Object(env));
         }
+        let sdk_servers = if handoff {
+            let mut servers = host.sdk_mcp_servers(thread_id, config.channel_tools);
+            if servers.is_empty() {
+                servers = codebot_tools::manifests(config);
+            }
+            servers
+        } else {
+            Vec::new()
+        };
+        let user_mcp_file = if handoff {
+            let taken: Vec<String> = sdk_servers.iter().map(|(name, _)| name.clone()).collect();
+            inner.user_mcp_file(thread_id, config, &taken).await
+        } else {
+            None
+        };
         let mut extra_args: Vec<(String, J)> = Vec::new();
         let mut set_arg = |name: &str, value: J| match extra_args.iter_mut().find(|(key, _)| key == name) {
             Some(slot) => slot.1 = value,
@@ -709,6 +753,9 @@ impl ClaudeAgentClient {
             set_arg("chrome", J::Null);
         } else {
             set_arg("no-chrome", J::Null);
+        }
+        if let Some(path) = &user_mcp_file {
+            set_arg("mcp-config", J::Str(path.to_string_lossy().into_owned()));
         }
         let mut entries: Vec<(&str, J)> = vec![("cwd", J::Str(config.cwd.clone()))];
         entries.push(("pathToClaudeCodeExecutable", J::Str(inner.cli.executable.clone())));
@@ -789,10 +836,7 @@ impl ClaudeAgentClient {
         }
         entries.push(("env", J::Obj(env.iter().map(|(k, v)| (k.clone(), J::Str(v.clone()))).collect())));
         if handoff {
-            let mut servers = host.sdk_mcp_servers(thread_id, config.channel_tools);
-            if servers.is_empty() {
-                servers = codebot_tools::manifests(config);
-            }
+            let servers = sdk_servers;
             if !servers.is_empty() {
                 entries.push(("sdkMcpServers", J::Arr(servers.iter().map(|(name, _)| J::Str(name.clone())).collect())));
                 entries.push(("sdkMcpServerManifests", J::Obj(servers.iter().map(|(name, m)| (name.clone(), j(m.clone()))).collect())));

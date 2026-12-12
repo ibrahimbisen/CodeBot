@@ -95,6 +95,14 @@ impl ProviderContext for AppProviderContext {
         Arc::new(move || switch(&admin.stores().claude_user_setup, false))
     }
 
+    fn claude_user_mcp(&self) -> codebot_agent_host::providers::ClaudeUserMcpSource {
+        let claude = crate::channels::mcp_servers::claude_mcp(&self.0);
+        Arc::new(move || {
+            let claude = Arc::clone(&claude);
+            Box::pin(async move { Some(claude.choice().await) })
+        })
+    }
+
     /// `claudeChrome: () => claudeChrome.get().enabled` (on by default).
     fn claude_chrome(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         let admin = crate::channels::host_admin::host_admin(&self.0);
