@@ -1,0 +1,194 @@
+import { Button, Columns2, Eraser, IconButton, Plus, SquareTerminal, Trash2, X } from "@codebot/ui";
+import { PanelResizer } from "@codebot/ui/components/PanelResizer";
+import { useText } from "@codebot/ui/text";
+import { createSignal, For, onSettled, Show } from "solid-js";
+import { readPanelWidth, savePanelWidth } from "../../components/panel-width-storage";
+import {
+  activateTerminalPane,
+  activateTerminalTab,
+  clearTerminalPane,
+  closeTerminalPane,
+  closeTerminalTab,
+  focusTerminalPane,
+  hideTerminalPanel,
+  MAX_SPLIT_PANES,
+  mountTerminalPane,
+  openTerminalTab,
+  setTerminalTexts,
+  splitTerminal,
+  type TerminalTabState,
+  terminalPane,
+  terminalScope,
+} from "./terminal-sessions";
+
+const HEIGHT_KEY = "codebot:project-terminal-height";
+const HEIGHT_DEFAULT = 280;
+const HEIGHT_MIN = 120;
+const HEIGHT_MAX = 900;
+
+export function TerminalPanel(props: { scope: string; cwd: string | null }) {
+  const { t } = useText();
+  setTerminalTexts({
+    exited: (code) => t("panel.terminal.exited", { code: code === null ? "?" : String(code) }),
+    failed: (reason) => `${t("panel.terminal.failed")} ${reason}`,
+  });
+  const [height, setHeight] = createSignal(readPanelWidth(HEIGHT_KEY, HEIGHT_DEFAULT, HEIGHT_MIN, HEIGHT_MAX));
+  const state = () => terminalScope(props.scope);
+  const activeTab = () => state()?.tabs.find((tab) => tab.key === state()?.activeTab);
+  const activePane = () => state()?.activePane ?? null;
+  const tabName = (tab: TerminalTabState) => {
+    const first = terminalPane(tab.panes[0] ?? "");
+    return t("panel.terminal.tabName", {
+      shell: first?.shell || t("panel.terminal.label"),
+      number: String(first?.number ?? ""),
+    });
+  };
+  const maxHeight = () => Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, window.innerHeight - 160));
+
+  return (
+    <Show when={state()?.open}>
+      <section
+        class="terminal-panel"
+        id="terminal-panel"
+        aria-label={t("panel.terminal.label")}
+        style={{ height: `${height()}px` }}
+      >
+        <PanelResizer
+          class="terminal-panel-resizer"
+          label={t("panel.terminal.resize")}
+          controls="terminal-panel"
+          direction="bottom"
+          value={height()}
+          defaultValue={HEIGHT_DEFAULT}
+          min={HEIGHT_MIN}
+          max={maxHeight}
+          onResize={setHeight}
+          onResizeEnd={(value) => savePanelWidth(HEIGHT_KEY, value)}
+        />
+        <header class="terminal-panel-bar">
+          <nav class="terminal-panel-tabs" aria-label={t("panel.terminal.tabs")}>
+            <For each={state()?.tabs ?? []}>
+              {(tab) => (
+                <div class="terminal-panel-tab" data-active={tab.key === state()?.activeTab ? "" : undefined}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={tab.key === state()?.activeTab ? "true" : "false"}
+                    class="terminal-panel-tab-button"
+                    onClick={() => {
+                      activateTerminalTab(props.scope, tab.key);
+                      const pane = terminalScope(props.scope)?.activePane;
+                      if (pane) queueMicrotask(() => focusTerminalPane(pane));
+                    }}
+                  >
+                    <SquareTerminal aria-hidden="true" />
+                    {tabName(tab)}
+                  </Button>
+                  <IconButton
+                    label={t("panel.terminal.closeTab")}
+                    size="icon-xs"
+                    variant="ghost"
+                    onClick={() => closeTerminalTab(props.scope, tab.key)}
+                  >
+                    <X />
+                  </IconButton>
+                </div>
+              )}
+            </For>
+          </nav>
+          <div class="terminal-panel-actions">
+            <IconButton
+              label={t("panel.terminal.new")}
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => openTerminalTab(props.scope, props.cwd)}
+            >
+              <Plus />
+            </IconButton>
+            <IconButton
+              label={t("panel.terminal.split")}
+              size="icon-sm"
+              variant="ghost"
+              disabled={(activeTab()?.panes.length ?? 0) >= MAX_SPLIT_PANES}
+              onClick={() => splitTerminal(props.scope, props.cwd)}
+            >
+              <Columns2 />
+            </IconButton>
+            <IconButton
+              label={t("panel.terminal.clear")}
+              size="icon-sm"
+              variant="ghost"
+              disabled={activePane() === null}
+              onClick={() => {
+                const pane = activePane();
+                if (pane) clearTerminalPane(pane);
+              }}
+            >
+              <Eraser />
+            </IconButton>
+            <IconButton
+              label={t("panel.terminal.kill")}
+              size="icon-sm"
+              variant="ghost"
+              disabled={activePane() === null}
+              onClick={() => {
+                const pane = activePane();
+                if (pane) closeTerminalPane(props.scope, pane);
+              }}
+            >
+              <Trash2 />
+            </IconButton>
+            <IconButton
+              label={t("panel.terminal.hide")}
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => hideTerminalPanel(props.scope)}
+            >
+              <X />
+            </IconButton>
+          </div>
+        </header>
+        <div class="terminal-panel-body">
+          <Show when={activeTab()} keyed fallback={<p class="terminal-panel-empty">{t("panel.terminal.empty")}</p>}>
+            {(tab) => (
+              <div class="terminal-panel-split">
+                <For each={tab.panes}>
+                  {(pane) => (
+                    <TerminalPaneView
+                      pane={pane}
+                      active={pane === activePane()}
+                      onActivate={() => activateTerminalPane(props.scope, pane)}
+                    />
+                  )}
+                </For>
+              </div>
+            )}
+          </Show>
+        </div>
+      </section>
+    </Show>
+  );
+}
+
+function TerminalPaneView(props: { pane: string; active: boolean; onActivate: () => void }) {
+  const { t } = useText();
+  let container: HTMLDivElement | undefined;
+  onSettled(() => {
+    if (!container) return;
+    const unmount = mountTerminalPane(props.pane, container);
+    if (props.active) focusTerminalPane(props.pane);
+    return unmount;
+  });
+  return (
+    <section
+      class="terminal-pane"
+      data-active={props.active ? "" : undefined}
+      aria-busy={terminalPane(props.pane)?.status === "starting" ? "true" : "false"}
+      aria-label={t("panel.terminal.label")}
+      onFocusIn={props.onActivate}
+      onPointerDown={props.onActivate}
+    >
+      <div class="terminal-pane-body" ref={container} />
+    </section>
+  );
+}

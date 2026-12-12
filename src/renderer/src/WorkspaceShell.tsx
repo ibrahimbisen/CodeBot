@@ -39,6 +39,7 @@ import { WorkspaceServerRail } from "./features/servers/WorkspaceServerRail";
 import { useSettings } from "./features/settings/settings-context";
 import { WorkspaceSidebar } from "./features/sidebar/WorkspaceSidebar";
 import { TasksPanel } from "./features/tasks/TasksPanel";
+import { toggleCurrentTerminal } from "./features/terminal/terminal-scope";
 import { createHostRestartToasts, type HostRestartView, noteServerAgents } from "./features/updates/host-restart-toast";
 import { useUsage } from "./features/usage/usage-context";
 import { VelmStage } from "./features/velm/VelmStage";
@@ -355,6 +356,7 @@ export function WorkspaceShell(props: {
         dock.closeActive();
         return true;
       },
+      toggleTerminal: toggleCurrentTerminal,
       openCommandMenu: () => {
         if (!activeServer() || platform.landingPreview) return false;
         setGlobalSearchVisibility(!globalSearchOpen());

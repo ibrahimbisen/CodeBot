@@ -443,6 +443,7 @@ import {
   decodeTeamPresenceSnapshot,
   decodeTeamSessions,
 } from "./team-decoding";
+import { decodeTerminalData, decodeTerminalExit, decodeTerminalSession } from "./terminal-decoding";
 import { decodeVaultCodes, decodeVaultImportResult, decodeVaultSecret, decodeVaultState } from "./vault-decoding";
 import {
   decodeVelmBoardSummaries,
@@ -1908,6 +1909,15 @@ const codebotApi: CodeBotDesktopApi = {
     changed: decodeVelmStatus,
     openRequested: decodeVelmPendingOpen,
     flushRequested: decodeVelmFlushRequest,
+  }),
+  terminal: bridgeGroup(IPC_ENDPOINTS.terminal, {
+    open: decodeTerminalSession,
+    write: decodeVoid,
+    resize: decodeVoid,
+    kill: decodeVoid,
+    reset: decodeVoid,
+    data: decodeTerminalData,
+    exit: decodeTerminalExit,
   }),
   hostBorrow: bridgeGroup(IPC_ENDPOINTS.hostBorrow, {
     getStatus: decodeHostBorrowStatusFromMain,

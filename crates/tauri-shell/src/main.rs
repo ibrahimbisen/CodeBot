@@ -51,6 +51,7 @@ mod service_links;
 mod shell;
 // The hidden page of the team WebRTC transport and its two commands (off unless CODEBOT_RUST_TEAM_WEBRTC=1).
 mod team_webrtc;
+mod terminal;
 // TAURI-COMPAT's test hooks for the screen walk in the shell: test drags, the appearance and the test colour.
 mod test_compat;
 mod test_input;
@@ -139,6 +140,9 @@ async fn dispatch(
     }
     if browser::handles(&channel) {
         return browser::call(&app, webview.label(), &channel, &args).await;
+    }
+    if terminal::handles(&channel) {
+        return terminal::call(&app, webview.label(), &channel, &args).await;
     }
     if ws_groups::handles(&channel) {
         return ws_groups::call(&app, webview.label(), &channel, &args).await;
@@ -515,6 +519,7 @@ fn main() {
         // (`windows`).
         .on_window_event(|window, event| {
             drops::on_window_event(window, event);
+            terminal::on_window_event(window, event);
             windows::on_window_event(window, event);
         })
         // The link receiver of the main page (`features`) and the web permissions of the pages (Electron's session

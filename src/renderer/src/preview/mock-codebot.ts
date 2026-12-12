@@ -283,6 +283,7 @@ import { createMockSlashCommands } from "./mock-slash-commands";
 import { createMockStorage } from "./mock-storage";
 import { clone, type Listener, type MockRuntime, matchesQuery } from "./mock-support";
 import { createMockTeam, type MockTeamOptions } from "./mock-team";
+import { createMockTerminal } from "./mock-terminal";
 import { createMockVault } from "./mock-vault";
 import { createMockVelm } from "./mock-velm";
 import { createMockVoice, type MockVoiceOptions } from "./mock-voice";
@@ -4037,6 +4038,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     replies: createMockReplies(options.turnStepDetails).api,
     hostBorrow: createMockHostBorrow(),
     velm: createMockVelm(),
+    terminal: createMockTerminal(),
   };
 
   return {

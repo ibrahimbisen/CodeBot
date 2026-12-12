@@ -128,6 +128,7 @@ import { skillIpcHandlers } from "./ipc/skill-handlers";
 import { slashCommandIpcHandlers } from "./ipc/slash-command-handlers";
 import { storageIpcHandlers } from "./ipc/storage-handlers";
 import { teamIpcHandlers } from "./ipc/team-handlers";
+import { terminalIpcHandlers } from "./ipc/terminal-handlers";
 import { updateIpcHandlers } from "./ipc/update-handlers";
 import { vaultIpcHandlers } from "./ipc/vault-handlers";
 import { velmIpcHandlers } from "./ipc/velm-handlers";
@@ -929,6 +930,7 @@ function registerIpcHandlers({
         permissionHelp: computerUsePermissionHelp,
       }),
       ...macAutomationIpcHandlers({ platform: process.platform }),
+      ...terminalIpcHandlers(),
       ...backgroundProcessIpcHandlers({
         platform: process.platform,
         agents: () => service.listAgents(),

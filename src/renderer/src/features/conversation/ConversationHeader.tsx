@@ -15,6 +15,7 @@ import { ThreadHeader } from "@codebot/ui/features/conversation/threads/ThreadHe
 import { DRAFT_THREAD_ID, MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { Show } from "solid-js";
 import { actionToast } from "../../action-toast";
+import { useConversationTerminal, useTerminalToggle } from "../terminal/terminal-scope";
 import { useConversationViewScope } from "./conversation-scope";
 
 const loadAgentSettingsPanel = () => import("./AgentSettingsPanel");
@@ -50,6 +51,7 @@ export function ConversationHeader() {
     moveThreadToPanel,
     startNewThread,
   } = useConversationViewScope();
+  const terminal = useTerminalToggle(useConversationTerminal());
   const runningThreads = () => props.threads?.running ?? 0;
   const openMainChat = () => {
     const header = props.threads?.header;
@@ -179,6 +181,7 @@ export function ConversationHeader() {
         </Show>
       }
       pinnedMessages={pinnedMessages()}
+      terminal={terminal()}
       subagents={props.runningSubagents}
       processes={props.runningProcesses}
       backgroundActivity={props.backgroundActivity}
