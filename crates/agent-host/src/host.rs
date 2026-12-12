@@ -191,6 +191,7 @@ pub struct AgentHost {
     initialization: tokio::sync::Mutex<bool>,
     /// The state of the sends (RT-WIRE3, [`crate::delivery`]).
     delivery: crate::delivery::Delivery,
+    goals: crate::goals::Goals,
     /// The first renderer call asked for the start ([`HostHooks::start_on_first_call`]).
     start_requested: std::sync::atomic::AtomicBool,
 }
@@ -270,6 +271,7 @@ impl AgentHost {
             mailbox,
             initialization: tokio::sync::Mutex::new(false),
             delivery: crate::delivery::Delivery::default(),
+            goals: crate::goals::Goals::default(),
             start_requested: std::sync::atomic::AtomicBool::new(false),
         });
         host.providers.attach_host(&host);
@@ -502,6 +504,10 @@ impl AgentHost {
     /// The native port host of the engines: a part registers its answers with [`AgentPorts::answer`].
     pub fn ports(&self) -> &Arc<AgentPorts> {
         &self.ports
+    }
+
+    pub fn goals(&self) -> &crate::goals::Goals {
+        &self.goals
     }
 
     /// The app data folder (`app.getPath("userData")`).

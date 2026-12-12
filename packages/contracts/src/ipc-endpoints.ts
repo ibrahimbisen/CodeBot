@@ -55,6 +55,7 @@ import type {
   ChooseAgentFolderInput,
 } from "./ipc-agent-folders";
 import type { DraftGitTextInput, GitTextDraft } from "./ipc-agent-git-text";
+import type { AgentGoal, AgentGoalInput, SetAgentGoalInput, UpdateAgentGoalInput } from "./ipc-agent-goals";
 import type { AvatarColor, ClientAgentModelOption } from "./ipc-agent-identity";
 import type {
   AgentImportPreview,
@@ -1771,6 +1772,11 @@ export const IPC_ENDPOINTS = {
     acknowledgeFailedTurn: scopedRequest<AcknowledgeFailedTurnInput, void>()("agent:acknowledge-failed-turn"),
     cancelQueuedMessage: scopedRequest<CancelQueuedMessageInput, void>()("agent:cancel-queued-message"),
     steerQueuedMessage: scopedRequest<SteerQueuedMessageInput, void>()("agent:steer-queued-message"),
+    getGoal: scopedRequest<AgentGoalInput, AgentGoal | null>()("agent:goal:get"),
+    setGoal: scopedRequest<SetAgentGoalInput, AgentGoal | null>()("agent:goal:set"),
+    updateGoal: scopedRequest<UpdateAgentGoalInput, AgentGoal | null>()("agent:goal:update"),
+    stopGoal: scopedRequest<AgentGoalInput, AgentGoal | null>()("agent:goal:stop"),
+    clearGoal: scopedRequest<AgentGoalInput, void>()("agent:goal:clear"),
     editQueuedMessage: scopedRequest<EditQueuedMessageInput, QueueSnapshot>()("agent:edit-queued-message"),
     updateQueuedMessage: scopedRequest<UpdateQueuedMessageInput, void>()("agent:update-queued-message"),
     reorderQueue: scopedRequest<ReorderQueueInput, void>()("agent:reorder-queue"),

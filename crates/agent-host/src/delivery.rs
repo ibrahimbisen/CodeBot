@@ -247,6 +247,9 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             Ok(host
                 .run(move |host| async move {
                     crate::startup::ready(&host).await;
+                    if input.task_id.is_none() {
+                        crate::goals::note_user_message(&host, &input.agent_id);
+                    }
                     let sender = crate::identity::conversation_sender(&host).await?;
                     send_message(&host, input, sender, None, false).await
                 })
