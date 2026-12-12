@@ -701,6 +701,7 @@ impl ToolEnv for HostEnv {
                 Some("read_image") => super::read_image::handle(self, params, sender).await,
                 Some("read_video") => super::read_video::handle(self, request, params, sender).await,
                 Some(tool) if tool.starts_with("messaging_") => super::messaging::handle(self, request, params, sender).await,
+                Some("suggest_marketplace_app") => super::marketplace::handle(self, request, params, sender).await,
                 Some("delete_agent") => super::delete_agents::handle(self, request, params, sender).await,
                 Some("set_commit_co_author") => super::owner_settings::set_commit_co_author(self, request, params, sender).await,
                 Some("set_browser_profile") => super::owner_settings::set_browser_profile(self, request, params, sender).await,

@@ -47,6 +47,11 @@ pub trait AppMessaging: Send + Sync {
     fn github_connected(&self) -> bool;
     /// `passwordManagerConnected(manager)`.
     fn password_manager_connected(&self, manager: &str) -> bool;
+    /// `catalogPluginServers`: the MCP servers of the bundled plugin catalog (`loadCatalogPluginServers`). None when
+    /// the app has no catalog folder.
+    fn catalog_plugin_servers(&self) -> Vec<codebot_catalog::plugins::CatalogPluginServer> {
+        Vec::new()
+    }
 }
 
 /// Sets (or clears) the app's messaging service for the tools.

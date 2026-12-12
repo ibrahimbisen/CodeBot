@@ -176,7 +176,11 @@ fn register(registry: &mut Registry, context: &Context) {
     // The agents' messaging and Marketplace tools read and post through the running service.
     codebot_agent_host::tools::messaging::set_app_messaging(
         &super::agent::host(context),
-        Some(Arc::new(AgentToolsMessaging { app: Arc::clone(&app), context: context.clone() })),
+        Some(Arc::new(AgentToolsMessaging {
+            app: Arc::clone(&app),
+            context: context.clone(),
+            catalog: std::sync::OnceLock::new(),
+        })),
     );
     // Electron's `createMessagingServices` starts the service at launch.
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -211,6 +215,17 @@ impl codebot_agent_host::lifecycle::removal::AgentMessaging for AgentRemoval {
 struct AgentToolsMessaging {
     app: Arc<MessagingApp>,
     context: Context,
+    /// `catalogPluginServers`, read once.
+    catalog: std::sync::OnceLock<Vec<codebot_catalog::plugins::CatalogPluginServer>>,
+}
+
+/// The folder of the plugin catalog: `<resources>/plugin-catalog` (Electron's `process.resourcesPath`), or the
+/// repository's `resources/plugin-catalog` in a development run.
+fn plugin_catalog_root(context: &Context) -> Option<std::path::PathBuf> {
+    let bundled = context.resources.as_ref().map(|resources| resources.join("plugin-catalog"));
+    let development = (!context.packaged)
+        .then(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/plugin-catalog"));
+    bundled.into_iter().chain(development).find(|root| root.join("catalog.json").is_file())
 }
 
 type ToolFuture<T> = codebot_agent_host::providers::BoxFuture<T>;
@@ -294,6 +309,16 @@ impl codebot_agent_host::tools::messaging::AppMessaging for AgentToolsMessaging 
                 list.iter().any(|status| status["manager"] == manager && status["state"] == "connected")
             }),
         }
+    }
+
+    fn catalog_plugin_servers(&self) -> Vec<codebot_catalog::plugins::CatalogPluginServer> {
+        self.catalog
+            .get_or_init(|| {
+                plugin_catalog_root(&self.context)
+                    .map(|root| codebot_catalog::plugins::load_catalog_plugin_servers(&root))
+                    .unwrap_or_default()
+            })
+            .clone()
     }
 }
 

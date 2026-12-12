@@ -45,6 +45,7 @@ mod read_image;
 mod read_video;
 mod screen_capture;
 pub mod messaging;
+mod marketplace;
 mod library;
 mod routines;
 pub mod workflows;
