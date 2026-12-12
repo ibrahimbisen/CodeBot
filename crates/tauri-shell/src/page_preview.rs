@@ -59,14 +59,15 @@ struct Previewer {
     app: AppHandle,
 }
 
-/// Runs `work` on the main thread and gives its result.
+/// Runs `work` on the main thread and gives its result. A panic or an Objective-C exception in `work` is an error,
+/// not the end of the app.
 async fn on_main<T: Send + 'static>(app: &AppHandle, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     let (send, receive) = oneshot::channel();
     app.run_on_main_thread(move || {
-        let _ = send.send(work());
+        let _ = send.send(crate::native_guard::guarded("The page preview", || Ok(work())));
     })
     .map_err(|error| error.to_string())?;
-    receive.await.map_err(|_| "The main thread did not answer.".to_string())
+    receive.await.map_err(|_| "The main thread did not answer.".to_string())?
 }
 
 /// Closes the page's window when the preview ends, also when it is cancelled or too slow.
@@ -78,7 +79,12 @@ struct Close {
 impl Drop for Close {
     fn drop(&mut self) {
         let id = self.id;
-        let _ = self.app.run_on_main_thread(move || mac::close(id));
+        let _ = self.app.run_on_main_thread(move || {
+            let _ = crate::native_guard::guarded("Closing the page preview", || {
+                mac::close(id);
+                Ok(())
+            });
+        });
     }
 }
 
@@ -228,15 +234,18 @@ mod mac {
         // `-[WKWebView initWithFrame:configuration:]`, `-[NSWindow initWithContentRect:styleMask:backing:defer:]` and
         // its setters, `-[WKWebView loadHTMLString:baseURL:]` with a nil base.
         unsafe {
-            let configuration: Retained<AnyObject> = msg_send![class(c"WKWebViewConfiguration")?, new];
-            let store: Retained<AnyObject> = msg_send![class(c"WKWebsiteDataStore")?, nonPersistentDataStore];
+            let configuration: Option<Retained<AnyObject>> = msg_send![class(c"WKWebViewConfiguration")?, new];
+            let configuration = configuration.ok_or("The web view configuration could not be made.")?;
+            let store: Option<Retained<AnyObject>> = msg_send![class(c"WKWebsiteDataStore")?, nonPersistentDataStore];
+            let store = store.ok_or("The data store could not be made.")?;
             let _: () = msg_send![&*configuration, setWebsiteDataStore: &*store];
             let source = NSString::from_str(start_script);
             let allocated: Allocated<AnyObject> = msg_send![class(c"WKUserScript")?, alloc];
             let script: Option<Retained<AnyObject>> =
                 msg_send![allocated, initWithSource: &*source, injectionTime: AT_DOCUMENT_START, forMainFrameOnly: true];
             let script = script.ok_or("The start script could not be made.")?;
-            let controller: Retained<AnyObject> = msg_send![&*configuration, userContentController];
+            let controller: Option<Retained<AnyObject>> = msg_send![&*configuration, userContentController];
+            let controller = controller.ok_or("The web view has no content controller.")?;
             let _: () = msg_send![&*controller, addUserScript: &*script];
             let allocated: Allocated<AnyObject> = msg_send![class(c"WKWebView")?, alloc];
             let view: Option<Retained<AnyObject>> = msg_send![allocated, initWithFrame: frame, configuration: &*configuration];
@@ -300,26 +309,33 @@ mod mac {
             Ok(world) => world,
             Err(error) => return finish(Err(error)),
         };
+        let finish = std::rc::Rc::new(finish);
+        let answer = std::rc::Rc::clone(&finish);
         let handler = RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
-            // SAFETY: WebKit gives the result object (here an NSString) or nil, and an NSError or nil.
-            let text = unsafe { result.as_ref() }.and_then(|result| result.downcast_ref::<NSString>().map(NSString::to_string));
-            match (text, unsafe { error.as_ref() }) {
-                (Some(text), None) => finish(Ok(text)),
-                (_, Some(error)) => {
-                    // SAFETY: `-[NSError localizedDescription]`.
-                    let described: Retained<NSString> = unsafe { msg_send![error, localizedDescription] };
-                    finish(Err(described.to_string()));
-                }
-                (None, None) => finish(Err("The script gave no text.".into())),
-            }
+            // A panic must not go back into WebKit: it is the script's error.
+            let read = crate::native_guard::guarded("The page script answer", || {
+                // SAFETY: WebKit gives the result object (here an NSString) or nil, and an NSError or nil.
+                let text = unsafe { result.as_ref() }.and_then(|result| result.downcast_ref::<NSString>().map(NSString::to_string));
+                Ok(match (text, unsafe { error.as_ref() }) {
+                    (Some(text), None) => Ok(text),
+                    (_, Some(error)) => {
+                        // SAFETY: `-[NSError localizedDescription]`.
+                        let described: Option<Retained<NSString>> = unsafe { msg_send![error, localizedDescription] };
+                        Err(described.map_or_else(|| "The script failed.".to_string(), |text| text.to_string()))
+                    }
+                    (None, None) => Err("The script gave no text.".into()),
+                })
+            });
+            answer(read.and_then(|result| result));
         });
         let source = NSString::from_str(body);
         // SAFETY: `+[WKContentWorld pageWorld]`, `+defaultClientWorld`, and `-[WKWebView
         // callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:]` (macOS 11) on the main thread, with
         // nil arguments and the main frame; WebKit copies the block.
         unsafe {
-            let world: Retained<AnyObject> =
+            let world: Option<Retained<AnyObject>> =
                 if page_world { msg_send![world_class, pageWorld] } else { msg_send![world_class, defaultClientWorld] };
+            let Some(world) = world else { return finish(Err("The script world is missing.".into())) };
             let _: () = msg_send![
                 &*view,
                 callAsyncJavaScript: &*source,
@@ -347,21 +363,29 @@ mod mac {
             Ok(found) => found,
             Err(error) => return finish(Err(error)),
         };
+        let finish = std::rc::Rc::new(finish);
+        let answer = std::rc::Rc::clone(&finish);
         let handler = RcBlock::new(move |image: *mut AnyObject, error: *mut AnyObject| {
-            // SAFETY: WebKit gives an NSImage, or nil and an NSError.
-            let result = match unsafe { image.as_ref() } {
-                Some(image) => crate::test_render::macos::png(image),
-                None if error.is_null() => Err("The snapshot has no image.".into()),
-                None => Err("The snapshot failed.".into()),
-            };
-            finish(result);
+            // A panic or an exception must not go back into WebKit: it is a failed snapshot.
+            let result = crate::native_guard::guarded("The page snapshot", || {
+                // SAFETY: WebKit gives an NSImage, or nil and an NSError.
+                match unsafe { image.as_ref() } {
+                    Some(image) => crate::test_render::macos::png(image),
+                    None if error.is_null() => Err("The snapshot has no image.".into()),
+                    None => Err("The snapshot failed.".into()),
+                }
+            });
+            answer(result);
         });
         // SAFETY: `-[NSWindow backingScaleFactor]`, `+[WKSnapshotConfiguration new]`, its `afterScreenUpdates` and
         // `snapshotWidth` (an NSNumber of points) setters, and `-[WKWebView takeSnapshotWithConfiguration:
         // completionHandler:]` on the main thread; WebKit copies the block.
         unsafe {
             let scale: f64 = msg_send![&*window, backingScaleFactor];
-            let configuration: Retained<AnyObject> = msg_send![configuration_class, new];
+            let configuration: Option<Retained<AnyObject>> = msg_send![configuration_class, new];
+            let Some(configuration) = configuration else {
+                return finish(Err("The snapshot configuration could not be made.".into()));
+            };
             let _: () = msg_send![&*configuration, setAfterScreenUpdates: true];
             let area = width * height * scale * scale;
             if area > max_pixels {

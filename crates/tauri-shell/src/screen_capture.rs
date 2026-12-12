@@ -18,6 +18,9 @@ use serde_json::{Value, json};
 use tauri::AppHandle;
 
 const MAX_LISTED_WINDOWS: usize = 100;
+/// The longest wait for `screencapture` and for the display names of the main thread.
+const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const NAMES_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The screen capture of this app; `None` outside macOS and in the shell's test mode (it never reads the user's
 /// screen).
@@ -141,18 +144,29 @@ impl Capturer {
             return Err(source_text("error.agent.screenCaptureListPermission"));
         }
         if !self.asked.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            let _ = self.app.run_on_main_thread(mac::request_screen_access);
+            let _ = self.app.run_on_main_thread(|| {
+                let _ = crate::native_guard::guarded("The Screen Recording request", || {
+                    mac::request_screen_access();
+                    Ok(())
+                });
+            });
         }
         Err(source_text("error.agent.screenCapturePermissionMissing"))
     }
 
     async fn displays(&self) -> Vec<Display> {
         let names = mac::display_names(&self.app).await;
-        blocking(move || mac::displays(&names)).await.unwrap_or_default()
+        blocking(move || crate::native_guard::guarded("The display list", || Ok(mac::displays(&names))))
+            .await
+            .and_then(|found| found)
+            .unwrap_or_default()
     }
 
     async fn windows(&self) -> Result<Vec<Window>, String> {
-        blocking(mac::windows).await.and_then(|found| found).map_err(|cause| capture_failed("sources", &cause))
+        blocking(|| crate::native_guard::guarded("The window list", mac::windows))
+            .await
+            .and_then(|found| found)
+            .map_err(|cause| capture_failed("sources", &cause))
     }
 
     async fn screencapture(&self, args: Vec<String>, name: String) -> Result<ScreenCaptureImage, String> {
@@ -167,26 +181,45 @@ impl Capturer {
 }
 
 /// `screencapture -x -t png <args> <file>` in a new private folder: the bytes of the file (empty when it made none).
+/// A `screencapture` that does not end in 30 s is stopped.
 fn run_screencapture(args: &[String]) -> Result<Vec<u8>, String> {
     let folder = std::env::temp_dir().join(format!("codebot-capture-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&folder).map_err(|error| error.to_string())?;
+    let read = capture_into(&folder, args);
+    let _ = std::fs::remove_dir_all(&folder);
+    read
+}
+
+fn capture_into(folder: &std::path::Path, args: &[String]) -> Result<Vec<u8>, String> {
     let file = folder.join("capture.png");
-    let result = std::process::Command::new("/usr/sbin/screencapture")
+    let errors = folder.join("stderr.txt");
+    let mut child = std::process::Command::new("/usr/sbin/screencapture")
         .arg("-x")
         .args(["-t", "png"])
         .args(args)
         .arg(&file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output();
-    let read = match result {
-        Ok(output) if output.status.success() => Ok(std::fs::read(&file).unwrap_or_default()),
-        Ok(output) => Err(format!("screencapture ended with {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim())),
-        Err(error) => Err(error.to_string()),
+        .stderr(std::fs::File::create(&errors).map_err(|error| error.to_string())?)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|error| error.to_string())? {
+            Some(status) => break status,
+            None if started.elapsed() > CAPTURE_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("screencapture did not end in 30 s.".into());
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
     };
-    let _ = std::fs::remove_dir_all(&folder);
-    read
+    if !status.success() {
+        let text = std::fs::read_to_string(&errors).unwrap_or_default();
+        return Err(format!("screencapture ended with {status}: {}", text.trim()));
+    }
+    Ok(std::fs::read(&file).unwrap_or_default())
 }
 
 fn rect_of(value: &Value) -> Option<Rect> {
@@ -317,24 +350,33 @@ mod mac {
         let (send, receive) = tokio::sync::oneshot::channel();
         let read = move || {
             let mut names = HashMap::new();
-            if let Some(mtm) = objc2::MainThreadMarker::new() {
-                let key = NSString::from_str("NSScreenNumber");
-                for screen in objc2_app_kit::NSScreen::screens(mtm).iter() {
-                    let number = screen
-                        .deviceDescription()
-                        .objectForKey(&key)
-                        .and_then(|value| value.downcast_ref::<NSNumber>().map(NSNumber::unsignedIntValue));
-                    if let Some(number) = number {
-                        names.insert(number, screen.localizedName().to_string());
-                    }
-                }
-            }
+            // A panic or an exception of AppKit leaves the names empty; it does not end the app.
+            let _ = crate::native_guard::guarded("The display names", || {
+                read_names(&mut names);
+                Ok(())
+            });
             let _ = send.send(names);
         };
         if app.run_on_main_thread(read).is_err() {
             return HashMap::new();
         }
-        receive.await.unwrap_or_default()
+        // The main thread can be busy: the displays then have no name.
+        tokio::time::timeout(super::NAMES_TIMEOUT, receive).await.ok().and_then(Result::ok).unwrap_or_default()
+    }
+
+    /// `NSScreen.localizedName` of each display number; on the main thread (nothing without the marker).
+    fn read_names(names: &mut HashMap<u32, String>) {
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+        let key = NSString::from_str("NSScreenNumber");
+        for screen in objc2_app_kit::NSScreen::screens(mtm).iter() {
+            let number = screen
+                .deviceDescription()
+                .objectForKey(&key)
+                .and_then(|value| value.downcast_ref::<NSNumber>().map(NSNumber::unsignedIntValue));
+            if let Some(number) = number {
+                names.insert(number, screen.localizedName().to_string());
+            }
+        }
     }
 
     pub fn displays(names: &HashMap<u32, String>) -> Vec<Display> {
@@ -346,7 +388,7 @@ mod mac {
         }
         // SAFETY: a plain CoreGraphics call without arguments.
         let main = unsafe { CGMainDisplayID() };
-        ids[..count as usize]
+        ids[..(count as usize).min(ids.len())]
             .iter()
             .map(|&id| {
                 // SAFETY: `id` is an active display id.

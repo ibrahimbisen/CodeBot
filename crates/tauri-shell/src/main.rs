@@ -39,6 +39,7 @@ mod live_pages;
 // The app data folder and the first-run migration from the Electron app (off unless CODEBOT_TAURI_MIGRATE=1).
 mod migration;
 mod native;
+mod native_guard;
 // Dynamic Island, agent dock and Picture in Picture windows (on; CODEBOT_TAURI_OVERLAYS=0 turns them off).
 mod overlays;
 mod page_preview;
