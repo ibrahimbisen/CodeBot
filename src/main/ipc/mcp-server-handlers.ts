@@ -46,10 +46,12 @@ import { LOCAL_OWNER } from "./host-admin-handlers";
 import {
   parseCancelMcpSignIn,
   parseCompleteMcpSignInRelay,
+  parseImportClaudeMcpServer,
   parseMcpSignInApp,
   parseRemoveMcpServer,
   parseSaveMcpServer,
   parseSaveMcpSignInApp,
+  parseSetClaudeMcpServerEnabled,
   parseSetMcpServerEnabled,
   parseTestMcpServer,
 } from "./mcp-inputs";
@@ -255,6 +257,26 @@ export function mcpServerIpcHandlers({
           return localAccess();
         },
         remote: (parsed, serverId) => remoteAccess(serverId, MCP_ACCESS_ROUTES.set, parsed),
+      }),
+      listClaudeMcpServers: scopedQueryHandler({
+        local: () => [],
+        remote: () => {
+          throw new Error(sourceText("error.mcp.claudeSetupLocalOnly"));
+        },
+      }),
+      setClaudeMcpServerEnabled: scopedHandler(parseSetClaudeMcpServerEnabled, {
+        local: () => [],
+        remote: () => {
+          throw new Error(sourceText("error.mcp.claudeSetupLocalOnly"));
+        },
+      }),
+      importClaudeMcpServer: scopedHandler(parseImportClaudeMcpServer, {
+        local: () => {
+          throw new Error(sourceText("error.mcp.claudeSetupLocalOnly"));
+        },
+        remote: () => {
+          throw new Error(sourceText("error.mcp.claudeSetupLocalOnly"));
+        },
       }),
       setMcpServerEnabled: scopedHandler(parseSetMcpServerEnabled, {
         local: (parsed) => {

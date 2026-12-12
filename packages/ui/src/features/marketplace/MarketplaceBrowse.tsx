@@ -292,6 +292,7 @@ export function MarketplaceBrowse(props: { scope: MarketplaceScope; lists: Brows
               <MissingNotice>{t("marketplace.plugins.missing")}</MissingNotice>
             </Show>
             <AppList scope={props.scope} lists={props.lists} />
+            {model().servers?.claude?.()}
           </div>
         </div>
       </Match>

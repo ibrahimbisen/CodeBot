@@ -1,3 +1,4 @@
+import type { ClaudeMcpServer } from "@codebot/contracts/ipc";
 import type { McpSignInPageSource, McpSignInRelaySource } from "@codebot/ui/features/settings/McpSignInPage";
 import { useText } from "@codebot/ui/text";
 import type { McpPanelSignInApp } from "./McpSignInAppSection";
@@ -13,6 +14,12 @@ import {
   mcpTestMessage,
 } from "./mcp-servers";
 
+export interface ClaudeMcpTools {
+  list: () => Promise<ClaudeMcpServer[]>;
+  setEnabled: (key: string, enabled: boolean) => Promise<ClaudeMcpServer[]>;
+  importServer: (key: string) => Promise<void>;
+}
+
 export interface McpServerTools {
   servers: () => readonly McpServerConfig[];
   signIns: () => Record<string, McpSignInState>;
@@ -23,6 +30,7 @@ export interface McpServerTools {
   signIn: () => McpServerSignIn | undefined;
   signInRequest: () => string | null;
   endSignInRequest: () => void;
+  claude?: ClaudeMcpTools | undefined;
 }
 
 export interface McpServerSignIn {

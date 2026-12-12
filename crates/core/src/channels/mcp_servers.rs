@@ -6,6 +6,7 @@
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
 use super::provider_admin::{provider_admin, sign_in_relay};
+use crate::agent_groups::claude_mcp::ClaudeMcp;
 use crate::agent_groups::mcp_access::McpAccessStore;
 use crate::agent_groups::mcp_servers::{McpServers, McpToolRuntimes, TOOL_RUNTIME_TEST_WAIT};
 use codebot_bridge::protocol::RpcError;
@@ -42,6 +43,9 @@ pub const GROUP: Group = Group {
         "servers:mcp:remove-sign-in-app",
         "servers:mcp:get-access",
         "servers:mcp:set-access",
+        "servers:mcp:claude-list",
+        "servers:mcp:claude-set-enabled",
+        "servers:mcp:claude-import",
     ],
     remote: &[
         "servers:mcp:list",
@@ -121,14 +125,37 @@ impl McpToolRuntimes for ProviderToolRuntimes {
     }
 }
 
+pub fn claude_mcp(context: &Context) -> Arc<ClaudeMcp> {
+    context.shared(|context| ClaudeMcp::new(context.services.clone(), &context.user_data))
+}
+
+fn register_claude(registry: &mut Registry, context: &Context) {
+    let claude = claude_mcp(context);
+    for method in ["servers:mcp:claude-list", "servers:mcp:claude-set-enabled", "servers:mcp:claude-import"] {
+        let claude = Arc::clone(&claude);
+        registry.register(method, move |call: Call| {
+            let claude = Arc::clone(&claude);
+            async move {
+                let answer = match call.method.as_str() {
+                    "servers:mcp:claude-list" => Ok(claude.list().await),
+                    "servers:mcp:claude-set-enabled" => claude.set_enabled(&call.params).await,
+                    _ => claude.import(&call.params).await,
+                };
+                answer.map_err(RpcError::internal)
+            }
+        });
+    }
+}
+
 fn register(registry: &mut Registry, context: &Context) {
+    register_claude(registry, context);
     let channels = Arc::new(McpServers::new(
         context.services.clone(),
         mcp_access_store(context),
         Arc::new(ProviderToolRuntimes(provider_admin(context))),
         sign_in_relay(context),
     ));
-    for method in GROUP.requests {
+    for method in GROUP.requests.iter().filter(|method| !method.starts_with("servers:mcp:claude-")) {
         let channels = Arc::clone(&channels);
         registry.register(method, move |call: Call| {
             let channels = Arc::clone(&channels);

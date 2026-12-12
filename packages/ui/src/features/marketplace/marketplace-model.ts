@@ -155,6 +155,7 @@ export interface MarketplaceMcpAccess {
 export interface MarketplaceServerSlots {
   form: (props: { id: string | null; onClose: (saved: McpServerConfig | null) => void }) => JSX.Element;
   controls: (props: { id: string }) => JSX.Element;
+  claude?: (() => JSX.Element) | undefined;
 }
 
 export interface MarketplaceModel {

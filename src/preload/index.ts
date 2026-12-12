@@ -40,6 +40,7 @@ import {
   decodeChannelSummaries,
   decodeClaudeChromeSetting,
   decodeClaudeCompactWindowSetting,
+  decodeClaudeMcpServers,
   decodeClaudeUserSetupSetting,
   decodeCompanySignInScimToken,
   decodeCompanySignInSettings,
@@ -1614,6 +1615,9 @@ const codebotApi: CodeBotDesktopApi = {
       mcpSignInApp: decodeMcpSignInAppState,
       saveMcpSignInApp: decodeMcpSignInAppState,
       removeMcpSignInApp: decodeMcpSignInAppState,
+      listClaudeMcpServers: decodeClaudeMcpServers,
+      setClaudeMcpServerEnabled: decodeClaudeMcpServers,
+      importClaudeMcpServer: decodeMcpServerConfigs,
     }),
     ...bridgeGroup(IPC_ENDPOINTS.agentAdmin, {
       getAgentAdminSettings: decodeAgentAdminSettings,

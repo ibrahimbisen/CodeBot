@@ -1167,6 +1167,7 @@ dependencies = [
  "codebot-app-services",
  "codebot-bridge",
  "codebot-catalog",
+ "codebot-claude",
  "codebot-cloud-sync",
  "codebot-connectors",
  "codebot-db",
