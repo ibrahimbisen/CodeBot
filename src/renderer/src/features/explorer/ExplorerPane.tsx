@@ -1,9 +1,10 @@
-import { type ExplorerScope, explorerScopeKey } from "@codebot/contracts/ipc";
+import { type ExplorerScope, explorerScopeKey, LOCAL_SERVER_ID } from "@codebot/contracts/ipc";
 import { ArrowLeft, ConfirmDialog, IconButton } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, Match, Show, Switch, untrack } from "solid-js";
 import { ChatChangesPanel } from "./ChatChangesPanel";
+import { CheckpointsPanel } from "./CheckpointsPanel";
 import { DiffViewer } from "./DiffViewer";
 import { type ExplorerFileTarget, ExplorerTree } from "./ExplorerTree";
 import { explorerDrafts } from "./explorer-drafts";
@@ -85,6 +86,9 @@ export default function ExplorerPane(props: ExplorerPaneProps): JSX.Element {
               since={props.chatSince ?? null}
               onOpenDiff={openDiff}
             />
+            <Show when={props.serverId === LOCAL_SERVER_ID}>
+              <CheckpointsPanel serverId={props.serverId} scope={props.scope} port={props.port} />
+            </Show>
             <GitPanel
               serverId={props.serverId}
               scope={props.scope}

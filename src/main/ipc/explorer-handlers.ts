@@ -12,6 +12,7 @@ import {
   isExplorerGitStatus,
   isExplorerRoots,
   isExplorerWriteResult,
+  parseExplorerCheckpointRestoreInput,
   parseExplorerCreateInput,
   parseExplorerGitCommitInput,
   parseExplorerGitDiffInput,
@@ -182,6 +183,14 @@ export function explorerIpcHandlers({
       gitDiff: scopedHandler(parseExplorerGitDiffInput, {
         local: (input) => explorer.git.diff(input),
         remote: (input, serverId) => remote(serverId, "gitDiff", decodeGitDiff, input),
+      }),
+      listCheckpoints: scopedHandler(parseExplorerScopeInput, {
+        local: (scope) => explorer.checkpoints.list(scope),
+        remote: unsupportedRemote,
+      }),
+      restoreCheckpoint: scopedHandler(parseExplorerCheckpointRestoreInput, {
+        local: (input) => explorer.checkpoints.restore(input),
+        remote: unsupportedRemote,
       }),
     },
   };

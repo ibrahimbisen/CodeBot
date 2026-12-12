@@ -563,6 +563,28 @@
   border-block-end: 1px solid var(--codebot-border);
 }
 
+.explorer-checkpoints {
+  max-height: 30%;
+}
+
+.explorer-checkpoints-list {
+  margin: 0;
+  padding: 0 var(--codebot-space-1);
+  list-style: none;
+}
+
+.explorer-checkpoints-row {
+  display: flex;
+  align-items: center;
+  gap: var(--codebot-space-1-5);
+  min-height: var(--codebot-control-xs);
+  padding-inline: var(--codebot-space-2) 0;
+}
+
+.explorer-checkpoints-row[data-kind="safety"] {
+  --explorer-git-color: var(--codebot-accent-text);
+}
+
 .explorer-git-header {
   display: flex;
   flex: none;

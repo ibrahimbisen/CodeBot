@@ -16,4 +16,6 @@ export const messages = defineMessages("error.explorer", {
   "error.explorer.serverUnsupported": "This server cannot show files. Update the server.",
   "error.explorer.clientUnsupported": "This OpenBot Code version cannot show the files of a server.",
   "error.explorer.remoteFailed": "The server could not finish this file action. Try again.",
+  "error.explorer.checkpointMissing": "This checkpoint does not exist anymore.",
+  "error.explorer.checkpointNoRepository": "Checkpoints need a Git repository in the project folder.",
 });

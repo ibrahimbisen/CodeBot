@@ -323,6 +323,8 @@ import {
 } from "./dynamic-island-decoding";
 import {
   decodeExplorerChange,
+  decodeExplorerCheckpointList,
+  decodeExplorerCheckpointRestore,
   decodeExplorerDirectory,
   decodeExplorerEntry,
   decodeExplorerEntryOrNull,
@@ -1877,6 +1879,8 @@ const codebotApi: CodeBotDesktopApi = {
     gitLog: decodeExplorerGitLog,
     gitCommitFiles: decodeExplorerGitCommitFiles,
     gitDiff: decodeExplorerGitDiff,
+    listCheckpoints: decodeExplorerCheckpointList,
+    restoreCheckpoint: decodeExplorerCheckpointRestore,
   }),
   replies: bridgeGroup(IPC_ENDPOINTS.replies, {
     getRule: decodeReplyRuleFromMain,

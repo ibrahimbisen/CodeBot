@@ -16,6 +16,7 @@ import {
   ContextMenu,
   DropdownMenu,
   Hash,
+  History,
   Info,
   LoaderCircle,
   Pin,
@@ -1127,6 +1128,8 @@ export interface MessageMenuItemsProps {
   onMarkUnread?: (() => void) | undefined;
   onBranch?: (() => void) | undefined;
   branchDisabled?: boolean | undefined;
+  onRewind?: (() => void) | undefined;
+  rewindDisabled?: boolean | undefined;
   sendToChannel?: { channels: { id: string; name: string }[]; onSend: (channelId: string) => void } | undefined;
   pin?: { pinned: boolean; onToggle: () => void } | undefined;
   onUseAsBackdrop?: (() => void) | undefined;
@@ -1227,7 +1230,7 @@ export function MessageMenuItems(props: MessageMenuItemsProps) {
           </ContextMenu.Item>
         )}
       </Show>
-      <Show when={props.onBranch || props.onMarkUnread || props.pin}>
+      <Show when={props.onBranch || props.onRewind || props.onMarkUnread || props.pin}>
         <ContextMenu.Separator />
       </Show>
       <Show when={props.pin}>
@@ -1243,6 +1246,14 @@ export function MessageMenuItems(props: MessageMenuItemsProps) {
           <ContextMenu.Item disabled={props.branchDisabled === true} onSelectAfterClose={onBranch()}>
             <BranchIcon />
             <span>{t("chat.menu.branch")}</span>
+          </ContextMenu.Item>
+        )}
+      </Show>
+      <Show when={props.onRewind}>
+        {(onRewind) => (
+          <ContextMenu.Item disabled={props.rewindDisabled === true} onSelectAfterClose={onRewind()}>
+            <History aria-hidden="true" />
+            <span>{t("chat.menu.rewind")}</span>
           </ContextMenu.Item>
         )}
       </Show>

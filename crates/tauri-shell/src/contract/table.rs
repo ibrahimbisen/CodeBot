@@ -449,6 +449,8 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "events:set-secret", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "events:test-routine", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "explorer:changed", kind: Event, scope: None },
+    Endpoint { channel: "explorer:checkpoint-restore", kind: Request, scope: Some(Payload) },
+    Endpoint { channel: "explorer:checkpoints", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "explorer:create", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "explorer:git-commit-files", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "explorer:git-diff", kind: Request, scope: Some(Payload) },

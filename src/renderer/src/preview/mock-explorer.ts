@@ -736,5 +736,39 @@ export function createMockExplorer(): CodeBotDesktopApi["explorer"] {
         tooLarge: false,
       };
     },
+    listCheckpoints: async () => ({
+      state: "ready",
+      root: PROJECT,
+      checkpoints: [
+        {
+          id: "1767000300000-turn-end-a1b2c3d4",
+          hash: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          kind: "turn-end",
+          createdAt: 1_767_000_300_000,
+          turnId: "turn-2",
+          threadId: null,
+        },
+        {
+          id: "1767000000000-turn-start-0f1e2d3c",
+          hash: "0f1e2d3c4b5a69788796a5b4c3d2e1f012345678",
+          kind: "turn-start",
+          createdAt: 1_767_000_000_000,
+          turnId: "turn-2",
+          threadId: null,
+        },
+      ],
+    }),
+    restoreCheckpoint: async ({ id }) => ({
+      restored: {
+        id,
+        hash: "0f1e2d3c4b5a69788796a5b4c3d2e1f012345678",
+        kind: "turn-start",
+        createdAt: 1_767_000_000_000,
+        turnId: "turn-2",
+        threadId: null,
+      },
+      safety: null,
+      changedFiles: 0,
+    }),
   };
 }

@@ -286,6 +286,7 @@ import {
 import { openReleaseDownload } from "./download-url";
 import { performDynamicIslandCriticalAction } from "./dynamic-island-actions";
 import { DynamicIslandFailed, DynamicIslandWindowController, toDynamicIslandFailed } from "./dynamic-island-window";
+import { captureTurnCheckpoint } from "./explorer/explorer-checkpoints";
 import { createDesktopExplorer } from "./explorer/explorer-desktop";
 import type { ExplorerService } from "./explorer/explorer-service";
 import {
@@ -3201,6 +3202,11 @@ export async function createApplicationServices({
   const agentFolders = createAgentFolders({ service, userDataPath: app.getPath("userData") });
   const explorer = createDesktopExplorer(service);
   teardown.push(TEARDOWN_ORDER.explorer, "the file tree watch", () => explorer.close());
+  service.on("event", (event) =>
+    captureTurnCheckpoint(explorer.checkpoints, event, (error) =>
+      logger.warn("A file checkpoint was not saved.", toLogValue(error)),
+    ),
+  );
   const channelFolders = createChannelFolders({
     service,
     userDataPath: app.getPath("userData"),
