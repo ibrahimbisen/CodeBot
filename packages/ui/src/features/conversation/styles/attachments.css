@@ -69,6 +69,10 @@
   cursor: default;
 }
 
+.message-attachment:not([data-status="missing"]) .ui-button.attachment-preview-button:disabled {
+  opacity: 1;
+}
+
 .attachment-file-image img {
   width: 100%;
   height: 100%;

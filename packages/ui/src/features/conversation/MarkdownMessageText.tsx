@@ -767,12 +767,33 @@ function MarkdownInline(props: {
                 </MessageLink>
               );
             }
-            if (!url) {
+            const source = url ?? (props.content.imagesAsLinks ? null : safeDataImageUrl(token.href));
+            if (!source) {
+              const { shared: sharedImage, workspace: workspaceImage } = linkFileTargets(writtenLinkTarget(token));
+              const imageLabel = token.text || fileReferenceName(sharedImage ?? workspaceImage ?? "");
+              if (sharedImage && props.content.onOpenSharedFile)
+                return (
+                  <LocalFileLink
+                    path={sharedImage}
+                    label={imageLabel}
+                    kind="shared"
+                    onOpen={props.content.onOpenSharedFile}
+                  />
+                );
+              if (workspaceImage && props.content.onOpenWorkspaceFile)
+                return (
+                  <LocalFileLink
+                    path={workspaceImage}
+                    label={imageLabel}
+                    kind="workspace"
+                    onOpen={props.content.onOpenWorkspaceFile}
+                  />
+                );
               return <RichText body={token.text || token.raw} content={props.content} streamingTailAfter={after()} />;
             }
             return (
               <MarkdownImage
-                url={url}
+                url={source}
                 alt={token.text}
                 title={token.title ?? undefined}
                 onOpenImage={props.content.onOpenImage}
@@ -857,6 +878,14 @@ function semanticChatTag(token: Token | undefined): string | null {
   return target?.[2] ? `@${token.raw}` : null;
 }
 
+const DATA_IMAGE_URL = /^data:image\/(?:png|jpeg|gif|webp|avif|svg\+xml)[;,]/iu;
+const DATA_IMAGE_URL_LIMIT = 8 * 1024 * 1024;
+
+function safeDataImageUrl(href: string): string | null {
+  const value = href.trim();
+  return value.length <= DATA_IMAGE_URL_LIMIT && DATA_IMAGE_URL.test(value) ? value : null;
+}
+
 function MarkdownImage(props: {
   url: string;
   alt: string;
@@ -865,6 +894,7 @@ function MarkdownImage(props: {
 }) {
   const { t } = useText();
   const [failedUrl, setFailedUrl] = createSignal<string>();
+  const name = () => props.alt.trim() || (props.url.startsWith("data:") ? "" : markdownImageName(props.alt, props.url));
   const loadingUrl = () => (failedUrl() === props.url ? undefined : props.url);
   return (
     <Show
@@ -872,7 +902,7 @@ function MarkdownImage(props: {
       keyed
       fallback={
         <span class="message-markdown-image-unavailable">
-          {t("chat.image.unavailableNamed", { name: markdownImageName(props.alt, props.url) })}
+          {name() ? t("chat.image.unavailableNamed", { name: name() }) : t("chat.image.unavailable")}
         </span>
       }
     >
@@ -896,7 +926,7 @@ function MarkdownImage(props: {
                 variant="ghost"
                 type="button"
                 class="message-markdown-image-button"
-                aria-label={t("chat.image.preview", { name: markdownImageName(props.alt, url) })}
+                aria-label={name() ? t("chat.image.preview", { name: name() }) : t("chat.image.view")}
                 data-cuelume-tap="open"
                 onClick={(event) => {
                   const picture = event.currentTarget.querySelector("img");
@@ -1329,7 +1359,7 @@ export function messageImageFiles(blocks: readonly string[]): MessageImageFile[]
     void markdown.walkTokens(lexBlockTokens(body, true), (token) => {
       const file = tokenIs(token, "codespan")
         ? mentionedFileTarget(token.text, directory)
-        : tokenIs(token, "link")
+        : tokenIs(token, "link") || tokenIs(token, "image")
           ? linkFileTarget(writtenLinkTarget(token))
           : null;
       if (file && IMAGE_FILE_PATTERN.test(fileReferenceName(file.path)))

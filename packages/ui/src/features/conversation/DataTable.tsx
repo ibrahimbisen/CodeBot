@@ -166,7 +166,8 @@ export function messageContentBlocks(body: string, streaming = false): MessageCo
       continue;
     }
 
-    const table = parseTableAt(lines, index, streaming && !body.endsWith("\n"));
+    const incompleteLastLine = streaming && !body.endsWith("\n");
+    const table = parseTableAt(lines, index, incompleteLastLine);
     if (!table) {
       textLines.push(lines[index] ?? "");
       index += 1;
@@ -176,11 +177,16 @@ export function messageContentBlocks(body: string, streaming = false): MessageCo
     flushText();
     blocks.push(table.block);
     foundStructuredBlock = true;
-    index = table.nextIndex;
+    index = heldTableRowEnd(lines, table.nextIndex, incompleteLastLine);
   }
 
   flushText();
   return foundStructuredBlock ? blocks : [{ type: "text", text: body }];
+}
+
+function heldTableRowEnd(lines: readonly string[], nextIndex: number, incompleteLastLine: boolean): number {
+  const partialRow = incompleteLastLine && nextIndex === lines.length - 1 && /^\s*\|/u.test(lines[nextIndex] ?? "");
+  return partialRow ? lines.length : nextIndex;
 }
 
 export function reuseUnchangedBlocks(
