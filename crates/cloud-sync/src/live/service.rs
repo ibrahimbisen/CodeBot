@@ -1,6 +1,6 @@
 use super::app_session::{AppSession, AppSessionOptions};
 use super::doc_session::{DocSession, DocSessionOptions};
-use super::file::{LIVE_STORAGE_MAX_BYTES, Storage, is_live_app};
+use super::file::{LIVE_STORAGE_MAX_BYTES, Storage, is_live_app, is_live_html};
 use super::host::{AppEvents, Bounds, CloseView, DocEvents, PageHost, WindowLoss};
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
@@ -280,7 +280,8 @@ impl LivePagesService {
         let loading = shown("loading");
         let read = async {
             let file = self.dav.get(path, MAX_FILE_BYTES).await?;
-            let app = is_live_app(&decode_live_text(&file.bytes));
+            let text = decode_live_text(&file.bytes);
+            let app = is_live_app(&text) || is_live_html(&text);
             let can_edit = if app { false } else { self.dav.head(path).await?.can_edit };
             Ok::<_, Failure>((file, app, can_edit))
         }

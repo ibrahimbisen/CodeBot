@@ -8,7 +8,7 @@ import { createCodeBotLogger } from "@codebot/logging";
 import { Effect, Semaphore } from "effect";
 import type { CloudSyncService } from "../cloud-sync-service";
 import type { CloudSyncRecord } from "../cloud-sync-store";
-import { decodeLiveText, isLiveDoc, parseLiveApp } from "./live-app-file";
+import { decodeLiveText, emptyStorage, isLiveDoc, isLiveHtml, parseLiveApp } from "./live-app-file";
 import { liveDocExcerpt } from "./live-doc-excerpt";
 import type { LivePagePreviewCache, LivePagePreviewKey } from "./live-page-preview-cache";
 import type { LivePagePreviewFailed, LivePagePreviewRenderer } from "./live-page-preview-renderer";
@@ -149,7 +149,11 @@ export class LivePagePreviews {
 
   #draw(text: string): Effect.Effect<LivePagePreview, LivePagePreviewFailed> {
     return Effect.gen({ self: this }, function* () {
-      const contents = parseLiveApp(text);
+      const parsed = parseLiveApp(text);
+      const contents =
+        parsed.kind === "page" && isLiveHtml(text)
+          ? ({ kind: "app", html: text, storage: emptyStorage() } as const)
+          : parsed;
       if (contents.kind === "app") {
         const url = yield* this.#options.renderer.draw(contents.html, contents.storage);
         return url === null ? NONE : ({ kind: "image", url } as const);

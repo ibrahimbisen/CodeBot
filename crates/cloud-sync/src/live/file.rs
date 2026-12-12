@@ -168,6 +168,17 @@ pub fn is_live_app(text: &str) -> bool {
     locate(text).is_some()
 }
 
+/// A `.live` file that is a plain HTML page without the data block (an agent or a person wrote or copied the HTML
+/// into it). It opens and draws as a live app with empty storage; its first save adds the data block (Cloud Sync's
+/// "Make Live from HTML"). A live doc or an empty file is not one.
+pub fn is_live_html(text: &str) -> bool {
+    if is_live_app(text) || is_live_doc(text) {
+        return false;
+    }
+    let head = text.chars().take(1024).collect::<String>().to_ascii_lowercase();
+    head.contains("<!doctype html") || head.contains("<html")
+}
+
 pub fn is_live_doc(text: &str) -> bool {
     let mut from = 0;
     while let Some(found) = text[from..].find(DOC_MARKER).map(|found| found + from) {

@@ -3,7 +3,7 @@
 //! itself is the native side's [`NativeViews::draw_preview`](super::view::NativeViews::draw_preview).
 use super::drawing::{PreviewPage, thumbnail};
 use super::excerpt::{LINE_LIMIT, Line, TEXT_LIMIT, live_doc_excerpt};
-use super::file::{Contents, Storage, is_live_doc, parse_live_app};
+use super::file::{Contents, Storage, is_live_doc, is_live_html, parse_live_app};
 use super::preview_cache::{PreviewCache, PreviewKey};
 use super::scope::within;
 use super::text::decode_live_text;
@@ -367,7 +367,11 @@ impl Previews {
     }
 
     async fn draw(&self, text: &str) -> Result<Preview, String> {
-        match parse_live_app(text) {
+        let contents = match parse_live_app(text) {
+            Contents::Page if is_live_html(text) => Contents::App { html: text.to_owned(), storage: Storage::new() },
+            contents => contents,
+        };
+        match contents {
             Contents::App { html, storage } => {
                 let views = self.views.get();
                 let page = Arc::new(PreviewPage::new(preview_html(&html, &storage)));

@@ -2,7 +2,7 @@ import type { LivePageBounds, LivePagePhase, LivePageState, LivePagesList } from
 import { createCodeBotLogger } from "@codebot/logging";
 import { Effect, Exit, Result, Scope, Semaphore } from "effect";
 import type { CloudSyncService } from "../cloud-sync-service";
-import { decodeLiveText, isLiveApp, LIVE_STORAGE_MAX_BYTES } from "./live-app-file";
+import { decodeLiveText, isLiveApp, isLiveHtml, LIVE_STORAGE_MAX_BYTES } from "./live-app-file";
 import { createLiveAppSession } from "./live-app-session";
 import { createLiveDocSession } from "./live-doc-session";
 import type { LivePageHost } from "./live-page-host";
@@ -130,7 +130,8 @@ export class LivePagesService {
       const read = yield* Effect.result(
         Effect.gen({ self: this }, function* () {
           const file = yield* this.#options.dav.get(path);
-          const app = isLiveApp(decodeLiveText(file.bytes));
+          const text = decodeLiveText(file.bytes);
+          const app = isLiveApp(text) || isLiveHtml(text);
           const canEdit = app ? false : yield* this.#docCanEdit(path);
           return { file, app, canEdit };
         }),

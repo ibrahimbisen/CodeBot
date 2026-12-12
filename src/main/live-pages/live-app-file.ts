@@ -42,6 +42,15 @@ export function isLiveDoc(text: string): boolean {
   return false;
 }
 
+export const emptyStorage = (): LiveStorage => new Map();
+
+/** A plain HTML `.live` page without the data block: it opens and draws as an app, and its first save adds the block. */
+export function isLiveHtml(text: string): boolean {
+  if (isLiveApp(text) || isLiveDoc(text)) return false;
+  const head = text.slice(0, 1024).toLowerCase();
+  return head.includes("<!doctype html") || head.includes("<html");
+}
+
 export function encodeLiveApp(html: string, storage: LiveStorage): string {
   const entries = [...storage]
     .sort(([a], [b]) => compareKeys(a, b))

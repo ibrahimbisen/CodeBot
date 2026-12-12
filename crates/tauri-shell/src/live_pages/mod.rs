@@ -384,6 +384,8 @@ impl TauriViews {
     async fn draw(&self, label: &str, address: url::Url) -> Result<Option<Picture>, String> {
         let (loaded, load) = tokio::sync::oneshot::channel::<()>();
         let loaded = Mutex::new(Some(loaded));
+        let started = Arc::new(AtomicBool::new(false));
+        let starting = Arc::clone(&started);
         let window = tauri::WebviewWindowBuilder::new(&self.app, label, WebviewUrl::External(address))
             .visible(false)
             .focused(false)
@@ -398,6 +400,9 @@ impl TauriViews {
             .on_download(|_webview, _event| false)
             .on_permission_request(|_webview, _kind| PermissionResponse::Deny)
             .on_page_load(move |_webview, payload| {
+                if payload.event() == PageLoadEvent::Started {
+                    starting.store(true, Ordering::SeqCst);
+                }
                 if payload.event() == PageLoadEvent::Finished
                     && let Some(loaded) = loaded.lock().unwrap_or_else(PoisonError::into_inner).take()
                 {
@@ -409,6 +414,9 @@ impl TauriViews {
         *self.preview.lock().unwrap_or_else(PoisonError::into_inner) = Some(window.clone());
         match tokio::time::timeout(PREVIEW_LOAD_LIMIT, load).await {
             Ok(Ok(())) => {}
+            // A page with slow images or feeds (a news page) may not finish in time; WKWebView reports `Finished`
+            // only after every subresource. Draw what it shows once it has started, as the open page does.
+            Err(_) if started.load(Ordering::SeqCst) => {}
             _ => return Err("The preview page did not load.".into()),
         }
         tokio::time::sleep(SETTLE).await;
