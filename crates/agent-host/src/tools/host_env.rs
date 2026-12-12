@@ -222,7 +222,7 @@ impl ToolEnv for HostEnv {
     }
 
     fn has_local_skill_tools(&self) -> bool {
-        // The app always gives `localSkillTools`; until the part is ported its tools fail as not ready.
+        // The app always gives `localSkillTools` ([`super::skills`]).
         true
     }
 
@@ -697,6 +697,7 @@ impl ToolEnv for HostEnv {
                     let task_channel = self.channel_for_thread(&execution)?;
                     super::channel_agent::handle(self, params, sender, task_channel.as_deref()).await
                 }
+                Some(tool) if super::names::LOCAL_SKILL_TOOLS.contains(&tool) => super::skills::handle(self, params, sender).await,
                 Some("read_image") => super::read_image::handle(self, params, sender).await,
                 Some("delete_agent") => super::delete_agents::handle(self, request, params, sender).await,
                 Some("set_commit_co_author") => super::owner_settings::set_commit_co_author(self, request, params, sender).await,

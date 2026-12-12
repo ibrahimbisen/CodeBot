@@ -40,6 +40,7 @@ mod owner_settings;
 mod channel_agent;
 mod web_search;
 mod mcp_servers;
+mod skills;
 mod read_image;
 mod screen_capture;
 mod library;
