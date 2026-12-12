@@ -720,7 +720,7 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
 }
 
 /// `loadAvatarFile(path, workspacePath)`: `(mimeType, bytes)`.
-fn load_avatar(path: &str, workspace: &str) -> Fail<(String, Vec<u8>)> {
+pub(super) fn load_avatar(path: &str, workspace: &str) -> Fail<(String, Vec<u8>)> {
     let full = std::path::Path::new(workspace).join(path);
     let metadata = std::fs::metadata(&full).map_err(|_| "CodeBot could not open the avatar file. Use an existing local image path.".to_string())?;
     if !metadata.is_file() {

@@ -285,6 +285,32 @@ impl ToolEnv for HostEnv {
         .map_err(thrown)
     }
 
+    fn handoff_targets(&self, archived: bool) -> Res<Vec<Value>> {
+        crate::channels::commands::handoff_targets(&self.host, archived).map_err(failed)
+    }
+
+    fn channel_handoff<'a>(&'a self, input: &'a Value) -> Fut<'a, Value> {
+        Box::pin(async move { super::channel_agent::handoff(&self.host, input).await.map_err(failed) })
+    }
+
+    fn requested_by_local_person<'a>(&'a self, channel_id: &'a str, agent_id: &'a str, turn_id: &'a str) -> Fut<'a, bool> {
+        Box::pin(async move { super::channel_agent::requested_by_local_person(self, channel_id, agent_id, turn_id) })
+    }
+
+    fn local_request_holds<'a>(
+        &'a self,
+        channel_id: &'a str,
+        agent_id: &'a str,
+        turn_id: &'a str,
+        value: &'a str,
+    ) -> Fut<'a, bool> {
+        Box::pin(async move { super::channel_agent::local_request_holds(self, channel_id, agent_id, turn_id, value) })
+    }
+
+    fn routine_run_part<'a>(&'a self, channel_id: &'a str, agent_id: &'a str, turn_id: &'a str) -> Fut<'a, Option<Value>> {
+        Box::pin(async move { super::channel_agent::routine_run_part(&self.host, channel_id, agent_id, turn_id) })
+    }
+
     fn api_key_tool<'a>(&'a self, client: &'a dyn ToolClient, request: &'a ToolRequest, params: &'a Value) -> Fut<'a, Option<Value>> {
         Box::pin(super::api_keys::api_key_tool(self, client, request, params))
     }
@@ -640,6 +666,11 @@ impl ToolEnv for HostEnv {
                     } else {
                         super::visuals::set_backdrop(self, params, sender, &execution).await
                     }
+                }
+                Some("create_channel" | "update_channel") => {
+                    let execution = self.public_thread_id(sender, params.get("threadId").and_then(Value::as_str).unwrap_or_default())?;
+                    let task_channel = self.channel_for_thread(&execution)?;
+                    super::channel_agent::handle(self, params, sender, task_channel.as_deref()).await
                 }
                 Some("delete_agent") => super::delete_agents::handle(self, request, params, sender).await,
                 Some("set_commit_co_author") => super::owner_settings::set_commit_co_author(self, request, params, sender).await,
