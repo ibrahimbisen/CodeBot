@@ -31,7 +31,7 @@
 pub mod agents;
 pub mod api_keys;
 pub mod app;
-mod attachments;
+pub mod attachments;
 mod cards;
 mod settings;
 mod visuals;

@@ -27,6 +27,60 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
     });
 }
 
+/// The `skillLoads.skillLoadTokens [load, place]` port of the turn engine (`skillLoadTokens` of skill-loads.ts): the
+/// size of the loaded skill's SKILL.md in tokens (4 bytes each), or `null` when no candidate file is found.
+pub fn register_skill_load_ports(host: &Arc<AgentHost>, scope: &'static str) {
+    let weak = Arc::downgrade(host);
+    host.ports().answer(scope, "skillLoads.skillLoadTokens", move |request| {
+        let host = weak.upgrade().ok_or(STOPPED)?;
+        Ok(skill_load_tokens(host.home(), request.arg(0), request.arg(1)))
+    });
+}
+
+/// `skillLoadTokens(load, place)`.
+pub fn skill_load_tokens(home: &Path, load: &Value, place: &Value) -> Value {
+    const BYTES_PER_TOKEN: u64 = 4;
+    for file in skill_file_candidates(home, load, place) {
+        if let Ok(metadata) = std::fs::metadata(&file)
+            && metadata.is_file()
+        {
+            return json!(metadata.len().div_ceil(BYTES_PER_TOKEN));
+        }
+    }
+    Value::Null
+}
+
+/// `skillFileCandidates(load, place)`.
+fn skill_file_candidates(home: &Path, load: &Value, place: &Value) -> Vec<std::path::PathBuf> {
+    let field = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
+    let skill = field(load, "skill").unwrap_or_default();
+    let workspace = field(place, "workspace");
+    if let Some(path) = field(load, "path") {
+        let path = match path.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None => Path::new(&path).to_path_buf(),
+        };
+        if path.is_absolute() {
+            return vec![path];
+        }
+        return field(place, "cwd").or(workspace).map(|base| vec![Path::new(&base).join(path)]).unwrap_or_default();
+    }
+    if skill.contains(':') {
+        return Vec::new();
+    }
+    let folders = field(place, "provider")
+        .and_then(|provider| codebot_catalog::providers::provider(&provider))
+        .map(|provider| provider.skill_folders)
+        .unwrap_or_default();
+    let mut list: Vec<std::path::PathBuf> = match &workspace {
+        Some(workspace) => folders.iter().map(|folder| Path::new(workspace).join(folder).join(&skill).join("SKILL.md")).collect(),
+        None => Vec::new(),
+    };
+    list.push(codebot_catalog::skills::home_skill_root(home).join(&skill).join("SKILL.md"));
+    list.push(home.join(".claude").join("skills").join(&skill).join("SKILL.md"));
+    list
+}
+
 /// `listHomeSkills()`: `[{slug, description, directory, file}]`.
 pub fn home_skills(home: &Path) -> Value {
     let skills = list_home_skills(home).into_iter().map(|skill| {

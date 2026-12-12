@@ -7,6 +7,7 @@ use super::host_env::HostEnv;
 use crate::host::AgentHost;
 use crate::mailbox::Io;
 use crate::mailbox::files::GeneratedSource;
+use codebot_runtime::conversation_runtime::Target;
 use codebot_runtime::tools::{ToolError, tool_result};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -156,8 +157,8 @@ fn open_source(host: &AgentHost, agent: &Value, shared_root: &str, roots: &Roots
     ))
 }
 
-/// `#openSources(agentId, paths, WORKSPACE_OR_SHARED)`.
-fn open_sources(host: &Arc<AgentHost>, agent_id: &str, paths: &[String]) -> Result<Vec<GeneratedSource>, String> {
+/// The agent, the shared folder and the folders it may attach from.
+fn roots_of(host: &Arc<AgentHost>, agent_id: &str) -> Result<(Value, String, Roots), String> {
     let store = host.store().map_err(|error| error.message)?;
     let agent = Value::Object(store.existing(agent_id).map_err(|error| error.message)?);
     let shared_root = store.shared_root().display().to_string();
@@ -168,7 +169,12 @@ fn open_sources(host: &Arc<AgentHost>, agent_id: &str, paths: &[String]) -> Resu
         .filter_map(Value::as_str)
         .filter_map(|folder| realpath(folder).ok())
         .collect();
-    let roots = Roots { workspace, shared, folders };
+    Ok((agent, shared_root, Roots { workspace, shared, folders }))
+}
+
+/// `#openSources(agentId, paths, WORKSPACE_OR_SHARED)`.
+fn open_sources(host: &Arc<AgentHost>, agent_id: &str, paths: &[String]) -> Result<Vec<GeneratedSource>, String> {
+    let (agent, shared_root, roots) = roots_of(host, agent_id)?;
     let mut sources = Vec::new();
     for path in paths {
         sources.push(open_source(host, &agent, &shared_root, &roots, path)?);
@@ -314,4 +320,157 @@ pub async fn attach_files(env: &HostEnv, agent_id: &str, params: &Value, paths: 
         );
     }
     Ok(attached_result(env, agent_id, Some(&message_id), &attachments, &already_shown, folder).await)
+}
+
+/// `ANSWER_FILE_BYTES`: a file named in an answer is attached only up to this size.
+const ANSWER_FILE_BYTES: u64 = 25 * 1024 * 1024;
+/// `MAX_ANSWER_FILES` (`INPUT_LIMITS.attachments`).
+const MAX_ANSWER_FILES: usize = 10;
+
+/// `basename(path)` of node:path (POSIX): the last part, trailing slashes ignored.
+fn basename(path: &str) -> &str {
+    path.trim_end_matches('/').rsplit('/').next().unwrap_or_default()
+}
+
+fn turn_of(message: &Value) -> Option<&str> {
+    message.get("turnId").and_then(Value::as_str)
+}
+
+/// The sources of the answer's files (the loop of `attachAnswerFiles`): a file that cannot be opened, is too big or is
+/// named twice is left out, as is a file whose name the turn attached already.
+fn open_answer_sources(host: &Arc<AgentHost>, agent_id: &str, paths: &[String], attached: &HashSet<String>) -> Vec<GeneratedSource> {
+    let Ok((agent, shared_root, roots)) = roots_of(host, agent_id) else { return Vec::new() };
+    let mut sources: Vec<GeneratedSource> = Vec::new();
+    for path in paths {
+        if sources.len() == MAX_ANSWER_FILES {
+            break;
+        }
+        if attached.contains(basename(path)) {
+            continue;
+        }
+        let Ok(source) = open_source(host, &agent, &shared_root, &roots, path) else { continue };
+        let fits = source.file.metadata().is_ok_and(|metadata| metadata.len() <= ANSWER_FILE_BYTES);
+        if fits && !sources.iter().any(|kept| kept.path == source.path) {
+            sources.push(source);
+        }
+    }
+    sources
+}
+
+fn messages_mut(snapshot: &mut Value) -> Option<&mut Vec<Value>> {
+    snapshot.get_mut("messages").and_then(Value::as_array_mut)
+}
+
+/// `AttachmentGateway.attachAnswerFiles(agentId, snapshot, answer, paths)` (the `hooks.attachAnswerFiles` port of the
+/// turn engine): the files that the final answer names (in the workspace, the agent's folders or the shared folder)
+/// become generated attachments of the answer message `answer_id` of the live snapshot at `target`.
+pub async fn attach_answer_files(
+    host: &Arc<AgentHost>,
+    agent_id: &str,
+    target: &Target,
+    answer_id: &str,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let live = |host: &Arc<AgentHost>| -> Result<Option<Value>, String> {
+        host.conversation().with(host, |runtime| runtime.edit_snapshot(target, |live| live.clone()))
+    };
+    let Some(snapshot) = live(host)? else { return Ok(()) };
+    let messages: Vec<Value> = snapshot.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let Some(answer) = messages.iter().find(|message| text(message, "id") == answer_id) else { return Ok(()) };
+    let turn_id = turn_of(answer).map(str::to_string);
+    let attached: HashSet<String> = messages
+        .iter()
+        .filter(|message| turn_of(message) == turn_id.as_deref())
+        .flat_map(|message| message.get("attachments").and_then(Value::as_array).cloned().unwrap_or_default())
+        .map(|attachment| text(&attachment, "name").to_string())
+        .collect();
+    let opener = Arc::clone(host);
+    let owner = agent_id.to_string();
+    let sources = tokio::task::spawn_blocking(move || open_answer_sources(&opener, &owner, &paths, &attached))
+        .await
+        .map_err(|error| error.to_string())?;
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let thread_id = snapshot.get("threadId").and_then(Value::as_str).map(str::to_string);
+    let staged = host
+        .mailbox()
+        .stage_generated_attachments(sources, Some(agent_id.to_string()), Some(thread_id), Io::Spawn)
+        .await
+        .map_err(|error| error.message)?;
+    let attachments = match turn_id.as_deref() {
+        Some(turn) => without_turn_copies(host, &snapshot, turn, staged).await.0,
+        None => staged,
+    };
+    if attachments.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<String> = attachments.iter().map(|attachment| text(attachment, "id").to_string()).collect();
+    // The live snapshot as it is now (other work may have changed it while the files were copied).
+    let add = |snapshot: &mut Value| -> bool {
+        let Some(message) = messages_mut(snapshot).and_then(|list| list.iter_mut().find(|m| text(m, "id") == answer_id)) else {
+            return false;
+        };
+        let mut list: Vec<Value> = message.get("attachments").and_then(Value::as_array).cloned().unwrap_or_default();
+        list.extend(attachments.iter().cloned());
+        message["attachments"] = Value::Array(list);
+        true
+    };
+    let mut changed = match live(host)? {
+        Some(current) => current,
+        None => snapshot,
+    };
+    if !add(&mut changed) {
+        let _ = host.mailbox().discard_staged_generated_attachments(&ids, Io::Spawn).await;
+        return Ok(());
+    }
+    let detail = json!({ "turnId": turn_id, "messageId": answer_id, "attachmentCount": ids.len() });
+    let persisted = host.mailbox().with(|store| {
+        store.persist_generated_attachments_with_conversation(&changed, "response.path-attachments-added", &detail, &ids)
+    });
+    let saved = match persisted {
+        Ok(saved) => saved,
+        Err(error) => {
+            let _ = host.mailbox().discard_staged_generated_attachments(&ids, Io::Spawn).await;
+            return Err(error.message);
+        }
+    };
+    let revision = saved.get("revision").cloned().unwrap_or(Value::Null);
+    host.conversation().with(host, |runtime| {
+        runtime.edit_snapshot(target, |live| {
+            add(live);
+            live["revision"] = revision;
+        })
+    })?;
+    Ok(())
+}
+
+/// The `hooks.attachAnswerFiles` port of the turn engine (`attachments.attachAnswerFiles` of agent-service.ts).
+pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
+    use crate::ports::Answer;
+    let weak = Arc::downgrade(host);
+    host.ports().answer_async(scope, "hooks.attachAnswerFiles", move |request| {
+        let Some(host) = weak.upgrade() else { return Answer::Now(Err("The agent service has stopped.".into())) };
+        let agent_id = match request.str_arg(0) {
+            Ok(agent_id) => agent_id.to_string(),
+            Err(error) => return Answer::Now(Err(error)),
+        };
+        let target = match request.live_target(1).cloned() {
+            Some(target) => target,
+            None => {
+                let thread_id = request.arg(1).get("threadId").and_then(Value::as_str).map(str::to_string);
+                match request.live_snapshot(&agent_id, thread_id.as_deref()) {
+                    Ok(Some((target, _))) => target,
+                    Ok(None) => return Answer::Now(Ok(Value::Null)),
+                    Err(error) => return Answer::Now(Err(error)),
+                }
+            }
+        };
+        let answer_id = text(request.arg(2), "id").to_string();
+        let paths: Vec<String> =
+            request.arg(3).as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+        Answer::Later(Box::pin(async move {
+            attach_answer_files(&host, &agent_id, &target, &answer_id, paths).await.map(|()| Value::Null)
+        }))
+    });
 }

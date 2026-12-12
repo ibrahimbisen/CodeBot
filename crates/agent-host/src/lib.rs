@@ -188,6 +188,9 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     delivery_ports::register_ports(host, "drain");
     // The `homeSkills.*` ports of the thread lifecycle (RT-WIRE3).
     home_skills::register_ports(host, "threads");
+    // `skillLoads.skillLoadTokens` and `hooks.attachAnswerFiles` of the turn engine.
+    home_skills::register_skill_load_ports(host, turns::SCOPE);
+    tools::attachments::register_ports(host, turns::SCOPE);
     // The drain, boot and thread routes (their scopes and their `turns` ports).
     engine_routes::install(host);
     // MCP (AGENT-ATTN): the thread lifecycle's MCP options, its `mcpShapes.*`, `toolRuntimes.catalogCommand` and
