@@ -56,6 +56,8 @@ pub fn connect(host: &AgentHost, context: &Context) {
     codebot_agent_host::tools::projects::set_project_tools(host, Some(Arc::new(AppProjectTools(context.clone()))));
     codebot_agent_host::tools::app::set_app_calls(host, Some(Arc::new(AppRequests(context.clone()))));
     crate::channels::workflows::connect_agent_tools(host, context);
+    // `feedback: feedbackSender(centralAuth)` and `feedbackFacts` of the agent service (the feedback tools).
+    crate::agent_feedback::connect(host, context);
 }
 
 /// The app's channel handlers, kept for the agents' tools ([`AppRequests`]).

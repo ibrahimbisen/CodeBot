@@ -697,6 +697,7 @@ impl ToolEnv for HostEnv {
                     let task_channel = self.channel_for_thread(&execution)?;
                     super::channel_agent::handle(self, params, sender, task_channel.as_deref()).await
                 }
+                Some("send_feedback" | "withdraw_feedback") => super::feedback::handle(self, request, params, sender).await,
                 Some(tool) if super::names::LOCAL_SKILL_TOOLS.contains(&tool) => super::skills::handle(self, params, sender).await,
                 Some("read_image") => super::read_image::handle(self, params, sender).await,
                 Some("read_video") => super::read_video::handle(self, request, params, sender).await,

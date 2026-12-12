@@ -108,6 +108,7 @@ fn register(registry: &mut Registry, context: &Context) {
         })
         .keep();
     context.services.install_account(Arc::new(account.central_auth().clone()));
+    crate::agent_feedback::keep_central_auth(context, account.central_auth());
     codebot_account::register(registry, &account);
     account.start();
     let refresh = account.profile_refresh().clone();

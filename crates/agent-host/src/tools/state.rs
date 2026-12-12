@@ -45,7 +45,7 @@ pub struct RouterState {
     /// `#browserSchemasGiven` with `#withBrowserPrimer`.
     pub primer: BrowserPrimer,
     /// `#feedbackSearched`, in insertion order.
-    feedback_searched: Mutex<Vec<String>>,
+    feedback_searched: std::sync::Arc<Mutex<Vec<String>>>,
     /// `#routineRunTurns`, in insertion order.
     routine_run_turns: Mutex<Vec<(String, RoutineRunTurn)>>,
 }
@@ -58,6 +58,11 @@ impl RouterState {
     /// `#feedbackSearched.has(key)`.
     pub fn feedback_searched(&self, key: &str) -> bool {
         lock(&self.feedback_searched).iter().any(|known| known == key)
+    }
+
+    /// `#feedbackSearched` itself (the feedback tools of the runtime keep it).
+    pub fn feedback_searched_keys(&self) -> std::sync::Arc<Mutex<Vec<String>>> {
+        std::sync::Arc::clone(&self.feedback_searched)
     }
 
     /// `#feedbackSearched.add(key)`, then the oldest key leaves when more than 200 are kept.

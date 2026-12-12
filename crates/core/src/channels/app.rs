@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-mod fonts;
+pub(crate) mod fonts;
 mod network;
 
 /// `app:get-approval-automation`: `approvalAutomation.current()` (`app-handlers.ts`; the store is PREFS's

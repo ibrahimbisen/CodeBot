@@ -41,6 +41,7 @@ mod channel_agent;
 mod web_search;
 mod mcp_servers;
 mod skills;
+pub mod feedback;
 mod read_image;
 mod read_video;
 mod screen_capture;
@@ -204,6 +205,8 @@ pub struct Tools {
     pub(crate) workflows: std::sync::RwLock<Option<std::sync::Arc<dyn workflows::WorkflowTools>>>,
     /// The app's messaging service for the messaging and Marketplace tools ([`messaging::AppMessaging`]).
     pub(crate) messaging: std::sync::RwLock<Option<std::sync::Arc<dyn messaging::AppMessaging>>>,
+    /// The app facts of a feedback report ([`feedback::set_feedback_facts`]).
+    pub(crate) feedback_facts: OnceLock<codebot_runtime::tools::net::feedback::FeedbackFacts>,
 }
 
 impl Tools {

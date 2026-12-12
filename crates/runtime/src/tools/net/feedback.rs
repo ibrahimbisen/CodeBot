@@ -853,7 +853,7 @@ pub trait FeedbackHost: Send + Sync {
 pub struct FeedbackTools {
     host: Arc<dyn FeedbackHost>,
     /// `#feedbackSearched`: `agent\nturn` keys whose similar-issue search already ran.
-    searched: Mutex<Vec<String>>,
+    searched: Arc<Mutex<Vec<String>>>,
 }
 
 /// `feedbackForm(url, next)`.
@@ -893,10 +893,13 @@ fn feedback_limited_next(daily: bool, retry_after_seconds: Option<f64>) -> Strin
 
 impl FeedbackTools {
     pub fn new(host: Arc<dyn FeedbackHost>) -> Self {
-        Self {
-            host,
-            searched: Mutex::new(Vec::new()),
-        }
+        Self::with_searched(host, Arc::default())
+    }
+
+    /// The tools with the router's `#feedbackSearched` (kept between calls when the host makes the tools for each
+    /// call).
+    pub fn with_searched(host: Arc<dyn FeedbackHost>, searched: Arc<Mutex<Vec<String>>>) -> Self {
+        Self { host, searched }
     }
 
     /// `text(value)` of `#sendFeedback`: the trimmed, redacted text, cut to 1000 units, or "" for no text.
