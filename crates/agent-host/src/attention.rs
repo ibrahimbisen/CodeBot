@@ -137,7 +137,7 @@ pub struct Attention {
 
 impl Default for Attention {
     fn default() -> Self {
-        Self::with_options(AttentionOptions::default())
+        Self::with_options(AttentionOptions { has_api_keys: true, ..AttentionOptions::default() })
     }
 }
 

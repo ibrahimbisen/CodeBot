@@ -257,16 +257,17 @@ impl AttentionPorts for HostPorts<'_> {
         stand_in::two_step_key_secret(text)
     }
 
-    fn api_keys_save(&mut self, _agent: &Value, _name: &str, _value: &str) -> Result<Value, PortError> {
-        Err(stand_in::unavailable("agentApiKeys"))
+    fn api_keys_save(&mut self, agent: &Value, name: &str, value: &str) -> Result<Value, PortError> {
+        let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+        crate::tools::api_keys::save(&self.host, agent_id, name, value).map_err(PortError::plain)
     }
 
-    fn api_keys_remove(&mut self, _agent_id: &str, _name: &str) -> Result<(), PortError> {
-        Err(stand_in::unavailable("agentApiKeys"))
+    fn api_keys_remove(&mut self, agent_id: &str, name: &str) -> Result<(), PortError> {
+        crate::tools::api_keys::remove(&self.host, agent_id, name).map(drop).map_err(PortError::plain)
     }
 
-    fn api_keys_list(&mut self, _agent_id: &str) -> Result<Vec<Value>, PortError> {
-        Err(stand_in::unavailable("agentApiKeys"))
+    fn api_keys_list(&mut self, agent_id: &str) -> Result<Vec<Value>, PortError> {
+        crate::tools::api_keys::list(&self.host, agent_id).map_err(PortError::plain)
     }
 
     fn vault_ready(&mut self) -> bool {

@@ -29,6 +29,7 @@
 //! after `handle` ends (a prompt or an approval waits after it). While `handle` runs, the abort cancels the request's
 //! token and the registry step in one step ([`codebot_runtime::tools::net::browser::attention::RegistryAttention::abort_request`]).
 pub mod agents;
+pub mod api_keys;
 pub mod app;
 mod attachments;
 mod library;

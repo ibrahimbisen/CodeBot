@@ -285,6 +285,10 @@ impl ToolEnv for HostEnv {
         .map_err(thrown)
     }
 
+    fn api_key_tool<'a>(&'a self, client: &'a dyn ToolClient, request: &'a ToolRequest, params: &'a Value) -> Fut<'a, Option<Value>> {
+        Box::pin(super::api_keys::api_key_tool(self, client, request, params))
+    }
+
     // ------------------------------------------------------------------ routines ([`super::routines`])
     fn routines_list_for(&self, agent_id: &str) -> Res<Vec<Value>> {
         Ok(super::routines::list_for(&self.host, agent_id))
