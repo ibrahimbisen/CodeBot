@@ -355,6 +355,8 @@ impl DevServers {
     }
 
     fn output(&self, id: &str, generation: u64, text: &str) {
+        let plain = ANSI.replace_all(text, "");
+        let text = plain.as_ref();
         let mut ports_changed = false;
         {
             let mut servers = self.lock();

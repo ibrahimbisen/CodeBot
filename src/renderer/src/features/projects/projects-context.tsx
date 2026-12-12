@@ -13,7 +13,7 @@ import type {
   UpdateProjectAgentInput,
   UpdateProjectInput,
 } from "@codebot/contracts/ipc";
-import { emptyProjectActivity } from "@codebot/contracts/ipc";
+import { emptyProjectActivity, LOCAL_SERVER_ID, projectAgentWorkspace } from "@codebot/contracts/ipc";
 import { classifyFailure } from "@codebot/telemetry";
 import { currentText } from "@codebot/ui/text";
 import { createEffect, createSignal, createStore, getOwner, onSettled, runWithOwner, untrack } from "solid-js";
@@ -24,8 +24,10 @@ import { useAgentTasks } from "../agent-tasks/agent-tasks-context";
 import { taskWaitsFor } from "../agent-threads/conversation-threads";
 import { useAgentActions } from "../agents/agent-actions";
 import { useAgents } from "../agents/agents-context";
+import { runSetupScript } from "../dev-servers/dev-servers-store";
 import { useServers } from "../servers/servers-context";
 import { useSidebar } from "../sidebar/sidebar-context";
+import { projectScopeKey } from "../terminal/terminal-sessions";
 import type { OpenChatRequest, ProjectDockController } from "./project-dock-controller";
 import { readActiveProjectId, writeActiveProjectId } from "./project-dock-storage";
 import { createProjectsPort, type ProjectsPort, projectChatKey } from "./projects-port";
@@ -423,6 +425,15 @@ const Projects = createSimpleContext({
       for (const listener of [...removedListeners]) listener({ agentId: chat.agentId, taskId: chat.taskId });
     }
 
+    function runSetupOfNewChat(projectId: string, agentId: string): void {
+      if (serverId !== LOCAL_SERVER_ID) return;
+      const project = untrack(() => state.projects.find((entry) => entry.id === projectId));
+      if (!project) return;
+      void runSetupScript(projectScopeKey(serverId, projectId), projectAgentWorkspace(project, agentId)).catch(
+        () => undefined,
+      );
+    }
+
     async function startChat(input: {
       projectId: string;
       agentId: string;
@@ -440,6 +451,7 @@ const Projects = createSimpleContext({
           ? await port.setChatRuntime({ agentId: chat.agentId, taskId: chat.taskId, runtime: input.runtime })
           : chat;
         applyChats(input.projectId, [withRuntime], []);
+        runSetupOfNewChat(input.projectId, input.agentId);
         return withRuntime;
       } catch (error) {
         report("project.error.start", error);

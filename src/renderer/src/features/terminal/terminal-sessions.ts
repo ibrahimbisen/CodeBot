@@ -36,6 +36,7 @@ interface PaneRuntime {
   scope: string;
   cwd: string | null;
   sessionId: string | null;
+  input: string | null;
   term: Terminal;
   fit: FitAddon;
   host: HTMLDivElement;
@@ -58,6 +59,10 @@ const killedSessions = new Set<string>();
 let numbers = 0;
 let connected: TerminalPort | null = null;
 let texts: TerminalTexts = { exited: (code) => `[${code ?? "?"}]`, failed: (reason) => reason };
+
+export function projectScopeKey(serverId: string, projectId: string): string {
+  return `${serverId}\u0000project\u0000${projectId}`;
+}
 
 export function terminalPort(): TerminalPort | null {
   return typeof window !== "undefined" && window.codebot?.terminal ? window.codebot.terminal : null;
@@ -191,7 +196,7 @@ function keyHandler(term: Terminal, mac: boolean): (event: KeyboardEvent) => boo
   };
 }
 
-function createRuntime(scope: string, cwd: string | null): PaneRuntime {
+function createRuntime(scope: string, cwd: string | null, input: string | null): PaneRuntime {
   const mac = shortcutEnvironment().platform === "darwin";
   const term = new Terminal({
     allowProposedApi: false,
@@ -208,7 +213,7 @@ function createRuntime(scope: string, cwd: string | null): PaneRuntime {
   term.attachCustomKeyEventHandler(keyHandler(term, mac));
   const host = document.createElement("div");
   host.className = "terminal-host";
-  return { scope, cwd, sessionId: null, term, fit, host, opened: false, disposers: [] };
+  return { scope, cwd, sessionId: null, input, term, fit, host, opened: false, disposers: [] };
 }
 
 async function start(key: string, runtime: PaneRuntime): Promise<void> {
@@ -230,6 +235,9 @@ async function start(key: string, runtime: PaneRuntime): Promise<void> {
       if (runtime.sessionId) void port.write({ id: runtime.sessionId, data }).catch(() => undefined);
     });
     runtime.disposers.push(() => input.dispose());
+    const firstInput = runtime.input;
+    runtime.input = null;
+    if (firstInput) void port.write({ id: session.id, data: firstInput }).catch(() => undefined);
     setPanes((state) => {
       const pane = state[key];
       if (pane && pane.status === "starting") {
@@ -248,19 +256,19 @@ async function start(key: string, runtime: PaneRuntime): Promise<void> {
   }
 }
 
-function newPane(scope: string, cwd: string | null): string {
+function newPane(scope: string, cwd: string | null, input: string | null = null): string {
   numbers += 1;
   const key = `pane-${crypto.randomUUID()}`;
-  runtimes.set(key, createRuntime(scope, cwd));
+  runtimes.set(key, createRuntime(scope, cwd, input));
   setPanes((state) => {
     state[key] = { key, number: numbers, shell: "", status: "starting" };
   });
   return key;
 }
 
-export function openTerminalTab(scope: string, cwd: string | null): void {
+export function openTerminalTab(scope: string, cwd: string | null, input: string | null = null): void {
   ensureScope(scope);
-  const pane = newPane(scope, cwd);
+  const pane = newPane(scope, cwd, input);
   const tab = `tab-${crypto.randomUUID()}`;
   setScopes((state) => {
     const entry = state[scope];

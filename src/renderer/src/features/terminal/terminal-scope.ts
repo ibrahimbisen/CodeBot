@@ -1,12 +1,14 @@
-import { projectAgentWorkspace } from "@codebot/contracts/ipc";
+import { LOCAL_SERVER_ID, projectAgentWorkspace, projectFolders } from "@codebot/contracts/ipc";
 import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { usePlatform } from "../../platform";
 import { useAgents } from "../agents/agents-context";
 import { useConversationViewScope } from "../conversation/conversation-scope";
+import { devServersPort, stopDevServersIn } from "../dev-servers/dev-servers-store";
 import { useProjects } from "../projects/projects-context";
 import { useServers } from "../servers/servers-context";
 import {
   closeTerminalScope,
+  projectScopeKey,
   terminalPort,
   terminalScope,
   terminalScopesOfServer,
@@ -19,10 +21,6 @@ interface TerminalTarget {
 }
 
 const [currentTarget, setCurrentTarget] = createSignal<TerminalTarget | null>(null);
-
-function projectScopeKey(serverId: string, projectId: string): string {
-  return `${serverId}\u0000project\u0000${projectId}`;
-}
 
 function agentScopeKey(serverId: string, agentId: string): string {
   return `${serverId}\u0000agent\u0000${agentId}`;
@@ -93,6 +91,32 @@ export function closeTerminalsOfRemovedOwners(): void {
         ...agentIds.map((id) => agentScopeKey(server, id)),
       ]);
       for (const scope of terminalScopesOfServer(server)) if (!live.has(scope)) closeTerminalScope(scope);
+    },
+  );
+}
+
+const knownProjectFolders = new Set<string>();
+
+export function stopDevServersOfRemovedProjects(): void {
+  if (!devServersPort()) return;
+  const { activeServerId } = useServers();
+  const serverId = untrack(activeServerId);
+  if (serverId !== LOCAL_SERVER_ID) return;
+  const projects = useProjects();
+  createEffect(
+    () => ({
+      ready: projects.state.loaded,
+      folders: projects.visibleProjects().flatMap((project) => projectFolders(project)),
+    }),
+    ({ ready, folders }) => {
+      if (!ready) return;
+      const live = new Set(folders);
+      for (const folder of [...knownProjectFolders]) {
+        if (live.has(folder)) continue;
+        knownProjectFolders.delete(folder);
+        stopDevServersIn(folder);
+      }
+      for (const folder of live) knownProjectFolders.add(folder);
     },
   );
 }
