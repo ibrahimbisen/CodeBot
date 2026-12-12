@@ -46,6 +46,7 @@ mod prefs;
 mod quit;
 mod release_defaults;
 mod routes;
+mod screen_capture;
 // The deep links that go to a service of the core (Slack and Discord installs).
 mod service_links;
 mod shell;

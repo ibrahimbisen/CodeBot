@@ -173,6 +173,10 @@ impl ShellEffects for Effects {
         crate::browser::call(&self.app, shell::MAIN_LABEL, "browser:get-control-state", &[]).await.map_err(failed)
     }
 
+    fn screen_capture(&self) -> Option<Arc<dyn codebot_app_services::native_tools::ScreenCapture>> {
+        crate::screen_capture::shared(&self.app)
+    }
+
     fn downloads_folder(&self) -> Option<PathBuf> {
         // The test mode never writes into the user's Downloads: the save folder of the test run, else none.
         if self.test_mode {

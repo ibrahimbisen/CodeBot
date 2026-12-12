@@ -128,6 +128,18 @@ pub trait ShellEffects: Send + Sync {
     async fn browser_control_state(&self) -> Result<Value, ServiceError> {
         Err(ServiceError::not_ready())
     }
+
+    /// The screen capture of the agents' `capture_screen` and `list_capture_sources` (`options.screenCapture`);
+    /// `None` when this computer has none (the default).
+    fn screen_capture(&self) -> Option<std::sync::Arc<dyn crate::native_tools::ScreenCapture>> {
+        None
+    }
+
+    /// The page preview of the agents' `html_preview` (`options.visualPreview`); `None` when the shell cannot draw a
+    /// page off the screen (the default).
+    fn page_preview(&self) -> Option<std::sync::Arc<dyn crate::native_tools::PagePreview>> {
+        None
+    }
 }
 
 /// The effects of a core without a shell (and before the shell installs its own): not ready.

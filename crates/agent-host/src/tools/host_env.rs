@@ -713,6 +713,10 @@ impl ToolEnv for HostEnv {
         })
     }
 
+    fn screen_capture_tool<'a>(&'a self, _client: &'a dyn ToolClient, request: &'a ToolRequest, params: &'a Value) -> Fut<'a, Value> {
+        Box::pin(super::screen_capture::handle(self, request, params))
+    }
+
     fn rust_tool_owns<'a>(&'a self, tool: &'a str) -> Fut<'a, bool> {
         Box::pin(async move {
             let owned = self
