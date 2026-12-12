@@ -45,6 +45,7 @@ mod read_image;
 mod screen_capture;
 mod library;
 mod routines;
+pub mod workflows;
 pub mod browser;
 pub mod call;
 pub mod catalog;
@@ -196,6 +197,8 @@ pub struct Tools {
     gate: OnceLock<GateReader>,
     /// The app's own requests (the core's channel handlers) for the tools whose work is in the app ([`app::AppCalls`]).
     pub(crate) app: std::sync::RwLock<Option<std::sync::Arc<dyn app::AppCalls>>>,
+    /// The app's workflow service for the workflow tools ([`workflows::WorkflowTools`]).
+    pub(crate) workflows: std::sync::RwLock<Option<std::sync::Arc<dyn workflows::WorkflowTools>>>,
 }
 
 impl Tools {

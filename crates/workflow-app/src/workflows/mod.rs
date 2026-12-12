@@ -3,6 +3,7 @@
 //! [`register`] answers each channel of [`METHODS`] on a [`Workflows`]: the request is checked as Electron's
 //! `scopedHandler` / `scopedQueryHandler` do (`agentRequest`: the request, then the payload, then the server), then
 //! the local branch runs. Another server: "Remote server not found." (the Tauri shell has no remote workflow routes).
+pub mod agent_tools;
 pub mod contract;
 pub mod engine;
 pub mod file_export;

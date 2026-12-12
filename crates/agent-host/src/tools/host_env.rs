@@ -709,6 +709,8 @@ impl ToolEnv for HostEnv {
                 Some("organize_library") => {
                     Ok(super::library::organize(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
                 }
+                Some(tool) if super::names::WORKFLOW_TOOL_NAMES.contains(&tool) => super::workflows::handle(self, request, params, sender).await,
+                Some(super::names::WORKFLOW_ANSWER_TOOL) => super::workflows::answer(self, params, sender).await,
                 _ => super::env::gap("codebotTool"),
             }
         })

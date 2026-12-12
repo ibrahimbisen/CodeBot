@@ -228,7 +228,8 @@ pub fn is_workflow_graph(value: &Value) -> bool {
 
 // ------------------------------------------------------------------------------------------------ graph rules
 
-fn ports(kind: &str) -> (&'static [&'static str], &'static [&'static str]) {
+/// `WORKFLOW_PORTS[kind]`: the `(in, out)` port types.
+pub fn ports(kind: &str) -> (&'static [&'static str], &'static [&'static str]) {
     const ALL: &[&str] = &["text", "image", "file"];
     const TEXT: &[&str] = &["text"];
     const NONE: &[&str] = &[];
@@ -245,11 +246,16 @@ fn ports(kind: &str) -> (&'static [&'static str], &'static [&'static str]) {
 
 /// `workflowGraphProblem` of a checked graph: the problem key, if any.
 pub fn graph_problem(graph: &Value) -> Option<&'static str> {
+    graph_problem_at(graph).map(|(problem, _)| problem)
+}
+
+/// `workflowGraphProblemAt` of a checked graph: the problem key and its edge, if any.
+pub fn graph_problem_at(graph: &Value) -> Option<(&'static str, &Value)> {
     let nodes: Vec<&Value> = graph["nodes"].as_array().map(|nodes| nodes.iter().collect()).unwrap_or_default();
     let find = |id: &Value| nodes.iter().copied().find(|node| node["id"] == *id);
     let mut seen: HashSet<String> = HashSet::new();
     for edge in graph["edges"].as_array().into_iter().flatten() {
-        let (Some(from), Some(to)) = (find(&edge["from"]), find(&edge["to"])) else { return Some("port") };
+        let (Some(from), Some(to)) = (find(&edge["from"]), find(&edge["to"])) else { return Some(("port", edge)) };
         let (from_kind, to_kind) = (from["kind"].as_str().unwrap_or(""), to["kind"].as_str().unwrap_or(""));
         let ty = edge["type"].as_str().unwrap_or("");
         let branch = edge.get("branch");
@@ -262,8 +268,8 @@ pub fn graph_problem(graph: &Value) -> Option<&'static str> {
         } else {
             branch.is_some().then_some("branch")
         };
-        if problem.is_some() {
-            return problem;
+        if let Some(problem) = problem {
+            return Some((problem, edge));
         }
         let key = format!(
             "{}\u{0}{}\u{0}{ty}\u{0}{}",
@@ -272,7 +278,7 @@ pub fn graph_problem(graph: &Value) -> Option<&'static str> {
             branch.and_then(Value::as_str).unwrap_or("")
         );
         if !seen.insert(key) {
-            return Some("duplicate");
+            return Some(("duplicate", edge));
         }
     }
     None
