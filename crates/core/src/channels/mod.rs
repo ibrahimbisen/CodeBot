@@ -51,6 +51,7 @@ pub mod channel_folders;
 pub mod channel_memories;
 pub mod channel_routines;
 pub mod cloud_sync;
+pub mod claude_settings;
 pub mod computer_use;
 pub mod crm;
 pub mod custom_agents;
@@ -124,6 +125,7 @@ pub const GROUPS: &[&Group] = &[
     &background_processes::GROUP,
     &dev_servers::GROUP,
     &project_scripts::GROUP,
+    &claude_settings::GROUP,
     &leftover::GROUP,
     &slash_commands::GROUP,
     &skills::GROUP,

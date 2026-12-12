@@ -663,4 +663,5 @@ export const messages = defineMessages("error.provider", {
     "The OpenCode server has no models. Connect a model provider on the server (for example with `opencode auth login`), then try again.",
   "error.provider.opencodeRemoteWorkspaceOnly":
     "Workspace only does not work when OpenCode runs on another computer. Choose Full access in the agent settings, or start OpenCode on this computer.",
+  "error.provider.claudeSettingsUnavailable": "Claude Code settings are not available in this version of the app.",
 });

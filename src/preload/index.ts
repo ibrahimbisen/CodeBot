@@ -274,6 +274,11 @@ import {
   decodeBrowserDockPresentation,
   decodeBrowserDockShown,
 } from "./browser-dock-decoding";
+import {
+  decodeClaudePluginCommandResult,
+  decodeClaudePluginsState,
+  decodeClaudeSettingsOverview,
+} from "./claude-settings-decoding";
 import { clipboardFiles } from "./clipboard-files";
 import {
   decodeComputerUseHighlightPlacement,
@@ -1947,6 +1952,17 @@ const codebotApi: CodeBotDesktopApi = {
   projectScripts: bridgeGroup(IPC_ENDPOINTS.projectScripts, {
     get: decodeProjectScripts,
     save: decodeProjectScripts,
+  }),
+  claudeSettings: bridgeGroup(IPC_ENDPOINTS.claudeSettings, {
+    get: decodeClaudeSettingsOverview,
+    plugins: decodeClaudePluginsState,
+    saveHook: decodeVoid,
+    removeHook: decodeVoid,
+    setValue: decodeVoid,
+    setPluginEnabled: decodeVoid,
+    pluginCommand: decodeClaudePluginCommandResult,
+    saveFile: decodeVoid,
+    deleteFile: decodeVoid,
   }),
   hostBorrow: bridgeGroup(IPC_ENDPOINTS.hostBorrow, {
     getStatus: decodeHostBorrowStatusFromMain,

@@ -286,6 +286,19 @@ import type {
 } from "./ipc-chat-channels";
 import type { ClaudeChromeSetting } from "./ipc-claude-chrome";
 import type { ClaudeCompactWindowSetting } from "./ipc-claude-compact-window";
+import type {
+  ClaudeDeleteFileInput,
+  ClaudePluginCommandInput,
+  ClaudePluginCommandResult,
+  ClaudePluginsState,
+  ClaudeRemoveHookInput,
+  ClaudeSaveFileInput,
+  ClaudeSaveHookInput,
+  ClaudeSetPluginEnabledInput,
+  ClaudeSettingsOverview,
+  ClaudeSettingsProject,
+  ClaudeSetValueInput,
+} from "./ipc-claude-settings";
 import type { ClaudeUserSetupSetting } from "./ipc-claude-user-setup";
 import type { CloudSyncConnectInput, CloudSyncStatus } from "./ipc-cloud-sync";
 import type {
@@ -2351,6 +2364,17 @@ export const IPC_ENDPOINTS = {
     get: request<ProjectScriptsFolder, ProjectScripts>()("project-scripts:get"),
     save: request<SaveProjectScriptsInput, ProjectScripts>()("project-scripts:save"),
   },
+  claudeSettings: {
+    get: request<ClaudeSettingsProject, ClaudeSettingsOverview>()("claude-settings:get"),
+    plugins: request<ClaudeSettingsProject, ClaudePluginsState>()("claude-settings:plugins"),
+    saveHook: request<ClaudeSaveHookInput, void>()("claude-settings:save-hook"),
+    removeHook: request<ClaudeRemoveHookInput, void>()("claude-settings:remove-hook"),
+    setValue: request<ClaudeSetValueInput, void>()("claude-settings:set-value"),
+    setPluginEnabled: request<ClaudeSetPluginEnabledInput, void>()("claude-settings:set-plugin-enabled"),
+    pluginCommand: request<ClaudePluginCommandInput, ClaudePluginCommandResult>()("claude-settings:plugin-command"),
+    saveFile: request<ClaudeSaveFileInput, void>()("claude-settings:save-file"),
+    deleteFile: request<ClaudeDeleteFileInput, void>()("claude-settings:delete-file"),
+  },
   hostBorrow: {
     getStatus: scopedQuery<HostBorrowStatus, "required">()("host-borrow:get-status"),
     setPool: scopedRequest<PersonPoolInput, HostBorrowStatus, "required">()("host-borrow:set-pool"),
@@ -2438,6 +2462,7 @@ export const IPC_GROUP_PATHS = {
   terminal: "terminal",
   devServers: "devServers",
   projectScripts: "projectScripts",
+  claudeSettings: "claudeSettings",
   hostBorrow: "hostBorrow",
 } as const satisfies { readonly [Group in keyof IpcEndpoints]: string | null };
 

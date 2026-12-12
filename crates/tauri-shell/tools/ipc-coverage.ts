@@ -232,6 +232,11 @@ const GROUPS: Readonly<Record<string, GroupPlan>> = {
   terminal: { owner: "shell (`terminal.rs`)", rust: "all", note: "the project terminals: a login shell in a PTY" },
   devServers: { owner: "agent-host (`dev_servers.rs`)", rust: "all", note: "background dev servers of the projects" },
   projectScripts: { owner: "agent-host (`project_scripts.rs`)", rust: "all", note: "`.codebot/actions.json`" },
+  claudeSettings: {
+    owner: "agent-host (`claude_settings.rs`)",
+    rust: "all",
+    note: "Claude Code hooks, plugins, subagents and output styles",
+  },
   hostBorrow: { owner: "core", rust: "none", note: "`host-borrow-service.ts`" },
 };
 
@@ -311,6 +316,7 @@ const WORKERS: Readonly<Record<string, string>> = {
   terminal: "TERMINAL",
   devServers: "DEVSERVERS",
   projectScripts: "DEVSERVERS",
+  claudeSettings: "CLAUDESETTINGS",
   hostBorrow: "SRV1",
 };
 
