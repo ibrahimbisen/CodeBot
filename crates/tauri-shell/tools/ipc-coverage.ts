@@ -230,6 +230,8 @@ const GROUPS: Readonly<Record<string, GroupPlan>> = {
   replies: { owner: "core (preference files)", rust: "none" },
   velm: { owner: "velm-host", rust: "all" },
   terminal: { owner: "shell (`terminal.rs`)", rust: "all", note: "the project terminals: a login shell in a PTY" },
+  devServers: { owner: "agent-host (`dev_servers.rs`)", rust: "all", note: "background dev servers of the projects" },
+  projectScripts: { owner: "agent-host (`project_scripts.rs`)", rust: "all", note: "`.codebot/actions.json`" },
   hostBorrow: { owner: "core", rust: "none", note: "`host-borrow-service.ts`" },
 };
 
@@ -307,6 +309,8 @@ const WORKERS: Readonly<Record<string, string>> = {
   replies: "PREFS",
   velm: "VC",
   terminal: "TERMINAL",
+  devServers: "DEVSERVERS",
+  projectScripts: "DEVSERVERS",
   hostBorrow: "SRV1",
 };
 

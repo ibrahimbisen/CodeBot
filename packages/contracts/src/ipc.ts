@@ -64,6 +64,7 @@ export * from "./ipc-crm";
 export * from "./ipc-custom-agents";
 export * from "./ipc-custom-providers";
 export * from "./ipc-desktop-apis";
+export * from "./ipc-dev-servers";
 export * from "./ipc-dynamic-island";
 export * from "./ipc-endpoints";
 export * from "./ipc-events";

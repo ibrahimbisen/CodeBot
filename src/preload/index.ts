@@ -317,6 +317,14 @@ import {
   decodeCrmSettings,
 } from "./crm-decoding";
 import {
+  decodeDevServer,
+  decodeDevServerList,
+  decodeDevServerLogs,
+  decodeDevServerOutput,
+  decodeDevServersChanged,
+  decodeProjectScripts,
+} from "./dev-server-decoding";
+import {
   decodeDynamicIslandAction,
   decodeDynamicIslandGeometry,
   decodeDynamicIslandPreference,
@@ -1918,6 +1926,21 @@ const codebotApi: CodeBotDesktopApi = {
     reset: decodeVoid,
     data: decodeTerminalData,
     exit: decodeTerminalExit,
+  }),
+  devServers: bridgeGroup(IPC_ENDPOINTS.devServers, {
+    list: decodeDevServerList,
+    start: decodeDevServer,
+    stop: decodeDevServer,
+    restart: decodeDevServer,
+    remove: decodeVoid,
+    logs: decodeDevServerLogs,
+    stopFolder: decodeVoid,
+    changed: decodeDevServersChanged,
+    output: decodeDevServerOutput,
+  }),
+  projectScripts: bridgeGroup(IPC_ENDPOINTS.projectScripts, {
+    get: decodeProjectScripts,
+    save: decodeProjectScripts,
   }),
   hostBorrow: bridgeGroup(IPC_ENDPOINTS.hostBorrow, {
     getStatus: decodeHostBorrowStatusFromMain,
