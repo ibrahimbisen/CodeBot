@@ -10,6 +10,13 @@
 //!
 //! An AppKit local event monitor is the `before-input-event` of the Tauri shell: it sees each key event of the app
 //! before the window, the web view and the menu, and can drop it.
+//!
+//! The same monitor gives ⌘Z, ⇧⌘Z and ⌘Y to the page first ([`is_undo_chord`]). The `unstable` Tauri feature makes
+//! the main web view a wry child web view, whose `performKeyEquivalent:` answers NO, so AppKit gave these keys to the
+//! Edit menu's Undo and Redo (`undo:` of the web view's text editor) and the page never saw them: a board (Velm, the
+//! workflow canvas) could not undo. The monitor sends the key to the web view's `keyDown:`. A page that takes it
+//! (`preventDefault`) runs its own undo; else WebKit sends the same event back through `NSApp`, the monitor lets it
+//! pass, and the menu undoes the text, as in Safari and Electron.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -47,6 +54,20 @@ pub fn is_quit_shortcut(input: &Input) -> bool {
     }
     let latin = input.key.len() == 1 && input.key.chars().all(|c| c.is_ascii_lowercase());
     input.key == "q" || (input.code_is_q && !latin)
+}
+
+/// `kVK_ANSI_Z` and `kVK_ANSI_Y`: the keys of ⌘Z and ⌘Y on a layout without Latin letters.
+const KEY_CODE_Z: u16 = 6;
+const KEY_CODE_Y: u16 = 16;
+
+/// ⌘Z, ⇧⌘Z or ⌘Y (no ⌃, no ⌥): an undo or redo key that the page gets before the Edit menu.
+pub fn is_undo_chord(input: &Input, key_code: u16) -> bool {
+    if !input.key_down || !input.meta || input.control || input.alt {
+        return false;
+    }
+    let latin = input.key.len() == 1 && input.key.chars().all(|c| c.is_ascii_lowercase());
+    let (z, y) = if latin { (input.key == "z", input.key == "y") } else { (key_code == KEY_CODE_Z, key_code == KEY_CODE_Y) };
+    z || (y && !input.shift)
 }
 
 /// What the shortcut asks the app to do.
@@ -240,15 +261,18 @@ pub use macos::{blur, install};
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod macos {
+    use std::cell::RefCell;
     use std::ptr::NonNull;
     use std::sync::Mutex;
 
     use block2::RcBlock;
+    use objc2::Message;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
     use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType};
     use tauri::{AppHandle, Manager};
 
-    use super::{Context, Effect, Input, QuitShortcut, is_quit_shortcut, now_ms};
-    use crate::shell;
+    use super::{Context, Effect, Input, QuitShortcut, is_quit_shortcut, now_ms};    use crate::shell;
 
     static SHORTCUT: Mutex<Option<QuitShortcut>> = Mutex::new(None);
 
@@ -355,6 +379,38 @@ mod macos {
         run(app, effects);
     }
 
+    thread_local! {
+        /// The last undo or redo key sent to a web view: WebKit sends it back through `NSApp` when the page did not
+        /// take it, and then it goes on to the menu.
+        static FORWARDED: RefCell<Option<Retained<NSEvent>>> = const { RefCell::new(None) };
+    }
+
+    /// Sends an undo or redo key of an app window to its focused web view first (see the module notes). True when
+    /// the key went there (the monitor drops it; the menu gets it later if the page does not take it).
+    fn forward_undo_chord(app: &AppHandle, event: &NSEvent, input: &Input) -> bool {
+        if !super::is_undo_chord(input, event.keyCode()) {
+            return false;
+        }
+        let again = FORWARDED.with(|slot| slot.borrow().as_ref().is_some_and(|last| std::ptr::eq::<NSEvent>(&**last, event)));
+        if again {
+            return false;
+        }
+        let Some(label) = app_window_label(app, event) else { return false };
+        let Some(window) = app.get_webview_window(&label) else { return false };
+        let Ok(ns_window) = window.ns_window() else { return false };
+        let Some(ns_window) = (unsafe { ns_window.cast::<AnyObject>().as_ref() }) else { return false };
+        let responder: *mut AnyObject = unsafe { objc2::msg_send![ns_window, firstResponder] };
+        let Some(responder) = (unsafe { responder.as_ref() }) else { return false };
+        let Some(web_view) = AnyClass::get(c"WKWebView") else { return false };
+        let is_web_view: bool = unsafe { objc2::msg_send![responder, isKindOfClass: web_view] };
+        if !is_web_view {
+            return false;
+        }
+        FORWARDED.with(|slot| *slot.borrow_mut() = Some(event.retain()));
+        let _: () = unsafe { objc2::msg_send![responder, keyDown: event] };
+        true
+    }
+
     /// The key monitor of the app (once, at the start).
     pub fn install(app: &AppHandle) {
         let handle = app.clone();
@@ -362,6 +418,9 @@ mod macos {
             let pointer = event.as_ptr();
             let event = unsafe { event.as_ref() };
             let Some(input) = input_of(event) else { return pointer };
+            if forward_undo_chord(&handle, event, &input) {
+                return std::ptr::null_mut();
+            }
             match app_window_label(&handle, event) {
                 Some(label) => {
                     let context = context(&handle, &label);
@@ -409,6 +468,20 @@ mod tests {
         assert!(!is_quit_shortcut(&Input { shift: true, ..press("q", false) }));
         assert!(!is_quit_shortcut(&Input { meta: false, ..press("q", false) }));
         assert!(!is_quit_shortcut(&release("q")));
+    }
+
+    #[test]
+    fn the_undo_chords_are_command_z_shift_command_z_and_command_y() {
+        assert!(is_undo_chord(&press("z", false), 6));
+        assert!(is_undo_chord(&Input { shift: true, ..press("z", false) }, 6), "redo");
+        assert!(is_undo_chord(&press("y", false), 16), "redo");
+        assert!(!is_undo_chord(&Input { shift: true, ..press("y", false) }, 16));
+        assert!(is_undo_chord(&Input { key: "я".into(), ..press("z", false) }, 6), "another keyboard layout");
+        assert!(!is_undo_chord(&Input { key: "x".into(), ..press("x", false) }, 6), "a Latin layout puts another letter there");
+        assert!(!is_undo_chord(&Input { alt: true, ..press("z", false) }, 6));
+        assert!(!is_undo_chord(&Input { control: true, ..press("z", false) }, 6));
+        assert!(!is_undo_chord(&Input { meta: false, ..press("z", false) }, 6));
+        assert!(!is_undo_chord(&release("z"), 6));
     }
 
     #[test]
