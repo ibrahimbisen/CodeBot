@@ -319,6 +319,27 @@ impl ToolEnv for HostEnv {
         Box::pin(super::api_keys::api_key_tool(self, client, request, params))
     }
 
+    // ------------------------------------------------------------------ MCP servers ([`super::mcp_servers`])
+    fn mcp_server_tool<'a>(&'a self, _client: &'a dyn ToolClient, request: &'a ToolRequest, params: &'a Value) -> Fut<'a, Value> {
+        Box::pin(super::mcp_servers::mcp_server_tool(self, request, params))
+    }
+
+    fn search_sign_ins<'a>(&'a self, agent_id: &'a str, params: &'a Value) -> Fut<'a, Vec<Value>> {
+        Box::pin(async move { Ok(super::mcp_servers::search_sign_ins(self, agent_id, params).await) })
+    }
+
+    fn user_mcp_tool<'a>(&'a self, _client: &'a dyn ToolClient, request: &'a ToolRequest, params: &'a Value) -> Fut<'a, Option<Value>> {
+        Box::pin(super::mcp_servers::user_mcp_tool(self, request, params))
+    }
+
+    fn mcp_servers_list(&self) -> Res<Option<Vec<Value>>> {
+        super::mcp_servers::list_json(&self.host).map(Some)
+    }
+
+    fn mcp_servers_for_agent(&self, agent_id: &str) -> Res<Option<Vec<Value>>> {
+        Ok(Some(super::mcp_servers::for_agent_json(&self.host, agent_id)))
+    }
+
     // ------------------------------------------------------------------ routines ([`super::routines`])
     fn routines_list_for(&self, agent_id: &str) -> Res<Vec<Value>> {
         Ok(super::routines::list_for(&self.host, agent_id))

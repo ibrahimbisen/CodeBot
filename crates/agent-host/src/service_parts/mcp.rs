@@ -181,6 +181,12 @@ fn filter_for_agent(
         .collect()
 }
 
+/// `mcpAgentAccess?.(mcpServerId, agentId) ?? true`: the `allowsAgent` of the tool router's MCP servers.
+pub fn allows_agent(host: &AgentHost, mcp_server_id: &str, agent_id: &str) -> bool {
+    let access = host.parts().mcp.agent_access.read().unwrap_or_else(PoisonError::into_inner).clone();
+    access.is_none_or(|allows| allows(mcp_server_id, agent_id))
+}
+
 // ---------------------------------------------------------------- the AgentService methods
 
 /// `listMcpServers()`.
