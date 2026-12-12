@@ -17,7 +17,7 @@ use crate::desktop::{Desktop, SystemDesktop};
 use crate::error::{Error, Result, text};
 use crate::file_map::FileMapRefresher;
 use crate::files::{CreateInput, Files, ListInput, PathInput, RenameInput, Scope, WriteInput};
-use crate::git::{CommitInput, DiffInput, Git, LogInput, SlowRefs, StatusInput};
+use crate::git::{ActionInput, CommitInput, DiffInput, Git, LogInput, RunInput, SlowRefs, StatusInput};
 use crate::local_server::{RestartTracker, RunningServer, SpawnSpec, find_free_port, port_is_open};
 use crate::paths::{Root, resolve_roots};
 use crate::watch::{Notification, Watchers};
@@ -132,6 +132,13 @@ fn subscriber(params: &Value) -> Result<String> {
         None | Some(Value::Null) => Ok(WATCH_SUBSCRIBER.to_owned()),
         Some(Value::String(id)) if !id.is_empty() && id.encode_utf16().count() <= MAX_SUBSCRIBER => Ok(id.clone()),
         Some(_) => Err(Error::InvalidParams("subscriber must be a window id.".into())),
+    }
+}
+
+fn local_only(params: &Value) -> Result<()> {
+    match params.get("serverId").and_then(Value::as_str) {
+        None | Some(LOCAL_SERVER_ID) => Ok(()),
+        Some(_) => Err(Error::Other("This server does not support commit and push from the app yet.".into())),
     }
 }
 
@@ -361,6 +368,18 @@ impl Workspace {
                 let checkpoints = self.checkpoints(&params);
                 out(blocking(move || checkpoints.restore(folder.as_deref(), &input.scope.agent_id, &input.id)).await?)
             }
+            "explorer:git-action-plan" => {
+                local_only(&params)?;
+                let input: Scoped<ActionInput> = payload(&params)?;
+                let roots = self.roots_of(&params, &input.scope.agent_id).await?;
+                out(self.git(&params).action_plan(&roots, &input.rest).await?)
+            }
+            "explorer:git-action-run" => {
+                local_only(&params)?;
+                let input: Scoped<RunInput> = payload(&params)?;
+                let roots = self.roots_of(&params, &input.scope.agent_id).await?;
+                out(self.git(&params).action_run(&roots, &input.rest).await?)
+            }
             "workspace:file-map.refresh" => {
                 #[derive(Deserialize)]
                 struct Input {
@@ -501,6 +520,8 @@ pub fn register(registry: &mut Registry, workspace: Arc<Workspace>) {
         "explorer:git-diff",
         "explorer:checkpoints",
         "explorer:checkpoint-restore",
+        "explorer:git-action-plan",
+        "explorer:git-action-run",
         "workspace:explorer.release",
         "workspace:file-map.refresh",
         "workspace:file-map.build",

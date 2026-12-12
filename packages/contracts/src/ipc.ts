@@ -15,6 +15,7 @@ export * from "./ipc-agent-colors";
 export * from "./ipc-agent-dock";
 export * from "./ipc-agent-events";
 export * from "./ipc-agent-folders";
+export * from "./ipc-agent-git-text";
 export * from "./ipc-agent-identity";
 export * from "./ipc-agent-import";
 export * from "./ipc-agent-instructions";

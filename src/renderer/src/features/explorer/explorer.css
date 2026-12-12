@@ -919,3 +919,35 @@
 .explorer-git-more.ui-button {
   margin: var(--codebot-space-1) var(--codebot-space-3);
 }
+
+.git-actions-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--codebot-space-1);
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0 var(--codebot-space-3) var(--codebot-space-2);
+}
+
+.custom-provider-dialog.git-actions-dialog {
+  width: min(600px, 100%);
+}
+
+.git-actions-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-3);
+}
+
+.git-actions-state {
+  display: flex;
+  align-items: center;
+  gap: var(--codebot-space-2);
+  padding: var(--codebot-space-4) 0;
+}
+
+.git-actions-message {
+  font-family: var(--codebot-font-mono);
+}

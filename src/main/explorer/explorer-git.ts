@@ -23,6 +23,7 @@ import {
 } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 import { isPathInside } from "../../backend/path-containment";
+import { createExplorerGitActions } from "./explorer-git-actions";
 import { ExplorerRefused, isMissing, resolveInside, resolveNearest } from "./explorer-paths";
 import { decodeText } from "./explorer-text";
 
@@ -89,6 +90,7 @@ interface Repository {
 interface RunOptions {
   maxBuffer?: number;
   timeout?: number;
+  limit?: number;
 }
 
 function gitText(value: string): string {
@@ -375,7 +377,7 @@ export function createExplorerGit({
           }, GIT_KILL_GRACE_MS).unref();
           settle(() => fail(timedOut(cwd)));
         },
-        Math.min(options.timeout ?? timeoutMs, timeoutMs),
+        options.limit ?? Math.min(options.timeout ?? timeoutMs, timeoutMs),
       );
     });
   }
@@ -667,5 +669,12 @@ export function createExplorerGit({
     );
   }
 
-  return { status, log, commitFiles, diff };
+  const actions = createExplorerGitActions({
+    run,
+    repository: (input) => repository(input, true),
+    unavailable: (error) => (error instanceof GitUnavailable ? error.state : null),
+    ...(searchPath ? { searchPath } : {}),
+  });
+
+  return { status, log, commitFiles, diff, actionPlan: actions.plan, actionRun: actions.run };
 }

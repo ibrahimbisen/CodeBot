@@ -41,6 +41,7 @@ pub const GROUP: Group = Group {
         "agent:save-profile", // RT-WIRE3-B
         "agent:generate-profile", // AGENT-MODEL
         "agent:ask-side-question", // AGENT-MODEL
+        "agent:draft-git-text",
         "agent:create", // GAPS2
         "agent:save-skill-suggestion", // GAPS2
         "host:get-analytics", // GAPS2

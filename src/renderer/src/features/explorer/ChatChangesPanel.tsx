@@ -21,6 +21,7 @@ import type { ExplorerPort } from "./explorer-port";
 import { acquireExplorerSession, explorerGitRepository } from "./explorer-session";
 import { explorerGitChangeText } from "./explorer-text";
 import type { ExplorerDiffTarget } from "./explorer-types";
+import { GitActionsBar, type GitActionTarget } from "./GitActionsBar";
 
 const STAT_CONCURRENCY = 8;
 const STAT_LIMIT = 400;
@@ -141,6 +142,24 @@ export function ChatChangesPanel(props: ChatChangesPanelProps): JSX.Element {
   );
 
   const shown = () => (mode() === "chat" ? found() : uncommitted());
+  const actionTarget = createMemo((): GitActionTarget | null => {
+    const items = shown();
+    const first = items[0];
+    if (!first) return null;
+    const same = items.filter((item) => item.root === first.root && item.repository === first.repository);
+    return {
+      root: first.root,
+      repository: first.repository,
+      paths:
+        mode() === "chat"
+          ? same.flatMap((item) =>
+              item.file.originalPath ? [item.file.path, item.file.originalPath] : [item.file.path],
+            )
+          : null,
+      count: same.length,
+      others: same.length < items.length,
+    };
+  });
   const waiting = () => session.state.status !== "ready" || !session.state.gitLoaded || (mode() === "chat" && busy());
 
   function open(item: ChangedFile): void {
@@ -256,6 +275,7 @@ export function ChatChangesPanel(props: ChatChangesPanelProps): JSX.Element {
           </div>
         </Match>
         <Match when={true}>
+          <GitActionsBar serverId={props.serverId} scope={props.scope} target={actionTarget()} />
           <Show when={mode() === "chat"}>
             <p class="explorer-git-note">{t("explorer.chat.note")}</p>
           </Show>

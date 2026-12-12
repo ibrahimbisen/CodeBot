@@ -6,6 +6,8 @@ import {
   isExplorerEntry,
   isExplorerEntryOrNull,
   isExplorerFile,
+  isExplorerGitActionPlan,
+  isExplorerGitActionResult,
   isExplorerGitCommitFiles,
   isExplorerGitDiff,
   isExplorerGitLog,
@@ -31,3 +33,5 @@ export const decodeExplorerCheckpointRestore = guardedDecoder(
   isExplorerCheckpointRestoreResult,
   "explorer checkpoint restore",
 );
+export const decodeExplorerGitActionPlan = guardedDecoder(isExplorerGitActionPlan, "explorer git action plan");
+export const decodeExplorerGitActionResult = guardedDecoder(isExplorerGitActionResult, "explorer git action result");

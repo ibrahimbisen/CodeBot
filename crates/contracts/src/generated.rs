@@ -215,6 +215,22 @@ pub struct AgentIpcRequestExplorerCreateInput {
     pub payload: ExplorerCreateInput,
 }
 
+/// TS: AgentIpcRequest<ExplorerGitActionInput>
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentIpcRequestExplorerGitActionInput {
+    #[serde(rename = "serverId")]
+    pub server_id: String,
+    pub payload: ExplorerGitActionInput,
+}
+
+/// TS: AgentIpcRequest<ExplorerGitActionRunInput>
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentIpcRequestExplorerGitActionRunInput {
+    #[serde(rename = "serverId")]
+    pub server_id: String,
+    pub payload: ExplorerGitActionRunInput,
+}
+
 /// TS: AgentIpcRequest<ExplorerGitCommitInput>
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentIpcRequestExplorerGitCommitInput {
@@ -1147,6 +1163,90 @@ pub struct ExplorerFileVersion {
     pub size: f64,
 }
 
+/// TS: ExplorerGitActionInput
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplorerGitActionInput {
+    pub paths: Option<Vec<String>>,
+    pub scope: ExplorerScope,
+    pub root: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+}
+
+/// TS: ExplorerGitActionPlan
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplorerGitActionPlan {
+    pub state: ExplorerGitStatusState,
+    pub repository: Option<String>,
+    pub branch: Option<String>,
+    #[serde(rename = "defaultBranch")]
+    pub default_branch: Option<String>,
+    pub upstream: Option<String>,
+    pub remote: Option<String>,
+    #[serde(rename = "webUrl")]
+    pub web_url: Option<String>,
+    pub hooks: Vec<ExplorerGitActionPlanHooksItem>,
+    pub gh: ExplorerGitActionPlanGh,
+    pub diff: String,
+}
+
+/// TS: "ready" | "signed-out" | "missing"
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ExplorerGitActionPlanGh {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "signed-out")]
+    SignedOut,
+    #[serde(rename = "missing")]
+    Missing,
+}
+
+/// TS: "pre-commit" | "commit-msg" | "pre-push" | "post-commit"
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ExplorerGitActionPlanHooksItem {
+    #[serde(rename = "pre-commit")]
+    PreCommit,
+    #[serde(rename = "commit-msg")]
+    CommitMsg,
+    #[serde(rename = "pre-push")]
+    PrePush,
+    #[serde(rename = "post-commit")]
+    PostCommit,
+}
+
+/// TS: ExplorerGitActionResult
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplorerGitActionResult {
+    pub commit: String,
+    pub branch: Option<String>,
+    pub pushed: bool,
+    #[serde(rename = "upstreamSet")]
+    pub upstream_set: bool,
+    #[serde(rename = "pullRequestUrl")]
+    pub pull_request_url: Option<String>,
+    #[serde(rename = "compareUrl")]
+    pub compare_url: Option<String>,
+    #[serde(rename = "pullRequestError")]
+    pub pull_request_error: Option<String>,
+}
+
+/// TS: ExplorerGitActionRunInput
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplorerGitActionRunInput {
+    pub message: String,
+    pub branch: Option<String>,
+    pub push: bool,
+    #[serde(rename = "pushToDefault")]
+    pub push_to_default: bool,
+    #[serde(rename = "pullRequest")]
+    pub pull_request: Option<ExplorerGitPullRequestInput>,
+    pub paths: Option<Vec<String>>,
+    pub scope: ExplorerScope,
+    pub root: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+}
+
 /// TS: ExplorerGitBranch
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExplorerGitBranch {
@@ -1297,6 +1397,13 @@ pub struct ExplorerGitLogInput {
     pub root: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
+}
+
+/// TS: ExplorerGitPullRequestInput
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplorerGitPullRequestInput {
+    pub title: String,
+    pub body: String,
 }
 
 /// TS: ExplorerGitStatus
@@ -2074,6 +2181,8 @@ pub const ENDPOINTS: &[EndpointInfo] = &[
     EndpointInfo { group: "explorer", name: "gitDiff", channel: "explorer:git-diff", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerGitDiffInput", result: "ExplorerGitDiff" },
     EndpointInfo { group: "explorer", name: "listCheckpoints", channel: "explorer:checkpoints", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerScope", result: "ExplorerCheckpointList" },
     EndpointInfo { group: "explorer", name: "restoreCheckpoint", channel: "explorer:checkpoint-restore", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerCheckpointRestoreInput", result: "ExplorerCheckpointRestoreResult" },
+    EndpointInfo { group: "explorer", name: "gitActionPlan", channel: "explorer:git-action-plan", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerGitActionInput", result: "ExplorerGitActionPlan" },
+    EndpointInfo { group: "explorer", name: "gitActionRun", channel: "explorer:git-action-run", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerGitActionRunInput", result: "ExplorerGitActionResult" },
     EndpointInfo { group: "app", name: "getAppInfo", channel: "app:get-info", kind: EndpointKind::Request, scoped: false, payload: "()", result: "AppInfo" },
     EndpointInfo { group: "app", name: "getSetupState", channel: "app:get-setup-state", kind: EndpointKind::Request, scoped: false, payload: "()", result: "AppSetupState" },
     EndpointInfo { group: "app", name: "saveSetup", channel: "app:save-setup", kind: EndpointKind::Request, scoped: false, payload: "SaveSetupInput", result: "AppSetupState" },
@@ -2217,6 +2326,10 @@ pub fn check_endpoint_json(channel: &str, result: bool, value: &serde_json::Valu
         ("explorer:checkpoints", true) => parse::<ExplorerCheckpointList>(value),
         ("explorer:checkpoint-restore", false) => parse::<AgentIpcRequestExplorerCheckpointRestoreInput>(value),
         ("explorer:checkpoint-restore", true) => parse::<ExplorerCheckpointRestoreResult>(value),
+        ("explorer:git-action-plan", false) => parse::<AgentIpcRequestExplorerGitActionInput>(value),
+        ("explorer:git-action-plan", true) => parse::<ExplorerGitActionPlan>(value),
+        ("explorer:git-action-run", false) => parse::<AgentIpcRequestExplorerGitActionRunInput>(value),
+        ("explorer:git-action-run", true) => parse::<ExplorerGitActionResult>(value),
         ("app:get-info", false) => parse::<()>(value),
         ("app:get-info", true) => parse::<AppInfo>(value),
         ("app:get-setup-state", false) => parse::<()>(value),
