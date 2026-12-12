@@ -714,6 +714,15 @@ import type {
   UpdateHostIdentityInput,
   UpdateTeamMemberInput,
 } from "./ipc-team-host";
+import type {
+  OpenTerminalInput,
+  ResizeTerminalInput,
+  TerminalData,
+  TerminalExit,
+  TerminalSession,
+  TerminalSessionRef,
+  WriteTerminalInput,
+} from "./ipc-terminal";
 import type { VaultImportResult, VaultSaveInput, VaultSecretRequest, VaultState, VaultTwoStepCodes } from "./ipc-vault";
 import type {
   VelmBoardRef,
@@ -2278,6 +2287,15 @@ export const IPC_ENDPOINTS = {
     openRequested: event<VelmPendingOpen>()("velm:open-requested"),
     flushRequested: event<VelmFlushRequest>()("velm:flush-requested"),
   },
+  terminal: {
+    open: request<OpenTerminalInput, TerminalSession>()("terminal:open"),
+    write: request<WriteTerminalInput, void>()("terminal:write"),
+    resize: request<ResizeTerminalInput, void>()("terminal:resize"),
+    kill: request<TerminalSessionRef, void>()("terminal:kill"),
+    reset: request<undefined, void>()("terminal:reset"),
+    data: event<TerminalData>()("terminal:data"),
+    exit: event<TerminalExit>()("terminal:exit"),
+  },
   hostBorrow: {
     getStatus: scopedQuery<HostBorrowStatus, "required">()("host-borrow:get-status"),
     setPool: scopedRequest<PersonPoolInput, HostBorrowStatus, "required">()("host-borrow:set-pool"),
@@ -2362,6 +2380,7 @@ export const IPC_GROUP_PATHS = {
   explorer: "explorer",
   replies: "replies",
   velm: "velm",
+  terminal: "terminal",
   hostBorrow: "hostBorrow",
 } as const satisfies { readonly [Group in keyof IpcEndpoints]: string | null };
 

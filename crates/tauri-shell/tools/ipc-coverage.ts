@@ -229,6 +229,7 @@ const GROUPS: Readonly<Record<string, GroupPlan>> = {
   explorer: { owner: "workspace", rust: "all" },
   replies: { owner: "core (preference files)", rust: "none" },
   velm: { owner: "velm-host", rust: "all" },
+  terminal: { owner: "shell (`terminal.rs`)", rust: "all", note: "the project terminals: a login shell in a PTY" },
   hostBorrow: { owner: "core", rust: "none", note: "`host-borrow-service.ts`" },
 };
 
@@ -305,6 +306,7 @@ const WORKERS: Readonly<Record<string, string>> = {
   explorer: "WS",
   replies: "PREFS",
   velm: "VC",
+  terminal: "TERMINAL",
   hostBorrow: "SRV1",
 };
 
@@ -565,6 +567,8 @@ for (const channel of stringsOfConst("crates/tauri-shell/src/routes.rs", "CHANNE
   tauriRequests.set(channel, "shell `routes.rs`");
 for (const channel of stringsOfConst("crates/tauri-shell/src/browser.rs", "CHANNELS"))
   tauriRequests.set(channel, "shell `browser.rs`");
+for (const channel of stringsOfConst("crates/tauri-shell/src/terminal.rs", "CHANNELS"))
+  tauriRequests.set(channel, "shell `terminal.rs`");
 // SHELL-FEAT's app channels (`features::handles`, called by main.rs): behavior preference, update feed, pending links.
 for (const channel of stringsOfConst("crates/tauri-shell/src/features/mod.rs", "CHANNELS"))
   tauriRequests.set(channel, "shell `features/`");

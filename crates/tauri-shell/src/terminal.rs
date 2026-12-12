@@ -7,15 +7,16 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use serde_json::{Value, json};
 use tauri::{AppHandle, Window, WindowEvent};
 
-pub const OPEN: &str = "terminal:open";
-pub const WRITE: &str = "terminal:write";
-pub const RESIZE: &str = "terminal:resize";
-pub const KILL: &str = "terminal:kill";
-pub const RESET: &str = "terminal:reset";
-pub const DATA: &str = "terminal:data";
-pub const EXIT: &str = "terminal:exit";
+const DATA: &str = "terminal:data";
+const EXIT: &str = "terminal:exit";
 
-pub const CHANNELS: &[&str] = &[OPEN, WRITE, RESIZE, KILL, RESET];
+pub const CHANNELS: &[&str] = &[
+    "terminal:open",
+    "terminal:write",
+    "terminal:resize",
+    "terminal:kill",
+    "terminal:reset",
+];
 
 const READ_CHUNK: usize = 64 * 1024;
 const MAX_WRITE: usize = 1024 * 1024;
@@ -47,11 +48,11 @@ pub async fn call(
 ) -> Result<Value, String> {
     let first = args.first().cloned().unwrap_or(Value::Null);
     match channel {
-        OPEN => open(app, label, &first),
-        WRITE => write(label, &first).map(|()| Value::Null),
-        RESIZE => resize(label, &first).map(|()| Value::Null),
-        KILL => kill(label, &first).map(|()| Value::Null),
-        RESET => {
+        "terminal:open" => open(app, label, &first),
+        "terminal:write" => write(label, &first).map(|()| Value::Null),
+        "terminal:resize" => resize(label, &first).map(|()| Value::Null),
+        "terminal:kill" => kill(label, &first).map(|()| Value::Null),
+        "terminal:reset" => {
             close_window(label);
             Ok(Value::Null)
         }
