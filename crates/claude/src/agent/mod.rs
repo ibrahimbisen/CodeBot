@@ -301,6 +301,7 @@ pub(crate) struct Runtime {
     pub applied_ultracode: bool,
     pub workflow_tools: bool,
     pub applied_fast_mode: Option<bool>,
+    pub permission_mode: String,
     pub fast_mode_disabled_reason: Option<String>,
     pub query: Arc<Query>,
     pub active_turn: Option<ActiveTurn>,
@@ -894,6 +895,7 @@ impl ClaudeAgentClient {
                 applied_ultracode: plan.ultracode,
                 workflow_tools: plan.ultracode,
                 applied_fast_mode: None,
+                permission_mode: "default".into(),
                 fast_mode_disabled_reason: None,
                 query: query.clone(),
                 active_turn: None,
@@ -938,7 +940,7 @@ impl ClaudeAgentClient {
 
     async fn open_turn(&self, thread_id: &str, params: &Value) -> Result<Value, ClaudeFailure> {
         let inner = &self.inner;
-        let (query, model_change, effort_change, fast_change) = {
+        let (query, model_change, effort_change, fast_change, permission_change) = {
             let mut state = inner.lock();
             let sdk_model = options::str_param(params, "model").map(|model| Inner::sdk_model(&state, model));
             let selected_effort = {
@@ -976,12 +978,16 @@ impl ClaudeAgentClient {
                 .filter(|p| p.contains_key("serviceTier"))
                 .map(|p| p.get("serviceTier") == Some(&json!(CLAUDE_FAST_SERVICE_TIER)))
                 .filter(|fast| Some(*fast) != runtime.applied_fast_mode);
+            let permission_change = options::str_param(params, "permissionMode")
+                .filter(|mode| matches!(*mode, "plan" | "default"))
+                .filter(|mode| *mode != runtime.permission_mode)
+                .map(str::to_string);
             let query = runtime.query.clone();
             let model_change = if model_changed { requested_model.map(|m| (m.to_string(), sdk_model.unwrap_or_default())) } else { None };
             if let Some(runtime) = state.threads.get_mut(thread_id) {
                 runtime.context_request += 1;
             }
-            (query, model_change, effort_change, fast_change)
+            (query, model_change, effort_change, fast_change, permission_change)
         };
         if let Some((model, sdk_model)) = model_change {
             query
@@ -1011,6 +1017,12 @@ impl ClaudeAgentClient {
             query.control(json!({"subtype": "apply_flag_settings", "settings": {"fastMode": fast}}), Duration::from_secs(60)).await.map_err(other)?;
             if let Some(runtime) = inner.lock().threads.get_mut(thread_id) {
                 runtime.applied_fast_mode = Some(fast);
+            }
+        }
+        if let Some(mode) = permission_change {
+            query.control(json!({"subtype": "set_permission_mode", "mode": mode}), Duration::from_secs(60)).await.map_err(other)?;
+            if let Some(runtime) = inner.lock().threads.get_mut(thread_id) {
+                runtime.permission_mode = mode;
             }
         }
         let mut state = inner.lock();

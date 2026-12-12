@@ -1,0 +1,4 @@
+### Added
+
+- Settings > Claude Code. See and change the hooks, plugins, subagents and output styles that Claude Code reads, from your user settings (`~/.claude`) and from a project (`.claude/settings.json`, `.claude/settings.local.json`, `.claude/agents`, `.claude/output-styles`). Each item shows its scope. Add, edit and delete hooks, turn all hooks of a scope off, turn plugins on and off, install, update and uninstall plugins and add or remove marketplaces (with the `claude plugin` command), create, edit and delete subagents and output styles, and choose the active output style. The app keeps a copy of each file before its first change. A warning shows when "Claude user setup" is off, because Claude then does not use your user items.
+- Plan mode for Claude chats. Turn on Plan in the composer, and the next messages of that chat start in Claude's plan mode. When Claude has a plan, you approve it, ask for changes, or stop planning.

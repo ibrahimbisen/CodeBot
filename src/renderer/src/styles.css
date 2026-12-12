@@ -62,6 +62,7 @@
 @import "@xterm/xterm/css/xterm.css";
 @import "./features/terminal/terminal.css";
 @import "./features/dev-servers/dev-servers.css";
+@import "./features/claude-code/claude-code.css";
 @import "./features/schedule/schedule.css";
 @import "@codebot/ui/components/search-picker.css";
 @import "@codebot/ui/features/tasks/tasks.css";

@@ -42,6 +42,7 @@ import { createEffect, createSignal, Show, untrack } from "solid-js";
 import { useI18n } from "../../i18n-context";
 import { usePlatform } from "../../platform";
 import { useAdvancedFeatures } from "../advanced/advanced-features-context";
+import { SettingsClaudeCodeTab } from "../claude-code/SettingsClaudeCodeTab";
 import { ComputerUseSetup } from "../computer-use/ComputerUseSetup";
 import type { CodexLiveAccess } from "../speech/codex-live-access";
 import { UpdateServerSetting } from "../updates/UpdateServerSetting";
@@ -179,6 +180,7 @@ export function SettingsModal(props: SettingsModalProps) {
         (value === "agent-dock" && agentDockShown()) ||
         (value === "computer-use" && advancedFeatures.enabled("computerUse")) ||
         value === "advanced-features" ||
+        (value === "claude-code" && props.chatWindow !== true) ||
         (value === "velm" && velmShown()) ||
         value === "profile" ||
         value === "cloud-sync" ||
@@ -371,6 +373,14 @@ export function SettingsModal(props: SettingsModalProps) {
         <Show when={velmShown()}>
           <Tabs.Content value="velm" class="settings-modal-tab-panel" data-tab="velm">
             <SettingsVelmTab onOpenVelm={velmActions.open} />
+          </Tabs.Content>
+        </Show>
+
+        <Show when={props.chatWindow !== true}>
+          <Tabs.Content value="claude-code" class="settings-modal-tab-panel" data-tab="claude-code">
+            <Show when={activeTab() === "claude-code"}>
+              <SettingsClaudeCodeTab />
+            </Show>
           </Tabs.Content>
         </Show>
 

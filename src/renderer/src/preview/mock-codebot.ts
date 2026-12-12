@@ -252,6 +252,7 @@ import { createMockAuth, type MockAuthOptions } from "./mock-auth";
 import { createMockBitwardenConnector } from "./mock-bitwarden-connector";
 import { createMockBrowser, type MockBrowserOptions } from "./mock-browser";
 import { createMockChannels, type MockChannelSeed } from "./mock-channels";
+import { createMockClaudeSettings } from "./mock-claude-settings";
 import { createMockCloudSync } from "./mock-cloud-sync";
 import { type MockCrmSeed, mockCrm } from "./mock-crm";
 import { createMockDevServers } from "./mock-dev-servers";
@@ -4054,6 +4055,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     velm: createMockVelm(),
     terminal: createMockTerminal(),
     ...createMockDevServers(),
+    ...createMockClaudeSettings(),
   };
 
   return {

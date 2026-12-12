@@ -85,6 +85,7 @@ import { browserIpcHandlers } from "./ipc/browser-handlers";
 import { channelFolderIpcHandlers } from "./ipc/channel-folder-handlers";
 import { channelMemoryIpcHandlers } from "./ipc/channel-memory-handlers";
 import { channelRoutineIpcHandlers } from "./ipc/channel-routine-handlers";
+import { claudeSettingsIpcHandlers } from "./ipc/claude-settings-handlers";
 import { cloudSyncIpcHandlers } from "./ipc/cloud-sync-handlers";
 import { computerUseIpcHandlers } from "./ipc/computer-use-handlers";
 import { crmIpcHandlers } from "./ipc/crm-handlers";
@@ -933,6 +934,7 @@ function registerIpcHandlers({
       ...macAutomationIpcHandlers({ platform: process.platform }),
       ...terminalIpcHandlers(),
       ...devServerIpcHandlers(),
+      ...claudeSettingsIpcHandlers(),
       ...backgroundProcessIpcHandlers({
         platform: process.platform,
         agents: () => service.listAgents(),
