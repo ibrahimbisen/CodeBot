@@ -736,5 +736,26 @@ export function createMockExplorer(): CodeBotDesktopApi["explorer"] {
         tooLarge: false,
       };
     },
+    gitActionPlan: async ({ root }) => ({
+      state: root === PROJECT ? "ready" : "not-repository",
+      repository: root === PROJECT ? PROJECT : null,
+      branch: root === PROJECT ? "main" : null,
+      defaultBranch: root === PROJECT ? "main" : null,
+      upstream: null,
+      remote: root === PROJECT ? "origin" : null,
+      webUrl: root === PROJECT ? "https://github.com/example/shop" : null,
+      hooks: [],
+      gh: "missing",
+      diff: root === PROJECT ? " M src/cart.ts\n" : "",
+    }),
+    gitActionRun: async ({ push, pullRequest, branch }) => ({
+      commit: "0123456789abcdef0123456789abcdef01234567",
+      branch: branch ?? "main",
+      pushed: push,
+      upstreamSet: push,
+      pullRequestUrl: null,
+      compareUrl: pullRequest ? `https://github.com/example/shop/compare/main...${branch ?? "main"}?expand=1` : null,
+      pullRequestError: null,
+    }),
   };
 }

@@ -54,6 +54,7 @@ import type {
   BrowseAgentFoldersInput,
   ChooseAgentFolderInput,
 } from "./ipc-agent-folders";
+import type { DraftGitTextInput, GitTextDraft } from "./ipc-agent-git-text";
 import type { AvatarColor, ClientAgentModelOption } from "./ipc-agent-identity";
 import type {
   AgentImportPreview,
@@ -370,6 +371,10 @@ import type {
   ExplorerDirectory,
   ExplorerEntry,
   ExplorerFile,
+  ExplorerGitActionInput,
+  ExplorerGitActionPlan,
+  ExplorerGitActionResult,
+  ExplorerGitActionRunInput,
   ExplorerGitCommitFiles,
   ExplorerGitCommitInput,
   ExplorerGitDiff,
@@ -1693,6 +1698,7 @@ export const IPC_ENDPOINTS = {
     generateProfile: scopedRequest<GenerateAgentProfileInput, AgentProfileDraft>()("agent:generate-profile"),
     saveProfile: scopedRequest<SaveAgentProfileInput, SaveAgentProfileResult>()("agent:save-profile"),
     askSideQuestion: scopedRequest<AskSideQuestionInput, string>()("agent:ask-side-question"),
+    draftGitText: scopedRequest<DraftGitTextInput, GitTextDraft>()("agent:draft-git-text"),
     saveSkillSuggestion: scopedRequest<SaveSkillSuggestionInput, SaveSkillSuggestionResult>()(
       "agent:save-skill-suggestion",
     ),
@@ -2256,6 +2262,12 @@ export const IPC_ENDPOINTS = {
       "explorer:git-commit-files",
     ),
     gitDiff: scopedRequest<ExplorerGitDiffInput, ExplorerGitDiff, "required">()("explorer:git-diff"),
+    gitActionPlan: scopedRequest<ExplorerGitActionInput, ExplorerGitActionPlan, "required">()(
+      "explorer:git-action-plan",
+    ),
+    gitActionRun: scopedRequest<ExplorerGitActionRunInput, ExplorerGitActionResult, "required">()(
+      "explorer:git-action-run",
+    ),
   },
   replies: {
     getRule: scopedQuery<ReplyRuleSettings>()("replies:get-rule"),

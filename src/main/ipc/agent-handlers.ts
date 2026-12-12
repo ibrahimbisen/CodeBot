@@ -24,6 +24,7 @@ import {
   parseAskSideQuestion,
   parseChannelCommand,
   parseChannelRead,
+  parseDraftGitText,
   parseGenerateAgentProfile,
   parseHostAnalyticsInput,
   parseLocalBrowserSecretResponse,
@@ -831,6 +832,12 @@ export function agentIpcHandlers({
               timeoutMs: 150_000,
             }),
           );
+        },
+      }),
+      draftGitText: scopedHandler(parseDraftGitText, {
+        local: (input) => runCauseEffect(service.draftGitText(input)),
+        remote: () => {
+          throw new Error(sourceText("error.explorer.gitActionRemote"));
         },
       }),
       saveSkillSuggestion: scopedHandler(parseSaveSkillSuggestion, {

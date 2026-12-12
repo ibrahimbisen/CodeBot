@@ -2687,6 +2687,12 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         sectionId: input.draft?.sectionId ?? null,
       }),
       askSideQuestion: async (input) => `You asked: ${input.question}`,
+      draftGitText: async (input) => ({
+        message: "Update the cart total",
+        branch: input.branch ? "fix/cart-total" : null,
+        title: input.pullRequest ? "Update the cart total" : null,
+        body: input.pullRequest ? "- Update the cart total." : null,
+      }),
       saveSkillSuggestion: async () => ({ saved: false }),
       saveProfile: async (input) => {
         const agent = input.agentId

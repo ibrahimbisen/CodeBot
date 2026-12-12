@@ -138,7 +138,7 @@ fn subscriber(params: &Value) -> Result<String> {
 fn local_only(params: &Value) -> Result<()> {
     match params.get("serverId").and_then(Value::as_str) {
         None | Some(LOCAL_SERVER_ID) => Ok(()),
-        Some(_) => Err(Error::Other("This server does not support this action.".into())),
+        Some(_) => Err(Error::Other("This server does not support commit and push from the app yet.".into())),
     }
 }
 
