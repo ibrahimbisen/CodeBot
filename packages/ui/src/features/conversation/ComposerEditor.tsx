@@ -119,6 +119,15 @@ interface ComposerEditorProps {
   onSlashScreen?: ((screen: SlashCommandScreen) => void) | undefined;
   onValueChange: (value: string) => void;
   onSubmit: () => void;
+  /**
+   * ArrowUp on the first line or ArrowDown on the last line, with no picker open. Returns the text to show, or
+   * undefined to keep the normal caret move. `caretAtStart` is true when the caret is at offset 0.
+   */
+  onHistory?:
+    | ((direction: "previous" | "next", value: string, caretAtStart: boolean) => string | undefined)
+    | undefined;
+  /** Mod+S. Returns the text to show (for example "" after the draft was stashed), or undefined to do nothing. */
+  onStash?: ((value: string) => string | undefined) | undefined;
   onSteer?: (() => void) | undefined;
   onSteerQueued?: (() => void) | undefined;
   sendShortcut?: SendShortcut | undefined;
@@ -1024,6 +1033,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
     }
     ensureEditorSelection();
 
+    if (handleHistoryKey(event) || handleStashKey(event)) return;
+
     if (event.key === "Backspace" && removeTrailingLineBreak()) {
       event.preventDefault();
       return;
@@ -1060,6 +1071,43 @@ export function ComposerEditor(props: ComposerEditorProps) {
       event.preventDefault();
       props.onSubmit();
     }
+  }
+
+  function replaceEditorValue(value: string) {
+    if (!editor) return;
+    setAttachmentTooltip(null);
+    renderEditorValue(editor, value, tagSources(), attachmentTokenActions);
+    placeCaretAtEnd(editor);
+    setMention(null);
+    emitValue();
+  }
+
+  function handleHistoryKey(event: KeyboardEvent): boolean {
+    if (!editor || !props.onHistory || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return false;
+    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || mention()) return false;
+    const selection = readEditorSelection(editor);
+    if (!selection || selection.anchor !== selection.focus) return false;
+    const text = editorText(editor);
+    const previous = event.key === "ArrowUp";
+    const onEdgeLine = previous
+      ? !text.slice(0, selection.focus).includes("\n")
+      : !text.slice(selection.focus).replace(/\n$/u, "").includes("\n");
+    if (!onEdgeLine) return false;
+    const next = props.onHistory(previous ? "previous" : "next", serializeEditor(editor), selection.focus === 0);
+    if (next === undefined) return false;
+    event.preventDefault();
+    replaceEditorValue(next);
+    return true;
+  }
+
+  function handleStashKey(event: KeyboardEvent): boolean {
+    if (!editor || !props.onStash || event.key.toLocaleLowerCase() !== "s") return false;
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
+    event.preventDefault();
+    if (event.repeat) return true;
+    const next = props.onStash(serializeEditor(editor));
+    if (next !== undefined) replaceEditorValue(next);
+    return true;
   }
 
   function removeTrailingLineBreak(): boolean {

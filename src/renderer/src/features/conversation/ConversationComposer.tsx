@@ -73,6 +73,13 @@ import { createComposerResize } from "./composer-resize";
 import { useConversationController } from "./conversation-controller-context";
 import { composerDraftKey } from "./conversation-keys";
 import { useConversationViewScope } from "./conversation-scope";
+import {
+  createPromptHistoryBrowser,
+  popPromptStash,
+  promptStash,
+  pushPromptStash,
+  recordPrompt,
+} from "./prompt-history";
 import { conversationOwnerId, currentConversationTarget } from "./stores/composer-store";
 
 const NEW_CHAT_COMMANDS: ReadonlySet<string> = new Set(["/clear", "/new", "/reset"]);
@@ -274,6 +281,29 @@ export function ConversationComposer() {
       : undefined;
   const newChat = () =>
     props.agent && props.onClearAgentContext ? { agent: props.agent, start: props.onClearAgentContext } : undefined;
+  const promptScope = () => currentChatConversationKey() ?? "";
+  const promptHistory = createPromptHistoryBrowser(promptScope);
+  // Mod+S: a draft with text goes to the stash and the box clears; an empty box takes the newest stashed draft back.
+  const stashDraft = (value: string): string | undefined => {
+    if (value.trim()) {
+      if (!pushPromptStash(value)) return undefined;
+      promptHistory.reset();
+      toast.success(t("composer.stash.saved", { shortcut: props.platform === "darwin" ? "⌘S" : "Ctrl+S" }));
+      return "";
+    }
+    return popPromptStash();
+  };
+  // The stash button: take the newest stashed draft back. A draft with text in the box goes to the stash first.
+  const restoreStashedDraft = () => {
+    const text = popPromptStash();
+    if (text === undefined) return;
+    const current = currentDraft().text;
+    if (current.trim()) pushPromptStash(current);
+    promptHistory.reset();
+    updateCurrentDraft({ text });
+    updateTeamTyping(text);
+    setComposerFocusRequest((value) => value + 1);
+  };
   const submitOrStartNewChat = () => {
     const draft = currentDraft();
     const sideQuestionText = sideQuestionCommand();
@@ -290,6 +320,8 @@ export function ConversationComposer() {
       draft.attachments.length > 0 ||
       !NEW_CHAT_COMMANDS.has(draft.text.trim().toLowerCase())
     ) {
+      recordPrompt(promptScope(), draft.text);
+      promptHistory.reset();
       submitComposer();
       return;
     }
@@ -946,6 +978,8 @@ export function ConversationComposer() {
                 updateTeamTyping(text);
               }}
               onSubmit={submitOrStartNewChat}
+              onHistory={editingDeliveryId() ? undefined : promptHistory.navigate}
+              onStash={editingDeliveryId() ? undefined : stashDraft}
               onSteer={steerOnTab()}
               onSteerQueued={steers() ? steerHold.steerNext() : sendNextQueuedNow()}
               sendShortcut={deviceSendShortcut(props.platform)}
@@ -995,6 +1029,18 @@ export function ConversationComposer() {
               newChat={newChatMenuItem()}
             />
             <div class="composer-primary-actions">
+              <Show when={promptStash().length > 0 && !editingDeliveryId()}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  class="composer-stash-button"
+                  title={t("composer.stash.restoreHint")}
+                  onClick={restoreStashedDraft}
+                >
+                  {t("composer.stash.restore", { count: promptStash().length })}
+                </Button>
+              </Show>
               <Show when={contextUsageView(context())}>
                 {(usage) => (
                   <ContextUsageMeter newChat={newChat()} compact={props.onCompactAgentContext} usage={usage()} />
