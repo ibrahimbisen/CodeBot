@@ -217,6 +217,15 @@ impl Git {
     }
 
     async fn program(&self, program: &str, cwd: &Path, args: &[&str], limit: Duration) -> Option<Program> {
+        for candidate in program_candidates(program) {
+            if let Some(result) = self.program_at(&candidate, cwd, args, limit).await {
+                return Some(result);
+            }
+        }
+        None
+    }
+
+    async fn program_at(&self, program: &str, cwd: &Path, args: &[&str], limit: Duration) -> Option<Program> {
         let mut command = Command::new(program);
         command
             .args(args)
@@ -470,6 +479,19 @@ impl Git {
             Err(Failure::Error(error)) => Err(error),
         }
     }
+}
+
+fn program_candidates(program: &str) -> Vec<String> {
+    let mut list = vec![program.to_owned()];
+    if cfg!(target_os = "macos") || cfg!(target_os = "linux") {
+        for folder in ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/bin"] {
+            let path = Path::new(folder).join(program);
+            if path.is_file() {
+                list.push(s(&path));
+            }
+        }
+    }
+    list
 }
 
 #[cfg(unix)]
