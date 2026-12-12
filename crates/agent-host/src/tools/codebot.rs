@@ -398,6 +398,8 @@ pub async fn handle_codebot_tool(cx: &Cx<'_>, request: &ToolRequest, params: &Va
         return match tool {
             "react_to_user_message" => super::messages::react(cx, params, sender).await,
             "pin_message" => super::messages::pin(cx, params, sender).await,
+            "send_message" => super::send::send_message(cx, params, sender).await,
+            "interrupt_agent" => super::interrupt::handle(cx, params, sender).await,
             _ => family().await,
         };
     }

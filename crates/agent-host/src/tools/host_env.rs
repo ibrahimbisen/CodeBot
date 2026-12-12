@@ -19,8 +19,8 @@ use tokio_util::sync::CancellationToken;
 /// The services of one request: the host and the provider client of the request (none for the ports of the Rust tools
 /// engine, which read only what needs no client).
 pub struct HostEnv {
-    host: Arc<AgentHost>,
-    client: Option<SharedClient>,
+    pub(super) host: Arc<AgentHost>,
+    pub(super) client: Option<SharedClient>,
 }
 
 impl HostEnv {
@@ -82,7 +82,7 @@ fn decode_link(row: &Value) -> Result<Option<Value>, String> {
     })))
 }
 
-fn failed(error: crate::error::AgentError) -> ToolError {
+pub(super) fn failed(error: crate::error::AgentError) -> ToolError {
     ToolError::Failed(error.message)
 }
 
@@ -321,6 +321,37 @@ impl ToolEnv for HostEnv {
 
     fn answer_return(&self, answered: &[String], recipients: &[String]) -> Res<Option<Value>> {
         Ok(self.mailbox(|mailbox| mailbox.answer_return(answered, recipients)))
+    }
+
+    fn enqueue<'a>(&'a self, input: &'a Value) -> Fut<'a, Value> {
+        Box::pin(self.enqueue_message(input))
+    }
+
+    fn steer_agent_message<'a>(&'a self, recipient_agent_id: &'a str, delivery_id: &'a str) -> Fut<'a, Option<String>> {
+        Box::pin(std::future::ready(self.steer_message(recipient_agent_id, delivery_id)))
+    }
+
+    fn ensure_snapshot(&self, agent_id: &str, thread_id: &str) -> Res<Value> {
+        self.sender_snapshot(agent_id, thread_id)
+    }
+
+    fn sync_mailbox_messages(&self, snapshot: &Value) -> Res<Value> {
+        Ok(self.synced_snapshot(snapshot))
+    }
+
+    fn emit_conversation(&self, snapshot: &Value) -> Res<()> {
+        self.emit_snapshot(snapshot)
+    }
+
+    fn interrupt_agent<'a>(
+        &'a self,
+        params: &'a Value,
+        agent_id: &'a str,
+        reason: Option<&'a str>,
+        caller: &'a str,
+        requester_ids: &'a [String],
+    ) -> Fut<'a, Value> {
+        Box::pin(self.interrupt_agent_tool(params, agent_id, reason, caller, requester_ids))
     }
 
     fn emit_queue(&self, agent_id: &str) -> Res<()> {

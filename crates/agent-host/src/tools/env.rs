@@ -558,6 +558,18 @@ pub trait ToolEnv {
     fn request_new_chat(&self, agent_id: &str) -> Res<()> {
         gap("hooks.requestNewChat")
     }
+    /// `AgentInterruptTool.handle` after its argument checks: the queued messages of the caller are cancelled, and the
+    /// turn that the target runs for the caller's messages stops.
+    fn interrupt_agent<'a>(
+        &'a self,
+        params: &'a Value,
+        agent_id: &'a str,
+        reason: Option<&'a str>,
+        caller: &'a str,
+        requester_ids: &'a [String],
+    ) -> Fut<'a, Value> {
+        ready(gap("agentInterruptTool"))
+    }
     /// `hooks.steerAgentMessage(recipientAgentId, deliveryId)`: the `AgentMessageSteer` (null is `None`).
     fn steer_agent_message<'a>(&'a self, recipient_agent_id: &'a str, delivery_id: &'a str) -> Fut<'a, Option<String>> {
         ready(gap("hooks.steerAgentMessage"))

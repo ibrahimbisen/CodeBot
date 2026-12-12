@@ -395,7 +395,7 @@ pub async fn interrupt_turn_in(host: &Arc<AgentHost>, agent_id: &str, turn_id: &
 }
 
 /// `client.request(method, params, decodeRecordResponse)` on a provider client of the port table.
-async fn provider_request(
+pub(crate) async fn provider_request(
     host: &Arc<AgentHost>,
     client: &crate::ports::SharedClient,
     method: &str,
