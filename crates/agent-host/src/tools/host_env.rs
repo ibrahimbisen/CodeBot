@@ -33,7 +33,12 @@ impl HostEnv {
         Self { host: Arc::clone(host), client: None }
     }
 
-    fn shared_client(&self) -> Res<&SharedClient> {
+    /// The host (the profile tools, [`super::profile`]).
+    pub(super) fn host(&self) -> &Arc<AgentHost> {
+        &self.host
+    }
+
+    pub(super) fn shared_client(&self) -> Res<&SharedClient> {
         self.client.as_ref().ok_or_else(|| ToolError::Failed("No client for the tool request.".to_string()))
     }
 
@@ -547,7 +552,15 @@ impl ToolEnv for HostEnv {
     ) -> Fut<'a, Value> {
         Box::pin(async move {
             match params.get("tool").and_then(Value::as_str) {
-                Some("create_agent") => self.create_agent_tool(request, params, sender).await,
+                Some("create_agent") => {
+                    if let Some(refused) = super::profile::refused_model_choice(self, request, params, sender).await? {
+                        return Ok(refused);
+                    }
+                    self.create_agent_tool(request, params, sender).await
+                }
+                Some(tool @ ("list_models" | "read_agent" | "update_profile" | "update_agents")) => {
+                    super::profile::handle(self, request, params, sender, tool).await
+                }
                 _ => super::env::gap("codebotTool"),
             }
         })

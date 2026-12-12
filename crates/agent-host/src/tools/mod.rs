@@ -45,6 +45,7 @@ pub mod interrupt;
 pub mod messages;
 pub mod names;
 pub mod prelude;
+pub mod profile;
 pub mod request;
 pub mod schema;
 pub mod send;

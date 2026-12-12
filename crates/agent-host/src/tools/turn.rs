@@ -31,14 +31,18 @@ fn remote_member_in(env: &dyn ToolEnv, message_id: &str) -> Res<bool> {
 
 /// `#requestedByPerson(agentId, turnId, threadId)`.
 pub fn requested_by_person(cx: &Cx<'_>, agent_id: &str, turn_id: &str, thread_id: &str) -> Res<bool> {
-    let env = cx.env;
+    requested_by_person_in(cx.env, agent_id, turn_id, thread_id)
+}
+
+/// `#requestedByPerson(agentId, turnId, threadId)` with only the services.
+pub fn requested_by_person_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str, thread_id: &str) -> Res<bool> {
     let execution = env.public_thread_id(agent_id, thread_id)?;
     let deliveries = env.find_deliveries_by_turn(agent_id, turn_id)?;
     if deliveries.is_empty() {
         return Ok(false);
     }
     for context in &deliveries {
-        if sender_kind(context) != "user" || remote_member(cx, delivery_text(context, "messageId"))? {
+        if sender_kind(context) != "user" || remote_member_in(env, delivery_text(context, "messageId"))? {
             return Ok(false);
         }
     }
