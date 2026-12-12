@@ -14,6 +14,9 @@ name = "codebot_agent_host"
 path = "src/lib.rs"
 
 [dependencies]
+# read_image: decode, turn upright and fit a PNG or JPEG for the model (replaces Electron nativeImage).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+base64 = "0.22"
 codebot-app-services = { path = "../app-services" }
 codebot-bridge = { path = "../bridge" }
 # The UI block rules of the router's cards (AGENT-TOOLS: `tools`).

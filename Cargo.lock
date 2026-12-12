@@ -878,6 +878,7 @@ name = "codebot-agent-host"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "codebot-app-services",
  "codebot-bridge",
@@ -896,6 +897,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "icu_collator",
+ "image",
  "jiff 1.1.0",
  "libc",
  "nix 0.30.1",
