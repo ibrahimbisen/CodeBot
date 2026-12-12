@@ -386,6 +386,17 @@ impl ToolEnv for HostEnv {
         Box::pin(async move { Ok(super::routines::handle_tool(self, params, agent_id, requested_by_person).await) })
     }
 
+    fn routine_flow_tool<'a>(&'a self, params: &'a Value, agent_id: &'a str) -> Fut<'a, Option<Value>> {
+        Box::pin(async move {
+            let agent_ids: HashSet<String> = self
+                .list_agents()?
+                .iter()
+                .filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_owned))
+                .collect();
+            super::routine_flows::handle_tool(self, params, agent_id, &agent_ids)
+        })
+    }
+
     fn resume_after_run_pause(&self, pause: &Value, params: &Value) -> Res<String> {
         Ok(super::routines::resume_after_run_pause(self, pause, params))
     }
