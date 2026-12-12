@@ -1,4 +1,4 @@
-import type { ExplorerGitChange } from "@codebot/contracts/ipc";
+import type { ExplorerCheckpointKind, ExplorerGitChange } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 
 const GIT_CHANGE_TEXT = {
@@ -13,4 +13,16 @@ const GIT_CHANGE_TEXT = {
 
 export function explorerGitChangeText(change: ExplorerGitChange): (typeof GIT_CHANGE_TEXT)[ExplorerGitChange] {
   return GIT_CHANGE_TEXT[change];
+}
+
+const CHECKPOINT_KIND_TEXT = {
+  "turn-start": "explorer.checkpoints.kind.turnStart",
+  "turn-end": "explorer.checkpoints.kind.turnEnd",
+  safety: "explorer.checkpoints.kind.safety",
+} as const satisfies Record<ExplorerCheckpointKind, AppTextKey>;
+
+export function explorerCheckpointKindText(
+  kind: ExplorerCheckpointKind,
+): (typeof CHECKPOINT_KIND_TEXT)[ExplorerCheckpointKind] {
+  return CHECKPOINT_KIND_TEXT[kind];
 }
