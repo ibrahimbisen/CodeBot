@@ -8,6 +8,7 @@ import { useText } from "@codebot/ui/text";
 import { Portal } from "@solidjs/web";
 import { createEffect, Show } from "solid-js";
 import { deviceQuoteShortcut } from "../../send-shortcut-preference";
+import { ConversationTerminal } from "../terminal/ConversationTerminal";
 import { agentFolderCalls } from "./agent-folders-port";
 import { ConversationComposer } from "./ConversationComposer";
 import { ConversationHeader } from "./ConversationHeader";
@@ -142,6 +143,7 @@ export function ConversationView(props: ConversationProps) {
 
         <ConversationTimeline />
         <ConversationComposer />
+        <ConversationTerminal />
         <Show when={sideThreadOpen()}>
           <ConversationThread />
         </Show>
