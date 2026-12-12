@@ -379,6 +379,16 @@ export const messages = defineMessages("chat", {
   "chat.menu.copy": "Copy message",
   "chat.menu.react": "React",
   "chat.menu.branch": "Branch from here",
+  "chat.menu.rewind": "Rewind to here",
+  "chat.rewind.title": "Rewind to this message?",
+  "chat.rewind.withFiles":
+    "This message and all later messages are deleted from the chat. The files in the project folder go back to the checkpoint from {time}. A checkpoint of the current files is saved first, so you can undo the file change in Changes & Git. The agent can still remember the deleted messages.",
+  "chat.rewind.chatOnly":
+    "This message and all later messages are deleted from the chat. There is no file checkpoint before this message, so the files do not change. The agent can still remember the deleted messages.",
+  "chat.rewind.loading": "Looking for a file checkpoint…",
+  "chat.rewind.confirm": "Rewind",
+  "chat.rewind.pending": "Rewinding…",
+  "chat.rewind.failed": "The chat could not be rewound.",
   "chat.menu.markUnread": "Mark unread",
   "chat.menu.pin": "Pin",
   "chat.menu.unpin": "Unpin",

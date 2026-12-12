@@ -57,6 +57,7 @@ import { useChannels } from "../channels/channels-context";
 import { useConnectors } from "../connectors/connectors-context";
 import { useCustomAgents } from "../custom-agents/custom-agents-context";
 import { useCustomProviders } from "../custom-providers/custom-providers-context";
+import { explorerPort } from "../explorer/explorer-port";
 import { useProjects } from "../projects/projects-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import {
@@ -81,6 +82,7 @@ import { createComposerReturnFocus } from "./composer-return-focus";
 import { useConversation } from "./conversation-context";
 import { useConversationController } from "./conversation-controller-context";
 import { messagePromptRequestKey, promptRequestKey } from "./conversation-keys";
+import { createConversationRewind } from "./conversation-rewind";
 import type { ConversationFolderProject, ConversationThreads } from "./conversation-types";
 import {
   createAgentMessageDeleteAccess,
@@ -425,6 +427,17 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     return agentId ? deleteAgentMessage(agentId, messageId) : Promise.resolve();
   };
   const deleteMessageAction = () => (messageDeleteSupported() ? deleteActiveAgentMessage : undefined);
+  const conversationRewind = createConversationRewind({
+    agentId: () => activeAgent()?.id,
+    serverId: () => activeServer()?.id ?? LOCAL_SERVER_ID,
+    messages: () => conversations[activeAgent()?.id ?? ""]?.messages ?? [],
+    port: explorerPort,
+    deleteMessage: (agentId, messageId) => deleteAgentMessage(agentId, messageId),
+  });
+  const rewindAction = () =>
+    messageDeleteSupported() && (activeServer()?.id ?? LOCAL_SERVER_ID) === LOCAL_SERVER_ID
+      ? conversationRewind
+      : undefined;
   const messagePinsAction = () => (activeServerSupportsCapability(MESSAGE_PINS_CAPABILITY) ? messagePins : undefined);
   const searchThreadsAction = () =>
     activeServerSupportsCapability(THREAD_MESSAGE_SEARCH_CAPABILITY) ? searchActiveAgentThreads : undefined;
@@ -692,6 +705,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
         }
         onDeleteMessage={deleteMessageAction()}
         canDeleteMessage={canDeleteAgentMessage}
+        rewind={rewindAction()}
         messagePins={messagePinsAction()}
         sendToChannel={sendToChannel()}
         onLoadOlder={() => void loadOlderAgentMessages()}

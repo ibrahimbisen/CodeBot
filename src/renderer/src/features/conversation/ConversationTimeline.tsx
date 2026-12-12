@@ -77,12 +77,14 @@ import { ApprovalCard, preloadConversationCards, QuestionPromptBubble, UiBlockPr
 import { useConversationController } from "./conversation-controller-context";
 import { conversationPort } from "./conversation-port";
 import { isIncomingAgentMessage } from "./conversation-read-state";
+import { canRewindToMessage } from "./conversation-rewind";
 import { conversationRuntime } from "./conversation-runtime";
 import { useConversationViewScope } from "./conversation-scope";
 import { MarketplaceSuggestionChatCard, marketplaceSuggestionKnown } from "./MarketplaceSuggestionChatCard";
 import { McpSignInChatCard } from "./McpSignInChatCard";
 import { useMessageBackdropAction, watchAgentBackdrops } from "./message-backdrop";
 import { createMessageImageFiles, decodedPath } from "./message-image-files";
+import { RewindMessageDialog } from "./RewindMessageDialog";
 import { RoutineChatCard } from "./RoutineChatCard";
 import { createChatWebhookRoutines, RoutineWebhookChatCard } from "./RoutineWebhookChatCard";
 import { createRoutineRunFailures, type RoutineRunFailureSource } from "./routine-run-failures";
@@ -255,6 +257,11 @@ export function ConversationTimeline() {
     return () => setDeleteTargetId(message.id);
   };
   const deleteMessage = (messageId: string) => props.onDeleteMessage?.(messageId) ?? Promise.resolve();
+  const [rewindTarget, setRewindTarget] = createSignal<AgentMessage | null>(null);
+  const rewindAction = (message: AgentMessage) => {
+    if (channel || !props.rewind || props.discontinuous || !canRewindToMessage(message)) return;
+    return () => setRewindTarget(message);
+  };
   const pinAction = (message: AgentMessage) => {
     if (!messagePins.available() || message.streaming || message.id.startsWith(PENDING_SEND_ID_PREFIX)) return;
     if (message.actionMarker) return;
@@ -1455,6 +1462,8 @@ export function ConversationTimeline() {
                   sendToChannel: sendToChannelAction(message() ?? initialMessage),
                   onBranch: branchAction(message() ?? initialMessage),
                   branchDisabled: Boolean(props.activeTurnId),
+                  onRewind: rewindAction(message() ?? initialMessage),
+                  rewindDisabled: Boolean(props.activeTurnId),
                   pin: pinAction(message() ?? initialMessage),
                   onUseAsBackdrop: backdropAction(message() ?? initialMessage),
                   onDelete: deleteAction(message() ?? initialMessage),
@@ -1796,6 +1805,7 @@ export function ConversationTimeline() {
         onDelete={deleteMessage}
         onClose={() => setDeleteTargetId(null)}
       />
+      <RewindMessageDialog message={rewindTarget()} rewind={props.rewind} onClose={() => setRewindTarget(null)} />
     </>
   );
 }
