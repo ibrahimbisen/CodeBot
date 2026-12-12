@@ -502,7 +502,7 @@ impl Workspace {
 
 /// Registers every `explorer:*` and `workspace:*` endpoint of this crate.
 pub fn register(registry: &mut Registry, workspace: Arc<Workspace>) {
-    const METHODS: [&str; 31] = [
+    const METHODS: [&str; 33] = [
         "explorer:roots",
         "explorer:list",
         "explorer:stat",
