@@ -333,6 +333,8 @@ pub struct BrowserApp {
     /// The offers that ended and the answer of the last one: a caller that waited for a running offer takes its answer.
     offers: Mutex<(u64, bool)>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// The runtime of the app: sync methods (`apply_view`, `schedule_persist`, ...) can come from a thread without a Tokio runtime.
+    rt: tokio::runtime::Handle,
 }
 
 struct Hooks {
@@ -400,8 +402,9 @@ impl BrowserApp {
         let frames = host.pane_frames();
         let hosts = Hosts::new(host);
         let write_path = config.user_data.join(BROWSER_STATE_FILE);
+        let rt = tokio::runtime::Handle::current();
         let app = Arc::new_cyclic(|me: &Weak<BrowserApp>| {
-            let pane = Pane::new(hosts.clone(), Arc::new(Hooks { app: me.clone(), shell: shell.clone() }));
+            let pane = Pane::new(hosts.clone(), Arc::new(Hooks { app: me.clone(), shell: shell.clone() }), rt.clone());
             BrowserApp {
                 me: me.clone(),
                 hosts: hosts.clone(),
@@ -428,6 +431,7 @@ impl BrowserApp {
                 offer_lock: tokio::sync::Mutex::new(()),
                 offers: Mutex::new((0, false)),
                 tasks: Mutex::default(),
+                rt,
             }
         });
         app.spawn_loops(rx, frames);
@@ -438,14 +442,14 @@ impl BrowserApp {
 
     fn spawn_loops(&self, mut rx: mpsc::Receiver<Value>, mut frames: tokio::sync::broadcast::Receiver<crate::host::PaneFrame>) {
         let me = self.me.clone();
-        let events = tokio::spawn(async move {
+        let events = self.rt.spawn(async move {
             while let Some(event) = rx.recv().await {
                 let Some(app) = me.upgrade() else { break };
                 app.host_event(&event["payload"]).await;
             }
         });
         let me = self.me.clone();
-        let pane_frames = tokio::spawn(async move {
+        let pane_frames = self.rt.spawn(async move {
             loop {
                 match frames.recv().await {
                     Ok(f) => match me.upgrade() {
@@ -465,7 +469,7 @@ impl BrowserApp {
             Ok(v) => {
                 if v["lazy"] == json!(true) && v["browser"].is_null() {
                     let me = self.me.clone();
-                    tokio::spawn(async move {
+                    self.rt.spawn(async move {
                         if let Some(app) = me.upgrade() {
                             app.offer_download().await;
                         }
@@ -687,7 +691,7 @@ impl BrowserApp {
         self.pane.show(shown, None);
         if let Some(id) = wake {
             let me = self.me.clone();
-            tokio::spawn(async move {
+            self.rt.spawn(async move {
                 if let Some(app) = me.upgrade() {
                     app.wake(&id).await;
                 }
@@ -751,7 +755,7 @@ impl BrowserApp {
 
     fn schedule_persist(&self) {
         let me = self.me.clone();
-        tokio::spawn(async move {
+        self.rt.spawn(async move {
             if let Some(app) = me.upgrade()
                 && let Err(e) = app.persist().await
             {
@@ -808,7 +812,7 @@ impl BrowserApp {
         let guard = queue.lock_owned().await;
         let me = self.me.clone();
         let id = tab_id.to_string();
-        tokio::spawn(async move {
+        self.rt.spawn(async move {
             let _guard = guard;
             let Some(app) = me.upgrade() else { return };
             if let Err(e) = app.load_saved_page(&id).await {
@@ -853,7 +857,7 @@ impl BrowserApp {
         }
         let me = self.me.clone();
         let (tab_id, host_id) = (tab_id.to_string(), host_id.to_string());
-        tab.watcher = Some(tokio::spawn(async move {
+        tab.watcher = Some(self.rt.spawn(async move {
             let page = match me.upgrade() {
                 Some(app) => app.hosts.of_tab(&host_id).tab_raw(&host_id).await.ok(),
                 None => None,
@@ -1335,7 +1339,7 @@ impl BrowserApp {
         };
         let me = self.me.clone();
         let tab_id = tab_id.to_string();
-        tokio::spawn(async move {
+        self.rt.spawn(async move {
             let Some(app) = me.upgrade() else { return };
             let url = app.scrub(host_id.as_deref(), &url).await;
             let Some((host, path)) = step_place(&url) else { return };

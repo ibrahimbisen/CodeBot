@@ -232,7 +232,7 @@ impl super::BrowserApp {
         let mut frames = host.pane_frames();
         let (me, hosts, part) = (self.me.clone(), self.hosts.clone(), partition.clone());
         // The session's events go to the same handler as the main ones, with the session's partition.
-        let events = tokio::spawn(async move {
+        let events = self.rt.spawn(async move {
             while let Some(mut event) = rx.recv().await {
                 let Some(app) = me.upgrade() else { break };
                 let payload = &mut event["payload"];
@@ -246,7 +246,7 @@ impl super::BrowserApp {
             }
         });
         let me = self.me.clone();
-        let pane_frames = tokio::spawn(async move {
+        let pane_frames = self.rt.spawn(async move {
             loop {
                 match frames.recv().await {
                     Ok(f) => match me.upgrade() {

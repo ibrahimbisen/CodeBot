@@ -153,6 +153,8 @@ pub struct Pane {
     hooks: Arc<dyn PaneHooks>,
     state: Mutex<PaneState>,
     chain: tokio::sync::Mutex<()>,
+    /// The runtime of the app: `show` and `send_input` can come from a thread without a Tokio runtime.
+    rt: tokio::runtime::Handle,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -210,8 +212,8 @@ fn same_geometry(a: Option<Geometry>, b: Option<Geometry>) -> bool {
 }
 
 impl Pane {
-    pub(crate) fn new(hosts: Arc<Hosts>, hooks: Arc<dyn PaneHooks>) -> Arc<Pane> {
-        Arc::new_cyclic(|me| Pane { me: me.clone(), hosts, hooks, state: Mutex::default(), chain: tokio::sync::Mutex::new(()) })
+    pub(crate) fn new(hosts: Arc<Hosts>, hooks: Arc<dyn PaneHooks>, rt: tokio::runtime::Handle) -> Arc<Pane> {
+        Arc::new_cyclic(|me| Pane { me: me.clone(), hosts, hooks, state: Mutex::default(), chain: tokio::sync::Mutex::new(()), rt })
     }
 
     async fn call(&self, method: &str, params: Value) -> AppResult<Value> {
@@ -299,7 +301,7 @@ impl Pane {
                 let running = s.view.as_ref().is_some_and(|v| v.running);
                 drop(s);
                 let me = self.me.clone();
-                tokio::spawn(async move {
+                self.rt.spawn(async move {
                     if resized && running {
                         tokio::time::sleep(RESIZE_DELAY).await;
                     }
@@ -315,7 +317,7 @@ impl Pane {
         if let Some((Some(view), _)) = stopped {
             self.hooks.emit(&view.owner, json!({"type": "stopped", "tabId": view.tab_id, "reason": protected_reason.unwrap_or_default()}));
             let me = self.me.clone();
-            tokio::spawn(async move {
+            self.rt.spawn(async move {
                 let Some(pane) = me.upgrade() else { return };
                 let _chain = pane.chain.lock().await;
                 if view.running {
@@ -425,7 +427,7 @@ impl Pane {
             ViewInput::Copy => {
                 drop(s);
                 let me = self.me.clone();
-                tokio::spawn(async move {
+                self.rt.spawn(async move {
                     let Some(pane) = me.upgrade() else { return };
                     match pane.call("selectionText", json!({"tabId": host_tab_id, "max": VIEW_MAX_CLIPBOARD_TEXT})).await {
                         Ok(v) => {
@@ -448,7 +450,7 @@ impl Pane {
                 let accept = *accept;
                 drop(s);
                 let me = self.me.clone();
-                tokio::spawn(async move {
+                self.rt.spawn(async move {
                     let Some(pane) = me.upgrade() else { return };
                     if let Err(e) = pane.call("handleDialog", json!({"tabId": host_tab_id, "accept": accept})).await {
                         pane.hooks.error("handleDialog", &e.message);
@@ -480,7 +482,7 @@ impl Pane {
         let id = view.id;
         drop(s);
         let me = self.me.clone();
-        tokio::spawn(async move {
+        self.rt.spawn(async move {
             if let Some(pane) = me.upgrade() {
                 pane.run_inputs(id).await;
             }
@@ -590,7 +592,7 @@ impl Pane {
             (view.raw_frames, view.watch)
         };
         let me = self.me.clone();
-        tokio::spawn(async move {
+        self.rt.spawn(async move {
             tokio::time::sleep(FRAME_WATCH).await;
             let Some(pane) = me.upgrade() else { return };
             let quiet = |pane: &Pane| {
