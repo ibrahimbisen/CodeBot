@@ -42,7 +42,7 @@ impl HostEnv {
         self.client.as_ref().ok_or_else(|| ToolError::Failed("No client for the tool request.".to_string()))
     }
 
-    fn mailbox<T>(&self, work: impl FnOnce(&mut crate::mailbox::store::MailboxStore) -> T) -> T {
+    pub(super) fn mailbox<T>(&self, work: impl FnOnce(&mut crate::mailbox::store::MailboxStore) -> T) -> T {
         self.host.mailbox().with(work)
     }
 
@@ -420,7 +420,7 @@ impl ToolEnv for HostEnv {
     }
 
     fn steer_agent_message<'a>(&'a self, recipient_agent_id: &'a str, delivery_id: &'a str) -> Fut<'a, Option<String>> {
-        Box::pin(std::future::ready(self.steer_message(recipient_agent_id, delivery_id)))
+        Box::pin(self.steer_message(recipient_agent_id, delivery_id))
     }
 
     fn ensure_snapshot(&self, agent_id: &str, thread_id: &str) -> Res<Value> {

@@ -30,10 +30,125 @@ impl HostEnv {
         self.host.mailbox().enqueue(EnqueueInput::from_value(input), Io::Spawn).await.map_err(failed)
     }
 
-    /// `hooks.steerAgentMessage(recipientAgentId, deliveryId)`. The Rust host does not steer a running turn yet (see
-    /// `delivery::steer_when_busy`): the message waits in the queue and the drain starts it after the turn.
-    pub(super) fn steer_message(&self, _recipient: &str, _delivery_id: &str) -> Res<Option<String>> {
-        Ok(None)
+    /// `#steerAgentMessage(recipientAgentId, deliveryId, wait: true)`: a message to an agent whose turn runs joins that
+    /// turn (`QueueControls.steer`) when the agent steers busy messages, its model steers, and the turn is not a
+    /// person's own turn or a quiet one. Else the message waits in the queue; the answer says why.
+    pub(super) async fn steer_message(&self, recipient: &str, delivery_id: &str) -> Res<Option<String>> {
+        let host = &self.host;
+        let Ok(Some(agent)) = host.store().map(|store| store.get(recipient)) else { return Ok(None) };
+        let agent = Value::Object(agent);
+        if !self.mailbox(|mailbox| mailbox.joins_running_turn(delivery_id)).unwrap_or(false) {
+            return Ok(None);
+        }
+        let task_id = self.mailbox(|mailbox| mailbox.task_id_for_delivery(delivery_id));
+        let snapshot = match &task_id {
+            None => self.sender_snapshot(recipient, text_of(&agent, "threadId")).ok(),
+            Some(task) => {
+                let thread = crate::threads::tasks::thread_id(host, task).ok().flatten();
+                let working = host
+                    .conversation()
+                    .with(host, |runtime| runtime.working_task_snapshots(recipient))
+                    .unwrap_or_default();
+                thread.and_then(|thread| working.into_iter().find(|snapshot| text_of(snapshot, "threadId") == thread))
+            }
+        };
+        let Some(snapshot) = snapshot else { return Ok(None) };
+        let Some(turn_id) = snapshot.get("activeTurnId").and_then(Value::as_str).map(str::to_string) else {
+            return Ok(None);
+        };
+        if self.person_turn(recipient, &turn_id, task_id.as_deref())?
+            || self.notice_waits_for_quiet_turn(recipient, &turn_id, task_id.as_deref(), delivery_id)?
+        {
+            return Ok(None);
+        }
+        if host.delivery().stop_holds(host, recipient, task_id.as_deref(), &turn_id) {
+            return Ok(None);
+        }
+        let mode = match agent.get("busyMessageMode").and_then(Value::as_str) {
+            Some(mode) => mode.to_string(),
+            None => super::app::call(host, "app:get-busy-message-mode", Value::Null)
+                .await
+                .ok()
+                .and_then(|answer| answer.get("mode").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_else(|| "steer".to_string()),
+        };
+        let model = crate::engine_routes::drain::model_for_turn(host, recipient, &turn_id)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| text_of(&agent, "model").to_string());
+        let provider = crate::providers::runtime::provider_for_agent(&agent);
+        if !crate::queue_steer::agent_steers_turns(&provider, &model, &crate::status::list_models(host)) {
+            return Ok(Some("provider-unsupported".into()));
+        }
+        let public = snapshot.get("threadId").and_then(Value::as_str).unwrap_or_else(|| text_of(&agent, "threadId")).to_string();
+        let routine = !public.is_empty()
+            && host.conversation().with(host, |runtime| runtime.registry.routine_session(recipient, &public)).ok().flatten().is_some();
+        if routine {
+            return Ok(Some("routine-run".into()));
+        }
+        if mode != "steer" {
+            return Ok(Some("recipient-queues".into()));
+        }
+        let input = json!({ "agentId": recipient, "deliveryId": delivery_id, "expectedTurnId": turn_id });
+        match crate::queue_steer::steer(host, &input, true).await {
+            Ok(()) => Ok(Some("steered".into())),
+            Err(failure) => {
+                tracing::warn!(agent_id = recipient, error = %failure.message, "A message sent to steer the running turn waits in the queue.");
+                let thread = (!public.is_empty()).then_some(public.as_str()).unwrap_or(text_of(&agent, "threadId"));
+                let still = self.sender_snapshot(recipient, thread).ok();
+                let active = still.as_ref().and_then(|snapshot| snapshot.get("activeTurnId")).and_then(Value::as_str);
+                Ok((active == Some(turn_id.as_str())).then(|| "steer-failed".to_string()))
+            }
+        }
+    }
+
+    /// `#turnDeliveries(agentId, turnId, taskId)`.
+    fn turn_deliveries(&self, agent_id: &str, turn_id: &str, task_id: Option<&str>) -> Res<Vec<Value>> {
+        let linked = self.mailbox(|mailbox| mailbox.find_deliveries_by_turn(agent_id, turn_id)).map_err(failed)?;
+        if !linked.is_empty() {
+            return Ok(linked);
+        }
+        self.mailbox(|mailbox| mailbox.starting_deliveries_for_agent(agent_id, Some(task_id))).map_err(failed)
+    }
+
+    /// `#personTurn(agentId, turnId, taskId)`.
+    fn person_turn(&self, agent_id: &str, turn_id: &str, task_id: Option<&str>) -> Res<bool> {
+        let deliveries = self.turn_deliveries(agent_id, turn_id, task_id)?;
+        if deliveries.is_empty() {
+            return Ok(false);
+        }
+        for context in &deliveries {
+            let delivery = &context["delivery"];
+            if delivery.pointer("/sender/kind") != Some(&json!("user")) {
+                return Ok(false);
+            }
+            let member = self.mailbox(|mailbox| mailbox.sender_member(text_of(delivery, "messageId")));
+            if let Some(member) = member
+                && self.host.services().host().channel_person_is_remote(text_of(&member, "id"))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// `#noticeWaitsForQuietTurn(agentId, turnId, taskId, deliveryId)`.
+    fn notice_waits_for_quiet_turn(&self, agent_id: &str, turn_id: &str, task_id: Option<&str>, delivery_id: &str) -> Res<bool> {
+        use codebot_runtime::quiet_runs::{quiet_teammate_delivery, quiet_teammate_turn_delivery};
+        let notice = self.mailbox(|mailbox| mailbox.get_delivery(delivery_id)).map_err(failed)?;
+        let Some(notice) = notice.map(|context| context["delivery"].clone()) else { return Ok(false) };
+        let follows = self.mailbox(|mailbox| mailbox.follows_up_own_answer(&notice));
+        if !quiet_teammate_delivery(&notice, follows) {
+            return Ok(false);
+        }
+        let deliveries = self.turn_deliveries(agent_id, turn_id, task_id)?;
+        Ok(!deliveries.is_empty()
+            && deliveries.iter().all(|context| {
+                let delivery = &context["delivery"];
+                let answered = self.mailbox(|mailbox| mailbox.has_own_reply_from(text_of(delivery, "id")));
+                let follows = self.mailbox(|mailbox| mailbox.follows_up_own_answer(delivery));
+                quiet_teammate_turn_delivery(delivery, answered, follows)
+            }))
     }
 
     /// `conversation.ensureSnapshot(agentId, threadId)`.
