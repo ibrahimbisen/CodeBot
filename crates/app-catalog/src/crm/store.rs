@@ -349,7 +349,7 @@ impl Payment {
     }
 }
 
-fn decode_payment(row: &Row) -> CrmResult<Payment> {
+pub(super) fn decode_payment(row: &Row) -> CrmResult<Payment> {
     Ok(Payment {
         id: required_string(row, "payment_id")?,
         number: required_number(row, "number")?,
@@ -384,7 +384,7 @@ fn decode_details(text_value: &str) -> CrmResult<Map<String, Value>> {
     Ok(object.into_iter().filter(|(_, item)| item.is_null() || item.is_string() || item.is_number()).collect())
 }
 
-fn decode_activity(row: &Row) -> CrmResult<Value> {
+pub(super) fn decode_activity(row: &Row) -> CrmResult<Value> {
     let id = required_string(row, "activity_id")?;
     let customer_id = required_string(row, "customer_id")?;
     let actor_kind = checked(row, "actor_kind", &ACTOR_KINDS)?;

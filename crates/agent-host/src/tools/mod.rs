@@ -50,6 +50,7 @@ mod marketplace;
 mod library;
 mod routines;
 pub mod workflows;
+pub mod crm;
 pub mod browser;
 pub mod call;
 pub mod catalog;
@@ -207,6 +208,8 @@ pub struct Tools {
     pub(crate) messaging: std::sync::RwLock<Option<std::sync::Arc<dyn messaging::AppMessaging>>>,
     /// The app facts of a feedback report ([`feedback::set_feedback_facts`]).
     pub(crate) feedback_facts: OnceLock<codebot_runtime::tools::net::feedback::FeedbackFacts>,
+    /// The app's CRM for the CRM tools ([`crm::CrmTools`]).
+    pub(crate) crm: std::sync::RwLock<Option<std::sync::Arc<dyn crm::CrmTools>>>,
 }
 
 impl Tools {

@@ -1,6 +1,7 @@
 //! The CRM of this computer (src/backend/crm/crm.ts, crm-source.ts) and its ten app channels (crm-handlers.ts,
 //! crm-inputs.ts). The tables live in the app database (`MainDb`); the setting and the Stripe key are files in the
 //! data folder. A change sends `crm-changed` on the agent event channel, so every CRM view loads again.
+pub mod agent_view;
 pub mod contract;
 pub mod files;
 pub mod source_store;

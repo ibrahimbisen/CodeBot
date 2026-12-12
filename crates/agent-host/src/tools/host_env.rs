@@ -715,6 +715,7 @@ impl ToolEnv for HostEnv {
                 }
                 Some(tool) if super::names::WORKFLOW_TOOL_NAMES.contains(&tool) => super::workflows::handle(self, request, params, sender).await,
                 Some(super::names::WORKFLOW_ANSWER_TOOL) => super::workflows::answer(self, params, sender).await,
+                Some(tool) if super::names::CRM_TOOL_NAMES.contains(&tool) => super::crm::handle(self, params, sender).await,
                 _ => super::env::gap("codebotTool"),
             }
         })

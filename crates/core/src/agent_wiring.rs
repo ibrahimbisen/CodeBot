@@ -58,6 +58,7 @@ pub fn connect(host: &AgentHost, context: &Context) {
     crate::channels::workflows::connect_agent_tools(host, context);
     // `feedback: feedbackSender(centralAuth)` and `feedbackFacts` of the agent service (the feedback tools).
     crate::agent_feedback::connect(host, context);
+    crate::channels::crm::connect_agent_tools(host, context);
 }
 
 /// The app's channel handlers, kept for the agents' tools ([`AppRequests`]).
