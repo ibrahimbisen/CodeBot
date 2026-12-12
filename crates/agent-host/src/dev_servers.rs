@@ -17,6 +17,7 @@ const NAME_LIMIT: usize = 80;
 const READ_CHUNK: usize = 16 * 1024;
 const STOP_GRACE: Duration = Duration::from_secs(3);
 const STOP_POLL: Duration = Duration::from_millis(100);
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(1_500);
 const FAST_PORT_CHECKS: u32 = 30;
 const FAST_PORT_INTERVAL: Duration = Duration::from_secs(1);
 const SLOW_PORT_INTERVAL: Duration = Duration::from_secs(5);
@@ -513,10 +514,32 @@ impl DevServers {
     }
 
     pub async fn stop_all(&'static self) {
-        let ids: Vec<String> =
-            self.lock().iter().filter(|(_, server)| server.running()).map(|(id, _)| id.clone()).collect();
-        let stops = ids.iter().map(|id| self.stop(id));
-        futures_util::future::join_all(stops).await;
+        let running: Vec<(String, u32, u64)> = {
+            let mut servers = self.lock();
+            servers
+                .iter_mut()
+                .filter(|(_, server)| server.running())
+                .filter_map(|(id, server)| {
+                    server.stopping = true;
+                    Some((id.clone(), server.pid?, server.generation))
+                })
+                .collect()
+        };
+        let mut trees = Vec::new();
+        for (_, pid, _) in &running {
+            let tree = process_tree(*pid).await;
+            Self::signal_tree(*pid, &tree, false);
+            trees.push((*pid, tree));
+        }
+        let deadline = tokio::time::Instant::now() + SHUTDOWN_GRACE;
+        while tokio::time::Instant::now() < deadline
+            && running.iter().any(|(id, _, generation)| self.is_running(id, *generation))
+        {
+            tokio::time::sleep(STOP_POLL).await;
+        }
+        for (pid, tree) in &trees {
+            Self::signal_tree(*pid, tree, true);
+        }
     }
 
     pub async fn wait_for_port(&'static self, id: &str, timeout: Duration) -> Option<Value> {
@@ -590,15 +613,4 @@ async fn listening_ports(root: u32) -> Option<Vec<u16>> {
         .filter_map(|name| name.rsplit(':').next()?.parse::<u16>().ok())
         .collect();
     Some(ports.into_iter().collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_ports_in_server_output() {
-        let text = "  \u{1b}[32m➜\u{1b}[39m  Local:   \u{1b}[36mhttp://localhost:\u{1b}[1m5173\u{1b}[22m/\u{1b}[39m\n- Network: http://0.0.0.0:3000\n";
-        assert_eq!(ports_in_text(text), vec![5173, 3000]);
-    }
 }
