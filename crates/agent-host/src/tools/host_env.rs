@@ -142,6 +142,23 @@ impl ToolEnv for HostEnv {
         self.conversation(|runtime| runtime.registry.history_scope(thread_id, &client))
     }
 
+    // The history tools (`HistoryTools`): [`super::history_service`].
+    fn history_cursor_thread(&self, cursor: Option<&Value>) -> Res<Option<String>> {
+        Ok(super::history_service::history_cursor_thread(cursor))
+    }
+
+    fn history_threads<'a>(&'a self, agent_id: &'a str, thread_id: &'a str, args: &'a Value) -> Fut<'a, Value> {
+        Box::pin(async move { super::history_service::threads(&self.host, agent_id, thread_id, args) })
+    }
+
+    fn history_search_all<'a>(&'a self, agent_id: &'a str, thread_id: &'a str, args: &'a Value) -> Fut<'a, Value> {
+        Box::pin(super::history_service::search_all(&self.host, agent_id, thread_id, args))
+    }
+
+    fn history_call<'a>(&'a self, agent_id: &'a str, thread_id: &'a str, tool: &'a str, args: &'a Value) -> Fut<'a, Value> {
+        Box::pin(super::history_service::call(&self.host, agent_id, thread_id, tool, args))
+    }
+
     fn is_execution_thread(&self, thread_id: &str) -> Res<bool> {
         self.conversation(|runtime| runtime.is_execution_thread(Some(thread_id)))
     }

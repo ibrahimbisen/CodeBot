@@ -39,6 +39,7 @@ pub mod engine;
 pub mod env;
 pub mod errors;
 pub mod history;
+pub mod history_service;
 pub mod host_env;
 mod host_send;
 pub mod interrupt;
