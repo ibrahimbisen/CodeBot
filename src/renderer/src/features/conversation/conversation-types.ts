@@ -104,8 +104,7 @@ export interface ConversationChannelSettingsPaneProps {
   onClose: () => void;
 }
 
-export type ConversationFolderProject = Omit<AgentFolderProject, "onChangeWorkspace" | "onResetWorkspace"> & {
-  chooseLocalFolder: () => Promise<string | null>;
+export type ConversationFolderProject = Omit<AgentFolderProject, "onResetWorkspace"> & {
   setWorkspace?: ((path: string | null) => Promise<void>) | undefined;
 };
 

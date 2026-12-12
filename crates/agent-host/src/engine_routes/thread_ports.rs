@@ -231,14 +231,36 @@ pub fn developer_context(host: &AgentHost, agent: &Value) -> Result<Value, Strin
     Ok(json!({
         "platform": platform,
         "browserAllowed": host.tools().gate().browser,
-        // Project contexts are not in the host yet (see `workspace`): no project text.
-        "project": Value::Null,
+        // The agent's project: its working directory text and the project's rules (`projectWorkingDirectoryText`,
+        // `projectInstructionLines`).
+        "project": project.as_ref().map_or(Value::Null, |project| project_prompt(project, workspace_path)),
+        // Rust only: an agent in a project uses the project's main folder as its shared folder.
+        "sharedRoot": workspace::agent_shared_root(host, agent),
         "folders": folders,
         "excluded": workspace::workspace_excluded_folders(host, agent),
         "lockLines": workspace::lock_instructions(host, agent, &folders),
         "automationCommand": automation_run_command(&root, agent_id, "<routineId>", "<what happened>", Some("<waitId>"), platform),
         "workspaceSkillPath": skill_path.display().to_string(),
     }))
+}
+
+/// `{ workingDirectoryText, instructionLines }` of an agent's project context.
+fn project_prompt(project: &Value, own_folder: &str) -> Value {
+    let field = |key: &str| project.get(key).and_then(Value::as_str).unwrap_or_default();
+    let folders: Vec<String> =
+        project.get("folders").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    let context = codebot_workflows::project::AgentProjectContext {
+        project_name: field("projectName"),
+        main_folder: field("mainFolder"),
+        workspace: project.get("workspace").and_then(Value::as_str).filter(|w| !w.is_empty()).unwrap_or(field("mainFolder")),
+        folders: &folders,
+        reply_rule: project.get("replyRule").and_then(Value::as_str),
+        instructions: field("instructions"),
+    };
+    json!({
+        "workingDirectoryText": codebot_workflows::project::working_directory_text(&context, own_folder),
+        "instructionLines": codebot_workflows::project::instruction_lines(&context),
+    })
 }
 
 /// A log line of the thread lifecycle's hooks: the error of a hook argument as the TS logger shows it.

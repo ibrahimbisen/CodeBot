@@ -36,6 +36,7 @@ fn rust_only_port(name: &str) -> Option<Value> {
     match name {
         "scaffold.workingFolderParams" => Some(Value::Object(Default::default())),
         "scaffold.refreshAgentFileMap" => Some(Value::Null),
+        "workspace.cliReadsWorkspace" => Some(Value::Bool(true)),
         _ => None,
     }
 }

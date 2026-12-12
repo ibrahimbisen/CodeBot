@@ -530,15 +530,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
       folders: projectFolders(project)
         .filter((folder) => folder !== workspace)
         .map((path) => ({ path, found: found.get(path) ?? true })),
-      sharedIncluded: project.accessLevel === "open",
-      chooseLocalFolder: async () => {
-        try {
-          const choice = await projects.chooseFolder(project.id);
-          return choice.outcome === "cancelled" ? null : choice.path;
-        } catch {
-          return null;
-        }
-      },
+      onOpenSettings: () => projects.setSettingsProjectId(project.id),
       setWorkspace: placementServed()
         ? (path: string | null) => projects.setAgentWorkspace(project.id, agentId, path)
         : undefined,

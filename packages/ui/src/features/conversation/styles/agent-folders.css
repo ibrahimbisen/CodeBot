@@ -88,6 +88,11 @@
   white-space: nowrap;
 }
 
+.agent-folders-note {
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-xs);
+}
+
 .agent-folders-row[data-missing] .settings-link-icon,
 .agent-folders-row[data-missing] .agent-folders-path {
   color: var(--codebot-warning-text);

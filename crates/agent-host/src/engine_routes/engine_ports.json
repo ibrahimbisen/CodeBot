@@ -312,6 +312,7 @@
     "toolCatalog.visibleDynamicTools",
     "toolRuntimes.catalogCommand",
     "workspace.agentWorkingDirectory",
+    "workspace.cliReadsWorkspace",
     "workspace.checkAgentFolders",
     "workspace.codexApprovalPolicy",
     "workspace.codexSandboxConfig",

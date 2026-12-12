@@ -367,14 +367,28 @@ pub fn existing_agent_folders(host: &AgentHost, agent: &Value) -> Vec<Value> {
     folders.into_iter().filter(|folder| known.get(&folder_key(folder)) == Some(&true)).collect()
 }
 
-/// `workspaceWritableRoots(agent, sharedRoot)`.
+/// The shared folder of the agent (Rust only): the main folder of its project, else `None` (the app's shared folder).
+pub fn agent_shared_root(host: &AgentHost, agent: &Value) -> Value {
+    project_context(host, agent_id(agent))
+        .and_then(|project| project.get("mainFolder").filter(|main| main.as_str().is_some_and(|m| !m.is_empty())).cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// `workspaceWritableRoots(agent, sharedRoot)`. For an agent in a project, the shared folder is the project's main
+/// folder (it is in the project folders already), so the app's shared folder is not added.
 pub fn workspace_writable_roots(host: &AgentHost, agent: &Value, shared_root: &Value) -> Vec<Value> {
     let mut roots = vec![agent.get("workspacePath").cloned().unwrap_or(Value::Null)];
-    if !(project_context(host, agent_id(agent)).is_some() && lock_enforced(host, agent)) {
+    if project_context(host, agent_id(agent)).is_none() {
         roots.push(shared_root.clone());
     }
     roots.extend(existing_agent_folders(host, agent));
-    roots
+    unique(roots)
+}
+
+/// Rust only: the provider CLI reads the instruction files of the agent's own folder only when its sessions run there
+/// (an agent in a project runs in the project folder, and the CLI reads the project's files there).
+pub fn cli_reads_workspace(host: &AgentHost, agent: &Value) -> bool {
+    agent_working_directory(host, agent).as_str() == text(agent, "workspacePath")
 }
 
 /// `workspaceExcludedFolders(agent)`.
@@ -505,6 +519,9 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
         }));
         ports.answer(scope, "workspace.workspaceWritableRoots", port_now(&weak, |host, request| {
             Ok(json!(workspace_writable_roots(host, request.arg(0), request.arg(1))))
+        }));
+        ports.answer(scope, "workspace.cliReadsWorkspace", port_now(&weak, |host, request| {
+            Ok(json!(cli_reads_workspace(host, request.arg(0))))
         }));
     }
     ports.answer("threads", "scaffold.workingFolderParams", port_now(&weak, |host, request| {

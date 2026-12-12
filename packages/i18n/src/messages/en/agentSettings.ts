@@ -28,7 +28,8 @@ export const messages = defineMessages("agentSettings", {
   "agentSettings.folders.workspace": "Workspace",
   "agentSettings.folders.shared": "Shared folder",
   "agentSettings.folders.fromProject": "From the project",
-  "agentSettings.folders.changeWorkspace": "Change",
+  "agentSettings.folders.fromProjectName": "From project {project}",
+  "agentSettings.folders.projectSettings": "Project settings",
   "agentSettings.folders.resetWorkspace": "Use main folder",
   "agentSettings.folders.projectNote":
     "{agent} works in the project {project}. Change the project folders in the project settings.",

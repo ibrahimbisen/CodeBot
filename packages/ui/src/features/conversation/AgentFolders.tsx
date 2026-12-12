@@ -45,9 +45,8 @@ export interface AgentFolderProject {
   mainFolder: string;
   workspace: string;
   folders: readonly AgentFolder[];
-  sharedIncluded: boolean;
-  onChangeWorkspace?: (() => void) | undefined;
   onResetWorkspace?: (() => void) | undefined;
+  onOpenSettings?: (() => void) | undefined;
 }
 
 interface AgentFolderSource {
@@ -379,6 +378,7 @@ export function FolderRow(props: {
   onLocate?: () => void;
   onRemove?: () => void;
   actions?: JSX.Element;
+  note?: string | undefined;
 }) {
   const { t } = useText();
   const name = () => props.name ?? agentFolderName(props.path);
@@ -405,6 +405,7 @@ export function FolderRow(props: {
             {t("agentSettings.folders.notFound", { path: where() })}
           </Show>
         </span>
+        <Show when={props.note}>{(note) => <span class="agent-folders-note">{note()}</span>}</Show>
       </span>
       <Show when={props.missing && props.onLocate}>
         {(locate) => (
@@ -487,6 +488,10 @@ export function AgentFoldersPage(props: {
 }) {
   const { t } = useText();
   const workspaceOf = (list: AgentFolderList) => props.project?.workspace ?? list.workspace;
+  // An agent in a project uses the project's main folder as its shared folder.
+  const sharedOf = (list: AgentFolderList) => props.project?.mainFolder ?? list.shared;
+  const projectNote = () =>
+    props.project ? t("agentSettings.folders.fromProjectName", { project: props.project.name }) : undefined;
   const placeList = (list: AgentFolderList): AgentFolderList =>
     props.project
       ? {
@@ -507,10 +512,10 @@ export function AgentFoldersPage(props: {
             </Button>
           )}
         </Show>
-        <Show when={project.onChangeWorkspace}>
-          {(change) => (
-            <Button variant="outline" size="sm" onClick={() => change()()}>
-              {t("agentSettings.folders.changeWorkspace")}
+        <Show when={project.onOpenSettings}>
+          {(open) => (
+            <Button variant="outline" size="sm" onClick={() => open()()}>
+              {t("agentSettings.folders.projectSettings")}
             </Button>
           )}
         </Show>
@@ -571,15 +576,15 @@ export function AgentFoldersPage(props: {
                 flash={flash() === workspaceOf(list())}
                 onFlashEnd={clearFlash}
                 actions={workspaceActions()}
+                note={projectNote()}
               />
-              <Show when={props.project?.sharedIncluded ?? true}>
-                <FolderRow
-                  name={t("agentSettings.folders.shared")}
-                  path={list().shared}
-                  flash={flash() === list().shared}
-                  onFlashEnd={clearFlash}
-                />
-              </Show>
+              <FolderRow
+                name={t("agentSettings.folders.shared")}
+                path={sharedOf(list())}
+                flash={flash() === sharedOf(list())}
+                onFlashEnd={clearFlash}
+                note={projectNote()}
+              />
             </SettingsLinkGroup>
             <Show when={props.project?.folders.length ? props.project.folders : undefined}>
               {(folders) => (

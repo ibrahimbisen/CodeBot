@@ -90,6 +90,7 @@ impl FakeApp {
             "scaffold.refreshAgentFileMap" => return Ok(Value::Null),
             // Rust only: the user's `~/.claude` instructions for the providers other than Claude.
             "options.userInstructions" => return Ok(Value::Null),
+            "workspace.cliReadsWorkspace" => return Ok(Value::Bool(true)),
             _ => {}
         }
         if !self.scopes.iter().any(|s| s == scope) {

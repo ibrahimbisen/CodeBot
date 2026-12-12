@@ -161,11 +161,14 @@ impl ThreadLifecycle {
     /// `#instructionsFile(agent, client)`: `{fileName, found, file, hiddenFromCli}`.
     pub(super) fn instructions_file(&self, ports: &mut dyn TurnPorts, agent: &Value, client: &Client) -> Res<Value> {
         let enforced = truthy(Some(&sync(ports, "lockLevel.lockEnforced", std::slice::from_ref(agent))?));
-        let read: Vec<&str> = if client.provider == "claude" && enforced { Vec::new() } else { descriptor(&client.provider).workspace_instruction_files.to_vec() };
+        // Rust only: an agent in a project runs in the project folder, so the CLI does not read its own folder's
+        // instruction file; the prompt carries it.
+        let in_own_folder = truthy(Some(&sync(ports, "workspace.cliReadsWorkspace", std::slice::from_ref(agent))?));
+        let read: Vec<&str> = if (client.provider == "claude" && enforced) || !in_own_folder { Vec::new() } else { descriptor(&client.provider).workspace_instruction_files.to_vec() };
         let workspace = agent.get("workspacePath").cloned().unwrap_or(Value::Null);
         let file = effect(ports, "workspaceInstructions.promptInstructionsFile", &[workspace.clone(), json!(read)])?;
         let sent = if !file.is_null() && !truthy(file.get("readByCli")) { file.clone() } else { Value::Null };
-        let cli_reads_project_files = client.provider == "claude" && !enforced;
+        let cli_reads_project_files = client.provider == "claude" && !enforced && in_own_folder;
         let missing = if cli_reads_project_files { effect(ports, "workspaceInstructions.missingInstructionFileNames", &[workspace])? } else { json!([]) };
         let hidden: Vec<&str> = if cli_reads_project_files {
             provider::INSTRUCTION_FILE_NAMES
@@ -546,7 +549,8 @@ impl ThreadLifecycle {
         });
         let text = crate::developer::developer_instructions(&json!({
             "agent": agent,
-            "sharedRoot": self.config.shared_root,
+            // Rust only: the project's main folder for an agent in a project, else the app's shared folder.
+            "sharedRoot": context.get("sharedRoot").filter(|root| root.as_str().is_some_and(|r| !r.is_empty())).cloned().unwrap_or_else(|| json!(self.config.shared_root)),
             "agentDefaults": defaults,
             "options": Value::Object(options.clone()),
             "env": env,

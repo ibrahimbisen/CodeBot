@@ -58,7 +58,6 @@ import { htmlAttachmentPageUrl, htmlFilePageHtml } from "./chat-visual-url";
 import { useConversationController } from "./conversation-controller-context";
 import { type AgentNotificationLevelCalls, conversationRuntime } from "./conversation-runtime";
 import { useConversationViewScope } from "./conversation-scope";
-import type { ConversationFolderProject } from "./conversation-types";
 import { agentSkillsMode } from "./installed-skills-source";
 import { desktopChatEventRoutinesApi } from "./routine-webhooks-api";
 import type { RoutineResultsCalls } from "./routines-port";
@@ -342,29 +341,12 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     if (serverId === undefined) return undefined;
     return remoteAgentFolderCalls(serverId, hostFolderPick(serverId), webFolderApi());
   });
-  async function changeAgentWorkspace(
-    project: ConversationFolderProject,
-    setWorkspace: (path: string | null) => Promise<void>,
-  ): Promise<void> {
-    const agentId = props.agent?.id;
-    if (!agentId) return;
-    const serverId = folderServerId();
-    const picked =
-      serverId === undefined
-        ? await project.chooseLocalFolder()
-        : await hostFolderPick(serverId)(agentId, "locate", project.workspace);
-    if (picked !== null) await setWorkspace(picked);
-  }
   const folderProject = createMemo((): AgentFolderProject | undefined => {
     const project = props.agentFolderProject;
     if (!project) return undefined;
-    const { chooseLocalFolder: _choose, setWorkspace, ...shown } = project;
+    const { setWorkspace, ...shown } = project;
     if (!setWorkspace || folderCalls() === undefined) return shown;
-    return {
-      ...shown,
-      onChangeWorkspace: () => void changeAgentWorkspace(project, setWorkspace),
-      onResetWorkspace: () => void setWorkspace(null),
-    };
+    return { ...shown, onResetWorkspace: () => void setWorkspace(null) };
   });
   const browsePickFolders = (path: string | null) => {
     const pick = folderPick();
