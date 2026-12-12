@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@codebot/ui";
 import { AgentUsageReport } from "@codebot/ui/features/usage/AgentUsageReport";
+import { UsageActivity, usageActivityStart } from "@codebot/ui/features/usage/UsageActivity";
 import {
   type UsageAgentLabel,
   type UsageMetric,
@@ -58,6 +59,15 @@ interface UsageState {
   metric: UsageMetric;
   period: UsagePeriod;
   serverId: string;
+  activity: HostAnalytics | null;
+  activityFailed: boolean;
+}
+
+/** The 52 weeks of the activity grid, ending today in the user's time zone. */
+function activityRange(agentId: string | undefined): HostAnalyticsInput {
+  const { endDate, timeZone } = analyticsRange("", 1);
+  const startDate = usageActivityStart(endDate);
+  return agentId === undefined ? { startDate, endDate, timeZone } : { startDate, endDate, timeZone, agentId };
 }
 
 function usageRange(days: number, agentId: string | undefined): HostAnalyticsInput {
@@ -77,7 +87,35 @@ export function AgentUsagePanel(props: AgentUsagePanelProps) {
     metric: "cost",
     period: "30d",
     serverId: props.serverId,
+    activity: null,
+    activityFailed: false,
   });
+  let activityGeneration = 0;
+  async function loadActivity(background = false): Promise<void> {
+    const request = ++activityGeneration;
+    const serverId = props.serverId;
+    const range = activityRange(state.range.agentId);
+    if (!background)
+      setState((draft) => {
+        draft.activity = null;
+        draft.activityFailed = false;
+      });
+    try {
+      const report = await port().agent.getHostAnalytics(range, serverId);
+      if (request === activityGeneration && props.serverId === serverId && state.range.agentId === range.agentId)
+        setState((draft) => {
+          draft.activity = report;
+          draft.activityFailed = false;
+        });
+    } catch {
+      if (background && state.activity) return;
+      if (request === activityGeneration)
+        setState((draft) => {
+          draft.activity = null;
+          draft.activityFailed = true;
+        });
+    }
+  }
   let generation = 0;
   async function load(range = state.range, background = false): Promise<void> {
     const request = ++generation;
@@ -140,8 +178,16 @@ export function AgentUsagePanel(props: AgentUsagePanelProps) {
       void load();
     },
   );
+  createEffect(
+    () => [state.range.agentId, props.serverId],
+    () => {
+      void loadActivity();
+    },
+  );
   onSettled(() => {
-    const refresh = createBackgroundRefresh(() => load(state.range, true));
+    const refresh = createBackgroundRefresh(() =>
+      Promise.all([load(state.range, true), loadActivity(true)]).then(() => undefined),
+    );
     const unsubscribe = port().agent.onScopedEvent(({ serverId, event }) => {
       if (
         serverId === props.serverId &&
@@ -151,8 +197,10 @@ export function AgentUsagePanel(props: AgentUsagePanelProps) {
         refresh.request();
     });
     const reconnect = port().servers.onEvent((servers) => {
-      if (servers.some((server) => server.id === props.serverId && server.state === "online"))
+      if (servers.some((server) => server.id === props.serverId && server.state === "online")) {
         void load(state.range, true);
+        void loadActivity(true);
+      }
     });
     return () => {
       generation++;
@@ -257,6 +305,16 @@ export function AgentUsagePanel(props: AgentUsagePanelProps) {
       </PageHeader>
       <div ref={reportBody} class="agent-usage-body">
         {props.leftover}
+        <Show when={state.serverId === props.serverId && state.activity}>
+          {(activity) => (
+            <UsageActivity daily={activity().daily} startDate={activity().startDate} endDate={activity().endDate} />
+          )}
+        </Show>
+        <Show when={state.activityFailed}>
+          <p class="agent-usage-notice" role="status">
+            {t("usage.activity.loadFailed")}
+          </p>
+        </Show>
         <Show when={state.phase === "loading"}>
           <div class="agent-usage-loading" role="status">
             <span>{t("usage.panel.loading")}</span>
