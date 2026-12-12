@@ -113,6 +113,19 @@ impl Registry {
         names
     }
 
+    /// Whether `method` has its own handler (the fallback does not count).
+    pub fn has(&self, method: &str) -> bool {
+        self.handlers.contains_key(method)
+    }
+
+    /// Runs the handler of `method` inside this process: its events go to `events`.
+    pub async fn call_in_process(&self, method: &str, params: Value, events: EventSink) -> CallResult {
+        let Some(handler) = self.handlers.get(method).cloned() else {
+            return Err(RpcError::new(code::METHOD_NOT_FOUND, format!("Unknown method: {method}")));
+        };
+        handler(Call { method: method.to_owned(), params, cancel: CancellationToken::new(), events }).await
+    }
+
     fn find(&self, method: &str) -> Option<Handler> {
         self.handlers.get(method).or(self.fallback.as_ref()).cloned()
     }

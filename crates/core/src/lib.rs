@@ -323,6 +323,7 @@ impl Services {
                 },
             );
             channels::register(&mut registry, &context);
+            agent_wiring::keep_registry(&context, &registry);
             // The app's services start once the groups are registered; their stops are on `background.teardown`.
             lifecycle::start(&context);
             return Self { registry, background, context: Some(context) };

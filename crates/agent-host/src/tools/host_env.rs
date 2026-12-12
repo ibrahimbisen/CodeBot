@@ -584,6 +584,22 @@ impl ToolEnv for HostEnv {
                     super::profile::handle(self, request, params, sender, tool).await
                 }
                 Some(tool) if super::projects::is_project_tool(tool) => super::projects::handle(self, request, params, sender).await,
+                Some("attach_files_to_response") => {
+                    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+                    let paths: Vec<String> = args
+                        .get("paths")
+                        .and_then(Value::as_array)
+                        .map(|paths| paths.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                        .unwrap_or_default();
+                    let folder = args.get("folder").and_then(Value::as_str);
+                    super::attachments::attach_files(self, sender, params, &paths, folder).await
+                }
+                Some("list_library_folders") => {
+                    Ok(super::library::list(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
+                }
+                Some("organize_library") => {
+                    Ok(super::library::organize(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
+                }
                 _ => super::env::gap("codebotTool"),
             }
         })

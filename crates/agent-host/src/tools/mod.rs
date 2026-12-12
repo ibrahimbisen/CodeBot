@@ -29,6 +29,9 @@
 //! after `handle` ends (a prompt or an approval waits after it). While `handle` runs, the abort cancels the request's
 //! token and the registry step in one step ([`codebot_runtime::tools::net::browser::attention::RegistryAttention::abort_request`]).
 pub mod agents;
+pub mod app;
+mod attachments;
+mod library;
 pub mod browser;
 pub mod call;
 pub mod catalog;
@@ -178,6 +181,8 @@ pub struct Tools {
     pub(crate) engine_tools: tokio::sync::OnceCell<HashSet<String>>,
     /// `toolGate()`.
     gate: OnceLock<GateReader>,
+    /// The app's own requests (the core's channel handlers) for the tools whose work is in the app ([`app::AppCalls`]).
+    pub(crate) app: std::sync::RwLock<Option<std::sync::Arc<dyn app::AppCalls>>>,
 }
 
 impl Tools {

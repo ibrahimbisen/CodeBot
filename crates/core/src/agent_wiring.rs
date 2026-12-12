@@ -54,6 +54,51 @@ pub fn connect(host: &AgentHost, context: &Context) {
     // The agents' project tools (`codebot.list_projects`, `create_project`, ...) use the project service as the
     // `projects:*` channels do, and send the same events.
     codebot_agent_host::tools::projects::set_project_tools(host, Some(Arc::new(AppProjectTools(context.clone()))));
+    codebot_agent_host::tools::app::set_app_calls(host, Some(Arc::new(AppRequests(context.clone()))));
+}
+
+/// The app's channel handlers, kept for the agents' tools ([`AppRequests`]).
+#[derive(Default)]
+struct KeptRegistry(std::sync::RwLock<Option<codebot_bridge::server::Registry>>);
+
+/// Keeps the app's channel handlers for the agents' tools.
+pub fn keep_registry(context: &Context, registry: &codebot_bridge::server::Registry) {
+    let kept = context.shared(|_| KeptRegistry::default());
+    *kept.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(registry.clone());
+}
+
+/// The app's channel handlers as the agents' tools call them: in this process, with the events sent to the windows.
+struct AppRequests(Context);
+
+impl AppRequests {
+    fn registry(&self) -> Option<codebot_bridge::server::Registry> {
+        self.0.shared(|_| KeptRegistry::default()).0.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+}
+
+impl codebot_agent_host::tools::app::AppCalls for AppRequests {
+    fn call(&self, method: &str, params: Value) -> codebot_agent_host::providers::BoxFuture<Result<Value, String>> {
+        let registry = self.registry();
+        let context = self.0.clone();
+        let method = method.to_owned();
+        Box::pin(async move {
+            let Some(registry) = registry else { return Err(format!("The app does not answer {method} yet.")) };
+            let (events, mut received) = codebot_bridge::server::EventSink::channel(64);
+            tokio::spawn(async move {
+                while let Some(outgoing) = received.recv().await {
+                    if let codebot_bridge::protocol::Outgoing::Event { event, payload } = outgoing {
+                        context.emit(&event, payload);
+                    }
+                }
+            });
+            let result = registry.call_in_process(&method, params, events).await;
+            result.map_err(|error| error.message)
+        })
+    }
+
+    fn has(&self, method: &str) -> bool {
+        self.registry().is_some_and(|registry| registry.has(method))
+    }
 }
 
 /// The project service for the agents' project tools.
