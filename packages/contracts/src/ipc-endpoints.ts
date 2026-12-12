@@ -388,6 +388,11 @@ import type {
   ExplorerWriteResult,
 } from "./ipc-explorer";
 import type {
+  ExplorerCheckpointList,
+  ExplorerCheckpointRestoreInput,
+  ExplorerCheckpointRestoreResult,
+} from "./ipc-explorer-checkpoints";
+import type {
   ExternalLinkBrowser,
   ExternalLinkBrowsers,
   ExternalLinkFallback,
@@ -2256,6 +2261,10 @@ export const IPC_ENDPOINTS = {
       "explorer:git-commit-files",
     ),
     gitDiff: scopedRequest<ExplorerGitDiffInput, ExplorerGitDiff, "required">()("explorer:git-diff"),
+    listCheckpoints: scopedRequest<ExplorerScope, ExplorerCheckpointList, "required">()("explorer:checkpoints"),
+    restoreCheckpoint: scopedRequest<ExplorerCheckpointRestoreInput, ExplorerCheckpointRestoreResult, "required">()(
+      "explorer:checkpoint-restore",
+    ),
   },
   replies: {
     getRule: scopedQuery<ReplyRuleSettings>()("replies:get-rule"),

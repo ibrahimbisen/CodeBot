@@ -199,6 +199,14 @@ pub struct AgentDefaults {
     pub commit_co_author: bool,
 }
 
+/// TS: AgentIpcRequest<ExplorerCheckpointRestoreInput>
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentIpcRequestExplorerCheckpointRestoreInput {
+    #[serde(rename = "serverId")]
+    pub server_id: String,
+    pub payload: ExplorerCheckpointRestoreInput,
+}
+
 /// TS: AgentIpcRequest<ExplorerCreateInput>
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentIpcRequestExplorerCreateInput {
@@ -1006,6 +1014,55 @@ pub struct ExplorerChange {
     pub roots: bool,
     pub git: bool,
     pub overflow: bool,
+}
+
+/// TS: ExplorerCheckpoint
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplorerCheckpoint {
+    pub id: String,
+    pub hash: String,
+    pub kind: ExplorerCheckpointKind,
+    #[serde(rename = "createdAt")]
+    pub created_at: f64,
+    #[serde(rename = "turnId")]
+    pub turn_id: Option<String>,
+    #[serde(rename = "threadId")]
+    pub thread_id: Option<String>,
+}
+
+/// TS: "turn-start" | "turn-end" | "safety"
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ExplorerCheckpointKind {
+    #[serde(rename = "turn-start")]
+    TurnStart,
+    #[serde(rename = "turn-end")]
+    TurnEnd,
+    #[serde(rename = "safety")]
+    Safety,
+}
+
+/// TS: ExplorerCheckpointList
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplorerCheckpointList {
+    pub state: ExplorerGitStatusState,
+    pub root: Option<String>,
+    pub checkpoints: Vec<ExplorerCheckpoint>,
+}
+
+/// TS: ExplorerCheckpointRestoreInput
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplorerCheckpointRestoreInput {
+    pub scope: ExplorerScope,
+    pub id: String,
+}
+
+/// TS: ExplorerCheckpointRestoreResult
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplorerCheckpointRestoreResult {
+    pub restored: ExplorerCheckpoint,
+    pub safety: Option<ExplorerCheckpoint>,
+    #[serde(rename = "changedFiles")]
+    pub changed_files: f64,
 }
 
 /// TS: ExplorerCreateInput
@@ -2015,6 +2072,8 @@ pub const ENDPOINTS: &[EndpointInfo] = &[
     EndpointInfo { group: "explorer", name: "gitLog", channel: "explorer:git-log", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerGitLogInput", result: "ExplorerGitLog" },
     EndpointInfo { group: "explorer", name: "gitCommitFiles", channel: "explorer:git-commit-files", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerGitCommitInput", result: "ExplorerGitCommitFiles" },
     EndpointInfo { group: "explorer", name: "gitDiff", channel: "explorer:git-diff", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerGitDiffInput", result: "ExplorerGitDiff" },
+    EndpointInfo { group: "explorer", name: "listCheckpoints", channel: "explorer:checkpoints", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerScope", result: "ExplorerCheckpointList" },
+    EndpointInfo { group: "explorer", name: "restoreCheckpoint", channel: "explorer:checkpoint-restore", kind: EndpointKind::Request, scoped: true, payload: "AgentIpcRequestExplorerCheckpointRestoreInput", result: "ExplorerCheckpointRestoreResult" },
     EndpointInfo { group: "app", name: "getAppInfo", channel: "app:get-info", kind: EndpointKind::Request, scoped: false, payload: "()", result: "AppInfo" },
     EndpointInfo { group: "app", name: "getSetupState", channel: "app:get-setup-state", kind: EndpointKind::Request, scoped: false, payload: "()", result: "AppSetupState" },
     EndpointInfo { group: "app", name: "saveSetup", channel: "app:save-setup", kind: EndpointKind::Request, scoped: false, payload: "SaveSetupInput", result: "AppSetupState" },
@@ -2154,6 +2213,10 @@ pub fn check_endpoint_json(channel: &str, result: bool, value: &serde_json::Valu
         ("explorer:git-commit-files", true) => parse::<ExplorerGitCommitFiles>(value),
         ("explorer:git-diff", false) => parse::<AgentIpcRequestExplorerGitDiffInput>(value),
         ("explorer:git-diff", true) => parse::<ExplorerGitDiff>(value),
+        ("explorer:checkpoints", false) => parse::<AgentIpcRequestExplorerScope>(value),
+        ("explorer:checkpoints", true) => parse::<ExplorerCheckpointList>(value),
+        ("explorer:checkpoint-restore", false) => parse::<AgentIpcRequestExplorerCheckpointRestoreInput>(value),
+        ("explorer:checkpoint-restore", true) => parse::<ExplorerCheckpointRestoreResult>(value),
         ("app:get-info", false) => parse::<()>(value),
         ("app:get-info", true) => parse::<AppInfo>(value),
         ("app:get-setup-state", false) => parse::<()>(value),
