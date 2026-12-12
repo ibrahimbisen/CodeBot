@@ -594,11 +594,16 @@ export function parseSendMessage(value: unknown): SendMessageInput {
   ) {
     throw new Error("Invalid voice recording draft.");
   }
+  const planMode = value.planMode;
+  if (planMode !== undefined && planMode !== null && typeof planMode !== "boolean") {
+    throw new Error("Invalid plan mode.");
+  }
   return {
     agentId: requireString(value.agentId, "agentId"),
     text: value.text,
     attachmentDraftIds,
     replyToMessageId: replyToMessageId?.trim() || null,
+    ...(planMode === true ? { planMode } : {}),
     ...(clientMessageId === undefined ? {} : { clientMessageId }),
     ...(taskId === undefined ? {} : { taskId }),
     ...(voiceRecordingDraftId === undefined ? {} : { voiceRecordingDraftId }),

@@ -28,7 +28,7 @@ import {
 } from "@codebot/contracts/team-protocol/current";
 import { sourceText } from "@codebot/i18n/source";
 import { spentUsageWindow } from "@codebot/team-client/plan-limits";
-import { Button, CopyButton, Input, toast } from "@codebot/ui";
+import { Button, CopyButton, Input, ListChecks, toast } from "@codebot/ui";
 import { AwaitingReplies } from "@codebot/ui/features/conversation/AwaitingReplies";
 import { ComposerAddMenu } from "@codebot/ui/features/conversation/ComposerAddMenu";
 import { ComposerAttachmentRow } from "@codebot/ui/features/conversation/ComposerAttachmentRow";
@@ -76,6 +76,7 @@ import { createComposerResize } from "./composer-resize";
 import { useConversationController } from "./conversation-controller-context";
 import { composerDraftKey } from "./conversation-keys";
 import { useConversationViewScope } from "./conversation-scope";
+import { planModeOn, setPlanMode } from "./plan-mode-store";
 import {
   createPromptHistoryBrowser,
   popPromptStash,
@@ -193,6 +194,17 @@ export function ConversationComposer() {
     const agentId = props.agent?.id;
     return agentId && !channel ? { agentId, serverId: props.server?.id ?? LOCAL_SERVER_ID } : undefined;
   });
+  const planChat = () => {
+    const agentId = props.agent?.id;
+    const serverId = props.server?.id ?? LOCAL_SERVER_ID;
+    return agentId && !channel && props.agent?.provider === "claude" && serverId === LOCAL_SERVER_ID
+      ? { agentId, serverId }
+      : undefined;
+  };
+  const planOn = () => {
+    const chat = planChat();
+    return chat ? planModeOn(chat.serverId, chat.agentId) : false;
+  };
   const [skillPickerRequest, setSkillPickerRequest] = createSignal(0);
   const pickSkill = () => (channel ? undefined : () => setSkillPickerRequest((current) => current + 1));
   const teachTask = () => (channel || !canTeachBrowserTask() ? undefined : () => void openBrowserTeach());
@@ -1100,6 +1112,22 @@ export function ConversationComposer() {
               newChat={newChatMenuItem()}
             />
             <div class="composer-primary-actions">
+              <Show when={planChat()}>
+                {(chat) => (
+                  <Button
+                    variant={planOn() ? "default" : "ghost"}
+                    size="sm"
+                    type="button"
+                    class="composer-plan-button"
+                    aria-pressed={planOn() ? "true" : "false"}
+                    title={t(planOn() ? "claudeCode.planMode.on" : "claudeCode.planMode.off")}
+                    onClick={() => setPlanMode(chat().serverId, chat().agentId, !planOn())}
+                  >
+                    <ListChecks aria-hidden="true" />
+                    {t("claudeCode.planMode.label")}
+                  </Button>
+                )}
+              </Show>
               <Show when={promptStash().length > 0 && !editingDeliveryId()}>
                 <Button
                   variant="ghost"

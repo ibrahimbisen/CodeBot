@@ -61,6 +61,7 @@ pub struct SendMessageInput {
     /// GAPS2: the `welcome` of `#sendUserMessage(.., welcome)` (the first message of a new agent). Never read from a
     /// renderer input.
     pub welcome: bool,
+    pub plan_mode: bool,
 }
 
 impl SendMessageInput {
@@ -81,6 +82,7 @@ impl SendMessageInput {
             voice_recording_draft_id: text_of("voiceRecordingDraftId"),
             relayed: None, // RT-WIRE3-B
             welcome: false, // GAPS2
+            plan_mode: value.get("planMode").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -215,6 +217,11 @@ pub fn parse_send_message(value: &Value) -> AgentResult<SendMessageInput> {
         voice_recording_draft_id,
         relayed: None, // RT-WIRE3-B
         welcome: false, // GAPS2
+        plan_mode: match object.get("planMode") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(plan)) => *plan,
+            Some(_) => return Err(AgentError::invalid("Invalid plan mode.")),
+        },
     })
 }
 
@@ -566,6 +573,9 @@ async fn send_user_message(
     };
     let delivery_id = delivery.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
     crate::live_voice::record_relayed(host, &delivery_id, input.relayed.as_ref()); // RT-WIRE3-B
+    if input.plan_mode {
+        crate::plan_mode::mark(&delivery_id);
+    }
     if let Some(task) = &task
         && tasks::thread_id(host, &task.task_id)?.is_none()
     {
