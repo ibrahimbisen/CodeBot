@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 
+mod actions;
+pub use actions::{ActionInput, RunInput};
+
 const GIT_TIMEOUT: Duration = Duration::from_secs(20);
 const GIT_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const GIT_REFS_TIMEOUT: Duration = Duration::from_secs(4);
@@ -589,7 +592,10 @@ impl Git {
     }
 
     async fn run(&self, cwd: &Path, args: &[String], max: usize, timeout: Option<Duration>) -> std::result::Result<GitResult, Failure> {
-        let limit = timeout.map_or(GIT_TIMEOUT, |t| t.min(GIT_TIMEOUT));
+        self.run_for(cwd, args, max, timeout.map_or(GIT_TIMEOUT, |t| t.min(GIT_TIMEOUT))).await
+    }
+
+    async fn run_for(&self, cwd: &Path, args: &[String], max: usize, limit: Duration) -> std::result::Result<GitResult, Failure> {
         let started = Instant::now();
         let mut command = Command::new(&self.command);
         command
