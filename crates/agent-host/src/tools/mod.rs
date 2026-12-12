@@ -44,6 +44,7 @@ mod skills;
 mod read_image;
 mod read_video;
 mod screen_capture;
+pub mod messaging;
 mod library;
 mod routines;
 pub mod workflows;
@@ -200,6 +201,8 @@ pub struct Tools {
     pub(crate) app: std::sync::RwLock<Option<std::sync::Arc<dyn app::AppCalls>>>,
     /// The app's workflow service for the workflow tools ([`workflows::WorkflowTools`]).
     pub(crate) workflows: std::sync::RwLock<Option<std::sync::Arc<dyn workflows::WorkflowTools>>>,
+    /// The app's messaging service for the messaging and Marketplace tools ([`messaging::AppMessaging`]).
+    pub(crate) messaging: std::sync::RwLock<Option<std::sync::Arc<dyn messaging::AppMessaging>>>,
 }
 
 impl Tools {

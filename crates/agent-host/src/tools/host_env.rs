@@ -70,7 +70,7 @@ fn thrown(message: String) -> ToolError {
 
 /// A failure of a host part: its message, as the TS error.
 /// `decodeLink(row)` of `messaging-store.ts`: `None` for no row; a row without a required column fails.
-fn decode_link(row: &Value) -> Result<Option<Value>, String> {
+pub(super) fn decode_link(row: &Value) -> Result<Option<Value>, String> {
     if row.is_null() {
         return Ok(None);
     }
@@ -700,6 +700,7 @@ impl ToolEnv for HostEnv {
                 Some(tool) if super::names::LOCAL_SKILL_TOOLS.contains(&tool) => super::skills::handle(self, params, sender).await,
                 Some("read_image") => super::read_image::handle(self, params, sender).await,
                 Some("read_video") => super::read_video::handle(self, request, params, sender).await,
+                Some(tool) if tool.starts_with("messaging_") => super::messaging::handle(self, request, params, sender).await,
                 Some("delete_agent") => super::delete_agents::handle(self, request, params, sender).await,
                 Some("set_commit_co_author") => super::owner_settings::set_commit_co_author(self, request, params, sender).await,
                 Some("set_browser_profile") => super::owner_settings::set_browser_profile(self, request, params, sender).await,

@@ -173,6 +173,11 @@ fn register(registry: &mut Registry, context: &Context) {
     // Stage "messaging" of `agent:delete` (`agent-removal.ts`): the agent's conversations go, the orchestrator role is
     // given back when a later stage fails.
     super::agent::host(context).lifecycle().set_messaging(Arc::new(AgentRemoval(Arc::clone(&app))));
+    // The agents' messaging and Marketplace tools read and post through the running service.
+    codebot_agent_host::tools::messaging::set_app_messaging(
+        &super::agent::host(context),
+        Some(Arc::new(AgentToolsMessaging { app: Arc::clone(&app), context: context.clone() })),
+    );
     // Electron's `createMessagingServices` starts the service at launch.
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         // The routine results post through the running messaging (`messagingThreads.setOutbound(...)`).
@@ -198,6 +203,97 @@ impl codebot_agent_host::lifecycle::removal::AgentMessaging for AgentRemoval {
     fn restore_orchestrator(&self, agent_id: &str, connections: &[String]) -> Result<(), String> {
         self.0.restore_orchestrator(agent_id, connections);
         Ok(())
+    }
+}
+
+/// The running messaging service as the agents' tools use it (`setOutbound` and `setHistorySource` of
+/// messaging-service.ts, `githubConnected` and `passwordManagerConnected` of the router's options).
+struct AgentToolsMessaging {
+    app: Arc<MessagingApp>,
+    context: Context,
+}
+
+type ToolFuture<T> = codebot_agent_host::providers::BoxFuture<T>;
+
+impl codebot_agent_host::tools::messaging::AppMessaging for AgentToolsMessaging {
+    fn keys_unreadable(&self, connection_id: &str) -> bool {
+        self.app.keys_unreadable(connection_id)
+    }
+
+    fn places(&self, connection_id: &str) -> ToolFuture<Value> {
+        let (app, connection_id) = (Arc::clone(&self.app), connection_id.to_owned());
+        Box::pin(async move { app.engine().places(&connection_id).await })
+    }
+
+    fn history(&self, connection_id: &str, place_id: &str, limit: u64, filter: Value) -> ToolFuture<Value> {
+        let (app, connection_id, place_id) = (Arc::clone(&self.app), connection_id.to_owned(), place_id.to_owned());
+        Box::pin(async move {
+            let filter: codebot_messaging::types::HistoryFilter = match serde_json::from_value(filter) {
+                Ok(filter) => filter,
+                Err(error) => return serde_json::json!({ "error": error.to_string() }),
+            };
+            app.engine().history(&connection_id, &place_id, limit as usize, &filter).await
+        })
+    }
+
+    fn post(
+        &self,
+        connection_id: &str,
+        place_id: &str,
+        reply_to: Option<&str>,
+        markdown: &str,
+        files: Vec<Value>,
+        embeds: Vec<Value>,
+    ) -> ToolFuture<Value> {
+        let app = Arc::clone(&self.app);
+        let connection_id = connection_id.to_owned();
+        let target = MessageTarget { platform_channel_id: place_id.to_owned(), reply_thread_id: reply_to.map(str::to_owned) };
+        let markdown = markdown.to_owned();
+        Box::pin(async move {
+            let failed = |error: String| serde_json::json!({ "error": error, "failure": "unknown" });
+            let files: Vec<codebot_messaging::types::AnswerFile> = match serde_json::from_value(Value::Array(files)) {
+                Ok(files) => files,
+                Err(error) => return failed(error.to_string()),
+            };
+            let embeds: Vec<codebot_messaging::discord::api::DiscordEmbed> = match serde_json::from_value(Value::Array(embeds)) {
+                Ok(embeds) => embeds,
+                Err(error) => return failed(error.to_string()),
+            };
+            match app.engine().post(&connection_id, &target, &markdown, &files, embeds).await {
+                Ok(outcome) => serde_json::to_value(outcome).unwrap_or(Value::Null),
+                Err(error) => failed(error.to_string()),
+            }
+        })
+    }
+
+    fn recent_messages(&self, link: Value, scope: &str, limit: u64, filter: Value) -> ToolFuture<Result<Option<Value>, String>> {
+        let app = Arc::clone(&self.app);
+        let scope = scope.to_owned();
+        Box::pin(async move {
+            let text = |error: serde_json::Error| error.to_string();
+            let link: codebot_messaging::store::Link = serde_json::from_value(link).map_err(text)?;
+            let scope: codebot_messaging::service::engine::HistoryScope =
+                serde_json::from_value(Value::String(scope)).map_err(text)?;
+            let filter: codebot_messaging::types::HistoryFilter = serde_json::from_value(filter).map_err(text)?;
+            let history =
+                app.engine().recent_messages(&link, scope, limit as usize, &filter).await.map_err(|error| error.to_string())?;
+            Ok((!history.is_null()).then_some(history))
+        })
+    }
+
+    fn github_connected(&self) -> bool {
+        super::vault::connectors(&self.context).github().mcp_server().is_some()
+    }
+
+    fn password_manager_connected(&self, manager: &str) -> bool {
+        let connectors = super::vault::connectors(&self.context);
+        match manager {
+            "onepassword" => connectors.onepassword().connected(),
+            "bitwarden" => connectors.bitwarden().connected(),
+            _ => connectors.password_managers().list().as_array().is_some_and(|list| {
+                list.iter().any(|status| status["manager"] == manager && status["state"] == "connected")
+            }),
+        }
     }
 }
 

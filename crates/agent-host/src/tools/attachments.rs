@@ -173,7 +173,7 @@ fn roots_of(host: &Arc<AgentHost>, agent_id: &str) -> Result<(Value, String, Roo
 }
 
 /// `#openSources(agentId, paths, WORKSPACE_OR_SHARED)`.
-fn open_sources(host: &Arc<AgentHost>, agent_id: &str, paths: &[String]) -> Result<Vec<GeneratedSource>, String> {
+pub(super) fn open_sources(host: &Arc<AgentHost>, agent_id: &str, paths: &[String]) -> Result<Vec<GeneratedSource>, String> {
     let (agent, shared_root, roots) = roots_of(host, agent_id)?;
     let mut sources = Vec::new();
     for path in paths {

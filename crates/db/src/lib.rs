@@ -32,6 +32,7 @@ pub mod mcp;
 pub mod memory;
 pub mod mailbox;
 pub mod messaging;
+pub mod messaging_memory;
 pub mod migrations;
 pub mod pricing;
 pub mod project_migrations;
