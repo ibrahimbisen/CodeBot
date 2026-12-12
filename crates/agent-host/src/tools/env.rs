@@ -192,6 +192,10 @@ pub trait ToolEnv {
     fn store_list(&self) -> Res<Vec<Value>> {
         gap("store.list")
     }
+    fn agent_working_folder(&self, agent_id: &str) -> Res<Option<String>> {
+        let _ = agent_id;
+        Ok(None)
+    }
     /// `store.agentDefaults()`.
     fn agent_defaults(&self) -> Res<Value> {
         gap("store.agentDefaults")

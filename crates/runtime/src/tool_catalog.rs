@@ -60,6 +60,7 @@ fn data() -> &'static Data {
         if codebot_velm_tools::enabled() {
             with_velm(&mut catalog, &v["velm"]);
         }
+        with_dev_server_tools(&mut catalog);
         Data {
             catalog,
             tool_features: v["toolFeatures"].as_object().unwrap().iter().map(|(k, f)| (k.clone(), f.as_array().unwrap().iter().map(s).collect())).collect(),
@@ -93,6 +94,13 @@ fn with_velm(catalog: &mut Vec<Entry>, velm: &Value) {
         .and_then(|tool| catalog.iter().position(|e| e.namespace == CODEBOT && e.tool == tool))
         .or_else(|| catalog.iter().rposition(|e| e.namespace == CODEBOT))
         .map_or(catalog.len(), |index| index + 1);
+    catalog.splice(at..at, entries);
+}
+
+fn with_dev_server_tools(catalog: &mut Vec<Entry>) {
+    let tools: Value = serde_json::from_str(include_str!("data/dev-server-tools.json")).expect("dev server tools data");
+    let entries: Vec<Entry> = tools["catalog"].as_array().map(|items| items.iter().map(entry_of).collect()).unwrap_or_default();
+    let at = catalog.iter().position(|e| e.namespace == CODEBOT && e.tool == "html_preview").unwrap_or(catalog.len());
     catalog.splice(at..at, entries);
 }
 
