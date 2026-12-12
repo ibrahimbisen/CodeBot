@@ -267,6 +267,12 @@ export const sendToChannelToolSchema = z.strictObject({
   paths: z.array(z.string().min(1).max(INPUT_LIMITS.path)).max(INPUT_LIMITS.attachments).optional(),
 });
 
+const projectIdSchema = z.string().describe("Project id from list_projects.");
+const projectAgentIdSchema = z.string().describe("Agent id from list_agents.");
+const projectAccessLevelSchema = z
+  .enum(["strict", "normal", "edit", "open"])
+  .describe("Folder access of the project's agents: strict, normal, edit or open.");
+
 export const MARKETPLACE_APP_IDS: readonly string[] = [
   ...pluginCatalog.plugins.map((plugin) => plugin.slug),
   ...CONNECTOR_IDS,
@@ -460,6 +466,60 @@ export const CODEBOT_TOOL_DEFINITIONS: readonly CodeBotToolDefinition[] = [
     description:
       "Delete other local agents with their chats and files when the user asks. The owner approves each call on a card; it cannot be undone. A busy agent cannot be deleted. The result gives ok or the error for each agent.",
     shape: deleteAgentToolSchema.shape,
+  },
+  {
+    name: "list_projects",
+    description:
+      "List the CodeBot projects (id, name, main folder, folders, agents, access level, archived) before you create one, move an agent, or change a project.",
+    shape: {},
+  },
+  {
+    name: "create_project",
+    description:
+      "Create a CodeBot project: a group of agents that share project folders, rules and an access level. mainFolder must be an existing local folder. Give existingAgentIds to move existing agents into it; else a new agent with the project's name is made in it. Needs the user's approval on a card unless the user asked in your own chat.",
+    shape: {
+      name: z.string().describe("Project name."),
+      mainFolder: z
+        .string()
+        .describe("Absolute path of an existing local folder: the project's main folder and the agents' workspace."),
+      additionalFolders: z.array(z.string()).optional().describe("Other absolute folder paths of the project."),
+      instructions: z.string().optional().describe("Project rules that every agent of the project gets."),
+      replyRule: z
+        .string()
+        .nullable()
+        .optional()
+        .describe("Reply rule for the project's agents; null for the global rule."),
+      accessLevel: projectAccessLevelSchema.optional(),
+      existingAgentIds: z
+        .array(z.string())
+        .optional()
+        .describe("Ids of existing agents to move into the new project (from list_agents)."),
+    },
+  },
+  {
+    name: "update_project",
+    description:
+      "Change a CodeBot project: name, main folder, instructions, reply rule or access level. Give only the fields to change. Needs the user's approval on a card unless the user asked in your own chat.",
+    shape: {
+      projectId: projectIdSchema,
+      name: z.string().optional(),
+      mainFolder: z.string().optional().describe("Absolute path of an existing local folder."),
+      instructions: z.string().optional(),
+      replyRule: z.string().nullable().optional(),
+      accessLevel: projectAccessLevelSchema.optional(),
+    },
+  },
+  {
+    name: "add_agent_to_project",
+    description:
+      "Move an existing agent into a CodeBot project. An agent is in at most one project, so it leaves its old project. The agent's sessions restart in the project folder. Needs the user's approval on a card unless the user asked in your own chat.",
+    shape: { projectId: projectIdSchema, agentId: projectAgentIdSchema },
+  },
+  {
+    name: "remove_agent_from_project",
+    description:
+      "Take an agent out of a CodeBot project; the agent stays and gets its own folder again. A project keeps at least one agent. An agent that was made inside the project cannot be taken out with this tool. Needs the user's approval on a card unless the user asked in your own chat.",
+    shape: { projectId: projectIdSchema, agentId: projectAgentIdSchema },
   },
   {
     name: "start_new_chat",
