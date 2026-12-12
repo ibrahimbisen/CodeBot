@@ -1831,6 +1831,36 @@ impl Workflows {
         self.run_detail_of(&run.id).await
     }
 
+    /// `startScheduled({ workflowId, nodeId, scheduledFor })`: a due schedule trigger starts its run. Nothing starts
+    /// when the trigger is gone or no longer a schedule trigger, the workflow is paused, or a run of it is open.
+    pub async fn start_scheduled(self: &Arc<Self>, workflow_id: String, node_id: String, scheduled_for: String) -> Outcome<()> {
+        let _turn = self.lock.lock().await;
+        let id = workflow_id.clone();
+        let Some(detail) = self.blocking(move |this, db| this.with_store(db, |store| store.detail(&id))).await? else {
+            return Ok(());
+        };
+        let Some(trigger) = find_node(&detail["graph"], &node_id) else { return Ok(()) };
+        if trigger["kind"] != "trigger" || trigger["fields"]["trigger"] != "schedule" {
+            return Ok(());
+        }
+        if detail["summary"]["paused"] == Value::Bool(true) {
+            return Ok(());
+        }
+        let id = workflow_id.clone();
+        let open = self.blocking(move |_, db| Ok(Self::runs(db).open_runs()?.iter().any(|run| run.workflow_id == id))).await?;
+        if open {
+            return Ok(());
+        }
+        let origin = Origin {
+            source: "schedule",
+            scheduled_for: Some(scheduled_for.clone()),
+            idempotency_key: format!("workflow:{node_id}:{scheduled_for}"),
+            payload: None,
+        };
+        self.begin(detail, Some(trigger), origin, Box::new(|_, _| Vec::new())).await?;
+        Ok(())
+    }
+
     /// `chainTooLong(item)`.
     fn chain_too_long(db: &CodeBotDb, item: &Value) -> Outcome<bool> {
         let since = js::iso(js::now_ms() - GITHUB_CHAIN_WINDOW_MS);

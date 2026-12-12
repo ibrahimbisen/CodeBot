@@ -15,6 +15,7 @@ pub mod runs;
 pub mod service;
 pub mod store;
 pub mod text;
+pub mod triggers;
 
 pub use engine::{GitHubFailure, WorkflowMessaging};
 pub use service::{WorkflowGitHub, Workflows, WorkflowsConfig, set_test_ids};

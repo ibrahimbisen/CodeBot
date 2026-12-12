@@ -487,6 +487,8 @@ impl Running {
 pub struct RoutineScheduler {
     db: Arc<MainDb>,
     running: Mutex<Option<Running>>,
+    /// More sources of the timer (the workflow schedule triggers), added by their owners.
+    extra: Arc<Mutex<Vec<Arc<dyn DueSource>>>>,
 }
 
 impl RoutineScheduler {
@@ -494,7 +496,15 @@ impl RoutineScheduler {
         Arc::new(Self {
             db,
             running: Mutex::new(None),
+            extra: Arc::default(),
         })
+    }
+
+    /// Adds a source to the timer (`RoutineTimer` sources of the TS app: routines, channel routines, workflow
+    /// triggers). It counts from the next pass on, also when the timer runs already.
+    pub fn add_source(&self, source: Arc<dyn DueSource>) {
+        lock(&self.extra).push(source);
+        self.arm();
     }
 
     pub fn is_running(&self) -> bool {
@@ -530,8 +540,13 @@ impl RoutineScheduler {
             also: Some(Arc::clone(&hooks)),
         });
         let report = Arc::clone(&hooks);
+        let extra = Arc::clone(&self.extra);
         let timer = RoutineTimer::start(
-            move || vec![Arc::clone(&source), Arc::clone(&channel_source)],
+            move || {
+                let mut sources = vec![Arc::clone(&source), Arc::clone(&channel_source)];
+                sources.extend(lock(&extra).iter().cloned());
+                sources
+            },
             || true,
             move |code, error| report.emit_error(code, error, None),
         );

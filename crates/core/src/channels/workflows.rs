@@ -76,5 +76,8 @@ fn register(registry: &mut Registry, context: &Context) {
         has_secret: Arc::new(|text| codebot_runtime::redaction::redact_secrets(text) != text),
     });
     workflows.start();
+    // The schedule triggers of the workflows wake with the routines (`WorkflowTriggers` is a source of the routine
+    // timer in the TS app). Without this no scheduled workflow run starts.
+    context.core.routines.add_source(workflows::triggers::WorkflowTriggers::new(Arc::clone(&workflows)));
     workflows::register(registry, &workflows);
 }
