@@ -285,6 +285,10 @@ impl ToolEnv for HostEnv {
         .map_err(thrown)
     }
 
+    fn search_web<'a>(&'a self, agent_id: &'a str, query: &'a str) -> Fut<'a, String> {
+        Box::pin(async move { super::web_search::search(&self.host, agent_id, query).await })
+    }
+
     fn handoff_targets(&self, archived: bool) -> Res<Vec<Value>> {
         crate::channels::commands::handoff_targets(&self.host, archived).map_err(failed)
     }

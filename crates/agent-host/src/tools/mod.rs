@@ -38,6 +38,7 @@ mod visuals;
 mod delete_agents;
 mod owner_settings;
 mod channel_agent;
+mod web_search;
 mod library;
 mod routines;
 pub mod browser;
