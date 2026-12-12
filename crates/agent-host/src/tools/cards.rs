@@ -34,3 +34,38 @@ pub fn post_system_card(
     crate::routines::append_event(host, agent_id, side.then_some(thread_id), message, event_type, detail)
         .map_err(|error| ToolError::Failed(error.message))
 }
+
+/// `#ownerApproval(client, request, params, senderAgentId, reason)`: the owner's card; its decision.
+pub async fn owner_approval(
+    env: &HostEnv,
+    request: &super::request::ToolRequest,
+    params: &Value,
+    sender: &str,
+    reason: &str,
+) -> Res<String> {
+    use super::env::ToolEnv;
+    let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
+    let approval = json!({
+        "requestId": request.id_json(),
+        "agentId": sender,
+        "threadId": env.public_thread_id(sender, thread_id)?,
+        "turnId": params.get("turnId").cloned().unwrap_or(Value::Null),
+        "kind": "permissions",
+        "command": null,
+        "cwd": null,
+        "reason": reason,
+        "grantRoot": null,
+        "permissions": null,
+    });
+    crate::attention::await_tool_approval(
+        env.host(),
+        env.client()?,
+        &request.to_json(),
+        request.signal.is_cancelled(),
+        &approval,
+        true,
+        true,
+    )
+    .await
+    .map_err(|error| ToolError::Failed(error.message))
+}

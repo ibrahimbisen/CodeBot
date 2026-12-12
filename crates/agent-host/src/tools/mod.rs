@@ -35,6 +35,8 @@ mod attachments;
 mod cards;
 mod settings;
 mod visuals;
+mod delete_agents;
+mod owner_settings;
 mod library;
 mod routines;
 pub mod browser;
