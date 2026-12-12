@@ -314,7 +314,7 @@ mod tests {
             api_key: None,
             user_setup: context.claude_user_setup(),
             chrome: context.claude_chrome(),
-            user_mcp: super::no_user_mcp(),
+            user_mcp: crate::providers::no_user_mcp(),
         };
         assert!(!host.user_setup());
         flag.store(true, Ordering::SeqCst);
