@@ -42,6 +42,7 @@ mod web_search;
 mod mcp_servers;
 mod skills;
 mod read_image;
+mod read_video;
 mod screen_capture;
 mod library;
 mod routines;
