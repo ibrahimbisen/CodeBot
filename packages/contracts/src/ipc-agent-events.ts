@@ -1,6 +1,7 @@
 import { type AgentProviderId, isAgentProvider } from "./agent-providers";
 import { INPUT_LIMITS } from "./input-limits";
 import { type AgentColorEntry, isAgentColors } from "./ipc-agent-colors";
+import { type AgentGoal, isAgentGoalOrNull } from "./ipc-agent-goals";
 import { type AgentNotificationLevelEntry, isAgentNotificationLevelsSnapshot } from "./ipc-agent-notification-levels";
 import { type AgentRuntimeSnapshot, isAgentRuntimeSnapshot } from "./ipc-agent-runtime";
 import type { AccountUsage, AgentStatus } from "./ipc-agent-status";
@@ -89,6 +90,7 @@ export type AgentEvent =
   | { type: "codebot-credits-changed" }
   | { type: "agent-session-settings-changed"; agentId: string }
   | { type: "message-pins-changed"; agentId: string }
+  | { type: "goal-changed"; agentId: string; goal: AgentGoal | null }
   | { type: "channel-memories-changed"; channelId: string }
   | { type: "channel-routines-changed"; channelId: string }
   | { type: "sidebar-layout-changed"; layout: SidebarLayoutSnapshot }
@@ -233,6 +235,8 @@ export function isAgentEvent(value: unknown): value is AgentEvent {
     case "routines-changed":
       return isString(value.agentId) && value.agentId.length > 0 && value.agentId.length <= INPUT_LIMITS.identifier;
     case "agent-session-settings-changed":
+    case "goal-changed":
+      return isIdentifier(value.agentId) && isAgentGoalOrNull(value.goal);
     case "message-pins-changed":
     case "skills-changed":
     case "routine-flows-changed":

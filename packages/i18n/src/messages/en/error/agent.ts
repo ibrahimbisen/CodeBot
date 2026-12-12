@@ -152,6 +152,7 @@ export const messages = defineMessages("error.agent", {
   "error.agent.sideQuestionFailed": "The agent could not answer the side question. Try again.",
   "error.agent.gitTextBusy": "Too many model requests are running. Try again shortly.",
   "error.agent.gitTextFailed": "The model could not write the git texts. Write them yourself, or try again.",
+  "error.agent.goalsUnsupported": "Goals are available only in the new app, for agents on this computer.",
   "error.agent.webSearchSignIn": "Web search needs a Codex sign-in with a ChatGPT account.",
   "error.agent.webSearchBusy": "Too many searches and side questions are running. Try again shortly.",
   "error.agent.webSearchFailed": "The web search did not finish. Try again.",

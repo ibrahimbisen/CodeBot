@@ -2,6 +2,7 @@ import { type AgentProviderId, agentSteersTurns, isKnownAgentProvider } from "@c
 import { supportedAttachmentExtensions } from "@codebot/contracts/attachment-files";
 import {
   type AccountUsageLimit,
+  AGENT_GOAL_LIMITS,
   type AgentWait,
   CUSTOM_PROVIDER_DEFAULT_INPUTS,
   CUSTOM_PROVIDER_INPUT_KINDS,
@@ -34,6 +35,7 @@ import { ComposerAttachmentRow } from "@codebot/ui/features/conversation/Compose
 import { ComposerEditor } from "@codebot/ui/features/conversation/ComposerEditor";
 import { ComposerErrorBanner } from "@codebot/ui/features/conversation/ComposerErrorBanner";
 import {
+  ComposerGoalNotice,
   ComposerNotice,
   ComposerSignInNotice,
   ComposerUpdateNotice,
@@ -59,6 +61,7 @@ import { reportErrorBanner, reportNotification } from "../../error-reports";
 import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "../../send-shortcut-preference";
 import { readableAgentError } from "../agents/agent-error-text";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
+import { createAgentGoal, goalCommand, goalCommandEntry, withGoalCommand } from "../slash-commands/goal-command";
 import {
   sideQuestionCommandEntry,
   sideQuestionCommandText,
@@ -196,14 +199,71 @@ export function ConversationComposer() {
       openSideQuestion(text);
     };
   };
+  const agentGoal = createAgentGoal(() => {
+    const agentId = props.agent?.id;
+    return agentId && !channel ? { agentId, serverId: props.server?.id ?? LOCAL_SERVER_ID } : undefined;
+  });
   const slashCommands = createMemo(() => {
     const commands = slash.commands();
-    if (commands === undefined || !sideQuestionShown()) return commands;
+    if (commands === undefined) return commands;
+    const withGoal = agentGoal.available()
+      ? withGoalCommand(
+          commands,
+          goalCommandEntry({ description: t("slash.goal.description"), argumentHint: t("slash.goal.argumentHint") }),
+        )
+      : commands;
+    if (!sideQuestionShown()) return withGoal;
     return withSideQuestionCommand(
-      commands,
+      withGoal,
       sideQuestionCommandEntry({ description: t("slash.btw.description"), argumentHint: t("slash.btw.argumentHint") }),
     );
   });
+  const goalAction = (work: Promise<void>, failure: string, restore?: string) => {
+    work.catch((error) => {
+      if (restore !== undefined) updateCurrentDraft({ text: restore });
+      toast.error(errorMessage(error, failure));
+    });
+  };
+  const runGoalCommand = (text: string): boolean => {
+    const draft = currentDraft();
+    if (!agentGoal.available() || editingDeliveryId() || draft.attachments.length > 0) return false;
+    const command = goalCommand(text);
+    if (!command) return false;
+    updateCurrentDraft({ text: "" });
+    const current = agentGoal.goal();
+    switch (command.kind) {
+      case "set":
+        goalAction(agentGoal.set(command.text), t("chat.goal.setFailed"), draft.text);
+        break;
+      case "stop":
+        goalAction(agentGoal.stop(), t("chat.goal.stopFailed"));
+        break;
+      case "clear":
+        goalAction(agentGoal.clear(), t("chat.goal.clearFailed"));
+        break;
+      case "max":
+        if (command.turns === null) {
+          updateCurrentDraft({ text: draft.text });
+          toast.error(t("chat.goal.maxTurnsInvalid", { max: AGENT_GOAL_LIMITS.maxTurns }));
+          break;
+        }
+        if (!current) {
+          toast(t("chat.goal.none"));
+          break;
+        }
+        goalAction(
+          agentGoal.update(command.turns).then(() => {
+            toast(t("chat.goal.maxTurnsSet", { max: command.turns ?? 0 }));
+          }),
+          t("chat.goal.setFailed"),
+        );
+        break;
+      case "show":
+        if (!current) toast(t("chat.goal.none"));
+        break;
+    }
+    return true;
+  };
   const sideQuestionCommand = () => {
     const draft = currentDraft();
     if (!sideQuestionShown() || editingDeliveryId() || draft.attachments.length > 0) return null;
@@ -276,6 +336,7 @@ export function ConversationComposer() {
     props.agent && props.onClearAgentContext ? { agent: props.agent, start: props.onClearAgentContext } : undefined;
   const submitOrStartNewChat = () => {
     const draft = currentDraft();
+    if (runGoalCommand(draft.text)) return;
     const sideQuestionText = sideQuestionCommand();
     if (sideQuestionText !== null) {
       updateCurrentDraft({ text: "" });
@@ -634,6 +695,16 @@ export function ConversationComposer() {
           )}
         </Show>
         <div class="composer-stack">
+          <ComposerStackCard when={agentGoal.goal()}>
+            {(goal) => (
+              <ComposerGoalNotice
+                goal={goal()}
+                onStop={() => goalAction(agentGoal.stop(), t("chat.goal.stopFailed"))}
+                onResume={() => goalAction(agentGoal.set(goal().text, goal().maxTurns), t("chat.goal.setFailed"))}
+                onClear={() => goalAction(agentGoal.clear(), t("chat.goal.clearFailed"))}
+              />
+            )}
+          </ComposerStackCard>
           <ComposerStackCard when={awaitingVisible() && awaitingReplies()}>
             {(items) => (
               <AwaitingReplies
