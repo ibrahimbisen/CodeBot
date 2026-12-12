@@ -56,13 +56,17 @@ pub fn requested_by_person_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str, 
 
 /// `#turnRequesters(agentId, turnId)`.
 pub fn turn_requesters(cx: &Cx<'_>, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
+    turn_requesters_in(cx.env, agent_id, turn_id)
+}
+
+/// [`turn_requesters`] with only the services.
+pub fn turn_requesters_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
     let mut ids: Vec<String> = Vec::new();
-    for context in cx.env.find_deliveries_by_turn(agent_id, turn_id)? {
+    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
         if sender_kind(&context) != "user" {
             continue;
         }
-        let id = cx
-            .env
+        let id = env
             .sender_member(delivery_text(&context, "messageId"))?
             .and_then(|member| member.get("id").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_else(|| SIGNED_OUT_MEMBER_ID.to_string());

@@ -34,6 +34,7 @@ pub mod app;
 mod attachments;
 mod cards;
 mod settings;
+mod visuals;
 mod library;
 mod routines;
 pub mod browser;

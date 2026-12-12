@@ -633,6 +633,15 @@ impl ToolEnv for HostEnv {
                     let execution = self.public_thread_id(sender, params.get("threadId").and_then(Value::as_str).unwrap_or_default())?;
                     super::settings::show_setting(self, params, sender, &execution)
                 }
+                Some(tool @ ("html_render" | "set_backdrop")) => {
+                    let execution = self.public_thread_id(sender, params.get("threadId").and_then(Value::as_str).unwrap_or_default())?;
+                    if tool == "html_render" {
+                        super::visuals::render(self, params, sender, &execution).await
+                    } else {
+                        super::visuals::set_backdrop(self, params, sender, &execution).await
+                    }
+                }
+                Some("html_preview") => Ok(super::visuals::preview(params)),
                 Some("list_library_folders") => {
                     Ok(super::library::list(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
                 }
