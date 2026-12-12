@@ -120,7 +120,7 @@ fn texts(states: &[&str]) -> Vec<Value> {
 }
 
 impl ChannelStore<'_> {
-    pub(super) fn db<T>(&self, work: impl FnOnce(&CodeBotDb) -> codebot_db::schema::Result<T>) -> AgentResult<T> {
+    pub(crate) fn db<T>(&self, work: impl FnOnce(&CodeBotDb) -> codebot_db::schema::Result<T>) -> AgentResult<T> {
         self.host.store()?.database().with(work)
     }
 

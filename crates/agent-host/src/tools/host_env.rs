@@ -311,6 +311,34 @@ impl ToolEnv for HostEnv {
         Box::pin(async move { super::channel_agent::local_request_holds(self, channel_id, agent_id, turn_id, value) })
     }
 
+    fn channel_tool<'a>(
+        &'a self,
+        channel_id: &'a str,
+        agent_id: &'a str,
+        turn_id: &'a str,
+        call_id: &'a str,
+        tool: &'a str,
+        arguments: &'a Value,
+    ) -> Fut<'a, Value> {
+        Box::pin(super::channel_tasks::tool(self, channel_id, agent_id, turn_id, call_id, tool, arguments))
+    }
+
+    fn channel_exists(&self, channel_id: &str) -> Res<bool> {
+        crate::channels::store::store(&self.host).exists(channel_id).map_err(failed)
+    }
+
+    fn channel_get(&self, channel_id: &str) -> Res<Value> {
+        crate::channels::store::store(&self.host).channel(channel_id).map_err(failed)
+    }
+
+    fn channel_ids(&self) -> Res<Vec<String>> {
+        crate::channels::store::store(&self.host).ids().map_err(failed)
+    }
+
+    fn channel_agents(&self) -> Res<Vec<Value>> {
+        Ok(crate::channels::hooks(&self.host).agents())
+    }
+
     fn routine_run_part<'a>(&'a self, channel_id: &'a str, agent_id: &'a str, turn_id: &'a str) -> Fut<'a, Option<Value>> {
         Box::pin(async move { super::channel_agent::routine_run_part(&self.host, channel_id, agent_id, turn_id) })
     }

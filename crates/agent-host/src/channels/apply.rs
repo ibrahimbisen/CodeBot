@@ -140,7 +140,7 @@ pub async fn command(host: &Arc<AgentHost>, command: Value, actor: Value) -> Age
 }
 
 /// `#finishCommitted(channelId)`: a command that ran before (its receipt exists) only finishes what it started.
-async fn finish_committed(host: &Arc<AgentHost>, channel_id: &str) -> AgentResult<Value> {
+pub(crate) async fn finish_committed(host: &Arc<AgentHost>, channel_id: &str) -> AgentResult<Value> {
     let channels = store(host);
     let channel = channels.channel(channel_id)?;
     let assignments: Vec<Value> = channels.assignments(channel_id)?.into_iter().filter(active_assignment).collect();
@@ -167,7 +167,7 @@ fn settle_unconfirmed_starts(host: &Arc<AgentHost>, channel_id: &str, tasks: &[V
 }
 
 /// `#cancelTasks(channel, cancelled, operationId, messages)`.
-async fn cancel_tasks(host: &Arc<AgentHost>, channel: &Value, cancelled: &[Value], operation_id: &str, messages: Vec<Value>) -> AgentResult<Value> {
+pub(crate) async fn cancel_tasks(host: &Arc<AgentHost>, channel: &Value, cancelled: &[Value], operation_id: &str, messages: Vec<Value>) -> AgentResult<Value> {
     let tasks = cancelled
         .iter()
         .map(|task| {

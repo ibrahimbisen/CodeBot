@@ -8,7 +8,7 @@
 //! The store is `codebot_db::routines::RoutineStore` on the channel tables. A stored run has `ownerId` (the channel)
 //! and `handleId` (the request message); the contract names are `channelId` and `requestMessageId` ([`ts_run`]).
 //!
-//! Not here: the quiet runs of channel routines (`quietRun`) and the webhook calls of channel routines.
+//! Not here: the webhook calls of channel routines.
 use crate::channels::commands::committed;
 use crate::channels::store::store;
 use crate::error::{AgentError, AgentResult};
@@ -88,6 +88,19 @@ fn usage_limited(host: &AgentHost, channel_id: &str) -> bool {
     let Ok(channel) = store(host).channel(channel_id) else { return false };
     let lead = text(&channel, "leadAgentId");
     !lead.is_empty() && !host.usage_limits().may_drain(lead)
+}
+
+/// `quietRun(requestMessageId)`: the request comes from a run that reports only when it has news (a scheduled,
+/// script or webhook run).
+pub fn quiet_run(host: &AgentHost, request_message_id: &str) -> bool {
+    match routines(host, |store| store.run_for_handle(request_message_id)) {
+        Ok(Some(run)) => codebot_runtime::quiet_runs::quiet_routine_run(run.get("kind").and_then(Value::as_str), run.get("source").and_then(Value::as_str)),
+        Ok(None) => false,
+        Err(error) => {
+            tracing::warn!(error = %error.message, "The run of a channel request was not read.");
+            false
+        }
+    }
 }
 
 pub fn list(host: &AgentHost, channel_id: &str) -> AgentResult<Vec<Value>> {

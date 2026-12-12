@@ -14,11 +14,11 @@ use std::sync::Arc;
 const SKIPPED_WHILE_CLOSED: &str = "Skipped: CodeBot was closed at the scheduled time.";
 
 /// A refusal that the model reads (`RoutineInputError`).
-struct Input(String);
+pub(super) struct Input(pub(super) String);
 
-type T<V> = Result<V, Input>;
+pub(super) type T<V> = Result<V, Input>;
 
-fn input<V>(message: impl Into<String>) -> T<V> {
+pub(super) fn input<V>(message: impl Into<String>) -> T<V> {
     Err(Input(message.into()))
 }
 
@@ -32,7 +32,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn limit(key: &str) -> usize {
+pub(super) fn limit(key: &str) -> usize {
     data()["limits"][key].as_u64().unwrap_or(128) as usize
 }
 
@@ -41,7 +41,7 @@ fn names(key: &str) -> Vec<&'static str> {
 }
 
 /// `routineToolArguments(value, allowedKeys)`.
-fn arguments<'a>(value: &'a Value, allowed: &[&str]) -> T<&'a Map<String, Value>> {
+pub(super) fn arguments<'a>(value: &'a Value, allowed: &[&str]) -> T<&'a Map<String, Value>> {
     let Some(map) = value.as_object() else { return input("Routine tool arguments are required.") };
     if let Some(bad) = map.keys().find(|key| !allowed.contains(&key.as_str())) {
         return input(format!("Unexpected routine argument: {bad}."));
@@ -50,7 +50,7 @@ fn arguments<'a>(value: &'a Value, allowed: &[&str]) -> T<&'a Map<String, Value>
 }
 
 /// `routineToolString(value, field, limit, requiredMessage)`.
-fn tool_string(value: Option<&Value>, field: &str, max: usize, required: &str) -> T<String> {
+pub(super) fn tool_string(value: Option<&Value>, field: &str, max: usize, required: &str) -> T<String> {
     let Some(value) = value.and_then(Value::as_str).filter(|value| !js_trim(value).is_empty()) else { return input(required) };
     if utf16_len(value) > max {
         return input(format!("{field} is too long."));
@@ -69,7 +69,7 @@ fn agent_arg(host: &Arc<AgentHost>, args: &Map<String, Value>, sender: &str) -> 
 }
 
 /// `routineToolPolicies(args)`.
-fn policies(args: &Map<String, Value>) -> T<Map<String, Value>> {
+pub(super) fn policies(args: &Map<String, Value>) -> T<Map<String, Value>> {
     let mut out = Map::new();
     for (key, list) in [("limitPolicy", "limitPolicies"), ("missedPolicy", "missedPolicies")] {
         if let Some(value) = args.get(key) {
@@ -99,7 +99,7 @@ fn run_place(args: &Map<String, Value>) -> T<Map<String, Value>> {
 const SCHEDULE_KINDS: [&str; 9] = ["hourly", "daily", "weekdays", "weekly", "monthly", "interval", "advanced", "custom", "once"];
 
 /// `routineToolSchedule(value)`: the shape; the store checks the rest of the schedule.
-fn tool_schedule(value: Option<&Value>) -> T<Value> {
+pub(super) fn tool_schedule(value: Option<&Value>) -> T<Value> {
     let Some(schedule) = value.filter(|value| value.as_object().is_some_and(|object| object.get("kind").and_then(Value::as_str).is_some_and(|kind| SCHEDULE_KINDS.contains(&kind))))
     else {
         return input(crate::texts::text("error.backend.routineScheduleInvalid"));
@@ -524,7 +524,7 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
 }
 
 /// The scheduler's time zone (the system's).
-fn default_timezone() -> String {
+pub(super) fn default_timezone() -> String {
     jiff::tz::TimeZone::system()
         .iana_name()
         .and_then(codebot_workflows::zone::resolved_name)

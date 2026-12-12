@@ -473,8 +473,7 @@ pub fn local_request_holds(env: &HostEnv, channel_id: &str, agent_id: &str, turn
     Ok(request.is_some_and(|request| holds_key_token(request["text"].as_str().or_else(|| request.pointer("/message/text").and_then(Value::as_str)).unwrap_or_default(), value)))
 }
 
-/// `routineRunPart(channelId, agentId, turnId)`. `quiet` is false: the quiet runs of the channel routines are not
-/// kept on the Rust host.
+/// `routineRunPart(channelId, agentId, turnId)`.
 pub fn routine_run_part(host: &AgentHost, channel_id: &str, agent_id: &str, turn_id: &str) -> Res<Option<Value>> {
     let (task, tasks) = running_task(host, channel_id, agent_id, turn_id)?;
     let Some(root) = tasks.iter().find(|item| item["id"] == task["rootTaskId"]) else {
@@ -488,5 +487,6 @@ pub fn routine_run_part(host: &AgentHost, channel_id: &str, agent_id: &str, turn
     if !routine {
         return Ok(None);
     }
-    Ok(Some(json!({ "part": if task["parentTaskId"].is_null() { "owner" } else { "member" }, "quiet": false })))
+    let quiet = crate::channel_routines::quiet_run(host, s(root, "requestMessageId"));
+    Ok(Some(json!({ "part": if task["parentTaskId"].is_null() { "owner" } else { "member" }, "quiet": quiet })))
 }

@@ -50,6 +50,7 @@ struct SaveInput<'s> {
     text: &'s str,
     origin: &'s str,
     source_turn_id: Option<&'s str>,
+    command_id: Option<&'s str>,
 }
 
 /// JS `String.prototype.trim` whitespace.
@@ -130,15 +131,24 @@ impl<'a> ChannelMemoryStore<'a> {
 
     /// `createManual`.
     pub fn create_manual(&self, channel_id: &str, text: &str) -> Result<ChannelMemory> {
-        self.save(channel_id, &SaveInput { memory_id: None, text, origin: "manual", source_turn_id: None })
+        self.save(channel_id, &SaveInput { memory_id: None, text, origin: "manual", source_turn_id: None, command_id: None })
     }
 
     /// `updateManual`.
     pub fn update_manual(&self, channel_id: &str, memory_id: &str, text: &str) -> Result<ChannelMemory> {
-        self.save(channel_id, &SaveInput { memory_id: Some(memory_id), text, origin: "manual", source_turn_id: None })
+        self.save(channel_id, &SaveInput { memory_id: Some(memory_id), text, origin: "manual", source_turn_id: None, command_id: None })
     }
 
     /// `delete`: false when the memory is not there (nothing written).
+    /// `saveFromTool(channelId, text, sourceTurnId, commandId)`: an automatic memory of a channel tool; the same
+    /// command id saves once.
+    pub fn save_from_tool(&self, channel_id: &str, text: &str, source_turn_id: &str, command_id: &str) -> Result<ChannelMemory> {
+        self.save(
+            channel_id,
+            &SaveInput { memory_id: None, text, origin: "automatic", source_turn_id: Some(source_turn_id), command_id: Some(command_id) },
+        )
+    }
+
     pub fn delete(&self, channel_id: &str, memory_id: &str) -> Result<bool> {
         if self.get(channel_id, memory_id)?.is_none() {
             return Ok(false);
@@ -235,7 +245,7 @@ impl<'a> ChannelMemoryStore<'a> {
             "{{\"memory\":{}}}",
             serde_json::to_string(&memory).map_err(|e| DbError::Message(e.to_string()))?
         );
-        let command = format!("{AGGREGATE}:{event_type}:{}", uuid::Uuid::new_v4());
+        let command = input.command_id.map_or_else(|| format!("{AGGREGATE}:{event_type}:{}", uuid::Uuid::new_v4()), str::to_string);
         self.db.dispatch(
             &command,
             &[EventInput {
