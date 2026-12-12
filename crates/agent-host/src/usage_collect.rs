@@ -174,6 +174,34 @@ pub fn collect_provider_usage(
     Ok(())
 }
 
+/// `sideSessionUsageObserver(kind, usage, agentId, provider, model)`: the usage of a side session (`web-search`, ...)
+/// of an agent is kept as the agent's usage, in a session of its own (`{kind}:{uuid}`). A failure is logged.
+pub fn side_session_usage_observer(
+    host: &Arc<AgentHost>,
+    kind: &'static str,
+    agent_id: &str,
+    provider: &str,
+    model: &str,
+) -> impl Fn(&str, &Value) + Send + Sync + 'static {
+    let host = Arc::downgrade(host);
+    let agent = serde_json::json!({ "id": agent_id, "model": model });
+    let session = serde_json::json!({
+        "id": format!("{kind}:{}", uuid::Uuid::new_v4()),
+        "provider": provider,
+        "createdAt": codebot_db::schema::now_iso(),
+    });
+    move |method: &str, params: &Value| {
+        let Some(host) = host.upgrade() else { return };
+        let collected = host.with_db(|db| collect_provider_usage(db, &agent, &session, method, params));
+        let error = match collected {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => error.to_string(),
+            Err(error) => error.message,
+        };
+        tracing::warn!(kind, provider = %session["provider"], %error, "Could not save the usage of a side session.");
+    }
+}
+
 const STOPPED: &str = "The agent service has stopped.";
 
 /// The `usage.collect` port of the turn engine: `[agent {id, model}, session, method, params]`.

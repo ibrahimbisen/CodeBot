@@ -1,5 +1,5 @@
 //! `AgentService.#searchWeb(agentId, query)`: a side Codex turn whose only tool is the web search, in a profile client
-//! slot. The usage of the search is not counted yet (`sideSessionUsageObserver`).
+//! slot. The usage of the search counts as the agent's (`sideSessionUsageObserver`).
 use super::env::Res;
 use crate::host::AgentHost;
 use crate::profile::generation::{GENERATION_TIMEOUT, GenerationFailure, generate_with_web_search};
@@ -53,7 +53,9 @@ pub async fn search(host: &Arc<AgentHost>, agent_id: &str, query: &str) -> Res<S
     };
     let client = providers.create_profile_client("codex", None).map_err(|_| failed("error.agent.webSearchSignIn"))?;
     let run = providers.profile_clients().begin("codex");
-    match generate_with_web_search(&client, &model, query, &|| run.cancelled(), GENERATION_TIMEOUT).await {
+    let model_id = model.get("id").and_then(Value::as_str).unwrap_or_default();
+    let observe = crate::usage_collect::side_session_usage_observer(host, "web-search", agent_id, "codex", model_id);
+    match generate_with_web_search(&client, &model, query, &|| run.cancelled(), GENERATION_TIMEOUT, Some(&observe)).await {
         Ok(answer) => Ok(answer),
         Err(GenerationFailure::UsageLimit { .. }) => Err(failed("error.provider.usageLimitReached")),
         Err(GenerationFailure::Failed(error)) => {

@@ -6,8 +6,8 @@
 //! ([`Completion`]: pure, replayed against the TS fixture). The whole turn has a time limit (120 s); the client is
 //! stopped and the folder removed at the end, whatever the result.
 //!
-//! Not ported (nothing here calls them): the `webSearch` and `media` modes, the images and the structured-output
-//! schema of `generateTextWithoutTools`, and its `observe` listener.
+//! Not ported (nothing here calls them): the `media` mode, the images and the structured-output schema of
+//! `generateTextWithoutTools`. The `observe` listener ([`GenerationObserver`]) is given only by the web search.
 use crate::providers::client::{ClientHandle, RuntimeClient, RuntimeEvent};
 use crate::providers::diagnostics::{is_balance_diagnostic, is_plan_limit_diagnostic};
 use crate::texts::text;
@@ -183,14 +183,25 @@ impl Completion {
     }
 }
 
+/// `GenerationObserver`: sees each notification of the client before the completion does (the usage of a side
+/// session, `sideSessionUsageObserver`).
+pub type GenerationObserver = dyn Fn(&str, &Value) + Sync;
+
 /// Folds the events of `events` until the answer is done; a server request is refused with [`TOOLS_UNAVAILABLE`]; the
 /// end of the stream is the provider's exit.
-async fn complete(client: &dyn RuntimeClient, events: &mut UnboundedReceiver<RuntimeEvent>) -> Result<String, GenerationFailure> {
+async fn complete(
+    client: &dyn RuntimeClient,
+    events: &mut UnboundedReceiver<RuntimeEvent>,
+    observe: Option<&GenerationObserver>,
+) -> Result<String, GenerationFailure> {
     let mut completion = Completion::default();
     loop {
         let Some(event) = events.recv().await else {
             return Err(GenerationFailure::failed("error.agent.profileDisconnected"));
         };
+        if let (Some(observe), RuntimeEvent::Notification { method, params }) = (observe, &event) {
+            observe(method, params);
+        }
         match completion.on_event(&event) {
             Step::Continue => {}
             Step::Done(outcome) => return outcome,
@@ -295,6 +306,7 @@ async fn begin(handle: &ClientHandle, cwd: &Path, model: &Value, prompt: &str, w
 
 /// `toollessTurn(...)`: the completion runs next to the requests (a tool request that comes while `turn/start` waits is
 /// refused at once). A failed request wins over the completion's outcome; a finished completion waits for the requests.
+#[allow(clippy::too_many_arguments)]
 async fn turn<P>(
     handle: &ClientHandle,
     events: &mut UnboundedReceiver<RuntimeEvent>,
@@ -304,6 +316,7 @@ async fn turn<P>(
     prepare: P,
     timeout: Duration,
     web_search: bool,
+    observe: Option<&GenerationObserver>,
 ) -> Result<String, GenerationFailure>
 where
     P: Future<Output = Result<(), GenerationFailure>>,
@@ -314,7 +327,7 @@ where
     };
     let work = async {
         tokio::pin!(sequence);
-        let completion = complete(handle.client.as_ref(), events);
+        let completion = complete(handle.client.as_ref(), events, observe);
         tokio::pin!(completion);
         let mut sequenced = false;
         let mut finished: Option<Result<String, GenerationFailure>> = None;
@@ -351,18 +364,19 @@ pub async fn generate_text_without_tools(
     cancelled: &(dyn Fn() -> bool + Sync),
     timeout: Duration,
 ) -> Result<String, GenerationFailure> {
-    generate_in_mode(handle, model, prompt, cancelled, timeout, false).await
+    generate_in_mode(handle, model, prompt, cancelled, timeout, false, None).await
 }
 
-/// `generateTextWithoutTools(..., "webSearch")`: the only tool of the turn is the provider's web search.
+/// `generateTextWithoutTools(..., observe, "webSearch")`: the only tool of the turn is the provider's web search.
 pub async fn generate_with_web_search(
     handle: &ClientHandle,
     model: &Value,
     prompt: &str,
     cancelled: &(dyn Fn() -> bool + Sync),
     timeout: Duration,
+    observe: Option<&GenerationObserver>,
 ) -> Result<String, GenerationFailure> {
-    generate_in_mode(handle, model, prompt, cancelled, timeout, true).await
+    generate_in_mode(handle, model, prompt, cancelled, timeout, true, observe).await
 }
 
 async fn generate_in_mode(
@@ -372,6 +386,7 @@ async fn generate_in_mode(
     cancelled: &(dyn Fn() -> bool + Sync),
     timeout: Duration,
     web_search: bool,
+    observe: Option<&GenerationObserver>,
 ) -> Result<String, GenerationFailure> {
     let cwd = crate::live_voice::toolless::make_toolless_directory().map_err(GenerationFailure::Failed)?;
     let Some(mut events) = handle.take_events() else {
@@ -384,7 +399,7 @@ async fn generate_in_mode(
         }
         start(handle).await
     };
-    let result = turn(handle, &mut events, &cwd, model, prompt, prepare, timeout, web_search).await;
+    let result = turn(handle, &mut events, &cwd, model, prompt, prepare, timeout, web_search, observe).await;
     crate::live_voice::toolless::stop_toolless(handle.client.as_ref()).await;
     if let Err(error) = crate::live_voice::toolless::remove_toolless_directory(&cwd) {
         tracing::warn!(error, "A temporary generation folder was not removed.");
