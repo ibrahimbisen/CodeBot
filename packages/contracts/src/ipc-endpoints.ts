@@ -342,6 +342,19 @@ import type {
   UpdateCustomProviderInput,
 } from "./ipc-custom-providers";
 import type {
+  DevServer,
+  DevServerFolder,
+  DevServerLogs,
+  DevServerLogsInput,
+  DevServerOutput,
+  DevServerRef,
+  DevServersChanged,
+  ProjectScripts,
+  ProjectScriptsFolder,
+  SaveProjectScriptsInput,
+  StartDevServerInput,
+} from "./ipc-dev-servers";
+import type {
   BrowserTakeoverPage,
   DynamicIslandAction,
   DynamicIslandGeometry,
@@ -2323,6 +2336,21 @@ export const IPC_ENDPOINTS = {
     data: event<TerminalData>()("terminal:data"),
     exit: event<TerminalExit>()("terminal:exit"),
   },
+  devServers: {
+    list: request<DevServerFolder, DevServer[]>()("dev-servers:list"),
+    start: request<StartDevServerInput, DevServer>()("dev-servers:start"),
+    stop: request<DevServerRef, DevServer>()("dev-servers:stop"),
+    restart: request<DevServerRef, DevServer>()("dev-servers:restart"),
+    remove: request<DevServerRef, void>()("dev-servers:remove"),
+    logs: request<DevServerLogsInput, DevServerLogs>()("dev-servers:logs"),
+    stopFolder: request<DevServerFolder, void>()("dev-servers:stop-folder"),
+    changed: event<DevServersChanged>()("dev-servers:changed"),
+    output: event<DevServerOutput>()("dev-servers:output"),
+  },
+  projectScripts: {
+    get: request<ProjectScriptsFolder, ProjectScripts>()("project-scripts:get"),
+    save: request<SaveProjectScriptsInput, ProjectScripts>()("project-scripts:save"),
+  },
   hostBorrow: {
     getStatus: scopedQuery<HostBorrowStatus, "required">()("host-borrow:get-status"),
     setPool: scopedRequest<PersonPoolInput, HostBorrowStatus, "required">()("host-borrow:set-pool"),
@@ -2408,6 +2436,8 @@ export const IPC_GROUP_PATHS = {
   replies: "replies",
   velm: "velm",
   terminal: "terminal",
+  devServers: "devServers",
+  projectScripts: "projectScripts",
   hostBorrow: "hostBorrow",
 } as const satisfies { readonly [Group in keyof IpcEndpoints]: string | null };
 

@@ -254,6 +254,7 @@ import { createMockBrowser, type MockBrowserOptions } from "./mock-browser";
 import { createMockChannels, type MockChannelSeed } from "./mock-channels";
 import { createMockCloudSync } from "./mock-cloud-sync";
 import { type MockCrmSeed, mockCrm } from "./mock-crm";
+import { createMockDevServers } from "./mock-dev-servers";
 import { createMockEvents } from "./mock-events";
 import { createMockExplorer } from "./mock-explorer";
 import { createMockGitHubConnector } from "./mock-github-connector";
@@ -4052,6 +4053,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     hostBorrow: createMockHostBorrow(),
     velm: createMockVelm(),
     terminal: createMockTerminal(),
+    ...createMockDevServers(),
   };
 
   return {

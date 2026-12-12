@@ -113,6 +113,10 @@ pub async fn handle_codebot_tool(cx: &Cx<'_>, request: &ToolRequest, params: &Va
         });
     }
 
+    if super::dev_server_tools::owns(tool) {
+        return super::dev_server_tools::handle(cx, sender, tool, arguments).await;
+    }
+
     let execution = env.public_thread_id(sender, thread_id)?;
     if is_outbound_call(tool, arguments)
         || (tool == "messaging_history"

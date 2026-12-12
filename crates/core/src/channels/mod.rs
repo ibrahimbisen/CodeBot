@@ -55,6 +55,7 @@ pub mod computer_use;
 pub mod crm;
 pub mod custom_agents;
 pub mod custom_providers;
+pub mod dev_servers;
 pub mod events;
 pub mod github_connector;
 pub mod hidden_reload;
@@ -74,6 +75,7 @@ pub mod mcp_servers;
 pub mod messaging;
 pub mod one_password_connector;
 pub mod password_managers;
+pub mod project_scripts;
 pub mod projects;
 pub mod provider_admin;
 pub mod provider_detection;
@@ -120,6 +122,8 @@ pub const GROUPS: &[&Group] = &[
     &computer_use::GROUP,
     &mac_automation::GROUP,
     &background_processes::GROUP,
+    &dev_servers::GROUP,
+    &project_scripts::GROUP,
     &leftover::GROUP,
     &slash_commands::GROUP,
     &skills::GROUP,

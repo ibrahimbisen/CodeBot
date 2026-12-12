@@ -91,6 +91,7 @@ import { crmIpcHandlers } from "./ipc/crm-handlers";
 import { customAgentIpcHandlers } from "./ipc/custom-agent-handlers";
 import { customProviderIpcHandlers } from "./ipc/custom-provider-handlers";
 import { registerIpcGroups } from "./ipc/define-ipc-group";
+import { devServerIpcHandlers } from "./ipc/dev-server-handlers";
 import { dynamicIslandIpcHandlers } from "./ipc/dynamic-island-handlers";
 import { eventsIpcHandlers } from "./ipc/events-handlers";
 import { explorerIpcHandlers } from "./ipc/explorer-handlers";
@@ -931,6 +932,7 @@ function registerIpcHandlers({
       }),
       ...macAutomationIpcHandlers({ platform: process.platform }),
       ...terminalIpcHandlers(),
+      ...devServerIpcHandlers(),
       ...backgroundProcessIpcHandlers({
         platform: process.platform,
         agents: () => service.listAgents(),
