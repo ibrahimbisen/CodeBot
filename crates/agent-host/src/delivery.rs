@@ -820,6 +820,7 @@ mod tests {
                 voice_recording_draft_id: None,
                 relayed: None, // RT-WIRE3-B
                 welcome: false, // GAPS2
+                plan_mode: false,
             }
         );
         let replied = parse_send_message(&json!({ "agentId": "a", "text": "hi", "replyToMessageId": " m1 " })).unwrap();
