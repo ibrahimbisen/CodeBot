@@ -32,6 +32,7 @@ pub mod agents;
 pub mod app;
 mod attachments;
 mod library;
+mod routines;
 pub mod browser;
 pub mod call;
 pub mod catalog;

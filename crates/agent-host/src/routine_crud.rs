@@ -243,6 +243,11 @@ impl Options {
     }
 }
 
+/// The chat item of a routine change made by a tool: in the agent's chat, with the turn when it is the agent's own.
+pub(crate) fn record_tool_event(host: &Arc<AgentHost>, agent_id: &str, action: &str, routine: &Value, turn_id: Option<&str>) -> AgentResult<()> {
+    record_event(host, agent_id, action, routine, &Options { record_event: true, side_thread: None, turn_id: turn_id.map(str::to_owned) })
+}
+
 /// The chat item of a routine change (`#mutateWithConversation`): the name of the routine, its event type.
 fn record_event(host: &Arc<AgentHost>, agent_id: &str, action: &str, routine: &Value, options: &Options) -> AgentResult<()> {
     let routine_id = text(routine, "id");

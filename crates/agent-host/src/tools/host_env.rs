@@ -285,6 +285,37 @@ impl ToolEnv for HostEnv {
         .map_err(thrown)
     }
 
+    // ------------------------------------------------------------------ routines ([`super::routines`])
+    fn routines_list_for(&self, agent_id: &str) -> Res<Vec<Value>> {
+        Ok(super::routines::list_for(&self.host, agent_id))
+    }
+
+    fn routines_list(&self, agent_id: &str) -> Res<Vec<Value>> {
+        crate::routine_crud::list(&self.host, agent_id).map_err(failed)
+    }
+
+    fn routines_handle_tool<'a>(
+        &'a self,
+        params: &'a Value,
+        agent_id: &'a str,
+        requested_by_person: &'a dyn Fn() -> Res<bool>,
+    ) -> Fut<'a, Option<Value>> {
+        Box::pin(async move { Ok(super::routines::handle_tool(self, params, agent_id, requested_by_person).await) })
+    }
+
+    fn resume_after_run_pause(&self, pause: &Value, params: &Value) -> Res<String> {
+        Ok(super::routines::resume_after_run_pause(self, pause, params))
+    }
+
+    fn note_paused_by_run(&self, agent_id: &str, routine_id: &str, scheduled_for: &str) -> Res<()> {
+        super::routines::note_paused_by_run(&self.host, agent_id, routine_id, scheduled_for);
+        Ok(())
+    }
+
+    fn turn_sender_timezone(&self, _agent_id: &str, _turn_id: &str) -> Res<Option<String>> {
+        Ok(None)
+    }
+
     // ------------------------------------------------------------------ the mailbox (AGENT-MAILBOX)
     fn find_deliveries_by_turn(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
         self.mailbox(|mailbox| mailbox.find_deliveries_by_turn(agent_id, turn_id)).map_err(failed)

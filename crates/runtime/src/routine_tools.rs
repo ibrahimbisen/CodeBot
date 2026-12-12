@@ -20,7 +20,7 @@ pub const INPUT_ERROR: &str = "\u{1}input\u{1}";
 const SKIPPED_WHILE_CLOSED: &str = "Skipped: CodeBot was closed at the scheduled time.";
 const LIST_PREVIEW: usize = 1_000;
 
-fn data() -> &'static Value {
+pub fn data() -> &'static Value {
     static DATA: OnceLock<Value> = OnceLock::new();
     DATA.get_or_init(|| serde_json::from_str(include_str!("data/routine-tools.json")).expect("routine tools data"))
 }
@@ -152,7 +152,7 @@ fn webhook_trigger(args: &Map<String, Value>, current: Option<&Value>) -> T<(Val
 }
 
 /// `routineListInstruction(instruction)`: entries to add to the routine object.
-fn list_instruction(instruction: &str) -> Vec<(&'static str, Value)> {
+pub fn list_instruction(instruction: &str) -> Vec<(&'static str, Value)> {
     if utf16_len(instruction) <= LIST_PREVIEW {
         return vec![("instruction", json!(instruction))];
     }
@@ -263,7 +263,7 @@ fn record_webhook_event<P: RoutinePorts>(ports: &mut P, agent_id: &str, action: 
     }
 }
 
-fn webhook_result(routine: &Value, card_in_chat: bool, updated: bool) -> Value {
+pub fn webhook_result(routine: &Value, card_in_chat: bool, updated: bool) -> Value {
     let w = &data()["webhook"];
     let trigger = routine.get("trigger").filter(|t| text(t, "kind") == "webhook");
     let url = trigger.and_then(|t| t.get("url")).filter(|u| !u.is_null()).cloned();
