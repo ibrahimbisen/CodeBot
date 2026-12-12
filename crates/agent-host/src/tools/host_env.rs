@@ -629,6 +629,10 @@ impl ToolEnv for HostEnv {
                     let folder = args.get("folder").and_then(Value::as_str);
                     super::attachments::attach_files(self, sender, params, &paths, folder).await
                 }
+                Some("show_setting") => {
+                    let execution = self.public_thread_id(sender, params.get("threadId").and_then(Value::as_str).unwrap_or_default())?;
+                    super::settings::show_setting(self, params, sender, &execution)
+                }
                 Some("list_library_folders") => {
                     Ok(super::library::list(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
                 }

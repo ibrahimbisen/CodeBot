@@ -32,6 +32,8 @@ pub mod agents;
 pub mod api_keys;
 pub mod app;
 mod attachments;
+mod cards;
+mod settings;
 mod library;
 mod routines;
 pub mod browser;
