@@ -53,6 +53,11 @@ impl HostEnv {
         self.host.conversation().with(&self.host, work).map_err(ToolError::Failed)
     }
 
+    /// The client of the request (the project tools' approval card).
+    pub(super) fn client(&self) -> Res<&SharedClient> {
+        self.shared_client()
+    }
+
     fn client_id(&self) -> String {
         self.client.as_ref().map(|client| self.host.ports().client_id(client)).unwrap_or_default()
     }
@@ -578,6 +583,7 @@ impl ToolEnv for HostEnv {
                 Some(tool @ ("list_models" | "read_agent" | "update_profile" | "update_agents")) => {
                     super::profile::handle(self, request, params, sender, tool).await
                 }
+                Some(tool) if super::projects::is_project_tool(tool) => super::projects::handle(self, request, params, sender).await,
                 _ => super::env::gap("codebotTool"),
             }
         })

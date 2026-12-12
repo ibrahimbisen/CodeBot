@@ -47,6 +47,8 @@ pub const WORKING_FOLDERS_FILE: &str = "agent-working-folders.json";
 pub struct Folders {
     found: Mutex<HashMap<String, bool>>,
     projects: RwLock<Option<Arc<dyn ProjectContextSource>>>,
+    /// The app's project service for the agents' project tools ([`crate::tools::projects`]).
+    pub(crate) project_tools: RwLock<Option<Arc<dyn crate::tools::projects::ProjectTools>>>,
     /// The saved working folders (read at the first use): agent id to folder, only when it is not the agent's
     /// `workspacePath`.
     sessions: Mutex<Option<HashMap<String, String>>>,

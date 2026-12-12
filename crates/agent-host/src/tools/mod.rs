@@ -45,6 +45,7 @@ mod host_send;
 pub mod interrupt;
 pub mod messages;
 pub mod names;
+pub mod projects;
 pub mod prelude;
 pub mod profile;
 pub mod request;

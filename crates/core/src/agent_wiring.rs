@@ -51,6 +51,28 @@ pub fn connect(host: &AgentHost, context: &Context) {
     // its working directory (`agentWorkingDirectory`), folders, folder lock, reply rule and instructions.
     let projects = context.shared(|_| ProjectContexts::default());
     set_project_context_source(host, Some(Arc::new(AppProjectContexts(projects))));
+    // The agents' project tools (`codebot.list_projects`, `create_project`, ...) use the project service as the
+    // `projects:*` channels do, and send the same events.
+    codebot_agent_host::tools::projects::set_project_tools(host, Some(Arc::new(AppProjectTools(context.clone()))));
+}
+
+/// The project service for the agents' project tools.
+struct AppProjectTools(Context);
+
+impl codebot_agent_host::tools::projects::ProjectTools for AppProjectTools {
+    fn call(&self, channel: &str, payload: Value) -> codebot_agent_host::providers::BoxFuture<Result<Value, String>> {
+        let context = self.0.clone();
+        let channel = channel.to_owned();
+        Box::pin(async move {
+            let app = Arc::clone(&crate::channels::projects::projects(&context).0);
+            let params = serde_json::json!({ "serverId": "local", "payload": payload });
+            let (result, events) = app.answer(&channel, &params).await;
+            for (event, payload) in events {
+                context.emit(event, payload);
+            }
+            result.map_err(|failure| failure.message)
+        })
+    }
 }
 
 /// The projects' contexts as the agent host reads them.
