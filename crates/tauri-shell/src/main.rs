@@ -41,6 +41,7 @@ mod migration;
 mod native;
 // Dynamic Island, agent dock and Picture in Picture windows (on; CODEBOT_TAURI_OVERLAYS=0 turns them off).
 mod overlays;
+mod page_preview;
 mod prefs;
 // The quit steps of Tauri's exit requests and of the system's quit on macOS (Dock, log out, shut down).
 mod quit;

@@ -177,6 +177,10 @@ impl ShellEffects for Effects {
         crate::screen_capture::shared(&self.app)
     }
 
+    fn page_preview(&self) -> Option<Arc<dyn codebot_app_services::native_tools::PagePreview>> {
+        crate::page_preview::shared(&self.app)
+    }
+
     fn downloads_folder(&self) -> Option<PathBuf> {
         // The test mode never writes into the user's Downloads: the save folder of the test run, else none.
         if self.test_mode {

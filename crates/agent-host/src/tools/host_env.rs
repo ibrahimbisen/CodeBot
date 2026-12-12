@@ -706,7 +706,7 @@ impl ToolEnv for HostEnv {
                 Some("delete_agent") => super::delete_agents::handle(self, request, params, sender).await,
                 Some("set_commit_co_author") => super::owner_settings::set_commit_co_author(self, request, params, sender).await,
                 Some("set_browser_profile") => super::owner_settings::set_browser_profile(self, request, params, sender).await,
-                Some("html_preview") => Ok(super::visuals::preview(params)),
+                Some("html_preview") => super::html_preview::handle(self, params).await,
                 Some("list_library_folders") => {
                     Ok(super::library::list(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
                 }

@@ -42,6 +42,7 @@ mod web_search;
 mod mcp_servers;
 mod skills;
 pub mod feedback;
+mod html_preview;
 mod read_image;
 mod read_video;
 mod screen_capture;

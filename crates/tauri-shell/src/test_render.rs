@@ -131,7 +131,7 @@ async fn snapshot(_webview: &tauri::Webview) -> Result<Png, String> {
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-mod macos {
+pub(crate) mod macos {
     use std::ffi::c_void;
     use std::sync::{Mutex, PoisonError};
 
@@ -215,7 +215,7 @@ mod macos {
     }
 
     /// The PNG bytes and pixel size of an NSImage: `CGImageForProposedRect:` -> `NSBitmapImageRep` -> PNG.
-    pub(super) fn png(image: &AnyObject) -> Result<Png, String> {
+    pub(crate) fn png(image: &AnyObject) -> Result<Png, String> {
         // SAFETY: `- (CGImageRef)CGImageForProposedRect:(NSRect *)rect context:(NSGraphicsContext *)context
         // hints:(NSDictionary *)hints`; NULL and nil ask for the whole image. The image keeps the CGImage alive.
         let cg_image: *mut CGImage = unsafe {

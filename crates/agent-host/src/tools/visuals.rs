@@ -1,5 +1,5 @@
-//! The page tools of the router: `html_render` (`#renderVisual`), `set_backdrop` (`#setBackdrop`) and `html_preview`
-//! (`#previewVisual`). A page is a generated HTML attachment of one assistant message of the turn
+//! The page tools of the router: `html_render` (`#renderVisual`) and `set_backdrop` (`#setBackdrop`) (`html_preview` is
+//! in [`super::html_preview`]). A page is a generated HTML attachment of one assistant message of the turn
 //! (`#addGeneratedMessage`); a repeated call answers with the message it made before.
 use super::env::{Res, ToolEnv};
 use super::host_env::HostEnv;
@@ -243,13 +243,4 @@ pub async fn set_backdrop(env: &HostEnv, params: &Value, sender: &str, execution
     )
     .await?;
     Ok(tool_result(&json!({ "status": "set", "messageId": message_id })))
-}
-
-/// `#previewVisual(params)`: the Rust app has no page renderer for agents yet (the TS answer without `visualPreview`).
-pub fn preview(params: &Value) -> Value {
-    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-    if !matches!(args.get("html"), Some(Value::String(html)) if !html.is_empty()) {
-        return refused("Invalid input: expected string", "html");
-    }
-    tool_failure("This CodeBot cannot draw a page. Call html_render without a preview.")
 }

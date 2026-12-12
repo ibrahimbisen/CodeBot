@@ -43,9 +43,12 @@ pub struct PagePreviewImage {
     pub console: Vec<String>,
 }
 
-/// `ChatVisualPreviewHost`.
+/// `ChatVisualPreviewHost`. The agent host makes the whole page (`chatVisualDocument` with the app theme, as the
+/// `codebot-visual` page of Electron's previewer); the shell draws it off the screen at `width` CSS pixels, makes the
+/// window as high as the page (80 to 2000 pixels), and gives the image, the page height and the first 40 console
+/// lines (`[log]`, `[warn]` or `[error]`, then the redacted text, at most 500 characters).
 #[async_trait]
 pub trait PagePreview: Send + Sync {
-    /// `capture({ html, width, appearance })`; `appearance` is `"dark"` or `"light"`.
-    async fn capture(&self, html: &str, width: u32, appearance: &str) -> Result<PagePreviewImage, String>;
+    /// `capture({ html, width, appearance })` with the page already made.
+    async fn capture(&self, document: &str, width: u32) -> Result<PagePreviewImage, String>;
 }
