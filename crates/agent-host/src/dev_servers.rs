@@ -1,0 +1,602 @@
+use crate::background_processes::AGENT_PROCESS_VARIABLE;
+use regex::Regex;
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+pub const CHANGED: &str = "dev-servers:changed";
+pub const OUTPUT: &str = "dev-servers:output";
+
+const LOG_LIMIT: usize = 512 * 1024;
+const COMMAND_LIMIT: usize = 4_000;
+const NAME_LIMIT: usize = 80;
+const READ_CHUNK: usize = 16 * 1024;
+const STOP_GRACE: Duration = Duration::from_secs(3);
+const STOP_POLL: Duration = Duration::from_millis(100);
+const FAST_PORT_CHECKS: u32 = 30;
+const FAST_PORT_INTERVAL: Duration = Duration::from_secs(1);
+const SLOW_PORT_INTERVAL: Duration = Duration::from_secs(5);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+#[derive(Debug, Clone)]
+pub struct Launch {
+    pub name: String,
+    pub command: String,
+    pub cwd: String,
+    pub agent_id: Option<String>,
+    pub script_id: Option<String>,
+}
+
+struct Server {
+    launch: Launch,
+    status: &'static str,
+    pid: Option<u32>,
+    ports: Vec<u16>,
+    log_ports: BTreeSet<u16>,
+    lsof_works: bool,
+    started_at: u64,
+    exit_code: Option<i32>,
+    log: String,
+    generation: u64,
+    stopping: bool,
+}
+
+impl Server {
+    fn running(&self) -> bool {
+        matches!(self.status, "starting" | "running")
+    }
+
+    fn info(&self, id: &str) -> Value {
+        json!({
+            "id": id,
+            "name": self.launch.name,
+            "command": self.launch.command,
+            "cwd": self.launch.cwd,
+            "status": self.status,
+            "pid": self.pid,
+            "ports": self.ports,
+            "startedAt": self.started_at,
+            "exitCode": self.exit_code,
+            "agentId": self.launch.agent_id,
+            "scriptId": self.launch.script_id,
+        })
+    }
+
+    fn append(&mut self, text: &str) {
+        self.log.push_str(text);
+        if self.log.len() > LOG_LIMIT {
+            let mut cut = self.log.len() - LOG_LIMIT;
+            while !self.log.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.log.drain(..cut);
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct DevServers {
+    servers: Mutex<HashMap<String, Server>>,
+    emit: Mutex<Option<Emit>>,
+}
+
+pub fn dev_servers() -> &'static DevServers {
+    static MANAGER: OnceLock<DevServers> = OnceLock::new();
+    MANAGER.get_or_init(DevServers::default)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn within(cwd: &str, folder: &str) -> bool {
+    Path::new(cwd).starts_with(Path::new(folder))
+}
+
+fn default_name(command: &str) -> String {
+    command.split_whitespace().take(3).collect::<Vec<_>>().join(" ")
+}
+
+pub fn validate_launch(mut launch: Launch) -> Result<Launch, String> {
+    launch.command = launch.command.trim().to_string();
+    if launch.command.is_empty() {
+        return Err("The command is empty.".into());
+    }
+    if launch.command.len() > COMMAND_LIMIT {
+        return Err(format!("The command is longer than {COMMAND_LIMIT} characters."));
+    }
+    let folder = Path::new(&launch.cwd);
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err(format!("The folder {} does not exist.", launch.cwd));
+    }
+    launch.name = launch.name.trim().chars().take(NAME_LIMIT).collect();
+    if launch.name.is_empty() {
+        launch.name = default_name(&launch.command);
+    }
+    Ok(launch)
+}
+
+static URL_PORT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|[a-z0-9.-]+\.local)?:(\d{2,5})\b")
+        .expect("URL port pattern")
+});
+
+static ANSI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").expect("ANSI pattern"));
+
+fn ports_in_text(text: &str) -> Vec<u16> {
+    let plain = ANSI.replace_all(text, "");
+    URL_PORT
+        .captures_iter(&plain)
+        .filter_map(|captures| captures.get(1)?.as_str().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .collect()
+}
+
+fn complete_utf8_len(bytes: &[u8]) -> usize {
+    let len = bytes.len();
+    for back in 1..=len.min(3) {
+        let byte = bytes[len - back];
+        if byte & 0b1100_0000 == 0b1000_0000 {
+            continue;
+        }
+        let needed = match byte {
+            b if b & 0b1110_0000 == 0b1100_0000 => 2,
+            b if b & 0b1111_0000 == 0b1110_0000 => 3,
+            b if b & 0b1111_1000 == 0b1111_0000 => 4,
+            _ => 1,
+        };
+        return if needed > back { len - back } else { len };
+    }
+    len
+}
+
+impl DevServers {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Server>> {
+        self.servers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_emitter(&self, emit: Emit) {
+        *self.emit.lock().unwrap_or_else(PoisonError::into_inner) = Some(emit);
+    }
+
+    fn emit(&self, event: &str, value: Value) {
+        let emit = self.emit.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(emit) = emit {
+            emit(event, value);
+        }
+    }
+
+    fn changed(&self) {
+        let servers = self.list(None);
+        self.emit(CHANGED, json!({ "servers": servers }));
+    }
+
+    pub fn list(&self, folder: Option<&str>) -> Vec<Value> {
+        let servers = self.lock();
+        let mut found: Vec<(&String, &Server)> = servers
+            .iter()
+            .filter(|(_, server)| folder.is_none_or(|folder| within(&server.launch.cwd, folder)))
+            .collect();
+        found.sort_by(|a, b| a.1.started_at.cmp(&b.1.started_at).then_with(|| a.0.cmp(b.0)));
+        found.into_iter().map(|(id, server)| server.info(id)).collect()
+    }
+
+    pub fn info(&self, id: &str) -> Option<Value> {
+        self.lock().get(id).map(|server| server.info(id))
+    }
+
+    pub fn find(&self, id_or_name: &str, folder: Option<&str>) -> Option<String> {
+        let servers = self.lock();
+        if servers.contains_key(id_or_name) {
+            return Some(id_or_name.to_string());
+        }
+        let wanted = id_or_name.trim().to_lowercase();
+        let mut named: Vec<(&String, &Server)> = servers
+            .iter()
+            .filter(|(_, server)| folder.is_none_or(|folder| within(&server.launch.cwd, folder)))
+            .filter(|(_, server)| server.launch.name.to_lowercase() == wanted)
+            .collect();
+        named.sort_by_key(|(_, server)| (server.running(), server.started_at));
+        named.last().map(|(id, _)| (*id).clone())
+    }
+
+    pub fn logs(&self, id: &str, max_bytes: Option<usize>) -> Option<String> {
+        let servers = self.lock();
+        let log = &servers.get(id)?.log;
+        let Some(limit) = max_bytes.filter(|limit| *limit < log.len()) else { return Some(log.clone()) };
+        let mut cut = log.len() - limit;
+        while !log.is_char_boundary(cut) {
+            cut += 1;
+        }
+        Some(log[cut..].to_string())
+    }
+
+    pub async fn start(&'static self, launch: Launch) -> Result<Value, String> {
+        let launch = validate_launch(launch)?;
+        let existing = self
+            .lock()
+            .iter()
+            .find(|(_, server)| {
+                server.running() && server.launch.cwd == launch.cwd && server.launch.command == launch.command
+            })
+            .map(|(id, server)| server.info(id));
+        if let Some(existing) = existing {
+            return Ok(existing);
+        }
+        let id = format!("dev-{}", uuid::Uuid::new_v4().simple());
+        self.lock().insert(
+            id.clone(),
+            Server {
+                launch,
+                status: "starting",
+                pid: None,
+                ports: Vec::new(),
+                log_ports: BTreeSet::new(),
+                lsof_works: true,
+                started_at: now_ms(),
+                exit_code: None,
+                log: String::new(),
+                generation: 0,
+                stopping: false,
+            },
+        );
+        self.spawn(&id, 0).await;
+        self.info(&id).ok_or_else(|| "The dev server is gone.".to_string())
+    }
+
+    async fn spawn(&'static self, id: &str, generation: u64) {
+        let Some(launch) = self.lock().get(id).map(|server| server.launch.clone()) else { return };
+        let path = crate::providers::cli::login_search_path().await.join(":");
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(&launch.command)
+            .current_dir(&launch.cwd)
+            .env(AGENT_PROCESS_VARIABLE, "1")
+            .env("BROWSER", "none")
+            .env("NO_COLOR", "1")
+            .env("FORCE_COLOR", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(false);
+        if !path.is_empty() {
+            command.env("PATH", path);
+        }
+        #[cfg(unix)]
+        command.process_group(0);
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
+                    server.status = "failed";
+                    server.append(&format!("Could not start: {error}\n"));
+                }
+                self.changed();
+                return;
+            }
+        };
+        let pid = child.id();
+        if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
+            server.pid = pid;
+            server.status = "running";
+            server.append(&format!("$ {}\n", launch.command));
+        }
+        self.changed();
+        let readers: Vec<tokio::task::JoinHandle<()>> = [
+            child.stdout.take().map(|out| Box::new(out) as Box<dyn AsyncRead + Send + Unpin>),
+            child.stderr.take().map(|err| Box::new(err) as Box<dyn AsyncRead + Send + Unpin>),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|stream| {
+            let id = id.to_string();
+            tokio::spawn(async move { self.pump(&id, generation, stream).await })
+        })
+        .collect();
+        if let Some(pid) = pid {
+            let id = id.to_string();
+            tokio::spawn(async move { self.watch_ports(&id, generation, pid).await });
+        }
+        let id = id.to_string();
+        tokio::spawn(async move {
+            let status = child.wait().await;
+            for reader in readers {
+                let _ = tokio::time::timeout(Duration::from_secs(2), reader).await;
+            }
+            if let Some(server) = self.lock().get_mut(&id).filter(|server| server.generation == generation) {
+                let code = status.as_ref().ok().and_then(std::process::ExitStatus::code);
+                server.exit_code = code;
+                server.status = if server.stopping {
+                    "stopped"
+                } else if code == Some(0) {
+                    "exited"
+                } else {
+                    "failed"
+                };
+                server.ports.clear();
+                server.append(&match code {
+                    Some(code) => format!("\n[exited with code {code}]\n"),
+                    None => "\n[stopped]\n".to_string(),
+                });
+            }
+            self.changed();
+        });
+    }
+
+    async fn pump(&'static self, id: &str, generation: u64, mut stream: Box<dyn AsyncRead + Send + Unpin>) {
+        let mut buffer = vec![0_u8; READ_CHUNK];
+        let mut pending: Vec<u8> = Vec::new();
+        loop {
+            let read = match stream.read(&mut buffer).await {
+                Ok(0) | Err(_) => break,
+                Ok(read) => read,
+            };
+            pending.extend_from_slice(&buffer[..read]);
+            let complete = complete_utf8_len(&pending);
+            if complete == 0 {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&pending[..complete]).into_owned();
+            pending.drain(..complete);
+            self.output(id, generation, &text);
+        }
+        if !pending.is_empty() {
+            let text = String::from_utf8_lossy(&pending).into_owned();
+            self.output(id, generation, &text);
+        }
+    }
+
+    fn output(&self, id: &str, generation: u64, text: &str) {
+        let mut ports_changed = false;
+        {
+            let mut servers = self.lock();
+            let Some(server) = servers.get_mut(id).filter(|server| server.generation == generation) else { return };
+            server.append(text);
+            for port in ports_in_text(text) {
+                server.log_ports.insert(port);
+                if !server.lsof_works && !server.ports.contains(&port) {
+                    server.ports.push(port);
+                    server.ports.sort_unstable();
+                    ports_changed = true;
+                }
+            }
+        }
+        self.emit(OUTPUT, json!({ "id": id, "data": text }));
+        if ports_changed {
+            self.changed();
+        }
+    }
+
+    async fn watch_ports(&'static self, id: &str, generation: u64, pid: u32) {
+        let mut checks = 0_u32;
+        loop {
+            let interval = if checks < FAST_PORT_CHECKS { FAST_PORT_INTERVAL } else { SLOW_PORT_INTERVAL };
+            tokio::time::sleep(interval).await;
+            checks = checks.saturating_add(1);
+            let alive = self
+                .lock()
+                .get(id)
+                .is_some_and(|server| server.generation == generation && server.running() && !server.stopping);
+            if !alive {
+                return;
+            }
+            let found = listening_ports(pid).await;
+            let mut changed = false;
+            if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
+                if !server.running() {
+                    return;
+                }
+                let ports = match found {
+                    Some(ports) => {
+                        server.lsof_works = true;
+                        ports
+                    }
+                    None => {
+                        server.lsof_works = false;
+                        server.log_ports.iter().copied().collect()
+                    }
+                };
+                if ports != server.ports {
+                    server.ports = ports;
+                    changed = true;
+                }
+            }
+            if changed {
+                self.changed();
+            }
+        }
+    }
+
+    fn signal_tree(pid: u32, tree: &[u32], hard: bool) {
+        #[cfg(unix)]
+        {
+            use nix::sys::signal::{Signal, kill, killpg};
+            use nix::unistd::Pid;
+            let signal = if hard { Signal::SIGKILL } else { Signal::SIGTERM };
+            if let Ok(group) = i32::try_from(pid) {
+                let _ = killpg(Pid::from_raw(group), signal);
+            }
+            for member in tree {
+                if let Ok(member) = i32::try_from(*member) {
+                    let _ = kill(Pid::from_raw(member), signal);
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (pid, tree, hard);
+        }
+    }
+
+    pub async fn stop(&'static self, id: &str) -> Result<Value, String> {
+        let (pid, generation) = {
+            let mut servers = self.lock();
+            let server = servers.get_mut(id).ok_or_else(|| format!("There is no dev server {id}."))?;
+            if !server.running() {
+                return Ok(server.info(id));
+            }
+            server.stopping = true;
+            (server.pid, server.generation)
+        };
+        if let Some(pid) = pid {
+            let tree = process_tree(pid).await;
+            Self::signal_tree(pid, &tree, false);
+            let deadline = tokio::time::Instant::now() + STOP_GRACE;
+            while tokio::time::Instant::now() < deadline && self.is_running(id, generation) {
+                tokio::time::sleep(STOP_POLL).await;
+            }
+            if self.is_running(id, generation) {
+                Self::signal_tree(pid, &tree, true);
+                let deadline = tokio::time::Instant::now() + STOP_GRACE;
+                while tokio::time::Instant::now() < deadline && self.is_running(id, generation) {
+                    tokio::time::sleep(STOP_POLL).await;
+                }
+            }
+        } else if let Some(server) = self.lock().get_mut(id) {
+            server.status = "stopped";
+        }
+        self.changed();
+        self.info(id).ok_or_else(|| "The dev server is gone.".to_string())
+    }
+
+    fn is_running(&self, id: &str, generation: u64) -> bool {
+        self.lock().get(id).is_some_and(|server| server.generation == generation && server.running())
+    }
+
+    pub async fn restart(&'static self, id: &str) -> Result<Value, String> {
+        self.stop(id).await?;
+        let generation = {
+            let mut servers = self.lock();
+            let server = servers.get_mut(id).ok_or_else(|| format!("There is no dev server {id}."))?;
+            server.generation += 1;
+            server.status = "starting";
+            server.pid = None;
+            server.ports.clear();
+            server.log_ports.clear();
+            server.exit_code = None;
+            server.stopping = false;
+            server.started_at = now_ms();
+            server.append("\n[restarted]\n");
+            server.generation
+        };
+        self.spawn(id, generation).await;
+        self.info(id).ok_or_else(|| "The dev server is gone.".to_string())
+    }
+
+    pub async fn remove(&'static self, id: &str) -> Result<(), String> {
+        self.stop(id).await?;
+        self.lock().remove(id);
+        self.changed();
+        Ok(())
+    }
+
+    pub async fn stop_folder(&'static self, folder: &str) {
+        let ids: Vec<String> = self
+            .lock()
+            .iter()
+            .filter(|(_, server)| server.running() && within(&server.launch.cwd, folder))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            let _ = self.stop(&id).await;
+        }
+    }
+
+    pub async fn stop_all(&'static self) {
+        let ids: Vec<String> =
+            self.lock().iter().filter(|(_, server)| server.running()).map(|(id, _)| id.clone()).collect();
+        let stops = ids.iter().map(|id| self.stop(id));
+        futures_util::future::join_all(stops).await;
+    }
+
+    pub async fn wait_for_port(&'static self, id: &str, timeout: Duration) -> Option<Value> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let ready = self.lock().get(id).map(|server| !server.ports.is_empty() || !server.running())?;
+            if ready || tokio::time::Instant::now() >= deadline {
+                return self.info(id);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+}
+
+async fn run_probe(program: &str, args: &[&str]) -> Option<(Option<i32>, String)> {
+    let output = tokio::time::timeout(
+        PROBE_TIMEOUT,
+        tokio::process::Command::new(program)
+            .args(args)
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    Some((output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
+async fn process_tree(root: u32) -> Vec<u32> {
+    let Some((_, table)) = run_probe("ps", &["-A", "-o", "pid=,ppid=,pgid="]).await else { return vec![root] };
+    let rows: Vec<(u32, u32, u32)> = table
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace().map(|part| part.parse::<u32>().ok());
+            Some((parts.next()??, parts.next()??, parts.next()??))
+        })
+        .collect();
+    let mut tree: Vec<u32> = vec![root];
+    let mut seen: HashSet<u32> = HashSet::from([root]);
+    for (pid, _, group) in &rows {
+        if *group == root && seen.insert(*pid) {
+            tree.push(*pid);
+        }
+    }
+    let mut index = 0;
+    while index < tree.len() {
+        let parent = tree[index];
+        for (pid, ppid, _) in &rows {
+            if *ppid == parent && seen.insert(*pid) {
+                tree.push(*pid);
+            }
+        }
+        index += 1;
+    }
+    tree
+}
+
+async fn listening_ports(root: u32) -> Option<Vec<u16>> {
+    let tree = process_tree(root).await;
+    let pids = tree.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let (code, text) = run_probe("lsof", &["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", &pids, "-Fn"]).await?;
+    if !matches!(code, Some(0 | 1)) {
+        return None;
+    }
+    let ports: BTreeSet<u16> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix('n'))
+        .filter_map(|name| name.rsplit(':').next()?.parse::<u16>().ok())
+        .collect();
+    Some(ports.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_ports_in_server_output() {
+        let text = "  \u{1b}[32m➜\u{1b}[39m  Local:   \u{1b}[36mhttp://localhost:\u{1b}[1m5173\u{1b}[22m/\u{1b}[39m\n- Network: http://0.0.0.0:3000\n";
+        assert_eq!(ports_in_text(text), vec![5173, 3000]);
+    }
+}
