@@ -76,6 +76,9 @@ pub struct LogInput {
     pub all_branches: Option<bool>,
     #[serde(default)]
     pub repository: Option<String>,
+    /// Run `git fetch --all` before the log, so new remote commits show.
+    #[serde(default)]
+    pub fetch: Option<bool>,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct CommitInput {
@@ -149,6 +152,9 @@ pub struct Log {
     pub more: bool,
     #[serde(rename = "allBranches", skip_serializing_if = "Option::is_none")]
     pub all_branches: Option<bool>,
+    /// Set when the asked-for fetch failed. The log is still the local log.
+    #[serde(rename = "fetchError", skip_serializing_if = "Option::is_none")]
+    pub fetch_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -844,10 +850,27 @@ impl Git {
         .await
     }
 
+    /// `git fetch --all --prune` with no prompts. It only moves remote-tracking refs; it never merges.
+    async fn fetch(&self, repo: &Repository) -> Option<String> {
+        const FAILED: &str = "Git could not fetch from the remote.";
+        let args = arguments(&["fetch", "--all", "--prune", "--quiet"]);
+        let message: String = match self.run(&repo.top, &args, GIT_OUTPUT_BYTES, Some(GIT_TIMEOUT)).await {
+            Ok(result) if result.code == 0 => return None,
+            Ok(result) => match Self::failure(&result) {
+                Failure::Error(Error::Other(message)) => message,
+                _ => FAILED.to_owned(),
+            },
+            Err(Failure::TimedOut(message) | Failure::Error(Error::Other(message))) => message,
+            Err(_) => FAILED.to_owned(),
+        };
+        Some(git_text(&message))
+    }
+
     pub async fn log(&self, roots: &[Root], input: &LogInput) -> Result<Log> {
         input.validate()?;
         let attempt = async {
             let repo = self.repository(roots, &input.root, input.repository.as_deref(), false).await?;
+            let fetch_error = if input.fetch == Some(true) { self.fetch(&repo).await } else { None };
             let wide = self.all_branches_log(&repo, input).await?;
             let all_branches = wide.is_some();
             let range = Self::log_range(&repo, input, all_branches);
@@ -858,7 +881,7 @@ impl Git {
             let result = result?;
             if result.code != 0 {
                 if EMPTY_HISTORY.is_match(&result.stderr) {
-                    return Ok(Log { state: State::Ready, commits: vec![], more: false, all_branches: Some(all_branches) });
+                    return Ok(Log { state: State::Ready, commits: vec![], more: false, all_branches: Some(all_branches), fetch_error });
                 }
                 return Err(Self::failure(&result));
             }
@@ -871,9 +894,9 @@ impl Git {
                 .collect();
             let more = commits.len() as u64 > input.limit;
             commits.truncate(input.limit as usize);
-            Ok::<_, Failure>(Log { state: State::Ready, commits, more, all_branches: Some(all_branches) })
+            Ok::<_, Failure>(Log { state: State::Ready, commits, more, all_branches: Some(all_branches), fetch_error })
         };
-        guarded(attempt, |state, _| Log { state, commits: vec![], more: false, all_branches: None }).await
+        guarded(attempt, |state, _| Log { state, commits: vec![], more: false, all_branches: None, fetch_error: None }).await
     }
 
     pub async fn commit_files(&self, roots: &[Root], input: &CommitInput) -> Result<CommitFiles> {
@@ -1020,7 +1043,7 @@ mod tests {
         for bad in ["abc", "ABCD", "--output=x", "abcg", &"a".repeat(65)] {
             assert!(!is_git_hash(bad), "{bad}");
         }
-        let log = |skip, limit| LogInput { root: "/r".into(), skip, limit, all_branches: None, repository: None };
+        let log = |skip, limit| LogInput { root: "/r".into(), skip, limit, all_branches: None, repository: None, fetch: None };
         assert!(log(0, 1).validate().is_ok() && log(MAX_SAFE_INTEGER, 200).validate().is_ok());
         for (skip, limit) in [(0, 0), (0, 201), (MAX_SAFE_INTEGER + 1, 1), (0, u64::MAX)] {
             assert!(matches!(log(skip, limit).validate(), Err(Error::InvalidParams(_))), "{skip} {limit}");
@@ -1139,7 +1162,7 @@ mod tests {
         assert!(git.refs_paused(&repo.top));
         let started = Instant::now();
         assert!(git.commit_refs(&repo, &[]).await.is_empty());
-        let input = LogInput { root: s(dir.path()), skip: 0, limit: 10, all_branches: Some(true), repository: None };
+        let input = LogInput { root: s(dir.path()), skip: 0, limit: 10, all_branches: Some(true), repository: None, fetch: None };
         assert!(git.all_branches_log(&repo, &input).await.ok().unwrap().is_none(), "a paused repository reads one branch");
         assert!(started.elapsed() < Duration::from_secs(1), "paused refs do not run git");
         assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 1);

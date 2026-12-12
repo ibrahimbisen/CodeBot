@@ -647,6 +647,11 @@
   color: var(--codebot-text-muted);
 }
 
+.explorer-git-fetch-error {
+  color: var(--codebot-danger-text);
+  overflow-wrap: anywhere;
+}
+
 .explorer-changes-scroll,
 .explorer-graph-scroll {
   position: relative;

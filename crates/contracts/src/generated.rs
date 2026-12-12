@@ -1227,6 +1227,8 @@ pub struct ExplorerGitLog {
     pub more: bool,
     #[serde(rename = "allBranches", default, skip_serializing_if = "Option::is_none")]
     pub all_branches: Option<bool>,
+    #[serde(rename = "fetchError", default, skip_serializing_if = "Option::is_none")]
+    pub fetch_error: Option<String>,
 }
 
 /// TS: ExplorerGitLogInput
@@ -1236,6 +1238,8 @@ pub struct ExplorerGitLogInput {
     pub limit: f64,
     #[serde(rename = "allBranches", default, skip_serializing_if = "Option::is_none")]
     pub all_branches: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<bool>,
     pub scope: ExplorerScope,
     pub root: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

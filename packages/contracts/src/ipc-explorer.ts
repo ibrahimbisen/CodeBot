@@ -495,6 +495,8 @@ export interface ExplorerGitLogInput extends ExplorerGitInput {
   skip: number;
   limit: number;
   allBranches?: boolean;
+  /** Run `git fetch --all` first, so new remote commits show. Ignored by hosts that do not know it. */
+  fetch?: boolean;
 }
 
 export function parseExplorerGitLogInput(value: unknown): ExplorerGitLogInput {
@@ -502,7 +504,8 @@ export function parseExplorerGitLogInput(value: unknown): ExplorerGitLogInput {
     !isDynamicRecord(value) ||
     !integerInRange(value.skip, 0, Number.MAX_SAFE_INTEGER) ||
     !integerInRange(value.limit, 1, EXPLORER_LIMITS.gitLogPage) ||
-    !(value.allBranches === undefined || isBoolean(value.allBranches))
+    !(value.allBranches === undefined || isBoolean(value.allBranches)) ||
+    !(value.fetch === undefined || isBoolean(value.fetch))
   )
     throw new Error("Invalid explorer git log input.");
   return {
@@ -510,6 +513,7 @@ export function parseExplorerGitLogInput(value: unknown): ExplorerGitLogInput {
     skip: value.skip,
     limit: value.limit,
     ...(value.allBranches === true ? { allBranches: true } : {}),
+    ...(value.fetch === true ? { fetch: true } : {}),
   };
 }
 
@@ -518,6 +522,8 @@ export interface ExplorerGitLog {
   commits: ExplorerGitCommit[];
   more: boolean;
   allBranches?: boolean;
+  /** Set when `fetch` was asked for and failed. The log is still the local log. */
+  fetchError?: string;
 }
 
 export function isExplorerGitLog(value: unknown): value is ExplorerGitLog {
@@ -528,7 +534,8 @@ export function isExplorerGitLog(value: unknown): value is ExplorerGitLog {
     value.commits.length <= EXPLORER_LIMITS.gitLogPage &&
     value.commits.every(isExplorerGitCommit) &&
     isBoolean(value.more) &&
-    (value.allBranches === undefined || isBoolean(value.allBranches))
+    (value.allBranches === undefined || isBoolean(value.allBranches)) &&
+    (value.fetchError === undefined || isGitText(value.fetchError))
   );
 }
 

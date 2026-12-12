@@ -279,6 +279,7 @@ pub fn is_git_log(value: &Value) -> bool {
             && list_of(log.get("commits"), limits::GIT_LOG_PAGE, is_git_commit)
             && is_boolean(log.get("more"))
             && log.get("allBranches").is_none_or(Value::is_boolean)
+            && log.get("fetchError").is_none_or(|text| is_git_text(Some(text)))
     })
 }
 
@@ -533,10 +534,12 @@ fn git_status_input(value: &Value) -> Result<Value, ServiceError> {
 /// `parseExplorerGitLogInput`.
 fn git_log_input(value: &Value) -> Result<Value, ServiceError> {
     let all_branches = field(value, "allBranches");
+    let fetch = field(value, "fetch");
     if record(value).is_none()
         || !integer_in_range(field(value, "skip"), 0.0, MAX_SAFE_INTEGER)
         || !integer_in_range(field(value, "limit"), 1.0, limits::GIT_LOG_PAGE as f64)
         || !all_branches.is_none_or(Value::is_boolean)
+        || !fetch.is_none_or(Value::is_boolean)
     {
         return Err(invalid("Invalid explorer git log input."));
     }
@@ -545,6 +548,9 @@ fn git_log_input(value: &Value) -> Result<Value, ServiceError> {
     input.insert("limit".to_owned(), text(field(value, "limit")));
     if all_branches == Some(&Value::Bool(true)) {
         input.insert("allBranches".to_owned(), Value::Bool(true));
+    }
+    if fetch == Some(&Value::Bool(true)) {
+        input.insert("fetch".to_owned(), Value::Bool(true));
     }
     Ok(Value::Object(input))
 }

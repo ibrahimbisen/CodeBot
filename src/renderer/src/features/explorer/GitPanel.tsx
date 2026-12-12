@@ -60,6 +60,11 @@ const MAX_LANES = 8;
 const NODE_RADIUS = 3.5;
 const HEAD_RADIUS = 4.5;
 const OVERSCAN = 8;
+/** Automatic fetches wait this long after the last fetch of the same repository. The button always fetches. */
+const FETCH_ON_FOCUS_MS = 60_000;
+const FETCH_ON_OPEN_MS = 10_000;
+/** Last fetch time per repository, shared by all panels, so reopening the panel does not fetch again at once. */
+const lastFetches = new Map<string, number>();
 
 export interface GitPanelProps {
   serverId: string;
@@ -254,9 +259,12 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
   });
   const [openCommit, setOpenCommit] = createSignal<string | null>(null);
   const [commitFiles, setCommitFiles] = createStore<Record<string, CommitFilesState | undefined>>({});
+  const [fetching, setFetching] = createSignal(false);
+  const [fetchError, setFetchError] = createSignal<string | null>(null);
   let disposed = false;
   let logTimer: number | undefined;
   let logRun = 0;
+  let fetchedTarget: string | null = null;
   onCleanup(() => {
     disposed = true;
     if (logTimer !== undefined) window.clearTimeout(logTimer);
@@ -318,6 +326,60 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
     const root = activeRoot()?.path;
     if (root) void loadLog(root, repository(), true);
   }
+
+  /** `git fetch --all` in the background (never a merge), then read the status and the log again. */
+  const fetchKey = (root: string) => `${props.serverId}\u0000${root}\u0000${repository() ?? ""}`;
+
+  async function fetchRemote(throttleMs = 0): Promise<void> {
+    const root = activeRoot()?.path;
+    if (!root || fetching()) return;
+    const key = fetchKey(root);
+    if (Date.now() - (lastFetches.get(key) ?? 0) < throttleMs) return;
+    lastFetches.set(key, Date.now());
+    setFetching(true);
+    try {
+      const result = await port.gitLog(
+        { scope: props.scope, root, repository: repository(), skip: 0, limit: 1, fetch: true },
+        props.serverId,
+      );
+      if (disposed) return;
+      setFetchError(result.fetchError ?? null);
+    } catch (error) {
+      if (disposed) return;
+      setFetchError(errorMessage(error, t("explorer.git.logFailed")));
+    } finally {
+      if (!disposed) setFetching(false);
+    }
+    if (disposed) return;
+    session.refreshGit();
+    reloadLog();
+  }
+
+  function refreshAll(): void {
+    session.refreshGit();
+    reloadLog();
+    void fetchRemote();
+  }
+
+  // Fetch once when the panel opens on a repository (and when it moves to another one), and on window focus.
+  createEffect(
+    () => {
+      const root = activeRoot()?.path;
+      if (root === undefined || !session.state.gitLoaded || status()?.state !== "ready") return null;
+      return `${root}\u0000${repository() ?? ""}`;
+    },
+    (target) => {
+      if (target === null || target === fetchedTarget) return;
+      fetchedTarget = target;
+      setFetchError(null);
+      void fetchRemote(FETCH_ON_OPEN_MS);
+    },
+  );
+  const onWindowFocus = () => {
+    if (status()?.state === "ready") void fetchRemote(FETCH_ON_FOCUS_MS);
+  };
+  window.addEventListener("focus", onWindowFocus);
+  onCleanup(() => window.removeEventListener("focus", onWindowFocus));
 
   createEffect(
     () => {
@@ -454,7 +516,18 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
     });
     const indexByKey = createMemo(() => new Map(items().map((item, index) => [item.key, index])));
     const itemAt = (key: string) => items()[indexByKey().get(key) ?? -1];
-    const graphWidth = () => `${lanes() * LANE_WIDTH}px`;
+    // Size the graph column to the rows on screen, not the widest row in the whole history, so a busy part far
+    // down does not leave an empty gap before the text of every row.
+    const visibleLanes = createMemo(() => {
+      let widest = 1;
+      for (const entry of virtualizer.items()) {
+        const item = itemAt(String(entry.key));
+        const row = item ? graph()[item.index] : undefined;
+        if (row) widest = Math.max(widest, row.width);
+      }
+      return Math.min(widest, lanes());
+    });
+    const graphWidth = () => `${visibleLanes() * LANE_WIDTH}px`;
 
     const CommitRow = (view: { index: number }) => {
       const commit = () => log.commits[view.index];
@@ -479,7 +552,7 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
               })}
               onClick={() => void toggleCommit(current())}
             >
-              <GraphCell row={graph()[view.index]} lanes={lanes()} height={COMMIT_ROW} node head={head()} />
+              <GraphCell row={graph()[view.index]} lanes={visibleLanes()} height={COMMIT_ROW} node head={head()} />
               <span class="explorer-graph-text">
                 <span class="explorer-graph-title">
                   <For each={labels()} keyed={(label) => `${label.kind}\u0000${label.name}`}>
@@ -501,7 +574,13 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
 
     const DetailRow = (view: { item: Exclude<GraphItem, { type: "commit" }> }) => (
       <div class="explorer-graph-detail">
-        <GraphCell row={graph()[view.item.index]} lanes={lanes()} height={DETAIL_ROW} node={false} head={false} />
+        <GraphCell
+          row={graph()[view.item.index]}
+          lanes={visibleLanes()}
+          height={DETAIL_ROW}
+          node={false}
+          head={false}
+        />
         <Switch>
           <Match when={view.item.type === "file" && view.item}>
             {(item) => {
@@ -639,15 +718,23 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
         <IconButton
           variant="ghost"
           size="icon-xs"
-          label={t("explorer.tree.refresh")}
-          onClick={() => {
-            session.refreshGit();
-            reloadLog();
-          }}
+          label={fetching() ? t("explorer.git.fetching") : t("explorer.git.refresh")}
+          aria-busy={fetching() ? "true" : undefined}
+          disabled={fetching()}
+          onClick={refreshAll}
         >
-          <RefreshCw aria-hidden="true" />
+          <Show when={fetching()} fallback={<RefreshCw aria-hidden="true" />}>
+            <Spinner size="sm" />
+          </Show>
         </IconButton>
       </header>
+      <Show when={fetchError()}>
+        {(detail) => (
+          <p class="explorer-git-note explorer-git-fetch-error" role="alert">
+            {t("explorer.git.fetchFailed", { detail: detail() })}
+          </p>
+        )}
+      </Show>
       <Show when={options().length > 1}>
         <div class="explorer-git-roots">
           <NativeSelect
@@ -685,15 +772,7 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
               <div class="explorer-git-state">
                 <GitBranch aria-hidden="true" />
                 <p>{errorMessage(failed().error, t("explorer.git.statusFailed"))}</p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={session.state.gitBusy}
-                  onClick={() => {
-                    session.refreshGit();
-                    reloadLog();
-                  }}
-                >
+                <Button variant="outline" size="sm" loading={session.state.gitBusy} onClick={refreshAll}>
                   {t("common.retry")}
                 </Button>
               </div>

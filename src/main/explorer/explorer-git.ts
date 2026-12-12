@@ -571,17 +571,30 @@ export function createExplorerGit({
     }
   }
 
+  /** `git fetch --all --prune` with no prompts. It only moves remote-tracking refs; it never merges. */
+  async function fetchRemotes(repo: Repository): Promise<string | undefined> {
+    try {
+      const result = await run(repo.top, ["fetch", "--all", "--prune", "--quiet"]);
+      if (result.code === 0) return undefined;
+      return gitText(failure(result).message);
+    } catch (error) {
+      return gitText(error instanceof Error ? error.message : "Git could not fetch from the remote.");
+    }
+  }
+
   async function log(input: ExplorerGitLogInput): Promise<ExplorerGitLog> {
     return guarded<ExplorerGitLog>(
       async () => {
         const repo = await repository(input);
+        const fetchError = input.fetch === true ? await fetchRemotes(repo) : undefined;
+        const fetched = fetchError === undefined ? {} : { fetchError };
         const wide = await allBranchesLog(repo, input);
         const allBranches = wide !== null;
         const range = logRange(repo, input, allBranches);
         const [result, refs] = await Promise.all([wide ?? readLog(repo, range), commitRefs(repo, range)]);
         if (result.code !== 0) {
           if (/does not have any commits yet|bad default revision|unknown revision/iu.test(result.stderr))
-            return { state: "ready", commits: [], more: false, allBranches };
+            return { state: "ready", commits: [], more: false, allBranches, ...fetched };
           throw failure(result);
         }
         const commits = parseGitLog(result.stdout.toString("utf8")).map((commit) => ({
@@ -593,6 +606,7 @@ export function createExplorerGit({
           commits: commits.slice(0, input.limit),
           more: commits.length > input.limit,
           allBranches,
+          ...fetched,
         };
       },
       (state) => ({ state, commits: [], more: false }),
