@@ -54,6 +54,8 @@ pub const RENDERER_METHODS: &[&str] = &[
     "explorer:git-log",
     "explorer:git-commit-files",
     "explorer:git-diff",
+    "explorer:checkpoints",
+    "explorer:checkpoint-restore",
     "velm:status",
     "velm:connect-info",
     "velm:restart",

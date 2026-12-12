@@ -7,8 +7,10 @@
 //! - `local_server`: registry file, child process protocol, restart rule and port helpers of local servers.
 //! - `children`: the processes of local servers that the TypeScript `LocalServers` starts through Rust.
 //! - `channel_folders`: the channel folders of each agent (`ChannelStore.memberFolders`), for the explorer scope.
+//! - `checkpoints`: file checkpoints of an agent's project folder under hidden Git refs.
 //! - `handlers`: registers all endpoints in a `codebot_bridge::server::Registry`.
 pub mod channel_folders;
+pub mod checkpoints;
 pub mod children;
 pub mod desktop;
 pub mod error;
