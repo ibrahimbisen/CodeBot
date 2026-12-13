@@ -208,6 +208,31 @@ fn list_known_active_queues(host: &Arc<AgentHost>, agent_ids: &[String]) -> Agen
     Ok(json!({ "queues": list_active_queues(host, &ids)?, "omitted": [] }))
 }
 
+/// `QueueEditRejectedError` as the `name` of a failure of [`edit_as`] (the Team API answers 409).
+pub const QUEUE_EDIT_REJECTED: &str = "QueueEditRejectedError";
+
+/// `agents.editQueuedMessage(agentId, request, memberSender(member))` of the Team API: the payload of
+/// `agent:edit-queued-message`, with the member as sender. A rejected edit has the name [`QUEUE_EDIT_REJECTED`].
+pub fn edit_as(host: &Arc<AgentHost>, payload: &Value, sender: Option<&Value>) -> AgentResult<Value> {
+    let (agent_id, input) = parse_edit(payload)?;
+    queue_controls::edit(host, &agent_id, &input, sender).map_err(|failure| {
+        let rejected = failure.rejected;
+        let mut error = queue_error(failure);
+        if rejected {
+            error.name = Some(QUEUE_EDIT_REJECTED.to_string());
+        }
+        error
+    })
+}
+
+/// `agents.updateQueuedMessage(input, memberSender(member))` of the Team API: the payload of
+/// `agent:update-queued-message`, with the member as sender.
+pub fn update_as(host: &Arc<AgentHost>, payload: &Value, sender: Option<&Value>) -> AgentResult<Value> {
+    let input = parse_update(payload)?;
+    queue_controls::update(host, &input, sender).map_err(queue_error)?;
+    Ok(Value::Null)
+}
+
 /// `host.conversationSender()`.
 async fn sender(host: &Arc<AgentHost>) -> Option<Value> {
     host.services().host().conversation_sender().await

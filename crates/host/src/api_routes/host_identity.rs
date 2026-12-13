@@ -84,7 +84,7 @@ pub async fn route_host_identity(
         Ok(()) => Ok(Some(RouteAnswer::Json(200, json!({})))),
         Err(ServiceFailure::Input(message)) => Err(HttpError::new(400, message)),
         // `catch (error) { if (error instanceof Error) throw new HttpError(409, error.message) }`.
-        Err(ServiceFailure::Failed(message)) => Err(HttpError::new(409, message)),
+        Err(ServiceFailure::Failed(message) | ServiceFailure::Conflict(message)) => Err(HttpError::new(409, message)),
     }
 }
 

@@ -28,6 +28,7 @@ pub mod host_identity;
 pub mod host_settings;
 pub mod member_prefs;
 pub mod projects;
+pub mod threads;
 pub mod vault;
 pub mod workflows;
 
@@ -44,6 +45,8 @@ pub enum RouteAnswer {
 pub enum ServiceFailure {
     Input(String),
     Failed(String),
+    /// A refusal of the current state (`QueueEditRejectedError`, ...): 409 with its text.
+    Conflict(String),
 }
 
 impl ServiceFailure {
@@ -52,6 +55,7 @@ impl ServiceFailure {
     pub fn into_http(self) -> HttpError {
         match self {
             Self::Input(message) => HttpError::new(400, message),
+            Self::Conflict(message) => HttpError::new(409, message),
             Self::Failed(message) if is_fixed_source_text(&message) => HttpError::new(400, message),
             Self::Failed(message) => {
                 tracing::error!(error = %message, "Team API request failed:");
@@ -67,6 +71,7 @@ impl ServiceFailure {
     pub fn into_http_unhandled(self) -> HttpError {
         match self {
             Self::Input(message) => HttpError::new(400, message),
+            Self::Conflict(message) => HttpError::new(409, message),
             Self::Failed(message) if is_fixed_source_text(&message) => HttpError::new(500, message),
             Self::Failed(message) => {
                 tracing::error!(error = %message, "Team API request failed:");
@@ -220,6 +225,8 @@ impl RouteServices {
             served.extend(agents::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.extend(channels::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.insert(member_prefs::FOLDERS_CAPABILITY.to_string());
+            served.extend(threads::CAPABILITIES.iter().map(|name| (*name).to_string()));
+            served.extend(agents::QUEUE_CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
         if let Some(app) = self.app.get() {
             if app.has("projects:list") {
@@ -314,6 +321,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = member_prefs::route_sidebar_pins(request, prefs, view, events).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = threads::route_threads(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = agents::route_agents(request, self.chat_agents.get(), view, self).await? {

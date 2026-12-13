@@ -36,6 +36,10 @@ pub const CAPABILITIES: &[&str] = &[
     "phone-feedback-v1",
 ];
 
+/// The queue capabilities: `queue-edit-v1` (edit a queued message as the member) and `queue-window-v1` (the queue
+/// fits in one frame).
+pub const QUEUE_CAPABILITIES: &[&str] = &["queue-edit-v1", "queue-window-v1"];
+
 /// `INPUT_LIMITS.messageText`.
 const MESSAGE_TEXT_LIMIT: usize = 100_000;
 /// `INPUT_LIMITS.attachmentName`.
@@ -404,6 +408,7 @@ pub async fn route_agents(
         (method, action),
         ("GET", "conversation" | "conversation-page" | "queue" | "usage")
             | ("POST", "conversation/read" | "conversation/unread" | "messages" | "reactions" | "interrupt")
+            | ("POST", "queue/edit" | "queue/cancel" | "queue/steer" | "queue/update" | "queue/reorder")
             | ("POST", "failures/acknowledge" | "duplicate")
             | ("PATCH" | "DELETE", "")
             | ("GET" | "PUT" | "DELETE", "avatar")
@@ -483,7 +488,57 @@ pub async fn route_agents(
             call("agent:acknowledge-failed-turn", json!({ "agentId": agent_id, "turnId": turn_id })).await?;
             RouteAnswer::Empty(204)
         }
-        ("GET", "queue") => RouteAnswer::Json(200, call("agent:list-queue", json!(agent_id)).await?),
+        ("GET", "queue") => {
+            let snapshot = call("agent:list-queue", json!(agent_id)).await?;
+            RouteAnswer::Json(200, queue_snapshot(request, snapshot))
+        }
+        ("POST", "queue/edit") => {
+            if request.protocol < 3 || !request.has("queue-edit-v1") {
+                return Err(HttpError::new(400, text("error.team.queueEditUnsupported")));
+            }
+            let mut body = request.body()?;
+            body.insert("agentId".into(), json!(agent_id));
+            let snapshot = call_as("agent:edit-queued-message", Value::Object(body)).await?;
+            RouteAnswer::Json(200, queue_snapshot(request, snapshot))
+        }
+        ("POST", "queue/cancel") => {
+            let body = request.body()?;
+            let delivery_id = string_field(&body, "deliveryId", false, 128)?;
+            call("agent:cancel-queued-message", json!({ "agentId": agent_id, "deliveryId": delivery_id })).await?;
+            RouteAnswer::Empty(204)
+        }
+        ("POST", "queue/steer") => {
+            let body = request.body()?;
+            require_listed(view, &agent_id)?;
+            let input = json!({
+                "agentId": agent_id,
+                "deliveryId": string_field(&body, "deliveryId", false, 128)?,
+                "expectedTurnId": string_field(&body, "expectedTurnId", false, 128)?,
+            });
+            agents.call("agent:steer-queued-message", input).await.map_err(|failure| match failure {
+                // `SteerUnsupportedError` is 409.
+                ServiceFailure::Failed(message) if !super::is_fixed_source_text(&message) => HttpError::new(409, message),
+                other => http(other),
+            })?;
+            RouteAnswer::Empty(204)
+        }
+        ("POST", "queue/update") => {
+            let body = request.body()?;
+            let mut input = Map::new();
+            input.insert("agentId".into(), json!(agent_id));
+            input.insert("deliveryId".into(), json!(string_field(&body, "deliveryId", false, 128)?));
+            input.insert("text".into(), json!(string_field(&body, "text", true, MESSAGE_TEXT_LIMIT)?));
+            input.insert("keepAttachmentIds".into(), body.get("keepAttachmentIds").cloned().unwrap_or_else(|| json!([])));
+            input.insert("attachmentDraftIds".into(), body.get("attachmentDraftIds").cloned().unwrap_or_else(|| json!([])));
+            call_as("agent:update-queued-message", Value::Object(input)).await?;
+            RouteAnswer::Empty(204)
+        }
+        ("POST", "queue/reorder") => {
+            let body = request.body()?;
+            let ids = body.get("deliveryIds").cloned().unwrap_or_else(|| json!([]));
+            call("agent:reorder-queue", json!({ "agentId": agent_id, "deliveryIds": ids })).await?;
+            RouteAnswer::Empty(204)
+        }
         ("GET", "usage") => RouteAnswer::Json(200, call("agent:get-usage", json!(agent_id)).await?),
         ("PATCH", "") => {
             let mut body = request.body()?;
@@ -498,6 +553,15 @@ pub async fn route_agents(
         _ => return Ok(None),
     };
     Ok(Some(answer))
+}
+
+/// The queue for the peer: `queueWindow(value)` for a v7 peer with `queue-window-v1`.
+fn queue_snapshot(request: &RouteRequest<'_>, snapshot: Value) -> Value {
+    if request.protocol >= 7 && request.has("queue-window-v1") {
+        super::threads::queue_window(snapshot)
+    } else {
+        snapshot
+    }
 }
 
 /// `POST /v1/attachments?name=&mime=`: the body is the file.
@@ -784,7 +848,9 @@ async fn memory_page(
             .call("agent:set-memory-inclusion", Value::Object(body))
             .await
             .map_err(|failure| match failure {
-                ServiceFailure::Input(message) | ServiceFailure::Failed(message) => HttpError::new(400, message),
+                ServiceFailure::Input(message) | ServiceFailure::Failed(message) | ServiceFailure::Conflict(message) => {
+                    HttpError::new(400, message)
+                }
             })?;
         return Ok(RouteAnswer::Json(200, json!({})));
     }

@@ -84,7 +84,9 @@ pub async fn route_skills(
     };
     // A failure of the skill service is 409 with its text (`catch (error) { throw new HttpError(409, ...) }`).
     let answer = app.call(channel, payload).await.map_err(|failure| match failure {
-        ServiceFailure::Input(message) | ServiceFailure::Failed(message) => HttpError::new(409, message),
+        ServiceFailure::Input(message) | ServiceFailure::Failed(message) | ServiceFailure::Conflict(message) => {
+            HttpError::new(409, message)
+        }
     })?;
     if channel == "agent:admin:uninstall-skill" {
         return Ok(Some(RouteAnswer::Json(200, json!({}))));

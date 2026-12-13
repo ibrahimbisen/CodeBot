@@ -81,7 +81,9 @@ fn explorer_channel(path: &str) -> Option<&'static str> {
 /// `parse(...)` and `run(...)` of the routes: every refusal and failure is 400 with its text.
 fn failed(failure: ServiceFailure) -> HttpError {
     match failure {
-        ServiceFailure::Input(message) | ServiceFailure::Failed(message) => HttpError::new(400, message),
+        ServiceFailure::Input(message) | ServiceFailure::Failed(message) | ServiceFailure::Conflict(message) => {
+            HttpError::new(400, message)
+        }
     }
 }
 

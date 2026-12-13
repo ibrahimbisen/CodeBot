@@ -218,6 +218,17 @@ fn agent_failure(error: codebot_bridge::protocol::RpcError) -> ServiceFailure {
     }
 }
 
+/// A failure of the agent service for a route: a refused payload is 400, a rejected queue edit 409.
+fn agent_error(error: codebot_agent_host::error::AgentError) -> ServiceFailure {
+    if error.name.as_deref() == Some(codebot_agent_host::mailbox::channels::QUEUE_EDIT_REJECTED) {
+        ServiceFailure::Conflict(error.message)
+    } else if error.invalid_params {
+        ServiceFailure::Input(error.message)
+    } else {
+        ServiceFailure::Failed(error.message)
+    }
+}
+
 fn service_failure(error: codebot_app_services::ServiceError) -> ServiceFailure {
     ServiceFailure::Failed(error.message)
 }
@@ -353,11 +364,58 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:edit-queued-message" => {
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::mailbox::channels::edit_as(&host, &payload, sender.as_ref())
+                        })
+                        .await
+                }
+                "agent:update-queued-message" => {
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::mailbox::channels::update_as(&host, &payload, sender.as_ref())
+                        })
+                        .await
+                }
+                "agent:tasks:start" => {
+                    use codebot_agent_host::threads::{inputs, service};
+                    let parsed = input(inputs::start(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            service::start_task(&host, parsed, sender.unwrap_or(Value::Null), None, false).await
+                        })
+                        .await
+                }
+                "agent:tasks:reads" => {
+                    let agent_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::threads::service::list_task_reads(&host, &agent_id, &member_id, &json!({}))
+                        })
+                        .await
+                }
+                "agent:tasks:mark-read" => {
+                    use codebot_agent_host::threads::{inputs, service};
+                    let (task, through) = input(inputs::mark_read(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            service::mark_task_read(&host, &task.agent_id, &task.task_id, &through, &member_id, &json!({}))
+                        })
+                        .await
+                }
+                "agent:tasks:branch" => {
+                    use codebot_agent_host::threads::{inputs, service};
+                    let parsed = input(inputs::branch(&payload))?;
+                    self.host
+                        .run(move |host| async move { service::branch_task(&host, &parsed, &member_id).await })
+                        .await
+                }
                 _ => return self.call(channel, payload).await,
             };
             match answer {
                 Ok(Ok(value)) => Ok(value),
-                Ok(Err(error)) | Err(error) => Err(ServiceFailure::Failed(error.message)),
+                Ok(Err(error)) | Err(error) => Err(agent_error(error)),
             }
         })
     }
