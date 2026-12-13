@@ -19,6 +19,7 @@ pub mod admin;
 pub mod analytics; // RT-WIRE3-B
 pub mod skill_learning; // GAPS2
 pub mod skill_suggestion; // GAPS2
+pub mod slash_commands;
 pub mod session_settings;
 pub mod agent_thread;
 pub mod attention;
@@ -174,6 +175,8 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     memories::register_ports(host, turns::SCOPE);
     // `hooks.bindClient`: each new provider client gets its reader.
     host.providers().set_bind_client(Box::new(client_reader::bind));
+    // `#slashCommands`: the reports of the provider sessions, `threadBound` and the Claude probe on a new CLI version.
+    slash_commands::install(host);
     // The provider requests of the readers (`CodeBotToolRouter.handle`) and the ports of the Rust tools engine.
     tools::install(host);
     // The attention ports of the turn engine (`attention.clearForTurn`, `hasAttentionFor`, `hasAttentionForTurn`,

@@ -48,6 +48,19 @@ const SCREENS: &[&str] = &["model", "effort", "resume"];
 const ORIGINS: &[&str] = &["session", "saved", "none"];
 
 fn register(registry: &mut Registry, context: &Context) {
+    // `service.on("slashCommandsChanged", forwardSlashCommandsChanged)` (`src/main/index.ts`).
+    let emitter = context.clone();
+    context
+        .services
+        .agent_events()
+        .subscribe(move |name, args| {
+            if name == "slashCommandsChanged"
+                && let Some(change) = args.get(0)
+            {
+                emitter.emit("slash-commands:changed", change.clone());
+            }
+        })
+        .keep();
     for channel in GROUP.requests {
         let context = context.clone();
         registry.register(channel, move |call| {

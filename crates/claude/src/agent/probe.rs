@@ -251,6 +251,47 @@ impl ClaudeAgentClient {
         (J::Obj(entries.into_iter().map(|(key, value)| (key.to_string(), value)).collect()), env)
     }
 
+    /// `codebot/slashCommands/probe` (`#probeCommandsEffect`): the built-in commands of the installed CLI, read from the
+    /// initialize answer of a query that sends no prompt, in an empty temporary folder with no setting sources
+    /// (`claudeCommandProbeOptions`), so the list has no project or user commands.
+    pub(super) async fn probe_commands(&self, timeout: Option<Duration>) -> Result<Value, ClaudeFailure> {
+        let (options, env) = self.probe_options();
+        let folder = std::env::temp_dir().join(format!("codebot-slash-probe-{}", super::new_uuid()));
+        std::fs::create_dir_all(&folder).map_err(|error| other(error.to_string()))?;
+        let options = match options {
+            J::Obj(entries) => J::Obj(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| match key.as_str() {
+                        "cwd" => (key, J::Str(folder.to_string_lossy().into_owned())),
+                        "settingSources" => (key, J::Arr(Vec::new())),
+                        _ => (key, value),
+                    })
+                    .collect(),
+            ),
+            other => other,
+        };
+        let result = async {
+            let spawn = spawn_plan::plan(&options, &env).map_err(other)?;
+            if !self.running() {
+                return Err(other("Claude Agent SDK is not running."));
+            }
+            let (query, _outputs) = super::query::Query::start(spawn, Launch::Direct);
+            let _close = CloseOnDrop(std::sync::Arc::clone(&query));
+            let wait = timeout.unwrap_or(Duration::from_secs(60));
+            let answer = tokio::time::timeout(wait, query.initialization())
+                .await
+                .map_err(|_| ClaudeFailure::Timeout { method: "codebot/slashCommands/probe".into() })?
+                .map_err(other)?;
+            let version = plain_text(answer.get("claude_code_version")).filter(|version| version.len() <= 80);
+            let commands = crate::slash::decode_claude_slash_commands(answer.get("commands").unwrap_or(&Value::Null));
+            Ok(json!({ "engineVersion": version, "commands": commands }))
+        }
+        .await;
+        let _ = std::fs::remove_dir_all(&folder);
+        result
+    }
+
     /// `model/list`: the models of the answer to the initialize control of a query that sends no prompt.
     pub(super) async fn list_models(&self, timeout: Option<Duration>) -> Result<Value, ClaudeFailure> {
         let (options, env) = self.probe_options();

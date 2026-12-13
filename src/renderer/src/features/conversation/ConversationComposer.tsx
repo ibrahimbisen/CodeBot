@@ -76,6 +76,7 @@ import { useConversationViewScope } from "./conversation-scope";
 import { conversationOwnerId, currentConversationTarget } from "./stores/composer-store";
 
 const NEW_CHAT_COMMANDS: ReadonlySet<string> = new Set(["/clear", "/new", "/reset"]);
+const COMPACT_COMMAND = "/compact";
 const [dismissedCompactions, setDismissedCompactions] = createSignal<Record<string, string>>({});
 const [dismissedUsageLimits, setDismissedUsageLimits] = createStore<Record<string, Record<string, string>>>({});
 
@@ -280,6 +281,21 @@ export function ConversationComposer() {
     if (sideQuestionText !== null) {
       updateCurrentDraft({ text: "" });
       askSideQuestionNow(sideQuestionText);
+      return;
+    }
+    const compact = props.onCompactAgentContext;
+    if (
+      compact &&
+      !channel &&
+      !editingDeliveryId() &&
+      draft.attachments.length === 0 &&
+      draft.text.trim().toLowerCase() === COMPACT_COMMAND
+    ) {
+      updateCurrentDraft({ text: "" });
+      compact().catch((error) => {
+        updateCurrentDraft({ text: draft.text });
+        toast.error(errorMessage(error, t("composer.context.compactFailed")));
+      });
       return;
     }
     const start = newChat()?.start;

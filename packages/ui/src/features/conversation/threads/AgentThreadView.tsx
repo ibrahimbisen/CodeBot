@@ -147,6 +147,11 @@ function shownInThread(message: AgentMessage): boolean {
   );
 }
 
+/** The commands that start a new chat in the app (as `/clear` in the main composer). */
+const NEW_CHAT_COMMANDS: ReadonlySet<string> = new Set(["/clear", "/new", "/reset"]);
+/** The command that compacts the chat's context in the app. */
+const COMPACT_COMMAND = "/compact";
+
 export function agentThreadHoldText(task: AgentTask, limit: number, t: TextValue["t"]): string | null {
   if (task.state !== "queued" || task.hold === null) return null;
   if (task.hold === "task-limit") return t("conversation.threads.hold.threadLimit", { count: limit });
@@ -232,6 +237,8 @@ export interface AgentThreadViewProps {
   onRespondApproval: (decision: "accept" | "decline") => Promise<boolean>;
   context?: ContextUsageView | undefined;
   onCompactContext?: (() => Promise<void>) | undefined;
+  /** Runs `/clear`, `/new` and `/reset` as an app action (a new chat) instead of sending them to the agent. */
+  onNewChat?: (() => void) | undefined;
   waitsForAnswer?: boolean | undefined;
   attention?: JSX.Element | undefined;
   olderMessages?: AgentThreadOlderMessages | undefined;
@@ -474,6 +481,26 @@ export function AgentThreadView(props: AgentThreadViewProps) {
     }
     const text = props.draft.trim();
     if (draftEmpty() || sending() || voiceBusy()) return;
+    const command = (props.draftAttachments ?? []).length === 0 ? text.toLowerCase() : "";
+    const newChat = props.onNewChat;
+    if (newChat && NEW_CHAT_COMMANDS.has(command)) {
+      props.onDraftChange("");
+      newChat();
+      return;
+    }
+    const compact = props.task ? props.onCompactContext : undefined;
+    if (compact && command === COMPACT_COMMAND) {
+      props.onDraftChange("");
+      setSending(true);
+      try {
+        await compact();
+      } catch {
+        props.onDraftChange(text);
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     setSending(true);
     try {
       await props.onSend(text);

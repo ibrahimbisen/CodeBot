@@ -22,6 +22,7 @@ import { useChatBubbleStyle } from "../../chat-bubble-style-preference";
 import { useCompactMessageActions } from "../../compact-message-actions-preference";
 import { usePlatform } from "../../platform";
 import { useTurns } from "../../turns";
+import { turnsPort } from "../../turns-port";
 import { useAgentTasks } from "../agent-tasks/agent-tasks-context";
 import { attentionKey } from "../agents/agent-runtime-snapshot";
 import { useAgents } from "../agents/agents-context";
@@ -31,6 +32,7 @@ import { stepDetailsLoader } from "../conversation/step-details-loader";
 import { createTurnSteps } from "../conversation/turn-steps";
 import { useTurnTrace } from "../conversation/turn-trace";
 import { agentToConfirm, confirmMessageModels, withOpusRuntime } from "../model-confirm/model-confirm-state";
+import { serverSupportsCapability } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { createSlashCommandsFor } from "../slash-commands/slash-commands-source";
 import { ProjectModelPicker } from "./ProjectModelPicker";
@@ -476,6 +478,10 @@ function ProjectOpenChat(props: { api: DockviewPanelApi; params: ChatPanelParams
                 )}
               </Show>
             }
+            onNewChat={() => {
+              props.api.updateParameters({ agentId: agentId(), chatId: null });
+              props.api.setTitle(t("project.chat.new"));
+            }}
             onRead={(messageId) => tasks.markTaskRead(agentId(), taskId(), messageId)}
             steps
           />
@@ -500,6 +506,7 @@ function ThreadSurface(props: {
   attention: import("@solidjs/web").JSX.Element;
   onRead: (messageId: string) => void;
   steps: unknown;
+  onNewChat?: (() => void) | undefined;
 }) {
   const agents = useAgents();
   const projects = useProjects();
@@ -515,6 +522,12 @@ function ThreadSurface(props: {
     taskId: props.task?.id,
     serverId: servers.activeServer()?.id ?? LOCAL_SERVER_ID,
   }));
+  const compactContext = () => {
+    const task = props.task;
+    const server = servers.activeServer();
+    if (!task || !server || !serverSupportsCapability(server, "context-compact-v1")) return undefined;
+    return () => turnsPort().agent.compactTaskContext({ agentId: props.agentId, taskId: task.id }, server.id);
+  };
   const turnSteps = createTurnSteps({
     messages: () => props.messages,
     lines: () => undefined,
@@ -546,6 +559,8 @@ function ThreadSurface(props: {
             messages={props.messages}
             slashCommands={slash.commands()}
             onSlashScreen={slash.openScreen}
+            onNewChat={props.onNewChat}
+            onCompactContext={compactContext()}
             draft={props.draft}
             onDraftChange={props.onDraftChange}
             onSend={props.onSend}

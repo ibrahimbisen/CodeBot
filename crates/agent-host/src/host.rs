@@ -162,6 +162,8 @@ pub struct AgentHost {
     providers: Arc<crate::providers::runtime::ProviderRuntime>,
     /// The readers of the provider clients (RT-WIRE3, [`crate::client_reader`]).
     client_readers: crate::client_reader::ClientReaders,
+    /// The slash commands of the agents (RT-WIRE3, [`crate::slash_commands`]).
+    slash_commands: crate::slash_commands::SlashCommands,
     /// The idle Codex sessions (RT-WIRE3, [`crate::idle_sessions`]).
     idle_sessions: crate::idle_sessions::IdleSessions,
     /// The file history of the provider threads (RT-WIRE3, [`crate::file_history`]).
@@ -267,6 +269,7 @@ impl AgentHost {
             turns: crate::turns::TurnRoute::default(),
             engine_routes: crate::engine_routes::EngineRoutes::default(),
             client_readers: crate::client_reader::ClientReaders::default(),
+            slash_commands: crate::slash_commands::SlashCommands::default(),
             idle_sessions: crate::idle_sessions::IdleSessions::default(),
             file_history: crate::file_history::FileHistory::default(),
             instructions: crate::instructions::InstructionsChanges::default(),
@@ -554,6 +557,11 @@ impl AgentHost {
     /// The readers of the provider clients ([`crate::client_reader`]).
     pub fn client_readers(&self) -> &crate::client_reader::ClientReaders {
         &self.client_readers
+    }
+
+    /// The slash commands of the agents ([`crate::slash_commands`]).
+    pub fn slash_commands(&self) -> &crate::slash_commands::SlashCommands {
+        &self.slash_commands
     }
 
     /// The tool router's state ([`crate::tools`]).

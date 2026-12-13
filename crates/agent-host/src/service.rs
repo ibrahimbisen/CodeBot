@@ -26,6 +26,13 @@ impl AgentService for AgentHost {
         self.instructions().saving(agent_id, text)
     }
 
+    // ---------- slash commands (CLIENT `slashCommands`) ----------
+
+    /// `listSlashCommands(input)` ([`crate::slash_commands::list`]).
+    async fn list_slash_commands(&self, input: Value) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { crate::slash_commands::list(&host, &input).await }).await?)
+    }
+
     // ---------- storage and exports (STORAGE: `maintenance:export-*`, `storage:*`) ----------
 
     /// `readConversation(agentId)` (`ConversationReader.read`).

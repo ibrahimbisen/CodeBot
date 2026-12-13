@@ -601,6 +601,20 @@ impl ClaudeAgentClient {
             "model/list" => self.list_models(timeout).await,
             "account/rateLimits/read" => self.read_usage(options::str_param(&params, "model"), timeout).await,
             "plugin/list" => Ok(json!({"marketplaces": []})),
+            "codebot/slashCommands/probe" => self.probe_commands(timeout).await,
+            "codebot/slashCommands/custom" => {
+                let cwd = options::str_param(&params, "cwd").ok_or_else(|| other("cwd is required."))?.to_string();
+                let workspace_only = params.get("workspaceOnly") == Some(&Value::Bool(true));
+                let config = self.inner.config_directory();
+                let user_setup = self.inner.host.user_setup();
+                let plugins = self.inner.host.state_directory().is_some();
+                tokio::task::spawn_blocking(move || {
+                    let order = crate::slash::NameOrder::new(None);
+                    crate::slash::claude_custom_listing(Path::new(&cwd), &config, workspace_only, user_setup, plugins, &order)
+                })
+                .await
+                .map_err(|error| other(error.to_string()))
+            }
             "thread/start" => {
                 let thread_id = new_uuid();
                 let config = options::read_thread_config(&params, self.inner.host.chrome()).map_err(other)?;
