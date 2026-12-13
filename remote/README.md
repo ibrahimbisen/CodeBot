@@ -176,6 +176,11 @@ Cloudflare Tunnel, with the web services on loopback only (`bun run remote:home:
 [the remote desktop set-up guide](../docs/codebot/remote-desktop-setup.md). The workflow "Remote home stack"
 tests it in Docker (`bun run test:remote-home-stack`).
 
+coturn in the home stack also serves TURN over TLS on TCP 5349, with the certificate and key in `TURN_TLS_DIR`
+(default `remote/turn-tls/`, files `fullchain.pem` and `privkey.pem`, readable by uid 65534). coturn does not
+start without them. `TURN_TLS_DISABLED=true` turns TLS off in coturn and removes the `turns:` address from the
+ICE servers that Signal gives.
+
 `REMOTE_SIGNAL_IDLE_SECONDS` (8 to 960, default 120) is the idle time after which Signal pings a socket.
 Behind a proxy that closes quiet WebSockets, such as Cloudflare (about 100 seconds), set it lower.
 

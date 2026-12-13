@@ -10,6 +10,15 @@ if [ -z "${TURN_PUBLIC_IP:-}" ] || [ -z "${TURN_REALM:-}" ]; then
   exit 1
 fi
 
+if [ "${TURN_TLS_DISABLED:-false}" != "true" ] && [ -n "${TURN_TLS_CERT_PATH:-}" ]; then
+  for tls_file in "$TURN_TLS_CERT_PATH" "${TURN_TLS_KEY_PATH:-}"; do
+    if [ ! -r "$tls_file" ]; then
+      echo "TURN over TLS (port 5349) needs a readable certificate and key: cannot read ${tls_file}. Set TURN_TLS_DISABLED=true to run without it." >&2
+      exit 1
+    fi
+  done
+fi
+
 runtime_config="/tmp/codebot-turnserver.conf"
 cp /etc/coturn/codebot.conf "$runtime_config"
 {
@@ -23,7 +32,7 @@ cp /etc/coturn/codebot.conf "$runtime_config"
   if [ -n "${TURN_MAX_PORT:-}" ]; then
     echo "max-port=${TURN_MAX_PORT}"
   fi
-  if [ -n "${TURN_TLS_CERT_PATH:-}" ] && [ -n "${TURN_TLS_KEY_PATH:-}" ]; then
+  if [ "${TURN_TLS_DISABLED:-false}" != "true" ] && [ -n "${TURN_TLS_CERT_PATH:-}" ] && [ -n "${TURN_TLS_KEY_PATH:-}" ]; then
     echo "cert=${TURN_TLS_CERT_PATH}"
     echo "pkey=${TURN_TLS_KEY_PATH}"
   else
@@ -42,7 +51,7 @@ trap forward_term INT TERM
 trap forward_drain USR1
 trap forward_cert_reload USR2
 
-if [ -n "${TURN_TLS_CERT_PATH:-}" ]; then
+if [ "${TURN_TLS_DISABLED:-false}" != "true" ] && [ -n "${TURN_TLS_CERT_PATH:-}" ]; then
   (
     previous=""
     while kill -0 "$turn_pid" 2>/dev/null; do

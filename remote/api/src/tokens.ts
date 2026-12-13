@@ -146,7 +146,7 @@ export class RemoteTokenService {
   readonly #turnSecret: string;
   readonly #turnHost: (hostId: string) => string;
   readonly #turnPort: number;
-  readonly #turnTlsPort: number;
+  readonly #turnTlsPort: number | null;
   readonly #validateResumeClaims: (claims: RemoteTicketClaims) => Effect.Effect<boolean, RemoteTokenUnavailableError>;
   readonly #validateSlackRoute: (hostId: string, teams: SlackRouteTeam[]) => Effect.Effect<string[], RemoteTokenError>;
   readonly #validateTelegramRoute: (
@@ -490,7 +490,7 @@ export class RemoteTokenService {
         urls: [
           `turn:${host}:${this.#turnPort}?transport=udp`,
           `turn:${host}:${this.#turnPort}?transport=tcp`,
-          `turns:${host}:${this.#turnTlsPort}?transport=tcp`,
+          ...(this.#turnTlsPort === null ? [] : [`turns:${host}:${this.#turnTlsPort}?transport=tcp`]),
         ],
         username,
         credential,

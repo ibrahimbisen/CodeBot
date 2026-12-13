@@ -12,7 +12,7 @@ computers. Choose one of two ways for the network:
 | | A. Tailscale (simple) | B. Cloudflare Tunnel and TURN |
 | --- | --- | --- |
 | Works from | Devices in your tailnet only | Any network, also for people who do not use Tailscale |
-| Router ports | None | UDP and TCP 3478 and a small UDP range |
+| Router ports | None | UDP and TCP 3478, TCP 5349 and a small UDP range |
 | DNS | None (Tailscale names) | `account`, `signal` and `turn` names in Cloudflare |
 | Relay when no direct path | Tailscale does it (DERP) | Your TURN server (coturn) |
 
@@ -59,6 +59,9 @@ Do these on the home server.
    - `REMOTE_SESSION_SECRET`, `REMOTE_METRICS_TOKEN`, `TURN_SHARED_SECRET`: a new secret for each one
      (`openssl rand -base64 48`).
    - `TURN_DOMAIN`, `TURN_PUBLIC_IP`: see 2A or 2B.
+   - `TURN_TLS_DIR`, `TURN_TLS_CERT_FILE`, `TURN_TLS_KEY_FILE`: the folder with the TLS certificate and key of
+     `TURN_DOMAIN` for TURN over TLS on port 5349 (see 2B). For 2A, or to run without TURN over TLS, set
+     `TURN_TLS_DISABLED=true`.
    - If port 3100, 8081 or 9642 is already in use on the server, change `ACCOUNT_LOCAL_PORT`,
      `SIGNAL_LOCAL_PORT` or `SIGNAL_HEALTH_PORT`.
 
@@ -90,6 +93,7 @@ Do these on the home server.
    - `REMOTE_SIGNAL_URL=wss://homeserver.example-tailnet.ts.net:8443/v1/signal`
    - `TURN_DOMAIN=homeserver.example-tailnet.ts.net` and `TURN_PUBLIC_IP=<Tailscale IPv4 of the server>`.
      TURN is not used on this path, but the compose file needs the values.
+   - `TURN_TLS_DISABLED=true`: no TLS certificate is necessary for TURN on this path.
 4. In OpenBot Code on each computer that you want to control, open Settings > Mobile Connect > How devices
    connect and choose **Private network**. The badge "Tailscale found" shows that the computer is in the
    tailnet. With this choice the computer uses no STUN and no TURN: the picture goes directly between the
@@ -113,20 +117,38 @@ uses UDP. So TURN needs a DNS-only name and open ports on the router.
    `COMPOSE_PROFILES=tunnel` in `remote/.env.home`. Then the compose file also starts cloudflared.
 2. In Cloudflare DNS, add an `A` record `turn.example.com` with the public IPv4 address of your home, with
    **Proxy status: DNS only** (grey cloud). A proxied (orange) name does not work for TURN.
-3. On the router, forward to the server: UDP 3478, TCP 3478 and the UDP range `TURN_MIN_PORT` to
+3. On the router, forward to the server: UDP 3478, TCP 3478, TCP 5349 and the UDP range `TURN_MIN_PORT` to
    `TURN_MAX_PORT` (default 49160-49200). If the server has a firewall (ufw), open the same ports there.
+   TCP 5349 is TURN over TLS: it lets a computer or phone on a network that allows only HTTPS-like traffic
+   use the relay.
 4. Set:
    - `ACCOUNT_PUBLIC_URL=https://account.example.com`
    - `REMOTE_SIGNAL_URL=wss://signal.example.com/v1/signal`
    - `TURN_DOMAIN=turn.example.com` and `TURN_PUBLIC_IP=<public IPv4 of your home>`.
-5. If your home IPv4 address changes, change `TURN_PUBLIC_IP` and the `turn` DNS record, and start the
+5. Get a TLS certificate for `turn.example.com` and put it in `remote/turn-tls/` (the default
+   `TURN_TLS_DIR`) as `fullchain.pem` and `privkey.pem`. The name is DNS only, so use a DNS challenge, for
+   example with certbot and its Cloudflare plugin:
+
+   ```sh
+   sudo certbot certonly --dns-cloudflare --dns-cloudflare-credentials /root/cloudflare.ini -d turn.example.com
+   sudo install -d -m 0755 remote/turn-tls
+   sudo install -m 0444 /etc/letsencrypt/live/turn.example.com/fullchain.pem remote/turn-tls/fullchain.pem
+   sudo install -o 65534 -g 65534 -m 0400 /etc/letsencrypt/live/turn.example.com/privkey.pem remote/turn-tls/privkey.pem
+   ```
+
+   coturn runs as the user `nobody` (65534) in its container, so that user must be able to read the key.
+   Repeat the two `install` lines after each renewal (a certbot `--deploy-hook` can do it). coturn reads the
+   new certificate within 5 minutes; no restart is necessary. Without a readable certificate coturn does not
+   start and says why in `bun run remote:home:logs`.
+6. If your home IPv4 address changes, change `TURN_PUBLIC_IP` and the `turn` DNS record, and start the
    services again. A dynamic DNS client can update the record.
 
 Notes:
 
 - `REMOTE_SIGNAL_IDLE_SECONDS=40` makes Signal ping a quiet connection before Cloudflare closes it
   (Cloudflare closes a WebSocket with no traffic after about 100 seconds).
-- This set-up has no `turns:` (TLS) port 5349. Networks that allow only HTTPS can then fail to relay.
+- With `TURN_TLS_DISABLED=true`, Signal gives no `turns:` address and coturn does not listen on 5349.
+  Networks that allow only HTTPS can then fail to relay.
 - A computer in your home that uses `turn.example.com` needs a router that supports NAT loopback (hairpin).
   At home the computers normally connect directly, so this matters only when a direct path is blocked.
 

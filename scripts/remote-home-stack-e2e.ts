@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect as connectTls } from "node:tls";
 import { generateAccountKeys } from "../apps/auth-api/src/bun/keys";
 import { api, Checks, ROOT, registerHost, signIn, startRemoteSession, textField, waitFor } from "./account-e2e-support";
 import { type OidcMock, startOidcMock } from "./oidc-mock-server";
@@ -40,7 +41,58 @@ function compose(folder: string, args: string[]): { status: number | null; outpu
   return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
 
+async function writeTurnCertificate(folder: string): Promise<string> {
+  const tlsFolder = join(folder, "turn-tls");
+  await mkdir(tlsFolder, { recursive: true });
+  const made = spawnSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:prime256v1",
+      "-nodes",
+      "-days",
+      "2",
+      "-subj",
+      `/CN=${TURN_DOMAIN}`,
+      "-keyout",
+      join(tlsFolder, "privkey.pem"),
+      "-out",
+      join(tlsFolder, "fullchain.pem"),
+    ],
+    { encoding: "utf8" },
+  );
+  if (made.status !== 0) throw new Error(`openssl failed: ${made.stderr}`);
+  await chmod(join(tlsFolder, "privkey.pem"), 0o644);
+  await chmod(join(tlsFolder, "fullchain.pem"), 0o644);
+  await chmod(tlsFolder, 0o755);
+  return tlsFolder;
+}
+
+function turnTlsHandshake(): Promise<boolean> {
+  return new Promise((done) => {
+    const socket = connectTls({ host: "127.0.0.1", port: 5349, servername: TURN_DOMAIN, rejectUnauthorized: false });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      done(false);
+    }, 5_000);
+    socket.once("secureConnect", () => {
+      clearTimeout(timer);
+      socket.end();
+      done(true);
+    });
+    socket.once("error", () => {
+      clearTimeout(timer);
+      done(false);
+    });
+  });
+}
+
 async function writeConfiguration(folder: string): Promise<void> {
+  const tlsFolder = await writeTurnCertificate(folder);
   const keys = await generateAccountKeys();
   const webhookSecret = secret();
   const account = [
@@ -64,6 +116,7 @@ async function writeConfiguration(folder: string): Promise<void> {
     "TURN_PUBLIC_IP=127.0.0.1",
     "TURN_MIN_PORT=49160",
     "TURN_MAX_PORT=49200",
+    `TURN_TLS_DIR=${tlsFolder}`,
     `ACCOUNT_LOCAL_PORT=${ACCOUNT_PORT}`,
     `SIGNAL_LOCAL_PORT=${SIGNAL_PORT}`,
     `SIGNAL_HEALTH_PORT=${HEALTH_PORT}`,
@@ -117,6 +170,13 @@ async function main(folder: string, mock: OidcMock): Promise<void> {
   ).catch(() => false);
   checks.add("Signal allocates a relay on the coturn container with the shared TURN secret", turnHealth === true);
 
+  const tlsReady = await waitFor(
+    "TURN answers TLS on port 5349",
+    async () => ((await turnTlsHandshake()) ? true : null),
+    WAIT_LIMIT_MS,
+  ).catch(() => false);
+  checks.add("coturn answers TLS on port 5349 with the certificate of the TURN folder", tlsReady === true);
+
   const alice = await signIn({ origin: accountOrigin }, ALICE);
   checks.add("a user signs in through the account service in Docker", alice.sessionToken.length > 0);
   const host = await registerHost(accountOrigin, alice.sessionToken, "Alice Mac mini");
@@ -137,6 +197,11 @@ async function main(folder: string, mock: OidcMock): Promise<void> {
   checks.add(
     "Signal gives TURN addresses on the TURN name of the home server",
     urls.some((url) => url.startsWith(`turn:${TURN_DOMAIN}:3478`)),
+    urls,
+  );
+  checks.add(
+    "Signal gives the TURN over TLS address on port 5349",
+    urls.some((url) => url === `turns:${TURN_DOMAIN}:5349?transport=tcp`),
     urls,
   );
 

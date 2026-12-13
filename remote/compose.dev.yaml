@@ -27,6 +27,7 @@ services:
       REMOTE_MAX_MESSAGES_PER_MINUTE: ${REMOTE_MAX_MESSAGES_PER_MINUTE:-600}
       TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?TURN_SHARED_SECRET is required}
       TURN_HOST: 127.0.0.1
+      TURN_TLS_DISABLED: "true"
     ports:
       - "8081:8081/tcp"
 
@@ -40,6 +41,7 @@ services:
       TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?TURN_SHARED_SECRET is required}
       TURN_MIN_PORT: 49152
       TURN_MAX_PORT: 49252
+      TURN_TLS_DISABLED: "true"
     ports:
       - "3478:3478/udp"
       - "3478:3478/tcp"

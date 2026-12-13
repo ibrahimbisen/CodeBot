@@ -70,6 +70,7 @@ services:
       TURN_HOST: ${TURN_DOMAIN:?TURN_DOMAIN is required}
       TURN_PORT: 3478
       TURN_TLS_PORT: 5349
+      TURN_TLS_DISABLED: ${TURN_TLS_DISABLED:-false}
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -88,6 +89,11 @@ services:
       TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?TURN_SHARED_SECRET is required}
       TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
       TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
+      TURN_TLS_DISABLED: ${TURN_TLS_DISABLED:-false}
+      TURN_TLS_CERT_PATH: /turn-tls/${TURN_TLS_CERT_FILE:-fullchain.pem}
+      TURN_TLS_KEY_PATH: /turn-tls/${TURN_TLS_KEY_FILE:-privkey.pem}
+    volumes:
+      - ${TURN_TLS_DIR:-./turn-tls}:/turn-tls:ro
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1777
