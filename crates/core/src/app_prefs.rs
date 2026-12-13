@@ -559,7 +559,14 @@ pub struct AppPreferences {
     /// The event sink of the newest caller of an app channel: events that come from no call (a change of the palette
     /// folder) go there. The Tauri shell is the only caller.
     sink: Arc<Mutex<Option<EventSink>>>,
+    /// The listener of a saved `keepBetweenRuns` (the remote server manager's session cache, `setEnabled`).
+    session_reuse_listener: Mutex<Option<SessionReuseListener>>,
 }
+
+type SessionReuseListener = Arc<dyn Fn(bool) + Send + Sync>;
+
+/// `REMOTE_SESSIONS_FILE` (application-services.ts): the kept sessions of the joined `webrtc-v2` servers.
+const REMOTE_SESSIONS_FILE: &str = "codebot-remote-sessions-v1.bin";
 
 impl AppPreferences {
     pub fn new(folder: PathBuf) -> Self {
@@ -576,6 +583,7 @@ impl AppPreferences {
             // The window glass exists on macOS only (`supportsTransparentWindow: process.platform === "darwin"`).
             appearance: Arc::new(Appearance::new(&folder, cfg!(target_os = "macos"))),
             sink: Arc::default(),
+            session_reuse_listener: Mutex::new(None),
             folder,
         }
     }
@@ -595,6 +603,16 @@ impl AppPreferences {
     /// The teardown: the palette folder is no longer followed.
     pub fn stop(&self) {
         self.appearance.stop();
+    }
+
+    /// Sets the listener of `app:set-remote-session-reuse` (the saved `keepBetweenRuns`).
+    pub fn on_session_reuse(&self, listener: impl Fn(bool) + Send + Sync + 'static) {
+        *self.session_reuse_listener.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(listener));
+    }
+
+    /// `remoteSessionReuse.get().keepBetweenRuns` (on when the file cannot be read).
+    pub fn keeps_sessions_between_runs(&self) -> bool {
+        self.remote_session_reuse.get().ok().and_then(|value| value.get("keepBetweenRuns").and_then(Value::as_bool)).unwrap_or(true)
     }
 
     fn remember(&self, call: &Call) {
@@ -670,14 +688,27 @@ pub fn register(registry: &mut Registry, preferences: &Arc<AppPreferences>) {
     register_get(registry, preferences, "app:get-agent-defaults", &preferences.agent_defaults);
     register_get(registry, preferences, "app:get-agent-memory-limit", &preferences.agent_memory_limit);
     register_get(registry, preferences, "app:get-remote-session-reuse", &preferences.remote_session_reuse);
-    register_set(
-        registry,
-        preferences,
-        "app:set-remote-session-reuse",
-        &preferences.remote_session_reuse,
-        parse_remote_session_reuse,
-        None,
-    );
+    // `setRemoteSessionReusePreference`: the preference, then `remoteSessionCache.setEnabled(keepBetweenRuns)` (off,
+    // the kept sessions file is removed, also before the remote server manager is made).
+    let reuse = Arc::clone(preferences);
+    registry.register("app:set-remote-session-reuse", move |call: Call| {
+        reuse.remember(&call);
+        let preferences = Arc::clone(&reuse);
+        async move {
+            let value = parse_remote_session_reuse(&call.params).map_err(RpcError::invalid_params)?;
+            let saved = preferences.remote_session_reuse.set(value).await.map_err(failed)?;
+            let keep = saved.get("keepBetweenRuns").and_then(Value::as_bool).unwrap_or(true);
+            if !keep {
+                let path = preferences.folder.join(REMOTE_SESSIONS_FILE);
+                let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(path)).await;
+            }
+            let listener = preferences.session_reuse_listener.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if let Some(listener) = listener {
+                listener(keep);
+            }
+            Ok(saved)
+        }
+    });
     register_get(registry, preferences, "app:get-language-preference", &preferences.language);
     register_set(
         registry,

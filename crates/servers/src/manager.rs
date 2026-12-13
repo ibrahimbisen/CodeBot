@@ -64,6 +64,9 @@ pub struct ManagerConfig {
     pub local_servers: Arc<dyn LocalServers>,
     /// `headlessHost` (server mode): no event connections.
     pub headless_host: bool,
+    /// `remoteSessionReuse.keepBetweenRuns`: the sessions of the `webrtc-v2` servers are kept for the next run
+    /// (`<userData>/codebot-remote-sessions-v1.bin`, with a data folder only).
+    pub keep_sessions_between_runs: bool,
 }
 
 impl ManagerConfig {
@@ -78,6 +81,7 @@ impl ManagerConfig {
             invites: InviteOptions::default(),
             local_servers: Arc::new(NoLocalServers),
             headless_host: false,
+            keep_sessions_between_runs: true,
         }
     }
 }
@@ -113,7 +117,7 @@ pub(crate) struct Inner {
     synced_levels: Mutex<HashMap<String, Value>>,
     presence: Mutex<HashMap<String, Value>>,
     pub(crate) this_computer_servers: Mutex<HashSet<String>>,
-    registered_this_computer_servers: Mutex<HashSet<String>>,
+    pub(crate) registered_this_computer_servers: Mutex<HashSet<String>>,
     this_computer_members_changed: Mutex<Option<MembersListener>>,
     selections: tokio::sync::Mutex<()>,
     mute_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -136,6 +140,10 @@ pub(crate) struct Inner {
     /// The client of the `webrtc-v2` servers (`TeamWebRtcClientTransport`).
     pub(crate) webrtc: crate::webrtc::Transport,
     pub(crate) webrtc_hosts: Mutex<crate::webrtc_manager::WebRtcHosts>,
+    /// `connectTrace` (`<userData>/logs/trace.ndjson`).
+    pub(crate) trace: crate::trace::ConnectTrace,
+    /// The servers that wait for their hosted server to start (`#hostedStartAt`).
+    pub(crate) hosted_starts: Mutex<HashSet<String>>,
     /// `#directorySync`: one directory read at a time.
     pub(crate) directory_permit: tokio::sync::Mutex<()>,
     this: Weak<Inner>,
@@ -175,7 +183,15 @@ impl RemoteServerManager {
             config.path.parent().unwrap_or_else(|| std::path::Path::new("")).join(REMOTE_PICTURES_DIRECTORY),
         );
         let transfers = config.path.parent().unwrap_or_else(|| std::path::Path::new("")).join("remote-transfers");
-        let webrtc = crate::webrtc::Transport::new(config.services.clone(), transfers);
+        let trace = crate::trace::ConnectTrace::new(config.user_data.as_ref().map(|folder| folder.join("logs")));
+        let sessions = config.user_data.as_ref().map(|folder| {
+            crate::session_cache::SessionCache::new(
+                folder.join(crate::session_cache::REMOTE_SESSIONS_FILE),
+                Arc::clone(&config.cipher),
+                config.keep_sessions_between_runs,
+            )
+        });
+        let webrtc = crate::webrtc::Transport::new(config.services.clone(), transfers, trace.clone(), sessions);
         let manager = Self(Arc::new_cyclic(|this| Inner {
             config,
             store: Mutex::new(StoreState::default()),
@@ -205,6 +221,8 @@ impl RemoteServerManager {
             hub,
             webrtc,
             webrtc_hosts: Mutex::new(crate::webrtc_manager::WebRtcHosts::default()),
+            trace,
+            hosted_starts: Mutex::new(HashSet::new()),
             directory_permit: tokio::sync::Mutex::new(()),
             this: this.clone(),
         }));
@@ -215,6 +233,27 @@ impl RemoteServerManager {
                     inner.on_transport_event(event);
                 }
             }));
+        }
+        {
+            // `forgetSignedOutSessions`: a sign-out drops the sessions kept for the next run.
+            let weak = Arc::downgrade(&manager.0);
+            manager
+                .0
+                .config
+                .services
+                .account_events()
+                .subscribe(move |name, args| {
+                    let signed_out = args.get(0).and_then(|state| state.get("status")).and_then(Value::as_str) == Some("signed_out");
+                    if name != "changed" || !signed_out {
+                        return;
+                    }
+                    let Some(inner) = weak.upgrade() else { return };
+                    let transport = inner.webrtc.clone();
+                    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                        runtime.spawn(async move { transport.forget_stored_sessions().await });
+                    }
+                })
+                .keep();
         }
         if let Some(levels) = &manager.0.config.local_levels {
             let weak = Arc::downgrade(&manager.0);
@@ -690,11 +729,15 @@ impl RemoteServerManager {
     pub async fn list_members(&self, server_id: &str) -> Outcome<Value> {
         let inner = &self.0;
         let _operation = inner.owned()?;
-        lock(&inner.store).require(server_id)?;
-        let members = inner
-            .client_request(server_id, "/v1/team/members", &decode::decoder(decode::team_members), RequestInit::default())
-            .await?;
-        Ok(Value::Array(inner.with_member_colors(server_id, members.as_array().cloned().unwrap_or_default())))
+        let members = if inner.control_plane_for(server_id)? {
+            inner.control_plane_members(server_id).await?
+        } else {
+            let members = inner
+                .client_request(server_id, "/v1/team/members", &decode::decoder(decode::team_members), RequestInit::default())
+                .await?;
+            members.as_array().cloned().unwrap_or_default()
+        };
+        Ok(Value::Array(inner.with_member_colors(server_id, members)))
     }
 
     /// `updateMember(serverId, { memberId, role?, disabled? })`.
@@ -702,7 +745,9 @@ impl RemoteServerManager {
         let inner = &self.0;
         let _operation = inner.owned()?;
         let result = async {
-            lock(&inner.store).require(server_id)?;
+            if inner.control_plane_for(server_id)? {
+                return inner.control_plane_update_member(server_id, input).await;
+            }
             let member_id = input.get("memberId").and_then(Value::as_str).unwrap_or_default();
             let mut body = Map::new();
             for field in ["role", "disabled"] {
@@ -725,7 +770,10 @@ impl RemoteServerManager {
         let inner = &self.0;
         let _operation = inner.owned()?;
         let result = async {
-            lock(&inner.store).require(server_id)?;
+            if inner.control_plane_for(server_id)? {
+                inner.config.services.account().remove_remote_member(server_id, member_id).await?;
+                return Ok(Value::Null);
+            }
             let path = format!("/v1/team/members/{}", urls::encode_uri_component(member_id));
             inner.client_request(server_id, &path, &http::decode_void(), RequestInit::method("DELETE")).await
         }
@@ -738,7 +786,9 @@ impl RemoteServerManager {
     pub async fn list_invites(&self, server_id: &str) -> Outcome<Value> {
         let inner = &self.0;
         let _operation = inner.owned()?;
-        lock(&inner.store).require(server_id)?;
+        if inner.control_plane_for(server_id)? {
+            return inner.control_plane_invites(server_id).await;
+        }
         inner.client_request(server_id, "/v1/team/invites", &decode::decoder(decode::team_invites), RequestInit::default()).await
     }
 
@@ -746,16 +796,22 @@ impl RemoteServerManager {
     pub async fn revoke_invite(&self, server_id: &str, invite_id: &str) -> Outcome<()> {
         let inner = &self.0;
         let _operation = inner.owned()?;
-        lock(&inner.store).require(server_id)?;
+        if inner.control_plane_for(server_id)? {
+            inner.config.services.account().revoke_remote_invite(invite_id).await?;
+            return Ok(());
+        }
         let path = format!("/v1/team/invites/{}", urls::encode_uri_component(invite_id));
         inner.client_request(server_id, &path, &http::decode_void(), RequestInit::method("DELETE")).await.map(|_| ())
     }
 
-    /// `createInvite(serverId, { role, email?, permanent? })`: a host reached over HTTP makes no permanent invite.
+    /// `createInvite(serverId, { role, email?, permanent? })`: through the account service for a `webrtc-v2` server;
+    /// a host reached over HTTP makes no permanent invite.
     pub async fn create_invite(&self, server_id: &str, input: Value) -> Outcome<Value> {
         let inner = &self.0;
         let _operation = inner.owned()?;
-        lock(&inner.store).require(server_id)?;
+        if inner.control_plane_for(server_id)? {
+            return inner.control_plane_create_invite(server_id, &input).await;
+        }
         if input.get("permanent").is_some_and(|permanent| permanent.as_bool() == Some(true)) {
             return Err(Failure::text("error.remote.permanentInviteUnsupported"));
         }
@@ -993,6 +1049,7 @@ impl RemoteServerManager {
         }
         inner.stop_stream();
         inner.webrtc.stop().await;
+        inner.trace.flush().await;
         inner.clear_refresh();
         lock(&inner.compatibility_requests).clear();
         inner.files.clear();
@@ -1010,6 +1067,27 @@ impl RemoteServerManager {
     /// `#emitChanged()`.
     pub fn emit_changed(&self) {
         self.0.emit_changed();
+    }
+
+    /// `remoteSessionCache.setEnabled(keepBetweenRuns)` (`app:set-remote-session-reuse`).
+    pub async fn set_session_reuse(&self, keep_between_runs: bool) {
+        self.0.webrtc.set_session_reuse(keep_between_runs).await;
+    }
+
+    /// `hostedServerStarting(serverId)`: the hosted server of a `webrtc-v2` entry starts. The Signal service holds the
+    /// connects until the host is online (`setWaitForHost`), and the reconnects come every 5 s (`setHostStarting`),
+    /// until the host connects or the server is removed.
+    pub fn hosted_server_starting(&self, server_id: &str) {
+        let inner = &self.0;
+        if inner.stopping.load(Ordering::SeqCst)
+            || !lock(&inner.store).has(server_id)
+            || lock(&inner.connections).state_for(server_id) == Some("online")
+        {
+            return;
+        }
+        lock(&inner.hosted_starts).insert(server_id.to_string());
+        inner.set_host_starting(server_id, true);
+        inner.webrtc.set_wait_for_host(server_id, true);
     }
 }
 
@@ -1309,12 +1387,20 @@ impl Inner {
 
     /// `#clearServerConnectionState(serverId)`.
     pub(crate) fn clear_server_connection_state(&self, server_id: &str) {
+        self.clear_hosted_start(server_id);
         self.forget_stream(server_id);
         self.forget_refresh(server_id);
         lock(&self.connections).forget(server_id);
         lock(&self.compatibility_requests).remove(server_id);
         lock(&self.presence).remove(server_id);
         self.files.forget(server_id);
+    }
+
+    /// `#clearHostedStart(serverId)`: the connects of the server no longer wait for its host.
+    pub(crate) fn clear_hosted_start(&self, server_id: &str) {
+        if lock(&self.hosted_starts).remove(server_id) {
+            self.webrtc.set_wait_for_host(server_id, false);
+        }
     }
 
     /// `#forgetPictures(serverId)`: the saved pictures of the server in every account folder of

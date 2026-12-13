@@ -479,6 +479,21 @@ impl Inner {
         stream.transport_drops.remove(server_id);
     }
 
+    /// `setHostStarting(serverId, starting)`: a hosted server that starts is tried again every 5 s.
+    pub(crate) fn set_host_starting(self: &Arc<Self>, server_id: &str, starting: bool) {
+        {
+            let mut stream = self.stream();
+            if !starting {
+                stream.starting_hosts.remove(server_id);
+                return;
+            }
+            stream.starting_hosts.insert(server_id.to_string());
+            stream.offline_hosts.retain(|(id, _)| id != server_id);
+            stream.cancel_timer(server_id);
+        }
+        self.schedule_reconnect(server_id);
+    }
+
     /// `resumeReconnect(serverId)`.
     pub(crate) fn resume_reconnect(&self, server_id: &str) {
         self.stream().resume_reconnect(server_id);

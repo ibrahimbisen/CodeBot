@@ -101,6 +101,16 @@ end-to-end sign-in, `http.request` frames with the v9/v10 codecs and side routes
 the errors of `transportFailure`. `crates/servers/src/webrtc_manager.rs` ports the manager parts: `#syncWebRtcHostsOnce`
 (the account's hosts become `webrtc-v2` servers), the transport events, joins and previews of invitations of the account
 service, retry, remove (owner removes, member leaves), hidden flag. `client.rs`, `events.rs` and `files.rs` route
-`webrtc-v2` servers through it. Not ported: the session cache between runs, the connect trace, the `desktop` channel
-(remote screen), team member and invitation admin of a `webrtc-v2` server through the account service
-(`remote-team-directory.ts` control plane), the local server's member limit. Not tested against a live host yet.
+`webrtc-v2` servers through it. Not ported: the `desktop` channel
+(remote screen). Not tested against a live host yet.
+
+Follow-up (2026-12-12): the session cache between runs (`session_cache.rs`, `remote-session-cache.ts`, with
+`app:set-remote-session-reuse` and the sign-out), the connect trace (`trace.rs`, `remote-connect-trace.ts`: the
+spans in `logs/trace.ndjson`; the analytics summary is not made, Electron's analytics do nothing), the team admin of
+a `webrtc-v2` server and of a registered server of this computer through the account service
+(`remote-team-directory.ts` control plane, in `webrtc_manager.rs`), the local server's `memberLimit` from the
+account's host list, and `RemoteServerManager::hosted_server_starting` (`setHostStarting` and `setWaitForHost`).
+Electron has no caller of `hostedServerStarting` since the hosted servers were removed (9ab8d9309), so nothing calls
+it in Rust either. The hidden WKWebView was checked on macOS: `RTCPeerConnection`, data channels, the SDP
+fingerprint, `sctp.maxMessageSize`, `getStats` and `onicecandidateerror` work, and a `tauri://` page is a secure
+context; no WebKit setting is needed.

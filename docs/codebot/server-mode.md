@@ -184,9 +184,10 @@ library folders of a member.
 
 ### The Mac as a client
 
-The Mac joins a server with an invitation link over HTTP(S) only. It cannot yet join a server through
-the account service: that path needs the WebRTC client transport (`team-webrtc-client-transport.ts`),
-which is not ported (`docs/rust-migration/status/gaps.md`, "REMOTE-RTC"). A server of the account
-shows "WebRTC is not available" (`error.remote.webRtcUnavailable`). Because the home server engine has no
-public Team API port, the Mac cannot open the home server engine today. Use the Windows or Linux app, or
-the phone, for that until the transport is ported.
+The Mac joins a server with an invitation link over HTTP(S), and the servers of the account and the home
+server over WebRTC (`crates/servers/src/webrtc.rs`, the hidden page of `crates/team-webrtc`). For a WebRTC
+server, and for a server of this computer that is registered at the account, the members, roles and
+invitations are managed at the account service, not at the host's Team API, as in the Electron app. The
+WebRTC sessions are kept between runs (`codebot-remote-sessions-v1.bin`, encrypted; Settings turns this off,
+and a sign-out removes them). Each connect writes its phases to `logs/trace.ndjson` (`remote-connect:*`) for
+the diagnostics. Not ported: the remote screen (`desktop` channel).

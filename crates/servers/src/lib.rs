@@ -35,9 +35,11 @@ pub mod refresh;
 pub mod remote_desktop;
 pub mod rpc;
 pub mod service;
+pub(crate) mod session_cache;
 pub mod status;
 pub mod store;
 pub mod texts;
+pub(crate) mod trace;
 pub mod urls;
 pub(crate) mod webrtc;
 pub(crate) mod webrtc_manager;
@@ -47,3 +49,6 @@ pub const LOCAL_SERVER_ID: &str = "local";
 
 /// `REMOTE_SERVERS_FILE` (application-services.ts).
 pub const REMOTE_SERVERS_FILE: &str = "codebot-remote-servers-v1.json";
+
+/// `REMOTE_SESSIONS_FILE` (application-services.ts): the sessions of the `webrtc-v2` servers kept between runs.
+pub const REMOTE_SESSIONS_FILE: &str = session_cache::REMOTE_SESSIONS_FILE;

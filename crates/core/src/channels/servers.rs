@@ -121,11 +121,19 @@ pub(super) fn app_servers(context: &Context) -> Arc<AppServers> {
         config.user_data = Some(context.user_data.clone());
         config.app_version = context.app_version.clone();
         config.local_levels = Some(notification_levels(context));
+        config.keep_sessions_between_runs = context.preferences.keeps_sessions_between_runs();
         config.invites = invite::InviteOptions {
             allow_local_development_api_url: !context.packaged && development_remote_role(),
             self_hosted_api_origin: invite::self_hosted_api_origin(Some(&account_service_url(context))),
         };
         let manager = RemoteServerManager::new(config);
+        let reuse = manager.clone();
+        context.preferences.on_session_reuse(move |keep| {
+            let manager = reuse.clone();
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move { manager.set_session_reuse(keep).await });
+            }
+        });
         context.services.install_servers(Arc::new(manager.clone()));
         forward_events(context, &manager);
         let (done, ready) = watch::channel(false);

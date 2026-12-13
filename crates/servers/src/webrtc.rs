@@ -13,10 +13,12 @@
 //! - retries a failed connect with backoff (0.5 s doubling to 30 s) and reports every failure to the manager
 //!   ([`TransportEvent`]).
 //!
-//! Not ported: the session cache between runs (`RemoteSessionCache`), the connect trace, the `desktop` channel
-//! (remote screen) and the development link delays.
+//! The sessions are kept between runs ([`SessionCache`]) and each connect writes its phases to the connect trace
+//! ([`ConnectTrace`]). Not ported: the `desktop` channel (remote screen) and the development link delays.
 use crate::error::{Failure, Outcome};
+use crate::session_cache::{CachedSession, SessionCache};
 use crate::status;
+use crate::trace::{ConnectTrace, Phase};
 use crate::texts::text;
 use base64::Engine;
 use codebot_app_services::AppServices;
@@ -260,6 +262,10 @@ struct Wired {
 struct TInner {
     services: AppServices,
     transfer_directory: PathBuf,
+    /// `connectTrace`.
+    trace: ConnectTrace,
+    /// `sessionCache`.
+    sessions: Option<SessionCache>,
     state: Mutex<State>,
     wired: Mutex<Option<Wired>>,
     sink: Mutex<Option<Sink>>,
@@ -271,10 +277,17 @@ struct TInner {
 pub(crate) struct Transport(Arc<TInner>);
 
 impl Transport {
-    pub(crate) fn new(services: AppServices, transfer_directory: PathBuf) -> Self {
+    pub(crate) fn new(
+        services: AppServices,
+        transfer_directory: PathBuf,
+        trace: ConnectTrace,
+        sessions: Option<SessionCache>,
+    ) -> Self {
         Self(Arc::new_cyclic(|this| TInner {
             services,
             transfer_directory,
+            trace,
+            sessions,
             state: Mutex::new(State::default()),
             wired: Mutex::new(None),
             sink: Mutex::new(None),
@@ -293,7 +306,6 @@ impl Transport {
     }
 
     /// `setWaitForHost(hostId, wait)`: the Signal service holds the connect until the host comes online.
-    #[allow(dead_code)]
     pub(crate) fn set_wait_for_host(&self, host_id: &str, wait: bool) {
         let mut state = lock(&self.0.state);
         if wait {
@@ -414,7 +426,21 @@ impl Transport {
         self.0.send_event_control(host_id, control).await
     }
 
-    /// `stop()`: every host is closed and its session ended.
+    /// `remoteSessionCache.setEnabled(enabled)`.
+    pub(crate) async fn set_session_reuse(&self, enabled: bool) {
+        if let Some(sessions) = &self.0.sessions {
+            sessions.set_enabled(enabled).await;
+        }
+    }
+
+    /// `forgetStoredSessions()`: the kept sessions of the last runs are dropped (sign-out).
+    pub(crate) async fn forget_stored_sessions(&self) {
+        if let Some(sessions) = &self.0.sessions {
+            sessions.clear().await;
+        }
+    }
+
+    /// `stop()`: every host is closed; its session ends unless it is kept for the next run.
     pub(crate) async fn stop(&self) {
         let hosts: Vec<String> = {
             let mut state = lock(&self.0.state);
@@ -422,7 +448,8 @@ impl Transport {
             state.active.keys().chain(state.retained.keys()).cloned().collect::<HashSet<_>>().into_iter().collect()
         };
         for host in hosts {
-            let _ = self.0.close(&host, true).await;
+            let keep = self.0.kept_for_next_run(&host);
+            let _ = self.0.close(&host, !keep).await;
         }
         self.end_host_key_sync();
         let wired = lock(&self.0.wired).take();
@@ -511,6 +538,9 @@ impl TInner {
         let this = Arc::clone(self);
         let host_id = host_id.to_string();
         async move {
+            if let Some(sessions) = &this.sessions {
+                sessions.load().await;
+            }
             let principal_id = this.principal_id().await?;
             loop {
                 enum Next {
@@ -523,6 +553,7 @@ impl TInner {
                 let next = {
                     let mut state = this.state();
                     let now = crate::js::now_ms();
+                    let mut stored = false;
                     let current = state
                         .active
                         .get(&host_id)
@@ -531,6 +562,11 @@ impl TInner {
                             state.retained.get(&host_id).map(|retained| {
                                 (retained.session_id.clone(), retained.expires_at, retained.principal_id.clone(), false, None)
                             })
+                        })
+                        .or_else(|| {
+                            let kept = this.sessions.as_ref()?.get(&principal_id, &host_id)?;
+                            stored = kept.expires_at > now + 30_000.0;
+                            stored.then(|| (kept.session_id, kept.expires_at, principal_id.clone(), false, None))
                         });
                     match current {
                         Some((_, expires_at, _, _, _)) if expires_at != 0.0 && expires_at <= now + 30_000.0 => Next::Close,
@@ -549,8 +585,10 @@ impl TInner {
                                 state.retained.remove(&host_id);
                                 state.host_protocols.remove(&host_id);
                                 let closes = state.closes.get(&host_id).copied().unwrap_or(0);
+                                let trace_id = this.trace.begin(&host_id);
+                                let existing = (!session_id.is_empty()).then(|| session_id.clone());
                                 let attempt_future = Arc::clone(&this)
-                                    .attempt(host_id.clone(), attempt, (!session_id.is_empty()).then(|| session_id.clone()), closes)
+                                    .attempt(host_id.clone(), attempt, existing, stored, closes, trace_id)
                                     .boxed()
                                     .shared();
                                 state.active.insert(host_id.clone(), Active {
@@ -586,15 +624,24 @@ impl TInner {
     }
 
     /// The connect of one attempt with the retry bookkeeping of `#ensureConnected`.
-    async fn attempt(self: Arc<Self>, host_id: String, attempt: u64, existing: Option<String>, closes: u64) -> Outcome<()> {
-        let result = Arc::clone(&self).connect(host_id.clone(), attempt, existing).await;
+    async fn attempt(
+        self: Arc<Self>,
+        host_id: String,
+        attempt: u64,
+        existing: Option<String>,
+        stored: bool,
+        closes: u64,
+        trace_id: u64,
+    ) -> Outcome<()> {
+        let result = Arc::clone(&self).connect(host_id.clone(), attempt, existing, stored).await;
         if let Err(failure) = &result {
-            let report = {
+            let (report, cancelled) = {
                 let mut state = self.state();
                 let current = state.active.get(&host_id).map(|active| (active.attempt, active.cancelled));
                 let ours_cancelled = matches!(current, Some((current, true)) if current == attempt);
                 let newer = matches!(current, Some((current, _)) if current != attempt);
-                let report = !ours_cancelled && !newer && state.closes.get(&host_id).copied().unwrap_or(0) == closes;
+                let closed = state.closes.get(&host_id).copied().unwrap_or(0) != closes;
+                let report = !ours_cancelled && !newer && !closed;
                 if report {
                     let failures = state.retries.get(&host_id).map_or(0, |retry| retry.failures) + 1;
                     let delay = CONNECT_RETRY_LIMIT_MS.min(CONNECT_RETRY_START_MS * 2_f64.powi(failures.saturating_sub(1).min(30) as i32));
@@ -607,8 +654,9 @@ impl TInner {
                 if state.active.get(&host_id).is_some_and(|active| active.attempt == attempt) {
                     state.active.remove(&host_id);
                 }
-                report
+                (report, ours_cancelled || closed)
             };
+            self.trace.fail(&host_id, trace_id, if cancelled { "cancelled" } else { "error" });
             if report {
                 self.emit(TransportEvent::ConnectFailed(host_id, failure.clone()));
             }
@@ -675,7 +723,7 @@ impl TInner {
     }
 
     /// `#connect(hostId, active, existingSessionId)`.
-    async fn connect(self: Arc<Self>, host_id: String, attempt: u64, existing: Option<String>) -> Outcome<()> {
+    async fn connect(self: Arc<Self>, host_id: String, attempt: u64, existing: Option<String>, stored: bool) -> Outcome<()> {
         let mut host_public_key = self.state().host_public_keys.get(&host_id).cloned();
         let sync = self.state().host_key_sync.as_ref().map(|(_, receiver)| receiver.clone());
         if host_public_key.is_none()
@@ -693,11 +741,19 @@ impl TInner {
         let bridge = self.bridge()?;
         {
             let bridge = bridge.clone();
+            let trace = self.trace.clone();
+            let peer = host_id.clone();
             self.spawn(async move {
-                let _ = bridge.start().await;
+                if bridge.start().await.is_ok() {
+                    trace.mark(&peer, Phase::Bridge, "ok");
+                }
             });
         }
-        let prepared_signal = self.state().signal_url.clone();
+        let principal_id = self.state().active.get(&host_id).filter(|active| active.attempt == attempt).map(|active| active.principal_id.clone());
+        let prepared_signal = principal_id
+            .as_deref()
+            .and_then(|principal| self.sessions.as_ref()?.signal_url(principal))
+            .or_else(|| self.state().signal_url.clone());
         let preparing = prepared_signal.map(|signal_url| {
             let bridge = bridge.clone();
             let peer = host_id.clone();
@@ -716,12 +772,17 @@ impl TInner {
                     session_id = Some(session.clone());
                     started_new = true;
                     self.assert_current(&host_id, attempt, &session).await?;
+                    self.trace.mark(&host_id, Phase::Session, "ok");
                     session
                 }
             };
+            if existing.is_some() {
+                self.trace.mark(&host_id, Phase::Session, if stored { "stored" } else { "reused" });
+            }
             match self.issue_ticket(&current, &client_public_key).await {
                 Ok(ticket) => {
                     self.assert_current(&host_id, attempt, &current).await?;
+                    self.trace.mark(&host_id, Phase::Ticket, "ok");
                     Ok(ticket)
                 }
                 Err(failure) => {
@@ -758,6 +819,17 @@ impl TInner {
                 return Err(failure);
             }
         };
+        let kept = {
+            let state = self.state();
+            state
+                .active
+                .get(&host_id)
+                .filter(|active| active.attempt == attempt && !active.cancelled)
+                .map(|active| (active.principal_id.clone(), CachedSession { session_id: active.session_id.clone(), expires_at: active.expires_at }))
+        };
+        if let (Some(sessions), Some((principal, session))) = (&self.sessions, kept) {
+            sessions.set(&principal, &host_id, session, &signal_url).await;
+        }
         let (waiter, mut waits) = mpsc::unbounded_channel::<Wait>();
         let (connected_session_id, wait_for_host) = {
             let mut state = self.state();
@@ -943,20 +1015,47 @@ impl TInner {
             Some(bridge) => bridge.disconnect(host_id).await.map_err(|error| Failure::plain(error.message)),
             None => Ok(()),
         };
-        if end && let Some(session_id) = session_id.filter(|session| !session.is_empty()) {
-            let _ = self.services.account().end_remote_session(&session_id).await;
+        if end {
+            if let Some(sessions) = &self.sessions {
+                sessions.delete(host_id).await;
+            }
+            if let Some(session_id) = session_id.filter(|session| !session.is_empty()) {
+                let _ = self.services.account().end_remote_session(&session_id).await;
+            }
         }
         disconnected
+    }
+
+    /// `#keptForNextRun(hostId)`: the session of the host is the one in the session cache.
+    fn kept_for_next_run(&self, host_id: &str) -> bool {
+        let Some(sessions) = self.sessions.as_ref().filter(|sessions| sessions.can_persist()) else { return false };
+        let current = {
+            let state = self.state();
+            state
+                .active
+                .get(host_id)
+                .map(|active| (active.principal_id.clone(), active.session_id.clone()))
+                .or_else(|| state.retained.get(host_id).map(|retained| (retained.principal_id.clone(), retained.session_id.clone())))
+        };
+        let Some((principal, session_id)) = current.filter(|(_, session)| !session.is_empty()) else { return false };
+        sessions.get(&principal, host_id).is_some_and(|kept| kept.session_id == session_id)
     }
 
     // ---- bridge events -------------------------------------------------------------------------------------------
 
     fn on_bridge_event(self: &Arc<Self>, event: &BridgeEvent) {
         match event {
-            BridgeEvent::SignalReady { peer_id } => self.tell(peer_id, Wait::SignalReady),
+            BridgeEvent::SignalOpen { peer_id } => self.mark_active(peer_id, Phase::SignalSocket),
+            BridgeEvent::SignalReady { peer_id } => {
+                self.mark_active(peer_id, Phase::Signal);
+                self.tell(peer_id, Wait::SignalReady);
+            }
             BridgeEvent::SignalHeld { peer_id, retry_in_ms } => self.tell(peer_id, Wait::SignalHeld(*retry_in_ms)),
             BridgeEvent::HostWaiting { peer_id } => self.tell(peer_id, Wait::HostWaiting),
-            BridgeEvent::Connected { peer_id, binding } => self.begin_authentication(peer_id, binding.clone()),
+            BridgeEvent::Connected { peer_id, binding } => {
+                self.mark_active(peer_id, Phase::Channels);
+                self.begin_authentication(peer_id, binding.clone());
+            }
             BridgeEvent::Disconnected { peer_id } => self.on_disconnected(peer_id),
             BridgeEvent::Data { peer_id, channel, data } => self.on_data(peer_id, *channel, data),
             BridgeEvent::Error { peer_id, code, message, .. } => {
@@ -972,6 +1071,13 @@ impl TInner {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A trace mark of a host with an active connect.
+    fn mark_active(&self, host_id: &str, phase: Phase) {
+        if self.state().active.contains_key(host_id) {
+            self.trace.mark(host_id, phase, "ok");
         }
     }
 
@@ -1061,6 +1167,7 @@ impl TInner {
             state.last_event_sequence.get(host_id).copied().unwrap_or(0)
         };
         self.set_peer_authenticated(host_id, true);
+        self.trace.mark(host_id, Phase::Auth, "ok");
         if let Ok(frame) = framing::encode_frame_value(&EventFrame::Ack { through_sequence: through }.to_value()) {
             self.send_frame(host_id, Channel::Events, frame, None);
         }

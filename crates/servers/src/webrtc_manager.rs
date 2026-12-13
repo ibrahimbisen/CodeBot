@@ -7,6 +7,7 @@ use crate::directory::{self, Reconcile};
 use crate::error::{Failure, Outcome};
 use crate::manager::{Inner, RemoteServerManager, account_email, lock, required_summary};
 use crate::store::StoredServer;
+use crate::trace::Phase;
 use crate::webrtc::TransportEvent;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -17,6 +18,8 @@ use std::sync::Arc;
 pub(crate) struct WebRtcHosts {
     pub(crate) account_hidden: HashMap<String, bool>,
     pub(crate) key_changed_at: HashMap<String, f64>,
+    /// `#localMemberLimit`: the `memberLimit` of this computer's own host in the account's list.
+    pub(crate) local_member_limit: Option<Value>,
 }
 
 /// `isLocalDevelopmentApi(value)`.
@@ -80,6 +83,7 @@ impl Inner {
 
     fn on_transport_connected(self: &Arc<Self>, server_id: &str) {
         self.transport_connected(server_id);
+        self.clear_hosted_start(server_id);
         self.mark_seen_online(server_id);
         let server = lock(&self.store).find(server_id).cloned();
         let capability_read = {
@@ -94,12 +98,14 @@ impl Inner {
             if let (Some(server), Some(read)) = (&server, capability_read) {
                 this.read_capabilities(server, read).await;
             }
+            this.trace.mark(&id, Phase::Compatibility, "ok");
             let manager = RemoteServerManager(Arc::clone(&this));
             let levels = async {
                 let _ = manager.notification_levels(&id).await;
             };
             let roster = async {
-                let _ = this.refresh_agent_state(&id).await;
+                let outcome = if this.refresh_agent_state(&id).await.is_ok() { "ok" } else { "error" };
+                this.trace.mark(&id, Phase::FirstRequest, outcome);
             };
             let probe = async {
                 if let Some(server) = &server {
@@ -188,8 +194,16 @@ impl Inner {
         self.webrtc.begin_host_key_sync();
         let this = Arc::clone(self);
         let started = self.background(async move {
-            if this.config.services.account().has_session().await
-                && let Err(failure) = this.sync_webrtc_hosts().await
+            let started_at = std::time::Instant::now();
+            let read = if this.config.services.account().has_session().await {
+                this.sync_webrtc_hosts().await
+            } else {
+                Err(Failure::text("error.auth.signInFirst"))
+            };
+            let outcome = if read.is_ok() { "ok" } else { "error" };
+            this.trace.directory(started_at.elapsed().as_secs_f64() * 1000.0, outcome);
+            if let Err(failure) = read
+                && this.config.services.account().has_session().await
             {
                 tracing::warn!(error = %failure, "the account's servers could not be read");
             }
@@ -225,6 +239,13 @@ impl Inner {
         let hosts = account.list_remote_hosts().await?;
         let email = account_email(&self.config.services).await?;
         let local_host_id = self.local_host_id().await;
+        lock(&self.webrtc_hosts).local_member_limit = local_host_id.as_deref().and_then(|local| {
+            hosts
+                .iter()
+                .find(|host| host.get("hostId").and_then(Value::as_str) == Some(local))
+                .and_then(|host| host.get("memberLimit"))
+                .cloned()
+        });
         let snapshot = lock(&self.store).clone();
         let preserved = snapshot.preserved_identities();
         let this_computer: HashSet<String> = lock(&self.this_computer_servers).clone();
@@ -468,6 +489,11 @@ impl Inner {
         for server in servers {
             let Some(summary) = server.as_object_mut() else { continue };
             let id = summary.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            if id == LOCAL_SERVER_ID
+                && let Some(limit) = &known.local_member_limit
+            {
+                summary.insert("memberLimit".into(), limit.clone());
+            }
             if let Some(at) = known.key_changed_at.get(&id) {
                 summary.insert("keyChangedAt".into(), json!(at));
             }
@@ -491,6 +517,144 @@ impl Inner {
             };
         });
         true
+    }
+}
+
+/// `new Date(ms).toISOString()` of a record field (`null` when it is not a time).
+fn iso_field(record: &Value, key: &str) -> Value {
+    record.get(key).and_then(Value::as_f64).and_then(crate::js::iso_string).map_or(Value::Null, Value::String)
+}
+
+fn field(record: &Value, key: &str) -> Value {
+    record.get(key).cloned().unwrap_or(Value::Null)
+}
+
+/// The team admin of `remote-team-directory.ts`: for a `webrtc-v2` server, and a server of this computer that is
+/// registered at the account, the members, roles and invitations are the account service's (the control plane), not
+/// the host's Team API.
+impl Inner {
+    /// `#controlPlaneFor(serverId)`: whether the account service holds the server's team.
+    pub(crate) fn control_plane_for(&self, server_id: &str) -> Outcome<bool> {
+        let server = lock(&self.store).require(server_id)?;
+        Ok(self.webrtc.available()
+            && (server.is_webrtc() || lock(&self.registered_this_computer_servers).contains(server.id())))
+    }
+
+    /// `controlPlaneUrl`: `resolveApiUrl("/")` of the account service.
+    async fn control_plane_url(&self) -> Outcome<String> {
+        Ok(self.config.services.account().resolve_api_url("/").await?)
+    }
+
+    /// `listMembers` through the account service: `TeamMemberSummary[]`.
+    pub(crate) async fn control_plane_members(&self, server_id: &str) -> Outcome<Vec<Value>> {
+        let members = self.config.services.account().list_remote_members(server_id).await?;
+        Ok(members
+            .iter()
+            .map(|member| {
+                json!({
+                    "id": field(member, "membershipId"),
+                    "username": field(member, "email"),
+                    "email": field(member, "email"),
+                    "name": field(member, "name"),
+                    "avatarUrl": field(member, "avatarUrl"),
+                    "role": field(member, "role"),
+                    "createdAt": iso_field(member, "createdAt"),
+                    "disabled": member.get("status").and_then(Value::as_str) != Some("active"),
+                })
+            })
+            .collect())
+    }
+
+    /// `updateMember` through the account service: `disabled: true` removes the membership, a role change or
+    /// `disabled: false` updates it (and reactivates it). The owner cannot be changed.
+    pub(crate) async fn control_plane_update_member(&self, server_id: &str, input: &Value) -> Outcome<Value> {
+        let member_id = input.get("memberId").and_then(Value::as_str).unwrap_or_default();
+        let find = |members: Vec<Value>| members.into_iter().find(|member| member.get("id").and_then(Value::as_str) == Some(member_id));
+        let current = find(self.control_plane_members(server_id).await?)
+            .filter(|member| member.get("role").and_then(Value::as_str) != Some("owner"))
+            .ok_or_else(|| Failure::text("error.host.memberNotFound"))?;
+        let account = self.config.services.account();
+        let disabled = input.get("disabled").and_then(Value::as_bool);
+        if disabled == Some(true) {
+            account.remove_remote_member(server_id, member_id).await?;
+        } else {
+            let role = input
+                .get("role")
+                .and_then(Value::as_str)
+                .or_else(|| current.get("role").and_then(Value::as_str))
+                .unwrap_or("member");
+            account.update_remote_member(server_id, member_id, role, disabled == Some(false)).await?;
+        }
+        find(self.control_plane_members(server_id).await?).ok_or_else(|| Failure::text("error.host.memberNotFound"))
+    }
+
+    /// `listInvites` through the account service: the invitations that are not revoked, `TeamInviteSummary[]`.
+    pub(crate) async fn control_plane_invites(&self, server_id: &str) -> Outcome<Value> {
+        let invites = self.config.services.account().list_remote_invites(server_id).await?;
+        Ok(Value::Array(
+            invites
+                .iter()
+                .filter(|invite| invite.get("revokedAt").is_none_or(Value::is_null))
+                .map(|invite| {
+                    json!({
+                        "id": field(invite, "inviteId"),
+                        "role": field(invite, "role"),
+                        "expiresAt": iso_field(invite, "expiresAt"),
+                        "usedAt": iso_field(invite, "usedAt"),
+                        "email": field(invite, "email"),
+                        "permanent": field(invite, "permanent"),
+                        "useCount": field(invite, "useCount"),
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    /// `createInvite` through the account service: the invitation link names the account service; with an email,
+    /// the account service sends it (a failed send revokes the invitation).
+    pub(crate) async fn control_plane_create_invite(&self, server_id: &str, input: &Value) -> Outcome<Value> {
+        let server = lock(&self.store).require(server_id)?;
+        if server.fingerprint().is_empty() {
+            return Err(Failure::text("error.remote.inviteNeedsConnection"));
+        }
+        let control_plane_url = self.control_plane_url().await?;
+        let self_hosted = crate::invite::self_hosted_api_origin(Some(&control_plane_url));
+        let email = input.get("email").and_then(Value::as_str).filter(|email| !email.is_empty());
+        if email.is_some() && self_hosted.is_some() {
+            return Err(Failure::text("error.remote.selfHostedInviteNoEmail"));
+        }
+        let role = field(input, "role");
+        let account = self.config.services.account();
+        let invite = account.create_remote_invite(server_id, input.clone()).await?;
+        let invite_id = invite.get("inviteId").and_then(Value::as_str).unwrap_or_default().to_string();
+        let payload = crate::invite::InvitePayload {
+            api_url: control_plane_url,
+            server_id: server_id.to_string(),
+            fingerprint: server.fingerprint().to_string(),
+            token: invite.get("token").and_then(Value::as_str).unwrap_or_default().to_string(),
+        };
+        let options = crate::invite::InviteOptions {
+            allow_local_development_api_url: self.config.invites.allow_local_development_api_url,
+            self_hosted_api_origin: self_hosted,
+        };
+        let invite_url = crate::invite::create_invite_url(&payload, &options).map_err(Failure::plain)?;
+        if let Some(email) = email {
+            let message = json!({ "email": email, "serverName": server.name(), "inviteUrl": invite_url, "role": role });
+            if let Err(error) = account.send_team_invite_email(message).await {
+                let _ = account.revoke_remote_invite(&invite_id).await;
+                return Err(error.into());
+            }
+        }
+        Ok(json!({
+            "id": invite_id,
+            "role": role,
+            "expiresAt": iso_field(&invite, "expiresAt"),
+            "usedAt": null,
+            "email": email,
+            "permanent": field(&invite, "permanent"),
+            "useCount": field(&invite, "useCount"),
+            "inviteUrl": invite_url,
+        }))
     }
 }
 
