@@ -167,6 +167,7 @@ pub struct RouteServices {
     folders: OnceLock<Arc<dyn folders::TeamFolders>>,
     providers: OnceLock<Arc<dyn providers::TeamProviders>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
+    screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
 }
 
 impl RouteServices {
@@ -243,6 +244,16 @@ impl RouteServices {
     /// `options.libraryFolders`.
     pub fn set_library_folders(&self, library: Arc<dyn folders::TeamLibraryFolders>) {
         let _ = self.library.set(library);
+    }
+
+    /// `options.remoteScreen`: the remote screen gateway of the host (it serves only when the app gives it its port).
+    pub fn set_remote_screen(&self, screen: Arc<crate::remote_screen::RemoteScreenGateway>) {
+        let _ = self.screen.set(screen);
+    }
+
+    /// The remote screen gateway of the host.
+    pub fn remote_screen(&self) -> Option<&Arc<crate::remote_screen::RemoteScreenGateway>> {
+        self.screen.get()
     }
 
     /// Where the route groups send their events (the server's event sockets).
@@ -338,6 +349,9 @@ impl RouteServices {
         }
         if self.browser.get().is_some() {
             served.extend(browser::CAPABILITIES.iter().map(|name| (*name).to_string()));
+        }
+        if self.screen.get().is_some_and(|screen| screen.served()) {
+            served.insert(crate::remote_screen::CAPABILITY.to_string());
         }
         served
     }

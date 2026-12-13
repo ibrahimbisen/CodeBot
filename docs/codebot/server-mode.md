@@ -188,6 +188,13 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   the WebRTC desktop channel or a direct socket. A member does not see the tabs of agents with access "none".
   Not served yet: user control, teach, page state, permissions, HTTP sign-in, and the cursor, context menu,
   page copy and phone-sized viewport of the live view.
+- The remote screen (`remote-desktop`): the server Mac's screen and its control. The Mac does not bundle
+  Sunshine and Moonlight, so the host serves its own viewer page on the same routes: JPEG frames of
+  `screencapture` (a few frames each second) over the WebRTC desktop channel, and the pointer, wheel, keys
+  and typed text as macOS input events. It needs Screen Recording (frames) and Accessibility (input); a new
+  session asks for them once. The remote control policy (who can control, ask on the host) applies. Not
+  served yet: the setup check and test (`remote-desktop-setup`), audio, clipboard, file transfer and the
+  locked screen.
 
 Each request runs as its team member: a message, a reaction, a prompt answer and a channel command have
 the member as sender, reads are per member, and the agent access levels (Server Settings > Agent access)
@@ -195,7 +202,7 @@ are checked. A member does not see an agent with access "none", or a channel wit
 answers or live events.
 
 The Mac does not serve yet (the capability is not listed, so the clients hide the feature): push
-notifications and Live Activities, remote screen, the provider accounts, host sign-in, usage resets and
+notifications and Live Activities, the provider accounts, host sign-in, usage resets and
 sign-out (`route-provider-accounts.ts` and the other `route-provider-*.ts`), the MCP access editor
 (`mcp-access-v1`) and the MCP sign-in routes.
 

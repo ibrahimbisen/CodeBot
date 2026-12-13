@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::error::HostError;
 use crate::events::EventsApp;
 use crate::api_server::LoopbackTeamApi;
-use crate::ports::{IdleRemoteScreen, NoBrowser, NoMemberStores, NoRuntimeLockedAccess, app_platform};
+use crate::ports::{NoBrowser, NoMemberStores, NoRuntimeLockedAccess, app_platform};
 use crate::service::{HostConfig, HostOptions, HostPorts, HostService, StatusListener, central_user};
 
 /// A host error as the shared services give it: the text and the reference the renderer reads.
@@ -78,8 +78,9 @@ impl HostApp {
         let platform = app_platform();
         let locked: Arc<dyn crate::ports::LockedScreenAccess> =
             Arc::new(NoRuntimeLockedAccess { platform: platform.to_string() });
-        let screen: Arc<dyn crate::ports::RemoteScreen> =
-            Arc::new(IdleRemoteScreen::new(platform, false, false, Some(Arc::clone(&locked))));
+        // The remote screen serves when the app gives it the screen and the input (`install_team_screen`).
+        let remote_screen = crate::remote_screen::RemoteScreenGateway::new(platform, Some(Arc::clone(&locked)));
+        let screen: Arc<dyn crate::ports::RemoteScreen> = Arc::clone(&remote_screen) as Arc<dyn crate::ports::RemoteScreen>;
         let browser: Arc<dyn crate::ports::BrowserControl> = Arc::new(NoBrowser);
         let store = open_team_store(user_data);
         // `onPresence: (snapshot) => this.emit("presence", snapshot)`: the core sends it as `servers:presence` of
@@ -118,6 +119,8 @@ impl HostApp {
             on_status,
         });
         api.attach(&service);
+        remote_screen.attach(&service);
+        api.install_routes(|routes| routes.set_remote_screen(Arc::clone(&remote_screen)));
         if let Some(gateway) = &gateway {
             gateway.attach(&service);
         }

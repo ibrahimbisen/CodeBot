@@ -96,6 +96,17 @@ pub fn install_team_browser(
     })
 }
 
+/// The app's screen and input for the remote screen of the Team API peers, installed by the shell: the remote screen
+/// routes answer and `remote-desktop` is advertised.
+pub fn install_team_screen(context: &Context, port: Arc<dyn codebot_host::remote_screen::ScreenPort>) {
+    let app = app_host(context);
+    app.team_api().install_routes(|routes| {
+        if let Some(screen) = routes.remote_screen() {
+            screen.set_port(port);
+        }
+    });
+}
+
 fn register(registry: &mut Registry, context: &Context) {
     let app = app_host(context);
     for channel in GROUP.requests {

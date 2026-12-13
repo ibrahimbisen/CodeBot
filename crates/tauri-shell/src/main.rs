@@ -49,6 +49,8 @@ mod quit;
 mod release_defaults;
 mod routes;
 mod screen_capture;
+#[cfg(target_os = "macos")]
+mod remote_screen;
 // The deep links that go to a service of the core (Slack and Discord installs).
 mod service_links;
 mod shell;
@@ -386,6 +388,9 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
     features::start(handle, &user_data_dir(handle));
     // The agents' browser and the saved tabs (the browser program starts with the first tab).
     browser::start(handle, user_data_dir(handle));
+    // The remote screen of the Team API peers (macOS: the screen and the input of this Mac).
+    #[cfg(target_os = "macos")]
+    remote_screen::start(handle);
     // The hidden reload watch of the main window (WS; only when its policy is on).
     ws_groups::start(handle);
     shell::open_main_window(handle)?;

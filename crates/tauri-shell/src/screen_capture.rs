@@ -68,7 +68,7 @@ impl Rect {
     }
 
     /// The `-R` value of `screencapture`: whole points that hold the rectangle.
-    fn capture_arg(&self) -> String {
+    pub(crate) fn capture_arg(&self) -> String {
         let x = self.x.floor();
         let y = self.y.floor();
         let width = ((self.x + self.width).ceil() - x).max(1.0);
@@ -288,7 +288,7 @@ impl ScreenCapture for Capturer {
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-mod mac {
+pub(crate) mod mac {
     use super::{Display, Rect, Window};
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -456,7 +456,7 @@ mod mac {
 }
 
 #[cfg(not(target_os = "macos"))]
-mod mac {
+pub(crate) mod mac {
     use super::{Display, Window};
     use std::collections::HashMap;
     use tauri::AppHandle;

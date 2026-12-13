@@ -634,6 +634,15 @@ impl Inner {
         if request.upgrade {
             return self.upgrade(&request);
         }
+        // `remoteScreen.handlesHttp(url)`: the viewer page and its grant, without a bearer token.
+        if let Some(path) = split_target(&request.target).map(|(path, _)| path)
+            && crate::remote_screen::handles_http(&path)
+        {
+            return match self.routes.remote_screen().filter(|screen| screen.served()) {
+                Some(screen) => screen.http(&request, &path),
+                None => HttpResponse { status: 404, headers: base_headers(), body: Vec::new(), accept: None },
+            };
+        }
         let route = RouteInfo::of(&request);
         match self.route(&request).await {
             Ok(Answer::Json(status, value)) => encode(&route, status, &value),
@@ -664,6 +673,11 @@ impl Inner {
             return gateway.upgrade(session_id, &query, &request.headers, |token| {
                 store.lock().authenticate(token).map(|member| member.id)
             });
+        }
+        // `remoteScreen.handlesUpgrade(url)`: the screen stream authenticates with its session or its viewer cookie.
+        if let Some(session_id) = crate::remote_screen::stream_session_id(&path) {
+            let Some(screen) = self.routes.remote_screen() else { return HttpResponse::refused_upgrade(401) };
+            return screen.upgrade(session_id, &request.headers);
         }
         let token = protocols.iter().find_map(|value| value.strip_prefix("codebot-token.")).unwrap_or_default();
         let member = if token.len() <= 512 { self.store.lock().authenticate(token) } else { None };
@@ -846,10 +860,93 @@ impl Inner {
         if let Some(answer) = self.direct_routes(request, &path, &query, protocol, &member.id)? {
             return Ok(answer);
         }
+        if path.starts_with("/v1/remote-screen/")
+            && let Some(answer) = self.remote_screen_routes(request, &path, protocol, member, &session.session_id).await?
+        {
+            return Ok(answer);
+        }
         if let Some(answer) = self.routes.route(&self.front, request, &path, &query, member, Some(session.session_id.as_str())).await? {
             return Ok(answer.into());
         }
         Err(HttpError::new(404, text("error.team.routeNotFound")))
+    }
+
+    /// `routeRemoteScreen`: the routes of the remote screen (`None`: not one of them).
+    async fn remote_screen_routes(
+        &self,
+        request: &HostRequest,
+        path: &str,
+        protocol: i64,
+        member: &MemberSummary,
+        session_id: &str,
+    ) -> Result<Option<Answer>, HttpError> {
+        use crate::remote_screen::ScreenError;
+        let method = request.method.as_str();
+        let fail = |error: ScreenError| Ok(Some(Answer::Json(error.status, error.body())));
+        let unavailable = |key: &str| ScreenError { status: 503, code: Some("host_unavailable"), message: text(key) };
+        let screen = self.routes.remote_screen().filter(|screen| screen.served());
+        if method == "POST" && (path == "/v1/remote-screen/setup" || path == "/v1/remote-screen/test") {
+            if protocol < 4 {
+                return fail(ScreenError {
+                    status: 426,
+                    code: Some("protocol_mismatch"),
+                    message: text("error.remote.desktopSetupClientUpdate"),
+                });
+            }
+            if let Some(screen) = screen
+                && let Err(error) = screen.require_control_role(member)
+            {
+                return fail(error);
+            }
+            let key = if path.ends_with("setup") { "error.remote.desktopSetupUnavailable" } else { "error.remote.desktopTestUnavailable" };
+            return fail(unavailable(key));
+        }
+        if method == "GET" && path == "/v1/remote-screen/capabilities" {
+            let Some(screen) = screen else { return fail(unavailable("error.remote.controlUnavailable")) };
+            return match screen.capabilities_value().await {
+                Ok(value) => Ok(Some(Answer::Json(200, value))),
+                Err(error) => fail(error),
+            };
+        }
+        if method == "POST" && path == "/v1/remote-screen/sessions" {
+            let Some(screen) = screen else { return fail(unavailable("error.remote.controlUnavailable")) };
+            if let Err(error) = screen.require_control_role(member) {
+                return fail(error);
+            }
+            let base = public_http_base_url(&request.headers)?;
+            let server_id = self.store.lock().identity().map(|identity| identity.server_id);
+            return match screen.create_session(member, session_id, server_id, &base).await {
+                Ok(value) => Ok(Some(Answer::Json(201, value))),
+                Err(error) => fail(error),
+            };
+        }
+        if method == "PUT" && path == "/v1/remote-screen/display" {
+            let Some(screen) = screen else { return fail(unavailable("error.remote.controlUnavailable")) };
+            if let Err(error) = screen.require_control_role(member) {
+                return fail(error);
+            }
+            let body = self.body(request, path, protocol)?;
+            let display_id = string_field(&body, "displayId", false, IDENTIFIER_LIMIT)?;
+            return match screen.select_display(member, &display_id).await {
+                Ok(()) => Ok(Some(Answer::Empty(204))),
+                Err(error) => fail(error),
+            };
+        }
+        if method == "DELETE"
+            && let Some(raw) = path.strip_prefix("/v1/remote-screen/sessions/").filter(|rest| !rest.is_empty() && !rest.contains('/'))
+        {
+            let Some(screen) = screen else { return fail(unavailable("error.remote.controlUnavailable")) };
+            let closed = path_identifier(raw, "sessionId")?;
+            if !screen.close_member_session(&closed, &member.id) {
+                return fail(ScreenError {
+                    status: 404,
+                    code: Some("session_expired"),
+                    message: text("error.remote.controlSessionNotFound"),
+                });
+            }
+            return Ok(Some(Answer::Empty(204)));
+        }
+        Ok(None)
     }
 
     /// `POST /v1/join/account` and `POST /v1/auth/account` of `#handle`: the account of the ticket joins with an
@@ -985,6 +1082,18 @@ impl Inner {
 const DIRECT_MESSAGE_TEXT_LIMIT: usize = 20_000;
 
 /// `url.searchParams.get(name)`: the first value.
+/// `publicHttpBaseUrl(request)`: the forwarded host (or the host) with the forwarded protocol.
+fn public_http_base_url(headers: &[(String, String)]) -> Result<String, HttpError> {
+    let forwarded = first_header_value(headers, "x-forwarded-host").filter(|host| !host.is_empty());
+    let host = forwarded.or_else(|| first_header_value(headers, "host")).unwrap_or_default();
+    let valid = !host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || b".:[]-".contains(&b));
+    if !valid {
+        return Err(HttpError::new(400, "A valid public host is required."));
+    }
+    let protocol = if first_header_value(headers, "x-forwarded-proto").as_deref() == Some("https") { "https" } else { "http" };
+    Ok(format!("{protocol}://{host}"))
+}
+
 fn query_value<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str> {
     query.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
 }
