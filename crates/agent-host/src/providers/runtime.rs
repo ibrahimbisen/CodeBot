@@ -967,11 +967,11 @@ impl ProviderRuntime {
 
     /// The account ids of `poolMembers(provider, model, personPool)`: none, as [`ProviderRuntime::account_pool`].
     pub fn pool_members(&self, provider: &str) -> Vec<String> {
-        self.pool_candidates(provider).into_iter().map(|(account, _)| account).collect()
+        self.pool_candidates(provider, false).into_iter().map(|(account, _)| account).collect()
     }
 
-    pub fn pool_readings(&self, provider: &str) -> Vec<(String, Option<Value>)> {
-        self.pool_candidates(provider)
+    pub fn pool_readings(&self, provider: &str, personal: bool) -> Vec<(String, Option<Value>)> {
+        self.pool_candidates(provider, personal)
     }
 
     /// `setPoolInUse(provider, accountId)`: the account of the pool that the agents use now (it shows in the status).

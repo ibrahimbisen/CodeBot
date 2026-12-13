@@ -400,8 +400,11 @@ impl RouteServices {
         if self.host_sign_ins.get().is_some() && self.browser.get().is_some() {
             served.insert(host_sign_in::PROVIDER_HOST_SIGN_IN_CAPABILITY.to_string());
         }
-        if self.provider_accounts.get().is_some() && self.browser.get().is_some() {
+        if let Some(accounts) = self.provider_accounts.get().filter(|_| self.browser.get().is_some()) {
             served.extend(provider_accounts::CAPABILITIES.iter().map(|name| (*name).to_string()));
+            if accounts.live_voice_ready() {
+                served.insert(provider_accounts::LIVE_VOICE_ACCOUNT_CAPABILITY.to_string());
+            }
         }
         if self.push.get().is_some() {
             served.extend(push::CAPABILITIES.iter().map(|name| (*name).to_string()));

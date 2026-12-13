@@ -184,7 +184,8 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   signed-in server through the local sign-in proxy (its own address and bearer, `codebot-mcp-oauth-proxy-v1.json`),
   which adds the token and refreshes it when the server refuses it. A page that sent nothing back is tried again with
   the other name of the address (`localhost`, then `codebot://mcp-auth`), and a refused registration is tried with
-  the other names and the `/callback` path.
+  the other names and the `/callback` path. When the app stops, the gateway closes the sign-in proxy and the
+  listener of the sign-in pages, and it cancels the sign-ins that still wait.
 - Push notifications to phones (`push-notifications-v1`, `push-notifications-android-v1`,
   `push-notification-threads-v1`, `push-notification-workflows-v1`, `computer-activity-v1`). The host seals each
   notification with the phone's key and sends it through the account service
@@ -258,11 +259,23 @@ answers or live events.
   the key is checked at Cursor and kept in the saved credentials. A saved Claude API key has its own account. An agent
   on an added account runs its own CLI process. In a pool, an agent at a usage limit moves to the account with room
   (the one whose longest window resets first). Each added account keeps the models that it listed at its last check.
+  When an account lists its models again, an agent on that account whose model is no longer in the list moves to the
+  nearest model: the same model with the effort in its name, the newest model of its family, a ready backup model,
+  then the first model of the provider (not for Grok, OpenCode, Mistral and ACP, whose first list is partial).
+- Account models (`provider-account-models-v1`), API key accounts (`provider-account-keys-v1`, a Cursor key is
+  checked at Cursor) and the live voice account (`live-voice-account-v1`, admins only). The live voice account is
+  listed only when live voice runs on the Mac. Live voice, its summaries and the web search of an agent use the
+  chosen Codex account (else the agent's own Codex account, else the first plan account when the own sign-in is an
+  API key).
+- The sharing rule of this computer (`codebot-host-borrow-v1.json`) tells the agent service who owns which added
+  account. An agent of a member (not an owner or admin) uses the member's accounts, or the host's accounts when the
+  member may fall back; its turns wait while the rule does not allow work (`borrow-wait`). A member's own pool and
+  its rule choose among the member's accounts, and the host's rule among the host's accounts. Every 30 seconds an
+  agent of a member moves to a connected account of that member. "Stop all" stops the turns of the members' agents.
 
-The Mac does not serve yet (the capability is not listed, so the clients hide the feature): the account models
-(`provider-account-models-v1`), the API key accounts (`provider-account-keys-v1`) and the live voice account
-(`live-voice-account-v1`) in the Team API. The app on the Mac itself has them. The Mac's agent service also has no
-sign-in for the providers that it does not run (pi, Muse and the terminal providers).
+The Mac does not serve yet: the Team API routes of the sharing rule (`host-borrow-v1`, `machine-load-v1`) and the
+sign-in relay (`provider-account-relay-v2`), so a member cannot add an own account on a Mac host yet. The Mac's agent
+service also has no sign-in for the providers that it does not run (pi, Muse and the terminal providers).
 
 ### The Mac as a client
 

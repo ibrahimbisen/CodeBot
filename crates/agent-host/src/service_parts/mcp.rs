@@ -85,6 +85,12 @@ fn platform(host: &AgentHost) -> Platform {
     Platform { home: host.home().display().to_string(), launch_path: Platform::current().launch_path }
 }
 
+pub fn close_gateway(host: &AgentHost) {
+    if let Some(gateway) = host.parts().mcp.gateway.get() {
+        gateway.close();
+    }
+}
+
 /// The host's gateway (made on the first call).
 pub fn gateway(host: &AgentHost) -> McpGateway {
     let part = &host.parts().mcp;

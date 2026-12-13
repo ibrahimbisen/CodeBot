@@ -48,7 +48,10 @@ pub struct HostApp {
     events: Arc<OnceLock<Arc<EventsApp>>>,
     /// The Team API server of the host (the app installs the route groups' services on it).
     api: Arc<LoopbackTeamApi>,
+    access_levels: Arc<OnceLock<AgentAccessLevels>>,
 }
+
+pub type AgentAccessLevels = Arc<dyn Fn(&str) -> Value + Send + Sync>;
 
 /// `new TeamStore(join(userData, TEAM_STORE_FILE), join(userData, LEGACY_TEAM_STORE_FILE))` and `initialize()`.
 /// Electron does not start when the file cannot be read; here the host stays without a team (logged).
@@ -169,6 +172,7 @@ impl HostApp {
             generation: AtomicU64::new(0),
             events: Arc::new(OnceLock::new()),
             api,
+            access_levels: Arc::new(OnceLock::new()),
         })
     }
 
@@ -176,6 +180,10 @@ impl HostApp {
     /// [`LoopbackTeamApi::install_routes`].
     pub fn team_api(&self) -> &Arc<LoopbackTeamApi> {
         &self.api
+    }
+
+    pub fn set_agent_access_levels(&self, levels: AgentAccessLevels) {
+        let _ = self.access_levels.set(levels);
     }
 
     /// The host events of the app, for the hooks of the shared host (`refresh_webhook_principal`, ...).
@@ -190,6 +198,7 @@ impl HostApp {
             service: Arc::clone(&self.service),
             events: Arc::clone(&self.events),
             api: Arc::clone(&self.api),
+            access_levels: Arc::clone(&self.access_levels),
         }));
         let this = Arc::clone(self);
         self.services
@@ -290,6 +299,7 @@ pub struct SharedHost {
     pub service: Arc<HostService>,
     events: Arc<OnceLock<Arc<EventsApp>>>,
     api: Arc<LoopbackTeamApi>,
+    access_levels: Arc<OnceLock<AgentAccessLevels>>,
 }
 
 impl SharedHost {
@@ -363,6 +373,13 @@ impl codebot_app_services::HostService for SharedHost {
 
     async fn team_members(&self) -> Vec<Value> {
         self.service.team_members()
+    }
+
+    async fn agent_access_levels(&self, server_id: &str) -> Value {
+        match self.access_levels.get() {
+            Some(levels) => levels(server_id),
+            None => serde_json::json!({ "revision": 0, "everyone": {}, "roles": [] }),
+        }
     }
 
     async fn api_online(&self) -> bool {

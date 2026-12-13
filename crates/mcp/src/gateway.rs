@@ -278,6 +278,9 @@ impl McpGateway {
     /// `close()`: stops the sign-in proxy.
     pub fn close(&self) {
         self.inner.proxy.close();
+        if let Some(oauth) = &self.inner.options.oauth {
+            oauth.close();
+        }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {

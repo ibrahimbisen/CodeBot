@@ -367,6 +367,17 @@ pub async fn generate_text_without_tools(
     generate_in_mode(handle, model, prompt, cancelled, timeout, false, None).await
 }
 
+pub async fn generate_text_observed(
+    handle: &ClientHandle,
+    model: &Value,
+    prompt: &str,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    timeout: Duration,
+    observe: &GenerationObserver,
+) -> Result<String, GenerationFailure> {
+    generate_in_mode(handle, model, prompt, cancelled, timeout, false, Some(observe)).await
+}
+
 /// `generateTextWithoutTools(..., observe, "webSearch")`: the only tool of the turn is the provider's web search.
 pub async fn generate_with_web_search(
     handle: &ClientHandle,

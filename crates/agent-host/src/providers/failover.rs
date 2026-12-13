@@ -181,7 +181,7 @@ pub fn usage_limit_ready(host: &AgentHost, choice: &Value) -> bool {
     model_choice_ready(host, choice) && !gate.is_limited(&limit) && !gate.is_failed(&limit)
 }
 
-fn backup_order(agent: &Value) -> Vec<Value> {
+pub(crate) fn backup_order(agent: &Value) -> Vec<Value> {
     agent
         .get("backupModels")
         .and_then(|backups| backups.get("order"))
@@ -195,7 +195,7 @@ fn automatic(agent: &Value) -> bool {
 }
 
 /// `#readyBackup(agent, order)`.
-fn ready_backup(host: &AgentHost, agent: &Value, order: &[Value]) -> Option<Value> {
+pub(crate) fn ready_backup(host: &AgentHost, agent: &Value, order: &[Value]) -> Option<Value> {
     let current = agent_model_choice(agent);
     order
         .iter()
@@ -221,10 +221,12 @@ pub fn usage_limit_backup(host: &AgentHost, agent_id: &str, started_work: bool) 
     ready_backup(host, &agent, &order)
 }
 
-/// `personPoolOn(agentId, provider)`: the pool rule of the person who owns the agent (`person-accounts.ts`). No person
-/// accounts are in the host yet (RT-WIRE3): no person, no rule.
-fn person_pool_on(_agent_id: &str, _provider: &str) -> Option<bool> {
-    None
+fn person_pool_on(agent_id: &str, provider: &str) -> Option<bool> {
+    crate::providers::person_accounts::person_pool_on(agent_of_id(agent_id), provider)
+}
+
+fn agent_of_id(agent_id: &str) -> Option<&str> {
+    Some(agent_id).filter(|id| !id.is_empty())
 }
 
 /// `#pooled(choice, agentId)`: `personPoolOn(agentId, provider) ?? accountPool(provider) !== null`.
@@ -236,10 +238,13 @@ pub fn pooled(host: &AgentHost, choice: &Value, agent_id: &str) -> bool {
     person_pool_on(agent_id, provider).unwrap_or_else(|| host.providers().account_pool(provider).is_some())
 }
 
-fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>) -> Vec<(String, Option<Value>)> {
+fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>, agent_id: &str) -> Vec<(String, Option<Value>)> {
+    let agent = agent_of_id(agent_id);
+    let personal = person_pool_on(agent_id, provider) == Some(true);
     host.providers()
-        .pool_readings(provider)
+        .pool_readings(provider, personal)
         .into_iter()
+        .filter(|(account, _)| crate::providers::person_accounts::account_allowed(agent, Some(account)))
         .filter(|(account, _)| {
             let Some(model) = model else { return true };
             let mut choice = json!({ "provider": provider, "model": model });
@@ -251,8 +256,8 @@ fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>) ->
         .collect()
 }
 
-fn ready_pool_members(host: &AgentHost, provider: &str, model: Option<&str>, _agent_id: &str) -> Vec<String> {
-    ready_pool_readings(host, provider, model).into_iter().map(|(account, _)| account).collect()
+fn ready_pool_members(host: &AgentHost, provider: &str, model: Option<&str>, agent_id: &str) -> Vec<String> {
+    ready_pool_readings(host, provider, model, agent_id).into_iter().map(|(account, _)| account).collect()
 }
 
 const SHORT_WINDOW_MINUTES: f64 = 24.0 * 60.0;
@@ -344,10 +349,15 @@ pub fn pool_pick(
     model: Option<&str>,
     current: Option<&str>,
     open_only: bool,
-    _agent_id: &str,
+    agent_id: &str,
 ) -> Option<String> {
-    let members = ready_pool_readings(host, provider, model);
     let now = codebot_db::schema::now_millis() as f64 / 1000.0;
+    let members = crate::providers::person_accounts::rule_candidates(
+        agent_of_id(agent_id),
+        provider,
+        &ready_pool_readings(host, provider, model, agent_id),
+        now,
+    );
     pick_pool_account(&members, current, now, open_only)
 }
 

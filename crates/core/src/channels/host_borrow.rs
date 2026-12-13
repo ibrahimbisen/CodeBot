@@ -5,8 +5,11 @@
 use super::servers::app_servers;
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
+use codebot_agent_host::providers::person_accounts::{PersonAccountsSource, PersonPoolRule, set_person_accounts_source};
 use codebot_servers::host_borrow::{HOST_BORROW_PREFERENCE_FILE, HostBorrowConfig, HostBorrowService, handlers};
-use std::sync::Arc;
+use codebot_team::auth::{TeamRole, can_administer_server};
+use serde_json::Value;
+use std::sync::{Arc, OnceLock};
 
 pub const GROUP: Group = Group {
     name: "hostBorrow",
@@ -56,12 +59,105 @@ fn make(context: &Context) -> Arc<HostBorrowService> {
     });
     // Electron does not start when the file cannot be read (`await runCauseEffect(hostBorrow.load())`); here the
     // other channels go on, and this rule keeps its defaults.
-    if let Err(error) = borrow.load() {
-        tracing::error!(error = %error, "the sharing rule of this computer could not be read");
+    match borrow.load() {
+        Ok(()) => set_person_accounts_source(Some(Arc::new(BorrowPeople {
+            borrow: Arc::clone(&borrow),
+            context: context.clone(),
+            parts: OnceLock::new(),
+        }))),
+        Err(error) => tracing::error!(error = %error, "the sharing rule of this computer could not be read"),
     }
     let closing = Arc::clone(&borrow);
-    context.on_shutdown(TEARDOWN_ORDER, "The sharing rule of this computer", move || async move { closing.close() });
+    context.on_shutdown(TEARDOWN_ORDER, "The sharing rule of this computer", move || async move {
+        set_person_accounts_source(None);
+        closing.close();
+    });
     borrow
+}
+
+struct PeopleParts {
+    access: Arc<codebot_host_admin::access::AgentAccessStore>,
+    team: codebot_team::store::SharedTeamStore,
+    agents: Arc<codebot_agent_host::host::AgentHost>,
+}
+
+struct BorrowPeople {
+    borrow: Arc<HostBorrowService>,
+    context: Context,
+    parts: OnceLock<PeopleParts>,
+}
+
+impl BorrowPeople {
+    fn parts(&self) -> &PeopleParts {
+        self.parts.get_or_init(|| PeopleParts {
+            access: Arc::clone(super::host_admin::host_admin(&self.context).access()),
+            team: super::host::app_host(&self.context).team_api().store(),
+            agents: super::agent::host(&self.context),
+        })
+    }
+
+    fn member_role(&self, member_id: &str) -> Option<TeamRole> {
+        let store = self.parts().team.lock();
+        store.member(member_id).map(|member| member.role).or_else(|| {
+            if !store.configured() {
+                return None;
+            }
+            store.list_members().ok()?.into_iter().find(|member| member.id == member_id).map(|member| member.role)
+        })
+    }
+}
+
+impl PersonAccountsSource for BorrowPeople {
+    fn owner_of(&self, account_id: &str) -> Option<String> {
+        self.borrow.owner_of(account_id).filter(|owner| !owner.is_empty())
+    }
+
+    fn pending_owner(&self, provider: &str) -> Option<String> {
+        self.borrow.pending_owner(provider)
+    }
+
+    fn claim_new(&self, provider: &str, account_id: &str, owner: &str) {
+        self.borrow.claim_new(provider, account_id, owner);
+    }
+
+    fn person_of(&self, agent_id: &str) -> Option<String> {
+        let parts = self.parts();
+        let server_id = parts.team.lock().identity()?.server_id;
+        let codebot_host_admin::access::Levels::Open(state) = parts.access.levels(&server_id) else { return None };
+        let member_id = state.owners.as_ref()?.get(agent_id)?.as_str().filter(|id| !id.is_empty())?.to_owned();
+        if can_administer_server(self.member_role(&member_id)) {
+            return None;
+        }
+        Some(member_id)
+    }
+
+    fn fallback(&self, member_id: &str) -> bool {
+        self.borrow.fallback(member_id)
+    }
+
+    fn has_own_account(&self, member_id: &str, provider: &str) -> bool {
+        self.parts().agents.providers().person_rows().iter().any(|row| {
+            row.get("provider").and_then(Value::as_str) == Some(provider)
+                && row.get("state").and_then(Value::as_str) == Some("connected")
+                && row.get("id").and_then(Value::as_str).and_then(|id| self.owner_of(id)).as_deref() == Some(member_id)
+        })
+    }
+
+    fn pool_on(&self, member_id: &str, provider: &str) -> bool {
+        self.borrow.pool_on(member_id, provider)
+    }
+
+    fn rule(&self, person: Option<&str>, provider: &str) -> Option<PersonPoolRule> {
+        let rule = self.borrow.rule(person, provider);
+        Some(PersonPoolRule {
+            min_left_percent: rule.get("minLeftPercent")?.as_f64()?,
+            reset_within_hours: rule.get("resetWithinHours")?.as_f64()?,
+        })
+    }
+
+    fn may_start(&self, agent_id: &str) -> bool {
+        self.person_of(agent_id).is_none() || self.borrow.state().borrowable
+    }
 }
 
 fn register(registry: &mut Registry, context: &Context) {

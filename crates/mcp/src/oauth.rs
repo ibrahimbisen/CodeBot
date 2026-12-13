@@ -593,6 +593,7 @@ pub struct McpOAuth {
     unanswered: Mutex<HashMap<String, String>>,
     /// `deepLinkRedirectUrl()`: `codebot://mcp-auth` when this app receives that link.
     deep_link: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    closed: tokio_util::sync::CancellationToken,
 }
 
 /// `McpSignInAddressOutcome`.
@@ -615,6 +616,7 @@ impl McpOAuth {
             refreshing: tokio::sync::Mutex::new(()),
             unanswered: Mutex::default(),
             deep_link: Arc::new(|| None),
+            closed: tokio_util::sync::CancellationToken::new(),
         }
     }
 
@@ -639,7 +641,7 @@ impl McpOAuth {
     async fn redirect_url(&self) -> Option<String> {
         self.redirect
             .get_or_init(|| async {
-                match start_redirect_server(self.preferred_port, Arc::clone(&self.attempts)).await {
+                match start_redirect_server(self.preferred_port, Arc::clone(&self.attempts), self.closed.clone()).await {
                     Ok(port) => Some(format!("http://127.0.0.1:{port}{REDIRECT_PATH}")),
                     Err(error) => {
                         tracing::warn!(target: "mcp-oauth", kind = ?error.kind(), "CodeBot could not listen for MCP sign-ins on this computer, so the codebot:// link is used instead.");
@@ -839,6 +841,16 @@ impl McpOAuth {
                 grant: tokio::sync::Mutex::new(Some(receiver)),
             }),
         }))
+    }
+
+    pub fn close(&self) {
+        self.closed.cancel();
+        let attempts = std::mem::take(&mut *self.attempts.list());
+        for attempt in &attempts {
+            attempt.flow().cancelled = true;
+            attempt.deliver(Grant::Cancelled);
+        }
+        self.unanswered.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     /// `cancelSignIn(url)`: `true` when a sign-in was running.
@@ -2124,7 +2136,11 @@ impl ProbeOAuth for ProbeAuth {
 
 // ---------------------------------------------------------------- the listener (`startMcpOAuthRedirectServer`)
 
-async fn start_redirect_server(preferred: u16, attempts: Arc<Attempts>) -> std::io::Result<u16> {
+async fn start_redirect_server(
+    preferred: u16,
+    attempts: Arc<Attempts>,
+    closed: tokio_util::sync::CancellationToken,
+) -> std::io::Result<u16> {
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", preferred)).await {
         Ok(listener) => listener,
         Err(_) => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?,
@@ -2132,7 +2148,11 @@ async fn start_redirect_server(preferred: u16, attempts: Arc<Attempts>) -> std::
     let port = listener.local_addr()?.port();
     tokio::spawn(async move {
         loop {
-            let Ok((stream, _)) = listener.accept().await else { continue };
+            let accepted = tokio::select! {
+                () = closed.cancelled() => return,
+                accepted = listener.accept() => accepted,
+            };
+            let Ok((stream, _)) = accepted else { continue };
             let attempts = Arc::clone(&attempts);
             tokio::spawn(async move {
                 let _ = tokio::time::timeout(EXCHANGE_WAIT + Duration::from_secs(15), serve(stream, &attempts)).await;

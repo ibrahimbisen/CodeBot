@@ -39,7 +39,7 @@ mod delete_agents;
 mod owner_settings;
 mod channel_agent;
 mod channel_tasks;
-mod web_search;
+pub(crate) mod web_search;
 mod mcp_servers;
 mod skills;
 pub mod feedback;

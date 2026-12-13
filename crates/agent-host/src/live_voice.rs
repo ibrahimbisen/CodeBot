@@ -14,6 +14,7 @@
 pub mod engine;
 pub mod host_hooks;
 pub mod js_text;
+pub mod seams;
 pub mod toolless;
 
 use crate::host::AgentHost;

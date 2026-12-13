@@ -66,6 +66,11 @@ pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
         };
         let app = HostApp::with_options(&context.user_data, context.services.clone(), Some(on_status), options);
         app.bind();
+        let access = Arc::clone(super::host_admin::host_admin(context).access());
+        app.set_agent_access_levels(Arc::new(move |server_id| match access.levels(server_id) {
+            codebot_host_admin::access::Levels::Closed => serde_json::json!("closed"),
+            codebot_host_admin::access::Levels::Open(state) => state.value(),
+        }));
         // The services of the Team API route groups (`options.vault`, `options.admin`, ...).
         let store = app.team_api().store();
         app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store));

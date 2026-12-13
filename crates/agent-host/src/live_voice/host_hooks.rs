@@ -48,6 +48,10 @@ impl LiveVoiceService {
         Arc::new(Self { host: Arc::downgrade(host), relayed, engine: OnceLock::new() })
     }
 
+    pub fn ready(&self) -> bool {
+        self.engine.get().is_some()
+    }
+
     /// `#liveVoiceRelayed`.
     pub fn relayed(&self) -> &Arc<LiveVoiceRelayed> {
         &self.relayed

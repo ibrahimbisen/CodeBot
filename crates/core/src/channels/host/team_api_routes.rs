@@ -77,7 +77,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         host: crate::channels::agent::host(context),
     }));
     routes.set_host_sign_ins(Arc::new(HostSignIns(context.services.clone())));
-    routes.set_provider_accounts(Arc::new(HostProviderAccounts(context.services.clone())));
+    routes.set_provider_accounts(Arc::new(HostProviderAccounts(context.services.clone(), crate::channels::agent::host(context))));
     let agents = super::team_routes::AppAgents {
         services: context.services.clone(),
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
@@ -1553,7 +1553,7 @@ impl codebot_host::api_routes::host_sign_in::TeamHostSignIns for HostSignIns {
     }
 }
 
-struct HostProviderAccounts(AppServices);
+struct HostProviderAccounts(AppServices, Arc<codebot_agent_host::host::AgentHost>);
 
 fn account_failure(error: codebot_app_services::ServiceError) -> ServiceFailure {
     ServiceFailure::Conflict(codebot_provider_admin::secrets::redact(&error.message))
@@ -1675,5 +1675,24 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         Box::pin(async move {
             services.agents().cancel_provider_account_sign_in(&provider, &account_id).await.map(drop).map_err(account_failure)
         })
+    }
+
+    fn connect_key(&self, provider: &str, account_id: Option<&str>, key: &str) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        codebot_provider_admin::secrets::register(key);
+        let services = self.0.clone();
+        let (provider, account_id, key) = (provider.to_owned(), account_id.map(str::to_owned), key.to_owned());
+        Box::pin(async move {
+            services.agents().connect_provider_account_key(&provider, account_id.as_deref(), &key).await.map(drop).map_err(account_failure)
+        })
+    }
+
+    fn live_voice_ready(&self) -> bool {
+        codebot_agent_host::live_voice::service(&self.1).is_some_and(|service| service.ready())
+    }
+
+    fn set_live_voice_account(&self, account_id: Option<&str>) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let account_id = account_id.map(str::to_owned);
+        Box::pin(async move { services.agents().set_live_voice_account(account_id.as_deref()).await.map(drop).map_err(account_failure) })
     }
 }

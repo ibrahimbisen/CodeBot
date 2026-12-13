@@ -51,6 +51,7 @@ pub mod lifecycle;
 // VOICE-B: `#liveVoiceRelayed` and its port `hooks.liveVoiceRelayed`.
 pub mod live_voice;
 pub mod memories;
+pub mod people;
 pub mod pins;
 // STORAGE-3: the channel and workflow file sources of the storage scan.
 pub mod storage_files;
@@ -186,6 +187,7 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     lifecycle::register_ports(host, turns::SCOPE);
     // `hooks.liveVoiceRelayed` of the drain scheduler (VOICE-B): the requests that live voice relayed.
     live_voice::install(host);
+    live_voice::seams::install(host);
     // RT-WIRE3's answers of the delivery start (`personAccounts`, `sessionSettings`, `deliveryContent`, ...).
     delivery_ports::register_ports(host, "drain");
     // The `homeSkills.*` ports of the thread lifecycle (RT-WIRE3).

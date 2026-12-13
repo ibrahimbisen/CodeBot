@@ -438,6 +438,18 @@ impl ProviderRuntime {
         self.plan_accounts("codex").into_iter().next()
     }
 
+    pub fn other_codex_accounts(&self, in_use: &str) -> bool {
+        let row = self.state().row("codex");
+        let available = row.as_ref().and_then(st::row_state) == Some("available");
+        let own_sign_in = available && !self.own_sign_in_uses_key("codex");
+        let mut accounts = Vec::new();
+        if own_sign_in {
+            accounts.push(DEFAULT_ACCOUNT.to_string());
+        }
+        accounts.extend(self.plan_accounts("codex"));
+        accounts.iter().any(|account| account != in_use)
+    }
+
     /// `planAccounts(provider)`: the connected accounts that are not key accounts.
     pub fn plan_accounts(&self, provider: &str) -> Vec<String> {
         let Some(store) = self.account_store().filter(|_| self.accounts_supported(provider)) else { return Vec::new() };
@@ -1154,6 +1166,7 @@ impl ProviderRuntime {
             .ok()
             .map(|read| read.models.iter().map(|model| serde_json::to_value(model).unwrap_or(Value::Null)).collect::<Vec<_>>());
         client.client.stop().await;
+        let models_listed = listed.is_some();
         if let Some(listed) = listed {
             lock(&self.accounts.models).insert(account.id.clone(), listed);
         }
@@ -1169,6 +1182,9 @@ impl ProviderRuntime {
         }
         tracing::info!(provider, account_id = account.id.as_str(), "A provider account is connected.");
         self.touch_status();
+        if models_listed {
+            self.hooks().on_account_models_listed(provider, &account.id);
+        }
         Ok(())
     }
 
@@ -1444,9 +1460,13 @@ impl ProviderRuntime {
         lock(&self.accounts.clients).drain().map(|(_, client)| client.client).collect()
     }
 
-    pub(super) fn pool_candidates(&self, provider: &str) -> Vec<(String, Option<Value>)> {
-        let Some(pool) = self.account_store().filter(|_| self.accounts_supported(provider)).and_then(|store| store.pool(provider)) else {
-            return Vec::new();
+    pub(super) fn pool_candidates(&self, provider: &str, personal: bool) -> Vec<(String, Option<Value>)> {
+        let Some(store) = self.account_store().filter(|_| self.accounts_supported(provider)) else { return Vec::new() };
+        let left_out = if personal {
+            Vec::new()
+        } else {
+            let Some(pool) = store.pool(provider) else { return Vec::new() };
+            pool.left_out
         };
         let own_sign_in = {
             let state = self.state();
@@ -1461,7 +1481,7 @@ impl ProviderRuntime {
             let reading = self.kept_account_usage(&account_id);
             members.push((account_id, reading));
         }
-        members.retain(|(account_id, _)| !pool.left_out.contains(account_id));
+        members.retain(|(account_id, _)| !left_out.contains(account_id));
         members
     }
 }

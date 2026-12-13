@@ -13,7 +13,7 @@ fn failed(key: &str) -> ToolError {
 }
 
 /// `#sideCodexModel()`.
-fn side_codex_model(host: &AgentHost) -> Option<Value> {
+pub(crate) fn side_codex_model(host: &AgentHost) -> Option<Value> {
     let models: Vec<Value> =
         crate::status::list_models(host).into_iter().filter(|model| model.get("provider") == Some(&json!("codex"))).collect();
     let default = crate::contracts::PROVIDER_MODELS.iter().find(|provider| provider.id == "codex").map(|provider| provider.default_model);
@@ -51,7 +51,9 @@ pub async fn search(host: &Arc<AgentHost>, agent_id: &str, query: &str) -> Res<S
     let Some(model) = side_codex_model(host) else {
         return Err(failed("error.provider.noModel"));
     };
-    let client = providers.create_profile_client("codex", None).map_err(|_| failed("error.agent.webSearchSignIn"))?;
+    let agent = host.store().ok().and_then(|store| store.get(agent_id)).map(Value::Object);
+    let account = providers.live_voice_account_id(agent.as_ref());
+    let client = providers.create_profile_client("codex", account.as_deref()).map_err(|_| failed("error.agent.webSearchSignIn"))?;
     let run = providers.profile_clients().begin("codex");
     let model_id = model.get("id").and_then(Value::as_str).unwrap_or_default();
     let observe = crate::usage_collect::side_session_usage_observer(host, "web-search", agent_id, "codex", model_id);

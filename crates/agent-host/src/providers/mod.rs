@@ -35,6 +35,7 @@ pub mod custom_agents_client;
 pub mod host_hooks;
 pub mod model_choice;
 pub mod person_accounts;
+pub mod unlisted_models;
 pub mod ports;
 pub mod runtime;
 pub mod service;
@@ -106,6 +107,7 @@ pub trait ProviderHooks: Send + Sync {
     }
     fn on_models_relisted(&self, _provider: &str, _config_revision: u64) {}
     fn on_accounts_changed(&self) {}
+    fn on_account_models_listed(&self, _provider: &str, _account_id: &str) {}
     fn on_providers_unready(&self) {}
     fn capture_config_revision(&self) -> u64 {
         0

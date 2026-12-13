@@ -5,9 +5,7 @@
 //! - `sessionSettings.sessionSettingsOverrides` (`session-settings.ts`);
 //! - `deliveryContent.deliveryPromptInput` (`delivery-content.ts`): the pieces that need the app (display references,
 //!   tags, redaction, history) are made here, the text is [`codebot_runtime::delivery::delivery_prompt_input`];
-//! - the module sources that other parts set in TypeScript, with their defaults: `personAccounts.mayStart` and
-//!   `personAccounts.accountBlock` (no people: `NO_PEOPLE`, set by the host borrow, `setPersonAccountsSource`),
-//!   `projectContext.chatRuntimeOverride` and `projectProviderUse.block` (no project: `setChatRuntimeSource`,
+//! - the module sources that other parts set in TypeScript, with their defaults: `projectContext.chatRuntimeOverride` and `projectProviderUse.block` (no project: `setChatRuntimeSource`,
 //!   `setProjectProviderUseSource`). The owner of such a source answers the port itself with
 //!   `host.ports().answer("drain", name, ..)`: a later answer replaces this one.
 //!
@@ -32,9 +30,15 @@ const STOPPED: &str = "The agent service has stopped.";
 /// Registers the answers of this module for `scope` (the drain scheduler: "drain").
 pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
     let ports = host.ports();
-    // `personAccounts()` with no people source: every agent may start and no account is blocked.
-    ports.answer(scope, "personAccounts.mayStart", |_| Ok(json!(true)));
-    ports.answer(scope, "personAccounts.accountBlock", |_| Ok(Value::Null));
+    ports.answer(scope, "personAccounts.mayStart", |request| {
+        Ok(json!(crate::providers::person_accounts::may_start(request.str_arg(0)?)))
+    });
+    ports.answer(scope, "personAccounts.accountBlock", |request| {
+        let agent_id = request.str_arg(0)?;
+        let provider = request.arg(1).as_str().unwrap_or_default();
+        let account = request.arg(2).as_str();
+        Ok(crate::providers::person_accounts::account_block(agent_id, provider, account).map_or(Value::Null, Value::String))
+    });
     // No project source: no chat runtime override and no project provider rule.
     ports.answer(scope, "projectContext.chatRuntimeOverride", |_| Ok(Value::Null));
     ports.answer(scope, "projectProviderUse.block", |_| Ok(Value::Null));

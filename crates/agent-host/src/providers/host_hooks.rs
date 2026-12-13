@@ -233,6 +233,14 @@ impl ProviderHooks for HostProviderHooks {
         host.spawn(|host| async move { crate::engine_routes::limits::retry_held_moves(&host) });
     }
 
+    fn on_account_models_listed(&self, provider: &str, account_id: &str) {
+        let Some(host) = self.host() else { return };
+        let (provider, account_id) = (provider.to_owned(), account_id.to_owned());
+        host.spawn(move |host| async move {
+            crate::providers::unlisted_models::move_account_agents_off_unlisted_models(&host, &provider, &account_id).await;
+        });
+    }
+
     fn on_providers_unready(&self) {
         let Some(host) = self.host() else { return };
         host.spawn(|host| async move { refresh_held_agents(&host) });

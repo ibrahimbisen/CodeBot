@@ -532,6 +532,26 @@ impl AgentService for AgentHost {
         Ok(crate::providers::service::provider_globally_on(self, provider).await?)
     }
 
+    async fn person_account_rows(&self) -> Result<Vec<Value>, ServiceError> {
+        Ok(crate::people::person_account_rows(self))
+    }
+
+    async fn people_changed(&self) -> Result<(), ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::people::people_changed(&host);
+            Ok(())
+        })
+        .await?)
+    }
+
+    async fn working_agent_ids(&self) -> Result<Vec<String>, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { Ok(crate::people::working_agent_ids(&host)) }).await?)
+    }
+
+    async fn stop_turns(&self, agent_ids: Vec<String>) -> Result<u32, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { crate::people::stop_turns(&host, &agent_ids).await }).await?)
+    }
+
     // ---------- live voice (RT-WIRE3-B, `crate::live_voice`) ----------
 
     /// `startLiveVoice(input, voice, owner)`: a failure is `AgentLifecycleFailed({ operation: "startLiveVoice", cause

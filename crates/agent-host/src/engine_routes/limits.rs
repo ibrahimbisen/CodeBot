@@ -168,7 +168,7 @@ pub struct LimitMove {
 }
 
 /// `#moveInput(agentId, choice, reasoningEffort)`.
-fn move_input(host: &AgentHost, agent_id: &str, choice: &Value, effort: Option<&Value>) -> Map<String, Value> {
+pub(crate) fn move_input(host: &AgentHost, agent_id: &str, choice: &Value, effort: Option<&Value>) -> Map<String, Value> {
     let provider = text(choice, "provider");
     let model = failover::agent_models(host, choice)
         .into_iter()

@@ -149,6 +149,7 @@ pub async fn stop(host: &Arc<AgentHost>) {
     for client in &clients {
         client.client.stop().await;
     }
+    crate::service_parts::mcp::close_gateway(host);
     host.images().dispose().await;
     host.providers().mark_stopped();
 }
