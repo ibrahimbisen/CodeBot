@@ -163,8 +163,8 @@ pub fn accept_link(app: &AppHandle, link: deep_links::DeepLink) {
                 early.links.lock().unwrap_or_else(|e| e.into_inner()).sent();
             }
         }
-        deep_links::Accepted::McpAuth { .. } => {
-            tracing::warn!("an MCP sign-in link came, but the Tauri shell has no MCP sign-in service yet");
+        deep_links::Accepted::McpAuth { state, code } => {
+            crate::service_links::mcp_authorization_code(app, state, code);
         }
         // `receiveMessagingInstall`: the grant goes to the core (`service_links`).
         deep_links::Accepted::MessagingInstall { platform, nonce, grant } => {

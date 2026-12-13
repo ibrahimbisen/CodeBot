@@ -121,6 +121,8 @@ impl McpToolRuntimes for ProviderToolRuntimes {
     }
 }
 
+pub const RECEIVE_AUTHORIZATION_CODE: &str = "mcp:oauth.receiveAuthorizationCode";
+
 fn register(registry: &mut Registry, context: &Context) {
     let channels = Arc::new(McpServers::new(
         context.services.clone(),
@@ -128,6 +130,14 @@ fn register(registry: &mut Registry, context: &Context) {
         Arc::new(ProviderToolRuntimes(provider_admin(context))),
         sign_in_relay(context),
     ));
+    let services = context.services.clone();
+    registry.register(RECEIVE_AUTHORIZATION_CODE, move |call: Call| {
+        let services = services.clone();
+        async move {
+            let received = services.agents().receive_mcp_authorization_code(call.params).await.map_err(RpcError::from)?;
+            Ok(serde_json::json!({ "received": received }))
+        }
+    });
     for method in GROUP.requests {
         let channels = Arc::clone(&channels);
         registry.register(method, move |call: Call| {

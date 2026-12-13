@@ -3,9 +3,8 @@
 //!
 //! The OAuth sign-ins are [`crate::oauth::McpOAuth`]: a signed-in web server gets its stored token (refreshed when it
 //! is about to expire) as its `Authorization`. The sign-in proxy is not ported yet (AGENT-ATTN), so no server is
-//! proxied and every web server is reached at its own address (without the account fragment). The sign-in app calls
-//! fail with `mcpSignInAppUnavailable`, and the sign-in offer is "none". Without [`GatewayOptions::oauth`] no server
-//! signs in.
+//! proxied and every web server is reached at its own address (without the account fragment). The sign-in offer is
+//! "none". Without [`GatewayOptions::oauth`] no server signs in.
 use crate::Failure;
 use crate::oauth::{McpOAuth, Opener, ProbeAuth};
 use crate::probe::{
@@ -516,17 +515,55 @@ impl McpGateway {
     }
 
     /// `signInApp({ mcpServerId })`.
-    pub fn sign_in_app(&self, _mcp_server_id: &str) -> Value {
-        json!({ "redirectUrl": null, "app": null })
+    pub fn sign_in_app(&self, mcp_server_id: &str) -> Value {
+        let Some(oauth) = &self.inner.options.oauth else { return json!({ "redirectUrl": null, "app": null }) };
+        match self.http_row(mcp_server_id).ok().flatten() {
+            Some(config) => json!({
+                "redirectUrl": oauth.sign_in_app_redirect_url(&config.url),
+                "app": oauth.sign_in_app(&config.url),
+            }),
+            None => json!({ "redirectUrl": oauth.default_redirect_url(), "app": null }),
+        }
     }
 
-    /// `saveSignInApp(input)` and `removeSignInApp(input)`: the server must be a saved web server, and this computer
-    /// keeps no sign-in app.
-    pub fn sign_in_app_target(&self, mcp_server_id: &str) -> Result<McpServerConfig, Failure> {
-        if self.http_row(mcp_server_id)?.is_none() {
+    /// `saveSignInApp(input)` and `removeSignInApp(input)`: the server must be a saved web server.
+    pub fn sign_in_app_target(&self, mcp_server_id: &str) -> Result<(McpServerConfig, Arc<McpOAuth>), Failure> {
+        let Some(config) = self.http_row(mcp_server_id)? else {
             return Err(mcp_server_error(text("error.backend.mcpSignInAppNoServer")));
+        };
+        match &self.inner.options.oauth {
+            Some(oauth) => Ok((config, Arc::clone(oauth))),
+            None => Err(mcp_server_error(text("error.backend.mcpSignInAppUnavailable"))),
         }
-        Err(mcp_server_error(text("error.backend.mcpSignInAppUnavailable")))
+    }
+
+    pub async fn save_sign_in_app(
+        &self,
+        mcp_server_id: &str,
+        client_id: &str,
+        client_secret: Option<&str>,
+        scope: &str,
+    ) -> Result<Value, Failure> {
+        let (config, oauth) = self.sign_in_app_target(mcp_server_id)?;
+        if client_id.trim().is_empty() {
+            return Err(mcp_server_error(text("error.backend.mcpSignInAppClientId")));
+        }
+        if oauth.save_sign_in_app(&config.url, client_id, client_secret, scope)? {
+            self.hooks().refresh_all_agent_runtimes(RefreshTiming::Now).await?;
+        }
+        Ok(self.sign_in_app(mcp_server_id))
+    }
+
+    pub async fn remove_sign_in_app(&self, mcp_server_id: &str) -> Result<Value, Failure> {
+        let (config, oauth) = self.sign_in_app_target(mcp_server_id)?;
+        if oauth.remove_sign_in_app(&config.url)? {
+            self.hooks().refresh_all_agent_runtimes(RefreshTiming::Now).await?;
+        }
+        Ok(self.sign_in_app(mcp_server_id))
+    }
+
+    pub fn receive_authorization_code(&self, state: &str, code: &str) -> bool {
+        self.inner.options.oauth.as_ref().is_some_and(|oauth| oauth.receive_authorization_code(state, code))
     }
 
     fn http_row(&self, mcp_server_id: &str) -> Result<Option<McpServerConfig>, Failure> {

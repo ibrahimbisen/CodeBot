@@ -289,11 +289,15 @@ impl AgentService for AgentHost {
     }
 
     async fn save_mcp_sign_in_app(&self, input: Value) -> Result<Value, ServiceError> {
-        Ok(crate::service_parts::mcp::change_mcp_sign_in_app(self, &input)?)
+        Ok(crate::service_parts::mcp::save_mcp_sign_in_app(self, &input).await?)
     }
 
     async fn remove_mcp_sign_in_app(&self, input: Value) -> Result<Value, ServiceError> {
-        Ok(crate::service_parts::mcp::change_mcp_sign_in_app(self, &input)?)
+        Ok(crate::service_parts::mcp::remove_mcp_sign_in_app(self, &input).await?)
+    }
+
+    async fn receive_mcp_authorization_code(&self, input: Value) -> Result<bool, ServiceError> {
+        Ok(crate::service_parts::mcp::receive_mcp_authorization_code(self, &input))
     }
 
     // ---------- tasks (AGENT-TASKS, `crate::threads::service`) ----------

@@ -313,13 +313,27 @@ pub fn mcp_sign_in_app(host: &AgentHost, input: &Value) -> Value {
     gateway(host).sign_in_app(input_text(input, "mcpServerId"))
 }
 
-/// `saveMcpSignInApp(input)` and `removeMcpSignInApp(input)`: this computer keeps no sign-in app, so both fail with
-/// the gateway's text (no server, or sign-in apps unavailable).
-pub fn change_mcp_sign_in_app(host: &AgentHost, input: &Value) -> AgentResult<Value> {
-    let gateway = gateway(host);
-    let mcp_server_id = input_text(input, "mcpServerId");
-    gateway.sign_in_app_target(mcp_server_id).map_err(failed)?;
-    Ok(gateway.sign_in_app(mcp_server_id))
+/// `saveMcpSignInApp(input)`: `clientSecret` null keeps the saved secret.
+pub async fn save_mcp_sign_in_app(host: &AgentHost, input: &Value) -> AgentResult<Value> {
+    gateway(host)
+        .save_sign_in_app(
+            input_text(input, "mcpServerId"),
+            input_text(input, "clientId"),
+            input["clientSecret"].as_str(),
+            input_text(input, "scope"),
+        )
+        .await
+        .map_err(failed)
+}
+
+/// `removeMcpSignInApp(input)`.
+pub async fn remove_mcp_sign_in_app(host: &AgentHost, input: &Value) -> AgentResult<Value> {
+    gateway(host).remove_sign_in_app(input_text(input, "mcpServerId")).await.map_err(failed)
+}
+
+/// `receiveAuthorizationCode(state, code)` of the `codebot://mcp-auth` link.
+pub fn receive_mcp_authorization_code(host: &AgentHost, input: &Value) -> bool {
+    gateway(host).receive_authorization_code(input_text(input, "state"), input_text(input, "code"))
 }
 
 /// `#mcp.redact(text)`: the process redaction with the MCP values of the agents' servers masked.

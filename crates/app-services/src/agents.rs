@@ -554,6 +554,10 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
+    async fn receive_mcp_authorization_code(&self, input: Value) -> Result<bool, ServiceError> {
+        Ok(false)
+    }
+
     /// `mcpSignInApp(input: McpSignInAppInput): McpSignInAppState`.
     async fn mcp_sign_in_app(&self, input: Value) -> Result<Value, ServiceError> {
         not_ready()

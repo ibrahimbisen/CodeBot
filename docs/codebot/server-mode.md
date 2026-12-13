@@ -175,12 +175,13 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   access (`mcp-access-v1`) and the MCP sign-in apps (`mcp-sign-in-app-v1`). A member starts, follows,
   cancels and ends the MCP sign-ins of the servers they manage (`mcp-sign-in-v1`). The sign-in page opens in a
   private tab of the Mac (the answer has its `tabId`) and the tab closes when the sign-in ends. The Mac's MCP
-  gateway signs in with OAuth: it finds the authorization server, registers the app (dynamic client registration)
-  when the server has no app for it, and sends PKCE (S256) and a random `state`. The page sends the code to
-  `http://127.0.0.1:28417/mcp-auth` (another free port when 28417 is in use). The tokens are kept in
-  `codebot-mcp-oauth-v1.json` (the file of the Electron app, each record encrypted with the app's secret key) and
-  are refreshed 60 seconds before they expire. Not served yet: the sign-in apps for a sign-in, the token revocation
-  at sign-out, the `codebot://` redirect and the sign-in proxy (an agent gets the token directly).
+  gateway signs in with OAuth: it finds the authorization server, uses the saved sign-in app, a built-in app or the
+  client metadata document when one applies, else registers the app (dynamic client registration), and sends PKCE
+  (S256) and a random `state`. The page sends the code to `http://127.0.0.1:28417/mcp-auth` (another free port when
+  28417 is in use), or to `codebot://mcp-auth` when the Mac cannot listen. The tokens are kept in
+  `codebot-mcp-oauth-v1.json` (the file of the Electron app, each record encrypted with the app's secret key), are
+  refreshed 60 seconds before they expire, and are revoked at sign-out. Not served yet: the sign-in proxy (an agent
+  gets the token directly).
 - Push notifications to phones (`push-notifications-v1`, `push-notifications-android-v1`,
   `push-notification-threads-v1`, `push-notification-workflows-v1`, `computer-activity-v1`). The host seals each
   notification with the phone's key and sends it through the account service

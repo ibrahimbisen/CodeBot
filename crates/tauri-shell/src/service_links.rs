@@ -45,6 +45,24 @@ pub fn messaging_install(app: &AppHandle, platform: &'static str, nonce: String,
     });
 }
 
+pub const RECEIVE_MCP_AUTHORIZATION_CODE: &str = "mcp:oauth.receiveAuthorizationCode";
+
+pub fn mcp_authorization_code(app: &AppHandle, state: String, code: String) {
+    let Some(core) = app.try_state::<Arc<Core>>().map(|core| Arc::clone(&core)) else { return };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match core.request(RECEIVE_MCP_AUTHORIZATION_CODE, json!({ "state": state, "code": code })).await {
+            Ok(answer) if answer.get("received") == Some(&Value::Bool(true)) => {
+                if let Some(window) = app.get_webview_window(shell::MAIN_LABEL) {
+                    crate::features::lifecycle::show_main_window(&app, &window);
+                }
+            }
+            Ok(_) => tracing::warn!("An MCP sign-in link came for a sign-in that has ended."),
+            Err(error) => tracing::error!(error = %error.message, "Unable to finish the MCP sign-in"),
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
