@@ -295,8 +295,13 @@ else
   cua="$APP/Contents/Resources/cua-driver/darwin/arm64/cua-driver"
   [ -x "$cua" ] && ok "Computer Use driver present" || bad "Computer Use driver missing in Contents/Resources/cua-driver"
   # It must keep the Cua AI signature (its own entitlements and hardened runtime), as in the Electron build.
-  codesign -dvv "$cua" 2>&1 | grep -q "TeamIdentifier=YCK386LBJ7" && ok "Computer Use driver keeps the Cua signature" \
-    || bad "Computer Use driver was re-signed or is unsigned"
+  # Read the details into a variable first: with pipefail, `codesign | grep -q` fails when grep stops early (SIGPIPE).
+  cua_details="$(codesign -dvv "$cua" 2>&1 || true)"
+  if echo "$cua_details" | grep -q "TeamIdentifier=YCK386LBJ7" && codesign --verify --strict "$cua" >/dev/null 2>&1; then
+    ok "Computer Use driver keeps the Cua signature"
+  else
+    bad "Computer Use driver was re-signed or is unsigned"
+  fi
   plist="$APP/Contents/Info.plist"
   v1="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
   v2="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
