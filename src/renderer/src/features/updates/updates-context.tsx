@@ -29,23 +29,11 @@ const Updates = createSimpleContext({
       const current = status();
       if (current.managedByHost === true) return;
       const phase = current.phase;
-      if (phase === "ready") {
-        try {
-          const next = await updatesPort().update.install();
-          setStatus(next);
-          analytics.track("update_action", { action: "install", result: "succeeded", phase: next.phase });
-        } catch (error) {
-          analytics.track("update_action", {
-            action: "install",
-            result: "failed",
-            failure_code: "install_failed",
-          });
-          throw error;
-        }
-        return;
-      }
+      if (phase === "ready") return install(analytics);
+      // Retry after a failed install downloads the update again, then installs it.
+      const retryInstall = phase === "error" && current.errorCode === "install_failed";
       const action =
-        phase === "available" || (phase === "error" && current.errorCode === "download_failed")
+        phase === "available" || retryInstall || (phase === "error" && current.errorCode === "download_failed")
           ? ("download" as const)
           : ("check" as const);
       try {
@@ -66,6 +54,22 @@ const Updates = createSimpleContext({
           action,
           result: "failed",
           failure_code: action === "download" ? "download_failed" : "check_failed",
+        });
+        throw error;
+      }
+      if (retryInstall && status().phase === "ready") await install(analytics);
+    }
+
+    async function install(analytics: ReturnType<typeof desktopAnalytics.scope>): Promise<void> {
+      try {
+        const next = await updatesPort().update.install();
+        setStatus(next);
+        analytics.track("update_action", { action: "install", result: "succeeded", phase: next.phase });
+      } catch (error) {
+        analytics.track("update_action", {
+          action: "install",
+          result: "failed",
+          failure_code: "install_failed",
         });
         throw error;
       }

@@ -541,8 +541,10 @@ impl State {
     fn can_download(&self) -> bool {
         match self.status.phase {
             Phase::Available => true,
+            // A failed install downloads again: the downloaded files can be gone (Retry).
             Phase::Error => {
-                self.status.error_code == Some(FailureCode::DownloadFailed) && self.status.available_version.is_some()
+                matches!(self.status.error_code, Some(FailureCode::DownloadFailed | FailureCode::InstallFailed))
+                    && self.status.available_version.is_some()
             }
             _ => false,
         }
@@ -1317,6 +1319,14 @@ impl<B: Backend> Inner<B> {
         match handed_over {
             Err(error) if self.lock().install_generation == generation => {
                 log_failure("CodeBot update install failed.", &error);
+                {
+                    // The app did not quit: open the updater again, so that Retry and the next check can download
+                    // and install the update again.
+                    let mut state = self.lock();
+                    state.teardown_committed = false;
+                    state.install_started = false;
+                    state.downloaded_version = None;
+                }
                 self.set_error(FailureCode::InstallFailed, Some(text::INSTALL_FAILED));
                 Err(text::RESTART_FAILED.into())
             }
@@ -2184,7 +2194,8 @@ pub mod tauri_backend {
         endpoint: Endpoint,
         restart: Restart<R>,
         found: Mutex<Option<Update>>,
-        bytes: Mutex<Option<Vec<u8>>>,
+        /// The downloaded update and its version.
+        bytes: Mutex<Option<(String, Vec<u8>)>>,
     }
 
     impl<R: Runtime> TauriBackend<R> {
@@ -2247,7 +2258,12 @@ pub mod tauri_backend {
             let update = self.ask().await?;
             let version = update.as_ref().map(|update| update.version.clone());
             *self.found.lock().await = update;
-            *self.bytes.lock().await = None;
+            // A check that finds the same release keeps its download: the hourly check while an update is ready
+            // must not remove the files that the install needs.
+            let mut bytes = self.bytes.lock().await;
+            if bytes.as_ref().map(|(downloaded, _)| downloaded) != version.as_ref() {
+                *bytes = None;
+            }
             Ok(version)
         }
 
@@ -2271,14 +2287,14 @@ pub mod tauri_backend {
                 )
                 .await
                 .map_err(error)?;
-            *self.bytes.lock().await = Some(bytes);
+            *self.bytes.lock().await = Some((update.version.clone(), bytes));
             Ok(())
         }
 
         async fn install(&self) -> Result<(), BackendError> {
             let found = self.found.lock().await;
             let bytes = self.bytes.lock().await;
-            let (Some(update), Some(bytes)) = (found.as_ref(), bytes.as_ref()) else {
+            let (Some(update), Some((_, bytes))) = (found.as_ref(), bytes.as_ref()) else {
                 return Err("The update is not downloaded.".into());
             };
             // macOS and Linux replace the files in place; Windows runs the installer (passive), which ends this
