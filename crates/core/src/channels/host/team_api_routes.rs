@@ -47,6 +47,11 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     }
     routes.set_app(Arc::new(AppCalls { context: context.clone(), projects }));
     routes.set_storage(crate::channels::storage::team_storage(context));
+    routes.set_library_folders(crate::channels::storage::team_library_folders(context));
+    routes.set_folders(Arc::new(Folders {
+        agents: crate::channels::agent_folders::agent_folders(context),
+        channels: crate::channels::channel_folders::channel_folders(context),
+    }));
     routes.set_mcp_owners(Arc::new(McpOwners {
         owners: mcp_server_owners(context),
         access: crate::channels::mcp_servers::mcp_access_store(context),
@@ -781,5 +786,91 @@ impl codebot_host::api_routes::admin_tools::TeamMcpOwners for McpOwners {
 
     fn sign_in_key(&self, url: &str) -> String {
         codebot_mcp::probe::mcp_oauth_account_key(url).unwrap_or_else(|| url.to_string())
+    }
+}
+
+/// `admin.folders` and `admin.channelFolders`.
+struct Folders {
+    agents: Arc<codebot_workspace_app::agent_folders::AgentFolders>,
+    channels: Arc<codebot_workspace_app::channel_folders::ChannelFolders>,
+}
+
+fn folder_input(error: codebot_app_services::ServiceError) -> ServiceFailure {
+    ServiceFailure::Input(error.message)
+}
+
+fn folder_failure(error: codebot_app_services::ServiceError) -> ServiceFailure {
+    ServiceFailure::Failed(error.message)
+}
+
+impl codebot_host::api_routes::folders::TeamFolders for Folders {
+    fn agent_folders<'a>(
+        &'a self,
+        op: codebot_host::api_routes::folders::FolderOp,
+        body: Value,
+    ) -> BoxFuture<'a, Result<Option<Value>, ServiceFailure>> {
+        use codebot_host::api_routes::folders::FolderOp;
+        use codebot_workspace_app::inputs;
+        Box::pin(async move {
+            let folders = &self.agents;
+            let answer = match op {
+                FolderOp::Read => {
+                    let agent_id = body["agentId"].as_str().unwrap_or_default().to_string();
+                    folders.list(&agent_id).await
+                }
+                FolderOp::Add => {
+                    let input = inputs::add_agent_folder(Some(&body)).map_err(folder_input)?;
+                    folders.add(&input.agent_id, &input.path, input.replace.as_deref()).await
+                }
+                FolderOp::Remove | FolderOp::Exclude | FolderOp::Include => {
+                    let input = inputs::agent_folder(Some(&body)).map_err(folder_input)?;
+                    match op {
+                        FolderOp::Remove => folders.remove(&input.agent_id, &input.path).await,
+                        FolderOp::Exclude => folders.exclude(&input.agent_id, &input.path).await,
+                        _ => folders.include(&input.agent_id, &input.path).await,
+                    }
+                }
+                FolderOp::Browse => {
+                    let input = inputs::browse_agent_folders(Some(&body)).map_err(folder_input)?;
+                    return Ok(folders.browse(input.path.as_deref()).await);
+                }
+            };
+            answer.map(Some).map_err(folder_failure)
+        })
+    }
+
+    fn channel_folders<'a>(
+        &'a self,
+        op: codebot_host::api_routes::folders::FolderOp,
+        body: Value,
+    ) -> BoxFuture<'a, Result<Option<Value>, ServiceFailure>> {
+        use codebot_host::api_routes::folders::FolderOp;
+        use codebot_workspace_app::inputs;
+        Box::pin(async move {
+            let folders = &self.channels;
+            let answer = match op {
+                FolderOp::Read => {
+                    let channel_id = body["channelId"].as_str().unwrap_or_default().to_string();
+                    folders.list(&channel_id).await
+                }
+                FolderOp::Add => {
+                    let input = inputs::channel_folder(Some(&body)).map_err(folder_input)?;
+                    folders.add(&input.channel_id, &input.path).await
+                }
+                FolderOp::Remove => {
+                    let input = inputs::channel_folder(Some(&body)).map_err(folder_input)?;
+                    folders.remove(&input.channel_id, &input.path).await
+                }
+                FolderOp::Browse | FolderOp::Exclude | FolderOp::Include => {
+                    let input = inputs::browse_channel_folders(Some(&body)).map_err(folder_input)?;
+                    return Ok(self.agents.browse(input.path.as_deref()).await);
+                }
+            };
+            answer.map(Some).map_err(folder_failure)
+        })
+    }
+
+    fn has_channel<'a>(&'a self, channel_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move { self.channels.require_channel(channel_id).await.is_ok() })
     }
 }

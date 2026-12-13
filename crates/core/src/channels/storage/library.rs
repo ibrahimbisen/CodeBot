@@ -69,6 +69,22 @@ pub enum Reason {
 }
 
 impl Reason {
+    /// Every reason.
+    pub fn all() -> [Reason; 10] {
+        [
+            Reason::Name,
+            Reason::FolderLimit,
+            Reason::FileLimit,
+            Reason::TooDeep,
+            Reason::UnknownAgent,
+            Reason::UnknownFolder,
+            Reason::UnknownFile,
+            Reason::OtherAgent,
+            Reason::TakenId,
+            Reason::IntoItself,
+        ]
+    }
+
     /// `refusalText(reason)` of `LibraryFolderChangeRefused`.
     pub fn text(self) -> String {
         match self {

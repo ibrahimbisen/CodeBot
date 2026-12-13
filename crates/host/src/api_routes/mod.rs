@@ -24,6 +24,7 @@ pub mod agents;
 pub mod app_calls;
 pub mod browser;
 pub mod channels;
+pub mod folders;
 pub mod hidden_view;
 pub mod markers;
 pub mod host_identity;
@@ -162,6 +163,8 @@ pub struct RouteServices {
     mcp_owners: OnceLock<Arc<dyn admin_tools::TeamMcpOwners>>,
     storage: OnceLock<Arc<dyn admin_tools::TeamStorage>>,
     browser: OnceLock<Arc<crate::browser_view::BrowserViewGateway>>,
+    folders: OnceLock<Arc<dyn folders::TeamFolders>>,
+    library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
 }
 
 impl RouteServices {
@@ -223,6 +226,16 @@ impl RouteServices {
     /// The live view gateway (`options.browserView`), when the app has a browser.
     pub fn browser_view(&self) -> Option<&Arc<crate::browser_view::BrowserViewGateway>> {
         self.browser.get()
+    }
+
+    /// `admin.folders` and `admin.channelFolders`.
+    pub fn set_folders(&self, folders: Arc<dyn folders::TeamFolders>) {
+        let _ = self.folders.set(folders);
+    }
+
+    /// `options.libraryFolders`.
+    pub fn set_library_folders(&self, library: Arc<dyn folders::TeamLibraryFolders>) {
+        let _ = self.library.set(library);
     }
 
     /// Where the route groups send their events (the server's event sockets).
@@ -292,6 +305,13 @@ impl RouteServices {
             if app.has("explorer:roots") {
                 served.insert(projects::EXPLORER_CAPABILITY.to_string());
             }
+        }
+        if self.folders.get().is_some() {
+            served.insert(folders::AGENT_FOLDERS_CAPABILITY.to_string());
+            served.insert(folders::CHANNEL_FOLDERS_CAPABILITY.to_string());
+        }
+        if self.library.get().is_some() {
+            served.insert(folders::LIBRARY_FOLDERS_CAPABILITY.to_string());
         }
         if self.member_prefs.get().is_some() {
             served.insert(member_prefs::LEVELS_CAPABILITY.to_string());
@@ -366,6 +386,16 @@ impl RouteServices {
             workflows: self.workflows.get(),
         };
         if let Some(answer) = admin_tools::route_storage(request, app, view, storage_views).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = folders::route_agent_folders(request, self.folders.get(), view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = folders::route_channel_folders(request, self.folders.get()).await? {
+            return Ok(Some(answer));
+        }
+        let shown_workflows = async || admin_tools::visible_workflow_ids(self.workflows.get(), request, view).await;
+        if let Some(answer) = folders::route_library_folders(request, self.library.get(), view, shown_workflows).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = admin_tools::route_skills(request, app, view).await? {

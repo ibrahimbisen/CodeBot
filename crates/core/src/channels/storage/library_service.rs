@@ -11,6 +11,79 @@ use std::sync::{Arc, Mutex, PoisonError};
 struct Known {
     agents: HashMap<String, Option<String>>,
     workflows: HashSet<String>,
+    workflow_of: HashMap<String, String>,
+}
+
+/// `LibraryFolderActionAgents`: the agents an action touches, whether a file of a deleted agent is in it, and the
+/// files without an agent (with the workflow that made each one).
+pub struct ActionAgents {
+    pub agent_ids: HashSet<String>,
+    pub orphan_file: bool,
+    pub agentless_files: Vec<(String, Option<String>)>,
+}
+
+/// `actionTargets(action, snapshot)`: agents, folders, files and the files that leave their folder.
+fn action_targets(action: &Action, snapshot: &Snapshot) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+    let placed = |files: &[String]| files.iter().filter_map(|file| snapshot.placement.get(file).cloned()).collect::<Vec<_>>();
+    match action {
+        Action::Create { agent_id, parent_id, file_ids, .. } => {
+            (vec![agent_id.clone()], parent_id.iter().cloned().collect(), file_ids.clone().unwrap_or_default(), Vec::new())
+        }
+        Action::Rename { folder_id, .. } | Action::Delete { folder_id } => (Vec::new(), vec![folder_id.clone()], Vec::new(), Vec::new()),
+        Action::Move { folder_id, parent_id, before_folder_id } => {
+            let folders = [Some(folder_id.clone()), parent_id.clone(), before_folder_id.clone()].into_iter().flatten().collect();
+            (Vec::new(), folders, Vec::new(), Vec::new())
+        }
+        Action::Place { file_ids, folder_id: None } => (Vec::new(), placed(file_ids), Vec::new(), file_ids.clone()),
+        Action::Place { file_ids, folder_id: Some(folder) } => {
+            let folders = std::iter::once(folder.clone()).chain(placed(file_ids)).collect();
+            (Vec::new(), folders, file_ids.clone(), Vec::new())
+        }
+        Action::Restore { folders, placement } => (
+            folders.iter().map(|(_, folder)| folder.agent_id.clone()).collect(),
+            folders.iter().filter_map(|(_, folder)| folder.parent_id.clone()).chain(placement.values().cloned()).collect(),
+            placement.keys().cloned().collect(),
+            Vec::new(),
+        ),
+    }
+}
+
+/// `actionAgents(targets, snapshot, known, living)`.
+fn action_agents(
+    targets: &(Vec<String>, Vec<String>, Vec<String>, Vec<String>),
+    snapshot: &Snapshot,
+    known: &Known,
+    living: &HashSet<String>,
+) -> ActionAgents {
+    let (agents, folders, files, unfiled) = targets;
+    let mut agent_ids: HashSet<String> = agents.iter().cloned().collect();
+    for folder_id in folders {
+        if let Some(folder) = snapshot.folders.iter().find(|folder| folder.id == *folder_id) {
+            agent_ids.insert(folder.agent_id.clone());
+        }
+    }
+    let mut orphan_file = false;
+    let mut agentless_files = Vec::new();
+    let mut seen = HashSet::new();
+    for file_id in files.iter().filter(|file| seen.insert((*file).clone())) {
+        match known.agents.get(file_id) {
+            None => {}
+            Some(None) => agentless_files.push((file_id.clone(), known.workflow_of.get(file_id).cloned())),
+            Some(Some(agent)) if !living.contains(agent) => orphan_file = true,
+            Some(Some(agent)) => {
+                agent_ids.insert(agent.clone());
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    for file_id in unfiled.iter().filter(|file| seen.insert((*file).clone())) {
+        if let Some(workflow) = known.workflow_of.get(file_id)
+            && known.agents.get(file_id) == Some(&None)
+        {
+            agentless_files.push((file_id.clone(), Some(workflow.clone())));
+        }
+    }
+    ActionAgents { agent_ids, orphan_file, agentless_files }
 }
 
 pub struct Service {
@@ -49,7 +122,11 @@ impl Service {
             .collect();
         let workflows =
             files.iter().filter(|file| file.get("workflow").is_some()).filter_map(|file| file["id"].as_str().map(str::to_owned)).collect();
-        Ok((at, Known { agents, workflows }))
+        let workflow_of = files
+            .iter()
+            .filter_map(|file| Some((file["id"].as_str()?.to_owned(), file.pointer("/workflow/id")?.as_str()?.to_owned())))
+            .collect();
+        Ok((at, Known { agents, workflows, workflow_of }))
     }
 
     /// `#lookUp(files, false)`: a scan, and one more after the cache is dropped when a file is not in it.
@@ -74,16 +151,42 @@ impl Service {
 
     /// `change(action)`.
     pub async fn change(&self, action: &Action) -> Result<Snapshot, Failure> {
+        self.change_authorized(action, None::<fn(&ActionAgents) -> Result<(), Failure>>).await
+    }
+
+    /// `workflowFiles()`: the workflow of each file that a workflow made.
+    pub async fn workflow_files(&self) -> Result<HashMap<String, String>, Failure> {
+        Ok(self.scan().await?.1.workflow_of)
+    }
+
+    /// `change(action, authorize)`: `authorize` sees the agents and files of the action before it is saved.
+    pub async fn change_authorized<E: From<Failure>>(
+        &self,
+        action: &Action,
+        authorize: Option<impl FnOnce(&ActionAgents) -> Result<(), E>>,
+    ) -> Result<Snapshot, E> {
+        let snapshot = self.store.snapshot()?;
+        let all_targets = action_targets(action, &snapshot);
         let targets = file_targets(action);
-        let known = if targets.is_empty() { Known { agents: HashMap::new(), workflows: HashSet::new() } } else { self.look_up(&targets).await? };
+        let known = if !targets.is_empty() {
+            self.look_up(&targets).await?
+        } else if authorize.is_some() && !all_targets.3.is_empty() {
+            self.scan().await?.1
+        } else {
+            Known { agents: HashMap::new(), workflows: HashSet::new(), workflow_of: HashMap::new() }
+        };
         let agent_ids: HashSet<String> = self
             .services
             .agents()
             .list_agents()
-            .await?
+            .await
+            .map_err(Failure::from)?
             .iter()
             .filter_map(|agent| agent["id"].as_str().map(str::to_owned))
             .collect();
+        if let Some(authorize) = authorize {
+            authorize(&action_agents(&all_targets, &snapshot, &known, &agent_ids))?;
+        }
         // `placeableAgent`: a file without an agent that no workflow made cannot be placed.
         let file_agent = |id: &str| -> Option<Option<String>> {
             match known.agents.get(id) {
@@ -91,7 +194,7 @@ impl Service {
                 other => other.cloned(),
             }
         };
-        self.store.mutate(action, &Context { agent_ids: &agent_ids, file_agent: &file_agent })
+        Ok(self.store.mutate(action, &Context { agent_ids: &agent_ids, file_agent: &file_agent })?)
     }
 
     /// `removeFiles(fileIds)`: an error is ignored.

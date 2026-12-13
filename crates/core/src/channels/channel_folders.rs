@@ -31,13 +31,18 @@ pub const GROUP: Group = Group {
     register,
 };
 
-fn register(registry: &mut Registry, context: &Context) {
-    let folders = context.shared(|context| {
+/// The one channel folder service of the app.
+pub fn channel_folders(context: &Context) -> std::sync::Arc<ChannelFolders> {
+    context.shared(|context| {
         ChannelFolders::build(ChannelFoldersConfig {
             services: context.services.clone(),
             user_data: context.user_data.to_string_lossy().into_owned(),
             picker: context.shared(|_| FolderPicker::default()),
         })
-    });
+    })
+}
+
+fn register(registry: &mut Registry, context: &Context) {
+    let folders = channel_folders(context);
     codebot_workspace_app::channel_folders::register(registry, &folders);
 }

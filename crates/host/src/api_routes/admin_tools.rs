@@ -392,9 +392,19 @@ pub struct StorageViews<'a> {
 }
 
 impl StorageViews<'_> {
-    /// `visibleWorkflowIds(context, workflows, agents, hiddenAgentIds)`.
     async fn workflow_ids(&self, request: &RouteRequest<'_>, view: &AgentView) -> Result<HashSet<String>, HttpError> {
-        let Some(workflows) = self.workflows else { return Ok(HashSet::new()) };
+        visible_workflow_ids(self.workflows, request, view).await
+    }
+}
+
+/// `visibleWorkflowIds(context, workflows, agents, hiddenAgentIds)`.
+pub async fn visible_workflow_ids(
+    workflows: Option<&Arc<dyn super::workflows::TeamWorkflows>>,
+    request: &RouteRequest<'_>,
+    view: &AgentView,
+) -> Result<HashSet<String>, HttpError> {
+    {
+        let Some(workflows) = workflows else { return Ok(HashSet::new()) };
         let visibility = super::workflows::Visibility { workflows: workflows.as_ref(), view, protocol: request.protocol };
         Ok(visibility
             .listed()

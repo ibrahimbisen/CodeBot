@@ -118,6 +118,76 @@ impl codebot_host::api_routes::admin_tools::TeamStorage for TeamStorage {
     }
 }
 
+/// The Library folders of the Team API routes (`options.libraryFolders`).
+pub fn team_library_folders(context: &Context) -> Arc<dyn codebot_host::api_routes::folders::TeamLibraryFolders> {
+    Arc::new(TeamLibrary(storage(context)))
+}
+
+struct TeamLibrary(Arc<Storage>);
+
+impl codebot_host::api_routes::folders::TeamLibraryFolders for TeamLibrary {
+    fn snapshot(&self) -> Result<Value, codebot_host::api_routes::ServiceFailure> {
+        self.0
+            .library
+            .snapshot()
+            .map(|snapshot| snapshot.to_value())
+            .map_err(|failure| codebot_host::api_routes::ServiceFailure::Failed(failure.message))
+    }
+
+    fn workflow_files(
+        &self,
+    ) -> codebot_host::ports::BoxFuture<'_, Result<std::collections::HashMap<String, String>, codebot_host::api_routes::ServiceFailure>>
+    {
+        Box::pin(async move {
+            self.0.library.workflow_files().await.map_err(|failure| codebot_host::api_routes::ServiceFailure::Failed(failure.message))
+        })
+    }
+
+    fn change<'a>(
+        &'a self,
+        body: Value,
+        authorize: codebot_host::api_routes::folders::LibraryAuthorize<'a>,
+    ) -> codebot_host::ports::BoxFuture<'a, Result<Value, codebot_host::api_routes::folders::LibraryFailure>> {
+        use codebot_host::api_routes::ServiceFailure;
+        use codebot_host::api_routes::folders::{LibraryActionAgents, LibraryFailure};
+        Box::pin(async move {
+            let action = library::parse_action(&body).map_err(|text| LibraryFailure::Failed(ServiceFailure::Input(text)))?;
+            enum Stop {
+                Denied(codebot_team::error::HttpError),
+                Failed(Failure),
+            }
+            impl From<Failure> for Stop {
+                fn from(failure: Failure) -> Self {
+                    Stop::Failed(failure)
+                }
+            }
+            let check = move |agents: &library_service::ActionAgents| {
+                let agents = LibraryActionAgents {
+                    agent_ids: agents.agent_ids.clone(),
+                    orphan_file: agents.orphan_file,
+                    agentless_files: agents.agentless_files.clone(),
+                };
+                authorize(&agents).map_err(Stop::Denied)
+            };
+            match self.0.library.change_authorized(&action, Some(check)).await {
+                Ok(snapshot) => Ok(snapshot.to_value()),
+                Err(Stop::Denied(error)) => Err(LibraryFailure::Denied(error)),
+                Err(Stop::Failed(failure)) => {
+                    let not_found = [library::Reason::UnknownAgent, library::Reason::UnknownFolder, library::Reason::UnknownFile]
+                        .iter()
+                        .any(|reason| reason.text() == failure.message);
+                    let refused = not_found || library::Reason::all().iter().any(|reason| reason.text() == failure.message);
+                    if refused {
+                        Err(LibraryFailure::Refused { not_found, message: failure.message })
+                    } else {
+                        Err(LibraryFailure::Failed(ServiceFailure::Failed(failure.message)))
+                    }
+                }
+            }
+        })
+    }
+}
+
 /// `STORAGE_CAPABILITY`, `STORAGE_ROUTES`.
 const CAPABILITY: &str = "storage-v1";
 const USAGE_ROUTE: &str = "/v1/storage/usage";

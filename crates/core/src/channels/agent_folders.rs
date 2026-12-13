@@ -41,8 +41,13 @@ pub const GROUP: Group = Group {
     register,
 };
 
+/// The one agent folder service of the app.
+pub fn agent_folders(context: &Context) -> Arc<AgentFolders> {
+    context.shared(|context| AgentFolders::build(config(context)))
+}
+
 fn register(registry: &mut Registry, context: &Context) {
-    let folders = context.shared(|context| AgentFolders::build(config(context)));
+    let folders = agent_folders(context);
     codebot_workspace_app::agent_folders::register(registry, &folders);
     install_remote_explorer(context);
 }
