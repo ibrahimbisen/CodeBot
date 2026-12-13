@@ -153,6 +153,7 @@ pub struct AgentHost {
     stopping: std::sync::atomic::AtomicBool,
     /// `#mcp.redact` (`redactMcpValues` with the MCP gateway's secret values): the MCP part sets it.
     mcp_redactor: std::sync::OnceLock<McpRedactor>,
+    mcp_server_owners: OnceLock<Arc<dyn McpServerOwners>>,
     /// The turn route (RT-WIRE3, [`crate::turns`]).
     turns: crate::turns::TurnRoute,
     /// The drain, boot and thread routes (AGENT-ENGINES, [`crate::engine_routes`]).
@@ -200,6 +201,12 @@ pub struct AgentHost {
 pub type ScheduleDrain = Arc<dyn Fn(&Arc<AgentHost>, &str) + Send + Sync>;
 
 pub type McpRedactor = Box<dyn Fn(&str) -> String + Send + Sync>;
+
+pub trait McpServerOwners: Send + Sync {
+    fn added_by(&self, mcp_server_id: &str, person_id: &str) -> bool;
+    fn add(&self, mcp_server_id: &str, person_id: &str) -> Result<(), String>;
+    fn remove(&self, mcp_server_id: &str) -> Result<(), String>;
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -253,6 +260,7 @@ impl AgentHost {
             engines: crate::engines::HostEngines::new(),
             stopping: std::sync::atomic::AtomicBool::new(false),
             mcp_redactor: std::sync::OnceLock::new(),
+            mcp_server_owners: OnceLock::new(),
             turns: crate::turns::TurnRoute::default(),
             engine_routes: crate::engine_routes::EngineRoutes::default(),
             client_readers: crate::client_reader::ClientReaders::default(),
@@ -307,6 +315,16 @@ impl AgentHost {
         if self.mcp_redactor.set(redact).is_err() {
             tracing::warn!("The MCP redaction was already set.");
         }
+    }
+
+    pub fn set_mcp_server_owners(&self, owners: Arc<dyn McpServerOwners>) {
+        if self.mcp_server_owners.set(owners).is_err() {
+            tracing::warn!("The MCP server owners were already set.");
+        }
+    }
+
+    pub fn mcp_server_owners(&self) -> Option<Arc<dyn McpServerOwners>> {
+        self.mcp_server_owners.get().cloned()
     }
 
     /// `#mcp.redact(text)`: the text without the MCP gateway's secret values. Before the MCP part sets it, the

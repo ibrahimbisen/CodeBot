@@ -146,6 +146,10 @@ pub fn host(context: &Context) -> Arc<AgentHost> {
         // The app's preference stores and the MCP access store behind the host's options (replyRule, workingStyle,
         // agent defaults, `mcpAgentAccess`).
         crate::agent_wiring::connect(&host, context);
+        host.set_mcp_server_owners(Arc::new(AgentMcpServerOwners {
+            owners: crate::channels::host::team_api_routes::mcp_server_owners(context),
+            access: crate::channels::mcp_servers::mcp_access_store(context),
+        }));
         let stopping = Arc::clone(&host);
         context.on_shutdown(TEARDOWN_ORDER, "the agent service", move || async move {
             let host = Arc::clone(&stopping);
@@ -157,6 +161,26 @@ pub fn host(context: &Context) -> Arc<AgentHost> {
         AppAgentHost(host)
     });
     Arc::clone(&made.0)
+}
+
+struct AgentMcpServerOwners {
+    owners: Arc<crate::agent_groups::mcp_owners::McpServerOwnersStore>,
+    access: Arc<crate::agent_groups::mcp_access::McpAccessStore>,
+}
+
+impl codebot_agent_host::host::McpServerOwners for AgentMcpServerOwners {
+    fn added_by(&self, mcp_server_id: &str, person_id: &str) -> bool {
+        self.owners.added_by(mcp_server_id, person_id)
+    }
+
+    fn add(&self, mcp_server_id: &str, person_id: &str) -> Result<(), String> {
+        self.owners.add(mcp_server_id, person_id).map_err(|failure| failure.to_string())
+    }
+
+    fn remove(&self, mcp_server_id: &str) -> Result<(), String> {
+        self.owners.remove(mcp_server_id).map_err(|failure| failure.to_string())?;
+        self.access.remove(mcp_server_id).map_err(|failure| failure.to_string())
+    }
 }
 
 pub use codebot_agent_host::reply_notifications;

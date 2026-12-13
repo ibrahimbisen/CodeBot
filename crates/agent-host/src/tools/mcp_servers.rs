@@ -7,9 +7,8 @@
 //! and the router's checks of who asked. Header values, environment values and tokens never go to a log or an
 //! answer: every text passes the gateway's redaction (`servers.redact`) first.
 //!
-//! Not on the Rust host: the record of the team member who added a server (`McpServerOwnersStore`, the TS
-//! `mcpServerOwners` hooks). As in a TS app without these hooks, nothing is recorded. `prepareMcpTest` (start the
-//! provider tool runtimes before a test) is also not here, as in `service_parts::mcp::test_mcp_server`.
+//! `prepareMcpTest` (start the provider tool runtimes before a test) is not here, as in
+//! `service_parts::mcp::test_mcp_server`.
 use super::env::{Res, ToolEnv};
 use super::host_env::HostEnv;
 use super::request::ToolRequest;
@@ -26,6 +25,30 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+
+fn sign_in_key(url: &str) -> String {
+    codebot_mcp::probe::mcp_oauth_account_key(url).unwrap_or_else(|| url.to_string())
+}
+
+fn sign_in_shared_with_others(servers: &[McpServerConfig], mcp_server_id: &str, owns: impl Fn(&str) -> bool) -> bool {
+    let Some(row) = servers.iter().find(|server| server.id == mcp_server_id) else { return false };
+    if row.transport != "http" {
+        return false;
+    }
+    let key = sign_in_key(&row.url);
+    servers.iter().any(|server| {
+        server.id != mcp_server_id && server.transport == "http" && sign_in_key(&server.url) == key && !owns(&server.id)
+    })
+}
+
+fn keep_owners(change: Result<Result<(), String>, tokio::task::JoinError>) {
+    let failed = match change {
+        Ok(Ok(())) => return,
+        Ok(Err(_)) => "file",
+        Err(_) => "task",
+    };
+    tracing::warn!(error = failed, "CodeBot could not update who added an MCP server.");
+}
 
 fn failure(error: Failure) -> ToolError {
     ToolError::Failed(error.message)
@@ -270,16 +293,38 @@ impl McpHost for HostMcp {
 
     fn record_mcp_server_adder<'a>(
         &'a self,
-        _agent_id: &'a str,
-        _turn_id: &'a str,
-        _config: &'a McpServerConfig,
+        agent_id: &'a str,
+        turn_id: &'a str,
+        config: &'a McpServerConfig,
     ) -> BoxFuture<'a, ()> {
-        // No `McpServerOwnersStore` on the Rust host (`this.#mcpServerOwners?.added` is `undefined`).
-        Box::pin(std::future::ready(()))
+        Box::pin(async move {
+            let Some(owners) = self.host().mcp_server_owners() else { return };
+            let person_id = match super::turn::turn_requesters_in(&self.env, agent_id, turn_id) {
+                Ok(requesters) if requesters.len() == 1 => requesters[0].clone(),
+                Ok(_) => return,
+                Err(error) => {
+                    tracing::warn!(error = %self.redact(&error.to_string()), "CodeBot could not update who added an MCP server.");
+                    return;
+                }
+            };
+            if !self.env.remote_person(&person_id).unwrap_or(false) {
+                return;
+            }
+            let servers = self.configs();
+            if sign_in_shared_with_others(&servers, &config.id, |id| owners.added_by(id, &person_id)) {
+                return;
+            }
+            let id = config.id.clone();
+            keep_owners(tokio::task::spawn_blocking(move || owners.add(&id, &person_id)).await);
+        })
     }
 
-    fn mcp_server_owners_removed<'a>(&'a self, _mcp_server_id: &'a str) -> BoxFuture<'a, ()> {
-        Box::pin(std::future::ready(()))
+    fn mcp_server_owners_removed<'a>(&'a self, mcp_server_id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let Some(owners) = self.host().mcp_server_owners() else { return };
+            let id = mcp_server_id.to_string();
+            keep_owners(tokio::task::spawn_blocking(move || owners.remove(&id)).await);
+        })
     }
 
     fn register_secret_values(&self, values: &[String]) {
