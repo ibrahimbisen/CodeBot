@@ -110,6 +110,7 @@ async fn the_gateway_matches_electron() {
             platform: Platform::fixed(&home, std::env::var("PATH").ok()),
         },
         now: Arc::new(|| "2026-12-10T10:00:00.000Z".to_owned()),
+        oauth: None,
     });
 
     let mut mismatches = Vec::new();

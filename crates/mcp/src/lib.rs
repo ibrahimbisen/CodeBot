@@ -19,6 +19,7 @@ pub mod http;
 pub mod js;
 pub mod modern;
 pub mod net;
+pub mod oauth;
 pub mod oauth_discovery;
 pub mod probe;
 pub mod redaction;

@@ -47,6 +47,11 @@ pub fn connect(host: &AgentHost, context: &Context) {
     // `mcpAgentAccess: (mcpServerId, agentId) => mcpAccessStore.allowsAgent(mcpServerId, agentId)`.
     let access = crate::channels::mcp_servers::mcp_access_store(context);
     set_agent_access(host, Arc::new(move |server, agent| access.allows_agent(server, Some(agent))));
+    // The MCP sign-in file (`codebot-mcp-oauth-v1.json`) is sealed with the app's secret cipher, as in Electron.
+    codebot_agent_host::service_parts::mcp::set_oauth_cipher(
+        host,
+        Arc::new(McpRecordCipher(context.cipher(crate::channels::SECRET_STORAGE_UNAVAILABLE))),
+    );
     // `setAgentProjectContextSource` (the projects set it on the shared `ProjectContexts`): the agent's project gives
     // its working directory (`agentWorkingDirectory`), folders, folder lock, reply rule and instructions.
     let projects = context.shared(|_| ProjectContexts::default());
@@ -480,5 +485,18 @@ mod tests {
         let kept = store.list();
         assert_eq!(kept.as_array().map(Vec::len), Some(1));
         assert_eq!(kept[0]["name"], "Mine");
+    }
+}
+
+/// The app's secret cipher as the cipher of the MCP sign-in file.
+struct McpRecordCipher(codebot_services::secret_cipher::AppCipher);
+
+impl codebot_mcp::oauth::RecordCipher for McpRecordCipher {
+    fn encrypt(&self, plain: &str) -> Result<Vec<u8>, String> {
+        codebot_services::Cipher::encrypt(&self.0, plain).map_err(|error| error.message)
+    }
+
+    fn decrypt(&self, sealed: &[u8]) -> Result<String, String> {
+        codebot_services::Cipher::decrypt(&self.0, sealed).map_err(|error| error.message)
     }
 }

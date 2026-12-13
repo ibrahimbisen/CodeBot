@@ -1,5 +1,5 @@
 //! The MCP part of the agent service (`#mcp` of `agent-service.ts`): the gateway of `codebot_mcp::gateway`
-//! (`agent/mcp-gateway.ts`, without OAuth) on the app database, the 15 MCP methods of `AgentService`, the thread
+//! (`agent/mcp-gateway.ts`, with the OAuth sign-ins of `codebot_mcp::oauth`) on the app database, the 15 MCP methods of `AgentService`, the thread
 //! lifecycle's MCP options and ports, and the MCP redaction of the host.
 //!
 //! Owner: AGENT-ATTN. The gateway is made on first use ([`gateway`]); the app's values come in through the setters
@@ -10,6 +10,7 @@ use crate::host::{AgentHost, ReportedError};
 use crate::ports::{Answer, PortRequest};
 use codebot_db::endpoints::MainDb;
 use codebot_mcp::gateway::{GatewayHooks, GatewayOptions, McpGateway, McpServerDrop, RefreshTiming, TestOptions};
+use codebot_mcp::oauth::{MCP_OAUTH_FILE, McpOAuth, Opener, RecordCipher};
 use codebot_mcp::probe::{ProbeEnv, SignInPlace};
 use codebot_mcp::shapes::{EndpointSource, McpToolRuntimes, Platform, usable_mcp_servers};
 use codebot_mcp::store::{McpRows, McpServerStore};
@@ -33,6 +34,8 @@ pub struct McpPart {
     agent_access: RwLock<Option<AgentAccess>>,
     tool_runtimes: Arc<RwLock<Option<ToolRuntimesSource>>>,
     computer_use: Arc<RwLock<Option<ComputerUseSource>>>,
+    /// The app's secret cipher for the MCP sign-in file (`codebot-mcp-oauth-v1.json`).
+    oauth_cipher: Arc<RwLock<Option<Arc<dyn RecordCipher>>>>,
 }
 
 /// The `db:mcp.*` calls of the store on the app database (`McpServerStore(store.database)`).
@@ -89,6 +92,21 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
             let me = host.arc().map(|host| Arc::downgrade(&host)).unwrap_or_default();
             let runtimes = Arc::clone(&part.tool_runtimes);
             let computer_use = Arc::clone(&part.computer_use);
+            let cipher = Arc::clone(&part.oauth_cipher);
+            let browser = me.clone();
+            let open: Opener = Arc::new(move |url: String| {
+                let host = browser.upgrade();
+                Box::pin(async move {
+                    let Some(host) = host else { return Err(codebot_mcp::texts::text("error.backend.mcpSignInNoBrowser")) };
+                    host.services().shell().open_link(&url).await.map_err(|error| error.message)
+                })
+            });
+            let oauth = McpOAuth::new(
+                host.user_data().join(MCP_OAUTH_FILE),
+                Arc::new(move || cipher.read().unwrap_or_else(PoisonError::into_inner).clone()),
+                codebot_mcp::fetch::global(),
+                open,
+            );
             McpGateway::new(GatewayOptions {
                 servers: McpServerStore::new(Arc::new(Rows(Arc::clone(host.main_db())))),
                 tool_runtimes: Arc::new(move || {
@@ -103,6 +121,7 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
                 hooks: Arc::new(Hooks(me)),
                 probe: ProbeEnv { fetch: codebot_mcp::fetch::global(), platform: platform(host) },
                 now: Arc::new(now_iso),
+                oauth: Some(Arc::new(oauth)),
             })
         })
         .clone()
@@ -116,6 +135,12 @@ pub fn set_agent_access(host: &AgentHost, access: AgentAccess) {
 /// Sets `credentials.mcpToolRuntimes` (the provider runtimes' bin folders and aliases).
 pub fn set_tool_runtimes(host: &AgentHost, source: ToolRuntimesSource) {
     *host.parts().mcp.tool_runtimes.write().unwrap_or_else(PoisonError::into_inner) = Some(source);
+}
+
+/// Sets the app's secret cipher of the MCP sign-in file (the core's host builder). Until it is set, no MCP sign-in is
+/// kept.
+pub fn set_oauth_cipher(host: &AgentHost, cipher: Arc<dyn RecordCipher>) {
+    *host.parts().mcp.oauth_cipher.write().unwrap_or_else(PoisonError::into_inner) = Some(cipher);
 }
 
 /// Sets `computerUseMcpServer` (the computer use feature).
@@ -237,14 +262,15 @@ pub async fn test_mcp_server(host: &AgentHost, input: &Value, options: &Value) -
     Ok(test_result(gateway(host).test(&config, test_options(options)).await.map_err(failed)?))
 }
 
-/// `signInMcpServer({ config }, open, deepLinkRedirectUrl)`. Without OAuth the sign-in is the interactive test.
+/// `signInMcpServer({ config }, open, deepLinkRedirectUrl)`: the sign-in page opens in the browser of this computer
+/// (the `codebot://` redirect is not ported).
 pub async fn sign_in_mcp_server(
     host: &AgentHost,
     input: &Value,
     _deep_link_redirect_url: Option<&str>,
 ) -> AgentResult<Value> {
     let config = input_config(input)?;
-    Ok(test_result(gateway(host).sign_in(&config).await.map_err(failed)?))
+    Ok(test_result(gateway(host).sign_in(&config, None).await.map_err(failed)?))
 }
 
 /// `signInMcpServer({ config }, openPage)` for a sign-in that a peer starts on this host: the sign-in page opens
@@ -255,8 +281,11 @@ pub async fn sign_in_mcp_server_on_host(
     open_page: codebot_app_services::OpenExternal,
 ) -> AgentResult<Value> {
     let config = input_config(input)?;
-    let _ = open_page;
-    Ok(test_result(gateway(host).sign_in(&config).await.map_err(failed)?))
+    let open: Opener = Arc::new(move |url: String| {
+        let open_page = Arc::clone(&open_page);
+        Box::pin(async move { open_page(url).await.map_err(|error| error.message) })
+    });
+    Ok(test_result(gateway(host).sign_in(&config, Some(open)).await.map_err(failed)?))
 }
 
 /// `signOutMcpServer({ mcpServerId })`.

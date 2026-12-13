@@ -173,8 +173,14 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   servers that the MCP access gives them, and changes only the servers they added
   (`codebot-mcp-server-owners-v1.json`, the file of the Electron app) or manage. Admins edit the MCP
   access (`mcp-access-v1`) and the MCP sign-in apps (`mcp-sign-in-app-v1`). A member starts, follows,
-  cancels and ends the MCP sign-ins of the servers they manage (`mcp-sign-in-v1`). The Mac's MCP gateway does
-  not open a sign-in page yet, so a sign-in that needs one ends with "sign-in required".
+  cancels and ends the MCP sign-ins of the servers they manage (`mcp-sign-in-v1`). The sign-in page opens in a
+  private tab of the Mac (the answer has its `tabId`) and the tab closes when the sign-in ends. The Mac's MCP
+  gateway signs in with OAuth: it finds the authorization server, registers the app (dynamic client registration)
+  when the server has no app for it, and sends PKCE (S256) and a random `state`. The page sends the code to
+  `http://127.0.0.1:28417/mcp-auth` (another free port when 28417 is in use). The tokens are kept in
+  `codebot-mcp-oauth-v1.json` (the file of the Electron app, each record encrypted with the app's secret key) and
+  are refreshed 60 seconds before they expire. Not served yet: the sign-in apps for a sign-in, the token revocation
+  at sign-out, the `codebot://` redirect and the sign-in proxy (an agent gets the token directly).
 - Push notifications to phones (`push-notifications-v1`, `push-notifications-android-v1`,
   `push-notification-threads-v1`, `push-notification-workflows-v1`, `computer-activity-v1`). The host seals each
   notification with the phone's key and sends it through the account service
@@ -198,6 +204,11 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   provider environment and instances, the detection settings and scans, and the default provider and model
   (`provider-sign-out-v1`, `provider-usage-reset-v1`, `provider-use-v1`, `provider-environment-v1`,
   `provider-instances-v1`, `provider-detection-v1`, `provider-default-v1`).
+- Provider sign-in on the host (`provider-host-sign-in-v1`, admins only): start, status and cancel of the sign-in of
+  a provider on the Mac. The sign-in page opens in a private tab of the Mac, the status has its `tabId`, and the
+  result stays for 60 seconds after the end. The Mac's agent service signs in Codex (browser, device code and API
+  key), Claude Code, Grok and Kimi (their CLI login), and Antigravity and Cursor (ACP authentication). The sign-in
+  codes of the providers (`providers-v*`) use the same flows.
 - Folders: the agent folders (`agent-folders-v1`) and channel folders (`channel-folders-v1`) for admins,
   and the Library folders (`library-folders-v1`) of the agents and workflows each member sees.
 - Workflows, the vault, the host settings (time zone, personality, turn limits, Signal home) and the host
@@ -235,8 +246,9 @@ are checked. A member does not see an agent with access "none", or a channel wit
 answers or live events.
 
 The Mac does not serve yet (the capability is not listed, so the clients hide the feature): the provider
-accounts and host sign-in (`provider-accounts-*`, `provider-host-sign-in-v1`). They need provider sign-in in the
-Mac's agent service, which it does not have yet.
+accounts (`provider-accounts-*`). They need the account pool of the providers (one CLI home for each account), which
+the Mac's agent service does not have yet. The Mac's agent service also has no sign-in for the providers that it
+does not run (pi, Muse and the terminal providers).
 
 ### The Mac as a client
 

@@ -1,0 +1,1501 @@
+//! `src/backend/mcp-oauth-provider.ts`, `src/main/mcp-oauth-store.ts` and `src/main/mcp-oauth-redirect-server.ts`: the
+//! OAuth sign-in of the web MCP servers.
+//!
+//! - The sign-in finds the authorization server (protected resource metadata, then authorization server metadata),
+//!   registers CodeBot as a native app when the server has no stored app for it (dynamic client registration), and
+//!   opens the authorization page (PKCE S256 and a random `state`) with the caller's opener: the browser of the
+//!   computer, or a private tab of the host for a sign-in that a peer starts.
+//! - The authorization page sends the code to the listener on `127.0.0.1` (port 28417 when it is free), path
+//!   `/mcp-auth` or `/callback`. A pasted callback address also gives the code ([`McpOAuth::receive_sign_in_address`]).
+//! - The code goes to the token endpoint. The tokens are kept in `codebot-mcp-oauth-v1.json` of the data folder, each
+//!   record encrypted with the app's secret cipher (the format of the Electron app, so both read the same file).
+//! - [`McpOAuth::access_token`] refreshes a token that expires in 60 seconds or less.
+//!
+//! Not ported (AGENT-ATTN): the sign-in apps (`app` records are kept, but not used to sign in), the built-in clients,
+//! the client metadata document, the `codebot://` redirect, the sign-in proxy and the token revocation at sign-out.
+//!
+//! The tokens, the codes, the verifiers and the client secrets are never logged. Each one goes to the process
+//! redaction list when it is first seen.
+use crate::fetch::{FetchRequest, FetchResponse, SharedFetch};
+use crate::http::{AuthCall, HttpAuth, fetch_within_origin};
+use crate::oauth_discovery::{
+    discover_authorization_server, discover_protected_resource, is_protected_resource_metadata,
+    names_authorization_server,
+};
+use crate::probe::{MCP_TOKEN_TIMEOUT, McpSignIn, ProbeOAuth, TokenSource, mcp_oauth_account_key, normalize_resource};
+use crate::texts::text;
+use crate::{BoxFuture, Code, Failure};
+use base64::Engine as _;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{oneshot, watch};
+
+/// `MCP_OAUTH_FILE` of `application-services.ts`.
+pub const MCP_OAUTH_FILE: &str = "codebot-mcp-oauth-v1.json";
+/// `MCP_OAUTH_REDIRECT_PORT`.
+pub const MCP_OAUTH_REDIRECT_PORT: u16 = 28_417;
+/// `MCP_OAUTH_REDIRECT_PATH`.
+const REDIRECT_PATH: &str = "/mcp-auth";
+/// `MCP_OAUTH_CALLBACK_PATH`.
+const CALLBACK_PATH: &str = "/callback";
+/// `MCP_SIGN_IN_TIMEOUT_MS` (`ipc-mcp-servers.ts`).
+pub const MCP_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// `TOKEN_REFRESH_MARGIN_MS`.
+const TOKEN_REFRESH_MARGIN_MS: i64 = 60_000;
+/// `MAX_ENVELOPE_BYTES`.
+const MAX_FILE_BYTES: usize = 256 * 1024;
+/// `MCP_CLIENT_NAME`.
+const CLIENT_NAME: &str = "CodeBot";
+/// How long the redirect page waits for the code exchange before it answers.
+const EXCHANGE_WAIT: Duration = Duration::from_secs(30);
+const HEADER_LIMIT: usize = 16 * 1024;
+
+/// The app's secret cipher (Electron `safeStorage`).
+pub trait RecordCipher: Send + Sync {
+    fn encrypt(&self, plain: &str) -> Result<Vec<u8>, String>;
+    fn decrypt(&self, sealed: &[u8]) -> Result<String, String>;
+}
+
+/// The cipher when it is known (the app sets it after the agent host starts).
+pub type CipherSource = Arc<dyn Fn() -> Option<Arc<dyn RecordCipher>> + Send + Sync>;
+
+/// `McpSignInOpener`: shows the authorization page.
+pub type Opener = Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// `registerSecretValue(value)`.
+fn register_secret(value: Option<&str>) {
+    if let Some(value) = value.filter(|value| !value.is_empty()) {
+        codebot_runtime::redaction::register_secret_values([value], false);
+    }
+}
+
+fn register_record_secrets(record: &Map<String, Value>) {
+    let tokens = record.get("tokens");
+    register_secret(tokens.and_then(|tokens| tokens["access_token"].as_str()));
+    register_secret(tokens.and_then(|tokens| tokens["refresh_token"].as_str()));
+    register_secret(record.get("client").and_then(|client| client["client_secret"].as_str()));
+    register_secret(record.get("app").and_then(|app| app["clientSecret"].as_str()));
+}
+
+// ---------------------------------------------------------------- the store (`McpOAuthStore`)
+
+#[derive(Default)]
+struct StoreState {
+    loaded: bool,
+    /// The file could not be read: no write replaces it.
+    failed: bool,
+    records: BTreeMap<String, Map<String, Value>>,
+    /// The records that this cipher cannot open: they stay in the file.
+    unreadable: BTreeMap<String, String>,
+}
+
+/// `McpOAuthStore`: `{ version: 1, servers: { <resource>: base64(encrypt(JSON(record))) } }`.
+pub struct OAuthStore {
+    path: PathBuf,
+    cipher: CipherSource,
+    state: Mutex<StoreState>,
+}
+
+impl OAuthStore {
+    pub fn new(path: PathBuf, cipher: CipherSource) -> Self {
+        Self { path, cipher, state: Mutex::new(StoreState::default()) }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, StoreState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `load()` on first use (when the cipher is known).
+    fn ensure_loaded(&self, state: &mut StoreState) {
+        if state.loaded {
+            return;
+        }
+        let Some(cipher) = (self.cipher)() else { return };
+        state.loaded = true;
+        state.failed = false;
+        state.records.clear();
+        state.unreadable.clear();
+        let source = match std::fs::read_to_string(&self.path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                tracing::warn!(target: "mcp-oauth", kind = ?error.kind(), "CodeBot could not read the MCP sign-in file. It was left unchanged.");
+                state.failed = true;
+                return;
+            }
+        };
+        if source.len() > MAX_FILE_BYTES {
+            tracing::warn!(target: "mcp-oauth", "The MCP sign-in file is too large. It was left unchanged.");
+            state.failed = true;
+            return;
+        }
+        let servers = serde_json::from_str::<Value>(&source).ok().filter(|envelope| envelope["version"] == json!(1));
+        let Some(Value::Object(servers)) = servers.map(|mut envelope| envelope["servers"].take()) else {
+            tracing::warn!(target: "mcp-oauth", "The MCP sign-in file is unreadable. It was left unchanged.");
+            state.failed = true;
+            return;
+        };
+        for (resource, sealed) in servers {
+            let Some(sealed) = sealed.as_str() else {
+                state.failed = true;
+                return;
+            };
+            let opened = base64::engine::general_purpose::STANDARD
+                .decode(sealed)
+                .ok()
+                .and_then(|bytes| cipher.decrypt(&bytes).ok())
+                .and_then(|plain| serde_json::from_str::<Value>(&plain).ok());
+            match opened {
+                Some(Value::Object(record)) => {
+                    register_record_secrets(&record);
+                    state.records.insert(resource, record);
+                }
+                _ => {
+                    state.unreadable.insert(resource, sealed.to_owned());
+                }
+            }
+        }
+        if state.records.is_empty() && !state.unreadable.is_empty() {
+            tracing::warn!(target: "mcp-oauth", "The MCP sign-in file is unreadable. It was left unchanged.");
+            state.failed = true;
+        }
+    }
+
+    /// `read(resource)`.
+    pub fn read(&self, key: &str) -> Option<Map<String, Value>> {
+        let mut state = self.state();
+        self.ensure_loaded(&mut state);
+        state.records.get(key).cloned()
+    }
+
+    /// `write(resource, record)`: a record without an app, a client, tokens, a discovery or `lostAt` is removed.
+    pub fn write(&self, key: &str, record: Map<String, Value>) -> Result<(), Failure> {
+        let mut state = self.state();
+        self.ensure_loaded(&mut state);
+        if !state.loaded {
+            return Err(Failure::error(text("error.backend.mcpSignInAppUnavailable")));
+        }
+        if state.failed {
+            return Err(Failure::error(text("error.mcp.signInFileUnreadable")));
+        }
+        register_record_secrets(&record);
+        let mut next = state.records.clone();
+        let empty = ["app", "client", "tokens", "discovery", "lostAt"].iter().all(|field| record.get(*field).is_none());
+        if empty {
+            next.remove(key);
+        } else {
+            next.insert(key.to_owned(), record);
+        }
+        self.commit(&mut state, next)
+    }
+
+    /// `clear(resource)`.
+    pub fn clear(&self, key: &str) -> Result<(), Failure> {
+        let mut state = self.state();
+        self.ensure_loaded(&mut state);
+        if !state.loaded || state.failed || !state.records.contains_key(key) {
+            return Ok(());
+        }
+        let mut next = state.records.clone();
+        next.remove(key);
+        self.commit(&mut state, next)
+    }
+
+    fn commit(&self, state: &mut StoreState, next: BTreeMap<String, Map<String, Value>>) -> Result<(), Failure> {
+        let Some(cipher) = (self.cipher)() else {
+            return Err(Failure::error(text("error.backend.mcpSignInAppUnavailable")));
+        };
+        // `preservedUnread`: an unreadable record stays until a new sign-in replaces it.
+        let preserved: BTreeMap<String, String> = state
+            .unreadable
+            .iter()
+            .filter(|(resource, _)| {
+                next.get(*resource).is_none_or(|record| record.get("tokens").is_none() && record.get("app").is_none())
+            })
+            .map(|(resource, sealed)| (resource.clone(), sealed.clone()))
+            .collect();
+        if next.is_empty() && preserved.is_empty() {
+            match std::fs::remove_file(&self.path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(Failure::error(format!("The MCP sign-in file could not be removed ({:?}).", error.kind()))),
+            }
+        } else {
+            let mut servers = Map::new();
+            for (resource, record) in &next {
+                let sealed = cipher.encrypt(&Value::Object(record.clone()).to_string()).map_err(Failure::error)?;
+                servers.insert(resource.clone(), Value::String(base64::engine::general_purpose::STANDARD.encode(sealed)));
+            }
+            for (resource, sealed) in &preserved {
+                servers.insert(resource.clone(), Value::String(sealed.clone()));
+            }
+            let content = format!("{}\n", json!({ "version": 1, "servers": servers }));
+            write_atomically(&self.path, content.as_bytes())
+                .map_err(|error| Failure::error(format!("The MCP sign-in file could not be saved ({:?}).", error.kind())))?;
+        }
+        state.records = next;
+        state.unreadable = preserved;
+        Ok(())
+    }
+}
+
+/// `writeFileAtomically(path, content, { createDirectory: true })`, readable only by the user.
+fn write_atomically(path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+    let temporary = path.with_file_name(format!(".{name}.{}.tmp", rand::random::<u32>()));
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        std::io::Write::write_all(&mut file, content)?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&temporary, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })
+}
+
+// ---------------------------------------------------------------- the sign-in attempts
+
+/// What the authorization page gave.
+enum Grant {
+    Code(String),
+    Refused,
+    Cancelled,
+}
+
+/// The facts of one sign-in that the probe reads to describe a failure.
+#[derive(Default)]
+struct Flow {
+    authorization_server: Option<String>,
+    server_metadata: Option<Value>,
+    resource_metadata: Option<Value>,
+    /// The `resource` parameter (RFC 8707) when the protected resource metadata names one.
+    resource: Option<String>,
+    client: Option<Map<String, Value>>,
+    verifier: Option<String>,
+    redirect_uri: Option<String>,
+    opened_url: Option<String>,
+    secrets: Vec<String>,
+    registration_pending: bool,
+    registration_status: Option<u16>,
+    redirect_refused: bool,
+    other_address: Option<String>,
+    cancelled: bool,
+    refused: bool,
+    abandoned: bool,
+    settled: bool,
+    exchange_failed: bool,
+}
+
+impl Flow {
+    fn record_secret(&mut self, value: Option<&str>) {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            register_secret(Some(value));
+            if !self.secrets.iter().any(|known| known == value) {
+                self.secrets.push(value.to_owned());
+            }
+        }
+    }
+}
+
+/// `SignInAttempt`.
+struct Attempt {
+    key: String,
+    state: String,
+    grant: Mutex<Option<oneshot::Sender<Grant>>>,
+    exchanged: watch::Sender<Option<bool>>,
+    flow: Mutex<Flow>,
+}
+
+impl Attempt {
+    fn flow(&self) -> std::sync::MutexGuard<'_, Flow> {
+        self.flow.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `receiveAuthorizationCode` / `refuseAuthorization`: `false` when the page already answered.
+    fn deliver(&self, grant: Grant) -> bool {
+        let sender = self.grant.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let Some(sender) = sender else { return false };
+        if matches!(grant, Grant::Refused) {
+            self.flow().refused = true;
+        }
+        sender.send(grant).is_ok()
+    }
+}
+
+#[derive(Default)]
+struct Attempts(Mutex<Vec<Arc<Attempt>>>);
+
+impl Attempts {
+    fn list(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Attempt>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn by_state(&self, state: &str) -> Option<Arc<Attempt>> {
+        self.list().iter().find(|attempt| attempt.state == state).cloned()
+    }
+
+    fn of_key(&self, key: &str) -> Vec<Arc<Attempt>> {
+        self.list().iter().filter(|attempt| attempt.key == key).cloned().collect()
+    }
+
+    fn remove(&self, attempt: &Arc<Attempt>) {
+        self.list().retain(|known| !Arc::ptr_eq(known, attempt));
+    }
+}
+
+// ---------------------------------------------------------------- `McpOAuth`
+
+/// `McpOAuth`: the sign-ins and the stored tokens of the web MCP servers.
+pub struct McpOAuth {
+    store: OAuthStore,
+    fetch: SharedFetch,
+    open: Opener,
+    attempts: Arc<Attempts>,
+    redirect: tokio::sync::OnceCell<Option<String>>,
+    preferred_port: u16,
+    refreshing: tokio::sync::Mutex<()>,
+}
+
+/// `McpSignInAddressOutcome`.
+pub type AddressOutcome = &'static str;
+
+impl McpOAuth {
+    /// `new McpOAuth(options)`: `open` shows the pages of the sign-ins that have no opener of their own.
+    pub fn new(path: PathBuf, cipher: CipherSource, fetch: SharedFetch, open: Opener) -> Self {
+        Self::with_port(path, cipher, fetch, open, MCP_OAUTH_REDIRECT_PORT)
+    }
+
+    pub fn with_port(path: PathBuf, cipher: CipherSource, fetch: SharedFetch, open: Opener, port: u16) -> Self {
+        Self {
+            store: OAuthStore::new(path, cipher),
+            fetch,
+            open,
+            attempts: Arc::default(),
+            redirect: tokio::sync::OnceCell::new(),
+            preferred_port: port,
+            refreshing: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// The opener of the sign-ins without an opener of their own.
+    pub fn default_opener(&self) -> Opener {
+        Arc::clone(&self.open)
+    }
+
+    /// `redirectUrl`: the listener's address (started on first use).
+    async fn redirect_url(&self) -> Option<String> {
+        self.redirect
+            .get_or_init(|| async {
+                match start_redirect_server(self.preferred_port, Arc::clone(&self.attempts)).await {
+                    Ok(port) => Some(format!("http://127.0.0.1:{port}{REDIRECT_PATH}")),
+                    Err(error) => {
+                        tracing::warn!(target: "mcp-oauth", kind = ?error.kind(), "CodeBot could not listen for MCP sign-ins on this computer.");
+                        None
+                    }
+                }
+            })
+            .await
+            .clone()
+    }
+
+    /// `accessToken(url)`: the stored token, refreshed first when it expires in 60 seconds or less.
+    pub async fn access_token(&self, url: &str) -> Result<Option<String>, Failure> {
+        let Some(key) = mcp_oauth_account_key(url) else { return Ok(None) };
+        let Some(stored) = self.store.read(&key) else { return Ok(None) };
+        let Some(fallback) = stored.get("tokens").and_then(|tokens| tokens["access_token"].as_str()).map(str::to_owned)
+        else {
+            return Ok(None);
+        };
+        if !expiring_soon(&stored, TOKEN_REFRESH_MARGIN_MS) {
+            return Ok(Some(fallback));
+        }
+        let refreshed = tokio::time::timeout(MCP_TOKEN_TIMEOUT, self.refresh(&key)).await;
+        if !matches!(refreshed, Ok(Ok(()))) {
+            return Ok(Some(fallback));
+        }
+        Ok(self.store.read(&key).and_then(|record| record.get("tokens")?["access_token"].as_str().map(str::to_owned)))
+    }
+
+    /// `McpOAuthClientProvider.refresh`: a failure that the server gives for the grant or the client ends the sign-in
+    /// (`lostAt`); other failures keep the token.
+    async fn refresh(&self, key: &str) -> Result<(), Failure> {
+        let _running = self.refreshing.lock().await;
+        let Some(stored) = self.store.read(key) else { return Ok(()) };
+        if !expiring_soon(&stored, TOKEN_REFRESH_MARGIN_MS) {
+            return Ok(());
+        }
+        let tokens = stored.get("tokens").cloned().unwrap_or(Value::Null);
+        let Some(refresh_token) = tokens["refresh_token"].as_str().map(str::to_owned) else { return Ok(()) };
+        let issuer = stored
+            .get("discovery")
+            .and_then(|discovery| discovery["authorizationServerUrl"].as_str())
+            .or_else(|| tokens["issuer"].as_str())
+            .map(str::to_owned);
+        let Some(issuer) = issuer else { return Ok(()) };
+        let Some(client) = stored.get("client").and_then(Value::as_object).cloned() else { return Ok(()) };
+        if client.get("issuer").and_then(Value::as_str).is_some_and(|bound| !issuers_match(bound, &issuer)) {
+            return Ok(());
+        }
+        let metadata = discover_authorization_server(&issuer, &self.fetch).await?;
+        let server_url = normalize_resource(key).unwrap_or_else(|| key.to_owned());
+        let resource = match discover_protected_resource(&server_url, &self.fetch).await {
+            Ok(document) => selected_resource(&server_url, &document).ok().flatten(),
+            Err(_) => None,
+        };
+        let mut form = vec![("grant_type", "refresh_token".to_owned()), ("refresh_token", refresh_token.clone())];
+        if let Some(resource) = &resource {
+            form.push(("resource", resource.clone()));
+        }
+        let endpoint = token_endpoint(&issuer, metadata.as_ref())?;
+        match token_request(&self.fetch, &endpoint, &client, metadata.as_ref(), form).await {
+            Ok(mut fresh) => {
+                if fresh.get("refresh_token").is_none() {
+                    fresh.insert("refresh_token".to_owned(), Value::String(refresh_token));
+                }
+                fresh.insert("issuer".to_owned(), Value::String(issuer));
+                let mut record = self.store.read(key).unwrap_or_default();
+                record.insert("tokens".to_owned(), Value::Object(fresh));
+                record.insert("obtainedAt".to_owned(), json!(now_ms()));
+                record.remove("lostAt");
+                self.store.write(key, record)
+            }
+            Err(failure) => {
+                let client_refused = failure.is("InvalidClientError") || failure.is("UnauthorizedClientError");
+                if !client_refused && !failure.is("InvalidGrantError") {
+                    return Err(failure);
+                }
+                let mut current = self.store.read(key).unwrap_or_default();
+                let same = current.get("tokens").and_then(|tokens| tokens["refresh_token"].as_str())
+                    == Some(refresh_token.as_str());
+                if !same {
+                    return Ok(());
+                }
+                current.remove("tokens");
+                current.remove("obtainedAt");
+                if client_refused {
+                    current.remove("client");
+                }
+                current.insert("lostAt".to_owned(), json!(now_ms()));
+                self.store.write(key, current)?;
+                Err(failure)
+            }
+        }
+    }
+
+    /// `signIn(url, open)`: `None` for an address that cannot sign in.
+    pub fn sign_in(self: &Arc<Self>, url: &str, open: Option<Opener>) -> Option<Arc<OAuthSignIn>> {
+        let key = mcp_oauth_account_key(url)?;
+        let (exchanged, _) = watch::channel(None);
+        let (grant, receiver) = oneshot::channel();
+        let attempt = Arc::new(Attempt {
+            key: key.clone(),
+            state: random_text(32),
+            grant: Mutex::new(Some(grant)),
+            exchanged,
+            flow: Mutex::new(Flow::default()),
+        });
+        self.attempts.list().push(Arc::clone(&attempt));
+        Some(Arc::new(OAuthSignIn {
+            core: Arc::new(SignInCore {
+                oauth: Arc::clone(self),
+                server_url: normalize_resource(&key).unwrap_or_else(|| key.clone()),
+                key,
+                attempt,
+                open: open.unwrap_or_else(|| Arc::clone(&self.open)),
+                grant: tokio::sync::Mutex::new(Some(receiver)),
+            }),
+        }))
+    }
+
+    /// `cancelSignIn(url)`: `true` when a sign-in was running.
+    pub fn cancel_sign_in(&self, url: &str) -> bool {
+        let Some(key) = mcp_oauth_account_key(url) else { return false };
+        let attempts = self.attempts.of_key(&key);
+        for attempt in &attempts {
+            if attempt.flow().refused {
+                continue;
+            }
+            attempt.flow().cancelled = true;
+            attempt.deliver(Grant::Cancelled);
+        }
+        !attempts.is_empty()
+    }
+
+    /// `signInLink(url)`: the page of the newest sign-in.
+    pub fn sign_in_link(&self, url: &str) -> Option<String> {
+        let key = mcp_oauth_account_key(url)?;
+        self.attempts.of_key(&key).iter().rev().find_map(|attempt| attempt.flow().opened_url.clone())
+    }
+
+    /// `receiveSignInAddress(url, address)`: `received`, `invalid` or `ended`.
+    pub fn receive_sign_in_address(&self, url: &str, address: &str) -> AddressOutcome {
+        let Some(page) = self.sign_in_link(url) else { return "ended" };
+        let state = url::Url::parse(&page).ok().and_then(|page| crate::net::query_param(&page, "state"));
+        let Some(attempt) = state.as_deref().and_then(|state| self.attempts.by_state(state)) else { return "ended" };
+        let Some(query) = crate::net::relay_callback_query(address, Some(&attempt.state)) else { return "invalid" };
+        let code = url::form_urlencoded::parse(query.as_bytes())
+            .find(|(name, _)| name == "code")
+            .map(|(_, value)| value.into_owned())
+            .filter(|code| !code.is_empty());
+        let open = attempt.grant.lock().unwrap_or_else(PoisonError::into_inner).is_some();
+        if !open {
+            return "received";
+        }
+        let delivered = match code {
+            Some(code) => attempt.deliver(Grant::Code(code)),
+            None => attempt.deliver(Grant::Refused),
+        };
+        if delivered { "received" } else { "ended" }
+    }
+
+    /// `signedIn(url)`.
+    pub fn signed_in(&self, url: &str) -> bool {
+        let Some(record) = mcp_oauth_account_key(url).and_then(|key| self.store.read(&key)) else { return false };
+        let Some(tokens) = record.get("tokens") else { return false };
+        tokens.get("refresh_token").is_some_and(|token| token.is_string()) || !expiring_soon(&record, 0)
+    }
+
+    /// `needsSignIn(url)`.
+    pub fn needs_sign_in(&self, url: &str) -> bool {
+        let Some(record) = mcp_oauth_account_key(url).and_then(|key| self.store.read(&key)) else { return false };
+        if record.get("tokens").is_some() {
+            return record.get("neededScope").is_some();
+        }
+        record.get("lostAt").is_some() || record.get("app").is_some()
+    }
+
+    /// `signOut(url)`: the sign-in app stays, the rest goes (the token is not revoked yet).
+    pub fn sign_out(&self, url: &str) -> Result<(), Failure> {
+        let Some(key) = mcp_oauth_account_key(url) else { return Ok(()) };
+        self.cancel_sign_in(url);
+        match self.store.read(&key).and_then(|record| record.get("app").cloned()) {
+            Some(app) => self.store.write(&key, Map::from_iter([("app".to_owned(), app)])),
+            None => self.store.clear(&key),
+        }
+    }
+
+    /// `forget(url)`: the record goes.
+    pub fn forget(&self, url: &str) -> Result<(), Failure> {
+        let Some(key) = mcp_oauth_account_key(url) else { return Ok(()) };
+        self.cancel_sign_in(url);
+        self.store.clear(&key)
+    }
+
+    /// The access and refresh tokens that are stored (for the redaction of the server texts).
+    pub fn stored_secrets(&self, url: &str) -> Vec<String> {
+        let Some(record) = mcp_oauth_account_key(url).and_then(|key| self.store.read(&key)) else { return Vec::new() };
+        let tokens = record.get("tokens").cloned().unwrap_or(Value::Null);
+        ["access_token", "refresh_token"].iter().filter_map(|name| tokens[*name].as_str().map(str::to_owned)).collect()
+    }
+}
+
+/// `expiringSoon(record, marginMs)`.
+fn expiring_soon(record: &Map<String, Value>, margin_ms: i64) -> bool {
+    let seconds = record.get("tokens").and_then(|tokens| tokens["expires_in"].as_f64());
+    let obtained = record.get("obtainedAt").and_then(Value::as_f64);
+    let (Some(seconds), Some(obtained)) = (seconds, obtained) else { return false };
+    obtained + seconds * 1000.0 - margin_ms as f64 <= now_ms() as f64
+}
+
+/// `issuersMatch(left, right)`: the same address, a trailing `/` aside.
+fn issuers_match(left: &str, right: &str) -> bool {
+    left.trim_end_matches('/') == right.trim_end_matches('/')
+}
+
+fn random_text(bytes: usize) -> String {
+    let random: Vec<u8> = (0..bytes).map(|_| rand::random::<u8>()).collect();
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random)
+}
+
+/// `pkceChallenge()`: the verifier and its S256 challenge.
+fn pkce() -> (String, String) {
+    use sha2::Digest as _;
+    let verifier = random_text(48);
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
+/// `selectResourceURL(serverUrl, provider, resourceMetadata)`: the `resource` of the document when it covers the
+/// server's address; an error when it names another address.
+fn selected_resource(server_url: &str, document: &Value) -> Result<Option<String>, String> {
+    let Some(resource) = document.get("resource").and_then(Value::as_str) else { return Ok(None) };
+    let (Ok(requested), Ok(configured)) = (url::Url::parse(server_url), url::Url::parse(resource)) else {
+        return Err(resource.to_owned());
+    };
+    if requested.origin() != configured.origin() {
+        return Err(resource.to_owned());
+    }
+    let base = if configured.path().ends_with('/') { configured.path().to_owned() } else { format!("{}/", configured.path()) };
+    let path = if requested.path().ends_with('/') { requested.path().to_owned() } else { format!("{}/", requested.path()) };
+    if !path.starts_with(&base) {
+        return Err(resource.to_owned());
+    }
+    Ok(Some(resource.to_owned()))
+}
+
+/// The authorization server's endpoint, or the SDK's default path.
+fn endpoint_of(issuer: &str, metadata: Option<&Value>, field: &str, default: &str) -> Result<String, Failure> {
+    if let Some(endpoint) = metadata.and_then(|metadata| metadata[field].as_str()) {
+        return Ok(endpoint.to_owned());
+    }
+    url::Url::parse(issuer)
+        .and_then(|issuer| issuer.join(default))
+        .map(String::from)
+        .map_err(|_| Failure::type_error("Invalid URL"))
+}
+
+fn token_endpoint(issuer: &str, metadata: Option<&Value>) -> Result<String, Failure> {
+    endpoint_of(issuer, metadata, "token_endpoint", "/token")
+}
+
+/// The OAuth error class of an error code (`OAUTH_ERRORS` of the SDK).
+fn oauth_error_class(code: &str) -> &'static str {
+    match code {
+        "invalid_request" => "InvalidRequestError",
+        "invalid_client" => "InvalidClientError",
+        "invalid_grant" => "InvalidGrantError",
+        "unauthorized_client" => "UnauthorizedClientError",
+        "unsupported_grant_type" => "UnsupportedGrantTypeError",
+        "invalid_scope" => "InvalidScopeError",
+        "access_denied" => "AccessDeniedError",
+        "server_error" => "ServerError",
+        "temporarily_unavailable" => "TemporarilyUnavailableError",
+        "invalid_client_metadata" => "InvalidClientMetadataError",
+        "invalid_redirect_uri" => "InvalidRedirectUriError",
+        _ => "ServerError",
+    }
+}
+
+/// `parseErrorResponse(response)`: the OAuth error of a refused request, with the status as its code.
+async fn oauth_failure(response: &mut FetchResponse) -> Failure {
+    let status = response.status;
+    let body = response.json().await.unwrap_or(Value::Null);
+    let code = body["error"].as_str().unwrap_or_default().to_owned();
+    let class = if code.is_empty() { "ServerError" } else { oauth_error_class(&code) };
+    let description = body["error_description"].as_str().unwrap_or_default();
+    let message = if description.is_empty() { format!("HTTP {status}") } else { format!("HTTP {status}: {description}") };
+    let message = crate::probe::bounded_error(&codebot_runtime::redaction::redact_text(&message));
+    Failure { code: Some(Code::Number(f64::from(status))), ..Failure::of(class, class, message) }
+}
+
+/// `selectClientAuthMethod(clientInformation, supportedMethods)`.
+fn client_auth_method(client: &Map<String, Value>, metadata: Option<&Value>) -> &'static str {
+    let has_secret = client.get("client_secret").and_then(Value::as_str).is_some_and(|secret| !secret.is_empty());
+    let supported: Vec<&str> = metadata
+        .and_then(|metadata| metadata["token_endpoint_auth_methods_supported"].as_array())
+        .map(|methods| methods.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let own = client.get("token_endpoint_auth_method").and_then(Value::as_str);
+    if supported.is_empty() {
+        return match own {
+            Some("client_secret_basic") if has_secret => "client_secret_basic",
+            Some("none") => "none",
+            _ if has_secret => "client_secret_post",
+            _ => "none",
+        };
+    }
+    if let Some(own) = own
+        && supported.contains(&own)
+    {
+        for method in ["client_secret_basic", "client_secret_post", "none"] {
+            if method == own && (has_secret || method == "none") {
+                return method;
+            }
+        }
+    }
+    if has_secret && supported.contains(&"client_secret_basic") {
+        return "client_secret_basic";
+    }
+    if has_secret && supported.contains(&"client_secret_post") {
+        return "client_secret_post";
+    }
+    "none"
+}
+
+/// One request to the token endpoint (`exchangeAuthorization` / `refreshAuthorization`): the tokens, or the OAuth
+/// error.
+async fn token_request(
+    fetch: &SharedFetch,
+    endpoint: &str,
+    client: &Map<String, Value>,
+    metadata: Option<&Value>,
+    mut form: Vec<(&str, String)>,
+) -> Result<Map<String, Value>, Failure> {
+    let client_id = client.get("client_id").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let secret = client.get("client_secret").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let mut request = FetchRequest { url: endpoint.to_owned(), method: "POST".to_owned(), ..FetchRequest::default() };
+    request.set_header("Content-Type", "application/x-www-form-urlencoded");
+    request.set_header("Accept", "application/json");
+    match client_auth_method(client, metadata) {
+        "client_secret_basic" => {
+            let pair = format!(
+                "{}:{}",
+                url::form_urlencoded::byte_serialize(client_id.as_bytes()).collect::<String>(),
+                url::form_urlencoded::byte_serialize(secret.as_bytes()).collect::<String>()
+            );
+            request.set_header("Authorization", &format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(pair)));
+        }
+        "client_secret_post" => {
+            form.push(("client_id", client_id));
+            form.push(("client_secret", secret));
+        }
+        _ => form.push(("client_id", client_id)),
+    }
+    let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form.iter().map(|(k, v)| (*k, v.as_str()))).finish();
+    request.body = Some(body.into_bytes());
+    let mut response = fetch.fetch(request).await?;
+    if !response.ok() {
+        return Err(oauth_failure(&mut response).await);
+    }
+    let tokens = response.json().await?;
+    let Value::Object(tokens) = tokens else {
+        return Err(Failure::error(text("error.backend.mcpSignInAnswerUnreadable")));
+    };
+    if !tokens.get("access_token").is_some_and(Value::is_string) {
+        return Err(Failure::error(text("error.backend.mcpSignInAnswerUnreadable")));
+    }
+    register_secret(tokens.get("access_token").and_then(Value::as_str));
+    register_secret(tokens.get("refresh_token").and_then(Value::as_str));
+    Ok(tokens)
+}
+
+// ---------------------------------------------------------------- one sign-in (`McpSignIn`)
+
+/// The part of a sign-in that the transport uses as its `authProvider`.
+pub struct SignInCore {
+    oauth: Arc<McpOAuth>,
+    key: String,
+    server_url: String,
+    attempt: Arc<Attempt>,
+    open: Opener,
+    grant: tokio::sync::Mutex<Option<oneshot::Receiver<Grant>>>,
+}
+
+/// `McpSignIn`.
+pub struct OAuthSignIn {
+    core: Arc<SignInCore>,
+}
+
+impl SignInCore {
+    fn flow(&self) -> std::sync::MutexGuard<'_, Flow> {
+        self.attempt.flow()
+    }
+
+    fn record(&self) -> Map<String, Value> {
+        self.oauth.store.read(&self.key).unwrap_or_default()
+    }
+
+    fn save(&self, part: Map<String, Value>) -> Result<(), Failure> {
+        let mut record = self.record();
+        for (field, value) in part {
+            if value.is_null() {
+                record.remove(&field);
+            } else {
+                record.insert(field, value);
+            }
+        }
+        self.oauth.store.write(&self.key, record)
+    }
+
+    /// The discovery of `auth()`: the protected resource metadata, the authorization server and its metadata.
+    async fn discover(&self, resource_metadata_url: Option<&str>) -> Result<(), Failure> {
+        let fetch = &self.oauth.fetch;
+        let resource_metadata = match resource_metadata_url {
+            Some(url) => {
+                let mut request = FetchRequest::get(url);
+                request.set_header("MCP-Protocol-Version", crate::oauth_discovery::LATEST_PROTOCOL_VERSION);
+                match fetch_within_origin(fetch, request).await {
+                    Ok(mut response) if response.ok() => {
+                        response.json().await.ok().filter(is_protected_resource_metadata)
+                    }
+                    Ok(mut response) => {
+                        response.cancel_body();
+                        None
+                    }
+                    Err(_) => None,
+                }
+            }
+            None => discover_protected_resource(&self.server_url, fetch).await.ok(),
+        };
+        let named = resource_metadata
+            .as_ref()
+            .and_then(|metadata| metadata["authorization_servers"].as_array()?.first()?.as_str().map(str::to_owned));
+        let authorization_server = match named {
+            Some(server) => server,
+            None => url::Url::parse(&self.server_url)
+                .and_then(|url| url.join("/"))
+                .map(String::from)
+                .map_err(|_| Failure::type_error("Invalid URL"))?,
+        };
+        let server_metadata = discover_authorization_server(&authorization_server, fetch).await?;
+        let selected = match resource_metadata.as_ref() {
+            Some(document) => match selected_resource(&self.server_url, document) {
+                Ok(selected) => selected,
+                Err(other) => {
+                    self.flow().other_address = other_address(&self.server_url, &other);
+                    return Err(Failure::error(format!(
+                        "Protected resource {other} does not match expected {} (or origin)",
+                        self.server_url
+                    )));
+                }
+            },
+            None => None,
+        };
+        {
+            let mut flow = self.flow();
+            flow.authorization_server = Some(authorization_server.clone());
+            flow.server_metadata = server_metadata;
+            flow.resource_metadata = resource_metadata;
+            flow.resource = selected;
+        }
+        let mut discovery = Map::new();
+        discovery.insert("authorizationServerUrl".to_owned(), Value::String(authorization_server));
+        if let Some(url) = resource_metadata_url {
+            discovery.insert("resourceMetadataUrl".to_owned(), Value::String(url.to_owned()));
+        }
+        self.save(Map::from_iter([("discovery".to_owned(), Value::Object(discovery))]))
+    }
+
+    /// `clientMetadata`: CodeBot as a native app with the listener's address.
+    fn client_metadata(&self, redirect: &str) -> Value {
+        let flow = self.flow();
+        let metadata = flow.server_metadata.as_ref();
+        let methods: Vec<&str> = metadata
+            .and_then(|metadata| metadata["token_endpoint_auth_methods_supported"].as_array())
+            .map(|methods| methods.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let mut body = json!({
+            "client_name": CLIENT_NAME,
+            "redirect_uris": [redirect],
+            "application_type": "native",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+        });
+        if methods.contains(&"none") {
+            body["token_endpoint_auth_method"] = json!("none");
+        } else if methods.contains(&"client_secret_post") && !methods.contains(&"client_secret_basic") {
+            body["token_endpoint_auth_method"] = json!("client_secret_post");
+        }
+        // `#authorizationServerScope()`: the server's scopes when the resource names none.
+        let scope = if flow.resource_metadata.is_none() {
+            metadata.and_then(|metadata| metadata["scopes_supported"].as_array()).map(|scopes| {
+                scopes.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")
+            })
+        } else {
+            None
+        };
+        let scope = scope.filter(|scope| !scope.is_empty());
+        if let Some(scope) = scope.map(|scope| with_offline_access(&scope, metadata).unwrap_or(scope)) {
+            body["scope"] = json!(scope);
+        }
+        body
+    }
+
+    /// `clientInformation()`: the stored app for this listener, else a new registration.
+    async fn client(&self, redirect: &str) -> Result<Map<String, Value>, Failure> {
+        let issuer = self.flow().authorization_server.clone().unwrap_or_default();
+        let stored = self.record().get("client").and_then(Value::as_object).cloned();
+        if let Some(client) = stored {
+            let same_issuer = client.get("issuer").and_then(Value::as_str).is_none_or(|bound| issuers_match(bound, &issuer));
+            let registered = client
+                .get("redirect_uris")
+                .and_then(Value::as_array)
+                .is_some_and(|uris| uris.iter().any(|uri| uri.as_str() == Some(redirect)));
+            if same_issuer && registered {
+                self.flow().record_secret(client.get("client_secret").and_then(Value::as_str));
+                return Ok(client);
+            }
+        }
+        self.register(redirect).await
+    }
+
+    /// `registerClient(...)` through `watchRegistration`: the status and the refusal stay for the probe's text.
+    async fn register(&self, redirect: &str) -> Result<Map<String, Value>, Failure> {
+        let (endpoint, metadata) = {
+            let mut flow = self.flow();
+            flow.registration_pending = true;
+            let metadata = flow.server_metadata.clone();
+            let endpoint = match &metadata {
+                Some(metadata) => metadata["registration_endpoint"].as_str().map(str::to_owned),
+                None => flow
+                    .authorization_server
+                    .as_deref()
+                    .and_then(|server| url::Url::parse(server).ok()?.join("/register").ok())
+                    .map(String::from),
+            };
+            (endpoint, metadata)
+        };
+        let Some(endpoint) = endpoint else {
+            return Err(Failure::error("Incompatible auth server: does not support dynamic client registration"));
+        };
+        let body = self.client_metadata(redirect);
+        let mut request = FetchRequest { url: endpoint, method: "POST".to_owned(), ..FetchRequest::default() };
+        request.set_header("Content-Type", "application/json");
+        request.set_header("Accept", "application/json");
+        request.body = Some(body.to_string().into_bytes());
+        let mut response = self.oauth.fetch.fetch(request).await?;
+        self.flow().registration_status = Some(response.status);
+        if !response.ok() {
+            let failure = oauth_failure(&mut response).await;
+            self.flow().redirect_refused = failure.is("InvalidRedirectUriError");
+            return Err(failure);
+        }
+        let information = response.json().await?;
+        let Value::Object(mut client) = information else {
+            return Err(Failure::error(text("error.backend.mcpSignInAnswerUnreadable")));
+        };
+        if !client.get("client_id").is_some_and(Value::is_string) {
+            return Err(Failure::error(text("error.backend.mcpSignInAnswerUnreadable")));
+        }
+        if !client.get("redirect_uris").is_some_and(Value::is_array) {
+            client.insert("redirect_uris".to_owned(), json!([redirect]));
+        }
+        // `withIssuedSecretMethod`: a secret that the server gave goes with a method that sends it.
+        let has_secret = client.get("client_secret").and_then(Value::as_str).is_some_and(|secret| !secret.is_empty());
+        if has_secret && client.get("token_endpoint_auth_method").and_then(Value::as_str) == Some("none") {
+            let methods = metadata.as_ref().and_then(|metadata| metadata["token_endpoint_auth_methods_supported"].as_array().cloned()).unwrap_or_default();
+            if let Some(method) = ["client_secret_post", "client_secret_basic"].iter().find(|name| methods.iter().any(|method| method.as_str() == Some(**name))) {
+                client.insert("token_endpoint_auth_method".to_owned(), json!(method));
+            }
+        }
+        if let Some(issuer) = self.flow().authorization_server.clone() {
+            client.insert("issuer".to_owned(), Value::String(issuer));
+        }
+        {
+            let mut flow = self.flow();
+            flow.registration_pending = false;
+            flow.registration_status = None;
+            flow.redirect_refused = false;
+            flow.record_secret(client.get("client_secret").and_then(Value::as_str));
+        }
+        self.save(Map::from_iter([("client".to_owned(), Value::Object(client.clone()))]))?;
+        Ok(client)
+    }
+
+    /// `auth(provider, { serverUrl, resourceMetadataUrl, scope })` during a sign-in: the stored refresh token is not
+    /// used, so a new authorization page opens. `Ok(false)` is `REDIRECT`.
+    async fn start(&self, resource_metadata_url: Option<&str>, scope: Option<&str>) -> Result<bool, Failure> {
+        self.discover(resource_metadata_url).await?;
+        let Some(redirect) = self.oauth.redirect_url().await else {
+            return Err(Failure::error(text("error.backend.mcpSignInNoBrowser")));
+        };
+        let client = self.client(&redirect).await?;
+        let (issuer, metadata, resource_scopes, resource) = {
+            let flow = self.flow();
+            let scopes = flow
+                .resource_metadata
+                .as_ref()
+                .and_then(|metadata| metadata["scopes_supported"].as_array())
+                .map(|scopes| scopes.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+                .filter(|scopes| !scopes.is_empty());
+            (flow.authorization_server.clone().unwrap_or_default(), flow.server_metadata.clone(), scopes, flow.resource.clone())
+        };
+        let endpoint = endpoint_of(&issuer, metadata.as_ref(), "authorization_endpoint", "/authorize")?;
+        let mut page = url::Url::parse(&endpoint).map_err(|_| Failure::type_error("Invalid URL"))?;
+        if !is_authorization_url_safe(&page) {
+            return Err(Failure::error(text("error.backend.mcpSignInNotWebPage")));
+        }
+        let (verifier, challenge) = pkce();
+        let client_id = client.get("client_id").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let client_scope = client.get("scope").and_then(Value::as_str).map(str::to_owned);
+        let scope = scope.map(str::to_owned).or(resource_scopes).or(client_scope).filter(|scope| !scope.is_empty());
+        let record = self.record();
+        let needed = record.get("neededScope").and_then(Value::as_str).map(str::to_owned);
+        let granted = record.get("tokens").and_then(|tokens| tokens["scope"].as_str()).map(str::to_owned);
+        let mut scope = scope.map(|scope| with_offline_access(&scope, metadata.as_ref()).unwrap_or(scope));
+        if let Some(needed) = needed
+            && let Some(base) = scope.clone().or(granted)
+        {
+            scope = Some(scope_union(&[&base, &needed]));
+        }
+        {
+            let mut query = page.query_pairs_mut();
+            query.append_pair("response_type", "code");
+            query.append_pair("client_id", &client_id);
+            query.append_pair("code_challenge", &challenge);
+            query.append_pair("code_challenge_method", "S256");
+            query.append_pair("redirect_uri", &redirect);
+            query.append_pair("state", &self.attempt.state);
+            if let Some(scope) = &scope {
+                query.append_pair("scope", scope);
+                if scope.split_whitespace().any(|part| part == "offline_access") {
+                    query.append_pair("prompt", "consent");
+                }
+            }
+            if let Some(resource) = &resource {
+                query.append_pair("resource", resource);
+            }
+        }
+        if page.origin().ascii_serialization() == "https://accounts.google.com"
+            && !crate::net::has_query_param(&page, "access_type")
+        {
+            page.query_pairs_mut().append_pair("access_type", "offline");
+            if !crate::net::has_query_param(&page, "prompt") {
+                page.query_pairs_mut().append_pair("prompt", "consent");
+            }
+        }
+        {
+            let mut flow = self.flow();
+            if flow.abandoned || flow.settled {
+                return Ok(false);
+            }
+            flow.record_secret(Some(&verifier));
+            flow.verifier = Some(verifier);
+            flow.client = Some(client);
+            flow.redirect_uri = Some(redirect);
+            flow.opened_url = Some(page.to_string());
+        }
+        (self.open)(page.to_string()).await.map_err(Failure::error)?;
+        Ok(false)
+    }
+
+    /// The code exchange (`auth(provider, { authorizationCode })`).
+    async fn exchange(&self, code: &str) -> Result<(), Failure> {
+        let (issuer, metadata, client, verifier, redirect, resource) = {
+            let flow = self.flow();
+            (
+                flow.authorization_server.clone(),
+                flow.server_metadata.clone(),
+                flow.client.clone(),
+                flow.verifier.clone(),
+                flow.redirect_uri.clone(),
+                flow.resource.clone(),
+            )
+        };
+        let (Some(issuer), Some(client), Some(verifier), Some(redirect)) = (issuer, client, verifier, redirect) else {
+            return Err(Failure::error(text("error.backend.mcpSignInClientRefused")));
+        };
+        let endpoint = token_endpoint(&issuer, metadata.as_ref())?;
+        let mut form = vec![
+            ("grant_type", "authorization_code".to_owned()),
+            ("code", code.to_owned()),
+            ("code_verifier", verifier),
+            ("redirect_uri", redirect),
+        ];
+        if let Some(resource) = resource {
+            form.push(("resource", resource));
+        }
+        let mut tokens = token_request(&self.oauth.fetch, &endpoint, &client, metadata.as_ref(), form).await?;
+        {
+            let mut flow = self.flow();
+            flow.record_secret(tokens.get("access_token").and_then(Value::as_str));
+            flow.record_secret(tokens.get("refresh_token").and_then(Value::as_str));
+        }
+        tokens.insert("issuer".to_owned(), Value::String(issuer));
+        let mut part = Map::new();
+        part.insert("client".to_owned(), Value::Object(client));
+        part.insert("tokens".to_owned(), Value::Object(tokens));
+        part.insert("obtainedAt".to_owned(), json!(now_ms()));
+        part.insert("lostAt".to_owned(), Value::Null);
+        part.insert("neededScope".to_owned(), Value::Null);
+        self.save(part)
+    }
+
+    /// `abandon()`.
+    fn abandon(&self) {
+        self.flow().abandoned = true;
+        self.attempt.grant.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.attempt.exchanged.send_if_modified(|done| {
+            if done.is_some() {
+                return false;
+            }
+            *done = Some(false);
+            true
+        });
+        self.oauth.attempts.remove(&self.attempt);
+    }
+
+    async fn complete(&self) -> Result<(), Failure> {
+        {
+            let flow = self.flow();
+            if flow.cancelled {
+                return Err(Failure::error(text("error.backend.mcpSignInCancelled")));
+            }
+            if flow.abandoned {
+                return Err(Failure::error(text("error.backend.mcpSignInAbandonedGeneric")));
+            }
+        }
+        let result = self.wait_and_exchange().await;
+        self.abandon();
+        result
+    }
+
+    async fn wait_and_exchange(&self) -> Result<(), Failure> {
+        let receiver = self.grant.lock().await.take();
+        let Some(receiver) = receiver else {
+            return Err(Failure::error(text("error.backend.mcpSignInAbandonedGeneric")));
+        };
+        let grant = match tokio::time::timeout(MCP_SIGN_IN_TIMEOUT, receiver).await {
+            Err(_) => return Err(Failure::error(text("error.backend.mcpSignInTimedOut"))),
+            Ok(Err(_)) => return Err(Failure::error(text("error.backend.mcpSignInAbandonedGeneric"))),
+            Ok(Ok(grant)) => grant,
+        };
+        let code = match grant {
+            Grant::Code(code) => code,
+            Grant::Refused => return Err(Failure::error(text("error.backend.mcpSignInRefused"))),
+            Grant::Cancelled => return Err(Failure::error(text("error.backend.mcpSignInCancelled"))),
+        };
+        self.flow().record_secret(Some(&code));
+        let exchanged = match tokio::time::timeout(MCP_TOKEN_TIMEOUT, self.exchange(&code)).await {
+            Err(_) => Err(Failure::error(text("error.backend.mcpSignInResponseTimedOut"))),
+            Ok(result) => result,
+        };
+        if exchanged.is_err() {
+            self.flow().exchange_failed = true;
+        }
+        let done = exchanged.is_ok();
+        self.attempt.exchanged.send_if_modified(|state| {
+            *state = Some(done);
+            true
+        });
+        if done {
+            self.flow().settled = true;
+            for other in self.oauth.attempts.of_key(&self.key) {
+                if !Arc::ptr_eq(&other, &self.attempt) {
+                    other.flow().settled = true;
+                    other.deliver(Grant::Cancelled);
+                }
+            }
+        }
+        exchanged
+    }
+
+    async fn begin(&self) -> Result<bool, Failure> {
+        {
+            let flow = self.flow();
+            if flow.cancelled || flow.abandoned {
+                return Ok(false);
+            }
+        }
+        let record = self.record();
+        if record.get("tokens").is_some() && record.get("neededScope").is_none() {
+            return Ok(false);
+        }
+        let run = async {
+            if names_authorization_server(&self.server_url, &self.oauth.fetch).await?.is_none() {
+                return Ok(false);
+            }
+            Ok(!self.start(None, None).await?)
+        };
+        match tokio::time::timeout(MCP_TOKEN_TIMEOUT, run).await {
+            Err(_) => Err(Failure::error(text("error.backend.mcpSignInResponseTimedOut"))),
+            Ok(result) => result,
+        }
+    }
+}
+
+impl HttpAuth for SignInCore {
+    /// `tokens()` during a sign-in: the stored access token (the refresh token is not used).
+    fn access_token(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let token = self.record().get("tokens").and_then(|tokens| tokens["access_token"].as_str()).map(str::to_owned);
+            self.flow().record_secret(token.as_deref());
+            token
+        })
+    }
+
+    fn authorize<'a>(&'a self, call: AuthCall<'a>) -> BoxFuture<'a, Result<bool, Failure>> {
+        Box::pin(async move {
+            if self.flow().cancelled {
+                return Err(Failure::error(text("error.backend.mcpSignInCancelled")));
+            }
+            match tokio::time::timeout(MCP_TOKEN_TIMEOUT, self.start(call.resource_metadata_url.as_deref(), call.scope.as_deref())).await {
+                Err(_) => Err(Failure::error(text("error.backend.mcpSignInResponseTimedOut"))),
+                Ok(result) => result,
+            }
+        })
+    }
+}
+
+impl McpSignIn for OAuthSignIn {
+    fn provider(&self) -> Arc<dyn HttpAuth> {
+        Arc::clone(&self.core) as Arc<dyn HttpAuth>
+    }
+
+    fn traffic_fetch(&self, _resource: &str) -> SharedFetch {
+        Arc::clone(&self.core.oauth.fetch)
+    }
+
+    fn begin(&self) -> BoxFuture<'_, Result<bool, Failure>> {
+        Box::pin(self.core.begin())
+    }
+
+    fn complete(&self) -> BoxFuture<'_, Result<(), Failure>> {
+        Box::pin(self.core.complete())
+    }
+
+    fn abandon(&self) {
+        self.core.abandon();
+    }
+
+    fn secrets(&self) -> Vec<String> {
+        self.core.flow().secrets.clone()
+    }
+
+    fn registration_failed(&self) -> bool {
+        self.core.flow().registration_pending
+    }
+
+    fn registration_unsupported(&self) -> bool {
+        let flow = self.core.flow();
+        flow.registration_pending
+            && flow.server_metadata.as_ref().is_some_and(|metadata| metadata["registration_endpoint"].as_str().is_none())
+    }
+
+    fn sign_in_server_missing(&self) -> bool {
+        let flow = self.core.flow();
+        flow.registration_pending
+            && flow.registration_status.is_some()
+            && flow.authorization_server.is_some()
+            && flow.server_metadata.is_none()
+            && flow.resource_metadata.is_none()
+    }
+
+    fn other_address(&self) -> Option<String> {
+        self.core.flow().other_address.clone()
+    }
+
+    fn registration_status(&self) -> Option<u16> {
+        self.core.flow().registration_status
+    }
+
+    fn registration_redirect_refused(&self) -> bool {
+        self.core.flow().redirect_refused
+    }
+
+    fn cancelled(&self) -> bool {
+        self.core.flow().cancelled
+    }
+
+    fn exchange_failed(&self) -> bool {
+        self.core.flow().exchange_failed
+    }
+}
+
+/// `otherAddress`: the server's own https address on the same site, for the text that asks the user to use it.
+fn other_address(requested: &str, resource: &str) -> Option<String> {
+    let requested = url::Url::parse(requested).ok()?;
+    let mut address = url::Url::parse(resource).ok()?;
+    if address.scheme() != "https" || site(address.host_str()?) != site(requested.host_str()?) {
+        return None;
+    }
+    let base = if address.path().ends_with('/') { address.path().to_owned() } else { format!("{}/", address.path()) };
+    if format!("{}/", requested.path()).starts_with(&base) {
+        address.set_path(requested.path());
+    }
+    address.set_query(None);
+    address.set_fragment(None);
+    Some(address.to_string())
+}
+
+/// The last two labels of a host name (a simple stand-in for `getDomain`).
+fn site(host: &str) -> String {
+    let labels: Vec<&str> = host.split('.').collect();
+    labels[labels.len().saturating_sub(2)..].join(".")
+}
+
+/// `isAuthorizationUrlSafe(url)`.
+fn is_authorization_url_safe(url: &url::Url) -> bool {
+    url.scheme() == "https" || (url.scheme() == "http" && crate::net::is_loopback(&crate::net::hostname(url)))
+}
+
+/// `scopeWithOfflineAccess(scope, metadata)`: the scope with `offline_access` when the server offers it.
+fn with_offline_access(scope: &str, metadata: Option<&Value>) -> Option<String> {
+    let offered = metadata
+        .and_then(|metadata| metadata["scopes_supported"].as_array())
+        .is_some_and(|scopes| scopes.iter().any(|scope| scope.as_str() == Some("offline_access")));
+    if !offered || scope.is_empty() || scope.split_whitespace().any(|part| part == "offline_access") {
+        return None;
+    }
+    Some(format!("{scope} offline_access"))
+}
+
+/// `scopeUnion(...scopes)`.
+fn scope_union(scopes: &[&str]) -> String {
+    let mut all: Vec<&str> = Vec::new();
+    for part in scopes.iter().flat_map(|scope| scope.split_whitespace()) {
+        if !all.contains(&part) {
+            all.push(part);
+        }
+    }
+    all.join(" ")
+}
+
+// ---------------------------------------------------------------- the probe's view
+
+/// `Pick<McpOAuthAuthority, "accessToken" | "signIn">` for one probe: a sign-in only with an opener.
+pub struct ProbeAuth {
+    pub oauth: Arc<McpOAuth>,
+    pub open: Option<Opener>,
+}
+
+impl TokenSource for ProbeAuth {
+    fn access_token<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<Option<String>, Failure>> {
+        Box::pin(self.oauth.access_token(url))
+    }
+}
+
+impl ProbeOAuth for ProbeAuth {
+    fn sign_in(&self, url: &str) -> Option<Arc<dyn McpSignIn>> {
+        let open = self.open.clone()?;
+        self.oauth.sign_in(url, Some(open)).map(|sign_in| sign_in as Arc<dyn McpSignIn>)
+    }
+}
+
+// ---------------------------------------------------------------- the listener (`startMcpOAuthRedirectServer`)
+
+async fn start_redirect_server(preferred: u16, attempts: Arc<Attempts>) -> std::io::Result<u16> {
+    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", preferred)).await {
+        Ok(listener) => listener,
+        Err(_) => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?,
+    };
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else { continue };
+            let attempts = Arc::clone(&attempts);
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(EXCHANGE_WAIT + Duration::from_secs(15), serve(stream, &attempts)).await;
+            });
+        }
+    });
+    Ok(port)
+}
+
+async fn serve(mut stream: tokio::net::TcpStream, attempts: &Attempts) {
+    let mut buffer = Vec::new();
+    let head_end = loop {
+        if let Some(index) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break index;
+        }
+        let mut chunk = [0u8; 4096];
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return,
+            Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+        }
+        if buffer.len() > HEADER_LIMIT {
+            return;
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
+    let mut lines = head.split("\r\n");
+    let mut request = lines.next().unwrap_or_default().split(' ');
+    let method = request.next().unwrap_or_default().to_owned();
+    let target = request.next().unwrap_or_default().to_owned();
+    let host = lines
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("host"))
+        .map(|(_, value)| value.trim().to_owned());
+    let (status, key) = answer(&method, &target, host.as_deref(), attempts).await;
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>OpenBot Code</title></head><body style=\"font-family:system-ui;padding:2rem\"><p>{}</p></body></html>",
+        escape_html(&text(key))
+    );
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        _ => "Method Not Allowed",
+    };
+    let mut out = format!(
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+        page.len()
+    );
+    if method != "HEAD" {
+        out.push_str(&page);
+    }
+    let _ = stream.write_all(out.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// `receiveGrant(url, deliver, relayRefusal)`: the status and the text key of the page.
+async fn answer(method: &str, target: &str, host: Option<&str>, attempts: &Attempts) -> (u16, &'static str) {
+    let loopback = host
+        .and_then(|host| url::Url::parse(&format!("http://{host}")).ok())
+        .is_some_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost")));
+    if !loopback {
+        return (403, "error.mcp.redirectByName");
+    }
+    if !matches!(method, "GET" | "HEAD") {
+        return (405, "error.mcp.redirectNotSignIn");
+    }
+    let Some(url) = url::Url::parse("http://127.0.0.1").ok().and_then(|base| base.join(target).ok()) else {
+        return (404, "error.mcp.redirectNotSignIn");
+    };
+    if url.path() != REDIRECT_PATH && url.path() != CALLBACK_PATH {
+        return (404, "error.mcp.redirectNotSignIn");
+    }
+    let state = crate::net::query_param(&url, "state").filter(|state| !state.is_empty());
+    let code = crate::net::query_param(&url, "code").filter(|code| !code.is_empty());
+    if crate::net::query_param(&url, "error").is_some_and(|error| !error.is_empty()) {
+        if let Some(attempt) = state.as_deref().and_then(|state| attempts.by_state(state)) {
+            attempt.deliver(Grant::Refused);
+        }
+        return (400, "error.mcp.redirectRefused");
+    }
+    let (Some(code), Some(state)) = (code, state) else { return (400, "error.mcp.redirectNotSignIn") };
+    let Some(attempt) = attempts.by_state(&state) else { return (400, "error.mcp.redirectNoSignIn") };
+    let mut exchanged = attempt.exchanged.subscribe();
+    if !attempt.deliver(Grant::Code(code)) {
+        return (400, "error.mcp.redirectNoSignIn");
+    }
+    let saved = tokio::time::timeout(EXCHANGE_WAIT, async {
+        loop {
+            if let Some(done) = *exchanged.borrow_and_update() {
+                return done;
+            }
+            if exchanged.changed().await.is_err() {
+                return false;
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    if saved { (200, "error.mcp.redirectSignedIn") } else { (400, "error.mcp.redirectNotSaved") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scopes_and_resources() {
+        assert_eq!(scope_union(&["a b", "b c"]), "a b c");
+        let metadata = json!({ "scopes_supported": ["read", "offline_access"] });
+        assert_eq!(with_offline_access("read", Some(&metadata)).as_deref(), Some("read offline_access"));
+        assert_eq!(with_offline_access("read offline_access", Some(&metadata)), None);
+        let document = json!({ "resource": "https://mcp.example.com/" });
+        assert_eq!(
+            selected_resource("https://mcp.example.com/mcp", &document),
+            Ok(Some("https://mcp.example.com/".to_owned()))
+        );
+        assert!(selected_resource("https://other.example.com/mcp", &document).is_err());
+        let (verifier, challenge) = pkce();
+        assert!(verifier.len() >= 43 && challenge.len() == 43);
+    }
+}

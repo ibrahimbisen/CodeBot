@@ -1,11 +1,13 @@
 //! `src/backend/agent/mcp-gateway.ts` and `src/backend/mcp-handoff-log.ts`: the agent host's MCP servers (the saved
 //! list, the built-in servers, the test and the tool call, the drop reports, the redaction of their secrets).
 //!
-//! This port runs without sign-ins: it is the gateway with `#oauth === null` (`McpOAuthAuthority` and the sign-in
-//! proxy are not ported yet, AGENT-ATTN next). So no server is proxied, every web server is reached at its own
-//! address (without the account fragment), `signIns` reports "not signed in" for every web server, the sign-in app
-//! calls fail with `mcpSignInAppUnavailable`, a sign-in address is "ended", and the sign-in offer is "none".
+//! The OAuth sign-ins are [`crate::oauth::McpOAuth`]: a signed-in web server gets its stored token (refreshed when it
+//! is about to expire) as its `Authorization`. The sign-in proxy is not ported yet (AGENT-ATTN), so no server is
+//! proxied and every web server is reached at its own address (without the account fragment). The sign-in app calls
+//! fail with `mcpSignInAppUnavailable`, and the sign-in offer is "none". Without [`GatewayOptions::oauth`] no server
+//! signs in.
 use crate::Failure;
+use crate::oauth::{McpOAuth, Opener, ProbeAuth};
 use crate::probe::{
     CallOutcome, ProbeEnv, ProbeOAuth, ProbeOutcome, SignInPlace, TokenSource, call_mcp_server_tool,
     inspect_mcp_server, mcp_oauth_account_key,
@@ -142,6 +144,8 @@ pub struct GatewayOptions {
     pub probe: ProbeEnv,
     /// The clock of the saved rows (`new Date().toISOString()`).
     pub now: Arc<dyn Fn() -> String + Send + Sync>,
+    /// `McpOAuth`: the sign-ins of the web servers (`None`: no server signs in).
+    pub oauth: Option<Arc<McpOAuth>>,
 }
 
 /// `McpGateway`.
@@ -216,11 +220,23 @@ impl McpGateway {
                 proxied: false,
             }));
         }
+        let authorization = match (&self.inner.options.oauth, config.transport == "http") {
+            (Some(oauth), true) => oauth.access_token(&config.url).await?,
+            _ => None,
+        };
+        if let Some(token) = authorization.as_deref().filter(|token| !token.is_empty()) {
+            self.state().handoff.record_secret(token);
+        }
         Ok(EndpointAnswer::Endpoint(McpEndpoint {
             url: net::without_mcp_account_fragment(&config.url),
-            authorization: None,
+            authorization,
             proxied: false,
         }))
+    }
+
+    /// The stored tokens for a probe, and a sign-in when an opener is given.
+    fn probe_auth(&self, open: Option<Opener>) -> Option<ProbeAuth> {
+        self.inner.options.oauth.as_ref().map(|oauth| ProbeAuth { oauth: Arc::clone(oauth), open })
     }
 
     async fn github_authorization(&self) -> Result<Option<String>, Failure> {
@@ -280,6 +296,9 @@ impl McpGateway {
                 .any(|row| row.transport == "http" && mcp_oauth_account_key(&row.url).as_ref() == Some(&resource))
         {
             self.state().sign_in_failures.remove(&resource);
+            if let (Some(oauth), Some(removed)) = (&self.inner.options.oauth, &removed) {
+                oauth.forget(&removed.url)?;
+            }
         }
         Ok(list)
     }
@@ -316,15 +335,30 @@ impl McpGateway {
 
     /// `test({ config }, options)`: `{ toolCount, error }`.
     pub async fn test(&self, config: &McpServerConfig, options: TestOptions) -> Result<(u64, Option<String>), Failure> {
+        self.test_with(config, options, None).await
+    }
+
+    /// `test({ config }, { ...options, open })`: an interactive test signs in with `open` (the gateway's browser when
+    /// it is `None`).
+    async fn test_with(
+        &self,
+        config: &McpServerConfig,
+        options: TestOptions,
+        open: Option<Opener>,
+    ) -> Result<(u64, Option<String>), Failure> {
         let config = normalize_mcp_config(config);
         if let Some(error) = mcp_config_error(&config) {
             return Err(Failure::error(error));
         }
         if options.interactive {
-            let outcome = self.probe(&config, None, options.sign_in_place).await?;
+            let open = open.or_else(|| self.inner.options.oauth.as_ref().map(|oauth| oauth.default_opener()));
+            let auth = self.probe_auth(open);
+            let outcome = self.probe(&config, auth.as_ref().map(|auth| auth as &dyn ProbeOAuth), options.sign_in_place).await?;
             return Ok((outcome.tool_count, outcome.error));
         }
-        let outcome = self.probe(&config, None, options.sign_in_place).await?;
+        let auth = if options.stored_credentials { self.probe_auth(None) } else { None };
+        let outcome =
+            self.probe(&config, auth.as_ref().map(|auth| auth as &dyn ProbeOAuth), options.sign_in_place).await?;
         self.refresh_for_tested_tools(&config, &outcome).await?;
         Ok((outcome.tool_count, outcome.error))
     }
@@ -381,7 +415,9 @@ impl McpGateway {
                 return Err(Failure::error(error));
             }
         }
-        let outcome = self.probe(&normalized, None, Some(SignInPlace::Here)).await?;
+        let auth = self.probe_auth(None);
+        let outcome =
+            self.probe(&normalized, auth.as_ref().map(|auth| auth as &dyn ProbeOAuth), Some(SignInPlace::Here)).await?;
         if tested {
             self.refresh_for_tested_tools(&normalized, &outcome).await?;
         }
@@ -398,15 +434,25 @@ impl McpGateway {
         let github =
             if config.id == GITHUB_CONNECTOR_MCP_SERVER_ID { Some(self.github_authorization().await?) } else { None };
         let token = github.map(FixedToken);
-        let oauth = token.as_ref().map(|token| token as &dyn TokenSource);
+        let stored = if token.is_none() && config.transport == "http" { self.probe_auth(None) } else { None };
+        let oauth = match (&token, &stored) {
+            (Some(token), _) => Some(token as &dyn TokenSource),
+            (None, Some(stored)) => Some(stored as &dyn TokenSource),
+            (None, None) => None,
+        };
         call_mcp_server_tool(config, name, arguments, &self.tool_runtimes(), oauth, &self.inner.options.probe).await
     }
 
-    /// `signIn(input)`: the interactive test, then the sign-in failure of the address.
-    pub async fn sign_in(&self, config: &McpServerConfig) -> Result<(u64, Option<String>), Failure> {
+    /// `signIn(input, open)`: the interactive test (the page opens with `open`, else in the browser of this computer),
+    /// then the sign-in failure of the address.
+    pub async fn sign_in(
+        &self,
+        config: &McpServerConfig,
+        open: Option<Opener>,
+    ) -> Result<(u64, Option<String>), Failure> {
         let options =
             TestOptions { interactive: true, stored_credentials: false, sign_in_place: Some(SignInPlace::Here) };
-        let (tool_count, error) = self.test(config, options).await?;
+        let (tool_count, error) = self.test_with(config, options, open).await?;
         let resource = mcp_oauth_account_key(&config.url);
         let enabled = self.servers().list_enabled()?;
         let in_use = resource.as_ref().is_some_and(|resource| {
@@ -439,20 +485,33 @@ impl McpGateway {
     }
 
     /// `cancelSignIn(url)`.
-    pub fn cancel_sign_in(&self, _url: &str) {}
+    pub fn cancel_sign_in(&self, url: &str) {
+        if let Some(oauth) = &self.inner.options.oauth {
+            oauth.cancel_sign_in(url);
+        }
+    }
 
     /// `signInLink(url)`.
-    pub fn sign_in_link(&self, _url: &str) -> Option<String> {
-        None
+    pub fn sign_in_link(&self, url: &str) -> Option<String> {
+        self.inner.options.oauth.as_ref()?.sign_in_link(url)
     }
 
     /// `receiveSignInAddress(url, address)`.
-    pub fn receive_sign_in_address(&self, _url: &str, _address: &str) -> &'static str {
-        "ended"
+    pub fn receive_sign_in_address(&self, url: &str, address: &str) -> &'static str {
+        match &self.inner.options.oauth {
+            Some(oauth) => oauth.receive_sign_in_address(url, address),
+            None => "ended",
+        }
     }
 
     /// `signOut({ mcpServerId })`.
-    pub fn sign_out(&self, _mcp_server_id: &str) -> Result<Vec<Value>, Failure> {
+    pub fn sign_out(&self, mcp_server_id: &str) -> Result<Vec<Value>, Failure> {
+        if let (Some(oauth), Some(row)) = (&self.inner.options.oauth, self.http_row(mcp_server_id)?) {
+            oauth.sign_out(&row.url)?;
+            if let Some(resource) = mcp_oauth_account_key(&row.url) {
+                self.state().sign_in_failures.remove(&resource);
+            }
+        }
         self.sign_ins()
     }
 
@@ -480,7 +539,13 @@ impl McpGateway {
             .list()?
             .into_iter()
             .filter(|row| row.transport == "http")
-            .map(|row| json!({ "mcpServerId": row.id, "signedIn": false, "needsSignIn": false }))
+            .map(|row| {
+                let (signed_in, needs) = match &self.inner.options.oauth {
+                    Some(oauth) => (oauth.signed_in(&row.url), oauth.needs_sign_in(&row.url)),
+                    None => (false, false),
+                };
+                json!({ "mcpServerId": row.id, "signedIn": signed_in, "needsSignIn": needs })
+            })
             .collect())
     }
 
