@@ -17,7 +17,8 @@ use codebot_host::api_routes::app_calls::{TeamAppCalls, TeamMemberPrefs};
 use codebot_host::api_routes::{RouteServices, ServiceFailure};
 use std::collections::HashSet;
 use codebot_host::ports::BoxFuture;
-use codebot_host::api_routes::push::{PushViewer, TeamPush};
+use codebot_host::api_routes::push::{PushViewer, TeamLiveActivity, TeamPush};
+use codebot_agent_host::live_activity::{LiveActivityPorts, LiveActivityPush, LiveActivityShowsOf, LiveViewer};
 use codebot_agent_host::push_notifications::{DESKTOP_USE_MS, Later, PushNotifications, PushPorts, Sent, Viewer};
 use codebot_agent_host::reply_notifications::content::Levels;
 use serde_json::{Value, json};
@@ -84,10 +85,12 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     *push.ports.agents.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(agents));
     let _ = push.ports.session_use.set(Arc::clone(routes.session_use()));
     routes.set_push(Arc::new(PushRoutes(Arc::clone(&push.service))));
+    routes.set_live_activity(Arc::new(LiveActivityRoutes(Arc::clone(&push.live))));
 }
 
 struct SharedPush {
     service: Arc<PushNotifications>,
+    live: Arc<LiveActivityPush>,
     ports: Arc<AppPushPorts>,
 }
 
@@ -104,6 +107,9 @@ fn push_notifications(context: &Context) -> Arc<SharedPush> {
             host: Arc::clone(&host),
         });
         let service = PushNotifications::new(&host, tokio::runtime::Handle::current(), ports.clone(), &context.user_data);
+        let live = LiveActivityPush::new(&host, tokio::runtime::Handle::current(), ports.clone());
+        live.start();
+        service.set_live_activities(Arc::new(LiveActivityShowsOf(Arc::downgrade(&live))));
         service.start();
         // `workflowNotices.on("notice", ...)`.
         let notices = Arc::downgrade(&service);
@@ -120,7 +126,7 @@ fn push_notifications(context: &Context) -> Arc<SharedPush> {
                 }
             })
             .keep();
-        SharedPush { service, ports }
+        SharedPush { service, live, ports }
     })
 }
 
@@ -231,7 +237,7 @@ impl PushPorts for AppPushPorts {
     fn workflow_allows(&self, member_id: &str, protocol: i64, agents: &[Value], graph: &Value, need: &str) -> bool {
         use codebot_host::api_routes::agent_view::{TeamAgents, is_peer_hidden_provider, rank};
         let Some(member) = self.member()(member_id).filter(|member| !member.disabled) else { return false };
-        let hidden = self.hidden_agents(member_id, protocol, agents);
+        let hidden = PushPorts::hidden_agents(self, member_id, protocol, agents);
         let known: HashSet<&str> = agents.iter().filter_map(|agent| agent.get("id")?.as_str()).collect();
         let admin = codebot_team::auth::can_administer_server(Some(member.role));
         let graph_agents = codebot_host::api_routes::workflows::graph_agent_ids(graph);
@@ -271,6 +277,56 @@ impl PushPorts for AppPushPorts {
                 Err(error) => Err(error.to_string()),
             }
         })
+    }
+}
+
+impl LiveActivityPorts for AppPushPorts {
+    fn member_active(&self, member_id: &str) -> bool {
+        PushPorts::member_active(self, member_id)
+    }
+
+    fn hidden_agents(&self, member_id: &str, protocol: i64, agents: &[Value]) -> HashSet<String> {
+        PushPorts::hidden_agents(self, member_id, protocol, agents)
+    }
+
+    fn send(&self, push: Value) -> Sent<'_> {
+        Box::pin(async move {
+            let host_id = self.agents().and_then(|agents| agents.store.lock().identity()).map(|identity| identity.server_id);
+            let Some(host_id) = host_id else {
+                return Err(codebot_host::texts::text("error.auth.hostCredentialUnavailable"));
+            };
+            match self.services.account().send_live_activity_push(&host_id, push).await {
+                Ok(outcome) if outcome == "gone" => Ok("gone"),
+                Ok(_) => Ok("sent"),
+                Err(error) => Err(error.to_string()),
+            }
+        })
+    }
+}
+
+struct LiveActivityRoutes(Arc<LiveActivityPush>);
+
+impl TeamLiveActivity for LiveActivityRoutes {
+    fn register(&self, session_id: &str, viewer: PushViewer, body: &Value) -> Result<(), String> {
+        let registration = codebot_agent_host::live_activity::read_registration(body)?;
+        let viewer = LiveViewer {
+            member_id: viewer.member_id,
+            protocol: viewer.protocol,
+            capabilities: viewer.capabilities.into_iter().collect(),
+        };
+        self.0.register(session_id, viewer, registration)
+    }
+
+    fn remove(&self, session_id: &str) {
+        self.0.remove(session_id);
+    }
+
+    fn disconnected(&self, session_id: &str) {
+        self.0.disconnected(session_id);
+    }
+
+    fn reconnected(&self, session_id: &str) {
+        self.0.reconnected(session_id);
     }
 }
 

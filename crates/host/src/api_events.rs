@@ -215,6 +215,9 @@ impl Inner {
         if let (Some(session_id), Some(push)) = (session_id.as_deref(), self.routes.push()) {
             push.reconnected(session_id);
         }
+        if let (Some(session_id), Some(live)) = (session_id.as_deref(), self.routes.live_activity()) {
+            live.reconnected(session_id);
+        }
         self.send_runtime_snapshot(id);
         self.publish_presence();
         while let Some(message) = incoming.recv().await {
@@ -239,6 +242,9 @@ impl Inner {
         if let Some(session_id) = session_id
             && !session_elsewhere
         {
+            if let Some(live) = self.routes.live_activity() {
+                live.disconnected(&session_id);
+            }
             if let Some(push) = self.routes.push() {
                 push.disconnected(&session_id);
             }

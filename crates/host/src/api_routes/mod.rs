@@ -175,6 +175,7 @@ pub struct RouteServices {
     provider_settings: OnceLock<Arc<dyn provider_settings::TeamProviderSettings>>,
     push: OnceLock<Arc<dyn push::TeamPush>>,
     session_use: Arc<crate::client_use::SessionUse>,
+    live_activity: OnceLock<Arc<dyn push::TeamLiveActivity>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
     mcp_sign_ins: Arc<admin_tools::McpSignInRuns>,
@@ -247,6 +248,15 @@ impl RouteServices {
 
     pub fn push(&self) -> Option<&Arc<dyn push::TeamPush>> {
         self.push.get()
+    }
+
+    /// `options.liveActivityPush`.
+    pub fn set_live_activity(&self, live: Arc<dyn push::TeamLiveActivity>) {
+        let _ = self.live_activity.set(live);
+    }
+
+    pub fn live_activity(&self) -> Option<&Arc<dyn push::TeamLiveActivity>> {
+        self.live_activity.get()
     }
 
     /// `#sessionUse`: when each session last used the Team API.
@@ -372,6 +382,9 @@ impl RouteServices {
                 served.insert(push::PUSH_NOTIFICATION_WORKFLOWS_CAPABILITY.to_string());
             }
         }
+        if self.live_activity.get().is_some() {
+            served.insert(push::LIVE_ACTIVITY_CAPABILITY.to_string());
+        }
         if self.folders.get().is_some() {
             served.insert(folders::AGENT_FOLDERS_CAPABILITY.to_string());
             served.insert(folders::CHANNEL_FOLDERS_CAPABILITY.to_string());
@@ -474,6 +487,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = push::route_push(request, self.push.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = push::route_live_activity(request, self.live_activity.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = folders::route_agent_folders(request, self.folders.get(), view).await? {

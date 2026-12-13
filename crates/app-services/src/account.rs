@@ -228,6 +228,11 @@ pub trait CentralAuth: Send + Sync {
         Err(ServiceError::new(TEXT_HOST_CREDENTIAL_UNAVAILABLE))
     }
 
+    /// `sendLiveActivityPush(hostId, push)`: `"sent"`, or `"gone"` when the phone's activity ended.
+    async fn send_live_activity_push(&self, host_id: &str, push: Value) -> Result<String, ServiceError> {
+        Err(ServiceError::new(TEXT_HOST_CREDENTIAL_UNAVAILABLE))
+    }
+
     // The routes of the relay socket (`signal-ingress.ts`, `messaging-service.ts`; caller MSG3), each with the host's
     // machine token (no token: `error.auth.hostCredentialUnavailable`).
 

@@ -54,7 +54,8 @@ pub trait PushPorts: Send + Sync {
 /// `liveActivityShows(sessionId, subject, alert, startedAt)`: the phone's Live Activity shows the event, so no
 /// notification goes.
 pub trait LiveActivityShows: Send + Sync {
-    fn shows(&self, session_id: &str, subject: &Subject, sound: Option<Option<String>>, started_at_ms: Option<u64>) -> bool;
+    /// `alert`: the sound of the notification that the Live Activity shows in its place (`None`: no alert).
+    fn shows<'a>(&'a self, session_id: &'a str, subject: &'a Subject, alert: Option<String>, started_at_ms: Option<u64>) -> Later<'a, bool>;
 }
 
 /// `PushNotificationSubject`.
@@ -126,9 +127,9 @@ impl Stored {
 }
 
 #[derive(Clone)]
-struct Keys {
-    seal: [u8; 32],
-    tag: [u8; 32],
+pub(crate) struct Keys {
+    pub(crate) seal: [u8; 32],
+    pub(crate) tag: [u8; 32],
 }
 
 struct Registration {
@@ -175,11 +176,11 @@ pub struct PushNotifications {
     live: std::sync::OnceLock<Arc<dyn LiveActivityShows>>,
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
-fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+pub(crate) fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes any key size");
     for part in parts {
         mac.update(part);
@@ -194,7 +195,7 @@ fn keys(secret: &[u8]) -> Keys {
     }
 }
 
-fn base64_url(bytes: &[u8]) -> String {
+pub(crate) fn base64_url(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let a = chunk[0];
@@ -212,7 +213,7 @@ fn base64_url(bytes: &[u8]) -> String {
     text
 }
 
-fn decode_bytes(value: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_bytes(value: &str) -> Option<Vec<u8>> {
     if value.len() % 4 == 1 {
         return None;
     }
@@ -231,7 +232,7 @@ fn decode_bytes(value: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn seal(text: &str, keys: &Keys, nonce: &[u8; NONCE_BYTES]) -> String {
+pub(crate) fn seal(text: &str, keys: &Keys, nonce: &[u8; NONCE_BYTES]) -> String {
     let plain = text.as_bytes();
     let mut body = Vec::with_capacity(NONCE_BYTES + plain.len() + TAG_BYTES);
     body.extend_from_slice(nonce);
@@ -244,7 +245,7 @@ fn seal(text: &str, keys: &Keys, nonce: &[u8; NONCE_BYTES]) -> String {
     base64_url(&body)
 }
 
-fn nonce() -> [u8; NONCE_BYTES] {
+pub(crate) fn nonce() -> [u8; NONCE_BYTES] {
     let mut bytes = [0u8; NONCE_BYTES];
     if getrandom::fill(&mut bytes).is_err() {
         bytes.copy_from_slice(uuid::Uuid::new_v4().as_bytes());
@@ -344,7 +345,7 @@ fn decode_file(parsed: &Value) -> Vec<Stored> {
         .collect()
 }
 
-fn exclusions(capabilities: &HashSet<String>) -> Value {
+pub(crate) fn exclusions(capabilities: &HashSet<String>) -> Value {
     let lacks = |name: &str| !capabilities.contains(name);
     json!({
         "excludeRoutineEvents": lacks("routine-event-markers"),
@@ -866,10 +867,13 @@ impl PushNotifications {
                 let Some(fixed) = content::for_agent_event(&event, &agents, &translate, &level, None, event_channel) else { continue };
                 if !stored.android {
                     let started_at = stored.value.get("liveActivityStartedAt").and_then(Value::as_f64).map(|at| (at * 1_000.0) as u64);
-                    let sound = Some(stored.sound());
-                    if str_of(&event, "type") != Some("error")
-                        && self.live.get().is_some_and(|live| live.shows(&stored.session_id, &subject, sound, started_at))
-                    {
+                    let shown = match self.live.get() {
+                        Some(live) if str_of(&event, "type") != Some("error") => {
+                            live.shows(&stored.session_id, &subject, stored.sound(), started_at).await
+                        }
+                        _ => false,
+                    };
+                    if shown {
                         continue;
                     }
                     if stored.token().is_none() {

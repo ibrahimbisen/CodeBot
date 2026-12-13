@@ -12,6 +12,9 @@ pub const PUSH_NOTIFICATION_THREADS_CAPABILITY: &str = "push-notification-thread
 pub const PUSH_NOTIFICATION_WORKFLOWS_CAPABILITY: &str = "push-notification-workflows-v1";
 pub const COMPUTER_ACTIVITY_CAPABILITY: &str = "computer-activity-v1";
 const COMPUTER_ACTIVITY_ROUTE: &str = "/v1/client/activity";
+pub const LIVE_ACTIVITY_CAPABILITY: &str = "live-activity-push-v1";
+const LIVE_ACTIVITY_REGISTER: &str = "/v1/live-activity/registration";
+const LIVE_ACTIVITY_REMOVE: &str = "/v1/live-activity/registration/remove";
 
 pub const CAPABILITIES: &[&str] = &[
     PUSH_NOTIFICATIONS_CAPABILITY,
@@ -96,5 +99,42 @@ pub async fn route_push(request: &RouteRequest<'_>, port: Option<&Arc<dyn TeamPu
     if !port.register(session_id, viewer, route.android, &body) {
         return Err(unsupported());
     }
+    Ok(Some(RouteAnswer::Json(200, json!({}))))
+}
+
+/// The Live Activities of the phones (`LiveActivityPushService`).
+pub trait TeamLiveActivity: Send + Sync {
+    /// `register(sessionId, viewer, registration(body))`: an error is the text of a refused registration.
+    fn register(&self, session_id: &str, viewer: PushViewer, body: &Value) -> Result<(), String>;
+    fn remove(&self, session_id: &str);
+    fn disconnected(&self, session_id: &str);
+    fn reconnected(&self, session_id: &str);
+}
+
+/// `routeLiveActivityPush`.
+pub async fn route_live_activity(
+    request: &RouteRequest<'_>,
+    port: Option<&Arc<dyn TeamLiveActivity>>,
+) -> Result<Option<RouteAnswer>, HttpError> {
+    if request.method != "POST" || (request.path != LIVE_ACTIVITY_REGISTER && request.path != LIVE_ACTIVITY_REMOVE) {
+        return Ok(None);
+    }
+    let Some(port) = port.filter(|_| request.has(LIVE_ACTIVITY_CAPABILITY)) else {
+        return Err(HttpError::new(400, text("error.team.liveActivityUnsupported")));
+    };
+    let body = Value::Object(request.body()?);
+    let Some(session_id) = request.session_id() else {
+        return Err(HttpError::new(400, text("error.team.liveActivityUnsupported")));
+    };
+    if request.path == LIVE_ACTIVITY_REMOVE {
+        port.remove(session_id);
+        return Ok(Some(RouteAnswer::Json(200, json!({}))));
+    }
+    let viewer = PushViewer {
+        member_id: request.member.id.clone(),
+        protocol: request.protocol,
+        capabilities: request.capabilities().iter().cloned().collect(),
+    };
+    port.register(session_id, viewer, &body).map_err(|message| HttpError::new(400, message))?;
     Ok(Some(RouteAnswer::Json(200, json!({}))))
 }

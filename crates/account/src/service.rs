@@ -125,6 +125,10 @@ impl AccountService for CentralAuth {
         CentralAuth::send_push_notification(self, host_id, &request).await.map(str::to_string).map_err(service_error)
     }
 
+    async fn send_live_activity_push(&self, host_id: &str, push: Value) -> Result<String, ServiceError> {
+        CentralAuth::send_live_activity_push(self, host_id, &push).await.map(str::to_string).map_err(service_error)
+    }
+
     async fn issue_webhook_route(&self, host_id: &str) -> Result<String, ServiceError> {
         CentralAuth::issue_webhook_route(self, host_id).await.map_err(service_error)
     }

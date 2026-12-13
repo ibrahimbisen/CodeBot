@@ -892,6 +892,9 @@ impl Inner {
                 }
                 Effect::RevokeRemoteScreenMember { member_id } => self.screen.revoke_member(member_id).await,
                 Effect::RevokeRemoteScreenSession { session_id } => {
+                    if let Some(live) = self.routes.live_activity() {
+                        live.remove(&session_id);
+                    }
                     if let Some(push) = self.routes.push() {
                         push.remove(&session_id);
                     }

@@ -57,6 +57,7 @@ pub mod storage_files;
 pub mod mailbox;
 pub mod ports;
 pub mod profile;
+pub mod live_activity;
 pub mod push_notifications;
 pub mod providers;
 pub mod reads;

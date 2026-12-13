@@ -176,19 +176,28 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   cancels and ends the MCP sign-ins of the servers they manage (`mcp-sign-in-v1`). The Mac's MCP gateway does
   not open a sign-in page yet, so a sign-in that needs one ends with "sign-in required".
 - Push notifications to phones (`push-notifications-v1`, `push-notifications-android-v1`,
-  `push-notification-threads-v1`). The host seals each notification with the phone's key and sends it
-  through the account service (`/v2/remote/hosts/<host id>/notification` and `/android-notification`), with
-  the host's machine token. The Mac needs no APNs or FCM keys; the account service has them. The phones are
-  kept in `codebot-push-notifications-v1.json`.
+  `push-notification-threads-v1`, `push-notification-workflows-v1`, `computer-activity-v1`). The host seals each
+  notification with the phone's key and sends it through the account service
+  (`/v2/remote/hosts/<host id>/notification` and `/android-notification`), with the host's machine token. The Mac
+  needs no APNs or FCM keys; the account service has them. The phones are kept in
+  `codebot-push-notifications-v1.json`. Besides the agent events, a phone gets the workflow approvals and results, an
+  agent's wait for a provider sign-in, and the leftover reminder of its member. No notification goes while the member
+  used another client of the Team API, or another computer (`computer-activity-v1`), in the last 30 seconds, or while
+  the owner uses this Mac and the app has the focus or shows the event as a desktop notification.
+- Live Activities (`live-activity-push-v1`): an iPhone registers the push token of its Live Activity. While the phone
+  app is away, the host sends the activity's state (the island of the member: a question, an approval, a browser step,
+  a failure, the working agents or the unread replies) and its end through the account service
+  (`/v2/remote/hosts/<host id>/live-activity`). A notification that the activity shows is not sent. The phone starts
+  the activity itself; the host has no push-to-start token.
 - Storage (`storage-v1`, `storage-disk-v1`, `storage-user-files-v1`, `storage-channel-v1`). A member sees
   the storage of visible agents, the files of visible channels, and the workflow tags of the workflows they
   see.
 - Providers administration (`providers-v1` to `providers-v8`, `custom-provider-harness-v1`,
   `custom-provider-edit-v1`, `custom-provider-harness-choice-v1`): sign-in codes, API keys, provider
   runtimes and custom providers, for admins. Also sign-out, usage resets, provider on/off, the host
-  provider environment and instances, and the detection settings and scans
+  provider environment and instances, the detection settings and scans, and the default provider and model
   (`provider-sign-out-v1`, `provider-usage-reset-v1`, `provider-use-v1`, `provider-environment-v1`,
-  `provider-instances-v1`, `provider-detection-v1`).
+  `provider-instances-v1`, `provider-detection-v1`, `provider-default-v1`).
 - Folders: the agent folders (`agent-folders-v1`) and channel folders (`channel-folders-v1`) for admins,
   and the Library folders (`library-folders-v1`) of the agents and workflows each member sees.
 - Workflows, the vault, the host settings (time zone, personality, turn limits, Signal home) and the host
@@ -225,10 +234,9 @@ the member as sender, reads are per member, and the agent access levels (Server 
 are checked. A member does not see an agent with access "none", or a channel with only such agents, in
 answers or live events.
 
-The Mac does not serve yet (the capability is not listed, so the clients hide the feature): Live
-Activities, the workflow and computer activity push options, the provider accounts and host sign-in
-(`provider-accounts-*`, `provider-host-sign-in-v1`) and the default provider. The provider accounts and host
-sign-in need provider sign-in in the Mac's agent service, which it does not have yet.
+The Mac does not serve yet (the capability is not listed, so the clients hide the feature): the provider
+accounts and host sign-in (`provider-accounts-*`, `provider-host-sign-in-v1`). They need provider sign-in in the
+Mac's agent service, which it does not have yet.
 
 ### The Mac as a client
 

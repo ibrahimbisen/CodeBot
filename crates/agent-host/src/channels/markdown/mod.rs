@@ -7,9 +7,9 @@
 //! Strings are UTF-8 and every index is a byte offset; where `marked` counts UTF-16 units the port counts them too
 //! (`utf16_len`, `slice_units`). A JS regex without `u` sees an astral char as two units; the port sees one char, which
 //! only differs for the char before an `em`/`strong` delimiter (it is taken as the lone surrogate JS has there).
-mod ext;
+pub(crate) mod ext;
 mod lexer;
-mod re;
+pub(crate) mod re;
 mod rules;
 
 pub use lexer::{Token, lex, skeleton};

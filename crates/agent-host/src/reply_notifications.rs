@@ -738,7 +738,7 @@ mod summary {
 
     /// `cleanAgentMessageText`: the Codex file citations (`:codex-file-citation{...}`) are not rewritten into links
     /// here; a message that has one keeps it (the preview then shows the mark, as the markdown text would).
-    fn clean(text: &str) -> String {
+    pub(super) fn clean(text: &str) -> String {
         if !text.contains('\u{e200}') {
             return text.to_owned();
         }
@@ -917,6 +917,12 @@ mod summary {
 }
 
 use summary::message_summary;
+pub(crate) use summary::{hide_redaction_marks, message_summary as summary_of};
+
+/// `cleanAgentMessageText(text)`: the internal citation marks go (the Codex file citations stay, see `summary`).
+pub(crate) fn clean_agent_message_text(text: &str) -> String {
+    summary::clean(text)
+}
 
 #[cfg(test)]
 mod tests;
