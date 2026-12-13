@@ -1058,6 +1058,82 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+const SAVED_CHAT_TITLE_UNITS: usize = 400;
+
+fn short_saved_text(value: Option<&str>) -> Option<String> {
+    let text = value?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    if text.encode_utf16().count() <= SAVED_CHAT_TITLE_UNITS {
+        return Some(text);
+    }
+    let mut out = String::new();
+    let mut units = 0;
+    for character in text.chars() {
+        units += character.len_utf16();
+        if units > SAVED_CHAT_TITLE_UNITS - 1 {
+            break;
+        }
+        out.push(character);
+    }
+    out.push('\u{2026}');
+    Some(out)
+}
+
+pub fn saved_chats(config: &Path, home: &Path, cwd: &str, limit: usize) -> Value {
+    let config = config.to_string_lossy().into_owned();
+    let place = SessionPlace::new(Some(&config), &home.to_string_lossy(), None);
+    let rows: Vec<Value> = list_sessions(&place, cwd, limit, 0)
+        .into_iter()
+        .filter_map(|info| {
+            let first_prompt = short_saved_text(info.first_prompt.as_deref());
+            let title = short_saved_text(info.custom_title.as_deref())
+                .or_else(|| short_saved_text(Some(&info.summary)))
+                .or_else(|| first_prompt.clone())?;
+            Some(serde_json::json!({
+                "sessionId": info.session_id,
+                "title": title,
+                "firstPrompt": first_prompt,
+                "updatedAt": info.last_modified,
+                "createdAt": info.created_at,
+                "gitBranch": short_saved_text(info.git_branch.as_deref()),
+            }))
+        })
+        .collect();
+    Value::Array(rows)
+}
+
+pub fn saved_chat_history(config: &Path, cwd: &str, session_id: &str) -> Value {
+    let Some(path) = crate::history_scan::find_transcript(session_id, Some(cwd), Some(config), None) else {
+        return Value::Array(Vec::new());
+    };
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Value::Array(Vec::new());
+    };
+    let rows: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|row| {
+            matches!(row.get("type").and_then(Value::as_str), Some("user" | "assistant"))
+                && row.get("isSidechain") != Some(&Value::Bool(true))
+                && row.get("isMeta") != Some(&Value::Bool(true))
+                && row.get("message").is_some_and(Value::is_object)
+                && row.get("uuid").and_then(Value::as_str).is_some()
+        })
+        .collect();
+    let messages: Vec<crate::history::SessionMessage<'_>> = rows
+        .iter()
+        .map(|row| crate::history::SessionMessage {
+            kind: row.get("type").and_then(Value::as_str).unwrap_or_default(),
+            uuid: row.get("uuid").and_then(Value::as_str).unwrap_or_default(),
+            message: &row["message"],
+            timestamp: row.get("timestamp").and_then(Value::as_str),
+        })
+        .collect();
+    Value::Array(crate::history::history_fragments(&messages, true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

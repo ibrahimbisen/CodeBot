@@ -316,6 +316,7 @@ export function ConversationThread() {
             }
             context={contextUsageView(current().threads.contextState)}
             onCompactContext={current().threads.onCompactContext}
+            onNewChat={current().threads.header.canStartNew ? current().threads.header.onNew : undefined}
             waitsForAnswer={props.prompt !== undefined || props.browserTakeover !== undefined}
             attention={attention()}
             messageCard={(message, quote) =>

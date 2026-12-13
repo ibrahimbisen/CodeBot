@@ -33,6 +33,15 @@ impl AgentService for AgentHost {
         Ok(on_agent_thread(self, move |host| async move { crate::slash_commands::list(&host, &input).await }).await?)
     }
 
+    async fn list_resumable_sessions(&self, agent_id: &str) -> Result<Value, ServiceError> {
+        let agent_id = agent_id.to_string();
+        Ok(on_agent_thread(self, move |host| async move { crate::slash_sessions::list(&host, &agent_id).await }).await?)
+    }
+
+    async fn resume_agent_session(&self, input: Value) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { crate::slash_sessions::resume(&host, &input).await }).await?)
+    }
+
     // ---------- storage and exports (STORAGE: `maintenance:export-*`, `storage:*`) ----------
 
     /// `readConversation(agentId)` (`ConversationReader.read`).

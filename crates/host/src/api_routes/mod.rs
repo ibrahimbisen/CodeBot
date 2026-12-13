@@ -39,6 +39,7 @@ pub mod provider_settings;
 pub mod push;
 pub mod providers;
 pub mod sign_in_relay;
+pub mod slash_commands;
 pub mod threads;
 pub mod vault;
 pub mod workflows;
@@ -419,6 +420,9 @@ impl RouteServices {
             if app.has("explorer:roots") {
                 served.insert(projects::EXPLORER_CAPABILITY.to_string());
             }
+            if slash_commands::served(app.as_ref()) {
+                served.insert(slash_commands::CAPABILITY.to_string());
+            }
         }
         if self.providers.get().is_some() {
             served.extend(providers::CAPABILITIES.iter().map(|name| (*name).to_string()));
@@ -604,6 +608,9 @@ impl RouteServices {
         }
         let shown_workflows = async || admin_tools::visible_workflow_ids(self.workflows.get(), request, view).await;
         if let Some(answer) = folders::route_library_folders(request, self.library.get(), view, shown_workflows).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = slash_commands::route_slash_commands(request, app, view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = admin_tools::route_skills(request, app, view).await? {

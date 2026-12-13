@@ -559,12 +559,47 @@ pub struct CodexRuntimeClient {
     stopping: Arc<AtomicBool>,
     /// The server requests answered since the stream last looked ([`watch_cancellations`]).
     answered: Arc<Mutex<HashSet<String>>>,
+    codex_home: std::path::PathBuf,
 }
 
 impl CodexRuntimeClient {
     pub fn new(config: codebot_providers::codex::CodexConfig) -> Self {
+        let codex_home = crate::codex_commands::codex_home(&config.extra_env);
         let (client, events) = codebot_providers::codex::CodexClient::new(config);
-        Self { client, events: Mutex::new(Some(events)), stopping: Arc::default(), answered: Arc::default() }
+        Self { client, events: Mutex::new(Some(events)), stopping: Arc::default(), answered: Arc::default(), codex_home }
+    }
+
+    async fn send(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value, ClientFailure> {
+        match timeout {
+            Some(timeout) => self.client.request_with_timeout(method, params, timeout).await,
+            None => self.client.request(method, params).await,
+        }
+        .map_err(codex_failure)
+    }
+
+    async fn with_commands(&self, mut params: Value) -> Value {
+        let Some(name) = params.get("input").and_then(crate::codex_commands::first_command) else {
+            return params;
+        };
+        let cwd = params.get("cwd").and_then(Value::as_str).map(str::to_string);
+        let home = self.codex_home.clone();
+        let read_cwd = cwd.clone();
+        let prompts = tokio::task::spawn_blocking(move || crate::codex_commands::prompts(&home, read_cwd.as_deref()))
+            .await
+            .unwrap_or_default();
+        let skills = if crate::codex_commands::needs_skills(&name, &prompts) {
+            let request = json!({ "cwds": cwd.iter().collect::<Vec<_>>() });
+            match self.send(crate::codex_commands::SKILLS_METHOD, request, Some(Duration::from_secs(5))).await {
+                Ok(answer) => crate::codex_commands::skill_rows(&answer).into_iter().map(|(name, _, _)| name).collect(),
+                Err(_) => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        if let Some(input) = params.get_mut("input") {
+            crate::codex_commands::rewrite_input(input, &prompts, &skills);
+        }
+        params
     }
 }
 
@@ -651,11 +686,20 @@ impl RuntimeClient for CodexRuntimeClient {
     }
 
     async fn request(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value, ClientFailure> {
-        match timeout {
-            Some(timeout) => self.client.request_with_timeout(method, params, timeout).await,
-            None => self.client.request(method, params).await,
+        match method {
+            crate::codex_commands::PROMPTS_METHOD => {
+                let home = self.codex_home.clone();
+                let cwd = params.get("cwd").and_then(Value::as_str).map(str::to_string);
+                tokio::task::spawn_blocking(move || crate::codex_commands::prompt_rows(&home, cwd.as_deref()))
+                    .await
+                    .map_err(|error| ClientFailure::Other(error.to_string()))
+            }
+            "turn/start" | "turn/steer" => {
+                let params = self.with_commands(params).await;
+                self.send(method, params, timeout).await
+            }
+            _ => self.send(method, params, timeout).await,
         }
-        .map_err(codex_failure)
     }
 
     fn notify(&self, method: &str, params: Option<Value>) {

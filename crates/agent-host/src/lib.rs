@@ -20,6 +20,8 @@ pub mod analytics; // RT-WIRE3-B
 pub mod skill_learning; // GAPS2
 pub mod skill_suggestion; // GAPS2
 pub mod slash_commands;
+pub mod slash_sessions;
+pub mod codex_commands;
 pub mod session_settings;
 pub mod agent_thread;
 pub mod attention;

@@ -615,6 +615,26 @@ impl ClaudeAgentClient {
                 .await
                 .map_err(|error| other(error.to_string()))
             }
+            "codebot/claudeSessions/list" => {
+                let cwd = options::str_param(&params, "cwd").ok_or_else(|| other("cwd is required."))?.to_string();
+                let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(100).clamp(1, 500) as usize;
+                let config = self.inner.config_directory();
+                let home = self.inner.host.os_home();
+                tokio::task::spawn_blocking(move || crate::sessions::saved_chats(&config, &home, &cwd, limit))
+                    .await
+                    .map_err(|error| other(error.to_string()))
+            }
+            "codebot/claudeSessions/history" => {
+                let cwd = options::str_param(&params, "cwd").ok_or_else(|| other("cwd is required."))?.to_string();
+                let session = options::str_param(&params, "sessionId").ok_or_else(|| other("sessionId is required."))?.to_string();
+                if !is_uuid(&session) {
+                    return Err(ClaudeFailure::MissingSession(session));
+                }
+                let config = self.inner.config_directory();
+                tokio::task::spawn_blocking(move || crate::sessions::saved_chat_history(&config, &cwd, &session))
+                    .await
+                    .map_err(|error| other(error.to_string()))
+            }
             "thread/start" => {
                 let thread_id = new_uuid();
                 let config = options::read_thread_config(&params, self.inner.host.chrome()).map_err(other)?;

@@ -30,6 +30,8 @@ const UPDATED_METHOD: &str = "codebot/slashCommands/updated";
 const PROBE_METHOD: &str = "codebot/slashCommands/probe";
 const CUSTOM_METHOD: &str = "codebot/slashCommands/custom";
 const CLAUDE_ENGINE: &str = "claude";
+const CODEX_ENGINE: &str = "codex";
+const CODEX_SKILLS_TIMEOUT: Duration = Duration::from_secs(5);
 const CUSTOM_LISTING_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 const PENDING_REPORT_LIMIT: usize = 50;
@@ -146,6 +148,7 @@ struct State {
     probing: bool,
     queued: Option<String>,
     pending: VecDeque<(String, SharedClient, Notification)>,
+    codex_version: Option<String>,
 }
 
 /// The slash commands of one agent host.
@@ -714,6 +717,100 @@ async fn claude_custom(host: &Arc<AgentHost>, agent: &Value) -> CustomListing {
     }
 }
 
+fn codex_running_client(host: &Arc<AgentHost>, agent: &Value) -> Option<Arc<dyn crate::providers::client::RuntimeClient>> {
+    let providers = host.providers();
+    providers
+        .client_for_agent(agent)
+        .or_else(|| providers.current_client(CODEX_ENGINE))
+        .and_then(|shared| providers.runtime_client(&shared))
+}
+
+fn codex_row(name: &str, description: &str, argument_hint: &str, aliases: Vec<String>, terminal_only: bool, skill: bool) -> Row {
+    Row {
+        name: name.to_string(),
+        description: cut_utf16(description, LIMIT_DESCRIPTION),
+        argument_hint: cut_utf16(argument_hint, LIMIT_ARGUMENT_HINT),
+        aliases,
+        builtin: true,
+        terminal_only,
+        skill,
+    }
+}
+
+async fn codex_entries(host: &Arc<AgentHost>, agent: &Value) -> Vec<Value> {
+    use crate::codex_commands::{BUILTINS, PROMPT_PREFIX, PROMPTS_METHOD, SKILLS_METHOD};
+    let cwd = crate::engine_routes::workspace::agent_working_directory(host, agent)
+        .as_str()
+        .filter(|cwd| !cwd.is_empty())
+        .map(str::to_string);
+    let client = codex_running_client(host, agent);
+    let prompts = match &client {
+        Some(client) => client
+            .request(PROMPTS_METHOD, json!({ "cwd": cwd }), Some(CUSTOM_LISTING_TIMEOUT))
+            .await
+            .unwrap_or(Value::Null),
+        None => {
+            let home = codebot_providers::cli_env::process_codex_home_directory();
+            let cwd = cwd.clone();
+            tokio::task::spawn_blocking(move || crate::codex_commands::prompt_rows(&home, cwd.as_deref()))
+                .await
+                .unwrap_or(Value::Null)
+        }
+    };
+    let skills = match client.as_ref().filter(|client| client.running()) {
+        Some(client) => {
+            let request = json!({ "cwds": cwd.iter().collect::<Vec<_>>() });
+            match client.request(SKILLS_METHOD, request, Some(CODEX_SKILLS_TIMEOUT)).await {
+                Ok(answer) => crate::codex_commands::skill_rows(&answer),
+                Err(_) => Vec::new(),
+            }
+        }
+        None => Vec::new(),
+    };
+    let mut names: HashSet<String> = HashSet::new();
+    let mut entries = Vec::new();
+    let builtin_names: HashSet<&str> =
+        BUILTINS.iter().flat_map(|builtin| std::iter::once(builtin.name).chain(builtin.aliases.iter().copied())).collect();
+    for prompt in prompts.as_array().into_iter().flatten() {
+        let Some(name) = prompt.get("name").and_then(Value::as_str) else { continue };
+        let full = format!("{PROMPT_PREFIX}{name}");
+        if !valid_name(&full) || !names.insert(full.clone()) {
+            continue;
+        }
+        let aliases = if builtin_names.contains(name) || names.contains(name) { Vec::new() } else { vec![name.to_string()] };
+        let row = codex_row(
+            &full,
+            text(prompt, "description").unwrap_or_default(),
+            text(prompt, "argumentHint").unwrap_or_default(),
+            aliases,
+            false,
+            false,
+        );
+        let source = custom_source(text(prompt, "source").unwrap_or("user"));
+        let description = row.description.clone();
+        entries.push(entry(CODEX_ENGINE, &row, Attribution { source, plugin: None, description }, true));
+    }
+    for (name, description, source) in skills {
+        if builtin_names.contains(name.as_str()) || !valid_name(&name) || !names.insert(name.clone()) {
+            continue;
+        }
+        let row = codex_row(&name, &description, "", Vec::new(), false, true);
+        let description = row.description.clone();
+        entries.push(entry(CODEX_ENGINE, &row, Attribution { source, plugin: None, description }, true));
+    }
+    for builtin in BUILTINS {
+        if !names.insert(builtin.name.to_string()) {
+            continue;
+        }
+        let aliases = builtin.aliases.iter().map(|alias| alias.to_string()).collect();
+        let row = codex_row(builtin.name, builtin.description, "", aliases, builtin.terminal_only, false);
+        let description = row.description.clone();
+        entries.push(entry(CODEX_ENGINE, &row, Attribution { source: "builtin", plugin: None, description }, false));
+    }
+    entries.truncate(LIMIT_COMMANDS);
+    entries
+}
+
 /// `listSlashCommands(input)`: the `SlashCommandList` of a chat.
 pub async fn list(host: &Arc<AgentHost>, input: &Value) -> AgentResult<Value> {
     let agent_id = text(input, "agentId").unwrap_or_default().to_string();
@@ -728,6 +825,17 @@ pub async fn list(host: &Arc<AgentHost>, input: &Value) -> AgentResult<Value> {
     }
     let provider = text(&agent, "provider").unwrap_or_default().to_string();
     let engine = codebot_runtime::thread_lifecycle::provider::session_settings_identity(&agent);
+    if provider == CODEX_ENGINE {
+        let version = {
+            let state = lock(&host.slash_commands().state);
+            state.codex_version.clone()
+        };
+        let commands = codex_entries(host, &agent).await;
+        return Ok(json!({
+            "agentId": agent_id, "taskId": task_id, "provider": provider, "origin": "saved",
+            "engineVersion": version, "commands": commands,
+        }));
+    }
     let commands = host.slash_commands();
     let (live, saved) = {
         let mut state = lock(&commands.state);
@@ -883,6 +991,7 @@ fn provider_status(host: &Arc<AgentHost>, status: &Value) {
                 .iter()
                 .find(|provider| text(provider, "id") == Some(CLAUDE_ENGINE))
         });
+    codex_status(host, status);
     let Some(claude) = claude.filter(|claude| text(claude, "state") == Some("available")) else {
         return;
     };
@@ -890,6 +999,27 @@ fn provider_status(host: &Arc<AgentHost>, status: &Value) {
         return;
     };
     probe_claude(host, version.to_string());
+}
+
+fn codex_status(host: &Arc<AgentHost>, status: &Value) {
+    let version = status
+        .get("providers")
+        .and_then(Value::as_array)
+        .and_then(|providers| providers.iter().find(|provider| text(provider, "id") == Some(CODEX_ENGINE)))
+        .filter(|codex| text(codex, "state") == Some("available"))
+        .and_then(|codex| text(codex, "version"))
+        .filter(|version| !version.is_empty() && version.len() <= 80)
+        .map(str::to_string);
+    let Some(version) = version else { return };
+    let changed_version = {
+        let mut state = lock(&host.slash_commands().state);
+        let changed_version = state.codex_version.as_deref() != Some(version.as_str());
+        state.codex_version = Some(version);
+        changed_version
+    };
+    if changed_version {
+        changed(host, None, None);
+    }
 }
 
 /// `#probeClaude(cliVersion)`.
