@@ -24,6 +24,7 @@ pub mod agents;
 pub mod app_calls;
 pub mod channels;
 pub mod hidden_view;
+pub mod markers;
 pub mod host_identity;
 pub mod host_settings;
 pub mod member_prefs;

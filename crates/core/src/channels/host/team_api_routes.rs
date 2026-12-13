@@ -284,12 +284,26 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     self.host.run(move |host| async move { conversation::read_for(&host, &agent_id, &member_id) }).await
                 }
                 "agent:read-conversation-page" => {
+                    let exclusions = payload.get("exclusions").cloned().unwrap_or_else(|| json!({}));
                     let page = input(reads::parse_read_conversation_page(&payload))?;
                     self.host
                         .run(move |host| async move {
-                            reads::read_page_for(&host, &page.agent_id, &member_id, &page.anchor, page.limit, &json!({}))
+                            reads::read_page_for(&host, &page.agent_id, &member_id, &page.anchor, page.limit, &exclusions)
                         })
                         .await
+                }
+                "agent:steer-queued-message" => {
+                    let parsed = input(codebot_agent_host::queue_steer::parse_steer_queued_message(&payload))?;
+                    let steered = self
+                        .host
+                        .run(move |host| async move { codebot_agent_host::queue_steer::steer(&host, &parsed, false).await })
+                        .await;
+                    return match steered {
+                        Ok(Ok(())) => Ok(Value::Null),
+                        Ok(Err(failure)) if failure.unsupported => Err(ServiceFailure::Conflict(failure.message)),
+                        Ok(Err(failure)) => Err(ServiceFailure::Failed(failure.message)),
+                        Err(error) => Err(agent_error(error)),
+                    };
                 }
                 "agent:list-conversation-reads" => {
                     self.host.run(move |host| async move { reads::list_reads(&host, &member_id, &json!({})) }).await

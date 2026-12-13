@@ -429,11 +429,13 @@ pub async fn route_agents(
     let answer = match (method, action) {
         ("GET", "conversation") => {
             require_listed(view, &agent_id)?;
-            RouteAnswer::Json(200, call_as("agent:read-conversation", json!(agent_id)).await?)
+            let conversation = call_as("agent:read-conversation", json!(agent_id)).await?;
+            RouteAnswer::Json(200, super::markers::conversation_for(conversation, request))
         }
         ("GET", "conversation-page") => {
             require_listed(view, &agent_id)?;
-            let input = json!({ "agentId": agent_id, "anchor": page_anchor(request)?, "limit": page_limit(request)? });
+            let exclusions = super::markers::exclusions(request);
+            let input = json!({ "agentId": agent_id, "anchor": page_anchor(request)?, "limit": page_limit(request)?, "exclusions": exclusions });
             RouteAnswer::Json(200, call_as("agent:read-conversation-page", input).await?)
         }
         ("POST", "conversation/read") => {
@@ -516,11 +518,10 @@ pub async fn route_agents(
                 "deliveryId": string_field(&body, "deliveryId", false, 128)?,
                 "expectedTurnId": string_field(&body, "expectedTurnId", false, 128)?,
             });
-            agents.call("agent:steer-queued-message", input).await.map_err(|failure| match failure {
-                // `SteerUnsupportedError` is 409.
-                ServiceFailure::Failed(message) if !super::is_fixed_source_text(&message) => HttpError::new(409, message),
-                other => http(other),
-            })?;
+            agents
+                .call_as("agent:steer-queued-message", input, caller)
+                .await
+                .map_err(ServiceFailure::into_http_unhandled)?;
             RouteAnswer::Empty(204)
         }
         ("POST", "queue/update") => {

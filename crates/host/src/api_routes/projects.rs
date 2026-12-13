@@ -168,7 +168,9 @@ impl Projects<'_> {
 
     /// `projects.list()`.
     async fn list(&self) -> Result<Vec<Value>, HttpError> {
-        Ok(self.call("projects:list", Value::Null).await?.as_array().cloned().unwrap_or_default())
+        let projects = self.call("projects:list", Value::Null).await?.as_array().cloned().unwrap_or_default();
+        remember_owners(&projects);
+        Ok(projects)
     }
 
     /// `mine(project)`.
@@ -413,8 +415,34 @@ pub async fn route_explorer(
     Ok(Some(RouteAnswer::Json(200, answer)))
 }
 
+/// The owner of each project that the last project list named (`None`: no owner, so only the admins see it).
+fn project_owners() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<String>>> {
+    static OWNERS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<String>>>> =
+        std::sync::OnceLock::new();
+    OWNERS.get_or_init(Default::default)
+}
+
+/// Keeps the owners of `projects` (a full project list) for the project events.
+fn remember_owners(projects: &[Value]) {
+    let mut owners = project_owners().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    owners.clear();
+    for project in projects {
+        if let Some(id) = str_of(project, "id") {
+            owners.insert(id.to_string(), str_of(project, "ownerId").map(str::to_string));
+        }
+    }
+}
+
+/// True when the member owns the project (as the last project list named it).
+fn member_sees(project_id: Option<&str>, member_id: &str) -> bool {
+    let Some(project_id) = project_id else { return false };
+    let owners = project_owners().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    owners.get(project_id).is_some_and(|owner| owner.as_deref() == Some(member_id))
+}
+
 /// `#sendProjectEvent(projectsWireFrom(event))`: a project event of the app (`projects:changed`,
-/// `projects:chats-changed`, `projects:activity-changed`) to the admins whose client has `projects-v1`.
+/// `projects:chats-changed`, `projects:activity-changed`) to the clients with `projects-v1`. Owners and admins get
+/// every event; a member gets the events of the projects that they own, with only their own projects and activity.
 pub fn send_project_event(events: &TeamEvents, name: &str, payload: &Value) {
     let event = match name {
         "projects:changed" => json!({
@@ -434,5 +462,46 @@ pub fn send_project_event(events: &TeamEvents, name: &str, payload: &Value) {
         }),
         _ => return,
     };
-    events(EventTarget::Admins { capability: PROJECTS_CAPABILITY }, &event);
+    let previous_owner = str_of(&event, "projectId").and_then(|id| {
+        project_owners().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned().flatten()
+    });
+    if name == "projects:changed"
+        && let Some(projects) = event.get("projects").and_then(Value::as_array)
+    {
+        remember_owners(projects);
+    }
+    let event_for = |member_id: &str, admin: bool| -> Option<Value> {
+        if admin {
+            return Some(event.clone());
+        }
+        let mine = |project: &Value| str_of(project, "ownerId") == Some(member_id);
+        let project_id = str_of(&event, "projectId");
+        match name {
+            "projects:changed" => {
+                let was_mine = previous_owner.as_deref() == Some(member_id);
+                if project_id.is_some() && !was_mine && !member_sees(project_id, member_id) {
+                    return None;
+                }
+                let projects: Vec<Value> =
+                    event["projects"].as_array().into_iter().flatten().filter(|project| mine(project)).cloned().collect();
+                let mut event = event.clone();
+                event["projects"] = Value::Array(projects);
+                Some(event)
+            }
+            "projects:chats-changed" => member_sees(project_id, member_id).then(|| event.clone()),
+            _ => {
+                let activity: Vec<Value> = event["activity"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|entry| member_sees(str_of(entry, "projectId"), member_id))
+                    .cloned()
+                    .collect();
+                let mut event = event.clone();
+                event["activity"] = Value::Array(activity);
+                Some(event)
+            }
+        }
+    };
+    events(EventTarget::Members { capability: PROJECTS_CAPABILITY, event_for: &event_for }, &event);
 }

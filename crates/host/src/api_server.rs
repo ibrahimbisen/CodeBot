@@ -269,20 +269,40 @@ impl Inner {
                 (member == *member_id && capabilities.contains(*capability)).then(|| payload.clone())
             }),
             EventTarget::Admins { capability } => {
-                let store = self.store.lock();
-                let admins: HashSet<String> = store
-                    .list_members()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|member| !member.disabled && codebot_team::auth::can_administer_server(Some(member.role)))
-                    .map(|member| member.id)
-                    .collect();
-                drop(store);
+                let admins = self.admin_ids();
                 self.events.send_each(|capabilities, member| {
                     (admins.contains(member) && capabilities.contains(*capability)).then(|| payload.clone())
                 });
             }
+            EventTarget::Members { capability, event_for } => {
+                let admins = self.admin_ids();
+                let answers: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> = Default::default();
+                self.events.send_each(|capabilities, member| {
+                    if !capabilities.contains(*capability) {
+                        return None;
+                    }
+                    answers
+                        .borrow_mut()
+                        .entry(member.to_string())
+                        .or_insert_with(|| {
+                            event_for(member, admins.contains(member)).map(|event| codebot_team::js::stringify(&event))
+                        })
+                        .clone()
+                });
+            }
         }
+    }
+
+    /// The owners and admins that are not disabled.
+    fn admin_ids(&self) -> HashSet<String> {
+        let store = self.store.lock();
+        store
+            .list_members()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|member| !member.disabled && codebot_team::auth::can_administer_server(Some(member.role)))
+            .map(|member| member.id)
+            .collect()
     }
 
     /// `#publishDirectTyping(sender, recipient, typing)`.

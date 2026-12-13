@@ -63,8 +63,11 @@ pub trait TeamMemberPrefs: Send + Sync {
 pub enum EventTarget<'a> {
     /// The sockets of one member whose client has `capability`.
     Member { member_id: &'a str, capability: &'a str },
-    /// The sockets of the owners and admins whose client has `capability` (`#sendProjectEvent`).
+    /// The sockets of the owners and admins whose client has `capability`.
     Admins { capability: &'a str },
+    /// The sockets of each member whose client has `capability`, with the event that `event_for(member id, admin)`
+    /// gives that member (none: no event).
+    Members { capability: &'a str, event_for: &'a (dyn Fn(&str, bool) -> Option<Value> + Sync) },
 }
 
 /// Sends an event (JSON as is, `JSON.stringify(event)`) to the event sockets of the target.

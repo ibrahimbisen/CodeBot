@@ -206,7 +206,10 @@ pub async fn route_threads(
     };
     let answer = match path {
         "/v1/agent-tasks/list" => RouteAnswer::Json(200, tasks_wire(call("agent:tasks:list", json!(agent_id)).await?, request)),
-        "/v1/agent-tasks/read" => RouteAnswer::Json(200, call("agent:tasks:read", task(task_id()?)).await?),
+        "/v1/agent-tasks/read" => {
+            let snapshot = call("agent:tasks:read", task(task_id()?)).await?;
+            RouteAnswer::Json(200, super::markers::snapshot_for(snapshot, request))
+        }
         "/v1/agent-tasks/start" => {
             let mut input = message(None, false)?;
             copy_client_message_id(&mut input, &body);
@@ -370,7 +373,10 @@ pub async fn route_threads(
             let mut limit = body.get("limit").and_then(Value::as_f64).map_or(50, |limit| limit as i64);
             loop {
                 let input = json!({ "agentId": agent_id, "taskId": task_id, "beforeMessageId": before, "limit": limit });
-                let page = call("agent:tasks:read-page", input).await?;
+                let mut page = call("agent:tasks:read-page", input).await?;
+                if let Some(conversation) = page.get_mut("conversation") {
+                    *conversation = super::markers::snapshot_for(std::mem::take(conversation), request);
+                }
                 if byte_len(&page) <= BODY_BUDGET {
                     break RouteAnswer::Json(200, page);
                 }
