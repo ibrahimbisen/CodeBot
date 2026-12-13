@@ -1281,6 +1281,35 @@ impl codebot_host::api_routes::provider_settings::TeamProviderSettings for Provi
                     crate::channels::provider_detection::scan::parse_discover(&body).map_err(ServiceFailure::Input)?;
                     call_local(context, "provider-detection:discover-models", body).await.map_err(as_conflict)
                 }
+                ProviderOp::DefaultProvider => {
+                    // `defaultProvider.get`: the provider of the agent service, and the saved model when it is the
+                    // saved provider's.
+                    let folder = context.preferences.folder().to_path_buf();
+                    let state = tokio::task::spawn_blocking(move || crate::app_prefs::read_setup_state(&folder))
+                        .await
+                        .map_err(|error| ServiceFailure::Failed(error.to_string()))?
+                        .map_err(ServiceFailure::Failed)?;
+                    let provider = crate::channels::agent::host(context).providers().preferred_provider();
+                    let model = if state["preferredProvider"] == json!(provider) { state["preferredModel"].clone() } else { Value::Null };
+                    Ok(json!({ "provider": provider, "model": model }))
+                }
+                ProviderOp::SetDefaultProvider => {
+                    // `defaultProvider.set`: `writeSetupState`, `setPreferredProvider`, and the new setup state to the
+                    // windows of the app.
+                    let setup = json!({ "preferredProvider": body["provider"], "preferredModel": body["model"] });
+                    let (id, model) = crate::channels::app::parse_setup(&setup).map_err(ServiceFailure::Input)?;
+                    let folder = context.preferences.folder().to_path_buf();
+                    let (written_id, written_model) = (id.clone(), model.clone());
+                    let state = tokio::task::spawn_blocking(move || {
+                        crate::channels::app::write_setup_state(&folder, &written_id, written_model.as_deref())
+                    })
+                    .await
+                    .map_err(|error| ServiceFailure::Failed(error.to_string()))?
+                    .map_err(ServiceFailure::Failed)?;
+                    agents.set_preferred_provider(&id, model.as_deref()).await.map_err(provider_failed)?;
+                    crate::channels::app::emit_setup_state(context, state.clone());
+                    Ok(json!({ "provider": state["preferredProvider"], "model": state["preferredModel"] }))
+                }
             }
         })
     }
