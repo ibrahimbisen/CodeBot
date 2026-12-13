@@ -28,6 +28,8 @@ use crate::texts::text;
 
 /// The capabilities these routes serve (each one only when its route answers here).
 pub const CAPABILITIES: &[&str] = &[
+    "agent-duplication",
+    "agent-memories-v1",
     "conversation-unread",
     "pending-approval-v1",
     "pending-prompts-v1",
@@ -47,6 +49,8 @@ const ATTACHMENT_BYTES_LIMIT: usize = 100 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub id: String,
+    /// `member.name`.
+    pub name: Option<String>,
     /// `memberSender(member)`.
     pub sender: Option<Value>,
     pub role: TeamRole,
@@ -54,7 +58,7 @@ pub struct Caller {
 
 impl Caller {
     pub fn of(member: &codebot_team::store::MemberSummary) -> Self {
-        Self { id: member.id.clone(), sender: member_sender(member), role: member.role }
+        Self { id: member.id.clone(), name: member.name.clone(), sender: member_sender(member), role: member.role }
     }
 
     pub fn owner(&self) -> bool {
@@ -89,6 +93,15 @@ pub trait TeamAgentApi: Send + Sync {
     fn call_as<'a>(
         &'a self,
         channel: &'a str,
+        payload: Value,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    /// The channel service for `caller`: `list` (the member's channels), `get` (a stored channel, or null), `read`
+    /// (`{ channelId, beforeSequence? }`: a page), `command` (a channel command as the member) and `image` (the
+    /// picture file `{ path, mimeType, version }` of a channel, or null).
+    fn channels<'a>(
+        &'a self,
+        op: &'a str,
         payload: Value,
         caller: &'a Caller,
     ) -> BoxFuture<'a, Result<Value, ServiceFailure>>;

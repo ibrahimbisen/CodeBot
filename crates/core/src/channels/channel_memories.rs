@@ -28,6 +28,6 @@ pub const GROUP: Group = Group {
     register,
 };
 
-fn register(registry: &mut Registry, context: &Context) {
+pub(super) fn register(registry: &mut Registry, context: &Context) {
     register_agent_data(registry, context, GROUP.requests);
 }

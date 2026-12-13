@@ -31,6 +31,8 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     codebot_agent_host::register_agent(&mut registry, &host);
     crate::channels::agent_memories::register_agent_data(&mut registry, context, crate::channels::agent_memories::GROUP.requests);
     crate::channels::agent_routines::register_routines(&mut registry, context, crate::channels::agent_routines::GROUP.requests);
+    crate::channels::channel_memories::register(&mut registry, context);
+    crate::channels::channel_routines::register(&mut registry, context);
     routes.set_chat_agents(Arc::new(AgentRoutes { host, registry }));
     let access = Arc::clone(crate::channels::host_admin::host_admin(context).access());
     routes.set_agents(Arc::new(super::team_routes::AppAgents { services: context.services.clone(), access, store }));
@@ -187,6 +189,70 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         .await
                 }
                 _ => return self.call(channel, payload).await,
+            };
+            match answer {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) | Err(error) => Err(ServiceFailure::Failed(error.message)),
+            }
+        })
+    }
+
+    fn channels<'a>(
+        &'a self,
+        op: &'a str,
+        payload: Value,
+        caller: &'a codebot_host::api_routes::agents::Caller,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            use codebot_agent_host::channels::{apply, images, service, store};
+            let member_id = caller.id.clone();
+            let person = json!({ "id": caller.id, "name": caller.name.clone().unwrap_or_else(|| "Team member".to_string()) });
+            let answer = match op {
+                "list" => {
+                    self.host
+                        .run(move |host| async move { store::store(&host).list(&member_id, false).map(Value::Array) })
+                        .await
+                }
+                "get" => {
+                    let channel_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host
+                        .run(move |host| async move {
+                            let channels = store::store(&host);
+                            if !channels.exists(&channel_id)? {
+                                return Ok(Value::Null);
+                            }
+                            channels.channel(&channel_id)
+                        })
+                        .await
+                }
+                "read" => {
+                    let read = codebot_agent_host::channels::renderer::parse_channel_read(&payload)
+                        .map_err(|error| ServiceFailure::Input(error.message))?;
+                    self.host
+                        .run(move |host| async move { service::page(&host, &read.channel_id, read.before_sequence) })
+                        .await
+                }
+                "command" => {
+                    let input = apply::parse_command(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
+                    self.host.run(move |host| async move { apply::command(&host, input, person).await }).await
+                }
+                "image" => {
+                    let channel_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host
+                        .run(move |host| async move {
+                            let channels = store::store(&host);
+                            if !channels.exists(&channel_id)? {
+                                return Ok(Value::Null);
+                            }
+                            let channel = channels.channel(&channel_id)?;
+                            let root = host.store()?.channel_images_root().to_path_buf();
+                            Ok(images::resolve(&root, &channel).map_or(Value::Null, |file| {
+                                json!({ "path": file.path.to_string_lossy(), "mimeType": file.mime_type, "version": file.version })
+                            }))
+                        })
+                        .await
+                }
+                _ => return Err(ServiceFailure::Failed(format!("Unknown channel operation {op}."))),
             };
             match answer {
                 Ok(Ok(value)) => Ok(value),

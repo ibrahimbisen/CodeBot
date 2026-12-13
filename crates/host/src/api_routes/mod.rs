@@ -20,6 +20,7 @@ use crate::texts::{is_fixed_source_text, text};
 
 pub mod agent_view;
 pub mod agents;
+pub mod channels;
 pub mod hidden_view;
 pub mod host_identity;
 pub mod host_settings;
@@ -190,6 +191,7 @@ impl RouteServices {
         }
         if self.chat_agents.get().is_some() {
             served.extend(agents::CAPABILITIES.iter().map(|name| (*name).to_string()));
+            served.extend(channels::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
         if let Some(workflows) = self.workflows.get() {
             served.extend(workflows::capabilities(workflows.as_ref(), false).into_iter().map(str::to_string));
@@ -236,6 +238,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = host_settings::route_host_settings(request, self.host_settings.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = channels::route_channels(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = agents::route_agents(request, self.chat_agents.get(), view, self).await? {

@@ -26,6 +26,6 @@ pub const GROUP: Group = Group {
     register,
 };
 
-fn register(registry: &mut Registry, context: &Context) {
+pub(super) fn register(registry: &mut Registry, context: &Context) {
     register_routines(registry, context, GROUP.requests);
 }
