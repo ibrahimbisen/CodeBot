@@ -71,6 +71,11 @@ pub fn keep_registry(context: &Context, registry: &codebot_bridge::server::Regis
     *kept.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(registry.clone());
 }
 
+/// The app's channel handlers once they are registered (the Team API routes call them in this process).
+pub fn app_registry(context: &Context) -> Option<codebot_bridge::server::Registry> {
+    context.shared(|_| KeptRegistry::default()).0.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
 /// The app's channel handlers as the agents' tools call them: in this process, with the events sent to the windows.
 struct AppRequests(Context);
 

@@ -1543,6 +1543,12 @@ impl ProjectService {
 
     /// `startChat(input, sender)`.
     pub fn start_chat(&mut self, input: &Value) -> Outcome<Value> {
+        let sender = self.agents.sender();
+        self.start_chat_as(input, sender)
+    }
+
+    /// `startChat(input, sender)`: the chat starts with `sender` as the sender of the first message (a team member).
+    pub fn start_chat_as(&mut self, input: &Value, sender: Option<Value>) -> Outcome<Value> {
         let project = self.require_active(str_of(input, "projectId"))?;
         let (_, agent) = self.require_agent(id_of(&project), str_of(input, "agentId"))?;
         let runtime = input.get("runtime").cloned().unwrap_or(Value::Null);
@@ -1560,7 +1566,6 @@ impl ProjectService {
         if let Some(client) = input.get("clientMessageId").filter(|c| c.as_str().is_some_and(|c| !c.is_empty())) {
             start["clientMessageId"] = client.clone();
         }
-        let sender = self.agents.sender();
         let started = self.agents.start_task(&start, sender.as_ref());
         self.drain_notices();
         let task = started?;

@@ -193,6 +193,22 @@ pub fn run(service: &mut ProjectService, channel: &str, parsed: Parsed) -> Outco
     }
 }
 
+/// [`run`] for a team member (the Team API): `projects.create(input, memberId)` and `projects.startChat(input,
+/// sender)`; the other channels as [`run`].
+pub fn run_as(
+    service: &mut ProjectService,
+    channel: &str,
+    parsed: Parsed,
+    owner_id: Option<&str>,
+    sender: Option<Value>,
+) -> Outcome<Value> {
+    match (channel, parsed) {
+        ("projects:create", Parsed::Input(input)) => service.create(&input, owner_id),
+        ("projects:start-chat", Parsed::Input(input)) => service.start_chat_as(&input, sender),
+        (channel, parsed) => run(service, channel, parsed),
+    }
+}
+
 fn internal(service: &mut ProjectService, channel: &str, params: &Value) -> Outcome<Value> {
     match channel {
         FOLDER_DIALOG => folder_dialog(service, params),

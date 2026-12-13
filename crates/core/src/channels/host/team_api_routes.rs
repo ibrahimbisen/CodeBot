@@ -13,7 +13,9 @@ use codebot_host::api_routes::host_settings::{HostSetting, TeamApiHostSettings};
 use codebot_host::api_routes::vault::TeamApiVault;
 use codebot_host_admin::HostAdmin;
 use codebot_host_admin::fail::Failure;
+use codebot_host::api_routes::app_calls::{TeamAppCalls, TeamMemberPrefs};
 use codebot_host::api_routes::{RouteServices, ServiceFailure};
+use std::collections::HashSet;
 use codebot_host::ports::BoxFuture;
 use serde_json::{Value, json};
 
@@ -37,6 +39,169 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     let access = Arc::clone(crate::channels::host_admin::host_admin(context).access());
     routes.set_agents(Arc::new(super::team_routes::AppAgents { services: context.services.clone(), access, store }));
     routes.set_workflows(Arc::new(super::team_routes::AppWorkflows(crate::channels::workflows::shared(context))));
+    let projects = Arc::clone(&crate::channels::projects::projects(context).0);
+    if let Some(events) = routes.events().cloned() {
+        projects.set_observer(Arc::new(move |name, payload| {
+            codebot_host::api_routes::projects::send_project_event(&events, name, &payload);
+        }));
+    }
+    routes.set_app(Arc::new(AppCalls { context: context.clone(), projects }));
+    routes.set_member_prefs(Arc::new(MemberPrefs {
+        levels: crate::channels::servers::notification_levels(context),
+        host: crate::channels::agent::host(context),
+    }));
+}
+
+/// The app's channels for the Team API routes (`codebot_host::api_routes::app_calls`): the channel handlers of the
+/// app, called in this process for the local server; their events go to the app windows.
+pub struct AppCalls {
+    context: Context,
+    projects: Arc<codebot_workflow_app::WorkflowApp>,
+}
+
+fn rpc_failure(error: codebot_bridge::protocol::RpcError) -> ServiceFailure {
+    if error.code == codebot_bridge::protocol::code::INVALID_PARAMS {
+        ServiceFailure::Input(error.message)
+    } else {
+        ServiceFailure::Failed(error.message)
+    }
+}
+
+impl TeamAppCalls for AppCalls {
+    fn call<'a>(&'a self, channel: &'a str, payload: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let Some(registry) = crate::agent_wiring::app_registry(&self.context) else {
+                return Err(ServiceFailure::Failed(format!("The app does not answer {channel} yet.")));
+            };
+            let (events, mut received) = codebot_bridge::server::EventSink::channel(64);
+            let windows = self.context.clone();
+            tokio::spawn(async move {
+                while let Some(outgoing) = received.recv().await {
+                    if let codebot_bridge::protocol::Outgoing::Event { event, payload } = outgoing {
+                        windows.emit(&event, payload);
+                    }
+                }
+            });
+            let mut params = json!({ "serverId": "local" });
+            if !payload.is_null() {
+                params["payload"] = payload;
+            }
+            registry.call_in_process(channel, params, events).await.map_err(rpc_failure)
+        })
+    }
+
+    fn has(&self, channel: &str) -> bool {
+        // The explorer's channels have no group module (`routes_remote`).
+        crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
+    }
+
+    fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>> {
+        Box::pin(async move {
+            let shared = self.context.services.agents().shared_root().await.ok()?;
+            Some(shared.parent()?.join("Member projects"))
+        })
+    }
+
+    fn project_call<'a>(
+        &'a self,
+        channel: &'a str,
+        payload: Value,
+        owner_id: Option<String>,
+        sender: Option<Value>,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            self.projects
+                .answer_as(channel, &payload, owner_id, sender)
+                .await
+                .map_err(|failure| ServiceFailure::Failed(failure.message))
+        })
+    }
+}
+
+/// `options.agentNotificationLevels` (`codebot-agent-notification-levels-v2.json`) and `options.sidebarPins`
+/// (`codebot-sidebar-pins-v1.json`), by the member id of the request.
+pub struct MemberPrefs {
+    levels: Arc<codebot_servers::levels::AgentNotificationLevelStore>,
+    host: Arc<codebot_agent_host::AgentHost>,
+}
+
+fn level_failure(failure: codebot_servers::error::Failure) -> ServiceFailure {
+    ServiceFailure::Failed(failure.to_string())
+}
+
+impl TeamMemberPrefs for MemberPrefs {
+    fn levels(&self, member_id: &str, hidden: &HashSet<String>) -> Value {
+        let hidden: Vec<String> = hidden.iter().cloned().collect();
+        self.levels.snapshot(member_id, &hidden)
+    }
+
+    fn set_level<'a>(
+        &'a self,
+        member_id: &'a str,
+        agent_id: &'a str,
+        level: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+        Box::pin(async move { self.levels.set(member_id, agent_id, level).await.map(|_| ()).map_err(level_failure) })
+    }
+
+    fn set_server_level<'a>(
+        &'a self,
+        member_id: &'a str,
+        level: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+        Box::pin(async move { self.levels.set_server(member_id, level).await.map(|_| ()).map_err(level_failure) })
+    }
+
+    fn pins<'a>(&'a self, member_id: &'a str, hidden: &'a HashSet<String>) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let key = member_id.to_string();
+            let hidden = hidden.clone();
+            let answer = self
+                .host
+                .run(move |host| async move {
+                    codebot_agent_host::admin::with_pins(&host, |pins| Ok(pins.snapshot(&key, &hidden)))
+                })
+                .await;
+            match answer {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) | Err(error) => Err(ServiceFailure::Failed(error.message)),
+            }
+        })
+    }
+
+    fn set_pins<'a>(
+        &'a self,
+        member_id: &'a str,
+        items: Value,
+        hidden: &'a HashSet<String>,
+        seed: bool,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            use codebot_agent_host::admin::sidebar_pins::parse_set_sidebar_pins_input;
+            let parsed = parse_set_sidebar_pins_input(&items).map_err(|error| ServiceFailure::Input(error.message))?;
+            let visible: Vec<_> =
+                parsed.into_iter().filter(|pin| !(pin.kind == "agent" && hidden.contains(&pin.id))).collect();
+            let key = member_id.to_string();
+            let hidden = hidden.clone();
+            let answer = self
+                .host
+                .run(move |host| async move {
+                    codebot_agent_host::admin::with_pins(&host, |pins| {
+                        if seed {
+                            pins.seed(&key, &visible, &hidden)?;
+                        } else {
+                            pins.set(&key, &visible, &hidden)?;
+                        }
+                        Ok(pins.snapshot(&key, &hidden))
+                    })
+                })
+                .await;
+            match answer {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) | Err(error) => Err(ServiceFailure::Failed(error.message)),
+            }
+        })
+    }
 }
 
 /// `options.agents` for the chat routes: the app's agent channels, called in the process with the local scope.

@@ -1,0 +1,71 @@
+//! The app's channels for the route groups that have no service port of their own (owner SRV3): the projects, the
+//! explorer, the skills, the MCP servers, the storage and the agent threads run the same app channel as the local
+//! window (`{ serverId: "local", payload }`), after the checks of the Team API route. The per member settings have a
+//! port of their own ([`TeamMemberPrefs`]): the app channels keep only the owner's settings.
+//!
+//! [`TeamEvents`] sends the events of these routes to the event sockets of the members (`#sendSidebarPins`,
+//! `#sendProjectEvent`, ...).
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use super::ServiceFailure;
+use crate::ports::BoxFuture;
+
+/// The app's channels, called in this process for the local server.
+pub trait TeamAppCalls: Send + Sync {
+    /// Runs the app channel `channel` with the IPC `payload` (`{ serverId: "local", payload }`); its events go to the
+    /// app windows. A refused payload is [`ServiceFailure::Input`].
+    fn call<'a>(&'a self, channel: &'a str, payload: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    /// True when the app answers `channel`.
+    fn has(&self, channel: &str) -> bool;
+    /// `memberProjectsRoot`: `<shared root>/../Member projects` (`None` when the shared root is not known).
+    fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>>;
+    /// `options.projects` with the member: `projects.create(input, memberId)` and `projects.startChat(input, sender)`
+    /// (the other project operations are [`TeamAppCalls::call`]).
+    fn project_call<'a>(
+        &'a self,
+        channel: &'a str,
+        payload: Value,
+        owner_id: Option<String>,
+        sender: Option<Value>,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+}
+
+/// The per member settings of the Team API (`options.agentNotificationLevels`, `options.sidebarPins`).
+pub trait TeamMemberPrefs: Send + Sync {
+    /// `levels.snapshot(memberId, hidden)`.
+    fn levels(&self, member_id: &str, hidden: &HashSet<String>) -> Value;
+    /// `levels.set(memberId, { agentId, level })`.
+    fn set_level<'a>(
+        &'a self,
+        member_id: &'a str,
+        agent_id: &'a str,
+        level: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), ServiceFailure>>;
+    /// `levels.setServer(memberId, level)`.
+    fn set_server_level<'a>(&'a self, member_id: &'a str, level: Option<&'a str>)
+    -> BoxFuture<'a, Result<(), ServiceFailure>>;
+    /// `pins.snapshot(memberId, hidden)`.
+    fn pins<'a>(&'a self, member_id: &'a str, hidden: &'a HashSet<String>) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    /// `pins.set(memberId, items, hidden)` or `pins.seed(...)`: the new snapshot (`items` is the checked list of
+    /// `parseSetSidebarPinsInput`).
+    fn set_pins<'a>(
+        &'a self,
+        member_id: &'a str,
+        items: Value,
+        hidden: &'a HashSet<String>,
+        seed: bool,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+}
+
+/// Who gets an event of a route group.
+pub enum EventTarget<'a> {
+    /// The sockets of one member whose client has `capability`.
+    Member { member_id: &'a str, capability: &'a str },
+    /// The sockets of the owners and admins whose client has `capability` (`#sendProjectEvent`).
+    Admins { capability: &'a str },
+}
+
+/// Sends an event (JSON as is, `JSON.stringify(event)`) to the event sockets of the target.
+pub type TeamEvents = std::sync::Arc<dyn Fn(EventTarget<'_>, &Value) + Send + Sync>;

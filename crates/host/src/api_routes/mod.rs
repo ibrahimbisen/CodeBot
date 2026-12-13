@@ -20,10 +20,13 @@ use crate::texts::{is_fixed_source_text, text};
 
 pub mod agent_view;
 pub mod agents;
+pub mod app_calls;
 pub mod channels;
 pub mod hidden_view;
 pub mod host_identity;
 pub mod host_settings;
+pub mod member_prefs;
+pub mod projects;
 pub mod vault;
 pub mod workflows;
 
@@ -131,6 +134,9 @@ pub struct RouteServices {
     agents: OnceLock<Arc<dyn agent_view::TeamAgents>>,
     workflows: OnceLock<Arc<dyn workflows::TeamWorkflows>>,
     chat_agents: OnceLock<Arc<dyn agents::TeamAgentApi>>,
+    app: OnceLock<Arc<dyn app_calls::TeamAppCalls>>,
+    member_prefs: OnceLock<Arc<dyn app_calls::TeamMemberPrefs>>,
+    events: OnceLock<app_calls::TeamEvents>,
 }
 
 impl RouteServices {
@@ -164,6 +170,26 @@ impl RouteServices {
         let _ = self.chat_agents.set(agents);
     }
 
+    /// The app's channels for the route groups without a port of their own (projects, explorer, ...).
+    pub fn set_app(&self, app: Arc<dyn app_calls::TeamAppCalls>) {
+        let _ = self.app.set(app);
+    }
+
+    /// `options.agentNotificationLevels` and `options.sidebarPins`.
+    pub fn set_member_prefs(&self, prefs: Arc<dyn app_calls::TeamMemberPrefs>) {
+        let _ = self.member_prefs.set(prefs);
+    }
+
+    /// Where the route groups send their events (the server's event sockets).
+    pub fn set_events(&self, events: app_calls::TeamEvents) {
+        let _ = self.events.set(events);
+    }
+
+    /// The server's event sockets, for the events of the app's services (`projects.subscribe(...)`, ...).
+    pub fn events(&self) -> Option<&app_calls::TeamEvents> {
+        self.events.get()
+    }
+
     /// `context.claimAgents(agentIds)`: the member gets `manage` on the new agents.
     pub fn claim_agents(&self, member_id: &str, agent_ids: &[String]) {
         if let Some(port) = self.agents.get() {
@@ -192,6 +218,19 @@ impl RouteServices {
         if self.chat_agents.get().is_some() {
             served.extend(agents::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.extend(channels::CAPABILITIES.iter().map(|name| (*name).to_string()));
+            served.insert(member_prefs::FOLDERS_CAPABILITY.to_string());
+        }
+        if let Some(app) = self.app.get() {
+            if app.has("projects:list") {
+                served.extend(projects::CAPABILITIES.iter().filter(|name| **name != projects::EXPLORER_CAPABILITY).map(|name| (*name).to_string()));
+            }
+            if app.has("explorer:roots") {
+                served.insert(projects::EXPLORER_CAPABILITY.to_string());
+            }
+        }
+        if self.member_prefs.get().is_some() {
+            served.insert(member_prefs::LEVELS_CAPABILITY.to_string());
+            served.insert(member_prefs::PINS_CAPABILITY.to_string());
         }
         if let Some(workflows) = self.workflows.get() {
             served.extend(workflows::capabilities(workflows.as_ref(), false).into_iter().map(str::to_string));
@@ -243,7 +282,24 @@ impl RouteServices {
         if let Some(answer) = channels::route_channels(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
+        let prefs = self.member_prefs.get();
+        let events = self.events.get();
+        if let Some(answer) = member_prefs::route_sidebar_folders(request, self.chat_agents.get(), view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = member_prefs::route_notification_levels(request, prefs, view, events).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = member_prefs::route_sidebar_pins(request, prefs, view, events).await? {
+            return Ok(Some(answer));
+        }
         if let Some(answer) = agents::route_agents(request, self.chat_agents.get(), view, self).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = projects::route_projects(request, self.app.get(), self).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = projects::route_explorer(request, self.app.get()).await? {
             return Ok(Some(answer));
         }
         if path.starts_with("/v1/workflow") {

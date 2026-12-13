@@ -190,6 +190,12 @@ impl LoopbackTeamApi {
     /// Installs the services of the route groups (`options.vault`, ...): their routes answer and their capabilities
     /// are advertised.
     pub fn install_routes(&self, install: impl FnOnce(&RouteServices)) {
+        let inner = Arc::downgrade(&self.inner);
+        self.inner.routes.set_events(Arc::new(move |target, event| {
+            if let Some(inner) = inner.upgrade() {
+                inner.send_route_event(&target, event);
+            }
+        }));
         install(&self.inner.routes);
         self.inner.refresh_front_config();
     }
@@ -250,6 +256,32 @@ impl Inner {
             && let Some(listener) = self.on_direct.get()
         {
             listener("directMessage", &event);
+        }
+    }
+
+    /// An event of a route group or of an app service (`#sendSidebarPins`, `#sendProjectEvent`, ...): the JSON as is
+    /// to the open sockets of the target whose client has the capability.
+    fn send_route_event(&self, target: &crate::api_routes::app_calls::EventTarget<'_>, event: &Value) {
+        use crate::api_routes::app_calls::EventTarget;
+        let payload = codebot_team::js::stringify(event);
+        match target {
+            EventTarget::Member { member_id, capability } => self.events.send_each(|capabilities, member| {
+                (member == *member_id && capabilities.contains(*capability)).then(|| payload.clone())
+            }),
+            EventTarget::Admins { capability } => {
+                let store = self.store.lock();
+                let admins: HashSet<String> = store
+                    .list_members()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|member| !member.disabled && codebot_team::auth::can_administer_server(Some(member.role)))
+                    .map(|member| member.id)
+                    .collect();
+                drop(store);
+                self.events.send_each(|capabilities, member| {
+                    (admins.contains(member) && capabilities.contains(*capability)).then(|| payload.clone())
+                });
+            }
         }
     }
 

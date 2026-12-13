@@ -91,6 +91,8 @@ pub struct WorkflowApp {
     picking: Arc<AtomicBool>,
     /// The app's one folder dialog (`pickFolder`), when the core shares it with other groups.
     picker: RwLock<Option<PickFolder>>,
+    /// [`WorkflowApp::set_observer`].
+    observer: RwLock<Option<Emit>>,
 }
 
 /// `pickFolder(mainWindow, options)` of the app: the chosen folder, or `None` when the user cancelled or another folder
@@ -171,6 +173,7 @@ impl WorkflowApp {
             stopped: AtomicBool::new(false),
             picking: Arc::new(AtomicBool::new(false)),
             picker: RwLock::new(None),
+            observer: RwLock::new(None),
         });
         let weak = Arc::downgrade(&app);
         app.agents.set_wake(Arc::new(move || {
@@ -233,6 +236,7 @@ impl WorkflowApp {
             let Some(app) = weak.upgrade() else { return };
             let _turn = app.turn.lock().await;
             for (name, payload) in app.pending_in_turn().await {
+                app.observe(name, &payload);
                 (app.emit)(name, payload);
             }
         });
@@ -263,6 +267,48 @@ impl WorkflowApp {
         }
         let _turn = self.turn.lock().await;
         self.answer_in_turn(channel, parsed).await
+    }
+
+    /// A project request of a team member (the Team API of this host): `payload` is the IPC payload, `owner_id` the
+    /// owner of a new project and `sender` the sender of a new chat. The events go to the app windows and the
+    /// observer. No folder grant is asked: the Team API route checks the folders of a member.
+    pub async fn answer_as(
+        self: &Arc<Self>,
+        channel: &str,
+        payload: &Value,
+        owner_id: Option<String>,
+        sender: Option<Value>,
+    ) -> Outcome<Value> {
+        let params = serde_json::json!({ "serverId": projects::LOCAL_SERVER_ID, "payload": payload });
+        let parsed = projects::check(channel, &params)?;
+        let _turn = self.turn.lock().await;
+        let worker = Arc::clone(self);
+        let channel = channel.to_owned();
+        let ran = tokio::task::spawn_blocking(move || {
+            worker.with_projects(|service| projects::run_as(service, &channel, parsed, owner_id.as_deref(), sender))
+        })
+        .await;
+        let (result, events, settle) = ran.map_err(|error| Failure::text(error.to_string()))?;
+        if settle {
+            self.schedule_wake();
+        }
+        for (name, payload) in events {
+            self.observe(name, &payload);
+            (self.emit)(name, payload);
+        }
+        result
+    }
+
+    /// The listener of every project event (`projects.subscribe(listener)`): the Team API of this host.
+    pub fn set_observer(&self, observer: Emit) {
+        *self.observer.write().unwrap_or_else(PoisonError::into_inner) = Some(observer);
+    }
+
+    fn observe(&self, name: &'static str, payload: &Value) {
+        let observer = self.observer.read().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(observer) = observer {
+            observer(name, payload.clone());
+        }
     }
 
     async fn answer_in_turn(self: &Arc<Self>, channel: &str, parsed: projects::Parsed) -> (Outcome<Value>, Emitted) {
@@ -343,6 +389,7 @@ impl WorkflowApp {
         let _turn = self.turn.lock().await;
         let (result, emitted) = self.answer_in_turn(channel, parsed).await;
         for (name, payload) in emitted {
+            self.observe(name, &payload);
             events.emit(name, payload).await;
         }
         result.map_err(RpcError::from)
