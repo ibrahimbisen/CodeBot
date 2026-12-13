@@ -39,12 +39,23 @@ const CANCEL_SETTLE: Duration = Duration::from_millis(5_000);
 const PERMISSION_WAIT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 /// `OpenCodeServerConnection`: the saved server, with the default username and the saved password.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Connection {
     pub url: String,
     pub username: String,
     pub password: Option<String>,
     pub folder: Option<String>,
+}
+
+impl std::fmt::Debug for Connection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Connection")
+            .field("url", &self.url)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "[redacted]"))
+            .field("folder", &self.folder)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,11 +169,17 @@ pub struct Http {
 
 impl Http {
     pub fn new(connection: &Connection) -> Self {
+        // `redactValues`: the password (and the header built from it) never shows in logs, errors or traces.
+        if let Some(password) = connection.password.as_deref().filter(|password| !password.is_empty()) {
+            codebot_runtime::redaction::register_secret_value(password, true);
+        }
         let username = if connection.username.is_empty() { crate::opencode_server::DEFAULT_USERNAME } else { &connection.username };
         Self {
             url: connection.url.trim_end_matches('/').to_string(),
             authorization: connection.password.as_ref().map(|password| {
-                format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}")))
+                let token = base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
+                codebot_runtime::redaction::register_secret_value(&token, false);
+                format!("Basic {token}")
             }),
         }
     }
@@ -682,7 +699,25 @@ impl Agent {
         let turn = lock(&self.state).sessions.get(&session_id).and_then(|session| session.turn.clone());
         let Some(turn) = turn else { return };
         turn.cancelled.store(true, Ordering::SeqCst);
-        let _ = self.http.request("POST", format!("/api/session/{}/interrupt", encode(&session_id)), None, REQUEST_TIMEOUT).await;
+        // A stopped turn closes the event stream right away when no other turn still runs on it; the running
+        // turns then end as cancelled.
+        let idle = {
+            let mut state = lock(&self.state);
+            let idle = state.sessions.values().filter_map(|session| session.turn.as_ref()).all(|other| other.cancelled());
+            if idle && let Some(stream) = state.stream.take() {
+                stream.abort.store(true, Ordering::SeqCst);
+                stream.stop.notify_one();
+            }
+            idle
+        };
+        if idle {
+            turn.settle("cancelled");
+        }
+        if let Err(failure) =
+            self.http.request("POST", format!("/api/session/{}/interrupt", encode(&session_id)), None, REQUEST_TIMEOUT).await
+        {
+            tracing::warn!(kind = ?failure.kind, "The OpenCode server did not take the stop of a turn: {}", redact(&failure.message));
+        }
         tokio::spawn(async move {
             tokio::time::sleep(CANCEL_SETTLE).await;
             turn.settle("cancelled");
@@ -1272,7 +1307,7 @@ impl Agent {
             (Some("selected"), Some(option @ ("once" | "always"))) => option.to_string(),
             _ => "reject".to_string(),
         };
-        let _ = self
+        if let Err(failure) = self
             .http
             .request(
                 "POST",
@@ -1280,8 +1315,16 @@ impl Agent {
                 Some(json!({ "decision": decision })),
                 REQUEST_TIMEOUT,
             )
-            .await;
+            .await
+        {
+            tracing::warn!(kind = ?failure.kind, "The OpenCode server did not take a permission reply: {}", redact(&failure.message));
+        }
     }
+}
+
+/// A server message for the log, with the registered secrets (the server password) taken out.
+fn redact(text: &str) -> String {
+    codebot_runtime::redaction::redact_text(text)
 }
 
 /// `new Date(ms).toISOString()`.

@@ -73,6 +73,9 @@ pub struct OpenCodeTurnFacts {
     pub saved_key_shadowed: bool,
     /// The turn ran on an OpenCode server (`OPENCODE_REMOTE_ACP_FLAVOR`), not on the local CLI.
     pub remote: bool,
+    /// `endpointModels`: every model id of a custom endpoint, so the silence limit follows the session's current
+    /// model during the turn (also when the turn runs OpenCode's default model).
+    pub endpoint_models: Vec<String>,
 }
 
 impl OpenCodeTurnFacts {
@@ -98,6 +101,11 @@ impl OpenCodeTurnFacts {
             refusal_status: value.get("refusalStatus").and_then(Value::as_i64),
             saved_key_shadowed: flag("savedKeyShadowed"),
             remote: false,
+            endpoint_models: value
+                .get("endpointModels")
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
         }
     }
 

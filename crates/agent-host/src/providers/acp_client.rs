@@ -1017,19 +1017,26 @@ impl AcpFacadeRuntimeClient {
             return Ok(params);
         }
         let model = given.or_else(|| thread.and_then(|thread| lock(&self.thread_models).get(&thread).cloned()));
-        let Some(model) = model else { return Ok(params) };
-        if opencode.serves_model.as_ref().is_some_and(|serves| !serves(&model)) {
+        if let Some(model) = &model
+            && opencode.serves_model.as_ref().is_some_and(|serves| !serves(model))
+        {
             return Err(ClientFailure::Other(text("error.agent.endpointRemoved")));
         }
-        let Some((name, credentials)) = codebot_providers::opencode_config::custom_endpoint_of_model(&model, &opencode.endpoints) else {
+        // The custom endpoint models go along even without a chosen model: the turn may run OpenCode's default
+        // model or switch models, and the 30-minute limit follows the session's current model.
+        let endpoint_models = codebot_providers::opencode_config::custom_endpoint_model_ids(&opencode.endpoints);
+        let endpoint = model.as_deref().and_then(|model| codebot_providers::opencode_config::custom_endpoint_of_model(model, &opencode.endpoints));
+        if endpoint.is_none() && endpoint_models.is_empty() {
             return Ok(params);
-        };
+        }
+        let mut facts = json!({ "endpointModels": endpoint_models });
+        if let Some((name, credentials)) = endpoint {
+            facts["model"] = json!(model);
+            facts["endpoint"] = json!({ "name": name, "hasCredentials": credentials });
+        }
         let mut params = params;
         if let Value::Object(record) = &mut params {
-            record.insert(
-                "codebotOpenCode".into(),
-                json!({ "model": model, "endpoint": { "name": name, "hasCredentials": credentials } }),
-            );
+            record.insert("codebotOpenCode".into(), facts);
         }
         Ok(params)
     }

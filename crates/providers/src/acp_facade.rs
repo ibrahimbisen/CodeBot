@@ -278,6 +278,8 @@ struct Thread {
     unlisted_overrides: Vec<(String, Value)>,
     /// `customEndpoint(currentModelId)?.stallMs`: the silence limit of the running turn's custom endpoint model.
     endpoint_stall: Option<Duration>,
+    /// The model ids of the custom endpoints (`endpointModels`): the limit follows the session's current model.
+    endpoint_models: Vec<String>,
 }
 
 /// A thread released while idle (`IdleThreadPool` snapshot): enough to open the session again.
@@ -1417,6 +1419,7 @@ impl AcpFacade {
             turn_serial: 0,
             unlisted_overrides: Vec::new(),
             endpoint_stall: None,
+            endpoint_models: Vec::new(),
         }))
     }
 
@@ -1859,6 +1862,7 @@ impl AcpFacade {
                 .as_ref()
                 .and_then(|facts| facts.endpoint.as_ref())
                 .map(|_| Duration::from_millis(crate::opencode_config::CUSTOM_ENDPOINT_SILENCE_MS));
+            guard.endpoint_models = params.opencode.as_ref().map(|facts| facts.endpoint_models.clone()).unwrap_or_default();
             if self.inner.flavor == Flavor::OpenCode {
                 let mut facts = params.opencode.clone().unwrap_or_default();
                 facts.model = facts.model.or_else(|| guard.current_model.clone());
@@ -2285,6 +2289,25 @@ impl AcpFacade {
         flavor_value(self.inner.flavor, "openToolStallMs").as_u64().map(|ms| limit.max(Duration::from_millis(ms)))
     }
 
+    /// `customEndpoint(thread.currentModelId)?.stallMs`, read again on each check: the session's current model (a
+    /// model switch, or OpenCode's default model) decides whether the custom endpoint limit applies.
+    fn live_endpoint_stall(guard: &Thread) -> Option<Duration> {
+        if guard.endpoint_models.is_empty() {
+            return guard.endpoint_stall;
+        }
+        let options = guard.mapper.as_ref().map_or(guard.config_options.as_slice(), |mapper| mapper.config_options());
+        let model = options
+            .iter()
+            .find(|option| option.get("category").and_then(Value::as_str) == Some("model"))
+            .and_then(|option| option.get("currentValue"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| guard.current_model.clone());
+        model
+            .filter(|model| guard.endpoint_models.iter().any(|id| id == model))
+            .map(|_| Duration::from_millis(crate::opencode_config::CUSTOM_ENDPOINT_SILENCE_MS))
+    }
+
     fn watch_stall(&self, thread_id: &str, held: &Arc<Mutex<Thread>>, serial: u64, turn_id: &str) {
         let facade = self.clone();
         let session = thread_id.to_string();
@@ -2295,7 +2318,7 @@ impl AcpFacade {
                 if !facade.is_live(&session, &thread) {
                     return;
                 }
-                let limit = facade.stall_limit(thread.lock().unwrap().endpoint_stall);
+                let limit = facade.stall_limit(Self::live_endpoint_stall(&thread.lock().unwrap()));
                 let (silent, silence) = {
                     let guard = thread.lock().unwrap();
                     let Some(mapper) = guard.mapper.as_ref().filter(|m| guard.turn_serial == serial && !m.is_completing() && !m.is_stopped()) else {

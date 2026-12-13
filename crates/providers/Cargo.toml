@@ -20,6 +20,8 @@ uuid = { version = "1", features = ["v4"] }
 regex = "1"
 fancy-regex = "0.14"
 url = "2"
+# OPENCODE-REMOTE: warnings when a cancel or permission reply to the OpenCode server fails.
+tracing = "0.1"
 codebot-runtime = { path = "../runtime" }
 # KIMI: `Date.parse` as V8 does it (`jsdate::parse_local`) for the reset times of the Kimi usage windows. Already linked
 # through codebot-runtime.

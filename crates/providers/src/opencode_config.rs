@@ -291,6 +291,22 @@ pub fn custom_endpoint_of_model(model: &str, providers: &[Value]) -> Option<(Str
     })
 }
 
+/// Every model id served by a custom endpoint, so a turn can re-check its current model (`customEndpoint(model)`).
+pub fn custom_endpoint_model_ids(providers: &[Value]) -> Vec<String> {
+    providers
+        .iter()
+        .flat_map(|provider| {
+            let id = text(provider, "id");
+            provider
+                .get("models")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(move |entry| composed_custom_model_id(id, text(entry, "id")))
+        })
+        .collect()
+}
+
 /// `openCodeSignInMessage(customProviderCount)`.
 pub fn opencode_sign_in_message(custom_providers: usize) -> String {
     if custom_providers == 0 {
