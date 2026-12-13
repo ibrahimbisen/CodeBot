@@ -1,0 +1,501 @@
+//! The `webrtc-v2` parts of `remote-server-manager.ts`: the account's host directory (`#syncWebRtcHostsOnce`), the
+//! transport events (`connected`, `disconnected`, `connectFailed`, `event`, `error`), the joins and previews of an
+//! invitation of the account service, the retry, the removal, the hidden flag and the typing signals of a WebRTC
+//! server.
+use crate::LOCAL_SERVER_ID;
+use crate::directory::{self, Reconcile};
+use crate::error::{Failure, Outcome};
+use crate::manager::{Inner, RemoteServerManager, account_email, lock, required_summary};
+use crate::store::StoredServer;
+use crate::webrtc::TransportEvent;
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+/// The account's view of the hosts (`#accountHidden`, `#keyChangedAt`).
+#[derive(Default)]
+pub(crate) struct WebRtcHosts {
+    pub(crate) account_hidden: HashMap<String, bool>,
+    pub(crate) key_changed_at: HashMap<String, f64>,
+}
+
+/// `isLocalDevelopmentApi(value)`.
+fn is_local_development_api(value: &str) -> bool {
+    url::Url::parse(value)
+        .is_ok_and(|url| url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
+}
+
+fn origin(value: &str) -> Option<String> {
+    url::Url::parse(value).ok().map(|url| url.origin().ascii_serialization())
+}
+
+/// `optionalHostKeyHandovers(preview.keyHandovers)` and `followHostKeyHandovers`.
+fn follows_handovers(host_id: &str, trusted_fingerprint: &str, advertised: &str, handovers: Option<&Value>) -> bool {
+    let handovers = directory::optional_host_key_handovers(handovers);
+    !handovers.is_empty()
+        && codebot_team::client::host_key_handover::follow_host_key_handovers(
+            host_id,
+            trusted_fingerprint,
+            advertised,
+            &handovers,
+            codebot_team::client::host_key_handover::verify_host_key_signature,
+        )
+}
+
+impl Inner {
+    /// The listener of the transport events (set at the manager's creation).
+    pub(crate) fn on_transport_event(self: &Arc<Self>, event: TransportEvent) {
+        match event {
+            TransportEvent::Connected(server_id) => self.on_transport_connected(&server_id),
+            TransportEvent::Disconnected(server_id) => self.on_transport_disconnected(&server_id),
+            TransportEvent::ConnectFailed(server_id, failure) => {
+                if !lock(&self.store).has(&server_id) || lock(&self.connections).has_issue(&server_id) {
+                    return;
+                }
+                lock(&self.connections).report_connect_failure(&server_id, &failure);
+                self.emit_changed();
+            }
+            TransportEvent::Event(server_id, event) => self.handle_webrtc_event(&server_id, event),
+            TransportEvent::Error(server_id, code, message) => {
+                let restarting = (code == "host_unavailable" || !self.webrtc.is_connected(&server_id))
+                    && lock(&self.connections).host_restart_for(&server_id).is_some();
+                if code == "host_unavailable" && !restarting {
+                    self.mark_host_offline(&server_id);
+                }
+                let applied = lock(&self.connections).report_transport_error(&server_id, &code, &message);
+                if applied.changed {
+                    self.emit_changed();
+                }
+                if applied.suspended {
+                    self.suspend_server(&server_id);
+                } else {
+                    self.schedule_reconnect(&server_id);
+                }
+                if code == "session_revoked" {
+                    self.hub.publish("directoryInvalidated", &json!([]));
+                }
+            }
+        }
+    }
+
+    fn on_transport_connected(self: &Arc<Self>, server_id: &str) {
+        self.transport_connected(server_id);
+        self.mark_seen_online(server_id);
+        let server = lock(&self.store).find(server_id).cloned();
+        let capability_read = {
+            let mut connections = lock(&self.connections);
+            connections.mark_connected(server_id);
+            server.as_ref().map(|_| connections.start_capability_read(server_id))
+        };
+        self.emit_changed();
+        let this = Arc::clone(self);
+        let id = server_id.to_string();
+        self.background(async move {
+            if let (Some(server), Some(read)) = (&server, capability_read) {
+                this.read_capabilities(server, read).await;
+            }
+            let manager = RemoteServerManager(Arc::clone(&this));
+            let levels = async {
+                let _ = manager.notification_levels(&id).await;
+            };
+            let roster = async {
+                let _ = this.refresh_agent_state(&id).await;
+            };
+            let probe = async {
+                if let Some(server) = &server {
+                    let patch = this.probe_remote_desktop(server).await.unwrap_or_else(|_| {
+                        let mut patch = Map::new();
+                        patch.insert("remoteDesktopAvailable".into(), json!(false));
+                        patch
+                    });
+                    if this.update(&id, &patch).await.is_ok() {
+                        this.emit_changed();
+                    }
+                }
+            };
+            tokio::join!(levels, roster, probe);
+        });
+    }
+
+    /// `#readCapabilities(server, capabilityRead)`.
+    async fn read_capabilities(self: &Arc<Self>, server: &StoredServer, capability_read: u64) {
+        if let Err(failure) = self.ensure_compatibility(server, true).await {
+            self.report_error(server.id(), &failure, None);
+        }
+        lock(&self.connections).end_capability_read(server.id(), capability_read);
+        self.emit_changed();
+    }
+
+    fn on_transport_disconnected(self: &Arc<Self>, server_id: &str) {
+        let was_online = lock(&self.connections).status_for(server_id).state == "online";
+        if was_online {
+            self.mark_seen_online(server_id);
+        }
+        if !self.is_reconnect_suspended(server_id) {
+            lock(&self.connections).set_state(server_id, "offline");
+        }
+        self.mark_presence_offline(server_id);
+        self.emit_changed();
+        let first_drop = self.transport_disconnected(server_id);
+        self.schedule_reconnect(server_id);
+        if was_online && first_drop {
+            self.hub.publish("directoryInvalidated", &json!([]));
+        }
+    }
+
+    /// `#handleWebRtcEvent(serverId, event)`.
+    fn handle_webrtc_event(self: &Arc<Self>, server_id: &str, event: Value) {
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or_default().to_string();
+        match kind.as_str() {
+            "team-identity" => self.apply_server_identity(
+                server_id,
+                event.get("serverName").cloned().unwrap_or(Value::Null),
+                event.get("logoVersion").cloned().unwrap_or(Value::Null),
+            ),
+            "team-presence" => self.accept_presence(server_id, event.get("snapshot").cloned().unwrap_or(Value::Null)),
+            "team-direct-message" => self.hub.publish("directMessage", &json!([server_id, event])),
+            "team-direct-typing" => self.hub.publish("directTyping", &json!([server_id, event])),
+            "host-restart" => self.apply_host_restart(server_id, &event),
+            "host-appearance" => {
+                self.apply_host_appearance(server_id, event.get("appearance").cloned().unwrap_or(Value::Null));
+            }
+            "machine-alert" => self.hub.publish("machineAlert", &json!([server_id, event])),
+            "live-voice" => self.hub.publish("liveVoice", &json!([server_id, event])),
+            "client-browser-command" => {}
+            _ => {
+                let this = Arc::clone(self);
+                let id = server_id.to_string();
+                self.background(async move { this.forward_agent_event(&id, event, false).await });
+            }
+        }
+    }
+
+    /// `initialize()` of a manager with a transport: the pinned keys, then the account's directory in the
+    /// background (the connects of servers without a key wait for it).
+    pub(crate) fn start_webrtc_directory(self: &Arc<Self>) {
+        if !self.webrtc.available() {
+            return;
+        }
+        let pinned: Vec<(String, String)> = lock(&self.store)
+            .servers
+            .iter()
+            .filter(|server| server.is_webrtc())
+            .filter_map(|server| server.public_key().map(|key| (server.id().to_string(), key.to_string())))
+            .collect();
+        for (host_id, key) in pinned {
+            self.webrtc.pin_host_key(&host_id, &key);
+        }
+        self.webrtc.begin_host_key_sync();
+        let this = Arc::clone(self);
+        let started = self.background(async move {
+            if this.config.services.account().has_session().await
+                && let Err(failure) = this.sync_webrtc_hosts().await
+            {
+                tracing::warn!(error = %failure, "the account's servers could not be read");
+            }
+            this.initialize_connection_states();
+            if this.stream_enabled() {
+                this.start_stream();
+            }
+            this.emit_changed();
+            this.webrtc.end_host_key_sync();
+        });
+        if !started {
+            self.webrtc.end_host_key_sync();
+        }
+    }
+
+    /// `#getLocalHostId()`: the host id of this computer's own server.
+    async fn local_host_id(&self) -> Option<String> {
+        let folder = self.config.user_data.clone()?;
+        tokio::task::spawn_blocking(move || crate::ports::team_identity(&folder).map(|identity| identity.server_id))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// `#syncWebRtcHosts()`: the account's host list becomes the `webrtc-v2` servers of the list.
+    pub(crate) async fn sync_webrtc_hosts(self: &Arc<Self>) -> Outcome<()> {
+        let account = self.config.services.account();
+        if !self.webrtc.available() {
+            account.list_remote_hosts().await?;
+            return Ok(());
+        }
+        let _permit = self.directory_permit.lock().await;
+        let hosts = account.list_remote_hosts().await?;
+        let email = account_email(&self.config.services).await?;
+        let local_host_id = self.local_host_id().await;
+        let snapshot = lock(&self.store).clone();
+        let preserved = snapshot.preserved_identities();
+        let this_computer: HashSet<String> = lock(&self.this_computer_servers).clone();
+        let followed = directory::followed_host_key_handovers(&hosts, &snapshot.servers, &preserved);
+        let transport = self.webrtc.clone();
+        let reconciled = directory::reconcile_webrtc_hosts(&Reconcile {
+            hosts: &hosts,
+            servers: &snapshot.servers,
+            preserved_identities: &preserved,
+            local_host_id: local_host_id.as_deref(),
+            is_hidden_host: &|host_id| snapshot.is_hidden_host(host_id),
+            username: &email,
+            keep_other_transports: true,
+            is_this_computer: &|server_id| this_computer.contains(server_id),
+            is_connected: &|host_id| transport.is_connected(host_id),
+            followed_handovers: &followed,
+        });
+        for (host_id, key) in &reconciled.pinned_keys {
+            self.webrtc.pin_host_key(host_id, key);
+        }
+        let keys: HashMap<String, Option<String>> = reconciled
+            .servers
+            .iter()
+            .map(|server| (server.id().to_string(), server.public_key().map(str::to_string)))
+            .collect();
+        let local = local_host_id.clone();
+        let changes = directory::host_key_change_times(&hosts, &|host| {
+            let host_id = host.get("hostId").and_then(Value::as_str).unwrap_or_default();
+            if Some(host_id) == local.as_deref() {
+                host.get("devicePublicKey").and_then(Value::as_str).map(str::to_string)
+            } else {
+                keys.get(host_id).cloned().flatten()
+            }
+        });
+        let map_id = |host_id: &str| if Some(host_id) == local_host_id.as_deref() { LOCAL_SERVER_ID.to_string() } else { host_id.to_string() };
+        {
+            let mut known = lock(&self.webrtc_hosts);
+            known.key_changed_at = changes.into_iter().map(|(host_id, at)| (map_id(&host_id), at)).collect();
+            known.account_hidden = hosts
+                .iter()
+                .filter_map(|host| {
+                    let host_id = host.get("hostId").and_then(Value::as_str)?;
+                    Some((map_id(host_id), host.get("hidden").and_then(Value::as_bool) == Some(true)))
+                })
+                .collect();
+        }
+        for server_id in &reconciled.removed_host_ids {
+            let _ = self.webrtc.disconnect(server_id).await;
+            self.clear_server_connection_state(server_id);
+            self.forget_pictures(server_id);
+        }
+        for server_id in &reconciled.stale_transport_host_ids {
+            self.clear_server_connection_state(server_id);
+        }
+        {
+            let mut state = lock(&self.store);
+            state.servers = reconciled.servers;
+            let active = state.active_server_id.clone();
+            if active != LOCAL_SERVER_ID && !state.has(&active) {
+                state.set_active(LOCAL_SERVER_ID);
+            }
+        }
+        self.bump_revision();
+        self.persist().await?;
+        self.initialize_connection_states();
+        Ok(())
+    }
+
+    /// Whether an invitation belongs to the account service (a `webrtc-v2` host), as Electron decides with a transport.
+    pub(crate) async fn is_account_invite(&self, api_url: &str) -> bool {
+        if !self.webrtc.available() || is_local_development_api(api_url) {
+            return false;
+        }
+        let account = self.config.services.account().resolve_api_url("/").await.ok();
+        let service = account.as_deref().and_then(origin).or_else(|| self.config.invites.self_hosted_api_origin.clone());
+        service.is_some() && service == origin(api_url)
+    }
+
+    /// The account part of `previewInvite`.
+    pub(crate) async fn preview_account_invite(&self, invite: &crate::invite::InvitePayload) -> Outcome<Value> {
+        let preview = self.config.services.account().preview_remote_invite(&invite.token).await?;
+        let field = |key: &str| preview.get(key).cloned().unwrap_or(Value::Null);
+        if preview.get("hostId").and_then(Value::as_str) != Some(invite.server_id.as_str()) {
+            return Err(Failure::text("error.remote.inviteHostMismatch"));
+        }
+        let public_key = preview.get("devicePublicKey").and_then(Value::as_str).filter(|key| !key.is_empty());
+        if public_key.is_none_or(|key| crate::client::fingerprint(key) != invite.fingerprint) {
+            return Err(Failure::text("error.remote.inviteIdentityMismatch"));
+        }
+        let hostname = url::Url::parse(&invite.api_url).ok().and_then(|url| url.host_str().map(str::to_string));
+        let expires_at = preview.get("expiresAt").and_then(Value::as_f64).and_then(crate::js::iso_string);
+        Ok(json!({
+            "serverId": field("hostId"),
+            "serverName": field("hostName"),
+            "apiHostname": hostname.unwrap_or_default(),
+            "role": field("role"),
+            "expiresAt": expires_at,
+            "emailBound": field("emailBound"),
+            "permanent": field("permanent"),
+        }))
+    }
+
+    /// The account part of `join`: accept the invitation, read the directory, connect.
+    pub(crate) async fn join_account_invite(self: &Arc<Self>, invite: &crate::invite::InvitePayload) -> Outcome<Value> {
+        let account = self.config.services.account();
+        let preview = account.preview_remote_invite(&invite.token).await?;
+        if preview.get("hostId").and_then(Value::as_str) != Some(invite.server_id.as_str()) {
+            return Err(Failure::text("error.remote.inviteHostMismatch"));
+        }
+        let public_key = preview.get("devicePublicKey").and_then(Value::as_str).filter(|key| !key.is_empty());
+        let host_fingerprint = public_key.map(crate::client::fingerprint).unwrap_or_default();
+        let trusted = match public_key {
+            None => false,
+            Some(key) => {
+                host_fingerprint == invite.fingerprint
+                    || follows_handovers(&invite.server_id, &invite.fingerprint, key, preview.get("keyHandovers"))
+            }
+        };
+        if !trusted {
+            return Err(Failure::text("error.remote.inviteIdentityMismatch"));
+        }
+        let accepted_host = match account.accept_remote_invite(&invite.token).await {
+            Ok(accepted) => accepted.get("hostId").and_then(Value::as_str).unwrap_or_default().to_string(),
+            Err(error) if error.reference.as_deref().is_some_and(|reference| reference.ends_with("/owner_membership_protected")) => {
+                invite.server_id.clone()
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let on_this_computer = if Some(accepted_host.as_str()) == self.local_host_id().await.as_deref() {
+            Some(LOCAL_SERVER_ID.to_string())
+        } else if lock(&self.this_computer_servers).contains(&accepted_host) {
+            Some(accepted_host.clone())
+        } else {
+            None
+        };
+        if let Some(server_id) = on_this_computer {
+            self.set_active_server_id(&server_id);
+            self.persist().await?;
+            self.emit_changed();
+            return required_summary(self.list(), &server_id);
+        }
+        if accepted_host != invite.server_id {
+            return Err(Failure::text("error.remote.inviteAcceptedOtherHost"));
+        }
+        let unhidden = {
+            let mut state = lock(&self.store);
+            let before = state.hidden_host_ids.len();
+            state.hidden_host_ids.retain(|id| *id != accepted_host);
+            before != state.hidden_host_ids.len()
+        };
+        if unhidden {
+            self.persist().await?;
+        }
+        self.sync_webrtc_hosts().await?;
+        let synchronized = lock(&self.store).find(&accepted_host).map(|server| server.fingerprint().to_string());
+        if synchronized.as_deref() != Some(host_fingerprint.as_str()) {
+            return Err(Failure::text("error.remote.inviteIdentityChanged"));
+        }
+        lock(&self.store).forget_unreadable(&accepted_host);
+        self.set_active_server_id(&accepted_host);
+        lock(&self.connections).set_state(&accepted_host, "connecting");
+        self.persist().await?;
+        self.sync_scopes();
+        self.webrtc.connect(&accepted_host).await?;
+        self.emit_changed();
+        required_summary(self.list(), &accepted_host)
+    }
+
+    /// The `webrtc-v2` branch of `retryConnection`.
+    pub(crate) async fn retry_webrtc(self: &Arc<Self>, server: &StoredServer, online: bool) -> Outcome<Value> {
+        let server_id = server.id();
+        self.resume_reconnect(server_id);
+        if !online || !self.webrtc.is_connected(server_id) {
+            lock(&self.connections).set_state(server_id, "connecting");
+            self.emit_changed();
+        }
+        self.webrtc.retry(server_id).await?;
+        let connecting = lock(&self.connections).state_for(server_id) == Some("connecting");
+        if connecting && self.webrtc.is_connected(server_id) {
+            let read = {
+                let mut connections = lock(&self.connections);
+                let restart = connections.host_restart_for(server_id);
+                let compatibility = connections.compatibility_for(server_id).cloned();
+                connections.mark_connected(server_id);
+                connections.set_host_restart(server_id, restart);
+                if let Some(compatibility) = compatibility {
+                    connections.set_compatibility(server_id, compatibility);
+                }
+                connections.start_capability_read(server_id)
+            };
+            self.emit_changed();
+            let this = Arc::clone(self);
+            let target = server.clone();
+            self.background(async move { this.read_capabilities(&target, read).await });
+        }
+        required_summary(self.list(), server_id)
+    }
+
+    /// The `webrtc-v2` branch of `remove`: the owner removes the host from the account, a member leaves it.
+    pub(crate) async fn remove_webrtc(&self, server: &StoredServer) -> Outcome<()> {
+        let account = self.config.services.account();
+        let hosts = account.list_remote_hosts().await?;
+        let host = hosts.iter().find(|host| host.get("hostId").and_then(Value::as_str) == Some(server.id()));
+        if let Some(host) = host {
+            let role = host.get("role").and_then(Value::as_str).unwrap_or_default();
+            if server.role() == "owner" {
+                if role != "owner" {
+                    return Err(Failure::text("error.remote.ownerOnlyRemove"));
+                }
+                account.remove_owned_remote_host(server.id()).await?;
+            } else {
+                if role == "owner" {
+                    return Err(Failure::text("error.remote.ownerCannotLeave"));
+                }
+                let membership_id = host.get("membershipId").and_then(Value::as_str).unwrap_or_default();
+                account.remove_remote_member(server.id(), membership_id).await?;
+            }
+        }
+        let _ = self.webrtc.disconnect(server.id()).await;
+        Ok(())
+    }
+
+    /// `setHidden(serverId, hidden)`.
+    pub(crate) async fn set_hidden_webrtc(self: &Arc<Self>, server_id: &str, hidden: bool) -> Outcome<Vec<Value>> {
+        if !self.webrtc.available() {
+            return Err(Failure::text("error.remote.webRtcUnavailable"));
+        }
+        let host_id = if server_id == LOCAL_SERVER_ID { self.local_host_id().await } else { Some(server_id.to_string()) };
+        let known = lock(&self.webrtc_hosts).account_hidden.contains_key(server_id);
+        let Some(host_id) = host_id.filter(|_| known) else { return Err(Failure::text("error.remote.serverNotFound")) };
+        self.config.services.account().set_remote_host_hidden(&host_id, hidden).await?;
+        lock(&self.webrtc_hosts).account_hidden.insert(server_id.to_string(), hidden);
+        self.emit_changed();
+        self.hub.publish("directoryInvalidated", &json!([]));
+        Ok(self.list())
+    }
+
+    /// `hidden` and `keyChangedAt` of the summaries.
+    pub(crate) fn add_account_fields(&self, servers: &mut [Value]) {
+        let known = lock(&self.webrtc_hosts);
+        for server in servers {
+            let Some(summary) = server.as_object_mut() else { continue };
+            let id = summary.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            if let Some(at) = known.key_changed_at.get(&id) {
+                summary.insert("keyChangedAt".into(), json!(at));
+            }
+            if let Some(hidden) = known.account_hidden.get(&id) {
+                summary.insert("hidden".into(), json!(hidden));
+            }
+        }
+    }
+
+    /// The typing signal of a `webrtc-v2` server (`setTyping`, `setDirectTyping`).
+    pub(crate) fn webrtc_typing(self: &Arc<Self>, server_id: &str, typing: Typing) -> bool {
+        if !lock(&self.store).find(server_id).is_some_and(StoredServer::is_webrtc) {
+            return false;
+        }
+        let transport = self.webrtc.clone();
+        let id = server_id.to_string();
+        self.background(async move {
+            let _ = match typing {
+                Typing::Agent(agent_id, typing) => transport.set_typing(&id, agent_id, typing).await,
+                Typing::Direct(member_id, typing) => transport.set_direct_typing(&id, &member_id, typing).await,
+            };
+        });
+        true
+    }
+}
+
+/// A typing signal.
+pub(crate) enum Typing {
+    Agent(Option<String>, bool),
+    Direct(String, bool),
+}

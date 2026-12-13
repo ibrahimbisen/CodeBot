@@ -1546,6 +1546,7 @@ dependencies = [
  "codebot-bridge",
  "codebot-services",
  "codebot-team",
+ "codebot-team-webrtc",
  "futures-util",
  "regex",
  "ring",

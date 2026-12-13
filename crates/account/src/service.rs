@@ -210,6 +210,26 @@ impl AccountService for CentralAuth {
         CentralAuth::end_remote_session(self, session_id).await.map_err(service_error)
     }
 
+    async fn start_remote_session(&self, host_id: &str) -> Result<Value, ServiceError> {
+        CentralAuth::start_remote_session(self, host_id).await.map_err(service_error)
+    }
+
+    async fn issue_remote_session_ticket(&self, session_id: &str, client_public_key: &str) -> Result<Value, ServiceError> {
+        CentralAuth::issue_remote_session_ticket(self, session_id, client_public_key).await.map_err(service_error)
+    }
+
+    async fn preview_remote_invite(&self, token: &str) -> Result<Value, ServiceError> {
+        CentralAuth::preview_remote_invite(self, token).await.map_err(service_error)
+    }
+
+    async fn accept_remote_invite(&self, token: &str) -> Result<Value, ServiceError> {
+        CentralAuth::accept_remote_invite(self, token).await.map_err(service_error)
+    }
+
+    async fn set_remote_host_hidden(&self, host_id: &str, hidden: bool) -> Result<(), ServiceError> {
+        CentralAuth::set_remote_host_hidden(self, host_id, hidden).await.map_err(service_error)
+    }
+
     async fn create_team_auth_ticket(&self, server_id: &str) -> Result<String, ServiceError> {
         CentralAuth::create_team_auth_ticket(self, server_id).await.map_err(service_error)
     }

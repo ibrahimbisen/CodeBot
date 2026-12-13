@@ -4,6 +4,19 @@
 
 /// `(key, English text)`.
 pub const TEXTS: &[(&str, &str)] = &[
+    ("error.remote.channelNotOpen", "The WebRTC channel is not open."),
+    ("error.remote.connectionServiceUnreachable", "This computer cannot reach the OpenBot Code connection service. Check its internet connection. OpenBot Code connects again automatically."),
+    ("error.remote.eventGap", "The host event sequence has a gap."),
+    ("error.remote.hostDisconnected", "The connection to the server was lost. Check whether the action finished, then try again."),
+    ("error.remote.hostKeyMissing", "OpenBot Code cannot verify this server because its security key is missing or changed. Ask the server owner to check the server."),
+    ("error.remote.iceFailed", "A direct connection to the host could not be made. A firewall, VPN or proxy can block it."),
+    ("error.remote.malformedKnownEvent", "The host returned a malformed known event."),
+    ("error.remote.ownerCannotLeave", "The owner cannot leave this host."),
+    ("error.remote.ownerOnlyRemove", "Only the owner can remove this server."),
+    ("error.remote.requestFailed", "The remote request failed."),
+    ("error.remote.requestTimeout", "The remote request timed out."),
+    ("error.remote.serverAnswerTimeout", "The server did not answer in time. OpenBot Code connects again automatically."),
+    ("error.remote.signInConnectionClosed", "The connection to the server closed during sign-in. If this continues, make sure that the date and time are correct on the server and on this device."),
     ("error.attachment.previewTooLarge", "The file exceeds the 100 MB limit."),
     ("error.host.borrowAccountNotYours", "This account is not yours, so you cannot remove it."),
     ("error.host.borrowUnsupported", "This server cannot share its computer yet. Update the server."),

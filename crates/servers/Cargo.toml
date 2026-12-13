@@ -21,6 +21,9 @@ async-trait = "0.1"
 # The team protocol: HTTP codecs, side routes, capabilities, version negotiation, event decoders, JS number and
 # string rules, the host key fingerprint.
 codebot-team = { path = "../team" }
+# The hidden page of the shell that owns the WebRTC peers (the client side of `webrtc-v2` servers) and its file
+# transfer.
+codebot-team-webrtc = { path = "../team-webrtc" }
 # Atomic JSON files (`writeJsonFileAtomically`) and the app's secret cipher (`secret-storage-cipher.ts`).
 codebot-services = { path = "../services" }
 # `JSON.parse` error texts (`json_errors::v8_json_error`) for host answers that are not JSON.

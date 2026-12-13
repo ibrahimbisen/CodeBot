@@ -349,6 +349,33 @@ pub trait CentralAuth: Send + Sync {
         Err(sign_in_required())
     }
 
+    // The client calls of the WebRTC transport (`TeamWebRtcClientTransport` options of `application-services.ts`).
+
+    /// `startRemoteSession(hostId)`: `{ sessionId, hostId, expiresAt }` (`expiresAt` in ms since the epoch).
+    async fn start_remote_session(&self, host_id: &str) -> Result<Value, ServiceError> {
+        Err(sign_in_required())
+    }
+
+    /// `issueRemoteSessionTicket(sessionId, clientPublicKey)`: `{ ticket, expiresAt, signalUrl }`.
+    async fn issue_remote_session_ticket(&self, session_id: &str, client_public_key: &str) -> Result<Value, ServiceError> {
+        Err(sign_in_required())
+    }
+
+    /// `previewRemoteInvite(token)`: `RemoteInvitePreview` (no session needed).
+    async fn preview_remote_invite(&self, token: &str) -> Result<Value, ServiceError> {
+        Err(sign_in_required())
+    }
+
+    /// `acceptRemoteInvite(token)`: `{ hostId, membershipId, role }`.
+    async fn accept_remote_invite(&self, token: &str) -> Result<Value, ServiceError> {
+        Err(sign_in_required())
+    }
+
+    /// `setRemoteHostHidden(hostId, hidden)`.
+    async fn set_remote_host_hidden(&self, host_id: &str, hidden: bool) -> Result<(), ServiceError> {
+        Err(sign_in_required())
+    }
+
     // The team calls of the remote servers (`CentralAccountSession` of `remote-server-manager.ts` and the owner
     // transfer handlers of `team-handlers.ts`; added by SRV1). Signed out, each is an authorized request without a
     // session (`sign_in_required`).

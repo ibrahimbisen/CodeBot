@@ -7,9 +7,9 @@
 //! failure of the call is a connection error of the server unless the call says otherwise; a failure of the body
 //! read after it is not.
 //!
-//! The progress callbacks of an upload and the progress of `fetch` itself exist only on the WebRTC transport, which
-//! this app does not have: over HTTP only the counted read of an attachment download reports progress (as the hub
-//! event `attachmentDownload` `[{ serverId, attachmentId, received, total }]`, at most every 100 ms).
+//! Over HTTP the counted read of an attachment download reports progress (as the hub event `attachmentDownload`
+//! `[{ serverId, attachmentId, received, total }]`, at most every 100 ms). A `webrtc-v2` server answers through the
+//! WebRTC transport (files on its `files` channel); there the progress is reported once the file arrived.
 use crate::attachments::{self, Attachment, AttachmentCache};
 use crate::error::{Failure, Outcome, ProtocolCode};
 use crate::http::{self, BodyRead, FileResponse, RawRequest};
@@ -421,8 +421,8 @@ fn js_string(value: &Value) -> String {
 }
 
 impl Inner {
-    /// `RemoteServerClient.fetch(server, url, init, affectsConnection, timeoutMs)` over HTTP. A WebRTC server fails
-    /// with `error.remote.webRtcUnavailable`.
+    /// `RemoteServerClient.fetch(server, url, init, affectsConnection, timeoutMs)`, over HTTP or over the WebRTC
+    /// transport of a `webrtc-v2` server.
     pub(crate) async fn client_fetch(
         self: &Arc<Self>,
         server: &StoredServer,
@@ -434,7 +434,7 @@ impl Inner {
     ) -> Outcome<FileResponse> {
         let result = async {
             if server.is_webrtc() {
-                return Err(Failure::text("error.remote.webRtcUnavailable"));
+                return self.webrtc_fetch(server, url, init, timeout_ms, read).await;
             }
             let compatibility = self.ensure_compatibility(server, false).await?;
             let mut headers = Vec::new();
@@ -475,6 +475,70 @@ impl Inner {
             self.report_error(server.id(), failure, None);
         }
         result
+    }
+
+    /// The `webrtc-v2` branch of `RemoteServerClient.fetch`: a JSON body goes as the request value, any other body as
+    /// a file; a file answer comes back with its type and name.
+    async fn webrtc_fetch(
+        self: &Arc<Self>,
+        server: &StoredServer,
+        url: &str,
+        init: FetchInit,
+        timeout_ms: Option<u64>,
+        read: BodyRead,
+    ) -> Outcome<FileResponse> {
+        let compatibility = self.ensure_compatibility(server, false).await?;
+        let parsed = url::Url::parse(url).map_err(|_| Failure::Type("Invalid URL".into()))?;
+        let path = match parsed.query() {
+            Some(query) => format!("{}?{query}", parsed.path()),
+            None => parsed.path().to_string(),
+        };
+        let mut options = crate::webrtc::RequestOptions {
+            method: Some(init.method.to_string()),
+            content_type: init.content_type.map(str::to_string),
+            timeout_ms,
+            preserve_semantic_tags: Some(crate::client::supports_semantic_tags(&compatibility.capabilities)),
+            ..Default::default()
+        };
+        if let Some(body) = init.body {
+            let json = http::is_json_content_type(init.content_type)
+                .then(|| serde_json::from_slice::<Value>(&body).ok())
+                .flatten();
+            match json {
+                Some(value) => options.body = Some(value),
+                None => options.binary = Some(body),
+            }
+        }
+        if !self.webrtc.available() {
+            return Err(Failure::text("error.remote.webRtcUnavailable"));
+        }
+        let response = self.webrtc.request_response(server.id(), &path, options).await?;
+        let ok = (200..300).contains(&response.status);
+        let (content_type, content_disposition, bytes) = match response.file {
+            Some((bytes, name, mime_type)) => {
+                let disposition = format!("attachment; filename*=UTF-8''{}", urls::encode_uri_component(&name));
+                (Some(mime_type), Some(disposition), bytes)
+            }
+            None => {
+                let bytes = if response.status == 204 { Vec::new() } else { codebot_team::js::stringify(&response.body).into_bytes() };
+                (Some("application/json".to_string()), None, bytes)
+            }
+        };
+        let body = match read {
+            BodyRead::AtMost(max) if ok && bytes.len() as u64 > max => Err(Failure::text("error.attachment.previewTooLarge")),
+            BodyRead::Counted { mut on_progress, .. } if ok => {
+                let total = bytes.len() as u64;
+                on_progress(0, total);
+                on_progress(total, total);
+                Ok(bytes)
+            }
+            _ => Ok(bytes),
+        };
+        let response = FileResponse { status: response.status, content_type, content_disposition, body };
+        if !response.ok() {
+            return Err(response_error(&response, init.method, &pathname(url)));
+        }
+        Ok(response)
     }
 
     /// `#attachmentProgress(serverId, attachmentId, size)`: the hub event `attachmentDownload`, at most every

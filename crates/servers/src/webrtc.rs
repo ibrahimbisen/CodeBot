@@ -1,0 +1,1521 @@
+//! `team-webrtc-client-transport.ts`: the client side of a `webrtc-v2` server. The peer connections run in the hidden
+//! page of the shell (the same [`Bridge`] as the host gateway, `codebot_team_webrtc::app_bridge`). This module:
+//!
+//! - opens a logical session at the account service (`/v2/remote/sessions/`) and asks it for a short ticket with a
+//!   new Ed25519 client key (`/v2/remote/sessions/<id>/ticket`); the ticket names the Signal URL;
+//! - tells the page to connect as `client` (the page sends the offer, gets the TURN servers from Signal, `turns:` on
+//!   5349 included, and opens the `rpc`, `events` and `files` channels);
+//! - runs the end-to-end handshake on `rpc` (`auth-init`, `auth-ready` signed by the pinned host key, `auth-complete`,
+//!   `auth-confirmed`);
+//! - sends Team API requests as `http.request` frames and reads the responses, files through
+//!   [`FileTransfer`] on the `files` channel;
+//! - reads the event frames in sequence and acknowledges them;
+//! - retries a failed connect with backoff (0.5 s doubling to 30 s) and reports every failure to the manager
+//!   ([`TransportEvent`]).
+//!
+//! Not ported: the session cache between runs (`RemoteSessionCache`), the connect trace, the `desktop` channel
+//! (remote screen) and the development link delays.
+use crate::error::{Failure, Outcome};
+use crate::status;
+use crate::texts::text;
+use base64::Engine;
+use codebot_app_services::AppServices;
+use codebot_team::framing::{self, AuthFrame, AuthTranscript, EventFrame, RpcFrame};
+use codebot_team_webrtc::bridge::{Bridge, ListenerId};
+use codebot_team_webrtc::files::FileTransfer;
+use codebot_team_webrtc::messages::{Binding, BridgeEvent, Channel, ConnectInput, PeerSide};
+use codebot_team_webrtc::page::Payload;
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, Shared};
+use ring::signature::KeyPair;
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot, watch};
+
+/// `TEAM_WEBRTC_REMOTE_REQUEST_TIMEOUT_MILLISECONDS`.
+pub const REMOTE_REQUEST_TIMEOUT_MS: u64 = 10 * 60_000 + 30_000;
+const CONNECT_RETRY_START_MS: f64 = 500.0;
+const CONNECT_RETRY_LIMIT_MS: f64 = 30_000.0;
+const CONNECT_LIMIT: Duration = Duration::from_millis(30_000);
+const HOST_WAIT_LIMIT: Duration = Duration::from_millis(60_000);
+const TYPING_REFRESH_MS: f64 = 2_000.0;
+const SIGNAL_HOLD_LIMIT_MS: f64 = 70_000.0;
+const COMPATIBILITY_PATH: &str = "/v1/compatibility";
+/// `TEAM_PROTOCOL_V9`: from here the host sends the wire extensions (skill names, prompt details).
+const WIRE_EXTENSIONS_PROTOCOL: i64 = 9;
+/// `TEAM_PROTOCOL_V10`.
+const PROTOCOL_V10: i64 = 10;
+
+/// What the transport tells the manager (`TeamWebRtcClientTransportEvents`).
+#[derive(Debug, Clone)]
+pub(crate) enum TransportEvent {
+    Connected(String),
+    Disconnected(String),
+    ConnectFailed(String, Failure),
+    Event(String, Value),
+    Error(String, String, String),
+}
+
+pub(crate) type Sink = Arc<dyn Fn(TransportEvent) + Send + Sync>;
+
+/// A response of `requestResponse`.
+#[derive(Debug, Clone)]
+pub(crate) struct Response {
+    pub status: u16,
+    pub body: Value,
+    /// `(bytes, name, mimeType)` of a file answer.
+    pub file: Option<(Vec<u8>, String, String)>,
+}
+
+/// The options of `requestResponse`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RequestOptions {
+    pub method: Option<String>,
+    pub body: Option<Value>,
+    pub binary: Option<Vec<u8>>,
+    pub content_type: Option<String>,
+    pub preserve_semantic_tags: Option<bool>,
+    pub agent_create_model: Option<bool>,
+    pub timeout_ms: Option<u64>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `performance.now()`.
+fn monotonic_ms() -> f64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+}
+
+/// `new TeamWebRtcRequestError(status, code, message)`, as `rethrowAsRemoteRequestError` gives it to the client.
+fn request_error(status: u16, code: &str, message: impl Into<String>) -> Failure {
+    Failure::request(status, message, Some(code.to_string()))
+}
+
+/// `new TeamWebRtcConnectError(code, message)`: the message and reference of `transportFailure`.
+fn connect_error(code: &str, message: &str) -> Failure {
+    let (message, reference) = status::transport_failure(code, message);
+    Failure::Referenced { message, reference }
+}
+
+fn cancelled() -> Failure {
+    Failure::text("error.remote.connectionCancelled")
+}
+
+fn disconnected_error() -> Failure {
+    request_error(503, "remote_disconnected", text("error.remote.hostDisconnected"))
+}
+
+/// `isEndedSessionError`: the account service answered 403 or 404.
+fn is_ended_session(failure: &Failure) -> bool {
+    matches!(failure, Failure::Referenced { reference: Some(reference), .. }
+        if reference.starts_with("http/403/") || reference.starts_with("http/404/") || reference == "http/403" || reference == "http/404")
+}
+
+/// `isClosedChannelError`.
+fn is_closed_channel(failure: &Failure) -> bool {
+    matches!(failure, Failure::Plain(message) if *message == text("error.remote.channelNotOpen"))
+}
+
+fn random_base64url(size: usize) -> Outcome<String> {
+    let mut bytes = vec![0_u8; size];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+        .map_err(|_| Failure::plain("The system random source failed."))?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// `generateKeyPairSync("ed25519")`: the key pair and the public key as Node writes it (SPKI PEM, trimmed).
+fn client_key() -> Outcome<(Arc<ring::signature::Ed25519KeyPair>, String)> {
+    let rng = ring::rand::SystemRandom::new();
+    let failed = |_| Failure::plain("The client key could not be made.");
+    let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).map_err(failed)?;
+    let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|_| Failure::plain("The client key could not be made."))?;
+    let mut der = crate::client::ED25519_SPKI_PREFIX.to_vec();
+    der.extend_from_slice(pair.public_key().as_ref());
+    let pem = format!(
+        "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----",
+        base64::engine::general_purpose::STANDARD.encode(der)
+    );
+    Ok((Arc::new(pair), pem))
+}
+
+struct Auth {
+    ticket: String,
+    client_public_key: String,
+    client_key: Arc<ring::signature::Ed25519KeyPair>,
+    client_nonce: String,
+    host_public_key: String,
+    binding: Option<Binding>,
+    started: bool,
+    completed: bool,
+    host_nonce: Option<String>,
+}
+
+/// What the connect wait of an attempt hears.
+enum Wait {
+    Connected,
+    Failed(Failure),
+    SignalReady,
+    SignalHeld(f64),
+    HostWaiting,
+}
+
+type SharedConnect = Shared<BoxFuture<'static, Outcome<()>>>;
+type SharedProbe = Shared<BoxFuture<'static, ()>>;
+
+struct Active {
+    attempt: u64,
+    session_id: String,
+    expires_at: f64,
+    principal_id: String,
+    connected: bool,
+    connecting: Option<SharedConnect>,
+    cancelled: bool,
+    released: bool,
+    waiter: Option<mpsc::UnboundedSender<Wait>>,
+    expiration: Option<tokio::task::JoinHandle<()>>,
+    protocol_probe: Option<SharedProbe>,
+    auth: Option<Auth>,
+}
+
+impl Active {
+    fn tell(&self, wait: Wait) {
+        if let Some(waiter) = &self.waiter {
+            let _ = waiter.send(wait);
+        }
+    }
+}
+
+struct Retained {
+    session_id: String,
+    expires_at: f64,
+    principal_id: String,
+}
+
+struct Retry {
+    failure: Failure,
+    failures: u32,
+    retry_at: Instant,
+}
+
+struct Pending {
+    host_id: String,
+    sender: oneshot::Sender<Outcome<Value>>,
+}
+
+#[derive(Default)]
+struct State {
+    active: HashMap<String, Active>,
+    retained: HashMap<String, Retained>,
+    retries: HashMap<String, Retry>,
+    closes: HashMap<String, u64>,
+    host_protocols: HashMap<String, i64>,
+    pending: HashMap<String, Pending>,
+    last_answer_at: HashMap<String, f64>,
+    last_event_sequence: HashMap<String, u64>,
+    ack_scheduled: HashSet<String>,
+    last_typing: HashMap<String, (Option<String>, bool, f64)>,
+    typing_in_flight: HashMap<String, (u64, Option<String>, bool)>,
+    host_public_keys: HashMap<String, String>,
+    host_key_sync: Option<(watch::Sender<bool>, watch::Receiver<bool>)>,
+    signal_url: Option<String>,
+    wait_for_host: HashSet<String>,
+    stopping: bool,
+    next: u64,
+}
+
+impl State {
+    fn next(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    fn is_current(&self, host_id: &str, attempt: u64) -> bool {
+        self.active.get(host_id).is_some_and(|active| active.attempt == attempt && !active.cancelled)
+    }
+
+    /// Every pending request of the host ends with `failure`.
+    fn reject_pending(&mut self, host_id: &str, failure: &Failure) {
+        let ids: Vec<String> =
+            self.pending.iter().filter(|(_, pending)| pending.host_id == host_id).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            if let Some(pending) = self.pending.remove(&id) {
+                let _ = pending.sender.send(Err(failure.clone()));
+            }
+        }
+    }
+}
+
+struct Wired {
+    bridge: Bridge,
+    listener: ListenerId,
+    files: FileTransfer,
+}
+
+struct TInner {
+    services: AppServices,
+    transfer_directory: PathBuf,
+    state: Mutex<State>,
+    wired: Mutex<Option<Wired>>,
+    sink: Mutex<Option<Sink>>,
+    this: Weak<TInner>,
+}
+
+/// `TeamWebRtcClientTransport`. Cheap to clone.
+#[derive(Clone)]
+pub(crate) struct Transport(Arc<TInner>);
+
+impl Transport {
+    pub(crate) fn new(services: AppServices, transfer_directory: PathBuf) -> Self {
+        Self(Arc::new_cyclic(|this| TInner {
+            services,
+            transfer_directory,
+            state: Mutex::new(State::default()),
+            wired: Mutex::new(None),
+            sink: Mutex::new(None),
+            this: this.clone(),
+        }))
+    }
+
+    /// The manager's listener of the transport events.
+    pub(crate) fn set_sink(&self, sink: Sink) {
+        *lock(&self.0.sink) = Some(sink);
+    }
+
+    /// Whether this process has the hidden page (the shell set the app bridge).
+    pub(crate) fn available(&self) -> bool {
+        lock(&self.0.wired).is_some() || codebot_team_webrtc::app_bridge().is_some()
+    }
+
+    /// `setWaitForHost(hostId, wait)`: the Signal service holds the connect until the host comes online.
+    #[allow(dead_code)]
+    pub(crate) fn set_wait_for_host(&self, host_id: &str, wait: bool) {
+        let mut state = lock(&self.0.state);
+        if wait {
+            state.wait_for_host.insert(host_id.to_string());
+        } else {
+            state.wait_for_host.remove(host_id);
+        }
+    }
+
+    pub(crate) fn pin_host_key(&self, host_id: &str, public_key: &str) {
+        lock(&self.0.state).host_public_keys.insert(host_id.to_string(), public_key.to_string());
+    }
+
+    pub(crate) fn begin_host_key_sync(&self) {
+        let mut state = lock(&self.0.state);
+        if state.host_key_sync.is_none() {
+            state.host_key_sync = Some(watch::channel(false));
+        }
+    }
+
+    pub(crate) fn end_host_key_sync(&self) {
+        if let Some((sender, _)) = lock(&self.0.state).host_key_sync.take() {
+            let _ = sender.send(true);
+        }
+    }
+
+    pub(crate) fn is_connected(&self, host_id: &str) -> bool {
+        lock(&self.0.state).active.get(host_id).is_some_and(|active| active.connected)
+    }
+
+    pub(crate) fn has_active_transfers(&self) -> bool {
+        lock(&self.0.wired).as_ref().is_some_and(|wired| wired.files.has_active_transfers())
+    }
+
+    /// `connect(hostId)`.
+    pub(crate) async fn connect(&self, host_id: &str) -> Outcome<()> {
+        self.0.ensure_connected(host_id, true).await
+    }
+
+    /// `retry(hostId)`: a connected host is checked with `/v1/compatibility`; a timeout drops it.
+    pub(crate) async fn retry(&self, host_id: &str) -> Outcome<()> {
+        let checked = lock(&self.0.state).active.get(host_id).filter(|active| active.connected).map(|active| active.attempt);
+        if let Some(attempt) = checked {
+            let answer = self.0.clone().request_response(host_id.to_string(), COMPATIBILITY_PATH.into(), RequestOptions::default()).await;
+            match answer {
+                Ok(_) => return Ok(()),
+                Err(Failure::Request { code: Some(code), .. }) if code == "remote_timeout" => {
+                    let still = lock(&self.0.state).active.get(host_id).is_some_and(|active| active.connected && active.attempt == attempt);
+                    if still {
+                        self.0.on_disconnected(host_id);
+                        if let Ok(bridge) = self.0.bridge() {
+                            let _ = bridge.disconnect(host_id).await;
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        self.0.ensure_connected(host_id, true).await
+    }
+
+    /// `request(hostId, path, init)`: the body (`null` for a 204).
+    pub(crate) async fn request(&self, host_id: &str, path: &str, options: RequestOptions) -> Outcome<Value> {
+        let response = self.0.clone().request_response(host_id.to_string(), path.to_string(), options).await?;
+        Ok(if response.status == 204 { Value::Null } else { response.body })
+    }
+
+    /// `requestResponse(hostId, path, init)`.
+    pub(crate) async fn request_response(&self, host_id: &str, path: &str, options: RequestOptions) -> Outcome<Response> {
+        self.0.clone().request_response(host_id.to_string(), path.to_string(), options).await
+    }
+
+    /// `disconnect(hostId)`: the peer is closed and the session ended.
+    pub(crate) async fn disconnect(&self, host_id: &str) -> Outcome<()> {
+        self.0.close(host_id, true).await
+    }
+
+    /// `requestRuntimeSnapshot(hostId)`.
+    pub(crate) async fn request_runtime_snapshot(&self, host_id: &str) -> Outcome<()> {
+        self.0.send_event_control(host_id, json!({ "type": "runtime-snapshot-request" })).await
+    }
+
+    /// `setTyping(hostId, agentId, typing)`: a repeat within 2 s is not sent again.
+    pub(crate) async fn set_typing(&self, host_id: &str, agent_id: Option<String>, typing: bool) -> Outcome<()> {
+        let token = {
+            let mut state = lock(&self.0.state);
+            let now = crate::js::now_ms();
+            let duplicate = match state.typing_in_flight.get(host_id) {
+                Some((_, pending_agent, pending_typing)) => *pending_agent == agent_id && *pending_typing == typing,
+                None => state.last_typing.get(host_id).is_some_and(|(previous_agent, previous_typing, sent_at)| {
+                    *previous_agent == agent_id && *previous_typing == typing && (!typing || now - sent_at < TYPING_REFRESH_MS)
+                }),
+            };
+            if duplicate {
+                return Ok(());
+            }
+            let token = state.next();
+            state.typing_in_flight.insert(host_id.to_string(), (token, agent_id.clone(), typing));
+            token
+        };
+        let control = json!({ "type": "team-typing", "botId": agent_id, "typing": typing });
+        let result = self.0.send_event_control(host_id, control).await;
+        let mut state = lock(&self.0.state);
+        if state.typing_in_flight.get(host_id).is_some_and(|(current, _, _)| *current == token) {
+            state.typing_in_flight.remove(host_id);
+            if result.is_ok() {
+                state.last_typing.insert(host_id.to_string(), (agent_id, typing, crate::js::now_ms()));
+            } else {
+                state.last_typing.remove(host_id);
+            }
+        }
+        result
+    }
+
+    /// `setDirectTyping(hostId, recipientMemberId, typing)`.
+    pub(crate) async fn set_direct_typing(&self, host_id: &str, recipient_member_id: &str, typing: bool) -> Outcome<()> {
+        let control = json!({ "type": "team-direct-typing", "recipientMemberId": recipient_member_id, "typing": typing });
+        self.0.send_event_control(host_id, control).await
+    }
+
+    /// `stop()`: every host is closed and its session ended.
+    pub(crate) async fn stop(&self) {
+        let hosts: Vec<String> = {
+            let mut state = lock(&self.0.state);
+            state.stopping = true;
+            state.active.keys().chain(state.retained.keys()).cloned().collect::<HashSet<_>>().into_iter().collect()
+        };
+        for host in hosts {
+            let _ = self.0.close(&host, true).await;
+        }
+        self.end_host_key_sync();
+        let wired = lock(&self.0.wired).take();
+        if let Some(wired) = wired {
+            wired.bridge.off(wired.listener);
+            wired.files.stop().await;
+        }
+    }
+}
+
+impl TInner {
+    fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
+    }
+
+    fn emit(&self, event: TransportEvent) {
+        let sink = lock(&self.sink).clone();
+        if let Some(sink) = sink {
+            sink(event);
+        }
+    }
+
+    fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(task);
+        }
+    }
+
+    /// The bridge of the app, with this transport's listener and file transfer on it (made at the first use).
+    fn bridge(&self) -> Outcome<Bridge> {
+        let mut wired = lock(&self.wired);
+        if let Some(wired) = wired.as_ref() {
+            return Ok(wired.bridge.clone());
+        }
+        if self.state().stopping {
+            return Err(cancelled());
+        }
+        let bridge = codebot_team_webrtc::app_bridge().ok_or_else(|| Failure::text("error.remote.webRtcUnavailable"))?;
+        if tokio::runtime::Handle::try_current().is_err() {
+            return Err(Failure::text("error.remote.webRtcUnavailable"));
+        }
+        let weak = self.this.clone();
+        let listener = bridge.on(Arc::new(move |event: &BridgeEvent| {
+            if let Some(inner) = weak.upgrade() {
+                inner.on_bridge_event(event);
+            }
+        }));
+        let weak = self.this.clone();
+        let files = FileTransfer::new(
+            bridge.clone(),
+            self.transfer_directory.clone(),
+            None,
+            Box::new(move |peer_id: &str| {
+                weak.upgrade().is_some_and(|inner| inner.state().active.get(peer_id).is_some_and(|active| active.connected))
+            }),
+            None,
+        );
+        *wired = Some(Wired { bridge: bridge.clone(), listener, files });
+        Ok(bridge)
+    }
+
+    fn files(&self) -> Option<FileTransfer> {
+        lock(&self.wired).as_ref().map(|wired| wired.files.clone())
+    }
+
+    fn set_peer_authenticated(&self, host_id: &str, authenticated: bool) {
+        if let Some(files) = self.files() {
+            files.set_peer_authenticated(host_id, authenticated);
+        }
+    }
+
+    /// `getPrincipalId()`: the id of the signed-in account.
+    async fn principal_id(&self) -> Outcome<String> {
+        let user = self.services.account().get_signed_in_user().await?;
+        Ok(["id", "userId", "email"]
+            .iter()
+            .find_map(|key| user.get(*key).and_then(Value::as_str))
+            .unwrap_or_default()
+            .to_string())
+    }
+
+    // ---- connect -------------------------------------------------------------------------------------------------
+
+    /// `#ensureConnected(hostId, retryNow)`.
+    fn ensure_connected(self: &Arc<Self>, host_id: &str, retry_now: bool) -> BoxFuture<'static, Outcome<()>> {
+        let this = Arc::clone(self);
+        let host_id = host_id.to_string();
+        async move {
+            let principal_id = this.principal_id().await?;
+            loop {
+                enum Next {
+                    Done,
+                    Wait(SharedConnect),
+                    Fail(Failure),
+                    Close,
+                    Start(SharedConnect),
+                }
+                let next = {
+                    let mut state = this.state();
+                    let now = crate::js::now_ms();
+                    let current = state
+                        .active
+                        .get(&host_id)
+                        .map(|active| (active.session_id.clone(), active.expires_at, active.principal_id.clone(), active.connected, active.connecting.clone()))
+                        .or_else(|| {
+                            state.retained.get(&host_id).map(|retained| {
+                                (retained.session_id.clone(), retained.expires_at, retained.principal_id.clone(), false, None)
+                            })
+                        });
+                    match current {
+                        Some((_, expires_at, _, _, _)) if expires_at != 0.0 && expires_at <= now + 30_000.0 => Next::Close,
+                        Some((_, _, principal, _, _)) if principal != principal_id => Next::Close,
+                        Some((_, _, _, true, _)) => Next::Done,
+                        Some((_, _, _, _, Some(connecting))) => Next::Wait(connecting),
+                        _ => {
+                            let retry = state.retries.get(&host_id);
+                            if let Some(retry) = retry.filter(|retry| !retry_now && Instant::now() < retry.retry_at) {
+                                Next::Fail(retry.failure.clone())
+                            } else if state.stopping {
+                                Next::Fail(cancelled())
+                            } else {
+                                let (session_id, expires_at) = current.map(|(session, expires, ..)| (session, expires)).unwrap_or_default();
+                                let attempt = state.next();
+                                state.retained.remove(&host_id);
+                                state.host_protocols.remove(&host_id);
+                                let closes = state.closes.get(&host_id).copied().unwrap_or(0);
+                                let attempt_future = Arc::clone(&this)
+                                    .attempt(host_id.clone(), attempt, (!session_id.is_empty()).then(|| session_id.clone()), closes)
+                                    .boxed()
+                                    .shared();
+                                state.active.insert(host_id.clone(), Active {
+                                    attempt,
+                                    session_id,
+                                    expires_at,
+                                    principal_id: principal_id.clone(),
+                                    connected: false,
+                                    connecting: Some(attempt_future.clone()),
+                                    cancelled: false,
+                                    released: false,
+                                    waiter: None,
+                                    expiration: None,
+                                    protocol_probe: None,
+                                    auth: None,
+                                });
+                                Next::Start(attempt_future)
+                            }
+                        }
+                    }
+                };
+                match next {
+                    Next::Done => return Ok(()),
+                    Next::Wait(future) | Next::Start(future) => return future.await,
+                    Next::Fail(failure) => return Err(failure),
+                    Next::Close => {
+                        this.close(&host_id, true).await?;
+                    }
+                }
+            }
+        }
+        .boxed()
+    }
+
+    /// The connect of one attempt with the retry bookkeeping of `#ensureConnected`.
+    async fn attempt(self: Arc<Self>, host_id: String, attempt: u64, existing: Option<String>, closes: u64) -> Outcome<()> {
+        let result = Arc::clone(&self).connect(host_id.clone(), attempt, existing).await;
+        if let Err(failure) = &result {
+            let report = {
+                let mut state = self.state();
+                let current = state.active.get(&host_id).map(|active| (active.attempt, active.cancelled));
+                let ours_cancelled = matches!(current, Some((current, true)) if current == attempt);
+                let newer = matches!(current, Some((current, _)) if current != attempt);
+                let report = !ours_cancelled && !newer && state.closes.get(&host_id).copied().unwrap_or(0) == closes;
+                if report {
+                    let failures = state.retries.get(&host_id).map_or(0, |retry| retry.failures) + 1;
+                    let delay = CONNECT_RETRY_LIMIT_MS.min(CONNECT_RETRY_START_MS * 2_f64.powi(failures.saturating_sub(1).min(30) as i32));
+                    state.retries.insert(host_id.clone(), Retry {
+                        failure: failure.clone(),
+                        failures,
+                        retry_at: Instant::now() + Duration::from_millis(delay as u64),
+                    });
+                }
+                if state.active.get(&host_id).is_some_and(|active| active.attempt == attempt) {
+                    state.active.remove(&host_id);
+                }
+                report
+            };
+            if report {
+                self.emit(TransportEvent::ConnectFailed(host_id, failure.clone()));
+            }
+        }
+        result
+    }
+
+    /// `#assertCurrentEffect(hostId, active, sessionId)`.
+    async fn assert_current(&self, host_id: &str, attempt: u64, session_id: &str) -> Outcome<()> {
+        let (current, released) = {
+            let state = self.state();
+            let active = state.active.get(host_id).filter(|active| active.attempt == attempt);
+            (state.is_current(host_id, attempt), active.is_some_and(|active| active.released))
+        };
+        if current {
+            return Ok(());
+        }
+        if let Ok(bridge) = self.bridge() {
+            let _ = bridge.disconnect(host_id).await;
+        }
+        if !released && !session_id.is_empty() {
+            let _ = self.services.account().end_remote_session(session_id).await;
+        }
+        Err(cancelled())
+    }
+
+    /// `#retainSession(hostId, active, sessionId)`.
+    fn retain_session(&self, host_id: &str, attempt: u64, session_id: &str) -> bool {
+        let mut state = self.state();
+        if !state.is_current(host_id, attempt) {
+            return false;
+        }
+        let Some(active) = state.active.get(host_id) else { return false };
+        let retained = Retained { session_id: session_id.to_string(), expires_at: active.expires_at, principal_id: active.principal_id.clone() };
+        state.retained.insert(host_id.to_string(), retained);
+        true
+    }
+
+    fn is_released(&self, host_id: &str, attempt: u64) -> bool {
+        self.state().active.get(host_id).is_some_and(|active| active.attempt == attempt && active.released)
+    }
+
+    async fn start_session(&self, host_id: &str, attempt: u64) -> Outcome<String> {
+        let session = self.services.account().start_remote_session(host_id).await?;
+        let session_id = session.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_string();
+        if session_id.is_empty() {
+            return Err(Failure::plain("Invalid sessionId."));
+        }
+        let expires_at = session.get("expiresAt").and_then(Value::as_f64).unwrap_or(0.0);
+        if let Some(active) = self.state().active.get_mut(host_id).filter(|active| active.attempt == attempt) {
+            active.session_id = session_id.clone();
+            active.expires_at = expires_at;
+        }
+        Ok(session_id)
+    }
+
+    async fn issue_ticket(&self, session_id: &str, client_public_key: &str) -> Outcome<(String, String)> {
+        let ticket = self.services.account().issue_remote_session_ticket(session_id, client_public_key).await?;
+        let text_of = |key: &str| ticket.get(key).and_then(Value::as_str).map(str::to_string);
+        match (text_of("ticket"), text_of("signalUrl")) {
+            (Some(ticket), Some(signal_url)) => Ok((ticket, signal_url)),
+            _ => Err(Failure::plain("Invalid remote connection bootstrap.")),
+        }
+    }
+
+    /// `#connect(hostId, active, existingSessionId)`.
+    async fn connect(self: Arc<Self>, host_id: String, attempt: u64, existing: Option<String>) -> Outcome<()> {
+        let mut host_public_key = self.state().host_public_keys.get(&host_id).cloned();
+        let sync = self.state().host_key_sync.as_ref().map(|(_, receiver)| receiver.clone());
+        if host_public_key.is_none()
+            && let Some(mut sync) = sync
+        {
+            let _ = sync.wait_for(|done| *done).await;
+            if !self.state().is_current(&host_id, attempt) {
+                return Err(cancelled());
+            }
+            host_public_key = self.state().host_public_keys.get(&host_id).cloned();
+        }
+        let Some(host_public_key) = host_public_key else {
+            return Err(connect_error("host_key_missing", &text("error.remote.hostKeyMissing")));
+        };
+        let bridge = self.bridge()?;
+        {
+            let bridge = bridge.clone();
+            self.spawn(async move {
+                let _ = bridge.start().await;
+            });
+        }
+        let prepared_signal = self.state().signal_url.clone();
+        let preparing = prepared_signal.map(|signal_url| {
+            let bridge = bridge.clone();
+            let peer = host_id.clone();
+            tokio::spawn(async move {
+                let _ = bridge.prepare_signal(&peer, &signal_url).await;
+            })
+        });
+        let (client_key, client_public_key) = client_key()?;
+        let mut session_id = existing.clone();
+        let mut started_new = false;
+        let bootstrap: Outcome<(String, String)> = async {
+            let current = match &session_id {
+                Some(session) => session.clone(),
+                None => {
+                    let session = self.start_session(&host_id, attempt).await?;
+                    session_id = Some(session.clone());
+                    started_new = true;
+                    self.assert_current(&host_id, attempt, &session).await?;
+                    session
+                }
+            };
+            match self.issue_ticket(&current, &client_public_key).await {
+                Ok(ticket) => {
+                    self.assert_current(&host_id, attempt, &current).await?;
+                    Ok(ticket)
+                }
+                Err(failure) => {
+                    if existing.is_none() || !is_ended_session(&failure) {
+                        return Err(failure);
+                    }
+                    let _ = self.services.account().end_remote_session(&current).await;
+                    let session = self.start_session(&host_id, attempt).await?;
+                    session_id = Some(session.clone());
+                    started_new = true;
+                    self.assert_current(&host_id, attempt, &session).await?;
+                    let ticket = self.issue_ticket(&session, &client_public_key).await?;
+                    self.assert_current(&host_id, attempt, &session).await?;
+                    Ok(ticket)
+                }
+            }
+        }
+        .await;
+        let (ticket, signal_url) = match bootstrap {
+            Ok(bootstrap) => bootstrap,
+            Err(failure) => {
+                if let Some(preparing) = preparing {
+                    preparing.abort();
+                    if self.state().active.get(&host_id).is_some_and(|active| active.attempt == attempt) {
+                        let _ = bridge.disconnect(&host_id).await;
+                    }
+                }
+                if let Some(failed) = session_id.filter(|session| !session.is_empty())
+                    && !self.is_released(&host_id, attempt)
+                    && !self.retain_session(&host_id, attempt, &failed)
+                {
+                    let _ = self.services.account().end_remote_session(&failed).await;
+                }
+                return Err(failure);
+            }
+        };
+        let (waiter, mut waits) = mpsc::unbounded_channel::<Wait>();
+        let (connected_session_id, wait_for_host) = {
+            let mut state = self.state();
+            if started_new {
+                state.last_event_sequence.remove(&host_id);
+            }
+            state.signal_url = Some(signal_url.clone());
+            let wait_for_host = state.wait_for_host.contains(&host_id);
+            let client_nonce = random_base64url(32)?;
+            let Some(active) = state.active.get_mut(&host_id).filter(|active| active.attempt == attempt) else {
+                return Err(cancelled());
+            };
+            active.waiter = Some(waiter);
+            active.auth = Some(Auth {
+                ticket: ticket.clone(),
+                client_public_key: client_public_key.clone(),
+                client_key,
+                client_nonce,
+                host_public_key,
+                binding: None,
+                started: false,
+                completed: false,
+                host_nonce: None,
+            });
+            (active.session_id.clone(), wait_for_host)
+        };
+        let joined: Outcome<()> = async {
+            bridge
+                .connect(ConnectInput {
+                    peer_id: host_id.clone(),
+                    signal_url: signal_url.clone(),
+                    token: ticket.clone(),
+                    peer: PeerSide::Client,
+                    private_network: None,
+                    wait_for_host: wait_for_host.then_some(true),
+                })
+                .await
+                .map_err(|_| connect_error("bridge_failed", &text("error.remote.connectionNotStarted")))?;
+            self.assert_current(&host_id, attempt, &connected_session_id).await?;
+            self.wait_connected(&host_id, attempt, &mut waits, wait_for_host).await?;
+            self.schedule_expiration(&host_id, attempt);
+            Ok(())
+        }
+        .await;
+        if let Some(active) = self.state().active.get_mut(&host_id).filter(|active| active.attempt == attempt) {
+            active.waiter = None;
+        }
+        if let Err(failure) = joined {
+            let retained = self.retain_session(&host_id, attempt, &connected_session_id);
+            let released = self.is_released(&host_id, attempt);
+            {
+                let mut state = self.state();
+                if state.active.get(&host_id).is_some_and(|active| active.attempt == attempt) {
+                    state.active.remove(&host_id);
+                }
+            }
+            let _ = bridge.disconnect(&host_id).await;
+            if !retained && !released {
+                let _ = self.services.account().end_remote_session(&connected_session_id).await;
+            }
+            return Err(failure);
+        }
+        Ok(())
+    }
+
+    /// The wait for `connected` with the stage timeouts of `#connect`.
+    async fn wait_connected(
+        &self,
+        host_id: &str,
+        attempt: u64,
+        waits: &mut mpsc::UnboundedReceiver<Wait>,
+        wait_for_host: bool,
+    ) -> Outcome<()> {
+        let mut deadline = tokio::time::Instant::now() + CONNECT_LIMIT;
+        let mut signal_ready = false;
+        let mut host_waited = false;
+        loop {
+            tokio::select! {
+                message = waits.recv() => match message {
+                    None => return Err(cancelled()),
+                    Some(Wait::Connected) => return Ok(()),
+                    Some(Wait::Failed(failure)) => return Err(failure),
+                    Some(Wait::HostWaiting) => {
+                        if wait_for_host && !host_waited {
+                            host_waited = true;
+                            deadline = tokio::time::Instant::now() + HOST_WAIT_LIMIT;
+                        }
+                    }
+                    Some(Wait::SignalHeld(retry_in_ms)) => {
+                        host_waited = false;
+                        let held = Duration::from_millis(retry_in_ms.clamp(0.0, SIGNAL_HOLD_LIMIT_MS) as u64);
+                        deadline = tokio::time::Instant::now() + held + CONNECT_LIMIT;
+                    }
+                    Some(Wait::SignalReady) => {
+                        signal_ready = true;
+                        if host_waited {
+                            host_waited = false;
+                            deadline = tokio::time::Instant::now() + CONNECT_LIMIT;
+                        }
+                    }
+                },
+                () = tokio::time::sleep_until(deadline) => {
+                    if host_waited {
+                        let message = text("error.remote.hostOffline");
+                        self.emit_error(host_id, "host_unavailable", &message);
+                        return Err(connect_error("host_unavailable", &message));
+                    }
+                    let auth_started = self
+                        .state()
+                        .active
+                        .get(host_id)
+                        .filter(|active| active.attempt == attempt)
+                        .and_then(|active| active.auth.as_ref())
+                        .is_some_and(|auth| auth.started);
+                    let (stage, key) = if auth_started {
+                        ("auth", "error.remote.serverAnswerTimeout")
+                    } else if signal_ready {
+                        ("ice", "error.remote.iceFailed")
+                    } else {
+                        ("signal", "error.remote.connectionServiceUnreachable")
+                    };
+                    return Err(connect_error(&format!("connect_timeout_{stage}"), &text(key)));
+                }
+            }
+        }
+    }
+
+    /// `#scheduleExpiration(hostId, active)`: the session is closed 30 s before it expires.
+    fn schedule_expiration(self: &Arc<Self>, host_id: &str, attempt: u64) {
+        let weak = Arc::downgrade(self);
+        let mut state = self.state();
+        let Some(active) = state.active.get_mut(host_id).filter(|active| active.attempt == attempt) else { return };
+        if let Some(previous) = active.expiration.take() {
+            previous.abort();
+        }
+        if active.expires_at == 0.0 {
+            return;
+        }
+        let remaining = (active.expires_at - crate::js::now_ms() - 30_000.0).max(0.0);
+        let host = host_id.to_string();
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        active.expiration = Some(runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(remaining as u64)).await;
+            let Some(inner) = weak.upgrade() else { return };
+            if !inner.state().active.get(&host).is_some_and(|active| active.attempt == attempt) {
+                return;
+            }
+            let _ = inner.close(&host, true).await;
+        }));
+    }
+
+    /// `#close(hostId, "end" | "keep")`.
+    async fn close(&self, host_id: &str, end: bool) -> Outcome<()> {
+        let session_id = {
+            let mut state = self.state();
+            let active = state.active.remove(host_id);
+            let retained = state.retained.remove(host_id);
+            let session_id = active
+                .as_ref()
+                .map(|active| active.session_id.clone())
+                .filter(|session| !session.is_empty())
+                .or_else(|| retained.map(|retained| retained.session_id));
+            if let Some(mut active) = active {
+                active.cancelled = true;
+                if !end {
+                    active.released = true;
+                }
+                active.tell(Wait::Failed(cancelled()));
+                if let Some(expiration) = active.expiration.take() {
+                    expiration.abort();
+                }
+            }
+            state.reject_pending(host_id, &disconnected_error());
+            state.retries.remove(host_id);
+            *state.closes.entry(host_id.to_string()).or_insert(0) += 1;
+            state.host_protocols.remove(host_id);
+            state.last_answer_at.remove(host_id);
+            session_id
+        };
+        self.set_peer_authenticated(host_id, false);
+        let bridge = lock(&self.wired).as_ref().map(|wired| wired.bridge.clone());
+        let disconnected = match bridge {
+            Some(bridge) => bridge.disconnect(host_id).await.map_err(|error| Failure::plain(error.message)),
+            None => Ok(()),
+        };
+        if end && let Some(session_id) = session_id.filter(|session| !session.is_empty()) {
+            let _ = self.services.account().end_remote_session(&session_id).await;
+        }
+        disconnected
+    }
+
+    // ---- bridge events -------------------------------------------------------------------------------------------
+
+    fn on_bridge_event(self: &Arc<Self>, event: &BridgeEvent) {
+        match event {
+            BridgeEvent::SignalReady { peer_id } => self.tell(peer_id, Wait::SignalReady),
+            BridgeEvent::SignalHeld { peer_id, retry_in_ms } => self.tell(peer_id, Wait::SignalHeld(*retry_in_ms)),
+            BridgeEvent::HostWaiting { peer_id } => self.tell(peer_id, Wait::HostWaiting),
+            BridgeEvent::Connected { peer_id, binding } => self.begin_authentication(peer_id, binding.clone()),
+            BridgeEvent::Disconnected { peer_id } => self.on_disconnected(peer_id),
+            BridgeEvent::Data { peer_id, channel, data } => self.on_data(peer_id, *channel, data),
+            BridgeEvent::Error { peer_id, code, message, .. } => {
+                let signing_in = {
+                    let state = self.state();
+                    let Some(active) = state.active.get(peer_id) else { return };
+                    !active.connected && active.auth.as_ref().is_some_and(|auth| auth.started)
+                };
+                if code == "data_channel_error" && signing_in {
+                    self.emit_error(peer_id, "sign_in_closed", &text("error.remote.signInConnectionClosed"));
+                } else {
+                    self.emit_error(peer_id, code, message);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn tell(&self, host_id: &str, wait: Wait) {
+        if let Some(active) = self.state().active.get(host_id) {
+            active.tell(wait);
+        }
+    }
+
+    /// `this.emit("error", hostId, code, message)`: the manager hears it, and a connect wait of the host fails.
+    fn emit_error(&self, host_id: &str, code: &str, message: &str) {
+        self.tell(host_id, Wait::Failed(connect_error(code, message)));
+        self.emit(TransportEvent::Error(host_id.to_string(), code.to_string(), message.to_string()));
+    }
+
+    fn send_frame(self: &Arc<Self>, host_id: &str, channel: Channel, frame: String, on_failure: Option<&'static str>) {
+        let Ok(bridge) = self.bridge() else { return };
+        let this = Arc::clone(self);
+        let host = host_id.to_string();
+        self.spawn(async move {
+            if bridge.send(&host, channel, Payload::Text(frame)).await.is_err()
+                && let Some(message) = on_failure
+            {
+                this.fail_protocol(&host, message);
+            }
+        });
+    }
+
+    /// `#beginAuthenticationEffect(hostId, binding)`.
+    fn begin_authentication(self: &Arc<Self>, host_id: &str, binding: Option<Binding>) {
+        let frame = {
+            let mut state = self.state();
+            let Some(active) = state.active.get_mut(host_id) else { return };
+            if active.cancelled {
+                drop(state);
+                if let Ok(bridge) = self.bridge() {
+                    let host = host_id.to_string();
+                    self.spawn(async move {
+                        let _ = bridge.disconnect(&host).await;
+                    });
+                }
+                return;
+            }
+            let session_id = active.session_id.clone();
+            let Some(binding) = binding else {
+                drop(state);
+                self.fail_protocol(host_id, "The WebRTC channel binding is unavailable.");
+                return;
+            };
+            let Some(auth) = active.auth.as_mut().filter(|auth| !auth.started) else { return };
+            auth.started = true;
+            auth.binding = Some(binding.clone());
+            let transcript = framing::authentication_transcript(&AuthTranscript {
+                host_id,
+                session_id: &session_id,
+                ticket: &auth.ticket,
+                client_public_key: &auth.client_public_key,
+                client_nonce: &auth.client_nonce,
+                host_nonce: None,
+                client_fingerprint: &binding.local_fingerprint,
+                host_fingerprint: &binding.remote_fingerprint,
+            });
+            let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(auth.client_key.sign(transcript.as_bytes()).as_ref());
+            AuthFrame::Init {
+                ticket: auth.ticket.clone(),
+                client_public_key: auth.client_public_key.clone(),
+                client_nonce: auth.client_nonce.clone(),
+                signature,
+            }
+            .to_value()
+        };
+        match framing::encode_frame_value(&frame) {
+            Ok(frame) => self.send_frame(host_id, Channel::Rpc, frame, Some("The client authentication handshake failed.")),
+            Err(_) => self.fail_protocol(host_id, "The client authentication handshake failed."),
+        }
+    }
+
+    /// `#finishConnected(hostId, active)`.
+    fn finish_connected(self: &Arc<Self>, host_id: &str) {
+        let through = {
+            let mut state = self.state();
+            state.retries.remove(host_id);
+            let Some(active) = state.active.get_mut(host_id) else { return };
+            active.connected = true;
+            active.connecting = None;
+            active.tell(Wait::Connected);
+            state.last_event_sequence.get(host_id).copied().unwrap_or(0)
+        };
+        self.set_peer_authenticated(host_id, true);
+        if let Ok(frame) = framing::encode_frame_value(&EventFrame::Ack { through_sequence: through }.to_value()) {
+            self.send_frame(host_id, Channel::Events, frame, None);
+        }
+        self.emit(TransportEvent::Connected(host_id.to_string()));
+    }
+
+    /// `#onDisconnected(hostId)`.
+    fn on_disconnected(&self, host_id: &str) {
+        {
+            let mut state = self.state();
+            let Some(active) = state.active.get_mut(host_id) else { return };
+            if !active.connected && active.auth.as_ref().is_some_and(|auth| auth.started) {
+                active.tell(Wait::Failed(connect_error("host_disconnected", &text("error.remote.hostDisconnected"))));
+            }
+            active.connected = false;
+            state.last_event_sequence.remove(host_id);
+            state.ack_scheduled.remove(host_id);
+            state.last_typing.remove(host_id);
+            state.typing_in_flight.remove(host_id);
+            state.reject_pending(host_id, &disconnected_error());
+        }
+        self.set_peer_authenticated(host_id, false);
+        self.emit(TransportEvent::Disconnected(host_id.to_string()));
+    }
+
+    /// `#onData(hostId, channel, data)`.
+    fn on_data(self: &Arc<Self>, host_id: &str, channel: Channel, data: &Payload) {
+        let connected = match self.state().active.get(host_id) {
+            Some(active) => active.connected,
+            None => return,
+        };
+        let auth_frame = match (channel, data) {
+            (Channel::Rpc, Payload::Text(text)) => framing::decode_auth_frame(text.as_str()).ok(),
+            _ => None,
+        };
+        let auth_reply = matches!(auth_frame, Some(AuthFrame::Ready { .. } | AuthFrame::Confirmed { .. }));
+        if !connected && !auth_reply {
+            self.fail_protocol(host_id, "The host sent data before end-to-end authentication.");
+            return;
+        }
+        if channel == Channel::Desktop || channel == Channel::Files {
+            return;
+        }
+        let Payload::Text(text) = data else {
+            let message = format!("The host returned binary data on the {} channel.", channel.as_str());
+            self.fail_protocol(host_id, &message);
+            return;
+        };
+        match auth_frame {
+            Some(AuthFrame::Ready { client_nonce, host_nonce, signature }) => {
+                self.handle_authentication(host_id, &client_nonce, &host_nonce, &signature);
+            }
+            Some(AuthFrame::Confirmed { client_nonce, host_nonce }) => {
+                self.handle_confirmation(host_id, &client_nonce, &host_nonce);
+            }
+            _ if channel == Channel::Rpc => self.handle_rpc(host_id, text),
+            _ => self.handle_event(host_id, text),
+        }
+    }
+
+    /// `#handleAuthentication(hostId, frame)`.
+    fn handle_authentication(self: &Arc<Self>, host_id: &str, client_nonce: &str, host_nonce: &str, signature: &str) {
+        let verified = (|| {
+            let mut state = self.state();
+            let active = state.active.get_mut(host_id)?;
+            let session_id = active.session_id.clone();
+            if active.connected {
+                return None;
+            }
+            let auth = active.auth.as_mut().filter(|auth| !auth.completed)?;
+            let binding = auth.binding.clone()?;
+            if auth.client_nonce != client_nonce {
+                return None;
+            }
+            let transcript = framing::authentication_transcript(&AuthTranscript {
+                host_id,
+                session_id: &session_id,
+                ticket: &auth.ticket,
+                client_public_key: &auth.client_public_key,
+                client_nonce: &auth.client_nonce,
+                host_nonce: Some(host_nonce),
+                client_fingerprint: &binding.local_fingerprint,
+                host_fingerprint: &binding.remote_fingerprint,
+            });
+            let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(signature.trim_end_matches('=')).ok()?;
+            if !crate::client::verify_ed25519(transcript.as_bytes(), &auth.host_public_key, &signature) {
+                return None;
+            }
+            auth.completed = true;
+            auth.host_nonce = Some(host_nonce.to_string());
+            Some(AuthFrame::Complete { client_nonce: client_nonce.to_string(), host_nonce: host_nonce.to_string() }.to_value())
+        })();
+        match verified.and_then(|frame| framing::encode_frame_value(&frame).ok()) {
+            Some(frame) => self.send_frame(host_id, Channel::Rpc, frame, Some("The host failed end-to-end authentication.")),
+            None => self.fail_protocol(host_id, "The host failed end-to-end authentication."),
+        }
+    }
+
+    /// `#handleAuthenticationConfirmation(hostId, frame)`.
+    fn handle_confirmation(self: &Arc<Self>, host_id: &str, client_nonce: &str, host_nonce: &str) {
+        let valid = self.state().active.get(host_id).is_some_and(|active| {
+            !active.connected
+                && active.auth.as_ref().is_some_and(|auth| {
+                    auth.completed && auth.client_nonce == client_nonce && auth.host_nonce.as_deref() == Some(host_nonce)
+                })
+        });
+        if valid {
+            self.finish_connected(host_id);
+        } else {
+            self.fail_protocol(host_id, "The host returned an invalid authentication confirmation.");
+        }
+    }
+
+    /// `#handleRpc(hostId, data)`.
+    fn handle_rpc(self: &Arc<Self>, host_id: &str, data: &str) {
+        let frame = match framing::decode_rpc_frame(data) {
+            Ok(frame) => frame,
+            Err(_) => return self.fail_protocol(host_id, "The host returned an invalid RPC frame."),
+        };
+        let mut state = self.state();
+        let (request_id, outcome) = match frame {
+            RpcFrame::Request { .. } => {
+                drop(state);
+                return self.fail_protocol(host_id, "The host returned a client RPC frame on the RPC channel.");
+            }
+            RpcFrame::Response { request_id, result } => (request_id, Ok(result)),
+            RpcFrame::ResponseError { request_id, error } => {
+                let status = error.get("status").and_then(Value::as_u64).map_or(500, |status| status as u16);
+                let code = error.get("code").and_then(Value::as_str).unwrap_or_default();
+                let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
+                (request_id, Err(request_error(status, code, message)))
+            }
+        };
+        state.last_answer_at.insert(host_id.to_string(), monotonic_ms());
+        if state.pending.get(&request_id).is_some_and(|pending| pending.host_id == host_id)
+            && let Some(pending) = state.pending.remove(&request_id)
+        {
+            let _ = pending.sender.send(outcome);
+        }
+    }
+
+    /// `#handleEvent(hostId, data)`.
+    fn handle_event(self: &Arc<Self>, host_id: &str, data: &str) {
+        let Ok(frame) = framing::decode_event_frame(data) else {
+            return self.fail_protocol(host_id, "The host returned an invalid event frame.");
+        };
+        match frame {
+            EventFrame::Reset { next_sequence } => {
+                self.state().last_event_sequence.insert(host_id.to_string(), next_sequence.saturating_sub(1));
+                self.schedule_ack(host_id);
+                let control = json!({ "version": 2, "type": "event-control", "control": { "type": "runtime-snapshot-request" } });
+                if let Ok(frame) = framing::encode_frame_value(&control) {
+                    self.send_frame(host_id, Channel::Events, frame, None);
+                }
+            }
+            EventFrame::Event { sequence, payload } => {
+                let last = self.state().last_event_sequence.get(host_id).copied().unwrap_or(0);
+                if sequence <= last {
+                    self.schedule_ack(host_id);
+                    return;
+                }
+                if sequence != last + 1 {
+                    return self.fail_protocol(host_id, &text("error.remote.eventGap"));
+                }
+                let decoded = match codebot_team::events::optional_team_event(&payload, true) {
+                    Ok(Some(optional)) => Some(codebot_team::events::optional_team_event_to_current(&optional)),
+                    Ok(None) | Err(_) => {
+                        use codebot_team::v1_http::events::EventDecode;
+                        match codebot_team::event_adapter::decode_current_event(codebot_team::event_adapter::Version::V8, &payload) {
+                            Ok(EventDecode::Known(event)) => Some(event),
+                            Ok(EventDecode::Invalid(_)) | Err(_) if payload.get("type").is_some_and(Value::is_string) => {
+                                return self.fail_protocol(host_id, &text("error.remote.malformedKnownEvent"));
+                            }
+                            _ => None,
+                        }
+                    }
+                };
+                if let Some(mut event) = decoded {
+                    if self.sends_wire_extensions(host_id) {
+                        crate::http::add_skill_suggestion_names(&mut event, &payload);
+                        crate::http::add_prompt_question_details(&mut event, &payload);
+                    }
+                    self.emit(TransportEvent::Event(host_id.to_string(), event));
+                }
+                self.state().last_event_sequence.insert(host_id.to_string(), sequence);
+                self.schedule_ack(host_id);
+            }
+            EventFrame::Ack { .. } | EventFrame::Control(_) => {
+                self.fail_protocol(host_id, "The host returned a client event frame on the event channel.");
+            }
+        }
+    }
+
+    /// `#scheduleEventAck(hostId)`: one ack 16 ms after the first event of a burst.
+    fn schedule_ack(self: &Arc<Self>, host_id: &str) {
+        if !self.state().ack_scheduled.insert(host_id.to_string()) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let host = host_id.to_string();
+        self.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(16)).await;
+            let Some(this) = weak.upgrade() else { return };
+            let through = {
+                let mut state = this.state();
+                state.ack_scheduled.remove(&host);
+                if !state.active.get(&host).is_some_and(|active| active.connected) {
+                    return;
+                }
+                state.last_event_sequence.get(&host).copied().unwrap_or(0)
+            };
+            if let Ok(frame) = framing::encode_frame_value(&EventFrame::Ack { through_sequence: through }.to_value()) {
+                this.send_frame(&host, Channel::Events, frame, None);
+            }
+        });
+    }
+
+    fn sends_wire_extensions(&self, host_id: &str) -> bool {
+        self.state().host_protocols.get(host_id).copied().unwrap_or(0) >= WIRE_EXTENSIONS_PROTOCOL
+    }
+
+    /// `#failProtocol(hostId, message)`: pending requests fail, the manager hears `protocol_error`, the host is closed.
+    fn fail_protocol(self: &Arc<Self>, host_id: &str, message: &str) {
+        self.set_peer_authenticated(host_id, false);
+        self.state().reject_pending(host_id, &request_error(502, "protocol_error", message));
+        self.emit_error(host_id, "protocol_error", message);
+        let this = Arc::clone(self);
+        let host = host_id.to_string();
+        self.spawn(async move {
+            let _ = this.close(&host, true).await;
+        });
+    }
+
+    // ---- requests ------------------------------------------------------------------------------------------------
+
+    async fn send_event_control(self: &Arc<Self>, host_id: &str, control: Value) -> Outcome<()> {
+        self.ensure_connected(host_id, false).await?;
+        let frame = framing::encode_frame_value(&json!({ "version": 2, "type": "event-control", "control": control }))
+            .map_err(|error| Failure::plain(error.0))?;
+        self.bridge()?
+            .send(host_id, Channel::Events, Payload::Text(frame))
+            .await
+            .map_err(|error| Failure::plain(error.message))
+    }
+
+    /// `#learnHostProtocol(hostId, requestTimeoutMs)`: one `/v1/compatibility` read per connection.
+    async fn learn_host_protocol(self: &Arc<Self>, host_id: &str, request_timeout_ms: Option<f64>) {
+        let probe = {
+            let mut state = self.state();
+            if state.host_protocols.contains_key(host_id) {
+                return;
+            }
+            let Some(active) = state.active.get_mut(host_id) else { return };
+            if let Some(probe) = &active.protocol_probe {
+                probe.clone()
+            } else {
+                let read = codebot_team::client::remote_recovery::remote_workspace_read_timeout("GET", COMPATIBILITY_PATH);
+                let timeout = match (request_timeout_ms, read) {
+                    (Some(request), Some(read)) => Some(request.min(read)),
+                    (_, read) => read,
+                };
+                let this = Arc::clone(self);
+                let host = host_id.to_string();
+                let probe = async move {
+                    let options = RequestOptions { timeout_ms: timeout.map(|ms| ms as u64), ..RequestOptions::default() };
+                    let _ = this.request_response(host, COMPATIBILITY_PATH.into(), options).await;
+                }
+                .boxed()
+                .shared();
+                active.protocol_probe = Some(probe.clone());
+                probe
+            }
+        };
+        probe.await;
+    }
+
+    /// `requestResponse(hostId, path, init)`.
+    fn request_response(self: Arc<Self>, host_id: String, path: String, options: RequestOptions) -> BoxFuture<'static, Outcome<Response>> {
+        async move {
+            self.ensure_connected(&host_id, false).await?;
+            let method = options.method.clone().unwrap_or_else(|| "GET".into()).to_ascii_uppercase();
+            let timeout_ms = options
+                .timeout_ms
+                .map(|ms| ms as f64)
+                .or_else(|| codebot_team::client::remote_recovery::remote_workspace_read_timeout(&method, &path));
+            let started = monotonic_ms();
+            if path != COMPATIBILITY_PATH {
+                self.learn_host_protocol(&host_id, timeout_ms).await;
+            }
+            let remaining = timeout_ms.map(|timeout| timeout - (monotonic_ms() - started));
+            if remaining.is_some_and(|remaining| remaining <= 0.0) {
+                return Err(request_error(504, "remote_timeout", text("error.remote.requestTimeout")));
+            }
+            let side = codebot_team::side::team_side_route_codec(&path);
+            let known = self.state().host_protocols.get(&host_id).copied();
+            let capability_protocol = if path != COMPATIBILITY_PATH || known.is_some_and(|known| known >= PROTOCOL_V10) { known } else { None };
+            let body_value = options.body.clone().unwrap_or(Value::Null);
+            let encoded_body = if options.binary.is_some() {
+                Value::Null
+            } else if let Some(side) = &side {
+                side.request(&path, &body_value, &crate::http::request_side_options()).map_err(|error| Failure::plain(error.0))?
+            } else {
+                let request_options = codebot_team::v4_adapter::RequestOptions {
+                    preserve_semantic_tags: options.preserve_semantic_tags.unwrap_or(false),
+                    agent_create_model: options.agent_create_model.unwrap_or(false),
+                };
+                codebot_team::webrtc_adapter::v9_webrtc_encode_request(&method, &path, &body_value, &request_options)
+                    .map_err(|error| Failure::plain(error.0))?
+            };
+            let capabilities = codebot_team::capabilities::registry().for_protocol(capability_protocol);
+            let (listed, absent) = codebot_team::support::capability_lists(capability_protocol, &capabilities);
+            let mut payload = Map::new();
+            payload.insert("method".into(), json!(method));
+            payload.insert("path".into(), json!(path));
+            payload.insert("body".into(), encoded_body);
+            payload.insert("capabilities".into(), json!(listed));
+            if let Some(absent) = absent {
+                payload.insert("absent".into(), json!(absent));
+            }
+            let binary = options.binary.is_some();
+            if let Some(bytes) = options.binary.clone() {
+                let files = self.files().ok_or_else(|| Failure::text("error.remote.webRtcUnavailable"))?;
+                let mime = options.content_type.clone().unwrap_or_else(|| "application/octet-stream".into());
+                let transfer_id =
+                    files.send(&host_id, "upload", &mime, bytes, None).await.map_err(|error| Failure::plain(error.message))?;
+                payload.insert("bodyTransferId".into(), json!(transfer_id));
+            }
+            if let Some(content_type) = &options.content_type {
+                payload.insert("contentType".into(), json!(content_type));
+            }
+            let request_id = uuid::Uuid::new_v4().to_string();
+            let frame = RpcFrame::Request { request_id: request_id.clone(), operation: "http.request".into(), payload: Value::Object(payload) };
+            let frame = framing::encode_frame_value(&frame.to_value()).map_err(|error| Failure::plain(error.0))?;
+            let refused_by = self.state().active.get(&host_id).filter(|active| active.connected).map(|active| active.attempt);
+            let envelope = match self.exchange(&host_id, &request_id, &frame, remaining).await {
+                Err(failure) if !binary && is_closed_channel(&failure) => {
+                    let same = refused_by.is_some_and(|attempt| {
+                        self.state().active.get(&host_id).is_some_and(|active| active.connected && active.attempt == attempt)
+                    });
+                    if same {
+                        self.on_disconnected(&host_id);
+                    }
+                    self.ensure_connected(&host_id, false).await?;
+                    self.exchange(&host_id, &request_id, &frame, timeout_ms).await?
+                }
+                other => other?,
+            };
+            let invalid = || request_error(502, "protocol_error", "The host returned an invalid response.");
+            let record = envelope.as_object().ok_or_else(invalid)?;
+            let status = record.get("status").and_then(Value::as_f64).ok_or_else(invalid)? as u16;
+            if !record.contains_key("body") {
+                return Err(invalid());
+            }
+            let transfer_id = record.get("file").and_then(|file| file.get("transferId")).and_then(Value::as_str);
+            let file = match transfer_id {
+                Some(transfer_id) => {
+                    let files = self.files().ok_or_else(|| Failure::text("error.remote.webRtcUnavailable"))?;
+                    Some(files.consume(&host_id, transfer_id).await.map_err(|error| Failure::plain(error.message))?)
+                }
+                None => None,
+            };
+            let raw_body = record.get("body").cloned().unwrap_or(Value::Null);
+            let mut body = if file.is_some() {
+                Value::Null
+            } else {
+                let decoded = match &side {
+                    Some(side) => side.response(&path, status, &raw_body, &crate::http::side_options()),
+                    None => codebot_team::webrtc_adapter::v10_webrtc_decode_response(&method, &path, status, &raw_body),
+                };
+                decoded.map_err(|_| request_error(502, "protocol_error", "The host returned an invalid response body."))?
+            };
+            if self.sends_wire_extensions(&host_id) {
+                crate::http::add_skill_suggestion_names(&mut body, &raw_body);
+                crate::http::add_prompt_question_details(&mut body, &raw_body);
+            }
+            if method == "GET" && path == COMPATIBILITY_PATH && status == 200 {
+                let support = codebot_team::support::decode_support_expanded(&body)
+                    .map_err(|_| request_error(502, "protocol_error", "The host returned an invalid response body."))?;
+                let maximum = i64::from(support.protocol.maximum).min(crate::status::LOCAL_PROTOCOL.1);
+                self.state().host_protocols.insert(host_id.clone(), maximum);
+            }
+            Ok(Response { status, body, file })
+        }
+        .boxed()
+    }
+
+    /// `#exchange(hostId, requestId, frame, profile, timeoutMs)`.
+    async fn exchange(self: &Arc<Self>, host_id: &str, request_id: &str, frame: &str, timeout_ms: Option<f64>) -> Outcome<Value> {
+        let timeout = timeout_ms.unwrap_or(REMOTE_REQUEST_TIMEOUT_MS as f64);
+        let (sender, mut receiver) = oneshot::channel();
+        self.state().pending.insert(request_id.to_string(), Pending { host_id: host_id.to_string(), sender });
+        struct Forget<'a>(&'a TInner, &'a str);
+        impl Drop for Forget<'_> {
+            fn drop(&mut self) {
+                self.0.state().pending.remove(self.1);
+            }
+        }
+        let _forget = Forget(self, request_id);
+        let bridge = self.bridge()?;
+        {
+            let this = Arc::clone(self);
+            let host = host_id.to_string();
+            let id = request_id.to_string();
+            let frame = frame.to_string();
+            self.spawn(async move {
+                if let Err(error) = bridge.send(&host, Channel::Rpc, Payload::Text(frame)).await {
+                    let pending = this.state().pending.remove(&id);
+                    if let Some(pending) = pending {
+                        let message = if error.message.is_empty() { text("error.remote.requestFailed") } else { error.message };
+                        let _ = pending.sender.send(Err(Failure::plain(message)));
+                    }
+                }
+            });
+        }
+        let deadline = codebot_team::client::remote_recovery::RequestDeadline::start(monotonic_ms(), timeout);
+        let mut wait = deadline.first_check_after();
+        loop {
+            tokio::select! {
+                answer = &mut receiver => {
+                    return match answer {
+                        Ok(outcome) => outcome,
+                        Err(_) => Err(disconnected_error()),
+                    };
+                }
+                () = tokio::time::sleep(Duration::from_millis(wait.max(0.0) as u64)) => {
+                    let last = self.state().last_answer_at.get(host_id).copied().unwrap_or(0.0);
+                    match deadline.check(monotonic_ms(), last) {
+                        codebot_team::client::remote_recovery::DeadlineCheck::Expire => {
+                            return Err(request_error(504, "remote_timeout", text("error.remote.requestTimeout")));
+                        }
+                        codebot_team::client::remote_recovery::DeadlineCheck::Rearm(next) => wait = next,
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_client_key_is_a_pem_that_verifies_its_signatures() {
+        let (pair, pem) = client_key().unwrap();
+        assert!(pem.starts_with("-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA"));
+        let signature = pair.sign(b"transcript");
+        assert!(crate::client::verify_ed25519(b"transcript", &pem, signature.as_ref()));
+    }
+
+    #[test]
+    fn ended_sessions_are_403_or_404() {
+        let ended = Failure::Referenced { message: "x".into(), reference: Some("http/404/not_found".into()) };
+        assert!(is_ended_session(&ended));
+        let other = Failure::Referenced { message: "x".into(), reference: Some("http/500/internal".into()) };
+        assert!(!is_ended_session(&other));
+    }
+}

@@ -3,8 +3,8 @@
 //!
 //! The socket speaks `codebot-team-v1` with the session token as a second subprotocol (`codebot-token.<token>`), as
 //! Node's WebSocket sends them. A failure before the socket opened asks `/v1/me` whether the host refused the
-//! credentials (401 or 403: sign in again) or is out of reach. A `webrtc-v2` server has no socket here: this app has no
-//! WebRTC transport.
+//! credentials (401 or 403: sign in again) or is out of reach. A `webrtc-v2` server has no socket: `ensure` connects
+//! its WebRTC transport, whose events come through [`crate::webrtc_manager`].
 use crate::error::{Failure, ProtocolCode, reference_from};
 use crate::manager::{Inner, lock};
 use crate::texts::text;
@@ -95,6 +95,9 @@ pub(crate) struct StreamState {
     starting_hosts: HashSet<String>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     next_id: u64,
+    transport_connected_at: HashMap<String, f64>,
+    transport_drops: HashMap<String, u32>,
+    transport_attempts: HashSet<String>,
 }
 
 impl Default for StreamState {
@@ -113,6 +116,9 @@ impl Default for StreamState {
             starting_hosts: HashSet::new(),
             tasks: Vec::new(),
             next_id: 0,
+            transport_connected_at: HashMap::new(),
+            transport_drops: HashMap::new(),
+            transport_attempts: HashSet::new(),
         }
     }
 }
@@ -141,6 +147,7 @@ impl StreamState {
     fn clear_reconnect_backoff(&mut self, server_id: &str) {
         self.cancel_pending_reconnect(server_id);
         self.reconnect_attempts.remove(server_id);
+        self.transport_drops.remove(server_id);
     }
 
     /// `resumeReconnect(serverId)`.
@@ -322,6 +329,9 @@ impl Inner {
         stream.offline_hosts.clear();
         stream.seen_online_at.clear();
         stream.authentication_paused.clear();
+        stream.transport_connected_at.clear();
+        stream.transport_drops.clear();
+        stream.transport_attempts.clear();
         for task in stream.tasks.drain(..) {
             task.abort();
         }
@@ -341,6 +351,10 @@ impl Inner {
             lock(&self.store).servers.iter().map(|server| (server.id().to_string(), server.is_webrtc())).collect();
         for (server_id, webrtc) in servers {
             if webrtc {
+                let transport = self.webrtc.clone();
+                self.spawn_task(async move {
+                    let _ = transport.request_runtime_snapshot(&server_id).await;
+                });
                 continue;
             }
             let socket = self.stream().sockets.get(&server_id).filter(|socket| socket.is_open()).cloned();
@@ -395,7 +409,7 @@ impl Inner {
             }
             self.stream().clear_reconnect_backoff(&server_id);
             if webrtc {
-                self.ensure(&server_id);
+                self.ensure_transport(&server_id, true);
             } else {
                 self.restart(&server_id, false);
             }
@@ -461,6 +475,92 @@ impl Inner {
         stream.starting_hosts.remove(server_id);
         stream.authentication_paused.remove(server_id);
         stream.sockets.remove(server_id);
+        stream.transport_connected_at.remove(server_id);
+        stream.transport_drops.remove(server_id);
+    }
+
+    /// `resumeReconnect(serverId)`.
+    pub(crate) fn resume_reconnect(&self, server_id: &str) {
+        self.stream().resume_reconnect(server_id);
+    }
+
+    /// `transportConnected(serverId)`.
+    pub(crate) fn transport_connected(&self, server_id: &str) {
+        let mut stream = self.stream();
+        stream.cancel_pending_reconnect(server_id);
+        match stream.transport_drops.get(server_id).copied() {
+            Some(drops) if drops > 0 => {
+                stream.reconnect_attempts.insert(server_id.to_string(), drops);
+            }
+            _ => {
+                stream.reconnect_attempts.remove(server_id);
+            }
+        }
+        stream.transport_connected_at.insert(server_id.to_string(), js::now_ms());
+    }
+
+    /// `transportDisconnected(serverId)`: whether this drop is the first of a series.
+    pub(crate) fn transport_disconnected(&self, server_id: &str) -> bool {
+        let mut stream = self.stream();
+        let Some(connected_at) = stream.transport_connected_at.remove(server_id) else {
+            return !stream.transport_drops.contains_key(server_id);
+        };
+        if js::now_ms() - connected_at >= HEALTHY_MS {
+            stream.transport_drops.remove(server_id);
+            stream.reconnect_attempts.remove(server_id);
+            return true;
+        }
+        let drops = stream.transport_drops.get(server_id).copied().unwrap_or(0) + 1;
+        stream.transport_drops.insert(server_id.to_string(), drops);
+        drops == 1
+    }
+
+    /// `markSeenOnline(serverId)`.
+    pub(crate) fn mark_seen_online(&self, server_id: &str) {
+        self.stream().seen_online_at.insert(server_id.to_string(), js::now_ms());
+    }
+
+    /// `markHostOffline(serverId)`.
+    pub(crate) fn mark_host_offline(self: &Arc<Self>, server_id: &str) {
+        let rescheduled = {
+            let mut stream = self.stream();
+            stream.offline_hosts.retain(|(id, _)| id != server_id);
+            stream.offline_hosts.push((server_id.to_string(), js::now_ms()));
+            match stream.reconnect_timers.remove(server_id) {
+                Some(timer) => {
+                    timer.abort();
+                    true
+                }
+                None => false,
+            }
+        };
+        if rescheduled {
+            self.schedule_reconnect(server_id);
+        }
+    }
+
+    /// The `webrtc-v2` branch of `ensure(serverId, checkLiveConnection)`: one connect (or live check) at a time; a
+    /// failure schedules a reconnect.
+    pub(crate) fn ensure_transport(self: &Arc<Self>, server_id: &str, check_live: bool) {
+        {
+            let mut stream = self.stream();
+            if !stream.enabled
+                || stream.reconnect_timers.contains_key(server_id)
+                || stream.authentication_paused.contains(server_id)
+                || !stream.transport_attempts.insert(server_id.to_string())
+            {
+                return;
+            }
+        }
+        let this = Arc::clone(self);
+        let id = server_id.to_string();
+        self.spawn_task(async move {
+            let result = if check_live { this.webrtc.retry(&id).await } else { this.webrtc.connect(&id).await };
+            this.stream().transport_attempts.remove(&id);
+            if result.is_err() {
+                this.schedule_reconnect(&id);
+            }
+        });
     }
 
     /// `restart(serverId, resetBackoff)`.
@@ -480,6 +580,7 @@ impl Inner {
     pub(crate) fn ensure(self: &Arc<Self>, server_id: &str) {
         let Some(server) = lock(&self.store).find(server_id).cloned() else { return };
         if server.is_webrtc() {
+            self.ensure_transport(server_id, false);
             return;
         }
         let controller = {

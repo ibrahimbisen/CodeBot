@@ -2,8 +2,8 @@
 //! per connection (concurrent calls share the negotiation), the identity of a host is proven by its key, and every
 //! failure of a call is reported to the connection state.
 //!
-//! This app has no WebRTC transport: a `webrtc-v2` server fails with `error.remote.webRtcUnavailable` (Electron's
-//! `#requireTransport` without a transport), after the checks that come before the transport in TypeScript.
+//! A `webrtc-v2` server is asked through the WebRTC transport ([`crate::webrtc`]); without the hidden page it fails
+//! with `error.remote.webRtcUnavailable` (Electron's `#requireTransport` without a transport).
 use crate::decode;
 use crate::error::{Failure, HostSupport, Outcome, ProtocolCode};
 use crate::http::{self, Decoder, JsonRequest};
@@ -28,7 +28,7 @@ pub const AGENT_CREATE_MODEL_CAPABILITY: &str = "agent-create-model";
 /// The capability of `probeRemoteDesktop`.
 pub const REMOTE_DESKTOP_CAPABILITY: &str = "remote-desktop";
 /// The SPKI prefix of an Ed25519 public key (RFC 8410).
-const ED25519_SPKI_PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+pub(crate) const ED25519_SPKI_PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
 
 /// The issues that block every call until the connection is checked again.
 const BLOCKING_ISSUES: [&str; 4] = ["client_update_required", "host_update_required", "protocol_error", "server_safe_mode"];
@@ -151,6 +151,13 @@ impl Inner {
     /// `#suspendServer(serverId)` (the connections' `onReconnectSuspended`).
     pub(crate) fn suspend_server(self: &Arc<Self>, server_id: &str) {
         self.suspend_reconnect(server_id);
+        if lock(&self.store).find(server_id).is_some_and(StoredServer::is_webrtc) {
+            let transport = self.webrtc.clone();
+            let id = server_id.to_string();
+            self.background(async move {
+                let _ = transport.disconnect(&id).await;
+            });
+        }
         let authentication = lock(&self.connections)
             .issue_for(server_id)
             .is_some_and(|issue| issue.code == "authentication_required");
@@ -183,12 +190,25 @@ impl Inner {
         init: RequestInit,
     ) -> Outcome<Value> {
         let compatibility = self.ensure_compatibility(server, false).await?;
-        if server.is_webrtc() {
-            return Err(Failure::text("error.remote.webRtcUnavailable"));
-        }
         let method = init.method.clone().unwrap_or_else(|| if init.body.is_none() { "GET" } else { "POST" }.into());
         let agent_create_model = codebot_team::routes::is_agent_create_route(&method, path)
             && compatibility.capabilities.iter().any(|capability| capability == AGENT_CREATE_MODEL_CAPABILITY);
+        if server.is_webrtc() {
+            let value = self
+                .host_request(server.id(), path, crate::webrtc::RequestOptions {
+                    method: Some(method),
+                    body: init.body,
+                    preserve_semantic_tags: Some(supports_semantic_tags(&compatibility.capabilities)),
+                    agent_create_model: Some(agent_create_model),
+                    timeout_ms: init.timeout_ms,
+                    ..Default::default()
+                })
+                .await?;
+            let mut value = decoder(value)
+                .map_err(|_| Failure::protocol(ProtocolCode::ProtocolError, text("error.remote.unsafeData")))?;
+            urls::add_remote_preview_urls(&mut value, server.id());
+            return Ok(value);
+        }
         let options = self.request_protocol(&compatibility, JsonRequest {
             method: init.method,
             body: init.body,
@@ -239,7 +259,7 @@ impl Inner {
         let target = server.clone();
         let request: SharedCompatibility = async move {
             let compatibility = if target.is_webrtc() {
-                return Err(Failure::text("error.remote.webRtcUnavailable"));
+                this.negotiate_webrtc_compatibility(target.id()).await?
             } else {
                 this.negotiate_compatibility(target.api_url()).await?
             };
@@ -264,7 +284,13 @@ impl Inner {
 
     /// `#serverSafeModeError(server, compatibility)`.
     async fn server_safe_mode_error(&self, server: &StoredServer, compatibility: &Compatibility) -> Failure {
-        let reason = match self.token(server) {
+        let reason = if server.is_webrtc() {
+            self.host_request(server.id(), "/v1/server/safe-mode", crate::webrtc::RequestOptions::default())
+                .await
+                .ok()
+                .and_then(|value| decode::server_safe_mode_reason(&value).ok())
+        } else {
+            match self.token(server) {
             Ok(token) => http::request_json(
                 server.api_url(),
                 "/v1/server/safe-mode",
@@ -274,6 +300,7 @@ impl Inner {
             .await
             .ok(),
             Err(_) => None,
+            }
         };
         let message = match reason {
             None => text("error.team.serverSafeMode"),
@@ -288,6 +315,35 @@ impl Inner {
             }
         };
         Failure::Protocol { code: ProtocolCode::ServerSafeMode, message, support: compatibility.host_support() }
+    }
+
+    /// `#hostRequestEffect(serverId, path, init)`: a Team API request over the WebRTC transport.
+    pub(crate) async fn host_request(&self, server_id: &str, path: &str, options: crate::webrtc::RequestOptions) -> Outcome<Value> {
+        if !self.webrtc.available() {
+            return Err(Failure::text("error.remote.webRtcUnavailable"));
+        }
+        self.webrtc.request(server_id, path, options).await
+    }
+
+    /// `#negotiateWebRtcCompatibilityEffect(serverId)`: the host's support, read a second time when a v10 host did
+    /// not send its lists.
+    async fn negotiate_webrtc_compatibility(&self, server_id: &str) -> Outcome<Compatibility> {
+        let (first, lists) = self.read_webrtc_compatibility(server_id).await?;
+        let host = if !lists && first.maximum.min(LOCAL_PROTOCOL.1) >= 10 {
+            self.read_webrtc_compatibility(server_id).await?.0
+        } else {
+            first
+        };
+        Ok(status::webrtc(self.config.app_version.as_deref(), &host))
+    }
+
+    /// `#readWebRtcCompatibilityEffect(serverId)`.
+    async fn read_webrtc_compatibility(&self, server_id: &str) -> Outcome<(HostSupport, bool)> {
+        let value = self.host_request(server_id, "/v1/compatibility", crate::webrtc::RequestOptions::default()).await?;
+        let invalid = || Failure::protocol(ProtocolCode::ProtocolError, text("error.remote.invalidCompatibility"));
+        let support = decode_support(value.clone()).map_err(|_| invalid())?;
+        let support = read_support(&support).ok_or_else(invalid)?;
+        Ok((support, codebot_team::support::has_v10_lists(&value)))
     }
 
     /// `negotiateCompatibility(apiUrl)`.
@@ -371,14 +427,22 @@ impl Inner {
             if !compatibility.capabilities.iter().any(|capability| capability == REMOTE_DESKTOP_CAPABILITY) {
                 return Ok(None);
             }
+            let decoder = decode::decoder(decode::remote_desktop_capabilities);
             if server.is_webrtc() {
-                return Err(Failure::text("error.remote.webRtcUnavailable"));
+                let value = self
+                    .host_request(server.id(), "/v1/remote-screen/capabilities", crate::webrtc::RequestOptions {
+                        preserve_semantic_tags: Some(supports_semantic_tags(&compatibility.capabilities)),
+                        ..Default::default()
+                    })
+                    .await?;
+                return decoder(value)
+                    .map(Some)
+                    .map_err(|_| Failure::protocol(ProtocolCode::ProtocolError, text("error.remote.unsafeData")));
             }
             let options = self.request_protocol(&compatibility, JsonRequest {
                 token: Some(self.token(server)?),
                 ..Default::default()
             });
-            let decoder = decode::decoder(decode::remote_desktop_capabilities);
             http::request_json(server.api_url(), "/v1/remote-screen/capabilities", &decoder, &options).await.map(Some)
         }
         .await;

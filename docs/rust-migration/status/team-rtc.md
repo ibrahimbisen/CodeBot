@@ -13,7 +13,7 @@ Requests to other streams: `status/integration-health.md`, heading "TEAM-RTC".
 | Host gateway (Signal socket of the host, home moves, recovery) | `team-webrtc-host-gateway.ts` | 566 | `host_gateway.rs` |
 | Host peer (end-to-end auth, RPC to the local Team API, events, desktop streams) | `team-webrtc-host-peer.ts` | 1.4k | `host_peer.rs` |
 | File transfer (both sides) | `team-webrtc-file-transfer.ts` | 934 | `files.rs` |
-| Client transport (join a server over WebRTC) | `team-webrtc-client-transport.ts` | 1.6k | `client.rs` |
+| Client transport (join a server over WebRTC) | `team-webrtc-client-transport.ts` | 1.6k | `crates/servers/src/webrtc.rs` (transport), `webrtc_manager.rs` (directory, joins, events) |
 | Frames, auth transcript, adapters | `packages/contracts/src/team-protocol/*` | | `codebot_team` (TEAM-PROTO, done) |
 
 ## Design
@@ -93,3 +93,14 @@ returns "The host Signal connection was stopped."; the account crate's ticket er
 Not verified: a hidden WKWebView runs WebRTC like Chromium (timers while hidden, mDNS candidates,
 `sctp.maxMessageSize`, `getStats`, `onicecandidateerror`); WebKitGTK WebRTC on Linux is probably off by default.
 Next: lane check with `host-wip`, commit, SRV2 hook lines; then the client transport (block 3).
+
+Client transport (block 3, 2026-12-12): `crates/servers/src/webrtc.rs` ports `team-webrtc-client-transport.ts` on the
+app bridge (the same hidden page as the host gateway): session and ticket from the account service, client key,
+end-to-end sign-in, `http.request` frames with the v9/v10 codecs and side routes, file answers and uploads through
+`FileTransfer`, event frames in sequence with acks, typing and snapshot controls, connect backoff, stage timeouts and
+the errors of `transportFailure`. `crates/servers/src/webrtc_manager.rs` ports the manager parts: `#syncWebRtcHostsOnce`
+(the account's hosts become `webrtc-v2` servers), the transport events, joins and previews of invitations of the account
+service, retry, remove (owner removes, member leaves), hidden flag. `client.rs`, `events.rs` and `files.rs` route
+`webrtc-v2` servers through it. Not ported: the session cache between runs, the connect trace, the `desktop` channel
+(remote screen), team member and invitation admin of a `webrtc-v2` server through the account service
+(`remote-team-directory.ts` control plane), the local server's member limit. Not tested against a live host yet.

@@ -3,9 +3,10 @@
 //! [`RemoteServerManager`] is cheap to clone. The state lives in [`Inner`]; the HTTP client of a host is in
 //! [`crate::client`], the event socket of each host in [`crate::events`].
 //!
-//! This app has no WebRTC transport (the hidden window of Electron's `TeamWebRtcClientTransport`), so the manager
-//! takes the paths of a manager without a transport: a `webrtc-v2` server of the list can not be reached
-//! (`error.remote.webRtcUnavailable`), `setHidden` is refused, and the account's host directory is not synchronized.
+//! A `webrtc-v2` server (a host of the account service) is reached through [`crate::webrtc`] (the hidden page of the
+//! shell, as Electron's `TeamWebRtcClientTransport`); its directory, joins and transport events are in
+//! [`crate::webrtc_manager`]. Without the page (tests, a local server child) such a server fails with
+//! `error.remote.webRtcUnavailable`.
 //!
 //! Events go on the remote servers hub of `AppServices::server_events` with the TypeScript names and arguments:
 //! `changed` ([servers]), `directoryInvalidated` ([]), `agent` ([serverId, event] or [serverId, event, true]),
@@ -111,7 +112,7 @@ pub(crate) struct Inner {
     pub(crate) next_request: AtomicU64,
     synced_levels: Mutex<HashMap<String, Value>>,
     presence: Mutex<HashMap<String, Value>>,
-    this_computer_servers: Mutex<HashSet<String>>,
+    pub(crate) this_computer_servers: Mutex<HashSet<String>>,
     registered_this_computer_servers: Mutex<HashSet<String>>,
     this_computer_members_changed: Mutex<Option<MembersListener>>,
     selections: tokio::sync::Mutex<()>,
@@ -132,6 +133,11 @@ pub(crate) struct Inner {
     operations: AtomicUsize,
     operations_done: tokio::sync::Notify,
     pub(crate) hub: Arc<Events>,
+    /// The client of the `webrtc-v2` servers (`TeamWebRtcClientTransport`).
+    pub(crate) webrtc: crate::webrtc::Transport,
+    pub(crate) webrtc_hosts: Mutex<crate::webrtc_manager::WebRtcHosts>,
+    /// `#directorySync`: one directory read at a time.
+    pub(crate) directory_permit: tokio::sync::Mutex<()>,
     this: Weak<Inner>,
 }
 
@@ -168,6 +174,8 @@ impl RemoteServerManager {
         let pictures = crate::pictures::PictureCache::new(
             config.path.parent().unwrap_or_else(|| std::path::Path::new("")).join(REMOTE_PICTURES_DIRECTORY),
         );
+        let transfers = config.path.parent().unwrap_or_else(|| std::path::Path::new("")).join("remote-transfers");
+        let webrtc = crate::webrtc::Transport::new(config.services.clone(), transfers);
         let manager = Self(Arc::new_cyclic(|this| Inner {
             config,
             store: Mutex::new(StoreState::default()),
@@ -195,8 +203,19 @@ impl RemoteServerManager {
             operations: AtomicUsize::new(0),
             operations_done: tokio::sync::Notify::new(),
             hub,
+            webrtc,
+            webrtc_hosts: Mutex::new(crate::webrtc_manager::WebRtcHosts::default()),
+            directory_permit: tokio::sync::Mutex::new(()),
             this: this.clone(),
         }));
+        {
+            let weak = Arc::downgrade(&manager.0);
+            manager.0.webrtc.set_sink(Arc::new(move |event| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.on_transport_event(event);
+                }
+            }));
+        }
         if let Some(levels) = &manager.0.config.local_levels {
             let weak = Arc::downgrade(&manager.0);
             levels.subscribe(move |key| {
@@ -233,6 +252,7 @@ impl RemoteServerManager {
         }
         inner.schedule_mute_expiry();
         inner.initialize_connection_states();
+        inner.start_webrtc_directory();
         Ok(())
     }
 
@@ -315,9 +335,9 @@ impl RemoteServerManager {
     }
 
     /// `setHidden(serverId, hidden)`: hiding a server is an account call of the WebRTC transport.
-    pub async fn set_hidden(&self, _server_id: &str, _hidden: bool) -> Outcome<Vec<Value>> {
+    pub async fn set_hidden(&self, server_id: &str, hidden: bool) -> Outcome<Vec<Value>> {
         let _operation = self.0.owned()?;
-        Err(Failure::text("error.remote.webRtcUnavailable"))
+        self.0.set_hidden_webrtc(server_id, hidden).await
     }
 
     /// `setNotificationLevel(serverId, level)`.
@@ -385,6 +405,9 @@ impl RemoteServerManager {
         let inner = &self.0;
         let _operation = inner.owned()?;
         let invite = inner.parse_invite(invite_url)?;
+        if inner.is_account_invite(&invite.api_url).await {
+            return inner.preview_account_invite(&invite).await;
+        }
         let identity = inner.verify_identity(&invite.api_url, &invite.server_id, &invite.fingerprint).await?;
         let preview = http::request_json(
             &invite.api_url,
@@ -410,14 +433,16 @@ impl RemoteServerManager {
         Ok(Value::Object(out))
     }
 
-    /// `syncRemoteHosts()` as far as this app has it (`#syncWebRtcHostsOnce`): the account's host list is fetched
-    /// (`transport.listHosts()`, `GET /v2/remote/hosts/`), at the same moments as in TS. The reconcile of the list
-    /// with the saved servers (`reconcileWebRtcHosts`, key handovers, member limit) needs the WebRTC transport and is
-    /// not ported.
+    /// `syncRemoteHosts()`: the account's host list (`GET /v2/remote/hosts/`) becomes the `webrtc-v2` servers of the
+    /// list (`reconcileWebRtcHosts`), then their connections start.
     pub async fn sync_remote_hosts(&self) -> Outcome<()> {
         let inner = &self.0;
         let _operation = inner.owned()?;
-        inner.config.services.account().list_remote_hosts().await?;
+        inner.sync_webrtc_hosts().await?;
+        if inner.stream_enabled() {
+            inner.start_stream();
+        }
+        inner.emit_changed();
         Ok(())
     }
 
@@ -426,6 +451,9 @@ impl RemoteServerManager {
         let inner = &self.0;
         let _operation = inner.owned()?;
         let invite = inner.parse_invite(invite_url)?;
+        if inner.is_account_invite(&invite.api_url).await {
+            return inner.join_account_invite(&invite).await;
+        }
         let identity = inner.verify_identity(&invite.api_url, &invite.server_id, &invite.fingerprint).await?;
         let account = inner.config.services.account();
         let ticket = account.create_team_auth_ticket(&invite.server_id).await?;
@@ -544,7 +572,7 @@ impl RemoteServerManager {
         };
         let attempt: Outcome<Option<Value>> = async {
             if server.is_webrtc() {
-                return Err(Failure::text("error.remote.webRtcUnavailable"));
+                return inner.retry_webrtc(&server, online).await.map(Some);
             }
             if online {
                 return required_summary(inner.list(), server_id).map(Some);
@@ -577,11 +605,11 @@ impl RemoteServerManager {
             return Err(Failure::text("error.remote.localServerRemove"));
         }
         let server = lock(&inner.store).find(server_id).cloned();
-        if server.as_ref().is_some_and(StoredServer::is_webrtc) {
-            return Err(Failure::text("error.remote.webRtcUnavailable"));
+        if let Some(server) = server.as_ref().filter(|server| server.is_webrtc()) {
+            inner.remove_webrtc(server).await?;
         }
         let negotiated = lock(&inner.connections).compatibility_for(server_id).and_then(|c| c.negotiated_protocol).is_some();
-        if server.is_some() && negotiated {
+        if server.as_ref().is_some_and(|server| !server.is_webrtc()) && negotiated {
             let path = if inner.supports_capability(server_id, TEAM_MEMBER_LEAVE_CAPABILITY) {
                 "/v1/team/leave"
             } else {
@@ -739,6 +767,9 @@ impl RemoteServerManager {
     /// `setTyping({ agentId, typing }, serverId = activeServerId)`.
     pub fn set_typing(&self, agent_id: Option<&str>, typing: bool) {
         let server_id = self.active_server_id();
+        if self.0.webrtc_typing(&server_id, crate::webrtc_manager::Typing::Agent(agent_id.map(str::to_string), typing)) {
+            return;
+        }
         self.0.send_client_event(&server_id, &codebot_team::client_events::ClientEvent::TeamTyping {
             target: agent_id.map(str::to_string),
             typing,
@@ -748,6 +779,9 @@ impl RemoteServerManager {
     /// `setDirectTyping({ memberId, typing }, serverId = activeServerId)`.
     pub fn set_direct_typing(&self, member_id: &str, typing: bool) {
         let server_id = self.active_server_id();
+        if self.0.webrtc_typing(&server_id, crate::webrtc_manager::Typing::Direct(member_id.to_string(), typing)) {
+            return;
+        }
         self.0.send_client_event(&server_id, &codebot_team::client_events::ClientEvent::TeamDirectTyping {
             recipient_member_id: member_id.to_string(),
             typing,
@@ -958,6 +992,7 @@ impl RemoteServerManager {
             timer.abort();
         }
         inner.stop_stream();
+        inner.webrtc.stop().await;
         inner.clear_refresh();
         lock(&inner.compatibility_requests).clear();
         inner.files.clear();
@@ -1104,6 +1139,7 @@ impl Inner {
             let this_computer = lock(&self.this_computer_servers);
             summaries(&state, &connections, &this_computer)
         };
+        self.add_account_fields(&mut servers);
         let state = lock(&self.store);
         for server in &mut servers {
             let id = server.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1159,7 +1195,12 @@ impl Inner {
         self.hub.publish("changed", &json!([self.list()]));
     }
 
-    fn set_active_server_id(&self, server_id: &str) -> u64 {
+    /// A change of the list that is not a selection (`replaceServers`).
+    pub(crate) fn bump_revision(&self) {
+        self.revision.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn set_active_server_id(&self, server_id: &str) -> u64 {
         lock(&self.store).set_active(server_id);
         self.revision.fetch_add(1, Ordering::SeqCst) + 1
     }
@@ -1241,7 +1282,7 @@ impl Inner {
         }));
     }
 
-    fn initialize_connection_states(&self) {
+    pub(crate) fn initialize_connection_states(&self) {
         let ids: Vec<(String, bool)> = lock(&self.store).servers.iter().map(|server| (server.id().to_string(), server.is_webrtc())).collect();
         let mut connections = lock(&self.connections);
         for (id, webrtc) in ids {
@@ -1267,7 +1308,7 @@ impl Inner {
     }
 
     /// `#clearServerConnectionState(serverId)`.
-    fn clear_server_connection_state(&self, server_id: &str) {
+    pub(crate) fn clear_server_connection_state(&self, server_id: &str) {
         self.forget_stream(server_id);
         self.forget_refresh(server_id);
         lock(&self.connections).forget(server_id);

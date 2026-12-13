@@ -139,9 +139,9 @@ impl RemoteServers for RemoteServerManager {
             .map_err(service_error)
     }
 
-    /// Electron reports the transfers of its WebRTC transport only; this app has no WebRTC: none.
+    /// The file transfers of the WebRTC transport (as Electron reports them).
     async fn has_active_transfers(&self) -> bool {
-        false
+        self.0.webrtc.has_active_transfers()
     }
 
     async fn download_agent_avatar(

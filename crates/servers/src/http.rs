@@ -242,7 +242,7 @@ pub fn resolve_url(api_url: &str, path: &str) -> Outcome<String> {
         .map_err(|_| Failure::Type("Invalid URL".into()))
 }
 
-fn side_options() -> SideOptions {
+pub(crate) fn side_options() -> SideOptions {
     SideOptions {
         history_extent: true,
         channel_attention: true,
@@ -259,7 +259,7 @@ fn side_options() -> SideOptions {
     }
 }
 
-fn request_side_options() -> SideOptions {
+pub(crate) fn request_side_options() -> SideOptions {
     SideOptions {
         channel_isolation: true,
         channel_picture: true,

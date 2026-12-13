@@ -189,6 +189,25 @@ impl Connections {
         self.apply(server_id, status::classify_transport_error(code, message), None)
     }
 
+    /// `reportConnectFailure(serverId, failure)` (`classifyConnectFailure`): a WebRTC connect that failed.
+    pub fn report_connect_failure(&mut self, server_id: &str, failure: &Failure) -> Applied {
+        let outcome = if *failure == Failure::Timeout {
+            status::host_unreachable(Some("auth/timeout"), Some(crate::texts::text("error.remote.directoryTimeout")))
+        } else {
+            let reference = failure.reference();
+            let message = failure.message();
+            let message = if codebot_team::client::remote_recovery::is_safe_connection_error(&message) {
+                Some(message)
+            } else if reference.is_none() {
+                Some(crate::texts::text("error.remote.connectionNotStarted"))
+            } else {
+                None
+            };
+            status::host_unreachable(Some(reference.as_deref().unwrap_or("transport/connect_failed")), message)
+        };
+        self.apply(server_id, outcome, None)
+    }
+
     /// `reportUnreachable(serverId, reference)` (no `changed`).
     pub fn report_unreachable(&mut self, server_id: &str, reference: Option<&str>) -> Applied {
         self.apply(server_id, status::host_unreachable(reference, None), None)
