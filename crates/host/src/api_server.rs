@@ -193,6 +193,11 @@ impl LoopbackTeamApi {
         self.inner.refresh_front_config();
     }
 
+    /// The installed services of the route groups.
+    pub fn routes(&self) -> &RouteServices {
+        &self.inner.routes
+    }
+
     /// Installs the services of the route groups (`options.vault`, ...): their routes answer and their capabilities
     /// are advertised.
     pub fn install_routes(&self, install: impl FnOnce(&RouteServices)) {
@@ -910,6 +915,9 @@ impl Inner {
         let session = token.as_deref().and_then(|token| self.store.lock().authenticate_session(token));
         let Some(session) = session else { return Err(HttpError::new(401, MSG_AUTHENTICATION_REQUIRED)) };
         let member = &session.member;
+        if crate::client_use::is_client_use(method, &path) {
+            self.routes.session_use().record(&session.session_id, &member.id);
+        }
         let actor = || Some(crate::service::audit_name(member));
         if method == "POST" && path == "/v1/team/leave" {
             let host = self.required_host()?;

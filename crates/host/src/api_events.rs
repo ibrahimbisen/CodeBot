@@ -411,6 +411,9 @@ impl Inner {
         let (changed, turn) = {
             let mut clients = self.events.lock();
             let Some(client) = clients.iter_mut().find(|client| client.id == id) else { return };
+            if let Some(session_id) = &client.session_id {
+                self.routes.session_use().record(session_id, &client.member_id);
+            }
             let changed = client.typing_agent_id != agent_id;
             client.typing_agent_id = agent_id.clone();
             client.typing_turn += 1;
@@ -443,6 +446,9 @@ impl Inner {
         let (previous, turn) = {
             let mut clients = self.events.lock();
             let Some(client) = clients.iter_mut().find(|client| client.id == id) else { return };
+            if let Some(session_id) = &client.session_id {
+                self.routes.session_use().record(session_id, &client.member_id);
+            }
             let previous = std::mem::replace(&mut client.direct_typing_recipient, recipient.clone());
             client.direct_typing_turn += 1;
             (previous, client.direct_typing_turn)

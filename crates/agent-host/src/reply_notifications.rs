@@ -259,6 +259,19 @@ impl Pipeline {
         self.close_all(ids);
     }
 
+    /// `appFocused(window)`: a main or chat window of the app has the focus.
+    pub fn app_focused(&self) -> bool {
+        (self.ports.app_focused)()
+    }
+
+    /// `desktopShowsAgentEvent(event, localServer, desktopNotifications, ownerLevels)`: this app shows a desktop
+    /// notification for the event of the local server (the focus is not checked).
+    pub async fn desktop_shows(&self, services: &AppServices, event: &Value, levels: &Levels) -> bool {
+        let enabled = (self.ports.preference)().await.desktop_notifications;
+        let Some(server) = self.server(services, LOCAL_SERVER_ID).await else { return false };
+        content::event_level(event, &server, enabled, Some(levels), None).is_some()
+    }
+
     /// An event of a server: its notification, the channel list it changed.
     pub async fn dispatch(&self, services: &AppServices, local: Option<&dyn Local>, server_id: &str, event: &Value) {
         self.handle(services, local, server_id, event).await;

@@ -191,7 +191,27 @@ pub fn watch_replies(
     context: &Context,
     ports: codebot_agent_host::reply_notifications::Ports,
 ) -> Arc<codebot_agent_host::reply_notifications::Pipeline> {
-    codebot_agent_host::reply_notifications::install(&host(context), ports)
+    let pipeline = codebot_agent_host::reply_notifications::install(&host(context), ports);
+    let _ = reply_pipeline(context).set(Arc::clone(&pipeline));
+    pipeline
+}
+
+/// The desktop notification pipeline of the app, once the shell started it (the push notifications ask it whether the
+/// host computer shows an event).
+pub struct ReplyPipeline(std::sync::OnceLock<Arc<codebot_agent_host::reply_notifications::Pipeline>>);
+
+impl ReplyPipeline {
+    fn set(&self, pipeline: Arc<codebot_agent_host::reply_notifications::Pipeline>) -> Result<(), ()> {
+        self.0.set(pipeline).map_err(|_| ())
+    }
+
+    pub fn get(&self) -> Option<&Arc<codebot_agent_host::reply_notifications::Pipeline>> {
+        self.0.get()
+    }
+}
+
+pub fn reply_pipeline(context: &Context) -> Arc<ReplyPipeline> {
+    context.shared(|_| ReplyPipeline(std::sync::OnceLock::new()))
 }
 
 fn config(context: &Context) -> AgentHostConfig {

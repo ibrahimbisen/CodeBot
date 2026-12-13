@@ -174,6 +174,7 @@ pub struct RouteServices {
     providers: OnceLock<Arc<dyn providers::TeamProviders>>,
     provider_settings: OnceLock<Arc<dyn provider_settings::TeamProviderSettings>>,
     push: OnceLock<Arc<dyn push::TeamPush>>,
+    session_use: Arc<crate::client_use::SessionUse>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
 }
@@ -245,6 +246,11 @@ impl RouteServices {
 
     pub fn push(&self) -> Option<&Arc<dyn push::TeamPush>> {
         self.push.get()
+    }
+
+    /// `#sessionUse`: when each session last used the Team API.
+    pub fn session_use(&self) -> &Arc<crate::client_use::SessionUse> {
+        &self.session_use
     }
 
     /// `admin.providers`.
@@ -358,6 +364,9 @@ impl RouteServices {
         }
         if self.push.get().is_some() {
             served.extend(push::CAPABILITIES.iter().map(|name| (*name).to_string()));
+            if self.workflows.get().is_some() {
+                served.insert(push::PUSH_NOTIFICATION_WORKFLOWS_CAPABILITY.to_string());
+            }
         }
         if self.folders.get().is_some() {
             served.insert(folders::AGENT_FOLDERS_CAPABILITY.to_string());

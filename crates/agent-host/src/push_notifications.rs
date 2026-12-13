@@ -13,6 +13,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const PUSH_NOTIFICATION_FILE: &str = "codebot-push-notifications-v1.json";
 const THREADS_CAPABILITY: &str = "push-notification-threads-v1";
+const WORKFLOWS_CAPABILITY: &str = "push-notification-workflows-v1";
+/// `DESKTOP_USE_MS`: a use of another client, or of the host computer, this recent keeps the phone quiet.
+pub const DESKTOP_USE_MS: u64 = 30 * 1000;
 const CHANNEL_ATTENTION_CAPABILITY: &str = "channel-attention-v1";
 const ANSWER_PAGE_SIZE: i64 = 20;
 const HELD_EVENT_MS: u64 = 5 * 60 * 1000;
@@ -30,13 +33,36 @@ const SOUNDS: [&str; 7] = ["codebot", "warm", "mech", "bubble", "press", "defaul
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 pub type Sent<'a> = Pin<Box<dyn Future<Output = Result<&'static str, String>> + Send + 'a>>;
+pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub trait PushPorts: Send + Sync {
     fn member_active(&self, member_id: &str) -> bool;
-    fn agent_hidden(&self, member_id: &str, agent_id: &str) -> bool;
+    /// `hiddenAgentIds(protocol, capabilities, memberId)` over `agents` (the `listAgents()` of the event).
+    fn hidden_agents(&self, member_id: &str, protocol: i64, agents: &[Value]) -> HashSet<String>;
     fn member_levels(&self, member_id: &str) -> (Option<String>, Levels);
-    fn at_host_computer(&self, member_id: &str, event: Option<&Value>) -> bool;
+    /// `lastUseElsewhere(memberId, sessionId)`: the newest Team API use (ms) of the member's other sessions.
+    fn last_use_elsewhere(&self, member_id: &str, session_id: &str) -> Option<u64>;
+    /// `atHostComputer(memberId, event)`: the member is the owner and uses the host computer, which shows the event.
+    fn at_host_computer<'a>(&'a self, member_id: &'a str, event: Option<&'a Value>) -> Later<'a, bool>;
+    /// `workflowDetail(workflowId)`: the graph and the title, `None` for a missing workflow or one of a newer app.
+    fn workflow_detail<'a>(&'a self, workflow_id: &'a str) -> Later<'a, Option<(Value, String)>>;
+    /// `workflowAllows(viewer, graph, need)`.
+    fn workflow_allows(&self, member_id: &str, protocol: i64, agents: &[Value], graph: &Value, need: &str) -> bool;
     fn send(&self, request: Value) -> Sent<'_>;
+}
+
+/// `liveActivityShows(sessionId, subject, alert, startedAt)`: the phone's Live Activity shows the event, so no
+/// notification goes.
+pub trait LiveActivityShows: Send + Sync {
+    fn shows(&self, session_id: &str, subject: &Subject, sound: Option<Option<String>>, started_at_ms: Option<u64>) -> bool;
+}
+
+/// `PushNotificationSubject`.
+#[derive(Debug, Clone)]
+pub struct Subject {
+    pub agent_id: String,
+    pub kind: &'static str,
+    pub side_thread: bool,
 }
 
 pub struct Viewer {
@@ -88,6 +114,15 @@ impl Stored {
     fn token(&self) -> Option<&str> {
         self.text("token")
     }
+
+    /// iOS without a token (a phone that only has a Live Activity) gets no notification.
+    fn has_target(&self) -> bool {
+        self.android || self.token().is_some()
+    }
+
+    fn sound(&self) -> Option<String> {
+        self.text("sound").filter(|sound| *sound != "none").map(str::to_string)
+    }
 }
 
 #[derive(Clone)]
@@ -135,6 +170,9 @@ pub struct PushNotifications {
     state: Mutex<State>,
     saved: Mutex<Vec<Value>>,
     writes: tokio::sync::Mutex<()>,
+    /// `#computerInput`: the last input at another computer of a member (`computer-activity-v1`), per session.
+    computer_input: Mutex<std::collections::HashMap<String, (String, u64)>>,
+    live: std::sync::OnceLock<Arc<dyn LiveActivityShows>>,
 }
 
 fn now_ms() -> u64 {
@@ -317,20 +355,21 @@ fn exclusions(capabilities: &HashSet<String>) -> Value {
     })
 }
 
-fn event_subject(event: &Value, side_thread: bool) -> Option<(String, &'static str, bool)> {
+fn event_subject(event: &Value, side_thread: bool) -> Option<Subject> {
     if !content::can_notify(event) {
         return None;
     }
     let agent = |value: Option<&Value>| value.and_then(|value| str_of(value, "agentId")).map(str::to_string);
+    let subject = |agent_id: String, kind: &'static str, side_thread: bool| Some(Subject { agent_id, kind, side_thread });
     match str_of(event, "type")? {
         "turn-completed" => {
             let kind = if str_of(event, "status") == Some("completed") { "reply" } else { "failed" };
-            Some((agent(Some(event))?, kind, side_thread))
+            subject(agent(Some(event))?, kind, side_thread)
         }
-        "prompt" => Some((agent(Some(event))?, "input", false)),
-        "approval" => Some((agent(event.get("approval"))?, "approval", false)),
-        "browser-takeover-requested" => Some((agent(event.get("request"))?, "browser", false)),
-        "error" => Some((agent(Some(event))?, "failed", false)),
+        "prompt" => subject(agent(Some(event))?, "input", false),
+        "approval" => subject(agent(event.get("approval"))?, "approval", false),
+        "browser-takeover-requested" => subject(agent(event.get("request"))?, "browser", false),
+        "error" => subject(agent(Some(event))?, "failed", false),
         _ => None,
     }
 }
@@ -350,6 +389,7 @@ fn held_event_unseen(event: &Value, snapshot: &Value, reads: &Value, agents: &[V
     if matches!(kind, Some("error" | "thread-turn-completed")) {
         return None;
     }
+    // A sign-in wait, a prompt, an approval and a browser step are still unseen.
     if kind != Some("turn-completed") {
         return Some(true);
     }
@@ -398,6 +438,28 @@ struct Target {
     keys: Keys,
 }
 
+impl Target {
+    fn of(registration: &Registration) -> Self {
+        Self {
+            id: registration.id,
+            stored: registration.stored.clone(),
+            capabilities: registration.capabilities.clone(),
+            keys: registration.keys.clone(),
+        }
+    }
+}
+
+/// The delivery of one event (`desktopNotifies`, `hostEvent`, `now` of `#reaches`).
+struct Delivery<'a> {
+    desktop_notifies: bool,
+    host_event: Option<&'a Value>,
+    now: u64,
+}
+
+fn redact_text(text: &str) -> String {
+    codebot_runtime::redaction::redact_text(text)
+}
+
 impl PushNotifications {
     pub fn new(host: &Arc<AgentHost>, runtime: tokio::runtime::Handle, ports: Arc<dyn PushPorts>, user_data: &std::path::Path) -> Arc<Self> {
         Arc::new(Self {
@@ -408,11 +470,18 @@ impl PushNotifications {
             state: Mutex::new(State::default()),
             saved: Mutex::new(Vec::new()),
             writes: tokio::sync::Mutex::new(()),
+            computer_input: Mutex::new(std::collections::HashMap::new()),
+            live: std::sync::OnceLock::new(),
         })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The Live Activities of the phones (`liveActivityShows`).
+    pub fn set_live_activities(&self, live: Arc<dyn LiveActivityShows>) {
+        let _ = self.live.set(live);
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -444,6 +513,48 @@ impl PushNotifications {
                 me.runtime.clone().spawn(me.deliver(event, None));
             })
             .keep();
+        // `signInWaits.on("signInWait", ...)`.
+        let me = Arc::downgrade(self);
+        host.providers().sign_in_waits().on(Arc::new(move |wait| {
+            let Some(me) = me.upgrade() else { return };
+            let notice = json!({ "type": "provider-sign-in-wait", "agentId": wait.agent_id, "provider": wait.provider });
+            me.runtime.clone().spawn(me.deliver(notice, None));
+        }));
+    }
+
+    /// `workflowNotices.on("notice", ...)`: a workflow step waits for an approval or has a new result.
+    pub fn workflow_notice(self: &Arc<Self>, notice: &Value) {
+        let received = json!({ "type": "workflow-notice", "notice": notice });
+        self.runtime.spawn(Arc::clone(self).deliver(received, None));
+    }
+
+    /// `computerInput(sessionId, memberId, idleSeconds)`: the member's last input at another computer. The answer
+    /// says whether the member has a phone for notifications.
+    pub fn computer_input(&self, session_id: &str, member_id: &str, idle_seconds: f64) -> bool {
+        let now = now_ms();
+        {
+            let mut input = self.computer_input.lock().unwrap_or_else(PoisonError::into_inner);
+            input.retain(|_, (_, at)| now.saturating_sub(*at) < DESKTOP_USE_MS);
+            let idle = (idle_seconds * 1_000.0).max(0.0) as u64;
+            if idle < DESKTOP_USE_MS {
+                input.insert(session_id.to_string(), (member_id.to_string(), now.saturating_sub(idle)));
+            } else {
+                input.remove(session_id);
+            }
+        }
+        self.state().registrations.iter().any(|registration| registration.stored.member_id == member_id)
+    }
+
+    /// `#lastUseElsewhere(memberId, sessionId)`: the Team API use and the computer input of the other sessions.
+    fn last_use_elsewhere(&self, member_id: &str, session_id: &str) -> Option<u64> {
+        let api = self.ports.last_use_elsewhere(member_id, session_id);
+        let input = self.computer_input.lock().unwrap_or_else(PoisonError::into_inner);
+        let computer = input
+            .iter()
+            .filter(|(other, (member, _))| other.as_str() != session_id && member == member_id)
+            .map(|(_, (_, at))| *at)
+            .max();
+        api.max(computer)
     }
 
     fn add(state: &mut State, stored: Stored, connected: bool) -> bool {
@@ -543,6 +654,7 @@ impl PushNotifications {
     }
 
     pub fn remove(self: &Arc<Self>, session_id: &str) {
+        self.computer_input.lock().unwrap_or_else(PoisonError::into_inner).remove(session_id);
         {
             let mut state = self.state();
             if !state.running || state.find(session_id).is_none() {
@@ -551,6 +663,44 @@ impl PushNotifications {
             state.registrations.retain(|registration| registration.stored.session_id != session_id);
         }
         self.save();
+    }
+
+    /// `leftover(memberId, event)`: the leftover reminder of a member goes to each of the member's phones whose level
+    /// is not `nothing`.
+    pub fn leftover(self: &Arc<Self>, member_id: &str, event: &Value) {
+        if !self.state().running || !self.ports.member_active(member_id) {
+            return;
+        }
+        let targets: Vec<Target> = {
+            let state = self.state();
+            state
+                .registrations
+                .iter()
+                .filter(|registration| registration.stored.member_id == member_id && registration.stored.has_target())
+                .map(Target::of)
+                .collect()
+        };
+        let server = self.ports.member_levels(member_id).0;
+        let now = jiff::tz::TimeZone::system().to_datetime(jiff::Timestamp::now());
+        for target in targets {
+            let stored = &target.stored;
+            let level = server.clone().unwrap_or_else(|| stored.text("level").unwrap_or("all").to_string());
+            if level == "nothing" {
+                continue;
+            }
+            let translate = Translator::for_language("system", stored.text("locale").unwrap_or_default());
+            let (title, body) = content::for_leftover(event, &translate, &now);
+            let body = redact_text(&body);
+            let content = json!({
+                "serverId": stored.text("serverId").unwrap_or_default(),
+                "agentId": "",
+                "threadId": null,
+                "kind": "leftover",
+                "title": redact_text(&title),
+                "body": body,
+            });
+            self.runtime.spawn(Arc::clone(self).send(target, content, body));
+        }
     }
 
     fn release_answered(&self, event: &Value) {
@@ -567,20 +717,12 @@ impl PushNotifications {
         }
     }
 
-    fn reaches(
-        &self,
-        state: &mut State,
-        index: usize,
-        received: &Value,
-        agent_id: Option<&str>,
-        host_event: Option<&Value>,
-        now: u64,
-        only: bool,
-        removed: &mut Vec<String>,
-    ) -> bool {
+    /// The first, synchronous part of `#reaches`: an open phone holds the event; a muted phone and the phone of a
+    /// removed member get nothing.
+    fn reaches(&self, state: &mut State, index: usize, received: &Value, now: u64, only: bool, while_open: bool, removed: &mut Vec<String>) -> bool {
         let registration = &mut state.registrations[index];
         let stored = &registration.stored;
-        if !stored.away() && registration.connected {
+        if !stored.away() && registration.connected && !while_open {
             if !only {
                 registration.held.retain(|(_, at)| now.saturating_sub(*at) < HELD_EVENT_MS);
                 registration.held.push((received.clone(), now));
@@ -598,20 +740,30 @@ impl PushNotifications {
             removed.push(stored.session_id.clone());
             return false;
         }
-        if agent_id.is_some_and(|agent| self.ports.agent_hidden(&stored.member_id, agent)) {
-            return false;
-        }
-        !self.ports.at_host_computer(&stored.member_id, host_event)
+        true
     }
 
-    fn targets(
-        &self,
-        received: &Value,
-        agent_id: Option<&str>,
-        host_event: Option<&Value>,
-        only: Option<u64>,
-        keep: impl Fn(&Registration) -> bool,
-    ) -> Vec<Target> {
+    /// The rest of `#reaches`: the agent is not hidden from the member, and the member does not use another client or
+    /// the host computer now.
+    async fn still_reaches(&self, target: &Target, agent_id: Option<&str>, agents: &[Value], delivery: &Delivery<'_>) -> bool {
+        let stored = &target.stored;
+        if let Some(agent_id) = agent_id
+            && self.ports.hidden_agents(&stored.member_id, stored.protocol, agents).contains(agent_id)
+        {
+            return false;
+        }
+        let used = if delivery.desktop_notifies {
+            self.last_use_elsewhere(&stored.member_id, &stored.session_id)
+        } else {
+            self.ports.last_use_elsewhere(&stored.member_id, &stored.session_id)
+        };
+        if used.is_some_and(|used| delivery.now.saturating_sub(used) < DESKTOP_USE_MS) {
+            return false;
+        }
+        !self.ports.at_host_computer(&stored.member_id, delivery.host_event).await
+    }
+
+    fn targets(&self, received: &Value, only: Option<u64>, while_open: bool, keep: impl Fn(&Registration) -> bool) -> Vec<Target> {
         let now = now_ms();
         let mut removed = Vec::new();
         let mut targets = Vec::new();
@@ -622,18 +774,14 @@ impl PushNotifications {
                 if only.is_some_and(|id| registration.id != id) || !keep(registration) {
                     continue;
                 }
-                if self.reaches(&mut state, index, received, agent_id, host_event, now, only.is_some(), &mut removed) {
-                    let registration = &state.registrations[index];
-                    targets.push(Target {
-                        id: registration.id,
-                        stored: registration.stored.clone(),
-                        capabilities: registration.capabilities.clone(),
-                        keys: registration.keys.clone(),
-                    });
+                if self.reaches(&mut state, index, received, now, only.is_some(), while_open, &mut removed) {
+                    targets.push(Target::of(&state.registrations[index]));
                 }
             }
             if !removed.is_empty() && state.running {
                 state.registrations.retain(|registration| !removed.contains(&registration.stored.session_id));
+                let mut input = self.computer_input.lock().unwrap_or_else(PoisonError::into_inner);
+                input.retain(|session, _| !removed.contains(session));
             }
         }
         if !removed.is_empty() {
@@ -642,8 +790,23 @@ impl PushNotifications {
         targets
     }
 
+    async fn reached(&self, targets: Vec<Target>, agent_id: Option<&str>, agents: &[Value], delivery: &Delivery<'_>) -> Vec<Target> {
+        let mut kept = Vec::with_capacity(targets.len());
+        for target in targets {
+            if self.still_reaches(&target, agent_id, agents, delivery).await {
+                kept.push(target);
+            }
+        }
+        kept
+    }
+
     fn deliver(self: Arc<Self>, received: Value, only: Option<u64>) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(async move {
+            match str_of(&received, "type") {
+                Some("provider-sign-in-wait") => return self.deliver_sign_in_wait(received, only).await,
+                Some("workflow-notice") => return self.deliver_workflow_notice(received, only).await,
+                _ => {}
+            }
             let Some(host) = self.host.upgrade() else { return };
             if str_of(&received, "type") == Some("turn-completed")
                 && str_of(&received, "status") == Some("completed")
@@ -656,12 +819,13 @@ impl PushNotifications {
                 Some(thread) => thread.get("turn").cloned().unwrap_or(Value::Null),
                 None => received.clone(),
             };
-            let Some((agent_id, kind, _side)) = event_subject(&event, thread.is_some()) else { return };
+            let Some(subject) = event_subject(&event, thread.is_some()) else { return };
+            let agent_id = subject.agent_id.clone();
             let routine = thread.is_some_and(|thread| thread.get("routine") == Some(&Value::Bool(true)));
             let desktop_notifies = thread.is_none() || routine;
             let plain_thread = thread.is_some() && !routine;
             let host_event = if desktop_notifies { &event } else { &received };
-            let targets = self.targets(&received, Some(&agent_id), Some(host_event), only, |registration| {
+            let targets = self.targets(&received, only, false, |registration| {
                 !plain_thread
                     || (registration.capabilities.contains(THREADS_CAPABILITY) && registration.stored.thread_replies != Some(false))
             });
@@ -669,6 +833,11 @@ impl PushNotifications {
                 return;
             }
             let agents = host.services().agents().list_agents().await.unwrap_or_default();
+            let delivery = Delivery { desktop_notifies, host_event: Some(host_event), now: now_ms() };
+            let targets = self.reached(targets, Some(&agent_id), &agents, &delivery).await;
+            if targets.is_empty() {
+                return;
+            }
             let user_hidden = agents
                 .iter()
                 .any(|agent| str_of(agent, "id") == Some(agent_id.as_str()) && agent.get("hiddenAt").is_some_and(|at| !at.is_null()));
@@ -695,10 +864,19 @@ impl PushNotifications {
                 let level = content::agent_level(&server_level, Some(&agent_levels), Some(&agent_id), user_hidden).to_string();
                 let event_channel = if target.capabilities.contains(CHANNEL_ATTENTION_CAPABILITY) { channel.as_ref() } else { None };
                 let Some(fixed) = content::for_agent_event(&event, &agents, &translate, &level, None, event_channel) else { continue };
-                if !stored.android && stored.token().is_none() {
-                    continue;
+                if !stored.android {
+                    let started_at = stored.value.get("liveActivityStartedAt").and_then(Value::as_f64).map(|at| (at * 1_000.0) as u64);
+                    let sound = Some(stored.sound());
+                    if str_of(&event, "type") != Some("error")
+                        && self.live.get().is_some_and(|live| live.shows(&stored.session_id, &subject, sound, started_at))
+                    {
+                        continue;
+                    }
+                    if stored.token().is_none() {
+                        continue;
+                    }
                 }
-                if stored.preview() && kind == "reply" && str_of(&event, "type") == Some("turn-completed") && answer.is_none() {
+                if stored.preview() && subject.kind == "reply" && str_of(&event, "type") == Some("turn-completed") && answer.is_none() {
                     answer = Some(self.answer(&host, &event, &stored.member_id, &agents, task_id.clone()).await);
                 }
                 let notice = if stored.preview() {
@@ -712,13 +890,102 @@ impl PushNotifications {
                     "serverId": stored.text("serverId").unwrap_or_default(),
                     "agentId": notice.agent_id,
                     "threadId": notice.thread_id,
-                    "kind": kind,
+                    "kind": subject.kind,
                     "title": notice.title,
                     "body": notice.body,
                 });
                 self.runtime.spawn(Arc::clone(&self).send(target, content, fixed.body));
             }
         })
+    }
+
+    /// `#deliverSignInWait`: an agent waits for the sign-in of its provider.
+    async fn deliver_sign_in_wait(self: Arc<Self>, notice: Value, only: Option<u64>) {
+        let Some(host) = self.host.upgrade() else { return };
+        let Some(agent_id) = str_of(&notice, "agentId").map(str::to_string) else { return };
+        let provider = str_of(&notice, "provider").unwrap_or_default().to_string();
+        let targets = self.targets(&notice, only, false, |_| true);
+        if targets.is_empty() {
+            return;
+        }
+        let agents = host.services().agents().list_agents().await.unwrap_or_default();
+        let delivery = Delivery { desktop_notifies: false, host_event: None, now: now_ms() };
+        let targets = self.reached(targets, Some(&agent_id), &agents, &delivery).await;
+        let agent = agents.iter().find(|agent| str_of(agent, "id") == Some(agent_id.as_str()));
+        let user_hidden = agent.is_some_and(|agent| agent.get("hiddenAt").is_some_and(|at| !at.is_null()));
+        for target in targets {
+            let stored = &target.stored;
+            if !stored.has_target() {
+                continue;
+            }
+            let (server, agent_levels) = self.ports.member_levels(&stored.member_id);
+            let server_level = server.unwrap_or_else(|| stored.text("level").unwrap_or("all").to_string());
+            let level = content::agent_level(&server_level, Some(&agent_levels), Some(&agent_id), user_hidden);
+            // `notificationForSignInWait`.
+            if level == "nothing" {
+                continue;
+            }
+            let Some(agent) = agent.filter(|agent| agent.get("notifications") == Some(&Value::Bool(true))) else { continue };
+            let translate = Translator::for_language("system", stored.text("locale").unwrap_or_default());
+            let name = codebot_runtime::turn_lifecycle::texts::provider_name(&provider);
+            let body = translate.t("notification.waitsForSignIn", &[("provider", name.into())]);
+            let content = json!({
+                "serverId": stored.text("serverId").unwrap_or_default(),
+                "agentId": agent_id,
+                "threadId": agent.get("threadId").cloned().unwrap_or(Value::Null),
+                "kind": "sign-in",
+                "title": str_of(agent, "name").unwrap_or_default(),
+                "body": body,
+            });
+            self.runtime.spawn(Arc::clone(&self).send(target, content, body));
+        }
+    }
+
+    /// `#deliverWorkflowNotice`: a workflow step waits for an approval (level not `nothing`, the member may chat with
+    /// its agents) or a workflow has a new result (level `all`, the member sees it). It goes while the phone is open.
+    async fn deliver_workflow_notice(self: Arc<Self>, received: Value, only: Option<u64>) {
+        let Some(host) = self.host.upgrade() else { return };
+        let notice = received.get("notice").cloned().unwrap_or(Value::Null);
+        let Some(workflow_id) = str_of(&notice, "workflowId").map(str::to_string) else { return };
+        let Some((graph, title)) = self.ports.workflow_detail(&workflow_id).await else { return };
+        let approval = str_of(&notice, "kind") == Some("approval");
+        let targets = self.targets(&received, only, true, |registration| registration.capabilities.contains(WORKFLOWS_CAPABILITY));
+        if targets.is_empty() {
+            return;
+        }
+        let agents = host.services().agents().list_agents().await.unwrap_or_default();
+        let delivery = Delivery { desktop_notifies: true, host_event: None, now: now_ms() };
+        let targets = self.reached(targets, None, &agents, &delivery).await;
+        let need = if approval { "chat" } else { "view" };
+        for target in targets {
+            let stored = &target.stored;
+            if !self.ports.workflow_allows(&stored.member_id, stored.protocol, &agents, &graph, need) || !stored.has_target() {
+                continue;
+            }
+            let level = self.ports.member_levels(&stored.member_id).0.unwrap_or_else(|| stored.text("level").unwrap_or("all").to_string());
+            if if approval { level == "nothing" } else { level != "all" } {
+                continue;
+            }
+            let translate = Translator::for_language("system", stored.text("locale").unwrap_or_default());
+            let fallback = translate.t(if approval { "notification.workflowApproval" } else { "notification.workflowOutput" }, &[]);
+            let shown_title = if stored.preview() { str_of(&notice, "workflowTitle").unwrap_or_default() } else { title.as_str() };
+            let body = if stored.preview() {
+                crate::reply_notifications::plain_preview(&redact_text(str_of(&notice, "text").unwrap_or_default()))
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| fallback.clone())
+            } else {
+                fallback.clone()
+            };
+            let content = json!({
+                "serverId": stored.text("serverId").unwrap_or_default(),
+                "agentId": workflow_id,
+                "threadId": null,
+                "kind": "workflow",
+                "title": redact_text(shown_title).trim(),
+                "body": body,
+            });
+            self.runtime.spawn(Arc::clone(&self).send(target, content, fallback));
+        }
     }
 
     async fn answer(&self, host: &Arc<AgentHost>, event: &Value, member_id: &str, agents: &[Value], task_id: Option<String>) -> Option<String> {

@@ -18,7 +18,7 @@ use codebot_host::api_routes::{RouteServices, ServiceFailure};
 use std::collections::HashSet;
 use codebot_host::ports::BoxFuture;
 use codebot_host::api_routes::push::{PushViewer, TeamPush};
-use codebot_agent_host::push_notifications::{PushNotifications, PushPorts, Sent, Viewer};
+use codebot_agent_host::push_notifications::{DESKTOP_USE_MS, Later, PushNotifications, PushPorts, Sent, Viewer};
 use codebot_agent_host::reply_notifications::content::Levels;
 use serde_json::{Value, json};
 
@@ -82,6 +82,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     };
     let push = push_notifications(context);
     *push.ports.agents.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(agents));
+    let _ = push.ports.session_use.set(Arc::clone(routes.session_use()));
     routes.set_push(Arc::new(PushRoutes(Arc::clone(&push.service))));
 }
 
@@ -92,14 +93,33 @@ struct SharedPush {
 
 fn push_notifications(context: &Context) -> Arc<SharedPush> {
     context.shared(|context| {
+        let host = crate::channels::agent::host(context);
         let ports = Arc::new(AppPushPorts {
             services: context.services.clone(),
             levels: crate::channels::servers::notification_levels(context),
             agents: std::sync::RwLock::new(None),
+            session_use: std::sync::OnceLock::new(),
+            workflows: crate::channels::workflows::shared(context),
+            pipeline: crate::channels::agent::reply_pipeline(context),
+            host: Arc::clone(&host),
         });
-        let host = crate::channels::agent::host(context);
         let service = PushNotifications::new(&host, tokio::runtime::Handle::current(), ports.clone(), &context.user_data);
         service.start();
+        // `workflowNotices.on("notice", ...)`.
+        let notices = Arc::downgrade(&service);
+        ports
+            .workflows
+            .notices()
+            .subscribe(move |name, args| {
+                let Some(service) = notices.upgrade() else { return };
+                if name != "notice" {
+                    return;
+                }
+                for notice in args.as_array().into_iter().flatten() {
+                    service.workflow_notice(notice);
+                }
+            })
+            .keep();
         SharedPush { service, ports }
     })
 }
@@ -108,6 +128,10 @@ struct AppPushPorts {
     services: AppServices,
     levels: Arc<codebot_servers::levels::AgentNotificationLevelStore>,
     agents: std::sync::RwLock<Option<Arc<super::team_routes::AppAgents>>>,
+    session_use: std::sync::OnceLock<Arc<codebot_host::client_use::SessionUse>>,
+    workflows: Arc<codebot_workflow_app::workflows::Workflows>,
+    pipeline: Arc<crate::channels::agent::ReplyPipeline>,
+    host: Arc<codebot_agent_host::host::AgentHost>,
 }
 
 impl AppPushPorts {
@@ -125,14 +149,26 @@ impl PushPorts for AppPushPorts {
         self.member()(member_id).is_some_and(|member| !member.disabled)
     }
 
-    fn agent_hidden(&self, member_id: &str, agent_id: &str) -> bool {
-        use codebot_host::api_routes::agent_view::TeamAgents;
-        let Some(agents) = self.agents() else { return false };
-        let Some(member) = agents.store.lock().member(member_id) else { return true };
-        if codebot_team::auth::can_administer_server(Some(member.role)) || !agents.has_access() {
-            return false;
-        }
-        agents.level(member_id, "member", agent_id) == "none"
+    /// `hiddenAgentIds(protocol, capabilities, memberId)`: the agents of a provider the peer does not know, and for a
+    /// member who does not administer the server, the agents with access "none".
+    fn hidden_agents(&self, member_id: &str, protocol: i64, agents: &[Value]) -> HashSet<String> {
+        use codebot_host::api_routes::agent_view::{TeamAgents, is_peer_hidden_provider};
+        let port = self.agents();
+        let member = self.member()(member_id);
+        let blocked = |agent_id: &str| match (&port, &member) {
+            (Some(port), Some(member)) if port.has_access() && !codebot_team::auth::can_administer_server(Some(member.role)) => {
+                port.level(member_id, "member", agent_id) == "none"
+            }
+            (_, None) => true,
+            _ => false,
+        };
+        agents
+            .iter()
+            .filter_map(|agent| {
+                let id = agent.get("id")?.as_str()?;
+                (is_peer_hidden_provider(agent.get("provider"), protocol) || blocked(id)).then(|| id.to_string())
+            })
+            .collect()
     }
 
     fn member_levels(&self, member_id: &str) -> (Option<String>, Levels) {
@@ -147,8 +183,80 @@ impl PushPorts for AppPushPorts {
         (self.levels.server_level(key), self.levels.levels(key).into_iter().collect())
     }
 
-    fn at_host_computer(&self, _member_id: &str, _event: Option<&Value>) -> bool {
-        false
+    fn last_use_elsewhere(&self, member_id: &str, session_id: &str) -> Option<u64> {
+        self.session_use.get().and_then(|uses| uses.last_elsewhere(member_id, session_id))
+    }
+
+    /// `atHostComputer`: the owner uses this Mac (input in the last 30 seconds) and the app has the focus, or it shows
+    /// a desktop notification of the event.
+    fn at_host_computer<'a>(&'a self, member_id: &'a str, event: Option<&'a Value>) -> Later<'a, bool> {
+        Box::pin(async move {
+            let owner = self.agents().and_then(|agents| agents.store.lock().owner_member_id());
+            if owner.as_deref() != Some(member_id) {
+                return false;
+            }
+            let Some(pipeline) = self.pipeline.get().cloned() else { return false };
+            let idle = tokio::task::spawn_blocking(codebot_os::idle::idle_seconds).await;
+            match idle {
+                Ok(Ok(seconds)) if seconds.saturating_mul(1_000) < DESKTOP_USE_MS => {}
+                _ => return false,
+            }
+            if pipeline.app_focused() {
+                return true;
+            }
+            let Some(event) = event.cloned() else { return false };
+            let levels: Levels = self.levels.levels(codebot_servers::levels::OWNER_NOTIFICATION_KEY).into_iter().collect();
+            let services = self.services.clone();
+            self.host
+                .run(move |_| async move { pipeline.desktop_shows(&services, &event, &levels).await })
+                .await
+                .unwrap_or(false)
+        })
+    }
+
+    fn workflow_detail<'a>(&'a self, workflow_id: &'a str) -> Later<'a, Option<(Value, String)>> {
+        Box::pin(async move {
+            use codebot_host::api_routes::workflows::TeamWorkflows;
+            let workflows = super::team_routes::AppWorkflows(Arc::clone(&self.workflows));
+            let detail = workflows.call("workflows:get", json!({ "workflowId": workflow_id })).await.ok()?;
+            if detail["needsNewerApp"] == Value::Bool(true) {
+                return None;
+            }
+            let title = detail["summary"]["title"].as_str().unwrap_or_default().to_string();
+            Some((detail["graph"].clone(), title))
+        })
+    }
+
+    /// `#workflowAllows(viewer, graph, need)`.
+    fn workflow_allows(&self, member_id: &str, protocol: i64, agents: &[Value], graph: &Value, need: &str) -> bool {
+        use codebot_host::api_routes::agent_view::{TeamAgents, is_peer_hidden_provider, rank};
+        let Some(member) = self.member()(member_id).filter(|member| !member.disabled) else { return false };
+        let hidden = self.hidden_agents(member_id, protocol, agents);
+        let known: HashSet<&str> = agents.iter().filter_map(|agent| agent.get("id")?.as_str()).collect();
+        let admin = codebot_team::auth::can_administer_server(Some(member.role));
+        let graph_agents = codebot_host::api_routes::workflows::graph_agent_ids(graph);
+        let visible = graph_agents.iter().all(|id| !hidden.contains(id) && (admin || known.contains(id.as_str())))
+            && graph["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|node| !is_peer_hidden_provider(node["fields"].get("provider"), protocol));
+        if !visible {
+            return false;
+        }
+        if need == "view" {
+            return true;
+        }
+        let Some(port) = self.agents() else { return true };
+        let role = match member.role {
+            codebot_team::auth::TeamRole::Owner => "owner",
+            codebot_team::auth::TeamRole::Admin => "admin",
+            _ => "member",
+        };
+        graph_agents.iter().all(|id| {
+            let level = if port.has_access() { port.level(member_id, role, id) } else { "manage".to_string() };
+            rank(&level) >= rank("chat")
+        })
     }
 
     fn send(&self, request: Value) -> Sent<'_> {
@@ -188,6 +296,14 @@ impl TeamPush for PushRoutes {
 
     fn reconnected(&self, session_id: &str) {
         self.0.reconnected(session_id);
+    }
+
+    fn computer_input(&self, session_id: &str, member_id: &str, idle_seconds: f64) -> bool {
+        self.0.computer_input(session_id, member_id, idle_seconds)
+    }
+
+    fn leftover(&self, member_id: &str, event: &Value) {
+        self.0.leftover(member_id, event);
     }
 }
 

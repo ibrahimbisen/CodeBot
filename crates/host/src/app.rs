@@ -189,6 +189,7 @@ impl HostApp {
         self.services.install_host(Arc::new(SharedHost {
             service: Arc::clone(&self.service),
             events: Arc::clone(&self.events),
+            api: Arc::clone(&self.api),
         }));
         let this = Arc::clone(self);
         self.services
@@ -288,6 +289,7 @@ impl HostApp {
 pub struct SharedHost {
     pub service: Arc<HostService>,
     events: Arc<OnceLock<Arc<EventsApp>>>,
+    api: Arc<LoopbackTeamApi>,
 }
 
 impl SharedHost {
@@ -317,6 +319,13 @@ impl codebot_app_services::HostService for SharedHost {
 
     fn agent_visible_to_members(&self, agent_id: &str) -> bool {
         self.service.agent_visible_to_members(agent_id)
+    }
+
+    /// `pushLeftover(memberId, event)`: the member's phones get the leftover reminder.
+    async fn push_leftover(&self, member_id: &str, event: Value) {
+        if let Some(push) = self.api.routes().push() {
+            push.leftover(member_id, &event);
+        }
     }
 
     fn channel_person_is_remote(&self, person_id: &str) -> bool {

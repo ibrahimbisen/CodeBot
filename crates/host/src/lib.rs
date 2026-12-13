@@ -16,6 +16,7 @@ pub mod chat;
 pub mod app;
 pub mod api_server;
 pub mod api_routes;
+pub mod client_use;
 pub mod browser_view;
 pub mod remote_screen;
 pub mod webrtc;

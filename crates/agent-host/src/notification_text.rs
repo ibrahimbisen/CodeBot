@@ -34,6 +34,8 @@ pub const EN: &[(&str, Message)] = &[
     ("notification.needsApproval", Message::Text("Needs your approval.")),
     ("notification.needsBrowserStep", Message::Text("Needs you to finish a step in the browser.")),
     ("notification.waitsForSignIn", Message::Text("Waits for {provider} sign-in.")),
+    ("notification.workflowApproval", Message::Text("A step waits for your approval.")),
+    ("notification.workflowOutput", Message::Text("A workflow has a new result.")),
     ("notification.needsApprovalFor", Message::Text("Needs your approval: {action}")),
     ("notification.finished", Message::Text("Finished working.")),
     ("notification.failed", Message::Text("Stopped with an error.")),

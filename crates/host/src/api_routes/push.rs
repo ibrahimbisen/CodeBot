@@ -9,9 +9,16 @@ use crate::texts::text;
 pub const PUSH_NOTIFICATIONS_CAPABILITY: &str = "push-notifications-v1";
 pub const ANDROID_PUSH_NOTIFICATIONS_CAPABILITY: &str = "push-notifications-android-v1";
 pub const PUSH_NOTIFICATION_THREADS_CAPABILITY: &str = "push-notification-threads-v1";
+pub const PUSH_NOTIFICATION_WORKFLOWS_CAPABILITY: &str = "push-notification-workflows-v1";
+pub const COMPUTER_ACTIVITY_CAPABILITY: &str = "computer-activity-v1";
+const COMPUTER_ACTIVITY_ROUTE: &str = "/v1/client/activity";
 
-pub const CAPABILITIES: &[&str] =
-    &[PUSH_NOTIFICATIONS_CAPABILITY, ANDROID_PUSH_NOTIFICATIONS_CAPABILITY, PUSH_NOTIFICATION_THREADS_CAPABILITY];
+pub const CAPABILITIES: &[&str] = &[
+    PUSH_NOTIFICATIONS_CAPABILITY,
+    ANDROID_PUSH_NOTIFICATIONS_CAPABILITY,
+    PUSH_NOTIFICATION_THREADS_CAPABILITY,
+    COMPUTER_ACTIVITY_CAPABILITY,
+];
 
 pub struct PushViewer {
     pub member_id: String,
@@ -25,6 +32,10 @@ pub trait TeamPush: Send + Sync {
     fn set_thread_replies(&self, session_id: &str, replies: bool);
     fn disconnected(&self, session_id: &str);
     fn reconnected(&self, session_id: &str);
+    /// `computerInput(sessionId, memberId, idleSeconds)`: whether the member has a phone for notifications.
+    fn computer_input(&self, session_id: &str, member_id: &str, idle_seconds: f64) -> bool;
+    /// `pushLeftover(memberId, event)`.
+    fn leftover(&self, member_id: &str, event: &Value);
 }
 
 struct PushRoute {
@@ -51,6 +62,15 @@ fn unsupported() -> HttpError {
 pub async fn route_push(request: &RouteRequest<'_>, port: Option<&Arc<dyn TeamPush>>) -> Result<Option<RouteAnswer>, HttpError> {
     if request.method != "POST" {
         return Ok(None);
+    }
+    // `routeComputerActivity`: another computer of the member reports its last input.
+    if request.path == COMPUTER_ACTIVITY_ROUTE {
+        let Some(port) = port.filter(|_| request.has(COMPUTER_ACTIVITY_CAPABILITY)) else { return Ok(None) };
+        let body = request.body()?;
+        let Some(idle_seconds) = body.get("idleSeconds").and_then(Value::as_f64) else { return Ok(None) };
+        let Some(session_id) = request.session_id() else { return Ok(None) };
+        let phones = port.computer_input(session_id, &request.member.id, idle_seconds);
+        return Ok(Some(RouteAnswer::Json(200, json!({ "phones": phones }))));
     }
     if request.path == "/v1/push-notifications/threads" {
         let Some(port) = port.filter(|_| request.has(PUSH_NOTIFICATION_THREADS_CAPABILITY)) else { return Err(unsupported()) };
