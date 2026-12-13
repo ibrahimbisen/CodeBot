@@ -30,6 +30,7 @@ pub mod codex;
 pub mod kimi;
 pub mod models;
 pub mod opencode_config;
+pub mod opencode_remote;
 pub mod opencode_server;
 pub mod opencode_usage;
 pub mod pi;

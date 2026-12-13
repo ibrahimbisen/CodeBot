@@ -1894,6 +1894,25 @@ impl ProviderRuntime {
     async fn resolve_provider_cli(&self, provider: &str, prefer_installed: bool) -> Result<CliInfo, ProviderError> {
         let resolved: Result<CliInfo, ProviderError> = async {
             self.require_provider_on(provider)?;
+            // `resolveOpenCodeServerCli`: OpenCode on a server needs no CLI here; the server's address and version
+            // stand for it.
+            if provider == "opencode"
+                && let Some(server) = self.context().opencode_server()
+            {
+                let url = server.url.clone();
+                let version = tokio::task::spawn_blocking(move || codebot_providers::opencode_remote::resolve_server_version(&server))
+                    .await
+                    .map_err(|error| ProviderError::Other(error.to_string()))?
+                    .map_err(|(key, values)| {
+                        let params: Vec<(&str, crate::texts::Param<'_>)> =
+                            values.iter().map(|(name, value)| (*name, crate::texts::Param::Text(value.as_str()))).collect();
+                        ProviderError::Other(crate::texts::text_with(key, &params))
+                    })?;
+                let mut state = self.state();
+                state.cli_sources.insert(provider.to_string(), (cli::CliSource::System, false));
+                state.passed_over.remove(provider);
+                return Ok(CliInfo { executable: url, version, source: cli::CliSource::System, launch_path: None, incomplete: false });
+            }
             let cli_provider = drivers::cli_provider(provider);
             let bundled = self.context().bundled_executable(cli_provider);
             let chosen = {

@@ -71,6 +71,8 @@ pub struct OpenCodeTurnFacts {
     pub providers_with_key: Vec<String>,
     pub refusal_status: Option<i64>,
     pub saved_key_shadowed: bool,
+    /// The turn ran on an OpenCode server (`OPENCODE_REMOTE_ACP_FLAVOR`), not on the local CLI.
+    pub remote: bool,
 }
 
 impl OpenCodeTurnFacts {
@@ -95,6 +97,7 @@ impl OpenCodeTurnFacts {
                 .unwrap_or_default(),
             refusal_status: value.get("refusalStatus").and_then(Value::as_i64),
             saved_key_shadowed: flag("savedKeyShadowed"),
+            remote: false,
         }
     }
 

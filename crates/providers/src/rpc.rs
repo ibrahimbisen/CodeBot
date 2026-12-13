@@ -165,6 +165,14 @@ impl RpcPeer {
         self.write(json!({ "id": id, "error": { "code": code, "message": message } }))
     }
 
+    /// [`Self::respond_error`] with the error's `data`.
+    pub fn respond_error_data(&self, id: Value, code: i64, message: &str, data: Option<Value>) -> Result<(), RpcError> {
+        match data {
+            Some(data) => self.write(json!({ "id": id, "error": { "code": code, "message": message, "data": data } })),
+            None => self.respond_error(id, code, message),
+        }
+    }
+
     /// Sends a request. The request id is returned first so a caller can resolve it early
     /// (see the abandoned-turn path in the Codex client).
     pub fn send_request(

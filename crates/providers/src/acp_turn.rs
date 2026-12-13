@@ -912,7 +912,11 @@ impl TurnMapper {
                 if let Some(account) = &self.opencode_account {
                     account.fill_turn_facts(&mut facts, self.thread());
                 }
-                let (shown, notes) = crate::acp_opencode::turn_failure(&flavor_error, &detail, &|text| text.to_string(), &facts);
+                let (shown, notes) = if facts.remote {
+                    crate::acp_opencode::remote_turn_failure(&flavor_error, &detail, &|text| text.to_string(), &facts)
+                } else {
+                    crate::acp_opencode::turn_failure(&flavor_error, &detail, &|text| text.to_string(), &facts)
+                };
                 for note in notes {
                     if let crate::acp_opencode::FailureNote::Diagnostic(text) = note {
                         self.diagnostics.push(text);

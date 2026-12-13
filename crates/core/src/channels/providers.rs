@@ -349,6 +349,22 @@ fn open_code_server(context: &Context) -> Arc<OpenCodeServerSetting> {
     })
 }
 
+/// `credentials.openCodeServer()` (`openCodeServerControl.resolve`): the saved OpenCode server with the saved
+/// password, `None` when OpenCode starts on this computer.
+pub(crate) fn opencode_connection(context: &Context) -> Option<codebot_providers::opencode_remote::Connection> {
+    let stored = open_code_server(context).stored();
+    if stored.mode != "remote" || stored.url.is_empty() {
+        return None;
+    }
+    let password = provider_admin(context).credentials().secret(opencode_server::PASSWORD_SECRET).ok().flatten();
+    Some(codebot_providers::opencode_remote::Connection {
+        url: stored.url.clone(),
+        username: if stored.username.is_empty() { opencode_server::DEFAULT_USERNAME.to_owned() } else { stored.username.clone() },
+        password,
+        folder: (!stored.folder.is_empty()).then(|| stored.folder.clone()),
+    })
+}
+
 impl OpenCodeServerSetting {
     fn stored(&self) -> Stored {
         self.stored.lock().unwrap_or_else(PoisonError::into_inner).clone()

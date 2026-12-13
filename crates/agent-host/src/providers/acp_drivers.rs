@@ -4,8 +4,10 @@
 //! model ids, the Hermes sign-in check, settings file and lost turns, the OpenCode settings, Go key and custom
 //! endpoints).
 //!
-//! Not here: the OpenCode server setting (`openCodeServer`, the in-process remote agent of
-//! `opencode-remote-agent.ts`) and the Windows shell of OpenCode.
+//! The OpenCode server setting (`openCodeServer`) gives [`opencode_remote_spec`] (`openCodeRemoteClient`): the
+//! in-process agent of `codebot_providers::opencode_remote` in place of the CLI.
+//!
+//! Not here: the Windows shell of OpenCode.
 //!
 //! Owner: AGENT-PROV.
 use super::acp_client::{Confine, FacadeSpec, OpenCodeExtras, SpecExtras};
@@ -80,13 +82,17 @@ pub fn spec(
     profile: bool,
     confinement: Option<ProcessConfinement>,
 ) -> Option<FacadeSpec> {
+    if provider == "opencode"
+        && let Some(server) = context.opencode_server()
+    {
+        return Some(opencode_remote_spec(cli, request_timeout, context, profile, confinement.is_some(), server));
+    }
     let (args, fixed) = launch(provider)?;
     let agent_environment = if profile { Vec::new() } else { context.agent_environment() };
     let mut env = cli::cli_path_environment(cli);
     env.extend(fixed);
     let mut extras = SpecExtras::default();
     let mut endpoints = 0;
-    let mut turn_stall = None;
     match provider {
         "opencode" => {
             let custom = context.custom_providers("opencode");
@@ -109,12 +115,11 @@ pub fn spec(
             if confinement.is_some() {
                 env.extend(confined::opencode_confined_env());
             }
-            if !custom.is_empty() {
-                turn_stall = Some(Duration::from_millis(opencode_config::CUSTOM_ENDPOINT_SILENCE_MS));
-            }
+            // Only the turns of a custom endpoint model get the endpoint's silence limit (the facade reads the turn's
+            // `codebotOpenCode.endpoint`); the other models keep the flavor's.
             extras.opencode = Some(OpenCodeExtras {
-                agent_environment: agent_environment.clone(),
-                api_key: key,
+                agent_environment: if profile { std::sync::Arc::new(Vec::new) } else { context.agent_environment_reader() },
+                api_key: context.api_key_reader("opencode"),
                 endpoints: custom,
                 serves_model: if profile { None } else { context.serves_model() },
             });
@@ -151,7 +156,7 @@ pub fn spec(
         env,
         discovery_cwd: current_dir(),
         request_timeout,
-        turn_stall,
+        turn_stall: None,
         allow_no_models: false,
         no_models_when_signed_out: matches!(provider, "devin" | "copilot"),
         sign_in_message: sign_in_message(provider, endpoints),
@@ -164,6 +169,45 @@ pub fn spec(
         own_mcp_server_names: None,
         extras,
     })
+}
+
+/// `openCodeRemoteClient(cli, timeout, context, server, workspaceOnly, profileGeneration)`: the facade spec of an
+/// OpenCode that runs on a server. `cli.executable` is the server's address (`resolveOpenCodeServerCli`).
+fn opencode_remote_spec(
+    cli: &cli::CliInfo,
+    request_timeout: Duration,
+    context: &dyn ProviderContext,
+    profile: bool,
+    workspace_only: bool,
+    server: codebot_providers::opencode_remote::Connection,
+) -> FacadeSpec {
+    let extras = SpecExtras {
+        opencode_remote: Some(server),
+        refused_start: (workspace_only && !profile).then(|| text("error.provider.opencodeRemoteWorkspaceOnly")),
+        ..SpecExtras::default()
+    };
+    FacadeSpec {
+        provider: "opencode".into(),
+        label: "opencode".into(),
+        flavor: "opencode".into(),
+        executable: cli.executable.clone(),
+        args: Vec::new(),
+        env: Vec::new(),
+        discovery_cwd: current_dir(),
+        request_timeout,
+        turn_stall: None,
+        allow_no_models: false,
+        no_models_when_signed_out: false,
+        sign_in_message: text("error.provider.opencodeRemoteNoModels"),
+        kimi: None,
+        authenticate: None,
+        profile_generation: profile,
+        antigravity: None,
+        tool_gate: context.tool_gate(),
+        confine: None,
+        own_mcp_server_names: None,
+        extras,
+    }
 }
 
 /// `HERMES_AGENT_SETTINGS`: the settings that the app gives Hermes when the user did not set them.

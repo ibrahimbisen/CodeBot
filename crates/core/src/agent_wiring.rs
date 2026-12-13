@@ -192,6 +192,24 @@ impl ProviderContext for AppProviderContext {
         admin.credentials().get(provider).ok().flatten().filter(|key| !key.is_empty())
     }
 
+    /// `() => context.agentEnvironment()`, read at each call.
+    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+        let context = self.0.clone();
+        Arc::new(move || AppProviderContext(context.clone()).agent_environment())
+    }
+
+    /// `() => context.apiKey(provider)`, read at each call.
+    fn api_key_reader(&self, provider: &str) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
+        let admin = crate::channels::provider_admin::provider_admin(&self.0);
+        let provider = provider.to_owned();
+        Arc::new(move || admin.credentials().get(&provider).ok().flatten().filter(|key| !key.is_empty()))
+    }
+
+    /// `credentials.openCodeServer()`.
+    fn opencode_server(&self) -> Option<codebot_providers::opencode_remote::Connection> {
+        crate::channels::providers::opencode_connection(&self.0)
+    }
+
     fn custom_providers(&self, harness: &str) -> Vec<Value> {
         let admin = crate::channels::provider_admin::provider_admin(&self.0);
         admin.custom_providers().configs().into_iter().filter(|config| config["harness"].as_str() == Some(harness)).collect()

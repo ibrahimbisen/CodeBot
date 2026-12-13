@@ -265,6 +265,22 @@ pub trait ProviderContext: Send + Sync {
     fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
         None
     }
+    /// `() => context.agentEnvironment()`: the agent environment read again at each call (a client reads it at each
+    /// request). The default keeps the value of now.
+    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+        let now = self.agent_environment();
+        Arc::new(move || now.clone())
+    }
+    /// `() => context.apiKey(provider)`: the saved key read again at each call. The default keeps the value of now.
+    fn api_key_reader(&self, provider: &str) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
+        let now = self.api_key(provider);
+        Arc::new(move || now.clone())
+    }
+    /// `credentials.openCodeServer()`: the OpenCode server that OpenCode runs on (Settings > Providers > OpenCode),
+    /// `None` when OpenCode starts on this computer.
+    fn opencode_server(&self) -> Option<codebot_providers::opencode_remote::Connection> {
+        None
+    }
 }
 
 /// The context of an agent's own confined process: the context of the shared process (or of the agent's account)
@@ -367,6 +383,14 @@ impl ProviderContext for ConfinedContext {
     }
     fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
         self.inner.serves_model()
+    }    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+        self.inner.agent_environment_reader()
+    }
+    fn api_key_reader(&self, provider: &str) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
+        self.inner.api_key_reader(provider)
+    }
+    fn opencode_server(&self) -> Option<codebot_providers::opencode_remote::Connection> {
+        self.inner.opencode_server()
     }
 }
 

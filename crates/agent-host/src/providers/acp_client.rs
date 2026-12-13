@@ -99,13 +99,20 @@ pub struct SpecExtras {
     pub lost_turns: bool,
     /// The built-in OpenCode provider.
     pub opencode: Option<OpenCodeExtras>,
+    /// The OpenCode server mode (`openCodeRemoteClient`): the in-process agent of this server runs the turns
+    /// ([`codebot_providers::opencode_remote`]), in place of the CLI process.
+    pub opencode_remote: Option<codebot_providers::opencode_remote::Connection>,
+    /// A Workspace only agent cannot use the OpenCode server: its start fails with this text.
+    pub refused_start: Option<String>,
 }
 
 /// The OpenCode readers and the custom endpoints of the OpenCode harness.
 #[derive(Clone)]
 pub struct OpenCodeExtras {
-    pub agent_environment: Vec<(String, String)>,
-    pub api_key: Option<String>,
+    /// `context.agentEnvironment()`, read again at each request.
+    pub agent_environment: Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>,
+    /// `context.apiKey("opencode")` (the Go key), read again at each request.
+    pub api_key: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     pub endpoints: Vec<Value>,
     /// `servesModel`: false for a model of a held-back custom endpoint.
     pub serves_model: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
@@ -666,7 +673,9 @@ impl AcpFacadeRuntimeClient {
         let agent_id = params.get("codebotAgentId").and_then(Value::as_str).map(str::to_string);
         let computer_use = params.get("computerUse") != Some(&Value::Bool(false));
         let usable = source.usable(agent_id, computer_use).await.map_err(ClientFailure::Other)?;
+        // `REMOTE_SHARED_FLAVOR` relays no stdio servers: the server does not run them.
         let relays_stdio = match flavor_flag(self.flavor, "relayStdioMcpServers") {
+            _ if self.spec.extras.opencode_remote.is_some() => false,
             Value::Bool(true) => true,
             Value::String(when) => when == "unconfined" && self.spec.confine.is_none(),
             _ => false,
@@ -791,7 +800,8 @@ impl AcpFacadeRuntimeClient {
                 let thread = lock(&reader).clone()?;
                 lock(&turns).active.get(&thread).cloned()
             });
-            let per_directory = flavor_flag(self.flavor, "mcpServersPerDirectory") == Value::Bool(true);
+            let per_directory = flavor_flag(self.flavor, "mcpServersPerDirectory") == Value::Bool(true)
+                && self.spec.extras.opencode_remote.is_none();
             let directory = params.get("cwd").and_then(Value::as_str).filter(|_| per_directory);
             let session = self
                 .bridge
@@ -947,16 +957,38 @@ impl AcpFacadeRuntimeClient {
             signed_out_when_only_method: spec.extras.signed_out_when_only_method.clone(),
             opencode: spec.extras.opencode.as_ref().map(|opencode| {
                 codebot_providers::opencode_usage::OpenCodeAccount::new(
-                    opencode.agent_environment.iter().cloned().collect(),
-                    opencode.api_key.clone(),
+                    (opencode.agent_environment)().into_iter().collect(),
+                    (opencode.api_key)(),
                 )
             }),
+            opencode_remote: spec.extras.opencode_remote.is_some(),
+            // `REMOTE_SHARED_FLAVOR` has no child session updates.
+            flavor_overrides: if spec.extras.opencode_remote.is_some() {
+                vec![("childSessionUpdates".to_string(), Value::Null)]
+            } else {
+                Vec::new()
+            },
             ..FacadeOptions::default()
         }
     }
 
-    /// `#withAgentEnvironment`: the Kimi readers read the agent environment of now.
+    /// `#withAgentEnvironment`: the Kimi readers read the agent environment of now; the OpenCode readers read the
+    /// agent environment and the Go key again at each request (`codebotAgentEnvironment`, `codebotOpenCodeKey`).
     fn with_agent_environment(&self, params: Value) -> Value {
+        if let Some(opencode) = &self.spec.extras.opencode {
+            let environment: serde_json::Map<String, Value> =
+                (opencode.agent_environment)().into_iter().map(|(name, value)| (name, json!(value))).collect();
+            let key = (opencode.api_key)();
+            return match params {
+                Value::Object(mut record) => {
+                    record.insert("codebotAgentEnvironment".into(), Value::Object(environment));
+                    record.insert("codebotOpenCodeKey".into(), json!(key));
+                    Value::Object(record)
+                }
+                Value::Null => json!({ "codebotAgentEnvironment": environment, "codebotOpenCodeKey": key }),
+                other => other,
+            };
+        }
         let Some(KimiReaders { agent_environment: environment, .. }) = &self.spec.kimi else { return params };
         let environment: serde_json::Map<String, Value> =
             environment.iter().map(|(name, value)| (name.clone(), json!(value))).collect();
@@ -1002,13 +1034,17 @@ impl AcpFacadeRuntimeClient {
         Ok(params)
     }
 
-    /// `modelName: openCodeModelName(id, name, endpoints)`.
+    /// `modelName: openCodeModelName(id, name, endpoints)` (no endpoints on an OpenCode server).
     fn with_opencode_names(&self, mut result: Value) -> Value {
-        let Some(opencode) = &self.spec.extras.opencode else { return result };
+        let endpoints = match (&self.spec.extras.opencode, &self.spec.extras.opencode_remote) {
+            (Some(opencode), _) => opencode.endpoints.as_slice(),
+            (None, Some(_)) => &[],
+            (None, None) => return result,
+        };
         for entry in result.get_mut("data").and_then(Value::as_array_mut).into_iter().flatten() {
             let id = entry.get("model").and_then(Value::as_str).unwrap_or_default().to_string();
             let name = entry.get("displayName").and_then(Value::as_str).unwrap_or_default().to_string();
-            entry["displayName"] = json!(codebot_providers::opencode_config::opencode_model_name(&id, &name, &opencode.endpoints));
+            entry["displayName"] = json!(codebot_providers::opencode_config::opencode_model_name(&id, &name, endpoints));
         }
         result
     }
@@ -1164,6 +1200,11 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         };
         *lock(&self.requests_out) = Some(out.clone());
         let spec = &self.spec;
+        if let Some(refused) = &spec.extras.refused_start {
+            *lock(&self.sender) = Some(out);
+            *lock(&self.requests_out) = None;
+            return Err(refused.clone());
+        }
         let (executable, args, prepared) = match &spec.confine {
             Some(confine) => {
                 let target =
@@ -1204,6 +1245,16 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         self.running.store(true, Ordering::SeqCst);
         let sink = HistorySink { history: self.history.clone(), no_history: Arc::clone(&self.no_history) };
         forward(facade_events, out, Arc::clone(&self.turns), Arc::clone(&self.running), Arc::clone(&self.stopping), sink);
+        // `inProcessAgent`: the OpenCode server agent runs in this process, on an in-memory stream.
+        if let Some(connection) = &spec.extras.opencode_remote {
+            let (client_side, agent_side) = tokio::io::duplex(1 << 20);
+            let (client_reader, client_writer) = tokio::io::split(client_side);
+            let (agent_reader, agent_writer) = tokio::io::split(agent_side);
+            codebot_providers::opencode_remote::start(agent_reader, agent_writer, connection);
+            client.attach(client_reader, client_writer);
+            *lock(&self.facade) = Some(facade);
+            return Ok(());
+        }
         if let Err(error) = client.start() {
             self.running.store(false, Ordering::SeqCst);
             let facade = facade.clone();

@@ -136,6 +136,9 @@ pub struct FacadeOptions {
     pub encodes_model_ids: bool,
     /// `requireHermesProvider`: an agent whose only sign-in methods have this id is signed out.
     pub signed_out_when_only_method: Option<String>,
+    /// `OPENCODE_REMOTE_ACP_FLAVOR`: the agent is the in-process client of an OpenCode server
+    /// ([`crate::opencode_remote`]); its own failures come first in `turnFailure`.
+    pub opencode_remote: bool,
 }
 
 impl Default for FacadeOptions {
@@ -171,6 +174,7 @@ impl Default for FacadeOptions {
             additional_models: None,
             encodes_model_ids: false,
             signed_out_when_only_method: None,
+            opencode_remote: false,
         }
     }
 }
@@ -272,6 +276,8 @@ struct Thread {
     turn_serial: u64,
     /// `unlistedOverrides`: the config values that an unlisted model changed, to set back for a listed model.
     unlisted_overrides: Vec<(String, Value)>,
+    /// `customEndpoint(currentModelId)?.stallMs`: the silence limit of the running turn's custom endpoint model.
+    endpoint_stall: Option<Duration>,
 }
 
 /// A thread released while idle (`IdleThreadPool` snapshot): enough to open the session again.
@@ -1410,6 +1416,7 @@ impl AcpFacade {
             open_prompts: 0,
             turn_serial: 0,
             unlisted_overrides: Vec::new(),
+            endpoint_stall: None,
         }))
     }
 
@@ -1846,9 +1853,16 @@ impl AcpFacade {
             })
             .with_subagents(self.subagent_hook());
             let mut mapper = mapper;
+            // Only a model of a custom endpoint gets the endpoint's silence limit (`customEndpoint(model)?.stallMs`).
+            guard.endpoint_stall = params
+                .opencode
+                .as_ref()
+                .and_then(|facts| facts.endpoint.as_ref())
+                .map(|_| Duration::from_millis(crate::opencode_config::CUSTOM_ENDPOINT_SILENCE_MS));
             if self.inner.flavor == Flavor::OpenCode {
                 let mut facts = params.opencode.clone().unwrap_or_default();
                 facts.model = facts.model.or_else(|| guard.current_model.clone());
+                facts.remote = self.inner.options.opencode_remote;
                 mapper.set_opencode_facts(facts, self.inner.options.opencode.clone());
             }
             let start = mapper.start();
@@ -2246,10 +2260,11 @@ impl AcpFacade {
 
     // ----- stall clock -----
 
-    fn stall_limit(&self) -> Duration {
+    fn stall_limit(&self, endpoint: Option<Duration>) -> Duration {
         let flavor = self.inner.flavor;
         let own = self.inner.options.turn_stall;
-        let base = own
+        let base = endpoint
+            .or(own)
             .or_else(|| flavor_value(flavor, "turnStallMs").as_u64().map(Duration::from_millis))
             .unwrap_or(DEFAULT_TURN_STALL);
         if flavor == Flavor::OpenCode { base.mul_f64(MODEL_RETRY_GRACE) } else { base }
@@ -2277,10 +2292,10 @@ impl AcpFacade {
         let turn = turn_id.to_string();
         tokio::spawn(async move {
             loop {
-                let limit = facade.stall_limit();
                 if !facade.is_live(&session, &thread) {
                     return;
                 }
+                let limit = facade.stall_limit(thread.lock().unwrap().endpoint_stall);
                 let (silent, silence) = {
                     let guard = thread.lock().unwrap();
                     let Some(mapper) = guard.mapper.as_ref().filter(|m| guard.turn_serial == serial && !m.is_completing() && !m.is_stopped()) else {

@@ -301,6 +301,15 @@ impl ProviderContext for AccountContext {
     fn provider_state_directory(&self) -> Option<std::path::PathBuf> {
         self.inner.provider_state_directory()
     }
+    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+        self.inner.agent_environment_reader()
+    }
+    fn api_key_reader(&self, provider: &str) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
+        if provider == self.provider && provider == "claude" { Arc::new(|| None) } else { self.inner.api_key_reader(provider) }
+    }
+    fn opencode_server(&self) -> Option<codebot_providers::opencode_remote::Connection> {
+        self.inner.opencode_server()
+    }
 }
 
 fn failure(message: String) -> ProviderError {
