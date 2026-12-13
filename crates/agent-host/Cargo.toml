@@ -38,7 +38,7 @@ regex = "1"
 # `markdownPreviewText`: the `marked` lexer rules with look-around (AGENT-TASKS), as runtime, messaging and providers.
 fancy-regex = "0.14"
 # MCP in the agent host (AGENT-ATTN: `service_parts::mcp`); codebot-mcp depends only on codebot-runtime.
-codebot-mcp = { path = "../mcp" }
+codebot-mcp = { path = "../mcp", features = ["stdio-relay"] }
 # `#[async_trait] impl AgentService for AgentHost` (the trait of codebot-app-services).
 async-trait = "0.1"
 uuid = { version = "1", features = ["v4", "v7"] }

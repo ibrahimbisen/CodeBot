@@ -1,9 +1,10 @@
 use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::mcp_bridge::{ActiveTurn, BridgeCall, BridgeSession, CallSignal, McpBridge, ToolCaller, ToolNamespace};
-use super::{ProviderContext, cli, drivers};
+use super::{McpServerSource, ProviderContext, ProviderHistory, cli, drivers};
 use async_trait::async_trait;
 use codebot_providers::pi::{
-    PiActiveTurn, PiBridge, PiClient, PiEvent, PiFailure, PiKeyProvider, PiMcpSession, PiOptions, PiSignal, PiToolCaller,
+    PiActiveTurn, PiBridge, PiClient, PiEvent, PiFailure, PiHistory, PiKeyProvider, PiMcpHandoff, PiMcpServers,
+    PiMcpSession, PiOptions, PiSignal, PiToolCaller,
 };
 use codebot_runtime::agent_client::{Capabilities, ClientMembers, ContextCompaction};
 use serde_json::Value;
@@ -72,7 +73,40 @@ impl PiBridge for BridgeAdapter {
     }
 }
 
+/// `piCacheEnvironment(context)`: the long cache when the prompt cache setting is one hour.
 const PI_CACHE_ENVIRONMENT: (&str, &str) = ("PI_CACHE_RETENTION", "long");
+
+/// The history store of the provider as Pi's port (`options.history`).
+struct HistoryAdapter(Arc<dyn ProviderHistory>);
+
+impl PiHistory for HistoryAdapter {
+    fn complete(&self, request: Value) -> Option<codebot_providers::pi::BoxFuture<'static, Result<bool, String>>> {
+        Some(self.0.complete(request))
+    }
+
+    fn read(&self, request: Value) -> codebot_providers::pi::BoxFuture<'static, Result<Vec<Value>, String>> {
+        self.0.read(request)
+    }
+
+    fn append(&self, thread_id: String, fragment: Value) -> Option<codebot_providers::pi::BoxFuture<'static, Result<(), String>>> {
+        Some(self.0.append(thread_id, fragment))
+    }
+}
+
+/// `options.mcpServers` of the Pi client: `claudeMcpServers(usableMcpServers(agentMcpServers(mcpServers(agentId),
+/// computerUse), ...))` for the `thread/start` params.
+fn pi_mcp_servers(source: Arc<dyn McpServerSource>) -> PiMcpServers {
+    Arc::new(move |params: Value| {
+        let source = Arc::clone(&source);
+        Box::pin(async move {
+            let agent_id = params.get("codebotAgentId").and_then(Value::as_str).map(str::to_string);
+            let computer_use = params.get("computerUse") != Some(&Value::Bool(false));
+            let usable = source.usable(agent_id, computer_use).await?;
+            let (servers, dropped) = codebot_providers::acp_mcp::claude_mcp_servers(&usable, None);
+            Ok(PiMcpHandoff { servers, dropped: Value::Array(dropped) })
+        })
+    })
+}
 
 pub struct PiRuntimeClient {
     provider: String,
@@ -86,16 +120,27 @@ impl PiRuntimeClient {
     pub fn create(provider: &str, cli: &cli::CliInfo, request_timeout: Duration, context: &dyn ProviderContext) -> Self {
         let agent_environment = context.agent_environment();
         let variables = context.provider_environment(provider);
-        let extra: Vec<(String, String)> = std::iter::once((PI_CACHE_ENVIRONMENT.0.to_string(), PI_CACHE_ENVIRONMENT.1.to_string()))
-            .chain(agent_environment)
-            .chain(variables)
-            .collect();
+        let own: Vec<(String, String)> = agent_environment.into_iter().chain(variables).collect();
+        let ttl = context.prompt_cache_ttl();
+        // `extraEnv: () => ({ ...piCacheEnvironment(context), ...context.agentEnvironment?.() })`, read at each start.
+        let extra_env = Arc::new(move || {
+            let cache = (ttl() == "1h").then(|| (PI_CACHE_ENVIRONMENT.0.to_string(), PI_CACHE_ENVIRONMENT.1.to_string()));
+            cache.into_iter().chain(own.iter().cloned()).collect()
+        });
+        let mcp = context.mcp_servers();
         let mut options = PiOptions {
             executable: cli.executable.clone(),
             launch_path: cli.launch_path.clone(),
             request_timeout: Some(request_timeout),
-            extra_env: Some(Arc::new(move || extra.clone())),
+            extra_env: Some(extra_env),
             bridge: Some(Arc::new(BridgeAdapter(Arc::new(McpBridge::new())))),
+            mcp_servers: mcp.clone().map(pi_mcp_servers),
+            mcp_secret_values: mcp.clone().map(|source| Arc::new(move || source.secret_values()) as Arc<dyn Fn() -> Vec<String> + Send + Sync>),
+            report_mcp_drops: mcp.map(|source| {
+                Arc::new(move |provider: &str, drops: &Value| source.report_drops(provider, drops))
+                    as Arc<dyn Fn(&str, &Value) + Send + Sync>
+            }),
+            history: context.history(provider).map(|history| Arc::new(HistoryAdapter(history)) as Arc<dyn PiHistory>),
             ..PiOptions::default()
         };
         if drivers::is_key_only_provider(provider) {

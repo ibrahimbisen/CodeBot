@@ -1521,13 +1521,30 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
     let Some(rt) = state.threads.get(thread_id).filter(|rt| rt.serial == serial) else { return };
     let query = rt.query.clone();
     let profile_generation = rt.config.profile_generation;
+    let workspace = (rt.config.workspace_only || rt.config.folder_lock.is_some()).then(|| {
+        (rt.config.cwd.clone(), rt.config.additional_directories.clone(), rt.config.excluded_folders.clone())
+    });
     drop(state);
     let request = &call.request;
     let answer = match call.subtype.as_str() {
         "can_use_tool" => {
             let tool_use_id = request.get("tool_use_id").cloned().unwrap_or(Value::Null);
+            let tool = s(request, "tool_name").unwrap_or("");
+            let input = request.get("input").cloned().unwrap_or(Value::Null);
+            // Workspace only: a write in an excluded folder or outside the agent's folders is refused (TS asks the user
+            // for the second one; the Rust host has no write approval yet).
+            let refused = workspace.as_ref().and_then(|(cwd, roots, excluded)| {
+                if let Some(path) = super::options::write_in_excluded(tool, &input, cwd, excluded) {
+                    return Some(format!("Workspace only: the user excluded the folder that holds {path}. Do not write there."));
+                }
+                super::options::write_outside_roots(tool, &input, cwd, roots).map(|path| {
+                    format!("Workspace only: {path} is outside the agent's workspace, the shared folder, the folders the user gave it and the temporary folders.")
+                })
+            });
             if profile_generation {
                 Ok(json!({"behavior": "deny", "message": "Profile generation has no tools.", "toolUseID": tool_use_id}))
+            } else if let Some(message) = refused {
+                Ok(json!({"behavior": "deny", "message": message, "toolUseID": tool_use_id}))
             } else {
                 Ok(json!({"behavior": "allow", "updatedInput": request.get("input").cloned().unwrap_or(Value::Null), "toolUseID": tool_use_id}))
             }

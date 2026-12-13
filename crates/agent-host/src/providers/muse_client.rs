@@ -1,6 +1,6 @@
 use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::mcp_bridge::{ActiveTurn, BridgeCall, BridgeSession, CallSignal, McpBridge, ToolCaller, ToolNamespace};
-use super::{ProviderContext, cli};
+use super::{McpServerSource, ProviderContext, cli};
 use crate::texts::{Param, text, text_with};
 use async_trait::async_trait;
 use base64::Engine;
@@ -307,6 +307,8 @@ struct Shared {
     reported_unknown_auth: AtomicBool,
     turn_context: Mutex<TurnContext>,
     secrets: Mutex<Vec<String>>,
+    /// `options.mcpServers` with `reportMcpDrops` (`None` for a profile client).
+    mcp: Option<Arc<dyn McpServerSource>>,
 }
 
 impl Shared {
@@ -587,6 +589,47 @@ impl Host {
             }
         }
         let mut mcp_servers = Map::new();
+        // The user's MCP servers (`acpMcpServers(usableMcpServers(...))`), optional for the session.
+        if let Some(source) = &self.shared.mcp {
+            let agent_id = str_of(params, "codebotAgentId").map(str::to_string);
+            let computer_use = params.get("computerUse") != Some(&Value::Bool(false));
+            let usable = match source.usable(agent_id, computer_use).await {
+                Ok(usable) => usable,
+                Err(error) => {
+                    session.close();
+                    return Err(ClientFailure::Other(error));
+                }
+            };
+            lock(&self.shared.secrets).extend(source.secret_values());
+            let handoff = codebot_providers::acp_mcp::acp_mcp_servers(&usable, &[], &Default::default());
+            source.report_drops("muse", &Value::Array(handoff.dropped));
+            for server in &handoff.servers {
+                let pairs = |key: &str| -> Map<String, Value> {
+                    server
+                        .get(key)
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|pair| Some((str_of(pair, "name")?.to_string(), json!(str_of(pair, "value")?))))
+                        .collect()
+                };
+                for list in ["headers", "env"] {
+                    for (name, value) in pairs(list) {
+                        let value = value.as_str().unwrap_or_default();
+                        if !codebot_mcp::redaction::is_inherited_profile_value(&name, value) {
+                            lock(&self.shared.secrets).push(value.to_string());
+                        }
+                    }
+                }
+                let name = str_of(server, "name").unwrap_or_default().to_string();
+                let entry = if server.get("url").is_some() {
+                    json!({ "transport": "streamableHttp", "mode": "optional", "url": server["url"], "headers": pairs("headers") })
+                } else {
+                    json!({ "transport": "stdio", "mode": "optional", "command": server["command"], "args": server["args"], "env": pairs("env") })
+                };
+                mcp_servers.insert(name, entry);
+            }
+        }
         for server in &servers {
             let headers: Map<String, Value> = server
                 .get("headers")
@@ -1301,6 +1344,7 @@ impl MuseRuntimeClient {
             reported_unknown_auth: AtomicBool::new(false),
             turn_context: Mutex::new(TurnContext::new()),
             secrets: Mutex::default(),
+            mcp: context.mcp_servers(),
         });
         Self {
             root: Host::new(Arc::clone(&shared)),

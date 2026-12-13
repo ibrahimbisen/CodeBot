@@ -1,7 +1,7 @@
 use super::acp_client::{AcpFacadeRuntimeClient, FacadeSpec};
 use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::model_choice::custom_agent_id_of_model;
-use super::ProviderContext;
+use super::{McpServerSource, ProviderContext, ProviderHistory};
 use crate::texts::{Param, text, text_with};
 use async_trait::async_trait;
 use codebot_providers::pi::client::{encoded_model_id, provider_model_value};
@@ -90,6 +90,52 @@ struct Inner {
     out: Mutex<Option<mpsc::UnboundedSender<RuntimeEvent>>>,
     state: Mutex<State>,
     discovery_root: Mutex<Option<std::path::PathBuf>>,
+    /// `options.mcpServers`: the user's MCP servers of each session.
+    mcp: Option<Arc<dyn McpServerSource>>,
+    /// `context.history("acp")`: the app's store of the finished turns, by the app's thread id.
+    history: Option<Arc<dyn ProviderHistory>>,
+}
+
+/// The history store of one agent process: the agent's session ids become the app's thread ids.
+struct RoutedHistory {
+    inner: Arc<dyn ProviderHistory>,
+    owner: std::sync::Weak<Inner>,
+    prefix: String,
+}
+
+impl RoutedHistory {
+    fn thread_id(&self, session_id: &str) -> String {
+        let Some(owner) = self.owner.upgrade() else { return format!("{}:{session_id}", self.prefix) };
+        let state = lock(&owner.state);
+        state
+            .sessions
+            .iter()
+            .find(|(_, (held, held_session))| held.prefix == self.prefix && held_session == session_id)
+            .map(|(thread_id, _)| thread_id.clone())
+            .unwrap_or_else(|| format!("{}:{session_id}", self.prefix))
+    }
+
+    fn routed(&self, mut request: Value) -> Value {
+        let session = request.get("threadId").and_then(Value::as_str).map(str::to_string);
+        if let (Some(session), Some(record)) = (session, request.as_object_mut()) {
+            record.insert("threadId".into(), json!(self.thread_id(&session)));
+        }
+        request
+    }
+}
+
+impl ProviderHistory for RoutedHistory {
+    fn read(&self, request: Value) -> super::BoxFuture<Result<Vec<Value>, String>> {
+        self.inner.read(self.routed(request))
+    }
+
+    fn complete(&self, request: Value) -> super::BoxFuture<Result<bool, String>> {
+        self.inner.complete(self.routed(request))
+    }
+
+    fn append(&self, thread_id: String, fragment: Value) -> super::BoxFuture<Result<(), String>> {
+        self.inner.append(self.thread_id(&thread_id), fragment)
+    }
 }
 
 pub struct CustomAgentsClient {
@@ -203,6 +249,8 @@ impl CustomAgentsClient {
                 out: Mutex::new(Some(sender)),
                 state: Mutex::default(),
                 discovery_root: Mutex::default(),
+                mcp: context.mcp_servers(),
+                history: context.history("acp"),
             }),
             events: Mutex::new(Some(events)),
         }
@@ -347,7 +395,11 @@ impl Inner {
             Some(folder) => format!("{agent_id}:{}", folder_tag(folder)),
             None => agent_id.to_string(),
         };
-        let client: Arc<dyn RuntimeClient> = Arc::new(AcpFacadeRuntimeClient::new(self.spec(&config, executable, folder)));
+        let history = self.history.clone().map(|inner| {
+            Arc::new(RoutedHistory { inner, owner: Arc::downgrade(self), prefix: prefix.clone() }) as Arc<dyn ProviderHistory>
+        });
+        let facade = AcpFacadeRuntimeClient::new(self.spec(&config, executable, folder)).with_sources(self.mcp.clone(), history);
+        let client: Arc<dyn RuntimeClient> = Arc::new(facade);
         let child = Arc::new(Child { client: Arc::clone(&client), agent_id: agent_id.to_string(), prefix });
         let events = client.take_events();
         client.start().map_err(|message| self.redact_failure(ClientFailure::Other(message)))?;

@@ -230,6 +230,21 @@ impl ProviderContext for AppProviderContext {
         let admin = crate::channels::provider_admin::provider_admin(&self.0);
         admin.credentials().set_account_key(provider, account_id, key).map_err(|failure| failure.message)
     }
+
+    /// `promptCacheTtl: () => promptCacheTtl.get().ttl` ("5m" when the file cannot be read).
+    fn prompt_cache_ttl(&self) -> Arc<dyn Fn() -> String + Send + Sync> {
+        let admin = crate::channels::host_admin::host_admin(&self.0);
+        Arc::new(move || {
+            let value = admin.stores().prompt_cache_ttl.get().ok();
+            value.and_then(|value| value["ttl"].as_str().map(str::to_owned)).unwrap_or_else(|| "5m".to_owned())
+        })
+    }
+
+    /// `claudeCompactWindow: () => claudeCompactWindow.get().tokens`.
+    fn claude_compact_window(&self) -> Arc<dyn Fn() -> Option<i64> + Send + Sync> {
+        let admin = crate::channels::host_admin::host_admin(&self.0);
+        Arc::new(move || admin.stores().claude_compact_window.get().ok().and_then(|value| value["tokens"].as_i64()))
+    }
 }
 
 /// The folder of the user's Claude Code setup: `CLAUDE_CONFIG_DIR`, else `~/.claude`.

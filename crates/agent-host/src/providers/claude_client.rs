@@ -5,11 +5,12 @@
 //!
 //! Gate: [`selected`] (`CODEBOT_RUST_CLAUDE=0` brings back `nativeNotStarted`; the client is on by default).
 //!
-//! Not here: the in-process MCP servers of the user (`sdkMcpServers`) and the provider state directory (their
-//! `ProviderContext` members do not exist yet); the client's own defaults apply. The Chrome and user-setup switches
+//! The user's MCP servers come from `ProviderContext::mcp_servers` (written to a private `--mcp-config` file), the
+//! prompt cache and compact window from `prompt_cache_ttl` and `claude_compact_window` at each process start. Not
+//! here: the provider state directory; the client's own default applies. The Chrome and user-setup switches
 //! come from `ProviderContext::claude_chrome` and `claude_user_setup`.
 use super::client::{ClientFailure, RuntimeClient, RuntimeEvent};
-use super::{ProviderContext, cli, drivers};
+use super::{McpServerSource, ProviderContext, cli, drivers};
 use async_trait::async_trait;
 use codebot_claude::agent::{AgentEvent, ClaudeAgentClient, ClaudeCli, ClaudeFailure, ClaudeHost, CliSource};
 use codebot_claude::agent_env::{AgentEnvInput, agent_environment};
@@ -25,14 +26,22 @@ pub fn selected() -> bool {
     std::env::var("CODEBOT_RUST_CLAUDE").map_or(true, |value| value != "0")
 }
 
+/// The environment of each Claude process (`claudeAgentEnvironment(context)`), read at each start.
+pub type EnvironmentSource = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+
 struct Host {
     request_timeout: Duration,
-    environment: Vec<(String, String)>,
+    environment: EnvironmentSource,
     api_key: Option<String>,
     /// `context.claudeUserSetup`: read at each turn.
     user_setup: Arc<dyn Fn() -> bool + Send + Sync>,
     chrome: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// `context.mcpServers` with `reportMcpDrops`.
+    mcp: Option<Arc<dyn McpServerSource>>,
 }
+
+/// `CLAUDE_MCP_USER_AGENT`.
+const CLAUDE_MCP_USER_AGENT: &str = "claude-code-mcp-client";
 
 #[async_trait]
 impl ClaudeHost for Host {
@@ -46,17 +55,29 @@ impl ClaudeHost for Host {
         self.request_timeout
     }
     fn agent_environment(&self) -> Option<Vec<(String, String)>> {
-        Some(self.environment.clone())
+        Some((self.environment)())
     }
     fn fallback_api_key(&self) -> Option<String> {
         self.api_key.clone()
+    }
+    async fn user_mcp_servers(&self, agent_id: Option<String>, computer_use: bool) -> Vec<(String, Value)> {
+        let Some(mcp) = &self.mcp else { return Vec::new() };
+        let usable = match mcp.usable(agent_id, computer_use).await {
+            Ok(usable) => usable,
+            Err(error) => {
+                tracing::warn!(error = %codebot_runtime::redaction::redact_text(&error), "Claude starts without the user's MCP servers.");
+                return Vec::new();
+            }
+        };
+        let (servers, dropped) = codebot_providers::acp_mcp::claude_mcp_servers(&usable, Some(CLAUDE_MCP_USER_AGENT));
+        mcp.report_drops("claude", &Value::Array(dropped));
+        servers
     }
 }
 
 /// `claudeAgentEnvironment(context)(process.env)`: the prompt cache switch, the subagent defaults, then the agent
 /// and provider variables.
-fn environment(context: &dyn ProviderContext) -> Vec<(String, String)> {
-    let inherited: Vec<(String, String)> = std::env::vars().collect();
+fn environment(context: &dyn ProviderContext) -> EnvironmentSource {
     let mut own = context.agent_environment();
     for (name, value) in context.account_environment() {
         codebot_claude::agent_env::set(&mut own, &name, &value);
@@ -64,7 +85,16 @@ fn environment(context: &dyn ProviderContext) -> Vec<(String, String)> {
     for (name, value) in context.provider_environment("claude") {
         codebot_claude::agent_env::set(&mut own, &name, &value);
     }
-    agent_environment(&AgentEnvInput { inherited: &inherited, own: &own, prompt_cache_1h: true, compact_window: None })
+    let (ttl, compact_window) = (context.prompt_cache_ttl(), context.claude_compact_window());
+    Arc::new(move || {
+        let inherited: Vec<(String, String)> = std::env::vars().collect();
+        agent_environment(&AgentEnvInput {
+            inherited: &inherited,
+            own: &own,
+            prompt_cache_1h: ttl() == "1h",
+            compact_window: compact_window(),
+        })
+    })
 }
 
 /// `claudeFallbackApiKey(context)`: the saved key, unless the user's variables carry their own credentials.
@@ -88,18 +118,20 @@ impl ClaudeRuntimeClient {
         environment: Vec<(String, String)>,
         api_key: Option<String>,
     ) -> Self {
-        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false))
+        let environment: EnvironmentSource = Arc::new(move || environment.clone());
+        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), None)
     }
 
     pub fn with_switches(
         cli: &cli::CliInfo,
         request_timeout: Duration,
-        environment: Vec<(String, String)>,
+        environment: EnvironmentSource,
         api_key: Option<String>,
         user_setup: Arc<dyn Fn() -> bool + Send + Sync>,
         chrome: Arc<dyn Fn() -> bool + Send + Sync>,
+        mcp: Option<Arc<dyn McpServerSource>>,
     ) -> Self {
-        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome });
+        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome, mcp });
         let source = match cli.source {
             cli::CliSource::System => CliSource::System,
             cli::CliSource::Managed => CliSource::Managed,
@@ -124,6 +156,7 @@ impl ClaudeRuntimeClient {
             fallback_api_key(context),
             context.claude_user_setup(),
             context.claude_chrome(),
+            context.mcp_servers(),
         )
     }
 }
@@ -299,10 +332,11 @@ mod tests {
         let context = Context(Arc::clone(&flag));
         let host = Host {
             request_timeout: Duration::from_secs(1),
-            environment: Vec::new(),
+            environment: Arc::new(Vec::new),
             api_key: None,
             user_setup: context.claude_user_setup(),
             chrome: context.claude_chrome(),
+            mcp: None,
         };
         assert!(!host.user_setup());
         flag.store(true, Ordering::SeqCst);
@@ -322,10 +356,22 @@ mod tests {
                 Some("test-key".into())
             }
         }
-        let env = environment(&Context);
+        let env = environment(&Context)();
         let get = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
-        assert_eq!(get("ENABLE_PROMPT_CACHING_1H"), Some("1"));
+        assert_eq!(get("ENABLE_PROMPT_CACHING_1H"), None);
         assert_eq!(get("CLAUDE_CODE_SUBAGENT_EFFORT"), Some("high"));
         assert_eq!(fallback_api_key(&Context), Some("test-key".into()));
+    }
+
+    #[test]
+    fn the_one_hour_prompt_cache_setting_turns_on_the_long_cache() {
+        struct Context;
+        impl ProviderContext for Context {
+            fn prompt_cache_ttl(&self) -> Arc<dyn Fn() -> String + Send + Sync> {
+                Arc::new(|| "1h".to_owned())
+            }
+        }
+        let env = environment(&Context)();
+        assert!(env.iter().any(|(key, value)| key == "ENABLE_PROMPT_CACHING_1H" && value == "1"));
     }
 }

@@ -197,3 +197,43 @@ pub fn acp_mcp_servers_with(
     }
     McpHandoff { servers: entries, dropped }
 }
+
+/// `claudeMcpServers(servers, userAgent)`: the resolved servers by their configured name, in Claude's form (`{ type:
+/// "stdio", command, args, env, cwd? }` or `{ type: "http", url, headers }`), which Claude and Pi take. A server with
+/// an `error` is dropped. `user_agent` is added to the headers of a web server that does not name one.
+pub fn claude_mcp_servers(servers: &[Value], user_agent: Option<&str>) -> (Vec<(String, Value)>, Vec<Value>) {
+    let lookup = |name: &str| std::env::var(name).ok();
+    let mut record: Vec<(String, Value)> = Vec::new();
+    let mut dropped = Vec::new();
+    for server in servers {
+        let config = &server["config"];
+        let name = config["name"].as_str().unwrap_or("").to_string();
+        if let Some(error) = server.get("error").and_then(Value::as_str) {
+            dropped.push(drop_entry(&name, server["reason"].as_str().unwrap_or("unusable"), error));
+            continue;
+        }
+        let entry = if config["transport"].as_str() == Some("stdio") {
+            let env: Map<String, Value> =
+                launch_environment(server, &lookup).into_iter().map(|(key, value)| (key, json!(value))).collect();
+            let mut entry = json!({ "type": "stdio", "command": server["command"], "args": server["args"], "env": env });
+            if server.get("workingDirectory").and_then(Value::as_str).is_some_and(|w| !w.is_empty()) {
+                entry["cwd"] = server["workingDirectory"].clone();
+            }
+            entry
+        } else {
+            let mut headers = handoff_headers(server);
+            if let Some(agent) = user_agent
+                && !headers.iter().any(|(key, _)| key.eq_ignore_ascii_case("user-agent"))
+            {
+                headers.push(("User-Agent".into(), agent.into()));
+            }
+            let headers: Map<String, Value> = headers.into_iter().map(|(key, value)| (key, json!(value))).collect();
+            json!({ "type": "http", "url": server["url"], "headers": headers })
+        };
+        match record.iter_mut().find(|(known, _)| *known == name) {
+            Some(slot) => slot.1 = entry,
+            None => record.push((name, entry)),
+        }
+    }
+    (record, dropped)
+}

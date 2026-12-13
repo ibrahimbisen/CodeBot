@@ -26,6 +26,8 @@ pub mod diagnostics;
 pub mod drivers;
 pub mod agent_update;
 pub mod failover;
+pub mod history_store;
+pub mod host_context;
 pub mod mcp_bridge;
 pub mod muse_client;
 pub mod pi_client;
@@ -227,6 +229,46 @@ pub trait ProviderContext: Send + Sync {
     fn save_installed_cli_choice(&self, _provider: &str, _installed: bool) -> BoxFuture<Result<(), String>> {
         done(Ok(()))
     }
+    /// `context.mcpServers` with `mcpToolRuntimes`, `mcpEndpoint` and `reportMcpDrops`: the user's MCP servers that an
+    /// agent may use (Settings > MCP, the signed-in servers through the gateway). `None`: the app has no MCP servers.
+    fn mcp_servers(&self) -> Option<Arc<dyn McpServerSource>> {
+        None
+    }
+    /// `context.history(provider)`: the app's store of the provider's turns (`providerHistoryPersistence`).
+    fn history(&self, _provider: &str) -> Option<Arc<dyn ProviderHistory>> {
+        None
+    }
+    /// `context.promptCacheTtl()`: `"5m"` or `"1h"` (Settings > Prompt cache). Read at each process start.
+    fn prompt_cache_ttl(&self) -> Arc<dyn Fn() -> String + Send + Sync> {
+        Arc::new(|| "5m".to_owned())
+    }
+    /// `context.claudeCompactWindow()`: the token count where Claude compacts, `None` for Claude's own default.
+    fn claude_compact_window(&self) -> Arc<dyn Fn() -> Option<i64> + Send + Sync> {
+        Arc::new(|| None)
+    }
+}
+
+/// The user's MCP servers as the provider clients get them (`McpServerSource`, `usableMcpServers`,
+/// `reportMcpDrops`, `mcpSecretValues` of TS).
+pub trait McpServerSource: Send + Sync {
+    /// `usableMcpServers(agentMcpServers(mcpServers(agentId), computerUse), mcpToolRuntimes(), mcpEndpoint, agentId)`:
+    /// the servers that the agent may use, resolved (the `UsableMcpServer` JSON). The access rules of each agent
+    /// apply (`#mcpServersFor`).
+    fn usable(&self, agent_id: Option<String>, computer_use: bool) -> BoxFuture<Result<Vec<Value>, String>>;
+    /// `reportMcpDrops(provider, drops)`.
+    fn report_drops(&self, provider: &str, drops: &Value);
+    /// `mcpSecretValues(mcpServers())`: the secret values of the enabled servers, for redaction.
+    fn secret_values(&self) -> Vec<String>;
+}
+
+/// `AcpHistoryPersistence` (`providerHistoryPersistence`): the app's store of a provider's turns.
+pub trait ProviderHistory: Send + Sync {
+    /// `read(request, consume)`: every stored fragment of the request's thread, newest turn first.
+    fn read(&self, request: Value) -> BoxFuture<Result<Vec<Value>, String>>;
+    /// `complete(request)`: the stored history of the thread is complete.
+    fn complete(&self, request: Value) -> BoxFuture<Result<bool, String>>;
+    /// `append(threadId, fragment)`: one finished turn. A routine session keeps no history.
+    fn append(&self, thread_id: String, fragment: Value) -> BoxFuture<Result<(), String>>;
 }
 
 /// A configured MCP server that did not start (`#reportMcpStartupStatus`).

@@ -1,0 +1,143 @@
+//! The provider context with the host's own parts (`ProviderClientContext` of `agent-service.ts`): the app's context
+//! ([`ProviderRuntime::set_context`](super::ProviderRuntime::set_context)) plus what the agent service itself gives
+//! each client: the user's MCP servers with the per-agent access rules (`mcpServers`, `mcpEndpoint`,
+//! `mcpToolRuntimes`, `reportMcpDrops`), the MCP redaction and the history store (`history(provider)`).
+//!
+//! Owner: AGENT-PROV.
+use super::{BoxFuture, McpServerSource, McpStartupFailure, ProviderContext, ProviderHistory};
+use crate::host::AgentHost;
+use serde_json::Value;
+use std::sync::{Arc, Weak};
+
+/// The app's context with the host's parts.
+pub struct HostContext {
+    inner: Arc<dyn ProviderContext>,
+    host: Weak<AgentHost>,
+}
+
+impl HostContext {
+    pub fn new(inner: Arc<dyn ProviderContext>, host: Weak<AgentHost>) -> Self {
+        Self { inner, host }
+    }
+}
+
+/// The host's MCP servers for the provider clients ([`crate::service_parts::mcp::provider_usable_servers`]).
+struct HostMcpServers(Weak<AgentHost>);
+
+impl McpServerSource for HostMcpServers {
+    fn usable(&self, agent_id: Option<String>, computer_use: bool) -> BoxFuture<Result<Vec<Value>, String>> {
+        let host = self.0.upgrade();
+        Box::pin(async move {
+            let Some(host) = host else { return Ok(Vec::new()) };
+            crate::service_parts::mcp::provider_usable_servers(host, agent_id, computer_use).await
+        })
+    }
+
+    fn report_drops(&self, provider: &str, drops: &Value) {
+        if let Some(host) = self.0.upgrade() {
+            crate::service_parts::mcp::report_provider_drops(&host, provider, drops);
+        }
+    }
+
+    fn secret_values(&self) -> Vec<String> {
+        self.0.upgrade().map(|host| crate::service_parts::mcp::provider_secret_values(&host)).unwrap_or_default()
+    }
+}
+
+impl ProviderContext for HostContext {
+    fn api_key(&self, provider: &str) -> Option<String> {
+        self.inner.api_key(provider)
+    }
+    fn agent_environment(&self) -> Vec<(String, String)> {
+        self.inner.agent_environment()
+    }
+    fn has_provider_account(&self, provider: &str, account_id: &str) -> bool {
+        self.inner.has_provider_account(provider, account_id)
+    }
+    fn tool_gate(&self) -> codebot_runtime::tool_catalog::Gate {
+        self.inner.tool_gate()
+    }
+    fn provider_environment(&self, provider: &str) -> Vec<(String, String)> {
+        self.inner.provider_environment(provider)
+    }
+    fn account_environment(&self) -> Vec<(String, String)> {
+        self.inner.account_environment()
+    }
+    fn account_key(&self, provider: &str, account_id: &str) -> Option<String> {
+        self.inner.account_key(provider, account_id)
+    }
+    fn set_account_key(&self, provider: &str, account_id: &str, key: Option<&str>) -> Result<(), String> {
+        self.inner.set_account_key(provider, account_id, key)
+    }
+    fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        self.inner.claude_user_setup()
+    }
+    fn claude_chrome(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        self.inner.claude_chrome()
+    }
+    fn custom_providers_on(&self, harness: &str) -> usize {
+        self.inner.custom_providers_on(harness)
+    }
+    fn saved_custom_agents(&self) -> usize {
+        self.inner.saved_custom_agents()
+    }
+    fn custom_providers(&self, harness: &str) -> Vec<Value> {
+        self.inner.custom_providers(harness)
+    }
+    fn custom_agent_configs(&self) -> Vec<Value> {
+        self.inner.custom_agent_configs()
+    }
+    fn resolve_agent_command(&self, command: &str) -> Result<Option<String>, String> {
+        self.inner.resolve_agent_command(command)
+    }
+    fn agent_launch_path(&self) -> Option<String> {
+        self.inner.agent_launch_path()
+    }
+    /// `#mcp.redact(text)`: the gateway's redaction when the host runs.
+    fn redact_mcp(&self, text: &str) -> String {
+        let text = self.inner.redact_mcp(text);
+        match self.host.upgrade() {
+            Some(host) => crate::service_parts::mcp::redact(&host, &text),
+            None => text,
+        }
+    }
+    fn bundled_executable(&self, cli_provider: &str) -> Option<String> {
+        self.inner.bundled_executable(cli_provider)
+    }
+    fn save_custom_provider(&self, input: Value) -> BoxFuture<Result<Value, String>> {
+        self.inner.save_custom_provider(input)
+    }
+    fn save_provider_use(&self, provider: &str, on: bool) -> BoxFuture<Result<(), String>> {
+        self.inner.save_provider_use(provider, on)
+    }
+    fn configured_mcp_server(&self, message: &str) -> Option<(String, bool)> {
+        self.inner.configured_mcp_server(message)
+    }
+    fn mcp_startup_failure(&self, provider: &str, key: &str, message: &str) -> Option<McpStartupFailure> {
+        self.inner.mcp_startup_failure(provider, key, message)
+    }
+    fn report_mcp_sign_in(&self, provider: &str, server: &str, text: &str) -> bool {
+        self.inner.report_mcp_sign_in(provider, server, text)
+    }
+    fn save_installed_cli_choice(&self, provider: &str, installed: bool) -> BoxFuture<Result<(), String>> {
+        self.inner.save_installed_cli_choice(provider, installed)
+    }
+    fn mcp_servers(&self) -> Option<Arc<dyn McpServerSource>> {
+        if self.host.upgrade().is_none() {
+            return self.inner.mcp_servers();
+        }
+        Some(Arc::new(HostMcpServers(self.host.clone())))
+    }
+    fn history(&self, provider: &str) -> Option<Arc<dyn ProviderHistory>> {
+        if self.host.upgrade().is_none() {
+            return self.inner.history(provider);
+        }
+        Some(super::history_store::host_history(self.host.clone(), provider))
+    }
+    fn prompt_cache_ttl(&self) -> Arc<dyn Fn() -> String + Send + Sync> {
+        self.inner.prompt_cache_ttl()
+    }
+    fn claude_compact_window(&self) -> Arc<dyn Fn() -> Option<i64> + Send + Sync> {
+        self.inner.claude_compact_window()
+    }
+}

@@ -124,6 +124,38 @@ pub trait ClaudeHost: Send + Sync {
     fn sdk_mcp_servers(&self, _thread_id: &str, _channel_tools: bool) -> Vec<(String, Value)> {
         Vec::new()
     }
+    /// The user's MCP servers that the agent may use, in Claude's form (`claudeMcpServers(usableMcpServers(...))`), by
+    /// name. The host reports the servers that it left out (`reportMcpDrops`).
+    async fn user_mcp_servers(&self, _agent_id: Option<String>, _computer_use: bool) -> Vec<(String, Value)> {
+        Vec::new()
+    }
+}
+
+/// `writeClaudeMcpConfig`: the user's MCP servers of a thread in a private file (`--mcp-config`), so their secrets are
+/// not on the command line. The file of the thread is written again at each start.
+fn write_mcp_config(thread_id: &str, servers: &[(String, Value)]) -> std::io::Result<String> {
+    use std::io::Write;
+    let directory = std::env::temp_dir().join("codebot-claude-mcp");
+    std::fs::create_dir_all(&directory)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let safe: String = thread_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    let file = directory.join(format!("{safe}.json"));
+    let servers: Map<String, Value> = servers.iter().cloned().collect();
+    let body = json!({ "mcpServers": servers }).to_string();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut out = options.open(&file)?;
+    out.write_all(body.as_bytes())?;
+    Ok(file.to_string_lossy().into_owned())
 }
 
 #[derive(Clone)]
@@ -705,6 +737,23 @@ impl ClaudeAgentClient {
         if options::takes_prompt_snapshot_flag(&inner.cli.version) {
             set_arg("system-prompt-snapshot", J::Str("off".into()));
         }
+        // `claudeMcpServers(usableMcpServers(...))`: the user's MCP servers, in a private file when it can be written
+        // (`writeClaudeMcpConfig`), else on the command line.
+        let user_servers = if handoff {
+            host.user_mcp_servers(config.agent_id.clone(), config.computer_use).await
+        } else {
+            Vec::new()
+        };
+        let mut inline_servers: Vec<(String, J)> = Vec::new();
+        if !user_servers.is_empty() {
+            match write_mcp_config(thread_id, &user_servers) {
+                Ok(file) => set_arg("mcp-config", J::Str(file)),
+                Err(error) => {
+                    tracing::warn!(%error, "Claude gets its MCP servers on the command line.");
+                    inline_servers = user_servers.iter().map(|(name, server)| (name.clone(), j(server.clone()))).collect();
+                }
+            }
+        }
         if config.chrome {
             set_arg("chrome", J::Null);
         } else {
@@ -763,7 +812,14 @@ impl ClaudeAgentClient {
         if !flag_settings.is_empty() {
             entries.push(("settings", j(Value::Object(flag_settings))));
         }
-        entries.push(("mcpServers", J::Obj(Vec::new())));
+        // Workspace only (and a folder lock, whose own plan is not ported): Claude's OS sandbox for its commands, with
+        // writes only in the agent's folders and the temporary folders (`claudeWorkspaceSandbox`), and only managed
+        // hooks (`CLAUDE_WORKSPACE_MANAGED_SETTINGS`).
+        if (config.workspace_only || config.folder_lock.is_some()) && !config.profile_generation {
+            entries.push(("sandbox", j(options::workspace_sandbox(&config.additional_directories, &config.excluded_folders))));
+            entries.push(("managedSettings", j(json!({ "allowManagedHooksOnly": true }))));
+        }
+        entries.push(("mcpServers", J::Obj(inline_servers)));
         let mut env = cli_environment.clone();
         for (key, value) in options::CODEBOT_CLAUDE_CLIENT {
             env_set(&mut env, key, value);

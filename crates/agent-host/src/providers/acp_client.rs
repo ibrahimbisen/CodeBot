@@ -13,14 +13,17 @@
 //! dynamic tools gets a bridge session, its servers go to the facade as `codebotBridgeServers`, and each tool call
 //! comes to the app as an `item/tool/call` server request (`#callTool`, `#toolRequests`).
 //!
-//! Not here (no Rust part yet; see `docs/rust-migration/status/agent-prov.md`): the per-thread MCP servers of the
-//! user (`codebotMcpServers`, `mcpServers` and the stdio relays), the history store (`history.append`/`read`/
-//! `complete`), `servesModel`, the image fitter, confinement and the private temp folder, `redactValues`.
+//! The user's MCP servers of each thread go to the facade as `codebotMcpServers` (relayed over HTTP for the flavors
+//! that need it), and the finished turns go to the app's history store (`codebot/historyTurn`).
+//!
+//! Not here (no Rust part yet; see `docs/rust-migration/status/agent-prov.md`): the flavors' own MCP server names
+//! (`ownMcpServerNames`), `servesModel`, the image fitter, confinement and the private temp folder, `redactValues`.
 //!
 //! Owner: AGENT-PROV.
 use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::mcp_bridge::{ActiveTurn, BridgeCall, BridgeSession, CallSignal, McpBridge, ToolCaller, ToolNamespace};
-use super::{ProviderContext, antigravity, cli};
+use super::{McpServerSource, ProviderContext, ProviderHistory, antigravity, cli};
+use codebot_mcp::stdio_relay::{RelayTimings, StdioMcpLaunch, StdioMcpRelay};
 use crate::texts::{Param, text, text_with};
 use async_trait::async_trait;
 use codebot_providers::acp::{AcpClient, AcpConfig};
@@ -403,6 +406,14 @@ pub struct AcpFacadeRuntimeClient {
     computer_use: Mutex<HashMap<String, bool>>,
     /// `#toolRequests` and `#bridgeRequests`: the tool calls that wait for the app's answer.
     tool_requests: Arc<Mutex<ToolRequests>>,
+    /// `options.mcpServers` with `reportMcpDrops`: the user's MCP servers of each session.
+    mcp: Option<Arc<dyn McpServerSource>>,
+    /// `options.history`: the app's store of the finished turns.
+    history: Option<Arc<dyn ProviderHistory>>,
+    /// The stdio relays of the user's MCP servers of each thread (`#relayStdioMcpServers`).
+    relays: Mutex<HashMap<String, Vec<Arc<StdioMcpRelay>>>>,
+    /// The threads that keep no history (`persistSession: false`).
+    no_history: Arc<Mutex<HashSet<String>>>,
 }
 
 /// The tool calls of the agent that wait for the app's answer, and the options of each request.
@@ -428,6 +439,10 @@ struct Prepared {
     created: Option<BridgeSession>,
     /// The thread id that the session's active-turn reader looks up (`threadId` of `#prepare`).
     thread: Arc<Mutex<Option<String>>>,
+    /// The stdio relays started for the user's MCP servers of this session.
+    relays: Vec<Arc<StdioMcpRelay>>,
+    /// `persistSession: false`.
+    no_history: bool,
 }
 
 /// `isDynamicToolNamespace`.
@@ -503,7 +518,82 @@ impl AcpFacadeRuntimeClient {
             bridge_sessions: Mutex::default(),
             computer_use: Mutex::default(),
             tool_requests: Arc::default(),
+            mcp: None,
+            history: None,
+            relays: Mutex::default(),
+            no_history: Arc::default(),
         }
+    }
+
+    /// The user's MCP servers and the history store of the app (`options.mcpServers`, `options.history`).
+    pub fn with_sources(mut self, mcp: Option<Arc<dyn McpServerSource>>, history: Option<Arc<dyn ProviderHistory>>) -> Self {
+        self.mcp = mcp;
+        self.history = history;
+        self
+    }
+
+    /// `acpMcpServers(usableMcpServers(...))` of a session: the user's MCP servers that the agent may use, in ACP
+    /// form, with the stdio servers relayed over HTTP when the flavor needs it (`#relayStdioMcpServers`).
+    async fn user_mcp_servers(&self, params: &Value, cwd: &str, bridge_count: usize) -> Result<(Vec<Value>, Vec<Arc<StdioMcpRelay>>), ClientFailure> {
+        let Some(source) = &self.mcp else { return Ok((Vec::new(), Vec::new())) };
+        if self.spec.profile_generation {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let agent_id = params.get("codebotAgentId").and_then(Value::as_str).map(str::to_string);
+        let computer_use = params.get("computerUse") != Some(&Value::Bool(false));
+        let usable = source.usable(agent_id, computer_use).await.map_err(ClientFailure::Other)?;
+        // The processes are not confined, so the "unconfined" flavors relay too.
+        let relays_stdio = !flavor_flag(self.flavor, "relayStdioMcpServers").is_null();
+        let limit = flavor_value(self.flavor, "mcpServerLimit").as_u64().map(|limit| (limit as usize).saturating_sub(bridge_count));
+        let form = codebot_providers::acp_mcp::McpForm { grok_names: self.flavor == Flavor::Grok, relays_stdio, limit };
+        let handoff = codebot_providers::acp_mcp::acp_mcp_servers(&usable, &[], &form);
+        source.report_drops(&self.spec.provider, &Value::Array(handoff.dropped));
+        if !relays_stdio {
+            return Ok((handoff.servers, Vec::new()));
+        }
+        let mut servers = Vec::new();
+        let mut relays = Vec::new();
+        let base: Vec<(String, String)> = std::env::vars().chain(self.spec.env.iter().cloned()).collect();
+        for server in handoff.servers {
+            if server.get("type").is_some() {
+                servers.push(server);
+                continue;
+            }
+            let text = |key: &str| server.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+            let mut env = base.clone();
+            for pair in server.get("env").and_then(Value::as_array).into_iter().flatten() {
+                let (Some(name), Some(value)) = (pair.get("name").and_then(Value::as_str), pair.get("value").and_then(Value::as_str)) else {
+                    continue;
+                };
+                env.retain(|(known, _)| known != name);
+                env.push((name.to_string(), value.to_string()));
+            }
+            let working = text("cwd");
+            let launch = StdioMcpLaunch {
+                command: text("command"),
+                args: server.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
+                windows_verbatim: false,
+                env,
+                cwd: if working.is_empty() { cwd.to_string() } else { std::path::Path::new(cwd).join(working).to_string_lossy().into_owned() },
+                on_start_abandoned: None,
+            };
+            match StdioMcpRelay::start(launch, RelayTimings::default()).await {
+                Ok(relay) => {
+                    servers.push(json!({
+                        "type": "http",
+                        "name": server["name"],
+                        "url": relay.url,
+                        "headers": [{ "name": "Authorization", "value": format!("Bearer {}", relay.token) }],
+                    }));
+                    relays.push(Arc::new(relay));
+                }
+                Err(error) => {
+                    close_relays(relays).await;
+                    return Err(ClientFailure::Other(codebot_runtime::redaction::redact_text(&error)));
+                }
+            }
+        }
+        Ok((servers, relays))
     }
 
     /// `#callTool`: a tool call of the agent through the bridge; the app answers it like any `item/tool/call`. A call
@@ -589,10 +679,28 @@ impl AcpFacadeRuntimeClient {
             created = Some(session);
         }
         let servers = kept.or_else(|| created.as_ref().map(BridgeSession::servers)).unwrap_or_default();
+        let (user_servers, relays) = if history {
+            (Vec::new(), Vec::new())
+        } else {
+            let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or_default().to_string();
+            match self.user_mcp_servers(&params, &cwd, servers.len()).await {
+                Ok(found) => found,
+                Err(failure) => {
+                    if let Some(session) = created {
+                        session.close();
+                    }
+                    return Err(failure);
+                }
+            }
+        };
+        let no_history = params.get("persistSession") == Some(&Value::Bool(false));
         let mut record = match params {
             Value::Object(record) => record,
             _ => serde_json::Map::new(),
         };
+        if self.mcp.is_some() && !history {
+            record.insert("codebotMcpServers".into(), Value::Array(user_servers));
+        }
         // The app's `redactText` runs here; the facade only escapes the tags.
         if let Some(file) = record.get_mut("instructionsFile").and_then(Value::as_object_mut)
             && let Some(text) = file.get("text").and_then(Value::as_str)
@@ -602,7 +710,7 @@ impl AcpFacadeRuntimeClient {
         }
         record.insert("dynamicTools".into(), Value::Array(tools));
         record.insert("codebotBridgeServers".into(), Value::Array(servers));
-        Ok(Prepared { params: Value::Object(record), history, requested, computer_use, created, thread })
+        Ok(Prepared { params: Value::Object(record), history, requested, computer_use, created, thread, relays, no_history })
     }
 
     /// `done` and `failed` of `#prepare`: the opened thread keeps the new bridge session; else it closes.
@@ -611,6 +719,7 @@ impl AcpFacadeRuntimeClient {
             if let Some(session) = prepared.created {
                 session.close();
             }
+            spawn_close_relays(prepared.relays);
             return;
         };
         let id = if prepared.history {
@@ -624,8 +733,16 @@ impl AcpFacadeRuntimeClient {
             {
                 session.close();
             }
+            spawn_close_relays(prepared.relays);
             return;
         };
+        if !prepared.relays.is_empty() || lock(&self.relays).contains_key(&id) {
+            let replaced = lock(&self.relays).insert(id.clone(), prepared.relays);
+            spawn_close_relays(replaced.unwrap_or_default());
+        }
+        if prepared.no_history {
+            lock(&self.no_history).insert(id.clone());
+        }
         *lock(&prepared.thread) = Some(id.clone());
         lock(&self.open_threads).insert(id.clone());
         lock(&self.computer_use).insert(id.clone(), prepared.computer_use);
@@ -641,6 +758,8 @@ impl AcpFacadeRuntimeClient {
             session.close();
         }
         lock(&self.computer_use).remove(thread_id);
+        let relays = lock(&self.relays).remove(thread_id);
+        spawn_close_relays(relays.unwrap_or_default());
     }
 
     /// `#closeBridge`: the waiting tool calls fail, every session closes and the bridge stops listening.
@@ -658,6 +777,8 @@ impl AcpFacadeRuntimeClient {
             session.close();
         }
         lock(&self.computer_use).clear();
+        let relays: Vec<Arc<StdioMcpRelay>> = lock(&self.relays).drain().flat_map(|(_, relays)| relays).collect();
+        close_relays(relays).await;
         self.bridge.close().await;
     }
 
@@ -682,7 +803,7 @@ impl AcpFacadeRuntimeClient {
                 spec.antigravity.as_ref().filter(|options| options.uses_key).map(|_| antigravity::GEMINI_API_KEY_METHOD.to_string())
             }),
             session_meta: spec.antigravity.as_ref().map(|_| json!({"antigravity": {"disabledTools": ["schedule", "run_workflow"]}})),
-            record_history: false,
+            record_history: self.history.is_some(),
             request_timeout: spec.request_timeout,
             kimi: spec.kimi.as_ref().map(|readers| {
                 codebot_providers::kimi::KimiAccount::new(
@@ -735,20 +856,74 @@ impl AcpFacadeRuntimeClient {
 
 /// The facade's events in the app's form: `exit` of an agent that the facade ended itself is a plain error
 /// (`byClient`), any other an `AgentProcessExitError`.
+/// Closes the stdio relays of a session.
+async fn close_relays(relays: Vec<Arc<StdioMcpRelay>>) {
+    for relay in relays {
+        relay.close().await;
+    }
+}
+
+fn spawn_close_relays(relays: Vec<Arc<StdioMcpRelay>>) {
+    if !relays.is_empty() {
+        tokio::spawn(close_relays(relays));
+    }
+}
+
+/// Where the finished turns go (`options.history.append`, `thread.keepsHistory`).
+struct HistorySink {
+    history: Option<Arc<dyn ProviderHistory>>,
+    no_history: Arc<Mutex<HashSet<String>>>,
+}
+
 fn forward(
     mut events: mpsc::UnboundedReceiver<FacadeEvent>,
     out: mpsc::UnboundedSender<RuntimeEvent>,
     turns: Arc<Mutex<Turns>>,
     running: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
+    sink: HistorySink,
 ) {
     tokio::spawn(async move {
+        // The threads whose last turn could not be saved: their `turn/completed` reports a failed turn.
+        let mut unsaved: HashSet<String> = HashSet::new();
         while let Some(event) = events.recv().await {
             let mapped = match event {
-                FacadeEvent::Notification(note) => {
-                    // `codebot/historyTurn` feeds the history store, which the Rust app does not have yet.
+                FacadeEvent::Notification(mut note) => {
+                    // `codebot/historyTurn`: the finished turn goes to the history store before its `turn/completed`.
                     if note.method == "codebot/historyTurn" {
+                        let thread = note.params.get("threadId").and_then(Value::as_str).unwrap_or_default().to_string();
+                        if let Some(history) = &sink.history
+                            && !thread.is_empty()
+                            && !lock(&sink.no_history).contains(&thread)
+                        {
+                            let fragment = json!({
+                                "turnId": note.params["turnId"],
+                                "status": note.params["status"],
+                                "startedAt": note.params["startedAt"],
+                                "items": note.params.get("items").cloned().unwrap_or_else(|| json!([])),
+                                "complete": true,
+                            });
+                            if let Err(error) = history.append(thread.clone(), fragment).await {
+                                let message = format!("ACP history persistence failed: {error}");
+                                let diagnostic = RuntimeEvent::Diagnostic {
+                                    message: codebot_runtime::redaction::redact_text(&message),
+                                    during_stop: stopping.load(Ordering::SeqCst),
+                                    stderr: false,
+                                };
+                                if out.send(diagnostic).is_err() {
+                                    break;
+                                }
+                                unsaved.insert(thread);
+                            }
+                        }
                         continue;
+                    }
+                    if note.method == "turn/completed"
+                        && let Some(thread) = note.params.get("threadId").and_then(Value::as_str).map(str::to_string)
+                        && unsaved.remove(&thread)
+                        && let Some(turn) = note.params.get_mut("turn").and_then(Value::as_object_mut)
+                    {
+                        turn.insert("status".into(), json!("failed"));
                     }
                     lock(&turns).note(&note.method, &note.params);
                     RuntimeEvent::Notification { method: note.method, params: note.params }
@@ -821,7 +996,8 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         let (facade, facade_events) = AcpFacade::with_options(client.clone(), client_events, self.flavor, self.options());
         self.stopping.store(false, Ordering::SeqCst);
         self.running.store(true, Ordering::SeqCst);
-        forward(facade_events, out, Arc::clone(&self.turns), Arc::clone(&self.running), Arc::clone(&self.stopping));
+        let sink = HistorySink { history: self.history.clone(), no_history: Arc::clone(&self.no_history) };
+        forward(facade_events, out, Arc::clone(&self.turns), Arc::clone(&self.running), Arc::clone(&self.stopping), sink);
         if let Err(error) = client.start() {
             self.running.store(false, Ordering::SeqCst);
             let facade = facade.clone();
@@ -944,9 +1120,40 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         self.request("codebot/releaseThread", json!({ "threadId": thread_id }), None).await.map(|_| ())
     }
 
+    /// `readHistory`: the app's history store, filled from the agent's replay when it is not complete.
+    async fn read_history(&self, request: Value) -> Result<Value, ClientFailure> {
+        let Some(history) = self.history.clone() else { return self.replay_history(request).await };
+        // `readHistory` with the app's store (a durable replay): a complete stored history is read as it is; else the
+        // agent's replay is stored first, then the store is read.
+        let provider_only = request.get("providerOnly") == Some(&Value::Bool(true));
+        let complete = history.complete(request.clone()).await.map_err(ClientFailure::Other)?;
+        let mut stored = request.clone();
+        if let Some(record) = stored.as_object_mut() {
+            record.remove("providerOnly");
+        }
+        if complete {
+            if provider_only {
+                return Ok(json!([]));
+            }
+            return history.read(stored).await.map(Value::Array).map_err(ClientFailure::Other);
+        }
+        let thread_id = request.get("threadId").and_then(Value::as_str).unwrap_or_default().to_string();
+        let replayed = self.replay_history(request).await?;
+        let fragments = replayed.as_array().cloned().unwrap_or_default();
+        for fragment in &fragments {
+            history.append(thread_id.clone(), fragment.clone()).await.map_err(ClientFailure::Other)?;
+        }
+        if provider_only && fragments.is_empty() {
+            return Ok(json!([]));
+        }
+        history.read(stored).await.map(Value::Array).map_err(ClientFailure::Other)
+    }
+}
+
+impl AcpFacadeRuntimeClient {
     /// `readHistory` without the app's history store: the agent's replay of the session (`session/load`), newest turn
     /// first; a session that the agent no longer has gives no fragment.
-    async fn read_history(&self, request: Value) -> Result<Value, ClientFailure> {
+    async fn replay_history(&self, request: Value) -> Result<Value, ClientFailure> {
         let Some(cwd) = request.get("cwd").and_then(Value::as_str).filter(|cwd| !cwd.is_empty()) else {
             return Ok(json!([]));
         };
@@ -979,8 +1186,10 @@ pub fn create(
     request_timeout: Duration,
     context: &dyn ProviderContext,
 ) -> Option<Arc<dyn RuntimeClient>> {
-    facade_spec(provider, cli, request_timeout, context)
-        .map(|spec| Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>)
+    facade_spec(provider, cli, request_timeout, context).map(|spec| {
+        let history = if spec.profile_generation { None } else { context.history(provider) };
+        Arc::new(AcpFacadeRuntimeClient::new(spec).with_sources(context.mcp_servers(), history)) as Arc<dyn RuntimeClient>
+    })
 }
 
 #[cfg(test)]

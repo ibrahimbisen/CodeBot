@@ -484,6 +484,43 @@ pub fn install(host: &Arc<AgentHost>) {
     });
 }
 
+// ---------------------------------------------------------------- the provider clients
+
+/// `usableMcpServers(agentMcpServers(context.mcpServers(agentId), computerUse), mcpToolRuntimes(), mcpEndpoint,
+/// agentId)` of the provider clients: the enabled servers that the agent may use (`#mcpServersFor`, recorded for the
+/// redaction as `#mcp.record` does), without computer use when it is off, resolved with the gateway's endpoint.
+pub async fn provider_usable_servers(
+    host: Arc<AgentHost>,
+    agent_id: Option<String>,
+    computer_use: bool,
+) -> Result<Vec<Value>, String> {
+    let enabled = gateway(&host).enabled().map_err(|failure| failure.message)?;
+    let configs = servers_for(&host, enabled, agent_id.as_deref()).map_err(|error| error.message)?;
+    let configs: Vec<McpServerConfig> = gateway(&host)
+        .record(&configs)
+        .into_iter()
+        .filter(|config| computer_use || config.id != codebot_runtime::tools::net::mcp::COMPUTER_USE_MCP_SERVER_ID)
+        .collect();
+    match usable(host, configs, true, agent_id).await? {
+        Value::Array(list) => Ok(list),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// `reportMcpDrops(provider, drops)` of the provider clients.
+pub fn report_provider_drops(host: &AgentHost, provider: &str, drops: &Value) {
+    let drops = drops_arg(drops);
+    if !drops.is_empty() {
+        gateway(host).report_drops(provider, &drops);
+    }
+}
+
+/// `mcpSecretValues(context.mcpServers())`: the secret values of the enabled servers.
+pub fn provider_secret_values(host: &AgentHost) -> Vec<String> {
+    let enabled = gateway(host).enabled().unwrap_or_default();
+    codebot_mcp::redaction::mcp_secret_values(&enabled)
+}
+
 #[cfg(test)]
 mod access_tests {
     use super::*;

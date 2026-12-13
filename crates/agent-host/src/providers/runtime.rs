@@ -729,8 +729,10 @@ impl ProviderRuntime {
         self.context().save_custom_provider(input).await
     }
 
+    /// The app's context with the host's parts (MCP servers, history store: [`super::host_context`]).
     fn context(&self) -> Arc<dyn ProviderContext> {
-        read(&self.context)
+        let host = self.host.read().unwrap_or_else(PoisonError::into_inner).clone();
+        Arc::new(super::host_context::HostContext::new(read(&self.context), host))
     }
 
     fn arc(&self) -> Arc<Self> {

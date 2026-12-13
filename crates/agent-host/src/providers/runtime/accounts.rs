@@ -284,6 +284,18 @@ impl ProviderContext for AccountContext {
     fn save_installed_cli_choice(&self, provider: &str, installed: bool) -> BoxFuture<Result<(), String>> {
         self.inner.save_installed_cli_choice(provider, installed)
     }
+    fn mcp_servers(&self) -> Option<Arc<dyn super::super::McpServerSource>> {
+        self.inner.mcp_servers()
+    }
+    fn history(&self, provider: &str) -> Option<Arc<dyn super::super::ProviderHistory>> {
+        self.inner.history(provider)
+    }
+    fn prompt_cache_ttl(&self) -> Arc<dyn Fn() -> String + Send + Sync> {
+        self.inner.prompt_cache_ttl()
+    }
+    fn claude_compact_window(&self) -> Arc<dyn Fn() -> Option<i64> + Send + Sync> {
+        self.inner.claude_compact_window()
+    }
 }
 
 fn failure(message: String) -> ProviderError {

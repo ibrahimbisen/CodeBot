@@ -466,6 +466,90 @@ pub fn terminal_tools(channel_tools: bool) -> Vec<&'static str> {
     tools
 }
 
+/// `workspaceTemporaryPaths()`: `/tmp` and the OS temporary folder.
+pub fn workspace_temporary_paths() -> Vec<String> {
+    let mut paths = vec!["/tmp".to_string()];
+    let temp = std::env::temp_dir().to_string_lossy().trim_end_matches('/').to_string();
+    if !temp.is_empty() && !paths.contains(&temp) {
+        paths.push(temp);
+    }
+    paths
+}
+
+fn writable_roots(roots: &[String]) -> Vec<String> {
+    roots.iter().cloned().chain(workspace_temporary_paths()).collect()
+}
+
+/// `claudeWorkspaceSandbox(roots, excluded)`: the Claude sandbox of a Workspace only agent.
+pub fn workspace_sandbox(roots: &[String], excluded: &[String]) -> Value {
+    let mut filesystem = Map::new();
+    filesystem.insert("allowWrite".into(), json!(writable_roots(roots)));
+    if !excluded.is_empty() {
+        filesystem.insert("denyWrite".into(), json!(excluded));
+    }
+    json!({
+        "enabled": true,
+        "failIfUnavailable": true,
+        "autoAllowBashIfSandboxed": true,
+        "allowUnsandboxedCommands": false,
+        "filesystem": filesystem,
+    })
+}
+
+const WRITE_TOOLS: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
+fn write_path(input: &Value) -> Option<String> {
+    let path = input.get("file_path").filter(|value| !value.is_null()).or_else(|| input.get("notebook_path"));
+    path.and_then(Value::as_str).filter(|path| !path.is_empty()).map(str::to_string)
+}
+
+/// `resolveExisting(path)`: the real path of the deepest folder that exists, with the rest appended.
+fn resolve_existing(path: &Path) -> std::path::PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if parent != path => resolve_existing(parent).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+fn absolute(cwd: &str, path: &str) -> std::path::PathBuf {
+    let path = Path::new(path);
+    if path.is_absolute() { path.to_path_buf() } else { Path::new(cwd).join(path) }
+}
+
+fn is_claude_settings_file(path: &Path) -> bool {
+    let in_claude = path.parent().and_then(Path::file_name).is_some_and(|name| name == ".claude");
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    in_claude && (name == "settings.json" || name == "settings.local.json")
+}
+
+/// `claudeWriteInExcluded(toolName, toolInput, cwd, excluded)`: the path of a write in an excluded folder.
+pub fn write_in_excluded(tool: &str, input: &Value, cwd: &str, excluded: &[String]) -> Option<String> {
+    if excluded.is_empty() || !WRITE_TOOLS.contains(&tool) {
+        return None;
+    }
+    let path = write_path(input)?;
+    let target = resolve_existing(&absolute(cwd, &path));
+    excluded.iter().any(|folder| target.starts_with(resolve_existing(&absolute(cwd, folder)))).then_some(path)
+}
+
+/// `claudeWriteOutsideRoots(toolName, toolInput, cwd, roots)`: the path of a write outside the writable folders (or in
+/// a Claude settings file).
+pub fn write_outside_roots(tool: &str, input: &Value, cwd: &str, roots: &[String]) -> Option<String> {
+    if !WRITE_TOOLS.contains(&tool) {
+        return None;
+    }
+    let Some(path) = write_path(input) else { return Some("an unknown path".to_string()) };
+    let target = resolve_existing(&absolute(cwd, &path));
+    if is_claude_settings_file(&target) {
+        return Some(path);
+    }
+    let inside = writable_roots(roots).iter().any(|root| target.starts_with(resolve_existing(&absolute(cwd, root))));
+    if inside { None } else { Some(path) }
+}
+
 #[cfg(test)]
 mod project_files_tests {
     use super::*;
