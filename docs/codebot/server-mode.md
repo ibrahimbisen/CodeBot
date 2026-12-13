@@ -162,13 +162,24 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   the channel memories and routines. A channel page fits in one WebRTC frame, and long peer instructions
   are cut (`channel-page-tasks-v1`, `channel-task-waits-v1`).
 - Queue edits (`queue-edit-v1`, `queue-window-v1`): edit, cancel, steer, update and reorder.
-- Threads and tasks: start, reads, mark read, branch, and the task conversation.
+- Threads and tasks: start, reads, mark read, branch, and the task conversation. The conversations and pages
+  hide the marker messages that the peer does not show, and only a steer that the provider cannot do is 409.
 - Per-member settings: notification levels (`agent-notification-levels-v1`), sidebar pins
   (`sidebar-pins-v1`) and sidebar folders (`sidebar-folders-v1`).
 - Projects (`projects-v1`) and the file explorer (`explorer-v1`). A member sees only the projects and the
-  agents that the member owns, and new folders go in `Member projects/<member id>`.
-- Skills, MCP servers and storage. Skills and MCP servers are for admins only. A member sees only the
-  storage of visible agents.
+  agents that the member owns, and new folders go in `Member projects/<member id>`. The live project events
+  go to the admins and to each member for the member's own projects.
+- Skills and MCP servers. Skills are for admins only. With `mcp-member-access-v1` a member sees the MCP
+  servers that the MCP access gives them, and changes only the servers they added
+  (`codebot-mcp-server-owners-v1.json`, the file of the Electron app) or manage.
+- Storage (`storage-v1`, `storage-disk-v1`, `storage-user-files-v1`, `storage-channel-v1`). A member sees
+  the storage of visible agents, the files of visible channels, and the workflow tags of the workflows they
+  see.
+- Providers administration (`providers-v1` to `providers-v8`, `custom-provider-harness-v1`,
+  `custom-provider-edit-v1`, `custom-provider-harness-choice-v1`): sign-in codes, API keys, provider
+  runtimes and custom providers, for admins.
+- Folders: the agent folders (`agent-folders-v1`) and channel folders (`channel-folders-v1`) for admins,
+  and the Library folders (`library-folders-v1`) of the agents and workflows each member sees.
 - Workflows, the vault, the host settings (time zone, personality, turn limits, Signal home) and the host
   name.
 - The browser (`browser-control`, `browser-navigation`, `browser-view`, `browser-view-frame-point`,
@@ -184,9 +195,9 @@ are checked. A member does not see an agent with access "none", or a channel wit
 answers or live events.
 
 The Mac does not serve yet (the capability is not listed, so the clients hide the feature): push
-notifications and Live Activities, remote screen, providers administration, MCP access for
-members (`mcp-member-access-v1`), the storage of channels and user files, and the agent, channel and
-library folders of a member.
+notifications and Live Activities, remote screen, the provider accounts, host sign-in, usage resets and
+sign-out (`route-provider-accounts.ts` and the other `route-provider-*.ts`), the MCP access editor
+(`mcp-access-v1`) and the MCP sign-in routes.
 
 ### The Mac as a client
 
