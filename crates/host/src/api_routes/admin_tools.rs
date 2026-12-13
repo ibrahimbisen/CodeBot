@@ -445,7 +445,7 @@ impl McpSignInPages<'_> {
         self.pages.start(key, browser, move |open| {
             Box::pin(async move {
                 match (sign_ins, open) {
-                    (Some(sign_ins), Some(open)) => mcp_result(sign_ins.mcp_sign_in(input, open).await),
+                    (Some(sign_ins), Some(open)) => mcp_result(sign_ins.mcp_sign_in(input, open, None).await),
                     _ => mcp_result(app.call("servers:mcp:sign-in", input).await),
                 }
             })

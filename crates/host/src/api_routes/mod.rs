@@ -441,6 +441,7 @@ impl RouteServices {
         }
         if self.relay_ports().serves_all(&self.sign_in_relay) {
             served.insert(sign_in_relay::SIGN_IN_RELAY_CAPABILITY.to_string());
+            served.insert(sign_in_relay::SIGN_IN_RELAY_DEEP_LINK_CAPABILITY.to_string());
         }
         if self.host_borrow.get().is_some() {
             served.insert(host_borrow::HOST_BORROW_CAPABILITY.to_string());

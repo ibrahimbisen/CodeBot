@@ -263,8 +263,9 @@ impl AgentService for AgentHost {
         &self,
         input: Value,
         open_page: codebot_app_services::OpenExternal,
+        deep_link_redirect_url: Option<String>,
     ) -> Result<Value, ServiceError> {
-        Ok(crate::service_parts::mcp::sign_in_mcp_server_on_host(self, &input, open_page).await?)
+        Ok(crate::service_parts::mcp::sign_in_mcp_server_on_host(self, &input, open_page, deep_link_redirect_url).await?)
     }
 
     async fn sign_out_mcp_server(&self, input: Value) -> Result<Vec<Value>, ServiceError> {
@@ -417,7 +418,42 @@ impl AgentService for AgentHost {
     }
 
     async fn set_provider_on(&self, provider: &str, on: bool) -> Result<Value, ServiceError> {
+        // `on ? change() : #endpoints.runExclusive(change)`: a provider turns off while no custom endpoint changes.
+        let _endpoints = if on { None } else { Some(self.endpoints_exclusive().await) };
         Ok(crate::providers::service::set_provider_on(self, provider, on).await?)
+    }
+
+    async fn save_custom_provider(
+        &self,
+        _provider_id: &str,
+        _harness: &str,
+        persist: codebot_app_services::Persist,
+    ) -> Result<Value, ServiceError> {
+        // `CustomEndpoints.save`: the write holds the chain (the model release is not ported yet).
+        let _endpoints = self.endpoints_exclusive().await;
+        persist.await
+    }
+
+    async fn update_custom_provider(
+        &self,
+        _provider_id: &str,
+        _harness: &str,
+        _removed_model_ids: Vec<String>,
+        persist: codebot_app_services::Persist,
+    ) -> Result<Value, ServiceError> {
+        // `CustomEndpoints.update`: the write holds the chain (the model moves are not ported yet).
+        let _endpoints = self.endpoints_exclusive().await;
+        persist.await
+    }
+
+    async fn remove_custom_provider(
+        &self,
+        _provider_id: &str,
+        persist: codebot_app_services::Persist,
+    ) -> Result<Value, ServiceError> {
+        // `CustomEndpoints.remove`: the write holds the chain.
+        let _endpoints = self.endpoints_exclusive().await;
+        persist.await
     }
 
     async fn sign_out_provider(&self, provider: &str) -> Result<Value, ServiceError> {

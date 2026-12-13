@@ -528,9 +528,15 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
-    /// `signInMcpServer(input, openPage)` for a sign-in that a peer starts on this host (Team API
-    /// `mcp-sign-in-v1`): `open_page` shows the sign-in page in a private tab of the host.
-    async fn sign_in_mcp_server_on_host(&self, input: Value, open_page: OpenExternal) -> Result<Value, ServiceError> {
+    /// `signInMcpServer(input, openPage, deepLinkRedirectUrl)` for a sign-in that a peer starts on this host (Team API
+    /// `mcp-sign-in-v1` and the sign-in relay): `open_page` shows the sign-in page; `deep_link_redirect_url` is the
+    /// `codebot://` retry that the peer's device receives (`sign-in-relay-deep-link-v1`).
+    async fn sign_in_mcp_server_on_host(
+        &self,
+        input: Value,
+        open_page: OpenExternal,
+        deep_link_redirect_url: Option<String>,
+    ) -> Result<Value, ServiceError> {
         not_ready()
     }
 

@@ -287,14 +287,22 @@ answers or live events.
   an agent printed in its chat in the last hour (admins only), with the flow routes (status, complete, cancel). The
   answer of an MCP page goes to the MCP gateway (code or refusal); the other answers go to the CLI's loopback
   listener. The Mac advertises `sign-in-relay-v1` when it has the host sign-ins, the browser and the app channels
-  for the MCP list and the message search. Not served: the deep link start (`sign-in-relay-deep-link-v1`) and the
-  Devin relay (`provider-sign-in-relay-v2`).
+  for the MCP list and the message search.
+- The deep link start of the relay (`sign-in-relay-deep-link-v1`, advertised with `sign-in-relay-v1`): the same MCP
+  start, but when the `localhost` address of an earlier try got no answer, the sign-in tries again with the
+  `codebot://mcp-auth` link, which the member's device receives and sends back with the complete route.
+- Not served, as in the Electron app on macOS: the Devin relay (`provider-sign-in-relay-v2`). The Electron app serves
+  it only on Linux (`devinSignInPageRelayed`). The "at host" choice of a provider sign-in (an owner session at the
+  host) changes only the Antigravity sign-in on Windows, so on the Mac a relayed sign-in and a sign-in at the host
+  are the same.
 - The provider rules of a project (`project-provider-use-v1`, Project settings > Providers): a project turns a
   provider on or off for its agents and leaves accounts out. A turn of an agent whose project turns its provider or
   its account off is refused; the account pool of the agent picks only the accounts that its project allows; a
   provider that a project turns on starts also while it is off in the app settings, and a project agent does not keep
   a provider in use when the project forces it on. The runtime chosen for a project chat applies to its turns. A
-  project change and the app-wide provider on/off switch run one at a time, as in the Electron app.
+  project change and the app-wide provider on/off switch run one at a time, as in the Electron app. A provider turns
+  off while it holds the lock of the custom endpoints, so it does not turn off while a custom endpoint is saved,
+  changed or removed (`#endpoints.runExclusive`).
 
 The provider sign-in on the host (`provider-host-sign-in-v1`) also works for Pi (Terminal opens with `pi` on the Mac,
 for `/login`), Muse (the device code of `muse serve`; also through the relay and the sign-in codes) and the custom

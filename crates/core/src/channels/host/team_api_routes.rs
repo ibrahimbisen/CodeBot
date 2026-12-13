@@ -1547,13 +1547,14 @@ impl codebot_host::api_routes::host_sign_in::TeamHostSignIns for HostSignIns {
         &self,
         input: Value,
         open: codebot_host::api_routes::host_sign_in::OpenPage,
+        deep_link: Option<String>,
     ) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
         let services = self.0.clone();
         Box::pin(async move {
             let input = crate::agent_groups::mcp_inputs::server(&input).map_err(ServiceFailure::Input)?;
             services
                 .agents()
-                .sign_in_mcp_server_on_host(input, host_page_opener(open))
+                .sign_in_mcp_server_on_host(input, host_page_opener(open), deep_link)
                 .await
                 .map_err(|error| ServiceFailure::Failed(codebot_provider_admin::secrets::redact(&error.message)))
         })

@@ -1,6 +1,7 @@
 //! The sign-in relay: `SignInRelayHost` (`src/main/sign-in-relay-host.ts`) and the routes of `routeSignInRelay`
 //! (`route-sign-in-relay.ts`): the account starts (`provider-account-relay-v2`, `provider-account-relay-v1`) and the
-//! routes of `sign-in-relay-v1` (the MCP, provider and link starts, status, complete, cancel).
+//! routes of `sign-in-relay-v1` (the MCP, provider and link starts, status, complete, cancel) and the MCP start of
+//! `sign-in-relay-deep-link-v1`, whose sign-in may retry with the `codebot://mcp-auth` link of the member's device.
 //!
 //! The sign-in runs on the host, but its page opens on the device of the member: the host keeps the page
 //! ([`HostSignInPages::start_relay`]), the client opens it and catches the answer on its own loopback address, then
@@ -26,6 +27,8 @@ use crate::texts::text;
 
 /// `SIGN_IN_RELAY_CAPABILITY`.
 pub const SIGN_IN_RELAY_CAPABILITY: &str = "sign-in-relay-v1";
+/// `SIGN_IN_RELAY_DEEP_LINK_CAPABILITY`.
+pub const SIGN_IN_RELAY_DEEP_LINK_CAPABILITY: &str = "sign-in-relay-deep-link-v1";
 pub const PROVIDER_ACCOUNT_RELAY_CAPABILITY: &str = "provider-account-relay-v1";
 pub const PROVIDER_ACCOUNT_RELAY_V2_CAPABILITY: &str = "provider-account-relay-v2";
 /// `PROVIDER_ACCOUNT_RELAY_PROVIDERS`.
@@ -41,6 +44,10 @@ const MCP_LIST_CHANNEL: &str = "servers:mcp:list";
 const ACCOUNT_START: &str = "/v1/admin/sign-in-relay/provider-account/start";
 const ACCOUNT_START_V2: &str = "/v1/admin/sign-in-relay/provider-account/v2/start";
 const MCP_START: &str = "/v1/admin/sign-in-relay/mcp/start";
+/// `SIGN_IN_RELAY_DEEP_LINK_ROUTES.mcpStart`.
+const MCP_DEEP_LINK_START: &str = "/v1/admin/sign-in-relay/mcp/start-deep-link";
+/// `MCP_OAUTH_REDIRECT_URL` (`deep-link-router.ts`): the link that the member's device receives.
+const MCP_OAUTH_REDIRECT_URL: &str = "codebot://mcp-auth";
 const PROVIDER_START: &str = "/v1/admin/sign-in-relay/provider/start";
 const LINK_START: &str = "/v1/admin/sign-in-relay/link/start";
 const STATUS: &str = "/v1/admin/sign-in-relay/status";
@@ -341,8 +348,16 @@ impl SignInRelayHost {
         Ok(self.open(member_id, format!("provider\n{provider}"), false, Some((Arc::clone(pages), page_key)), ended, target))
     }
 
-    /// `startMcp(memberId, input)`: the MCP sign-in of `url` on the host; `page_key` is its sign-in key.
-    pub async fn start_mcp(&self, member_id: &str, input: Value, url: String, page_key: String) -> Result<Value, HttpError> {
+    /// `startMcp(memberId, input, deepLinkRedirectUrl)`: the MCP sign-in of `url` on the host; `page_key` is its
+    /// sign-in key.
+    pub async fn start_mcp(
+        &self,
+        member_id: &str,
+        input: Value,
+        url: String,
+        page_key: String,
+        deep_link: Option<String>,
+    ) -> Result<Value, HttpError> {
         let (Some(sign_ins), Some(pages)) = (self.sign_ins.get().filter(|_| self.serves_all()), self.mcp_pages.get()) else {
             return Err(unsupported());
         };
@@ -351,7 +366,7 @@ impl SignInRelayHost {
         }
         let port = Arc::clone(sign_ins);
         pages.start_relay(page_key.clone(), self.browser.get().cloned(), move |open| {
-            Box::pin(async move { mcp_result(port.mcp_sign_in(input, open).await) })
+            Box::pin(async move { mcp_result(port.mcp_sign_in(input, open, deep_link).await) })
         });
         let ended = error_result(&text("error.backend.mcpSignInAbandonedGeneric"));
         let target = Target::Mcp { url: url.clone(), sign_ins: Arc::clone(sign_ins) };
@@ -589,17 +604,18 @@ pub async fn route_sign_in_relay(
         let flow = relay.start_account(&request.member.id, provider, account_id, accounts)?;
         return Ok(Some(RouteAnswer::Json(200, flow)));
     }
-    if !matches!(path, MCP_START | PROVIDER_START | LINK_START | STATUS | COMPLETE | CANCEL) {
+    if !matches!(path, MCP_START | MCP_DEEP_LINK_START | PROVIDER_START | LINK_START | STATUS | COMPLETE | CANCEL) {
         return Ok(None);
     }
-    if !relay.served() || !request.has(SIGN_IN_RELAY_CAPABILITY) {
+    let deep_link = path == MCP_DEEP_LINK_START;
+    if !relay.served() || !request.has(SIGN_IN_RELAY_CAPABILITY) || (deep_link && !request.has(SIGN_IN_RELAY_DEEP_LINK_CAPABILITY)) {
         return Err(unsupported());
     }
-    let starts = matches!(path, MCP_START | PROVIDER_START | LINK_START);
+    let starts = matches!(path, MCP_START | MCP_DEEP_LINK_START | PROVIDER_START | LINK_START);
     if starts && !ports.serves_all(relay) {
         return Err(unsupported());
     }
-    let member_route = matches!(path, MCP_START | STATUS | COMPLETE | CANCEL);
+    let member_route = matches!(path, MCP_START | MCP_DEEP_LINK_START | STATUS | COMPLETE | CANCEL);
     let access = if member_route {
         require_mcp_access(request, ports.owners)?
     } else {
@@ -609,7 +625,7 @@ pub async fn route_sign_in_relay(
     let body = request.body()?;
     let member = &request.member.id;
     let answer = match path {
-        MCP_START => {
+        MCP_START | MCP_DEEP_LINK_START => {
             let Some(app) = ports.app else { return Err(unsupported()) };
             let config = body.get("config").and_then(Value::as_object).filter(|_| body.len() == 1);
             let config = config.ok_or_else(|| HttpError::new(400, "Invalid MCP server.".to_owned()))?;
@@ -622,7 +638,8 @@ pub async fn route_sign_in_relay(
                 access.require_own_address(servers.as_array().map_or(&[][..], Vec::as_slice), &url)?;
             }
             let page_key = ports.owners.map_or_else(|| url.clone(), |owners| owners.sign_in_key(&url));
-            relay.start_mcp(member, Value::Object(body.clone()), url, page_key).await?
+            let redirect = deep_link.then(|| MCP_OAUTH_REDIRECT_URL.to_owned());
+            relay.start_mcp(member, Value::Object(body.clone()), url, page_key, redirect).await?
         }
         PROVIDER_START => {
             let provider = body.get("provider").and_then(Value::as_str);

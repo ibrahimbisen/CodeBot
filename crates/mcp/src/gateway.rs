@@ -448,25 +448,27 @@ impl McpGateway {
 
     /// `test({ config }, options)`: `{ toolCount, error }`.
     pub async fn test(&self, config: &McpServerConfig, options: TestOptions) -> Result<(u64, Option<String>), Failure> {
-        self.test_with(config, options, None).await
+        self.test_with(config, options, None, None).await
     }
 
     /// `test({ config }, { ...options, open })`: an interactive test signs in with `open` (the gateway's browser when
-    /// it is `None`).
+    /// it is `None`). `deep_link` is the `codebot://` retry of a page that `open` shows on another device.
     async fn test_with(
         &self,
         config: &McpServerConfig,
         options: TestOptions,
         open: Option<Opener>,
+        deep_link: Option<String>,
     ) -> Result<(u64, Option<String>), Failure> {
         let config = normalize_mcp_config(config);
         if let Some(error) = mcp_config_error(&config) {
             return Err(Failure::error(error));
         }
         if options.interactive {
-            // The browser of this computer gets the `codebot://` retry; a page that a caller opens does not.
+            // The browser of this computer gets the `codebot://` retry; a page that a caller opens gets the retry
+            // that the caller gives (`deepLinkRedirectUrl`).
             let (open, deep_link) = match open {
-                Some(open) => (Some(open), None),
+                Some(open) => (Some(open), deep_link),
                 None => match &self.inner.options.oauth {
                     Some(oauth) => (Some(oauth.default_opener()), oauth.deep_link()),
                     None => (None, None),
@@ -603,16 +605,17 @@ impl McpGateway {
         call_mcp_server_tool(config, name, arguments, &self.tool_runtimes(), oauth, &self.inner.options.probe).await
     }
 
-    /// `signIn(input, open)`: the interactive test (the page opens with `open`, else in the browser of this computer),
-    /// then the sign-in failure of the address.
+    /// `signIn(input, open, deepLinkRedirectUrl)`: the interactive test (the page opens with `open`, else in the
+    /// browser of this computer), then the sign-in failure of the address. `deep_link` applies only with `open`.
     pub async fn sign_in(
         &self,
         config: &McpServerConfig,
         open: Option<Opener>,
+        deep_link: Option<String>,
     ) -> Result<(u64, Option<String>), Failure> {
         let options =
             TestOptions { interactive: true, stored_credentials: false, sign_in_place: Some(SignInPlace::Here) };
-        let (tool_count, error) = self.test_with(config, options, open).await?;
+        let (tool_count, error) = self.test_with(config, options, open, deep_link).await?;
         let resource = mcp_oauth_account_key(&config.url);
         let enabled = self.servers().list_enabled()?;
         let in_use = resource.as_ref().is_some_and(|resource| {

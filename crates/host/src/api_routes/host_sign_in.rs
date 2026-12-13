@@ -40,8 +40,9 @@ pub trait TeamHostSignIns: Send + Sync {
     fn provider_sign_in(&self, provider: &str, open: OpenPage) -> BoxFuture<'static, Result<(), String>>;
     /// `cancelProviderSignIn(provider)`.
     fn cancel_provider_sign_in(&self, provider: &str) -> BoxFuture<'static, Result<(), ServiceFailure>>;
-    /// `signInMcpServer(input, openPage)`: the `McpTestResult` (`{ toolCount, error }`).
-    fn mcp_sign_in(&self, input: Value, open: OpenPage) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
+    /// `signInMcpServer(input, openPage, deepLinkRedirectUrl)`: the `McpTestResult` (`{ toolCount, error }`).
+    /// `deep_link` is the `codebot://` retry that the device of the relayed page receives.
+    fn mcp_sign_in(&self, input: Value, open: OpenPage, deep_link: Option<String>) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
     /// `cancelMcpSignIn({ url })`.
     fn cancel_mcp_sign_in(&self, url: &str) -> BoxFuture<'static, ()>;
     /// `receiveMcpGrant(state, code)`: the code of a relayed MCP sign-in page; `code` is registered as a secret first.

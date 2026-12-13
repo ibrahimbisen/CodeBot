@@ -300,22 +300,24 @@ pub async fn sign_in_mcp_server(
     _deep_link_redirect_url: Option<&str>,
 ) -> AgentResult<Value> {
     let config = input_config(input)?;
-    Ok(test_result(gateway(host).sign_in(&config, None).await.map_err(failed)?))
+    Ok(test_result(gateway(host).sign_in(&config, None, None).await.map_err(failed)?))
 }
 
-/// `signInMcpServer({ config }, openPage)` for a sign-in that a peer starts on this host: the sign-in page opens
-/// with `open_page` (a private tab of the host).
+/// `signInMcpServer({ config }, openPage, deepLinkRedirectUrl)` for a sign-in that a peer starts on this host: the
+/// sign-in page opens with `open_page` (a private tab of the host, or the peer's device for the relay).
+/// `deep_link` is the `codebot://` retry that the peer's device receives (`sign-in-relay-deep-link-v1`).
 pub async fn sign_in_mcp_server_on_host(
     host: &AgentHost,
     input: &Value,
     open_page: codebot_app_services::OpenExternal,
+    deep_link: Option<String>,
 ) -> AgentResult<Value> {
     let config = input_config(input)?;
     let open: Opener = Arc::new(move |url: String| {
         let open_page = Arc::clone(&open_page);
         Box::pin(async move { open_page(url).await.map_err(|error| error.message) })
     });
-    Ok(test_result(gateway(host).sign_in(&config, Some(open)).await.map_err(failed)?))
+    Ok(test_result(gateway(host).sign_in(&config, Some(open), deep_link).await.map_err(failed)?))
 }
 
 /// `signOutMcpServer({ mcpServerId })`.
