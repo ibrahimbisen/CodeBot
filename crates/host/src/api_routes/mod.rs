@@ -18,6 +18,7 @@ use serde_json::{Map, Value};
 
 use crate::texts::{is_fixed_source_text, text};
 
+pub mod admin_tools;
 pub mod agent_view;
 pub mod agents;
 pub mod app_calls;
@@ -224,6 +225,17 @@ impl RouteServices {
             if app.has("projects:list") {
                 served.extend(projects::CAPABILITIES.iter().filter(|name| **name != projects::EXPLORER_CAPABILITY).map(|name| (*name).to_string()));
             }
+            if app.has("agent:admin:list-skills") {
+                served.insert(admin_tools::SKILLS_CAPABILITY.to_string());
+            }
+            if app.has("servers:mcp:list") {
+                served.insert(admin_tools::MCP_CAPABILITY.to_string());
+                served.insert(admin_tools::MCP_MANY_CAPABILITY.to_string());
+            }
+            if app.has("storage:get-usage") {
+                served.insert(admin_tools::STORAGE_CAPABILITY.to_string());
+                served.insert(admin_tools::STORAGE_DISK_CAPABILITY.to_string());
+            }
             if app.has("explorer:roots") {
                 served.insert(projects::EXPLORER_CAPABILITY.to_string());
             }
@@ -284,6 +296,17 @@ impl RouteServices {
         }
         let prefs = self.member_prefs.get();
         let events = self.events.get();
+        let app = self.app.get();
+        if let Some(answer) = admin_tools::route_mcp(request, app).await? {
+            return Ok(Some(answer));
+        }
+        let channel_visible = async |channel_id: &str| channels::require_visible_channel(request, self.chat_agents.get(), view, channel_id).await;
+        if let Some(answer) = admin_tools::route_storage(request, app, view, channel_visible).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = admin_tools::route_skills(request, app, view).await? {
+            return Ok(Some(answer));
+        }
         if let Some(answer) = member_prefs::route_sidebar_folders(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }

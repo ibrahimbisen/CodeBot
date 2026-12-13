@@ -107,6 +107,22 @@ impl Channels<'_> {
     }
 }
 
+/// `requireVisibleChannel(channels, channelId, hiddenAgentIds)` for another route group (the member's view; an owner
+/// or admin sees every channel).
+pub async fn require_visible_channel(
+    request: &RouteRequest<'_>,
+    agents: Option<&Arc<dyn TeamAgentApi>>,
+    view: &AgentView,
+    channel_id: &str,
+) -> Result<(), HttpError> {
+    let Some(agents) = agents else { return Ok(()) };
+    if can_administer_server(Some(request.member.role)) || view.hidden.is_empty() {
+        return Ok(());
+    }
+    let channels = Channels { agents, caller: Caller::of(request.member) };
+    channels.require_visible(channel_id, &view.hidden).await.map(|_| ())
+}
+
 /// `routeChannels`; `None` when no route matches.
 pub async fn route_channels(
     request: &RouteRequest<'_>,
