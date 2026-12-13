@@ -159,7 +159,16 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
 - Agent administration: create, duplicate, delete, update, the agent picture, memories
   (`agent-memories-v1`) and routines.
 - Channels (`channel-chats-v1`, `channel-delete-v1`, `channel-picture-v1`, `channel-task-cancel-v1`) with
-  the channel memories and routines.
+  the channel memories and routines. A channel page fits in one WebRTC frame, and long peer instructions
+  are cut (`channel-page-tasks-v1`, `channel-task-waits-v1`).
+- Queue edits (`queue-edit-v1`, `queue-window-v1`): edit, cancel, steer, update and reorder.
+- Threads and tasks: start, reads, mark read, branch, and the task conversation.
+- Per-member settings: notification levels (`agent-notification-levels-v1`), sidebar pins
+  (`sidebar-pins-v1`) and sidebar folders (`sidebar-folders-v1`).
+- Projects (`projects-v1`) and the file explorer (`explorer-v1`). A member sees only the projects and the
+  agents that the member owns, and new folders go in `Member projects/<member id>`.
+- Skills, MCP servers and storage. Skills and MCP servers are for admins only. A member sees only the
+  storage of visible agents.
 - Workflows, the vault, the host settings (time zone, personality, turn limits, Signal home) and the host
   name.
 
@@ -169,9 +178,9 @@ are checked. A member does not see an agent with access "none", or a channel wit
 answers or live events.
 
 The Mac does not serve yet (the capability is not listed, so the clients hide the feature): push
-notifications and Live Activities, the browser, remote screen, projects, the file explorer, MCP,
-providers administration, skills, storage, the per-member stores (notification levels, sidebar pins,
-folders), queue edits, threads and tasks.
+notifications and Live Activities, the browser, remote screen, providers administration, MCP access for
+members (`mcp-member-access-v1`), the storage of channels and user files, and the agent, channel and
+library folders of a member.
 
 ### The Mac as a client
 
