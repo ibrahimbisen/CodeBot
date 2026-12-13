@@ -307,6 +307,13 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
+    /// `signInProviderOnHost(provider, openPage)`: the sign-in that a peer starts on this host (Team API
+    /// `provider-host-sign-in-v1`); `open_page` shows the sign-in page in a private tab of the host. Ends when the
+    /// sign-in ends; a failure has the text to show.
+    async fn sign_in_provider_on_host(&self, provider: &str, open_page: OpenExternal) -> Result<(), ServiceError> {
+        not_ready()
+    }
+
     /// `refreshProviders({ automatic }): AgentStatus`.
     async fn refresh_providers(&self, automatic: bool) -> Result<Value, ServiceError> {
         not_ready()
@@ -501,6 +508,12 @@ pub trait AgentService: Send + Sync {
         input: Value,
         deep_link_redirect_url: Option<&str>,
     ) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
+    /// `signInMcpServer(input, openPage)` for a sign-in that a peer starts on this host (Team API
+    /// `mcp-sign-in-v1`): `open_page` shows the sign-in page in a private tab of the host.
+    async fn sign_in_mcp_server_on_host(&self, input: Value, open_page: OpenExternal) -> Result<Value, ServiceError> {
         not_ready()
     }
 

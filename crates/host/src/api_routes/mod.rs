@@ -29,6 +29,7 @@ pub mod hidden_view;
 pub mod markers;
 pub mod host_identity;
 pub mod host_settings;
+pub mod host_sign_in;
 pub mod member_prefs;
 pub mod message_cut;
 pub mod projects;
@@ -178,7 +179,9 @@ pub struct RouteServices {
     live_activity: OnceLock<Arc<dyn push::TeamLiveActivity>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
-    mcp_sign_ins: Arc<admin_tools::McpSignInRuns>,
+    mcp_sign_ins: Arc<host_sign_in::HostSignInPages>,
+    host_sign_ins: OnceLock<Arc<dyn host_sign_in::TeamHostSignIns>>,
+    provider_sign_in_pages: Arc<host_sign_in::HostSignInPages>,
 }
 
 impl RouteServices {
@@ -230,6 +233,17 @@ impl RouteServices {
     /// `options.storage.usage` with a file filter.
     pub fn set_storage(&self, storage: Arc<dyn admin_tools::TeamStorage>) {
         let _ = self.storage.set(storage);
+    }
+
+    /// `options.providerHostSignIns` and the page opener of `options.mcpHostSignIns`: the sign-ins that a peer starts
+    /// on the host, with their page in a private tab.
+    pub fn set_host_sign_ins(&self, sign_ins: Arc<dyn host_sign_in::TeamHostSignIns>) {
+        let _ = self.host_sign_ins.set(sign_ins);
+    }
+
+    /// The browser of the host for the sign-in pages.
+    fn sign_in_browser(&self) -> Option<&Arc<dyn browser::TeamBrowser>> {
+        self.browser.get().map(|gateway| gateway.port())
     }
 
     /// `options.browser` and `options.browserView`: the browser routes and the live view sessions.
@@ -376,6 +390,9 @@ impl RouteServices {
         if self.provider_settings.get().is_some() {
             served.extend(provider_settings::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
+        if self.host_sign_ins.get().is_some() && self.browser.get().is_some() {
+            served.insert(host_sign_in::PROVIDER_HOST_SIGN_IN_CAPABILITY.to_string());
+        }
         if self.push.get().is_some() {
             served.extend(push::CAPABILITIES.iter().map(|name| (*name).to_string()));
             if self.workflows.get().is_some() {
@@ -469,7 +486,19 @@ impl RouteServices {
         if let Some(answer) = admin_tools::route_mcp_sign_in_app(request, app, self.mcp_owners.get()).await? {
             return Ok(Some(answer));
         }
-        if let Some(answer) = admin_tools::route_mcp_sign_in(request, app, self.mcp_owners.get(), &self.mcp_sign_ins).await? {
+        let mcp_pages = admin_tools::McpSignInPages {
+            pages: &self.mcp_sign_ins,
+            sign_ins: self.host_sign_ins.get(),
+            browser: self.sign_in_browser(),
+        };
+        if let Some(answer) = admin_tools::route_mcp_sign_in(request, app, self.mcp_owners.get(), mcp_pages).await? {
+            return Ok(Some(answer));
+        }
+        let provider_sign_ins = self.host_sign_ins.get();
+        let pages = &self.provider_sign_in_pages;
+        if let Some(answer) =
+            host_sign_in::route_provider_host_sign_in(request, provider_sign_ins, self.sign_in_browser(), pages).await?
+        {
             return Ok(Some(answer));
         }
         let storage_views = admin_tools::StorageViews {

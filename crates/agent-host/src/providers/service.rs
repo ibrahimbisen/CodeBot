@@ -134,3 +134,91 @@ async fn claude_key_changed(host: &Arc<AgentHost>) -> AgentResult<Value> {
     limits.credential_changed("claude", Some(CLAUDE_API_KEY_ACCOUNT_ID));
     Ok(status)
 }
+
+/// `openExternal` of the caller as the runtime's page opener.
+fn page_opener(open: codebot_app_services::OpenExternal) -> super::runtime::OpenPage {
+    Arc::new(move |url: String| {
+        let open = Arc::clone(&open);
+        Box::pin(async move { open(url).await.map_err(|error| error.message) })
+    })
+}
+
+/// `setProviderOn(provider, on)`.
+pub async fn set_provider_on(host: &AgentHost, provider: &str, on: bool) -> AgentResult<Value> {
+    let provider = provider.to_string();
+    on_agent_thread(host, move |host| async move { Ok(host.providers().set_provider_on(&provider, on).await?) }).await
+}
+
+/// `refreshProviders({ automatic })`.
+pub async fn refresh_providers(host: &AgentHost, automatic: bool) -> AgentResult<Value> {
+    on_agent_thread(host, move |host| async move { Ok(host.providers().refresh_providers(automatic).await?) }).await
+}
+
+/// `connectProvider(provider, openExternal, region)`.
+pub async fn connect_provider(
+    host: &AgentHost,
+    provider: &str,
+    open: codebot_app_services::OpenExternal,
+    region: &str,
+) -> AgentResult<Value> {
+    let (provider, region) = (provider.to_string(), region.to_string());
+    let open = page_opener(open);
+    on_agent_thread(host, move |host| async move {
+        Ok(host.providers().connect_provider(&provider, open, &region).await?)
+    })
+    .await
+}
+
+/// `signInProviderOnHost(provider, openPage)`.
+pub async fn sign_in_provider_on_host(
+    host: &AgentHost,
+    provider: &str,
+    open: codebot_app_services::OpenExternal,
+) -> AgentResult<()> {
+    let provider = provider.to_string();
+    let open = page_opener(open);
+    on_agent_thread(host, move |host| async move {
+        Ok(host.providers().sign_in_provider_on_host(&provider, open).await?)
+    })
+    .await
+}
+
+/// `cancelProviderSignIn(provider)`.
+pub async fn cancel_provider_sign_in(host: &AgentHost, provider: &str) -> AgentResult<Value> {
+    let provider = provider.to_string();
+    on_agent_thread(host, move |host| async move { Ok(host.providers().cancel_provider_sign_in(&provider).await?) })
+        .await
+}
+
+/// `startProviderCodeLogin(provider, onThisComputer)`.
+pub async fn start_provider_code_login(host: &AgentHost, provider: &str, on_this_computer: bool) -> AgentResult<Value> {
+    let provider = provider.to_string();
+    on_agent_thread(host, move |host| async move {
+        Ok(host.providers().start_provider_code_login(&provider, on_this_computer).await?)
+    })
+    .await
+}
+
+/// `submitProviderCodeLogin(provider, code)`.
+pub async fn submit_provider_code_login(host: &AgentHost, provider: &str, code: &str) -> AgentResult<Value> {
+    let (provider, code) = (provider.to_string(), code.to_string());
+    on_agent_thread(host, move |host| async move { Ok(host.providers().submit_provider_code_login(&provider, &code)?) })
+        .await
+}
+
+/// `cancelProviderCodeLogin(provider)`.
+pub async fn cancel_provider_code_login(host: &AgentHost, provider: &str) -> AgentResult<Value> {
+    let provider = provider.to_string();
+    on_agent_thread(host, move |host| async move {
+        Ok(host.providers().cancel_provider_code_login(&provider).await?)
+    })
+    .await
+}
+
+/// `signInCodexWithApiKey(apiKey)`: `changeProviderCredential("codex", () => saveCodexApiKey(apiKey))`.
+pub async fn sign_in_codex_with_api_key(host: &AgentHost, api_key: &str) -> AgentResult<Value> {
+    let runtime = Arc::clone(host.providers());
+    let key = api_key.to_string();
+    let write: CredentialWrite = Box::pin(async move { runtime.save_codex_api_key(&key).await.map_err(|error| error.message()) });
+    change_provider_credential(host, "codex", write).await
+}

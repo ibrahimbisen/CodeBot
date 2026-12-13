@@ -76,6 +76,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         levels: crate::channels::servers::notification_levels(context),
         host: crate::channels::agent::host(context),
     }));
+    routes.set_host_sign_ins(Arc::new(HostSignIns(context.services.clone())));
     let agents = super::team_routes::AppAgents {
         services: context.services.clone(),
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
@@ -1483,6 +1484,70 @@ impl codebot_host::api_routes::provider_settings::TeamProviderSettings for Provi
                     Ok(json!({ "provider": state["preferredProvider"], "model": state["preferredModel"] }))
                 }
             }
+        })
+    }
+}
+
+/// `service.signInProviderOnHost` and `service.signInMcpServer` for the sign-ins that a peer starts on this host
+/// (`provider-host-sign-in-v1`, `mcp-sign-in-v1`). The sign-in page opens in a private tab of the host.
+struct HostSignIns(AppServices);
+
+/// The page opener of the routes as the opener of the agent service.
+fn host_page_opener(open: codebot_host::api_routes::host_sign_in::OpenPage) -> codebot_app_services::OpenExternal {
+    Arc::new(move |url: String| {
+        let open = Arc::clone(&open);
+        Box::pin(async move { open(url).await.map_err(codebot_app_services::ServiceError::new) })
+    })
+}
+
+impl codebot_host::api_routes::host_sign_in::TeamHostSignIns for HostSignIns {
+    fn is_provider(&self, provider: &str) -> bool {
+        codebot_provider_admin::handlers::parse_provider_id(&json!(provider)).is_ok()
+    }
+
+    fn ended_text(&self, provider: &str) -> String {
+        codebot_agent_host::providers::runtime::with_provider("error.provider.hostSignInEnded", provider)
+    }
+
+    fn provider_sign_in(
+        &self,
+        provider: &str,
+        open: codebot_host::api_routes::host_sign_in::OpenPage,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        let services = self.0.clone();
+        let provider = provider.to_owned();
+        Box::pin(async move {
+            services
+                .agents()
+                .sign_in_provider_on_host(&provider, host_page_opener(open))
+                .await
+                .map_err(|error| codebot_provider_admin::secrets::redact(&error.message))
+        })
+    }
+
+    fn cancel_provider_sign_in(&self, provider: &str) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let provider = provider.to_owned();
+        Box::pin(async move {
+            services.agents().cancel_provider_sign_in(&provider).await.map(|_| ()).map_err(|error| {
+                ServiceFailure::Conflict(codebot_provider_admin::secrets::redact(&error.message))
+            })
+        })
+    }
+
+    fn mcp_sign_in(
+        &self,
+        input: Value,
+        open: codebot_host::api_routes::host_sign_in::OpenPage,
+    ) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let services = self.0.clone();
+        Box::pin(async move {
+            let input = crate::agent_groups::mcp_inputs::server(&input).map_err(ServiceFailure::Input)?;
+            services
+                .agents()
+                .sign_in_mcp_server_on_host(input, host_page_opener(open))
+                .await
+                .map_err(|error| ServiceFailure::Failed(codebot_provider_admin::secrets::redact(&error.message)))
         })
     }
 }

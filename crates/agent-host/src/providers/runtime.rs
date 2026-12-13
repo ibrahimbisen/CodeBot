@@ -4,8 +4,10 @@
 //! `.await`, and its reactions (timers, client events, background work) go to the [`Spawner`] (the agent thread in the
 //! app), so the TS order of state changes and events holds. Method names keep the TS names in snake case.
 //!
+//! The sign-in flows (`CodexLoginFlow`, `CliLoginFlow`) are in [`sign_in`].
+//!
 //! Not here yet (each keeps the answer of a runtime without the part): the person accounts (`ProviderAccounts`: no
-//! `accounts` rows), the sign-in flows (`CodexLoginFlow`, `CliLoginFlow`), the usage reads (`usage`, `#refreshUsage`),
+//! `accounts` rows), the usage reads (`usage`, `#refreshUsage`),
 //! the Workspace only processes of locked agents (`#confined`), the restarts and CLI updates that wait for idle, and the
 //! model source of Codex (`modelSource`).
 mod usage;
@@ -390,7 +392,7 @@ fn label(provider: &str) -> &'static str {
     drivers::provider_name(provider)
 }
 
-pub(crate) fn with_provider(key: &str, provider: &str) -> String {
+pub fn with_provider(key: &str, provider: &str) -> String {
     text_with(key, &[("provider", Param::Text(label(provider)))])
 }
 
@@ -498,6 +500,8 @@ pub trait CliLookup: Send + Sync {
 }
 
 mod side_client;
+mod sign_in;
+pub use sign_in::{OpenPage, normalize_pasted_code};
 
 /// The CLI lookup of the app: the login shell's `PATH`, the copy in the app, the usual install folders.
 pub struct SystemCli;
@@ -547,6 +551,8 @@ pub struct ProviderRuntime {
     /// The kept usage readings (`usage.rs`) and the direct reads of OpenCode and Kimi.
     usage: Mutex<usage::UsageState>,
     own_reads: RwLock<Arc<dyn usage::OwnUsageReads>>,
+    /// The sign-ins that run now (`#codexLogin`, `#cliLogin`).
+    sign_ins: sign_in::SignIns,
 }
 
 impl ProviderRuntime {
@@ -628,6 +634,7 @@ impl ProviderRuntime {
             described: Mutex::new(Vec::new()),
             usage: Mutex::new(usage::UsageState::default()),
             own_reads: RwLock::new(Arc::new(usage::NetworkUsageReads)),
+            sign_ins: sign_in::SignIns::default(),
         })
     }
 
@@ -3152,6 +3159,7 @@ impl ProviderRuntime {
                     state.echo_readers.remove(&client.id);
                     state.host_reads.remove(&client.id);
                 }
+                self.codex_login_client_exited(client);
                 let error = if process_exit {
                     ProviderError::Client(ClientFailure::ProcessExit { message, detail })
                 } else {
@@ -3300,6 +3308,7 @@ impl ProviderRuntime {
                 }
             }
             CUSTOM_AGENT_MODELS_LISTED => self.relist_late_models(client),
+            "account/login/completed" => self.complete_codex_login(client, params),
             _ => {}
         }
     }
@@ -3902,6 +3911,7 @@ impl ProviderRuntime {
 
     /// `dispose()`: stops the timers and gives the clients to stop.
     pub fn dispose(&self) -> Vec<Arc<ClientHandle>> {
+        self.dispose_sign_ins();
         let mut state = self.state();
         state.disposals += 1;
         for (_, timer) in state.restart_timers.drain() {

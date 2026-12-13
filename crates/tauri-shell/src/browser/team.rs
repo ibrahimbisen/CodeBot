@@ -61,6 +61,18 @@ impl TeamBrowser for TeamPort {
         })
     }
 
+    fn open_private(&self, url: String) -> BoxFuture<'_, Result<String, ServiceFailure>> {
+        self.run(move |service| async move {
+            let tab = service.open_private(&url).await?;
+            Ok(tab.get("id").and_then(Value::as_str).unwrap_or_default().to_string())
+        })
+    }
+
+    fn private_tab(&self, tab_id: String) -> BoxFuture<'_, Option<String>> {
+        let found = self.run(move |service| async move { Ok(service.private_tab(&tab_id)) });
+        Box::pin(async move { found.await.ok().flatten() })
+    }
+
     fn control_state(&self) -> BoxFuture<'_, Value> {
         self.read(BrowserApp::control_state)
     }

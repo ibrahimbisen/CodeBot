@@ -110,6 +110,15 @@ pub trait TeamBrowser: Send + Sync {
     fn private_tabs(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async { Vec::new() })
     }
+    /// `openPrivate(url)`: a private tab (its own browser context, not saved) with a sign-in page of the host; the
+    /// tab's id.
+    fn open_private(&self, _url: String) -> BoxFuture<'_, Result<String, ServiceFailure>> {
+        Box::pin(async { Err(ServiceFailure::Failed("The browser cannot open a private tab.".to_string())) })
+    }
+    /// `privateTab(tabId)`: the last open tab of the tab's private group (a sign-in page can move to a popup).
+    fn private_tab(&self, _tab_id: String) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { None })
+    }
     /// `getDisplayState()`: `{ tabs, activeTabId }`.
     fn display_state(&self) -> BoxFuture<'_, Value>;
     /// `getControlState()`: `{ sessions }`.

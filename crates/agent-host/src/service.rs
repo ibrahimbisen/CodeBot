@@ -259,6 +259,14 @@ impl AgentService for AgentHost {
         Ok(crate::service_parts::mcp::sign_in_mcp_server(self, &input, deep_link_redirect_url).await?)
     }
 
+    async fn sign_in_mcp_server_on_host(
+        &self,
+        input: Value,
+        open_page: codebot_app_services::OpenExternal,
+    ) -> Result<Value, ServiceError> {
+        Ok(crate::service_parts::mcp::sign_in_mcp_server_on_host(self, &input, open_page).await?)
+    }
+
     async fn sign_out_mcp_server(&self, input: Value) -> Result<Vec<Value>, ServiceError> {
         Ok(crate::service_parts::mcp::sign_out_mcp_server(self, &input)?)
     }
@@ -398,6 +406,51 @@ impl AgentService for AgentHost {
 
     async fn refresh_provider(&self, provider: &str) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::refresh_provider(self, provider).await?)
+    }
+
+    async fn set_provider_on(&self, provider: &str, on: bool) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::set_provider_on(self, provider, on).await?)
+    }
+
+    async fn refresh_providers(&self, automatic: bool) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::refresh_providers(self, automatic).await?)
+    }
+
+    async fn connect_provider(
+        &self,
+        provider: &str,
+        open_external: codebot_app_services::OpenExternal,
+        region: &str,
+    ) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::connect_provider(self, provider, open_external, region).await?)
+    }
+
+    async fn sign_in_provider_on_host(
+        &self,
+        provider: &str,
+        open_page: codebot_app_services::OpenExternal,
+    ) -> Result<(), ServiceError> {
+        Ok(crate::providers::service::sign_in_provider_on_host(self, provider, open_page).await?)
+    }
+
+    async fn cancel_provider_sign_in(&self, provider: &str) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::cancel_provider_sign_in(self, provider).await?)
+    }
+
+    async fn start_provider_code_login(&self, provider: &str, on_this_computer: bool) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::start_provider_code_login(self, provider, on_this_computer).await?)
+    }
+
+    async fn submit_provider_code_login(&self, provider: &str, code: &str) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::submit_provider_code_login(self, provider, code).await?)
+    }
+
+    async fn cancel_provider_code_login(&self, provider: &str) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::cancel_provider_code_login(self, provider).await?)
+    }
+
+    async fn sign_in_codex_with_api_key(&self, api_key: &str) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::sign_in_codex_with_api_key(self, api_key).await?)
     }
 
     async fn project_providers_on(&self) -> Result<Vec<String>, ServiceError> {

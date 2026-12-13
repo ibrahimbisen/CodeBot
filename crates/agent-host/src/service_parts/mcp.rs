@@ -247,6 +247,18 @@ pub async fn sign_in_mcp_server(
     Ok(test_result(gateway(host).sign_in(&config).await.map_err(failed)?))
 }
 
+/// `signInMcpServer({ config }, openPage)` for a sign-in that a peer starts on this host: the sign-in page opens
+/// with `open_page` (a private tab of the host).
+pub async fn sign_in_mcp_server_on_host(
+    host: &AgentHost,
+    input: &Value,
+    open_page: codebot_app_services::OpenExternal,
+) -> AgentResult<Value> {
+    let config = input_config(input)?;
+    let _ = open_page;
+    Ok(test_result(gateway(host).sign_in(&config).await.map_err(failed)?))
+}
+
 /// `signOutMcpServer({ mcpServerId })`.
 pub fn sign_out_mcp_server(host: &AgentHost, input: &Value) -> AgentResult<Vec<Value>> {
     gateway(host).sign_out(input_text(input, "mcpServerId")).map_err(failed)

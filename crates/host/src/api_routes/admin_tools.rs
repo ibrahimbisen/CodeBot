@@ -415,68 +415,50 @@ pub async fn route_mcp_sign_in_app(
 
 /// `MCP_SIGN_IN_CAPABILITY`.
 pub const MCP_SIGN_IN_CAPABILITY: &str = "mcp-sign-in-v1";
-const MCP_SIGN_IN_RESULT_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
 const MCP_SIGN_IN_ERROR_LIMIT: usize = 2_000;
 
-struct McpSignInRun {
-    run: u64,
-    result: Option<Value>,
-    task: Option<tokio::task::JoinHandle<()>>,
+/// The pages of the MCP sign-ins (`McpHostSignIns`): the runs by sign-in key, the app's sign-in with a page opener,
+/// and the browser of the host whose private tabs show the pages.
+pub struct McpSignInPages<'a> {
+    pub pages: &'a Arc<super::host_sign_in::HostSignInPages>,
+    pub sign_ins: Option<&'a Arc<dyn super::host_sign_in::TeamHostSignIns>>,
+    pub browser: Option<&'a Arc<dyn super::browser::TeamBrowser>>,
 }
 
-/// `McpHostSignIns` (`HostSignInPages`): the sign-ins that peers started on the host, by sign-in key. The Rust MCP
-/// gateway opens no sign-in page, so `tabId` stays `null`.
-#[derive(Default)]
-pub struct McpSignInRuns {
-    runs: std::sync::Mutex<std::collections::HashMap<String, McpSignInRun>>,
-    next: std::sync::atomic::AtomicU64,
-}
-
-impl McpSignInRuns {
-    fn runs(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, McpSignInRun>> {
-        self.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The result of a finished MCP sign-in run (`resultOf(exit)`).
+fn mcp_result(result: Result<Value, ServiceFailure>) -> Value {
+    match result {
+        Ok(result) => json!({
+            "toolCount": result.get("toolCount").and_then(Value::as_u64).unwrap_or(0),
+            "error": result.get("error").and_then(Value::as_str).map(limit_error),
+        }),
+        Err(failure) => json!({ "toolCount": 0, "error": limit_error(&failure.into_http().message) }),
     }
+}
 
-    fn start(self: &Arc<Self>, key: String, app: Arc<dyn TeamAppCalls>, input: Value) {
-        let run = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Some(old) = self.runs().insert(key.clone(), McpSignInRun { run, result: None, task: None })
-            && let Some(task) = old.task
-        {
-            task.abort();
-        }
-        let runs = Arc::clone(self);
-        let finish_key = key.clone();
-        let task = tokio::spawn(async move {
-            let result = match app.call("servers:mcp:sign-in", input).await {
-                Ok(result) => json!({
-                    "toolCount": result.get("toolCount").and_then(Value::as_u64).unwrap_or(0),
-                    "error": result.get("error").and_then(Value::as_str).map(limit_error),
-                }),
-                Err(failure) => json!({ "toolCount": 0, "error": limit_error(&failure.into_http().message) }),
-            };
-            if let Some(entry) = runs.runs().get_mut(&finish_key).filter(|entry| entry.run == run) {
-                entry.result = Some(result);
-                entry.task = None;
-            }
-            tokio::time::sleep(MCP_SIGN_IN_RESULT_KEPT).await;
-            let mut all = runs.runs();
-            if all.get(&finish_key).is_some_and(|entry| entry.run == run) {
-                all.remove(&finish_key);
-            }
+impl McpSignInPages<'_> {
+    /// `start(input)`: the sign-in runs in the background; its page opens in a private tab of the host when the app
+    /// has the page opener and a browser, else the app opens it as on a local sign-in.
+    fn start(&self, key: String, app: Arc<dyn TeamAppCalls>, input: Value) {
+        let sign_ins = self.sign_ins.cloned();
+        let browser = self.browser.cloned().filter(|_| sign_ins.is_some());
+        self.pages.start(key, browser, move |open| {
+            Box::pin(async move {
+                match (sign_ins, open) {
+                    (Some(sign_ins), Some(open)) => mcp_result(sign_ins.mcp_sign_in(input, open).await),
+                    _ => mcp_result(app.call("servers:mcp:sign-in", input).await),
+                }
+            })
         });
-        if let Some(entry) = self.runs().get_mut(&key).filter(|entry| entry.run == run && entry.result.is_none()) {
-            entry.task = Some(task);
-        }
     }
 
-    fn status(&self, key: &str) -> Value {
-        match self.runs().get(key) {
-            Some(entry) => json!({ "tabId": null, "result": entry.result }),
-            None => json!({
+    async fn status(&self, key: &str) -> Value {
+        self.pages.status(key, self.browser).await.unwrap_or_else(|| {
+            json!({
                 "tabId": null,
                 "result": { "toolCount": 0, "error": text("error.backend.mcpSignInAbandonedGeneric") },
-            }),
-        }
+            })
+        })
     }
 }
 
@@ -534,7 +516,7 @@ pub async fn route_mcp_sign_in(
     request: &RouteRequest<'_>,
     app: Option<&Arc<dyn TeamAppCalls>>,
     owners: Option<&Arc<dyn TeamMcpOwners>>,
-    runs: &Arc<McpSignInRuns>,
+    runs: McpSignInPages<'_>,
 ) -> Result<Option<RouteAnswer>, HttpError> {
     let path = request.path;
     let known = matches!(
@@ -562,8 +544,7 @@ pub async fn route_mcp_sign_in(
                 access.require_own_address(&servers, url)?;
             }
             let key = sign_in_key(owners, url);
-            let running = runs.runs().get(&key).is_some_and(|run| run.result.is_none());
-            if running {
+            if runs.pages.running(&key) {
                 app.call("servers:mcp:cancel-sign-in", json!({ "url": url })).await.map_err(http)?;
             }
             runs.start(key, Arc::clone(app), Value::Object(body.clone()));
@@ -574,7 +555,7 @@ pub async fn route_mcp_sign_in(
             if let Some(access) = &access {
                 access.require_visible_address(&servers, &url)?;
             }
-            Ok(Some(RouteAnswer::Json(200, runs.status(&sign_in_key(owners, &url)))))
+            Ok(Some(RouteAnswer::Json(200, runs.status(&sign_in_key(owners, &url)).await)))
         }
         "/v1/admin/mcp-servers/sign-in/cancel" => {
             let url = sign_in_url(&body)?;
