@@ -145,6 +145,7 @@ pub struct RouteServices {
     app: OnceLock<Arc<dyn app_calls::TeamAppCalls>>,
     member_prefs: OnceLock<Arc<dyn app_calls::TeamMemberPrefs>>,
     events: OnceLock<app_calls::TeamEvents>,
+    mcp_owners: OnceLock<Arc<dyn admin_tools::TeamMcpOwners>>,
 }
 
 impl RouteServices {
@@ -186,6 +187,11 @@ impl RouteServices {
     /// `options.agentNotificationLevels` and `options.sidebarPins`.
     pub fn set_member_prefs(&self, prefs: Arc<dyn app_calls::TeamMemberPrefs>) {
         let _ = self.member_prefs.set(prefs);
+    }
+
+    /// `options.mcpServerOwners` with `options.mcpAccess`.
+    pub fn set_mcp_owners(&self, owners: Arc<dyn admin_tools::TeamMcpOwners>) {
+        let _ = self.mcp_owners.set(owners);
     }
 
     /// Where the route groups send their events (the server's event sockets).
@@ -240,6 +246,9 @@ impl RouteServices {
             if app.has("servers:mcp:list") {
                 served.insert(admin_tools::MCP_CAPABILITY.to_string());
                 served.insert(admin_tools::MCP_MANY_CAPABILITY.to_string());
+                if self.mcp_owners.get().is_some() {
+                    served.insert(admin_tools::MCP_MEMBER_ACCESS_CAPABILITY.to_string());
+                }
             }
             if app.has("storage:get-usage") {
                 served.insert(admin_tools::STORAGE_CAPABILITY.to_string());
@@ -306,7 +315,7 @@ impl RouteServices {
         let prefs = self.member_prefs.get();
         let events = self.events.get();
         let app = self.app.get();
-        if let Some(answer) = admin_tools::route_mcp(request, app).await? {
+        if let Some(answer) = admin_tools::route_mcp(request, app, self.mcp_owners.get()).await? {
             return Ok(Some(answer));
         }
         let channel_visible = async |channel_id: &str| channels::require_visible_channel(request, self.chat_agents.get(), view, channel_id).await;

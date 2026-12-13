@@ -3,8 +3,8 @@
 //! over the app's channels for the local server.
 //!
 //! - Skills: owners and admins only, the agent of the request must be visible.
-//! - MCP servers: owners and admins only (the Rust host keeps no MCP server owners yet, so `mcp-member-access-v1`
-//!   is not served and a member is refused as by a TS host without `mcpServerOwners`).
+//! - MCP servers: owners and admins manage every server. With the MCP server owners (`mcp-member-access-v1`) a member
+//!   sees the servers that the MCP access gives them, and changes only the servers they added or manage.
 //! - Storage: a member reads the usage of the agents they can see; deleting a file and clearing a category need an
 //!   owner or admin. A member does not see the workflow of a file (the Rust host does not filter the workflows by
 //!   member yet), and a channel scope needs a visible channel.
@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use super::agent_view::{AgentView, require_admin};
 use super::app_calls::TeamAppCalls;
 use super::{RouteAnswer, RouteRequest, ServiceFailure};
+use crate::ports::BoxFuture;
 use crate::texts::{Param, text, text_with};
 
 /// `SKILLS_ADMIN_CAPABILITY`.
@@ -107,10 +108,114 @@ fn rows(list: &Value) -> Vec<Value> {
     list.as_array().cloned().unwrap_or_default()
 }
 
+/// `MCP_MEMBER_ACCESS_CAPABILITY`.
+pub const MCP_MEMBER_ACCESS_CAPABILITY: &str = "mcp-member-access-v1";
+
+/// `options.mcpServerOwners` with the MCP access store (`#mcpServerOwners()` of `team-api-server.ts`).
+pub trait TeamMcpOwners: Send + Sync {
+    /// `level(mcpServerId, memberId)`: `"none"`, `"use"` or `"manage"` for a member.
+    fn level(&self, mcp_server_id: &str, member_id: &str) -> String;
+    /// `add(mcpServerId, memberId)`.
+    fn add<'a>(&'a self, mcp_server_id: &'a str, member_id: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>>;
+    /// `remove(mcpServerId)`: the owner and the access of the server.
+    fn remove<'a>(&'a self, mcp_server_id: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>>;
+    /// `signInKey(url)`: `mcpOAuthAccountKey(url) ?? url`.
+    fn sign_in_key(&self, url: &str) -> String;
+}
+
+/// `McpMemberAccess`: the member and the owners, or `None` for an owner or admin.
+struct McpAccess<'a> {
+    member_id: &'a str,
+    owners: &'a dyn TeamMcpOwners,
+}
+
+fn not_yours() -> HttpError {
+    HttpError::new(403, text("error.team.mcpServerNotYours"))
+}
+
+fn server_field<'a>(server: &'a Value, field: &str) -> Option<&'a str> {
+    server.get(field).and_then(Value::as_str)
+}
+
+fn http_url(server: &Value) -> Option<&str> {
+    (server_field(server, "transport") == Some("http")).then(|| server_field(server, "url")).flatten()
+}
+
+impl McpAccess<'_> {
+    fn level(&self, mcp_server_id: &str) -> String {
+        self.owners.level(mcp_server_id, self.member_id)
+    }
+
+    fn sees(&self, mcp_server_id: &str) -> bool {
+        self.level(mcp_server_id) != "none"
+    }
+
+    fn require_own(&self, mcp_server_id: &str) -> Result<(), HttpError> {
+        if self.level(mcp_server_id) == "manage" { Ok(()) } else { Err(not_yours()) }
+    }
+
+    /// `seesMcpAddress(access, servers, url)`.
+    fn sees_address(&self, servers: &[Value], url: &str) -> bool {
+        let key = self.owners.sign_in_key(url);
+        !servers.iter().any(|server| {
+            http_url(server).is_some_and(|address| self.owners.sign_in_key(address) == key)
+                && server_field(server, "id").is_some_and(|id| self.level(id) == "none")
+        })
+    }
+
+    fn require_visible_address(&self, servers: &[Value], url: &str) -> Result<(), HttpError> {
+        if self.sees_address(servers, url) { Ok(()) } else { Err(not_yours()) }
+    }
+
+    /// `requireVisibleMcpTest(access, servers, config)`.
+    fn require_visible_test(&self, servers: &[Value], config: &Value) -> Result<(), HttpError> {
+        if let Some(id) = server_field(config, "id")
+            && servers.iter().any(|server| server_field(server, "id") == Some(id))
+            && self.level(id) == "none"
+        {
+            return Err(not_yours());
+        }
+        if let Some(url) = http_url(config) {
+            self.require_visible_address(servers, url)?;
+        }
+        Ok(())
+    }
+}
+
+/// `requireMcpAccess(member, capabilities, owners)`.
+fn require_mcp_access<'a>(
+    request: &'a RouteRequest<'_>,
+    owners: Option<&'a Arc<dyn TeamMcpOwners>>,
+) -> Result<Option<McpAccess<'a>>, HttpError> {
+    if can_administer_server(Some(request.member.role)) {
+        return Ok(None);
+    }
+    match owners {
+        Some(owners) if request.has(MCP_MEMBER_ACCESS_CAPABILITY) => {
+            Ok(Some(McpAccess { member_id: request.member.id.as_str(), owners: owners.as_ref() }))
+        }
+        _ => {
+            require_admin(request)?;
+            Ok(None)
+        }
+    }
+}
+
+/// `visibleMcpServers(access, servers)`.
+fn visible_servers(access: Option<&McpAccess<'_>>, servers: Vec<Value>) -> Value {
+    match access {
+        None => Value::Array(servers),
+        Some(access) => Value::Array(
+            servers.into_iter().filter(|server| server_field(server, "id").is_some_and(|id| access.sees(id))).collect(),
+        ),
+    }
+}
+
 /// `routeMcpServers`: `servers:mcp:list`, `save`, `remove`, `set-enabled`, `test`.
 pub async fn route_mcp(
     request: &RouteRequest<'_>,
     app: Option<&Arc<dyn TeamAppCalls>>,
+    owners: Option<&Arc<dyn TeamMcpOwners>>,
 ) -> Result<Option<RouteAnswer>, HttpError> {
     let (method, path) = (request.method, request.path);
     let channel = match (method, path) {
@@ -124,34 +229,79 @@ pub async fn route_mcp(
     let Some(app) = app.filter(|app| app.has(channel) && request.has(MCP_CAPABILITY)) else {
         return Err(HttpError::new(400, text("error.team.mcpUnsupported")));
     };
-    // `requireMcpAccess(member, capabilities, undefined)`: no owner store, so a member needs the admin role.
-    require_admin(request)?;
+    let access = require_mcp_access(request, owners)?;
     let list = || async { app.call("servers:mcp:list", Value::Null).await.map_err(http).map(|list| rows(&list)) };
     if channel == "servers:mcp:list" {
         let servers = list().await?;
         require_mcp_list_fits(request, servers.len())?;
-        return Ok(Some(RouteAnswer::Json(200, Value::Array(servers))));
+        return Ok(Some(RouteAnswer::Json(200, visible_servers(access.as_ref(), servers))));
     }
     let body = request.body()?;
     let current = list().await?;
     let has = |id: Option<&str>| current.iter().any(|server| server.get("id").and_then(Value::as_str) == id && id.is_some());
     match channel {
         "servers:mcp:save" => {
-            let id = body.get("config").and_then(|config| config.get("id")).and_then(Value::as_str);
+            let config = body.get("config").cloned().unwrap_or(Value::Null);
+            let id = server_field(&config, "id");
+            if let Some(access) = &access {
+                if let Some(id) = id.filter(|id| has(Some(id))) {
+                    access.require_own(id)?;
+                }
+                if let Some(url) = http_url(&config) {
+                    access.require_visible_address(&current, url)?;
+                }
+            }
             require_mcp_list_fits(request, current.len() + usize::from(!has(id)))?;
         }
         "servers:mcp:remove" => {
             let id = body.get("mcpServerId").and_then(Value::as_str);
+            if let Some(access) = &access {
+                access.require_own(id.unwrap_or_default())?;
+            }
             require_mcp_list_fits(request, current.len() - usize::from(has(id)))?;
         }
-        "servers:mcp:set-enabled" => require_mcp_list_fits(request, current.len())?,
-        _ => {}
+        "servers:mcp:set-enabled" => {
+            if let Some(access) = &access {
+                access.require_own(body.get("mcpServerId").and_then(Value::as_str).unwrap_or_default())?;
+            }
+            require_mcp_list_fits(request, current.len())?
+        }
+        _ => {
+            if let Some(access) = &access {
+                access.require_visible_test(&current, body.get("config").unwrap_or(&Value::Null))?;
+            }
+        }
     }
-    let answer = app.call(channel, Value::Object(body)).await.map_err(|failure| match failure {
+    let answer = app.call(channel, Value::Object(body.clone())).await.map_err(|failure| match failure {
         ServiceFailure::Input(message) => HttpError::new(400, message),
         other => http(other),
     })?;
-    Ok(Some(RouteAnswer::Json(200, answer)))
+    match channel {
+        "servers:mcp:save" => {
+            let saved = rows(&answer);
+            let name = body
+                .get("config")
+                .and_then(|config| server_field(config, "name"))
+                .map(|name| name.trim().to_string())
+                .unwrap_or_default();
+            let before: HashSet<&str> = current.iter().filter_map(|server| server_field(server, "id")).collect();
+            let added = saved.iter().find(|server| {
+                server_field(server, "id").is_some_and(|id| !before.contains(id)) && server_field(server, "name") == Some(name.as_str())
+            });
+            if let (Some(owners), Some(id)) = (owners, added.and_then(|server| server_field(server, "id"))) {
+                owners.add(id, &request.member.id).await.map_err(ServiceFailure::into_http_unhandled)?;
+            }
+            Ok(Some(RouteAnswer::Json(200, visible_servers(access.as_ref(), saved))))
+        }
+        "servers:mcp:remove" => {
+            if let (Some(owners), Some(id)) = (owners, body.get("mcpServerId").and_then(Value::as_str)) {
+                owners.remove(id).await.map_err(ServiceFailure::into_http_unhandled)?;
+            }
+            Ok(Some(RouteAnswer::Json(200, visible_servers(access.as_ref(), rows(&answer)))))
+        }
+        "servers:mcp:set-enabled" => Ok(Some(RouteAnswer::Json(200, visible_servers(access.as_ref(), rows(&answer))))),
+        _ => Ok(Some(RouteAnswer::Json(200, answer))),
+    }
 }
 
 /// `agentVisibility(hiddenAgentIds, livingAgentIds)`: `None` when every agent is visible.

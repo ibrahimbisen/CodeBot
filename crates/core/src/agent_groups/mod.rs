@@ -24,6 +24,7 @@ mod channel_memories;
 pub mod attachments;
 pub mod inputs;
 pub mod mcp_access;
+pub mod mcp_owners;
 pub mod mcp_inputs;
 pub mod mcp_servers;
 mod memories;

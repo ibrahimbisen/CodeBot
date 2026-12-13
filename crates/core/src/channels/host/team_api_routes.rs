@@ -37,7 +37,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     crate::channels::channel_routines::register(&mut registry, context);
     routes.set_chat_agents(Arc::new(AgentRoutes { host, registry }));
     let access = Arc::clone(crate::channels::host_admin::host_admin(context).access());
-    routes.set_agents(Arc::new(super::team_routes::AppAgents { services: context.services.clone(), access, store }));
+    routes.set_agents(Arc::new(super::team_routes::AppAgents { services: context.services.clone(), access, store: store.clone() }));
     routes.set_workflows(Arc::new(super::team_routes::AppWorkflows(crate::channels::workflows::shared(context))));
     let projects = Arc::clone(&crate::channels::projects::projects(context).0);
     if let Some(events) = routes.events().cloned() {
@@ -46,6 +46,12 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         }));
     }
     routes.set_app(Arc::new(AppCalls { context: context.clone(), projects }));
+    routes.set_mcp_owners(Arc::new(McpOwners {
+        owners: mcp_server_owners(context),
+        access: crate::channels::mcp_servers::mcp_access_store(context),
+        agent_access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
+        store: store.clone(),
+    }));
     routes.set_member_prefs(Arc::new(MemberPrefs {
         levels: crate::channels::servers::notification_levels(context),
         host: crate::channels::agent::host(context),
@@ -686,5 +692,75 @@ impl TeamApiHostIdentity for HostIdentityRoutes {
             self.0.host().update_identity(parsed.to_host()).await.map_err(|error| ServiceFailure::Failed(error.message))?;
             Ok(())
         })
+    }
+}
+
+/// The one MCP server owners store of the app (`<data>/codebot-mcp-server-owners-v1.json`).
+pub fn mcp_server_owners(context: &Context) -> Arc<crate::agent_groups::mcp_owners::McpServerOwnersStore> {
+    context.shared(|context| crate::agent_groups::mcp_owners::McpServerOwnersStore::new(&context.user_data))
+}
+
+/// `#mcpServerOwners()`: the owners, the MCP access and the agent access roles of the team.
+struct McpOwners {
+    owners: Arc<crate::agent_groups::mcp_owners::McpServerOwnersStore>,
+    access: Arc<crate::agent_groups::mcp_access::McpAccessStore>,
+    agent_access: Arc<codebot_host_admin::access::AgentAccessStore>,
+    store: codebot_team::store::SharedTeamStore,
+}
+
+impl codebot_host::api_routes::admin_tools::TeamMcpOwners for McpOwners {
+    fn level(&self, mcp_server_id: &str, member_id: &str) -> String {
+        use crate::agent_groups::mcp_access::rank;
+        if self.owners.added_by(mcp_server_id, member_id) {
+            return "manage".to_string();
+        }
+        let access = self.access.get(mcp_server_id);
+        let server_id = self.store.lock().identity().map(|identity| identity.server_id);
+        let roles = match server_id.map(|id| self.agent_access.levels(&id)) {
+            Some(codebot_host_admin::access::Levels::Open(state)) => state.roles,
+            _ => Vec::new(),
+        };
+        let mut level = access.everyone.clone();
+        for role in &roles {
+            if level == "manage" {
+                break;
+            }
+            if !role.member_ids.iter().any(|id| id == member_id) {
+                continue;
+            }
+            if let Some((_, granted)) = access.roles.iter().find(|(id, _)| *id == role.id)
+                && rank(granted) > rank(&level)
+            {
+                level = granted.clone();
+            }
+        }
+        level
+    }
+
+    fn add<'a>(&'a self, mcp_server_id: &'a str, member_id: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+        Box::pin(async move {
+            let (owners, id, member) = (Arc::clone(&self.owners), mcp_server_id.to_string(), member_id.to_string());
+            tokio::task::spawn_blocking(move || owners.add(&id, &member))
+                .await
+                .map_err(|error| ServiceFailure::Failed(error.to_string()))?
+                .map_err(|failure| ServiceFailure::Failed(failure.to_string()))
+        })
+    }
+
+    fn remove<'a>(&'a self, mcp_server_id: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+        Box::pin(async move {
+            let (owners, access, id) = (Arc::clone(&self.owners), Arc::clone(&self.access), mcp_server_id.to_string());
+            tokio::task::spawn_blocking(move || {
+                owners.remove(&id).map_err(|failure| failure.to_string())?;
+                access.remove(&id).map_err(|failure| failure.to_string())
+            })
+            .await
+            .map_err(|error| ServiceFailure::Failed(error.to_string()))?
+            .map_err(ServiceFailure::Failed)
+        })
+    }
+
+    fn sign_in_key(&self, url: &str) -> String {
+        codebot_mcp::probe::mcp_oauth_account_key(url).unwrap_or_else(|| url.to_string())
     }
 }
