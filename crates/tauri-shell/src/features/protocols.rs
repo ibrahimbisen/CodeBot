@@ -4,6 +4,7 @@
 //! | Scheme | Answer |
 //! | --- | --- |
 //! | `codebot-attachment://file/<id>` | the mailbox file (`resolveAttachment`), with `Range` |
+//! | `codebot-attachment://explorer/agent/<id>/<name>?path=` | a file of the agent's explorer roots, with `Range` |
 //! | `codebot-remote-attachment://<server>/<id>?preview=1&size=&open=1` | a server's file (`downloadAttachment`) |
 //! | `codebot-avatar://agent/<id>?v=` and `channel/<id>?v=` | the picture file when its version matches |
 //! | `codebot-remote-avatar://<server>/<id>?v=` and `<server>/channel/<id>?v=` | a server's picture |
@@ -16,8 +17,7 @@
 //!
 //! Not served yet (404 as for an unknown file), see `docs/rust-migration/status/shell-features.md`:
 //! `codebot-visual` and `codebot-remote-visual` need the port of `chatVisualDocument` (`packages/contracts/src/
-//! chat-visual.ts`) and the core's preview page store (`FilePreviewPages`, REV-BD); the explorer's file requests
-//! (`isExplorerFileRequest`); `codebot-video`; `codebot-app` (the Tauri app serves its page itself).
+//! chat-visual.ts`) and the core's preview page store (`FilePreviewPages`, REV-BD); `codebot-video`; `codebot-app` (the Tauri app serves its page itself).
 //!
 //! On Windows WebView2 serves a custom scheme at `http://<scheme>.localhost/`; the renderer's `codebot-*://`
 //! addresses need that mapping there (open, see the status doc).
@@ -260,6 +260,26 @@ pub async fn answer(services: &AppServices, scheme: &str, asked: &Asked<'_>) -> 
     .unwrap_or_else(Answer::not_found)
 }
 
+/// `explorerFileResponse(request)`: `codebot-attachment://explorer/agent/<agentId>/<name>?path=<path>`, a file inside
+/// the agent's explorer roots (`explorer:stat` refuses a path outside them) with a preview type.
+async fn explorer_file(core: &std::sync::Arc<crate::core::Core>, asked: &Asked<'_>) -> Option<Answer> {
+    let segments = asked.segments();
+    let (Some("agent"), Some(agent_id)) = (segments.first().map(String::as_str), segments.get(1)) else { return None };
+    let path = asked.query("path").filter(|path| !path.is_empty())?;
+    if !asked.url.username().is_empty() || asked.url.password().is_some() || agent_id.is_empty() {
+        return None;
+    }
+    let input = serde_json::json!({ "serverId": "local", "payload": { "scope": { "agentId": agent_id }, "path": path } });
+    let entry = core.request("explorer:stat", input).await.ok()?;
+    if entry.get("kind").and_then(Value::as_str) != Some("file") {
+        return None;
+    }
+    let shown = text(&entry, "path")?;
+    let mime_type = codebot_workspace::kinds::preview_type_for_name(&shown)?.mime;
+    let name = Path::new(&shown).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(file_answer(Path::new(&shown), file_headers(mime_type, &name, asked.origin), Some(asked.range)))
+}
+
 async fn attachment(services: &AppServices, asked: &Asked<'_>) -> Option<Answer> {
     let id = asked.url.path().split('/').rfind(|segment| !segment.is_empty())?.to_owned();
     let file = services.agents().resolve_attachment(&id).await.ok()??;
@@ -375,10 +395,14 @@ pub fn register(mut builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri
     for scheme in SCHEMES {
         builder = builder.register_asynchronous_uri_scheme_protocol(*scheme, move |context, request, responder| {
             use tauri::Manager;
-            let core = context.app_handle().try_state::<std::sync::Arc<crate::core::Core>>().map(|core| core.app_services());
+            let core = context.app_handle().try_state::<std::sync::Arc<crate::core::Core>>().map(|core| std::sync::Arc::clone(core.inner()));
+            let get = request.method() == tauri::http::Method::GET;
             tauri::async_runtime::spawn(async move {
                 let answer = match (core, Asked::of(scheme, &request)) {
-                    (Some(services), Some(asked)) => answer(&services, scheme, &asked).await,
+                    (Some(core), Some(asked)) if *scheme == "codebot-attachment" && asked.url.host_str() == Some("explorer") => {
+                        if get { explorer_file(&core, &asked).await } else { None }.unwrap_or_else(Answer::not_found)
+                    }
+                    (Some(core), Some(asked)) => answer(&core.app_services(), scheme, &asked).await,
                     _ => Answer::not_found(),
                 };
                 responder.respond(answer.into_response());
