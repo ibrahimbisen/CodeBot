@@ -21,9 +21,9 @@ import {
 } from "@codebot/team-client/live-activity-seal";
 import { pushNotificationKeys } from "@codebot/team-client/push-notification-seal";
 import { Effect } from "effect";
-import { openSealedLiveActivity } from "../apps/mobile/src/features/live-activity/model/live-activity-open";
 import { LiveActivityPushService } from "../src/main/live-activity-push";
 import { type NotificationRelayRequest, PushNotificationService } from "../src/main/push-notifications";
+import { openSealedLiveActivity } from "./phone-live-activity-open";
 
 const OUT = resolve(import.meta.dirname, "../.codebot-build/notification-summary-e2e");
 const STEP_DEADLINE_MS = 10_000;

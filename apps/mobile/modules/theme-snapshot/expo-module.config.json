@@ -1,9 +1,0 @@
-{
-  "platforms": ["apple", "android"],
-  "apple": {
-    "modules": ["ThemeSnapshotModule"]
-  },
-  "android": {
-    "modules": ["run.codebot.themesnapshot.ThemeSnapshotModule"]
-  }
-}

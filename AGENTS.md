@@ -1,5 +1,13 @@
 # Repository guidance
 
+## Repositories
+
+This repository has the Mac app, the shared `packages/` and the account service (`apps/auth-api`, with
+`apps/site-router`). The phone app (`apps/mobile`, `apps/mobile-updates`), the servers (`remote/`, `apps/status`)
+and the browser extension are in `ibrahimbisen/CodeBot-Phone`, `ibrahimbisen/CodeBot-Servers` and
+`ibrahimbisen/CodeBot-Extension` (README.md#repositories). Paths of those folders below are in those repositories.
+After a change to shared code, refresh their copies with `scripts/sync-shared-packages.ts`.
+
 ## Communication
 
 Use ASD-STE100 Simplified Technical English for all text you write: questions, updates,

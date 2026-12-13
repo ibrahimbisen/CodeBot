@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { join } from "node:path";
 import { type DynamicRecord, isDynamicRecord, isString } from "@codebot/contracts/runtime-values";
 import { ROOT } from "./account-e2e-support";
 
@@ -30,7 +31,9 @@ export async function startSignal(input: {
   turnHost: string;
   turnPort?: number;
 }): Promise<SignalProcess> {
-  const child = spawn(process.execPath, ["--no-env-file", "remote/api/src/index.ts"], {
+  // The Remote API is in ibrahimbisen/CodeBot-Servers: CODEBOT_REMOTE_API_DIR, or a checkout next to this repository.
+  const remoteApi = process.env.CODEBOT_REMOTE_API_DIR || join(ROOT, "..", "CodeBot-Servers", "remote", "api");
+  const child = spawn(process.execPath, ["--no-env-file", join(remoteApi, "src/index.ts")], {
     cwd: ROOT,
     stdio: ["ignore", "pipe", "pipe"],
     env: {

@@ -171,7 +171,7 @@ await check("failure classification still works", () => {
 });
 
 await check("no analytics endpoint, preference or consent code is left in desktop sources", () => {
-  const roots = ["src", "packages", "remote", "scripts"].map((dir) => join(ROOT, dir));
+  const roots = ["src", "packages", "scripts"].map((dir) => join(ROOT, dir));
   const forbidden: Array<[string, RegExp]> = [
     ["OpenPanel client", /openpanel(?!thread)/i],
     ["analytics capture URL", /analyticsCaptureUrl|analytics\.[a-z0-9-]+\.run/],
@@ -187,10 +187,7 @@ await check("no analytics endpoint, preference or consent code is left in deskto
     "scripts/stripe-flows-e2e.ts",
     "scripts/deploy-auth-api.ts",
     "scripts/hosting/",
-    "scripts/mobile-ota.ts",
-    "scripts/browser-extension-e2e.ts",
     "scripts/development-environment.ts",
-    "scripts/mobile-account-e2e.ts",
   ];
   const hits: string[] = [];
   for (const root of roots) {

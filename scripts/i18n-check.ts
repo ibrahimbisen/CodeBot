@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { type Message, type PluralMessage, TRANSLATED_LOCALES } from "@codebot/i18n";
@@ -8,15 +8,7 @@ import { createCodeBotLogger } from "@codebot/logging";
 const ROOT = resolve(import.meta.dirname, "..");
 const MESSAGES = resolve(ROOT, "packages/i18n/src/messages");
 const AGGREGATORS = new Set(["index", "mobile", "source", "shared"]);
-const CODE_ROOTS = [
-  "src",
-  "packages",
-  "apps/mobile/src",
-  "apps/auth-api/src",
-  "apps/browser-extension/src",
-  "remote/api/src",
-  "scripts",
-];
+const CODE_ROOTS = ["src", "packages", "apps/auth-api/src", "scripts"];
 const CODE_EXTENSIONS = /\.(?:ts|tsx)$/;
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "build", "out", ".expo"]);
 const RELEASED_SOURCE_KEYS = new Set([
@@ -130,12 +122,25 @@ for (const [name, messages] of english) {
   }
 }
 
-const code = CODE_ROOTS.flatMap((root) => files(resolve(ROOT, root), CODE_EXTENSIONS))
+// The phone app, the extension and the Remote API are in other repositories (README.md#repositories), and use keys of
+// the shared catalog. A key that only they name is in i18n-split-repository-keys.json (made from their code at the
+// split). Where a checkout of them is next to this repository, its code counts too.
+const SPLIT_REPOSITORY_KEYS = new Set<string>(
+  JSON.parse(readFileSync(resolve(ROOT, "scripts/i18n-split-repository-keys.json"), "utf8")),
+);
+const SPLIT_REPOSITORY_ROOTS = [
+  "../CodeBot-Phone/apps/mobile/src",
+  "../CodeBot-Extension/apps/browser-extension/src",
+  "../CodeBot-Servers/remote/api/src",
+].filter((root) => existsSync(resolve(ROOT, root)));
+
+const code = [...CODE_ROOTS, ...SPLIT_REPOSITORY_ROOTS]
+  .flatMap((root) => files(resolve(ROOT, root), CODE_EXTENSIONS))
   .filter((path) => !path.startsWith(MESSAGES))
   .map((path) => readFileSync(path, "utf8"))
   .join("\n");
 for (const [key, name] of owner) {
-  if (RELEASED_SOURCE_KEYS.has(key)) continue;
+  if (RELEASED_SOURCE_KEYS.has(key) || SPLIT_REPOSITORY_KEYS.has(key)) continue;
   if (!code.includes(`"${key}"`) && !code.includes(`'${key}'`) && !code.includes(`\`${key}\``)) {
     failures.push(`en/${name}.ts: ${key} is not used. Remove it, or name it as a literal where it renders.`);
   }

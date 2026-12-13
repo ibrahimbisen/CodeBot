@@ -82,6 +82,13 @@ export function developmentEnvironmentForTarget(
 
 const scriptsRoot = dirname(fileURLToPath(import.meta.url));
 export const projectRoot = dirname(scriptsRoot);
+/**
+ * The Remote API (signal) is in ibrahimbisen/CodeBot-Servers. Set CODEBOT_REMOTE_API_DIR, or check that repository out
+ * next to this one. Without it, the development stack runs without the Remote API.
+ */
+export function remoteApiDirectory(environment: NodeJS.ProcessEnv = process.env): string {
+  return environment.CODEBOT_REMOTE_API_DIR || resolve(projectRoot, "..", "CodeBot-Servers", "remote", "api");
+}
 
 const DEFAULT_API_PORT = 3_100;
 const DEFAULT_REMOTE_SIGNAL_PORT = 3_101;
@@ -271,7 +278,9 @@ async function main(): Promise<void> {
   if (!dryRun && prepareDevelopmentEnvironment() === "created") {
     logger.info("Prepared local development state.");
   }
-  const services = servicesForTarget(target);
+  const remoteAvailable = existsSync(join(remoteApiDirectory(), "package.json"));
+  if (!remoteAvailable) logger.warn("No Remote API checkout (CODEBOT_REMOTE_API_DIR), so the stack runs without it.");
+  const services = servicesForTarget(target).filter((service) => service !== "remote" || remoteAvailable);
   if (!dryRun && services.includes("app")) prepareVoiceRuntime();
   const developmentEnvironment = dryRun ? {} : await loadDevelopmentEnvironment(projectRoot);
   const sharedEnvironment = developmentEnvironmentForTarget(target);
@@ -742,8 +751,10 @@ function validateServiceSpecs(specs: DevelopmentServiceSpec[]): void {
     if (spec.name === "api" && !existsSync(join(projectRoot, "apps", "auth-api", "package.json"))) {
       throw new Error("The auth API package is missing at apps/auth-api/package.json.");
     }
-    if (spec.name === "remote" && !existsSync(join(projectRoot, "remote", "api", "package.json"))) {
-      throw new Error("The Remote API package is missing at remote/api/package.json.");
+    if (spec.name === "remote" && !existsSync(join(remoteApiDirectory(), "package.json"))) {
+      throw new Error(
+        "The Remote API is missing: check out ibrahimbisen/CodeBot-Servers or set CODEBOT_REMOTE_API_DIR.",
+      );
     }
     if (spec.name !== "api" && !existsSync(spec.executable)) {
       const executableName = spec.name === "remote" ? "bun" : "electron-vite";

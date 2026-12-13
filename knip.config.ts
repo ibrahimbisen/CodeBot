@@ -86,7 +86,6 @@ const config: KnipConfig = {
         "marked",
         "solid-recharts",
         "solid-sonner",
-        "expo",
         "@noble/hashes",
         "@cacheable/node-cache",
         "@hapi/boom",
@@ -106,35 +105,7 @@ const config: KnipConfig = {
       project: ["src/**/*.{ts,tsx,css}", "test/**/*.ts", "scripts/**/*.ts", "*.ts"],
       ignoreDependencies: ["cloudflare"],
     },
-    "apps/browser-extension": {
-      entry: ["src/x-content.ts"],
-    },
     "apps/site-router": {
-      project: ["src/**/*.ts"],
-    },
-    "apps/mobile-updates": {
-      entry: ["scripts/*.ts"],
-      project: ["src/**/*.ts", "scripts/**/*.ts"],
-    },
-    "apps/mobile": {
-      entry: [
-        "src/app/**/*.{ts,tsx}",
-        "plugins/**/*.{js,ts}",
-        "src/shims/*.{ts,js}",
-        "global.css",
-        "src/features/share/extension/share-sender.ts",
-      ],
-      project: ["src/**/*.{ts,tsx}", "plugins/**/*.{js,ts}"],
-      ignoreDependencies: [
-        "codebot-original-react-native",
-        "@expo/config-plugins",
-        "expo-device-hub",
-        "@expo/plist",
-        "expo-symbols",
-      ],
-    },
-    "remote/api": {
-      entry: ["src/index.ts"],
       project: ["src/**/*.ts"],
     },
     "packages/whatsapp": {

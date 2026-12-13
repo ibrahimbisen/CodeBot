@@ -17,7 +17,7 @@ import { type ChangelogRelease, parseChangelog } from "../apps/auth-api/src/lib/
 import { APP_MINIMUM_VERSIONS } from "../apps/auth-api/src/server/app-minimum-version";
 import { RequestedUpdate } from "../src/main/requested-update";
 import { RequiredUpdate, type RequiredUpdateFetch } from "../src/main/required-update";
-import { appMinimumVersionProblems } from "./check-app-minimum-version";
+import { appMinimumVersionProblems, checkedMinimumVersions, phoneChangelogPath } from "./check-app-minimum-version";
 
 const logger = createCodeBotLogger("app-minimum-version-e2e");
 const ROOT = resolve(import.meta.dirname, "..");
@@ -52,11 +52,19 @@ const check = checkCases.map((testCase) => {
   assert.equal(problems.length, testCase.problems, JSON.stringify({ testCase, problems }));
   return { versions: testCase.versions, problems };
 });
+const phoneChangelog = phoneChangelogPath(ROOT);
 const real = {
   desktop: parseChangelog(readFileSync(resolve(ROOT, "CHANGELOG.md"), "utf8")),
-  mobile: parseChangelog(readFileSync(resolve(ROOT, "apps/mobile/CHANGELOG.md"), "utf8"), { stores: true }),
+  mobile: phoneChangelog ? parseChangelog(readFileSync(phoneChangelog, "utf8"), { stores: true }) : [],
 };
-assert.deepEqual(appMinimumVersionProblems(APP_MINIMUM_VERSIONS, real, new Date().toISOString().slice(0, 10)), []);
+assert.deepEqual(
+  appMinimumVersionProblems(
+    checkedMinimumVersions(APP_MINIMUM_VERSIONS, phoneChangelog !== null),
+    real,
+    new Date().toISOString().slice(0, 10),
+  ),
+  [],
+);
 
 const decisions = [
   { current: "0.40.0", minimum: "0.58.0", below: true },

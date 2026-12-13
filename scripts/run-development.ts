@@ -10,6 +10,9 @@ import {
 import { resolvePackageBin } from "./package-bin";
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+// The Remote API is in ibrahimbisen/CodeBot-Servers (as `remoteApiDirectory` in dev-services.ts).
+const remoteApiDirectory = () =>
+  process.env.CODEBOT_REMOTE_API_DIR || join(projectRoot, "..", "CodeBot-Servers", "remote", "api");
 
 async function main(): Promise<void> {
   const [mode, ...extra] = process.argv.slice(2).filter((argument) => argument !== "--");
@@ -28,7 +31,7 @@ async function main(): Promise<void> {
     args = ["dev", ...extra];
     cwd = join(projectRoot, "apps/auth-api");
   } else if (mode === "remote") {
-    args = ["run", "--cwd", join(projectRoot, "remote/api"), "dev", ...extra];
+    args = ["run", "--cwd", remoteApiDirectory(), "dev", ...extra];
   } else if (mode === "deploy-test") {
     args = [join(projectRoot, "scripts/deploy-auth-api.ts"), "--env", "test", ...extra];
   } else {

@@ -17,6 +17,26 @@ the screen are the same. See [License and attribution](#license-and-attribution)
 > **Normal** is the default. **Open** gives the agent full access to the computer. See the
 > [folder lock](docs/codebot/folder-lock.md).
 
+## Repositories
+
+CodeBot is split into 4 repositories:
+
+- [ibrahimbisen/CodeBot](https://github.com/ibrahimbisen/CodeBot) (this one): the Mac app (`crates/`, `src/`),
+  the shared packages (`packages/`), the account service (`apps/auth-api`, with the sites router
+  `apps/site-router` that its Worker serves) and the releases.
+- [ibrahimbisen/CodeBot-Phone](https://github.com/ibrahimbisen/CodeBot-Phone) (private): the phone app
+  (`apps/mobile`, `apps/mobile-updates`) and its release scripts.
+- [ibrahimbisen/CodeBot-Servers](https://github.com/ibrahimbisen/CodeBot-Servers) (private): the Remote API, the
+  home stack (`remote/`), the status page and the chat app manifests.
+- [ibrahimbisen/CodeBot-Extension](https://github.com/ibrahimbisen/CodeBot-Extension) (private): the browser
+  extension.
+
+The other repositories have copies of `packages/` (and `apps/auth-api` for the phone and the servers, and
+`apps/site-router` for the servers). Refresh them
+with `bun scripts/sync-shared-packages.ts <phone|servers|extension> <path to the checkout>`. Tests that need the
+Remote API (`CODEBOT_REMOTE_API_DIR`) or the phone changelog (`CODEBOT_PHONE_CHANGELOG`) look for a checkout of the
+other repository next to this one.
+
 ## What CodeBot adds
 
 - Projects with a main folder, more folders, agents, chats and a chat history list.

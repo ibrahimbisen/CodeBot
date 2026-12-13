@@ -32,8 +32,6 @@ function fakeCodexApp(name: string, ...command: string[]): CiE2eEntry {
 }
 
 const SERVICES = packageTests(
-  "signal",
-  "remote-protocol",
   "automation-cli",
   "team-api-routes",
   "crm-team-api",
@@ -56,7 +54,6 @@ const SERVICES = packageTests(
   "push-notification-away",
   "computer-activity",
   "notification-summary",
-  "thread-notifications",
   "routine-pause-resume",
   "routine-timezone-move",
   "leftover-limits",
@@ -70,9 +67,6 @@ const SERVICES = packageTests(
   "hosted-update-idle-wait",
   "hosted-watchdog",
   "messaging-pause-resume",
-  "messaging-discord-access",
-  "messaging-discord-embeds",
-  "messaging-place-history",
   "messaging-telegram-mentions",
   "messaging-slack-ping-reply",
   "turn-input",
@@ -248,7 +242,6 @@ const DESKTOP = [
     "team-data-separation",
     "app-update",
     "app-update-idle-restart",
-    "turn-self-hosted",
     "cli-spawn-target",
     "provider-cli-update",
     "agent-message-access",
@@ -307,7 +300,7 @@ const STORYBOOK_SCRIPTS: CiE2eEntry[] = [
   "schedule-view-buttons-e2e",
 ].map((script) => ({ name: script, command: [`scripts/${script}.ts`, STORYBOOK] }));
 
-const STORYBOOK_PACKAGE_TESTS: CiE2eEntry[] = ["reply-quote", "composer-lists"].map((key) => ({
+const STORYBOOK_PACKAGE_TESTS: CiE2eEntry[] = ["reply-quote"].map((key) => ({
   name: key,
   command: ["run", `test:${key}`, STORYBOOK],
 }));
@@ -385,7 +378,6 @@ const KNOWN_FAILURES: Record<string, string> = {
   "workflow-agent-tools": "A canvas tool search returns other schemas than the test expects.",
   "claude-background-hold": "A process id list differs from the expected one.",
   "provider-session-reuse": "A child in the Claude process group outlives the provider on Linux.",
-  "messaging-discord-access": PRODUCT_NAME,
   "zero-filled-settings": PRODUCT_NAME,
   "agent-mcp-tools": PRODUCT_NAME,
   "agent-api-keys": PRODUCT_NAME,

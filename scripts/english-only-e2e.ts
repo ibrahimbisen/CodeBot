@@ -41,26 +41,17 @@ import {
 } from "@codebot/team-client/live-activity-seal";
 import { pushNotificationKeys } from "@codebot/team-client/push-notification-seal";
 import { Effect } from "effect";
-import { openSealedLiveActivity } from "../apps/mobile/src/features/live-activity/model/live-activity-open";
 import { ProviderSignInWaits } from "../src/backend/agent/provider-sign-in-waits";
 import { LanguageService } from "../src/main/language-service";
 import { LiveActivityPushService } from "../src/main/live-activity-push";
 import { PushNotificationService } from "../src/main/push-notifications";
 import { savedWebLanguage } from "../src/renderer/src/features/web-client/web-language-preference";
+import { openSealedLiveActivity } from "./phone-live-activity-open";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".codebot-build/english-only-e2e");
 const MESSAGES = join(ROOT, "packages/i18n/src/messages");
-const CODE_ROOTS = [
-  "src",
-  "packages",
-  "apps/mobile/src",
-  "apps/auth-api/src",
-  "apps/browser-extension/src",
-  "remote/api/src",
-  "scripts",
-  ".storybook",
-];
+const CODE_ROOTS = ["src", "packages", "apps/auth-api/src", "scripts", ".storybook"];
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "build", "out", ".expo"]);
 const DEADLINE_MS = 20_000;
 const AGENT = "agent-a";

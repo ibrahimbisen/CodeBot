@@ -10,7 +10,6 @@ import { createCodeBotLogger } from "@codebot/logging";
 import { encodeLiveActivityBytes, LIVE_ACTIVITY_SECRET_BYTES } from "@codebot/team-client/live-activity-seal";
 import { pushNotificationKeys } from "@codebot/team-client/push-notification-seal";
 import { Effect } from "effect";
-import { openSealedLiveActivity } from "../apps/mobile/src/features/live-activity/model/live-activity-open";
 import { ProviderSignInWaits } from "../src/backend/agent/provider-sign-in-waits";
 import { LiveActivityPushService } from "../src/main/live-activity-push";
 import {
@@ -18,6 +17,7 @@ import {
   PushNotificationSendFailure,
   PushNotificationService,
 } from "../src/main/push-notifications";
+import { openSealedLiveActivity } from "./phone-live-activity-open";
 
 const OUT = resolve(import.meta.dirname, "../.codebot-build/push-notification-away-e2e");
 const STEP_DEADLINE_MS = 20_000;
