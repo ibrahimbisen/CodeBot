@@ -176,6 +176,8 @@ pub struct SpawnSpec {
     /// them for confinement or a `.cmd` launcher), so skip the launcher rewrite. `verbatim` is the
     /// Windows raw-argument flag.
     pub prepared: Option<bool>,
+    /// `causeLine`: the first stderr record that it accepts is the exit detail when no crash record came.
+    pub cause_line: Option<fn(&str) -> bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +228,7 @@ pub fn redact_diagnostic(message: &str) -> String {
 struct StderrState {
     last: Option<String>,
     crash: Option<String>,
+    cause: Option<String>,
 }
 
 /// Starts the CLI. Fails with the OS error when the executable cannot start.
@@ -270,7 +273,7 @@ pub fn spawn_provider(spec: &SpawnSpec) -> std::io::Result<Spawned> {
 
     let (diag_tx, diagnostics) = mpsc::unbounded_channel();
     let state = Arc::new(Mutex::new(StderrState::default()));
-    let stderr_done = tokio::spawn(read_stderr(stderr, diag_tx, state.clone()));
+    let stderr_done = tokio::spawn(read_stderr(stderr, diag_tx, state.clone(), spec.cause_line));
     let (stop_tx, mut stop_rx) = mpsc::unbounded_channel::<()>();
     let (exit_tx, exited) = watch::channel(None);
     let label = spec.label.clone();
@@ -301,6 +304,7 @@ pub fn spawn_provider(spec: &SpawnSpec) -> std::io::Result<Spawned> {
             state
                 .crash
                 .clone()
+                .or_else(|| state.cause.clone())
                 .or_else(|| state.last.clone())
                 .map(|text| log_timestamp().replace(&text, "").into_owned())
         };
@@ -326,7 +330,12 @@ fn exit_signal(_: &std::process::ExitStatus) -> Option<i32> {
     None
 }
 
-async fn read_stderr(stderr: ChildStderr, tx: mpsc::UnboundedSender<String>, state: Arc<Mutex<StderrState>>) {
+async fn read_stderr(
+    stderr: ChildStderr,
+    tx: mpsc::UnboundedSender<String>,
+    state: Arc<Mutex<StderrState>>,
+    cause_line: Option<fn(&str) -> bool>,
+) {
     let mut lines = BufReader::new(stderr).lines();
     // A line longer than the pipe buffer is still one record; invalid UTF-8 is replaced.
     while let Ok(Some(line)) = lines.next_line().await {
@@ -338,6 +347,9 @@ async fn read_stderr(stderr: ChildStderr, tx: mpsc::UnboundedSender<String>, sta
             let mut state = state.lock().unwrap();
             if crash_record().is_match(&message) {
                 state.crash = Some(message.clone());
+            }
+            if state.cause.is_none() && cause_line.is_some_and(|accepts| accepts(&message)) {
+                state.cause = Some(message.clone());
             }
             state.last = Some(message.clone());
         }

@@ -298,6 +298,9 @@ impl ProviderContext for AccountContext {
     fn claude_compact_window(&self) -> Arc<dyn Fn() -> Option<i64> + Send + Sync> {
         self.inner.claude_compact_window()
     }
+    fn provider_state_directory(&self) -> Option<std::path::PathBuf> {
+        self.inner.provider_state_directory()
+    }
 }
 
 fn failure(message: String) -> ProviderError {

@@ -49,6 +49,8 @@ pub struct FolderLock {
     pub allowed_folders: Vec<String>,
     pub excluded_folders: Vec<String>,
     pub read_only_folders: Vec<String>,
+    /// `projectId`: the project of the lock (the name of its container).
+    pub project_id: Option<String>,
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
@@ -71,6 +73,7 @@ impl FolderLock {
             allowed_folders: strings(value.get("allowedFolders")),
             excluded_folders: strings(value.get("excludedFolders")),
             read_only_folders: strings(value.get("readOnlyFolders")),
+            project_id: value.get("projectId").and_then(Value::as_str).map(str::to_string),
         })
     }
 }

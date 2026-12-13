@@ -3,6 +3,30 @@
 Owner: AGENT-PROV (the agent-facing provider runtime in `crates/agent-host`: `providers/`, `status.rs`). Lead:
 RT-WIRE3 (`agent-host.md`).
 
+## Confinement and folder lock (2026-12-13)
+
+Status of the port of `src/backend/process-confinement.ts`, `src/backend/lock/*` and the lock part of
+`claude-client.ts`. Checked with `cargo check` on macOS only. Linux and Windows are not tested.
+
+| Part | Rust | State |
+| --- | --- | --- |
+| Own confined process of a Workspace only agent (`#ownProcessFor`, `#confinedKey`, `#startConfined`) | `agent-host/src/providers/runtime/accounts/own_process.rs` | done (33d09e435) |
+| Seatbelt profile (macOS), bubblewrap (Linux), Strict read rules, state paths of each provider | `agent-host/src/providers/confinement.rs` | done (33d09e435, faa9b6f79) |
+| Providers with a confined process | Pi, Inception, DeepSeek, OpenRouter, Muse, Kimi, Grok, Cursor, Antigravity, custom agents (`status.rs` `CONFINEMENT_PORTED`) | done. OpenCode, Cline, Hermes, Devin, Copilot and Mistral refuse Workspace only until their Rust clients exist |
+| Claude folder lock: lock sandbox, lock hook, sandbox check, ask flow | `claude/src/agent/lock_gate.rs` | done (2c4323196) |
+| `lockStrategy`, `providerLock`, `lockRefusalMessage` (the refusal in `ensureAgentClient`) | `confinement.rs` `lock_strategy`, `own_process.rs` `provider_lock` and `refuse_lock` | done |
+| Container driver (`CODEBOT_LOCK_CONTAINER=auto\|always\|never`, `CODEBOT_LOCK_CONTAINER_IMAGE`, Docker or Podman) | `claude/src/container.rs` | done. It also looks in the macOS install folders of Docker, OrbStack, Rancher Desktop and Podman, because an app that the Finder starts has a short `PATH` |
+| Container for Claude (`spawnClaudeInContainer`, shell gate `container`) | `lock_gate.rs` `lock_plan`, `agent/mod.rs` `start_thread` (`Launch::Container`) | done |
+| Container for the confined providers (`containerExecTarget` in `confineSpawnTarget`, `ensureProjectContainer` before the start) | `confinement.rs`, `own_process.rs` | done |
+| Policy `always` with Strict and no container tool | `error.lock.containerMissing` | done. A failed `docker run` gives `error.lock.containerFailed` |
+| `causeLine` of a confined custom agent (`isDeniedWriteLine`) | `providers/src/process.rs` `SpawnSpec.cause_line`, `acp.rs` `AcpClient::with_cause_line`, `acp_client.rs` `Confine::with_cause_line` | done |
+| Workspace only hint of a custom agent (`#deniedWrite`, `#explain`, `#publicError`) | `custom_agents_client.rs` | done |
+| Pi `providerStateDirectory` (`<userData>/provider-state`, folder mode 0700) | `ProviderContext::provider_state_directory`, `pi_client.rs` | done. A confined Pi can read this folder (Strict hides the home area) |
+| Muse private temp folder | none | the old app gave Muse no private temp folder. `privateTemp` was for Antigravity on Windows only |
+| Approvals of a confined agent | `attention/ports.rs` `client_respond` | checked: an approval keeps the id of the client that sent the request (`ClientIds`), and the answer goes to that client. The own process of the agent gets it, not the shared process |
+| Container on macOS | - | as in the old app, the container runs the CLI of the host in a Linux image. A macOS CLI does not start there, so on a Mac the container mode is for a Linux server setup, not for daily use |
+| `privateTemp` (Windows) | none | not ported |
+
 ## Done (in `crates/agent-host/`)
 
 Earlier sessions: `providers/runtime.rs` (`ProviderRuntime`), `providers/client.rs` (`RuntimeClient`, Codex client),

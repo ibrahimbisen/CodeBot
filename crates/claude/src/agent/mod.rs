@@ -945,7 +945,11 @@ impl ClaudeAgentClient {
         if !self.running() {
             return Err(other("Claude Agent SDK is not running."));
         }
-        let (query, outputs) = Query::start(spawn, Launch::Direct);
+        let launch = match lock.as_ref().and_then(|plan| plan.container.clone()) {
+            Some(container) => Launch::Container(container),
+            None => Launch::Direct,
+        };
+        let (query, outputs) = Query::start(spawn, launch);
         let serial = self.inner.serials.fetch_add(1, Ordering::SeqCst);
         let profile_generation = config.profile_generation;
         {

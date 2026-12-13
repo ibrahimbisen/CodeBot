@@ -1222,6 +1222,7 @@ impl ProviderRuntime {
         }
         self.ensure_provider(&provider).await?;
         self.refuse_unconfined_workspace_only(agent, &provider)?;
+        self.refuse_lock(agent)?;
         if let Some(own) = self.own_process_for(agent) {
             self.require_provider_on(&provider)?;
             return self.ensure_own_client(agent, own).await;

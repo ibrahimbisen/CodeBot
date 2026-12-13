@@ -118,7 +118,7 @@ impl MspConnection {
             }
             None => (cli.executable.clone(), args, None),
         };
-        let spec = SpawnSpec { executable, args, env, cwd: None, label: "Muse".into(), prepared };
+        let spec = SpawnSpec { executable, args, env, cwd: None, label: "Muse".into(), prepared, cause_line: None };
         let spawned = spawn_provider(&spec).map_err(|error| ClientFailure::Other(error.to_string()))?;
         let process = Arc::new(spawned.process);
         let (peer, incoming) = RpcPeer::jsonrpc2("Muse", spawned.stdout, spawned.stdin);

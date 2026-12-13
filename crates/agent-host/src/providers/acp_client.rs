@@ -85,9 +85,10 @@ pub struct FacadeSpec {
     pub own_mcp_server_names: Option<fn(&str, &[String]) -> Vec<String>>,
 }
 
-/// The `confine(target)` option of the ACP client: the target of the agent process in its confinement.
+/// The `confine(target)` option of the ACP client: the target of the agent process in its confinement, and the
+/// `causeLine` of the confined process.
 #[derive(Clone)]
-pub struct Confine(pub Arc<dyn Fn(SpawnTarget) -> Result<SpawnTarget, String> + Send + Sync>);
+pub struct Confine(pub Arc<dyn Fn(SpawnTarget) -> Result<SpawnTarget, String> + Send + Sync>, pub Option<fn(&str) -> bool>);
 
 impl std::fmt::Debug for Confine {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -98,7 +99,12 @@ impl std::fmt::Debug for Confine {
 impl Confine {
     /// `confineSpawnTarget(target, confinement, statePaths())`, with the state paths read at each start.
     pub fn new(confinement: ProcessConfinement, state: impl Fn() -> StatePaths + Send + Sync + 'static) -> Self {
-        Self(Arc::new(move |target| confine_spawn_target(target, &confinement, &state())))
+        Self(Arc::new(move |target| confine_spawn_target(target, &confinement, &state())), None)
+    }
+
+    /// `causeLine`: the first stderr line that `accepts` is the exit detail when no crash line came.
+    pub fn with_cause_line(self, accepts: fn(&str) -> bool) -> Self {
+        Self(self.0, Some(accepts))
     }
 }
 
@@ -1084,7 +1090,7 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
             request_timeout: spec.request_timeout,
             prepared,
         };
-        let (client, client_events) = AcpClient::new(config);
+        let (client, client_events) = AcpClient::with_cause_line(config, spec.confine.as_ref().and_then(|confine| confine.1));
         let (facade, facade_events) = AcpFacade::with_options(client.clone(), client_events, self.flavor, self.options());
         self.stopping.store(false, Ordering::SeqCst);
         self.running.store(true, Ordering::SeqCst);

@@ -8,7 +8,8 @@
 use super::options::{self, ThreadConfig};
 use super::query::{Query, QueryOutput};
 use super::{ClaudeAgentClient, ClaudeFailure};
-use crate::launch::Launch;
+use crate::container::{self, Policy};
+use crate::launch::{ContainerPlan, Launch};
 use crate::lock::{Facts, FolderLock, Level, LockSandboxInput, Platform, default_tmpdir, lock_sandbox, temporary_paths};
 use crate::spawn_plan::{self, J};
 use regex::Regex;
@@ -36,6 +37,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shell {
     Sandbox,
+    Container,
     Ask,
 }
 
@@ -49,10 +51,11 @@ pub(crate) struct LockGate {
     session_folder: Mutex<Option<String>>,
 }
 
-/// `ClaudeLockPlan` without the container.
+/// `ClaudeLockPlan`.
 pub(crate) struct LockPlan {
     pub gate: Arc<LockGate>,
     pub sandbox: Option<Value>,
+    pub container: Option<ContainerPlan>,
 }
 
 /// `ClaudeLockVerdict`.
@@ -326,7 +329,7 @@ impl LockGate {
             Shell::Sandbox if input.get("dangerouslyDisableSandbox") == Some(&Value::Bool(true)) => {
                 deny("Folder lock: a command cannot run outside the sandbox. Send the command again without that option.".into())
             }
-            Shell::Sandbox => Verdict::Allow,
+            Shell::Sandbox | Shell::Container => Verdict::Allow,
         }
     }
 }
@@ -353,12 +356,6 @@ fn sandbox_refusal(message: &Value) -> Option<String> {
         return None;
     }
     message.get("errors")?.as_array()?.iter().filter_map(Value::as_str).find_map(sandbox_failure)
-}
-
-/// `containerPolicy()`.
-fn container_policy() -> String {
-    let value = std::env::var("CODEBOT_LOCK_CONTAINER").unwrap_or_default().trim().to_lowercase();
-    if value == "always" || value == "never" { value } else { "auto".into() }
 }
 
 impl ClaudeAgentClient {
@@ -456,18 +453,51 @@ impl ClaudeAgentClient {
             return Ok(None);
         };
         let strict = lock.level == Some(Level::Strict);
-        let policy = container_policy();
-        let state = if policy == "always" && strict { Some("container".to_string()) } else { self.sandbox_state().await };
-        if strict && policy == "always" {
-            return Err(super::other(super::source_text("error.lock.containerMissing", &[])));
-        }
-        if strict && let Some(reason) = &state {
-            return Err(super::other(super::source_text("error.lock.claudeStrictNoSandbox", &[("reason", reason.clone())])));
-        }
-        let shell = if state.is_none() { Shell::Sandbox } else { Shell::Ask };
+        let policy = container::policy();
+        let tool = if policy == Policy::Never { None } else { container::find_tool() };
+        let forced = policy == Policy::Always && strict;
+        let state = if forced { Some("container".to_string()) } else { self.sandbox_state().await };
+        let use_container = match (forced, &state) {
+            (true, _) => {
+                if tool.is_none() {
+                    return Err(super::other(super::source_text("error.lock.containerMissing", &[])));
+                }
+                true
+            }
+            (false, Some(reason)) if strict => {
+                let allowed = policy == Policy::Always || (policy == Policy::Auto && Platform::current() == Platform::Linux);
+                if tool.is_none() || !allowed {
+                    return Err(super::other(super::source_text("error.lock.claudeStrictNoSandbox", &[("reason", reason.clone())])));
+                }
+                true
+            }
+            _ => false,
+        };
         let config_directory = self.inner.config_directory().to_string_lossy().into_owned();
         let engine_folder =
             Path::new(&self.inner.cli.executable).parent().map(|folder| folder.to_string_lossy().into_owned()).unwrap_or_default();
+        let container = match tool.filter(|_| use_container) {
+            Some(tool) => {
+                let mut writable = lock.allowed_folders.clone();
+                writable.push(config_directory.clone());
+                let mut read_only = lock.read_only_folders.clone();
+                read_only.push(engine_folder.clone());
+                let project = lock.project_id.clone().unwrap_or_else(|| config.cwd.clone());
+                let plan = container::plan(&tool, &project, &writable, &read_only, &config.cwd);
+                container::ensure(&plan)
+                    .await
+                    .map_err(|reason| super::other(super::source_text("error.lock.containerFailed", &[("reason", reason)])))?;
+                Some(plan)
+            }
+            None => None,
+        };
+        let shell = if container.is_some() {
+            Shell::Container
+        } else if state.is_none() {
+            Shell::Sandbox
+        } else {
+            Shell::Ask
+        };
         let skill_folders = vec![Path::new(&config_directory).join("skills").to_string_lossy().into_owned()];
         let sandbox = (shell == Shell::Sandbox).then(|| {
             let env: Vec<(String, String)> = std::env::vars().collect();
@@ -493,7 +523,7 @@ impl ClaudeAgentClient {
             readable_folders,
             session_folder: Mutex::new(None),
         };
-        Ok(Some(LockPlan { gate: Arc::new(gate), sandbox }))
+        Ok(Some(LockPlan { gate: Arc::new(gate), sandbox, container }))
     }
 }
 

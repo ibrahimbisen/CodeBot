@@ -3,7 +3,8 @@
 //! process of a Workspace only agent is confined to the agent's folders ([`crate::providers::confinement`]).
 use super::*;
 use crate::providers::ConfinedContext;
-use crate::providers::confinement::ProcessConfinement;
+use crate::providers::confinement::{self as confine, LockStrategy, ProcessConfinement};
+use codebot_claude::launch::ContainerPlan;
 
 /// `OwnProcess`.
 #[derive(Clone)]
@@ -14,6 +15,22 @@ pub(in crate::providers::runtime) struct OwnProcess {
 
 fn strings(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+}
+
+/// `ProviderLock`: the level, the strategy and the container of an agent's folder lock.
+pub(in crate::providers::runtime) struct ProviderLock {
+    pub level: String,
+    pub strategy: LockStrategy,
+    pub container: Option<ContainerPlan>,
+}
+
+/// `folderInside(root, path)`.
+fn folder_inside(root: &str, path: &str) -> bool {
+    if path == root {
+        return true;
+    }
+    let trimmed = root.strip_suffix(['/', '\\']).unwrap_or(root);
+    path.strip_prefix(trimmed).is_some_and(|rest| rest.starts_with(['/', '\\']))
 }
 
 fn texts(values: Vec<Value>) -> Vec<String> {
@@ -53,6 +70,43 @@ impl ProviderRuntime {
             excluded_folders: texts(ws::workspace_excluded_folders(&host, agent)),
             strict: lock.as_ref().and_then(|lock| lock.get("level")).and_then(Value::as_str) == Some("strict"),
             readable_folders: lock.as_ref().map(|lock| strings(lock.get("readOnlyFolders"))).unwrap_or_default(),
+            container: self.provider_lock(agent).and_then(|lock| lock.container),
+        }
+    }
+
+    /// `providerLock(agent, provider, sharedRoot)`: `None` when the agent is in no locked project.
+    pub(in crate::providers::runtime) fn provider_lock(&self, agent: &Value) -> Option<ProviderLock> {
+        use crate::engine_routes::workspace as ws;
+        let host = self.agent_host()?;
+        let shared = json!(self.hooks().shared_root().to_string_lossy());
+        let lock = ws::agent_folder_lock(&host, agent, &shared)?;
+        let provider = provider_for_agent(agent);
+        let level = lock.get("level").and_then(Value::as_str).unwrap_or_default().to_string();
+        let (facts, tool) = confine::lock_facts(&provider, level == "strict");
+        let strategy = confine::lock_strategy(&facts);
+        let workspace = agent.get("workspacePath").and_then(Value::as_str).unwrap_or_default().to_string();
+        let container = match tool {
+            Some(tool) if strategy == LockStrategy::Container && facts.enforcement == confine::Enforcement::ConfinedProcess => {
+                let allowed = strings(lock.get("allowedFolders"));
+                let working = ws::agent_working_directory(&host, agent).as_str().map(str::to_string).unwrap_or_else(|| workspace.clone());
+                let workdir = if allowed.iter().any(|folder| folder_inside(folder, &working)) { working } else { workspace.clone() };
+                let project = lock.get("projectId").and_then(Value::as_str).map(str::to_string).unwrap_or(workspace);
+                Some(codebot_claude::container::plan(&tool, &project, &allowed, &strings(lock.get("readOnlyFolders")), &workdir))
+            }
+            _ => None,
+        };
+        Some(ProviderLock { level, strategy, container })
+    }
+
+    /// The refusal of `ensureAgentClient` when the agent's folder lock cannot work on this computer.
+    pub(in crate::providers::runtime) fn refuse_lock(&self, agent: &Value) -> Result<(), ProviderError> {
+        let Some(lock) = self.provider_lock(agent) else { return Ok(()) };
+        match lock.strategy {
+            LockStrategy::Refuse(reason) => {
+                let provider = provider_for_agent(agent);
+                Err(ProviderError::Other(confine::lock_refusal_message(reason, crate::providers::drivers::provider_name(&provider), &lock.level)))
+            }
+            _ => Ok(()),
         }
     }
 
@@ -124,6 +178,11 @@ impl ProviderRuntime {
             None => self.context(),
         };
         if let Some(confinement) = &own.confinement {
+            if let Some(container) = &confinement.container {
+                codebot_claude::container::ensure(container).await.map_err(|reason| {
+                    ProviderError::Other(text_with("error.lock.containerFailed", &[("reason", Param::Text(&reason))]))
+                })?;
+            }
             context = Arc::new(ConfinedContext { inner: context, confinement: confinement.clone() });
         }
         let started = self.authenticate_client_in(&provider, &cli, Some(wait), context).await;

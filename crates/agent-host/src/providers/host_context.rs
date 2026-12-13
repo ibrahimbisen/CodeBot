@@ -140,4 +140,10 @@ impl ProviderContext for HostContext {
     fn claude_compact_window(&self) -> Arc<dyn Fn() -> Option<i64> + Send + Sync> {
         self.inner.claude_compact_window()
     }
+    fn provider_state_directory(&self) -> Option<std::path::PathBuf> {
+        match self.host.upgrade() {
+            Some(host) => Some(host.user_data().join("provider-state")),
+            None => self.inner.provider_state_directory(),
+        }
+    }
 }

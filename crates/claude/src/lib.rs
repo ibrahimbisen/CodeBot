@@ -7,6 +7,7 @@ pub mod history;
 pub mod history_scan;
 pub mod host;
 pub mod launch;
+pub mod container;
 pub mod lock;
 pub mod mcp;
 pub mod normalize;

@@ -24,6 +24,29 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// `isDeniedWriteLine(message)`: a line that shows a write that the confinement refused.
+pub fn is_denied_write_line(message: &str) -> bool {
+    static WRITE_DENIED: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    WRITE_DENIED
+        .get_or_init(|| {
+            regex::Regex::new(r"(?i)(?-u:\b)EPERM(?-u:\b)|operation not permitted|attempt to write a readonly database")
+                .expect("denied write pattern")
+        })
+        .is_match(message)
+}
+
+/// `WORKSPACE_ONLY_HINT`.
+fn workspace_only_hint() -> String {
+    text_with("error.provider.customAgentWorkspaceOnly", &[("reason", Param::Text(""))])
+}
+
+/// `withWorkspaceOnlyHint(message)`.
+fn with_workspace_only_hint(message: &str) -> String {
+    let trimmed = message.trim_end();
+    let reason = trimmed.strip_suffix('.').unwrap_or(trimmed);
+    text_with("error.provider.customAgentWorkspaceOnly", &[("reason", Param::Text(reason))])
+}
+
 #[derive(Clone)]
 struct AgentConfig {
     id: String,
@@ -310,6 +333,34 @@ impl Inner {
         }
     }
 
+    /// `#deniedWrite(message)`.
+    fn denied_write(&self, message: &str) -> bool {
+        self.confinement.is_some() && is_denied_write_line(message) && !message.contains(&workspace_only_hint())
+    }
+
+    /// `#explain(message)`.
+    fn explain(&self, message: &str) -> String {
+        if self.denied_write(message) { with_workspace_only_hint(message) } else { message.to_string() }
+    }
+
+    /// `#publicError(error)`: redacted, with the Workspace only hint when the confinement refused a write.
+    fn public_failure(&self, failure: ClientFailure) -> ClientFailure {
+        match self.redact_failure(failure) {
+            ClientFailure::ProcessExit { message, detail } => {
+                let full = match &detail {
+                    Some(detail) => format!("{message} {detail}"),
+                    None => message.clone(),
+                };
+                let message = if self.denied_write(&full) { with_workspace_only_hint(&message) } else { message };
+                ClientFailure::ProcessExit { message, detail }
+            }
+            other => {
+                let message = other.message();
+                if self.denied_write(&message) { ClientFailure::Other(with_workspace_only_hint(&message)) } else { other }
+            }
+        }
+    }
+
     fn discovery_folder(&self, agent_id: &str) -> String {
         let mut root = lock(&self.discovery_root);
         let base = root
@@ -363,7 +414,10 @@ impl Inner {
             confine: self
                 .confinement
                 .clone()
-                .map(|confinement| super::acp_client::Confine::new(confinement, super::confinement::custom_agent_state_paths)),
+                .map(|confinement| {
+                    super::acp_client::Confine::new(confinement, super::confinement::custom_agent_state_paths)
+                        .with_cause_line(is_denied_write_line)
+                }),
             own_mcp_server_names: None,
         }
     }
@@ -450,7 +504,12 @@ impl Inner {
 
     fn child_event(self: &Arc<Self>, child: &Arc<Child>, key: &str, folder: Option<&str>, event: RuntimeEvent) -> bool {
         match event {
-            RuntimeEvent::Notification { method, params } => {
+            RuntimeEvent::Notification { method, mut params } => {
+                if method == "error"
+                    && let Some(message) = params.get("message").and_then(Value::as_str).map(str::to_string)
+                {
+                    params["message"] = json!(self.explain(&message));
+                }
                 let params = self.route_params(child, params);
                 self.emit(RuntimeEvent::Notification { method, params });
             }
@@ -511,11 +570,16 @@ impl Inner {
         }
         drop(state);
         self.running.store(false, Ordering::SeqCst);
-        self.emit(RuntimeEvent::Exit {
-            message: self.redact(&message),
-            detail: detail.map(|detail| self.redact(&detail)),
-            process_exit,
-        });
+        let (message, detail) = if process_exit {
+            match self.public_failure(ClientFailure::ProcessExit { message, detail }) {
+                ClientFailure::ProcessExit { message, detail } => (message, detail),
+                other => (other.message(), None),
+            }
+        } else {
+            let message = self.redact(&message);
+            (self.explain(&message), detail.map(|detail| self.redact(&detail)))
+        };
+        self.emit(RuntimeEvent::Exit { message, detail, process_exit });
     }
 
     async fn read_models(self: &Arc<Self>, config: &AgentConfig, params: &Value, timeout: Duration) -> Result<Vec<Value>, ClientFailure> {
@@ -821,7 +885,7 @@ impl RuntimeClient for CustomAgentsClient {
     }
 
     async fn request(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value, ClientFailure> {
-        self.inner.request(method, params, timeout).await.map_err(|failure| self.inner.redact_failure(failure))
+        self.inner.request(method, params, timeout).await.map_err(|failure| self.inner.public_failure(failure))
     }
 
     fn notify(&self, _method: &str, _params: Option<Value>) {}
@@ -883,6 +947,6 @@ impl RuntimeClient for CustomAgentsClient {
     }
 
     async fn read_history(&self, request: Value) -> Result<Value, ClientFailure> {
-        self.inner.read_history(request).await.map_err(|failure| self.inner.redact_failure(failure))
+        self.inner.read_history(request).await.map_err(|failure| self.inner.public_failure(failure))
     }
 }

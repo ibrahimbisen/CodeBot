@@ -179,9 +179,13 @@ impl PiRuntimeClient {
                     as Arc<dyn Fn(&str, &Value) + Send + Sync>
             }),
             history: context.history(provider).map(|history| Arc::new(HistoryAdapter(history)) as Arc<dyn PiHistory>),
+            provider_state_directory: context.provider_state_directory(),
             ..PiOptions::default()
         };
-        if let Some(confinement) = context.confinement() {
+        if let Some(mut confinement) = context.confinement() {
+            if let Some(folder) = &options.provider_state_directory {
+                confinement.readable_folders.push(folder.to_string_lossy().into_owned());
+            }
             options.confine = Some(pi_confine(confinement));
             options.stdio_relay = Some(Arc::new(StdioRelay));
         }
@@ -212,6 +216,7 @@ impl PiRuntimeClient {
             launch_path: cli.launch_path.clone(),
             request_timeout: Some(request_timeout),
             profile_generation: true,
+            provider_state_directory: context.provider_state_directory(),
             ..PiOptions::default()
         };
         if drivers::is_key_only_provider(provider) {

@@ -255,6 +255,11 @@ pub trait ProviderContext: Send + Sync {
     fn confinement(&self) -> Option<confinement::ProcessConfinement> {
         None
     }
+    /// `providerStateDirectory`: the app's private folder for the files that a provider client writes for its CLI
+    /// (`<userData>/provider-state`), `None` for the system temporary folder.
+    fn provider_state_directory(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 /// The context of an agent's own confined process: the context of the shared process (or of the agent's account)
@@ -351,6 +356,9 @@ impl ProviderContext for ConfinedContext {
     }
     fn confinement(&self) -> Option<confinement::ProcessConfinement> {
         Some(self.confinement.clone())
+    }
+    fn provider_state_directory(&self) -> Option<std::path::PathBuf> {
+        self.inner.provider_state_directory()
     }
 }
 

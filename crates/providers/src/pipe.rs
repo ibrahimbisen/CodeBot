@@ -35,7 +35,7 @@ impl PipeClient {
         label: String,
         prepared: Option<bool>,
     ) -> Result<(PipeClient, mpsc::UnboundedReceiver<PipeEvent>), String> {
-        let spec = SpawnSpec { executable, args, env: codex_environment(std::env::vars(), &extra_env), cwd: None, label: label.clone(), prepared };
+        let spec = SpawnSpec { executable, args, env: codex_environment(std::env::vars(), &extra_env), cwd: None, label: label.clone(), prepared, cause_line: None };
         let spawned = spawn_provider(&spec).map_err(|error| format!("{label} could not start: {error}"))?;
         let process = Arc::new(spawned.process);
         let (events, rx) = mpsc::unbounded_channel();

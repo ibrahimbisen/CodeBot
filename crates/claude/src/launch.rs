@@ -19,6 +19,20 @@ pub struct ContainerPlan {
     pub name: String,
     pub workdir: String,
     pub platform: String,
+    #[serde(default)]
+    pub image: String,
+    #[serde(default)]
+    pub mounts: Vec<ContainerMount>,
+    #[serde(default)]
+    pub user: Option<String>,
+}
+
+/// `ContainerMount`: a host folder in the lock container.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerMount {
+    pub host: String,
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]

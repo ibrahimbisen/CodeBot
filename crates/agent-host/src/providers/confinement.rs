@@ -6,6 +6,8 @@
 //!
 //! Owner: AGENT-PROV.
 use crate::texts::{Param, text, text_with};
+use codebot_claude::container::Policy;
+use codebot_claude::launch::ContainerPlan;
 use codebot_claude::lock::{Facts, Platform, strict_hidden_folders, temporary_paths};
 use codebot_providers::process::SpawnTarget;
 use std::path::{Path, PathBuf};
@@ -20,12 +22,143 @@ pub struct ProcessConfinement {
     /// `lockLevel === "strict"`.
     pub strict: bool,
     pub readable_folders: Vec<String>,
+    /// The project's lock container (`container`): the process starts in it with `exec`.
+    pub container: Option<ContainerPlan>,
 }
 
 impl ProcessConfinement {
     /// The part of `#confinedKey` that this confinement gives.
     pub fn key(&self) -> String {
-        format!("{:?}|{:?}|{}", self.writable_roots, self.excluded_folders, self.strict)
+        format!(
+            "{:?}|{:?}|{}|{}",
+            self.writable_roots,
+            self.excluded_folders,
+            self.strict,
+            self.container.as_ref().map(|container| container.name.as_str()).unwrap_or_default()
+        )
+    }
+}
+
+/// `workspaceEnforcement` of a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enforcement {
+    ToolSandbox,
+    CommandSandbox,
+    ConfinedProcess,
+}
+
+impl Enforcement {
+    pub fn of(provider: &str) -> Self {
+        match provider {
+            "claude" => Enforcement::ToolSandbox,
+            "codex" => Enforcement::CommandSandbox,
+            _ => Enforcement::ConfinedProcess,
+        }
+    }
+}
+
+/// `LockRefusal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockRefusal {
+    ClaudeStrictNoSandbox,
+    CodexStrictNeedsContainer,
+    ProviderNeedsMacOrLinux,
+    ProviderToolMissingBubblewrap,
+    ContainerMissing,
+}
+
+/// `LockStrategy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockStrategy {
+    Native,
+    Container,
+    Refuse(LockRefusal),
+}
+
+/// `LockFacts`.
+pub struct LockFacts {
+    pub strict: bool,
+    pub enforcement: Enforcement,
+    pub platform: Platform,
+    pub bubblewrap: bool,
+    pub seatbelt: bool,
+    pub container_tool: bool,
+    pub policy: Policy,
+    pub claude_sandbox: Option<bool>,
+}
+
+/// `lockStrategy(facts)` (`src/backend/lock/lock-strategy.ts`).
+pub fn lock_strategy(facts: &LockFacts) -> LockStrategy {
+    let container = facts.container_tool
+        && (facts.policy == Policy::Always || (facts.policy == Policy::Auto && facts.platform == Platform::Linux));
+    let container_or = |reason| if container { LockStrategy::Container } else { LockStrategy::Refuse(reason) };
+    if facts.strict && facts.policy == Policy::Always {
+        return container_or(LockRefusal::ContainerMissing);
+    }
+    match facts.enforcement {
+        Enforcement::ToolSandbox => {
+            if !facts.strict || facts.claude_sandbox != Some(false) {
+                return LockStrategy::Native;
+            }
+            container_or(LockRefusal::ClaudeStrictNoSandbox)
+        }
+        Enforcement::CommandSandbox => {
+            if !facts.strict {
+                return LockStrategy::Native;
+            }
+            container_or(LockRefusal::CodexStrictNeedsContainer)
+        }
+        Enforcement::ConfinedProcess => match facts.platform {
+            Platform::Darwin if facts.seatbelt => LockStrategy::Native,
+            Platform::Darwin => LockStrategy::Refuse(LockRefusal::ProviderNeedsMacOrLinux),
+            Platform::Linux if facts.bubblewrap => LockStrategy::Native,
+            Platform::Linux if facts.strict && container => LockStrategy::Container,
+            Platform::Linux => LockStrategy::Refuse(LockRefusal::ProviderToolMissingBubblewrap),
+            Platform::Windows if facts.strict && container => LockStrategy::Container,
+            Platform::Windows => LockStrategy::Refuse(LockRefusal::ProviderNeedsMacOrLinux),
+        },
+    }
+}
+
+/// The facts of this computer for `provider` (`providerLock` of `src/backend/lock/lock-runtime.ts`), and the container
+/// tool that it found.
+pub fn lock_facts(provider: &str, strict: bool) -> (LockFacts, Option<String>) {
+    let enforcement = Enforcement::of(provider);
+    let policy = codebot_claude::container::policy();
+    let tool = if enforcement == Enforcement::CommandSandbox { None } else { codebot_claude::container::find_tool() };
+    let platform = platform();
+    let facts = LockFacts {
+        strict,
+        enforcement,
+        platform,
+        bubblewrap: platform == Platform::Linux && find_bubblewrap().is_some(),
+        seatbelt: platform == Platform::Darwin && Path::new(SANDBOX_EXEC).exists(),
+        container_tool: tool.is_some(),
+        policy,
+        claude_sandbox: None,
+    };
+    (facts, tool)
+}
+
+/// `lockRefusalMessage(reason, provider, level)`.
+pub fn lock_refusal_message(reason: LockRefusal, provider_name: &str, level: &str) -> String {
+    let label = match level {
+        "strict" => "Strict",
+        "edit" => "Edit",
+        _ => "Normal",
+    };
+    match reason {
+        LockRefusal::ContainerMissing => text("error.lock.containerMissing"),
+        LockRefusal::ClaudeStrictNoSandbox => text("error.lock.claudeNoSandboxStrict"),
+        LockRefusal::CodexStrictNeedsContainer => text("error.lock.codexStrictNeedsSandbox"),
+        LockRefusal::ProviderToolMissingBubblewrap => text_with(
+            "error.lock.providerToolMissing",
+            &[("level", Param::Text(label)), ("tool", Param::Text("bubblewrap (bwrap)"))],
+        ),
+        LockRefusal::ProviderNeedsMacOrLinux => text_with(
+            "error.lock.providerNeedsMacOrLinux",
+            &[("provider", Param::Text(provider_name)), ("level", Param::Text(label))],
+        ),
     }
 }
 
@@ -378,6 +511,12 @@ pub fn confine_spawn_target(target: SpawnTarget, confinement: &ProcessConfinemen
     held.extend(confinement.writable_roots.iter().flat_map(|root| {
         PROJECT_SETTINGS.iter().filter(|name| name.contains('/')).map(|name| join(root, name)).collect::<Vec<_>>()
     }));
+    if let Some(container) = &confinement.container {
+        let inner = codebot_claude::launch::SpawnTarget { command: target.command, args: target.args, windows_verbatim: false };
+        let names: Vec<String> = std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()).collect();
+        let exec = codebot_claude::launch::container_exec_target(container, &inner, None, &names);
+        return Ok(SpawnTarget { command: exec.command, args: exec.args, windows_verbatim: false });
+    }
     match platform() {
         Platform::Linux => {
             let program = find_bubblewrap().ok_or_else(|| unavailable("bubblewrap (bwrap)"))?;

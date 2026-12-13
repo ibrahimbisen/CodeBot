@@ -231,6 +231,7 @@ impl CodexClient {
             cwd: None,
             prepared: None,
             label: "Codex App Server".into(),
+            cause_line: None,
         };
         let spawned = spawn_provider(&spec)
             .map_err(|error| ClientError::NotRunning(format!("Codex App Server could not start: {error}")))?;

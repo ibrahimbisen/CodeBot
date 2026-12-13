@@ -81,6 +81,7 @@ struct State {
 
 struct Inner {
     config: AcpConfig,
+    cause_line: Option<fn(&str) -> bool>,
     state: Mutex<State>,
     events: mpsc::UnboundedSender<AcpEvent>,
 }
@@ -92,8 +93,17 @@ pub struct AcpClient {
 
 impl AcpClient {
     pub fn new(config: AcpConfig) -> (AcpClient, mpsc::UnboundedReceiver<AcpEvent>) {
+        Self::with_cause_line(config, None)
+    }
+
+    /// `new AcpConnection({ causeLine })`: the first stderr line that `cause_line` accepts is the exit detail when the
+    /// agent wrote no crash line.
+    pub fn with_cause_line(
+        config: AcpConfig,
+        cause_line: Option<fn(&str) -> bool>,
+    ) -> (AcpClient, mpsc::UnboundedReceiver<AcpEvent>) {
         let (events, rx) = mpsc::unbounded_channel();
-        (AcpClient { inner: Arc::new(Inner { config, state: Mutex::new(State::default()), events }) }, rx)
+        (AcpClient { inner: Arc::new(Inner { config, cause_line, state: Mutex::new(State::default()), events }) }, rx)
     }
 
     pub fn running(&self) -> bool {
@@ -112,6 +122,7 @@ impl AcpClient {
             cwd: None,
             prepared: config.prepared,
             label: config.label.clone(),
+            cause_line: self.inner.cause_line,
         };
         let spawned = spawn_provider(&spec)
             .map_err(|error| ClientError::NotRunning(format!("{} could not start: {error}", config.label)))?;
