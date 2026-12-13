@@ -27,7 +27,7 @@ rustls-platform-verifier = "0.7"
 webpki-roots = "1"
 bytes = "1"
 # `hyper::ext::ReasonPhrase` (the server's own status text, Node's `statusText`).
-hyper = "1"
+hyper = { version = "1", features = ["server", "http1"] }
 futures-util = "0.3"
 tokio-util = "0.7"
 base64 = "0.22"

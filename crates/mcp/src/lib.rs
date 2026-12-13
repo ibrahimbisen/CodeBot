@@ -21,6 +21,7 @@ pub mod modern;
 pub mod net;
 pub mod oauth;
 pub mod oauth_discovery;
+pub mod oauth_proxy;
 pub mod probe;
 pub mod redaction;
 pub mod schema;

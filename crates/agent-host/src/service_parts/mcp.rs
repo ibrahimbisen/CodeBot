@@ -10,7 +10,8 @@ use crate::host::{AgentHost, ReportedError};
 use crate::ports::{Answer, PortRequest};
 use codebot_db::endpoints::MainDb;
 use codebot_mcp::gateway::{GatewayHooks, GatewayOptions, McpGateway, McpServerDrop, RefreshTiming, TestOptions};
-use codebot_mcp::oauth::{MCP_OAUTH_FILE, McpOAuth, Opener, RecordCipher};
+use codebot_mcp::oauth::{MCP_OAUTH_DEEP_LINK, MCP_OAUTH_FILE, McpOAuth, Opener, RecordCipher};
+use codebot_mcp::oauth_proxy::{MCP_OAUTH_PROXY_FILE, ProxySettingsFile, ProxySettingsStore};
 use codebot_mcp::probe::{ProbeEnv, SignInPlace};
 use codebot_mcp::shapes::{EndpointSource, McpToolRuntimes, Platform, usable_mcp_servers};
 use codebot_mcp::store::{McpRows, McpServerStore};
@@ -93,6 +94,7 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
             let runtimes = Arc::clone(&part.tool_runtimes);
             let computer_use = Arc::clone(&part.computer_use);
             let cipher = Arc::clone(&part.oauth_cipher);
+            let proxy_cipher = Arc::clone(&part.oauth_cipher);
             let browser = me.clone();
             let open: Opener = Arc::new(move |url: String| {
                 let host = browser.upgrade();
@@ -106,7 +108,14 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
                 Arc::new(move || cipher.read().unwrap_or_else(PoisonError::into_inner).clone()),
                 codebot_mcp::fetch::global(),
                 open,
-            );
+            )
+            // `mcpOAuthDeepLink`: the packaged app receives `codebot://` links (a debug build is not registered).
+            .with_deep_link(Arc::new(|| (!cfg!(debug_assertions)).then(|| MCP_OAUTH_DEEP_LINK.to_owned())));
+            let proxy_settings: Arc<dyn ProxySettingsStore> = Arc::new(ProxySettingsFile::new(
+                host.user_data().join(MCP_OAUTH_PROXY_FILE),
+                Arc::new(move || proxy_cipher.read().unwrap_or_else(PoisonError::into_inner).clone()),
+            ));
+            let roster = me.clone();
             McpGateway::new(GatewayOptions {
                 servers: McpServerStore::new(Arc::new(Rows(Arc::clone(host.main_db())))),
                 tool_runtimes: Arc::new(move || {
@@ -122,6 +131,21 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
                 probe: ProbeEnv { fetch: codebot_mcp::fetch::global(), platform: platform(host) },
                 now: Arc::new(now_iso),
                 oauth: Some(Arc::new(oauth)),
+                proxy_settings: Some(proxy_settings),
+                app_version: Some(host.app_version().to_owned()).filter(|version| !version.is_empty()),
+                agents: Some(Arc::new(move || {
+                    let Some(host) = roster.upgrade() else { return Vec::new() };
+                    let Ok(store) = host.store() else { return Vec::new() };
+                    store
+                        .list()
+                        .into_iter()
+                        .filter_map(|agent| {
+                            let id = agent.get("id")?.as_str()?.to_owned();
+                            let name = agent.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+                            Some((id, name))
+                        })
+                        .collect()
+                })),
             })
         })
         .clone()
@@ -413,8 +437,24 @@ pub fn install(host: &Arc<AgentHost>) {
             me.upgrade().map_or_else(|| McpToolRuntimes::none().shown(), |host| gateway(&host).tool_runtimes().shown())
         }),
     );
-    set_option_source(host, "mcpProxiedServerIds", Arc::new(|_: &[Value]| json!([])));
-    set_option_source(host, "mcpProxyFingerprint", Arc::new(|_: &[Value]| Value::Null));
+    let me = weak.clone();
+    set_option_source(
+        host,
+        "mcpProxiedServerIds",
+        Arc::new(move |args: &[Value]| {
+            let Some(host) = me.upgrade() else { return json!([]) };
+            json!(gateway(&host).proxied_server_ids(&configs_arg(args.first().unwrap_or(&Value::Null))))
+        }),
+    );
+    let me = weak.clone();
+    set_option_source(
+        host,
+        "mcpProxyFingerprint",
+        Arc::new(move |args: &[Value]| {
+            let Some(host) = me.upgrade() else { return Value::Null };
+            gateway(&host).proxy_fingerprint(&configs_arg(args.first().unwrap_or(&Value::Null))).map_or(Value::Null, Value::String)
+        }),
+    );
     let me = weak.clone();
     host.set_mcp_redactor(Box::new(move |text| {
         me.upgrade().map_or_else(|| text.to_owned(), |host| redact(&host, text))

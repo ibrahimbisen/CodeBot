@@ -180,8 +180,11 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   (S256) and a random `state`. The page sends the code to `http://127.0.0.1:28417/mcp-auth` (another free port when
   28417 is in use), or to `codebot://mcp-auth` when the Mac cannot listen. The tokens are kept in
   `codebot-mcp-oauth-v1.json` (the file of the Electron app, each record encrypted with the app's secret key), are
-  refreshed 60 seconds before they expire, and are revoked at sign-out. Not served yet: the sign-in proxy (an agent
-  gets the token directly).
+  refreshed 60 seconds before they expire, and are revoked at sign-out. An agent never gets the token: it reaches a
+  signed-in server through the local sign-in proxy (its own address and bearer, `codebot-mcp-oauth-proxy-v1.json`),
+  which adds the token and refreshes it when the server refuses it. A page that sent nothing back is tried again with
+  the other name of the address (`localhost`, then `codebot://mcp-auth`), and a refused registration is tried with
+  the other names and the `/callback` path.
 - Push notifications to phones (`push-notifications-v1`, `push-notifications-android-v1`,
   `push-notification-threads-v1`, `push-notification-workflows-v1`, `computer-activity-v1`). The host seals each
   notification with the phone's key and sends it through the account service

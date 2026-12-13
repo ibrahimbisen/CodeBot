@@ -187,12 +187,14 @@ impl McpHost for HostMcp {
     }
 
     fn sign_in_offer<'a>(&'a self, config: &'a McpServerConfig) -> BoxFuture<'a, SignInOffer> {
-        let offer = match crate::service_parts::mcp::gateway(self.host()).sign_in_offer(config) {
-            "offered" => SignInOffer::Offered,
-            "refused" => SignInOffer::Refused,
-            _ => SignInOffer::None,
-        };
-        Box::pin(std::future::ready(offer))
+        let gateway = crate::service_parts::mcp::gateway(self.host());
+        Box::pin(async move {
+            match gateway.sign_in_offer(config).await {
+                "offered" => SignInOffer::Offered,
+                "refused" => SignInOffer::Refused,
+                _ => SignInOffer::None,
+            }
+        })
     }
 
     fn redact(&self, text: &str) -> String {

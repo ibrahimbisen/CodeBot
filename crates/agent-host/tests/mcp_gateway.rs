@@ -111,6 +111,9 @@ async fn the_gateway_matches_electron() {
         },
         now: Arc::new(|| "2026-12-10T10:00:00.000Z".to_owned()),
         oauth: None,
+        proxy_settings: None,
+        app_version: None,
+        agents: None,
     });
 
     let mut mismatches = Vec::new();
@@ -150,7 +153,7 @@ async fn the_gateway_matches_electron() {
             "signInFailure" => {
                 Ok(gateway.sign_in_failure("https://mcp.example.com/x").map_or(Value::Null, Value::from))
             }
-            "signInOffer" => Ok(Value::from(gateway.sign_in_offer(&config(0)))),
+            "signInOffer" => Ok(Value::from(gateway.sign_in_offer(&config(0)).await)),
             "enabled" => gateway.enabled().map(configs),
             "builtIn" => gateway.built_in().map(configs),
             "handoffNames" => Ok(Value::from(gateway.handoff_names())),
