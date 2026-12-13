@@ -152,9 +152,12 @@ fn window_zoom(app: &AppHandle, label: &str) -> f64 {
 }
 
 impl AppShell for Side {
-    fn display_state(&self, state: Value) {
+    fn display_state(&self, mut state: Value) {
         if let Some(changed) = self.0.team.get() {
             changed(&state);
+        }
+        if let Some(state) = state.as_object_mut() {
+            state.remove("privateTabIds");
         }
         let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
     }

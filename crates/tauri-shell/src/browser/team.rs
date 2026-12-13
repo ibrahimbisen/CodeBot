@@ -54,6 +54,13 @@ impl TeamBrowser for TeamPort {
         self.read(BrowserApp::display_state)
     }
 
+    fn private_tabs(&self) -> BoxFuture<'_, Vec<String>> {
+        let ids = self.read(|service| serde_json::json!(service.private_tab_ids()));
+        Box::pin(async move {
+            ids.await.as_array().map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+        })
+    }
+
     fn control_state(&self) -> BoxFuture<'_, Value> {
         self.read(BrowserApp::control_state)
     }

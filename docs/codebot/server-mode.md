@@ -172,7 +172,9 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
 - Skills and MCP servers. Skills are for admins only. With `mcp-member-access-v1` a member sees the MCP
   servers that the MCP access gives them, and changes only the servers they added
   (`codebot-mcp-server-owners-v1.json`, the file of the Electron app) or manage. Admins edit the MCP
-  access (`mcp-access-v1`) and the MCP sign-in apps (`mcp-sign-in-app-v1`).
+  access (`mcp-access-v1`) and the MCP sign-in apps (`mcp-sign-in-app-v1`). A member starts, follows,
+  cancels and ends the MCP sign-ins of the servers they manage (`mcp-sign-in-v1`). The Mac's MCP gateway does
+  not open a sign-in page yet, so a sign-in that needs one ends with "sign-in required".
 - Push notifications to phones (`push-notifications-v1`, `push-notifications-android-v1`,
   `push-notification-threads-v1`). The host seals each notification with the phone's key and sends it
   through the account service (`/v2/remote/hosts/<host id>/notification` and `/android-notification`), with
@@ -203,7 +205,8 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   of 100 000 characters (more than the 256 KB limit of the event socket). The peers get `browser-changed`,
   `browser-control-changed`, `browser-user-control-changed`, `browser-page-state-changed`,
   `browser-permissions-changed` and `browser-http-sign-in-changed`. A member does not see the tabs of agents
-  with access "none".
+  with access "none". The Mac browser has private tabs (an own browser context, not saved) for the sign-in
+  pages of the host; only owners and admins see them.
 - The remote screen (`remote-desktop`, `remote-desktop-setup`): the server Mac's screen and its control. The Mac
   does not bundle Sunshine and Moonlight, so the host serves its own viewer page on the same routes: JPEG frames
   of a ScreenCaptureKit stream (up to 30 each second, VideoToolbox hardware JPEG, ImageIO when it cannot; one
@@ -224,8 +227,8 @@ answers or live events.
 
 The Mac does not serve yet (the capability is not listed, so the clients hide the feature): Live
 Activities, the workflow and computer activity push options, the provider accounts and host sign-in
-(`provider-accounts-*`, `provider-host-sign-in-v1`), the default provider, and the MCP sign-in routes
-(`mcp-sign-in-v1`). The sign-in routes need private browser tabs, which the Mac browser does not have yet.
+(`provider-accounts-*`, `provider-host-sign-in-v1`) and the default provider. The provider accounts and host
+sign-in need provider sign-in in the Mac's agent service, which it does not have yet.
 
 ### The Mac as a client
 

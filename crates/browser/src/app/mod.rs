@@ -207,6 +207,8 @@ struct AppTab {
     profile: Option<String>,
     shared_thread_ids: Vec<String>,
     user_opened: bool,
+    /// A private tab (`openPrivate`): the id of the private tab that its group started with (popups share it).
+    private: Option<String>,
     info: Option<(String, String)>,
     loading: bool,
     can_go_back: bool,
@@ -240,6 +242,7 @@ impl AppTab {
             profile: None,
             shared_thread_ids: vec![],
             user_opened: false,
+            private: None,
             info: None,
             loading: false,
             can_go_back: false,
@@ -555,7 +558,7 @@ impl BrowserApp {
     }
 
     fn host_params(&self, tab: &AppTab) -> Value {
-        let mut p = json!({"userOpened": tab.user_opened, "privateSession": false, "agentTabLimit": self.agent_tab_limit(), "tabLimit": BROWSER_TABS_LIMIT});
+        let mut p = json!({"userOpened": tab.user_opened, "privateSession": tab.private.is_some(), "agentTabLimit": self.agent_tab_limit(), "tabLimit": BROWSER_TABS_LIMIT});
         if let Some(t) = &tab.owner_thread_id {
             p["ownerThreadId"] = json!(t);
         }
@@ -666,14 +669,36 @@ impl BrowserApp {
         json!({"tabs": self.list_with(&s), "activeTabId": s.active})
     }
 
+    /// `isPrivate(tabId)`.
+    pub fn is_private(&self, tab_id: &str) -> bool {
+        lock(&self.state).tab(tab_id).is_some_and(|t| t.private.is_some())
+    }
+
+    /// The ids of the private tabs.
+    pub fn private_tab_ids(&self) -> Vec<String> {
+        lock(&self.state).tabs.iter().filter(|t| t.private.is_some()).map(|t| t.id.clone()).collect()
+    }
+
+    /// `privateTab(tabId)`: the last open tab of the tab's private group (a sign-in page can move to a popup).
+    pub fn private_tab(&self, tab_id: &str) -> Option<String> {
+        let s = lock(&self.state);
+        let group = s.tab(tab_id)?.private.clone()?;
+        s.tabs.iter().rev().find(|t| t.private.as_ref() == Some(&group)).map(|t| t.id.clone())
+    }
+
     /// `getControlState`: the agents' running browser actions (none run in this app yet).
     pub fn control_state(&self) -> Value {
         json!({"sessions": []})
     }
 
-    /// `#emitChanged`: `browser:display-state-event` to every window.
+    /// `#emitChanged`: `browser:display-state-event` to every window. `privateTabIds` is for the Team API only; the
+    /// shell removes it before the windows get the state.
     fn emit_changed(&self) {
-        let state = self.display_state();
+        let state = {
+            let s = lock(&self.state);
+            let private: Vec<&str> = s.tabs.iter().filter(|t| t.private.is_some()).map(|t| t.id.as_str()).collect();
+            json!({"tabs": self.list_with(&s), "activeTabId": s.active, "privateTabIds": private})
+        };
         self.shell.display_state(state);
     }
 
@@ -732,6 +757,7 @@ impl BrowserApp {
         let tabs: Vec<StoredTab> = s
             .tabs
             .iter()
+            .filter(|t| t.private.is_none())
             .map(|t| StoredTab {
                 id: t.id.clone(),
                 url: persistent_browser_url(&t.current_url(), t.popup),
@@ -1052,6 +1078,49 @@ impl BrowserApp {
         Ok(self.opened_tab(&tab_id))
     }
 
+    /// `openPrivate`: a tab with its own private browser context (a sign-in page of the host). It has no owner, is not
+    /// saved, and closes when its page does not load.
+    pub async fn open_private(&self, url: &str) -> AppResult<Value> {
+        self.require_enabled()?;
+        let url = normalize_browser_url(url)?;
+        let mut tab = AppTab::new(random_uuid(), url.clone(), None, None);
+        tab.private = Some(tab.id.clone());
+        let host_id = self.open_host_tab(None, self.host_params(&tab)).await?;
+        let tab_id = tab.id.clone();
+        {
+            let mut s = lock(&self.state);
+            s.tabs.push(tab);
+            s.active = Some(tab_id.clone());
+        }
+        self.attach(&tab_id, &host_id);
+        self.apply_view();
+        self.emit_changed();
+        let queue = lock(&self.state).tab(&tab_id).map(|t| t.queue.clone());
+        let navigated = match queue {
+            Some(queue) => {
+                let _guard = queue.lock().await;
+                self.hosts.handle("navigate", json!({"tabId": host_id, "url": url, "waitUntil": "load", "timeoutMs": NAVIGATION_MS})).await
+            }
+            None => Ok(Value::Null),
+        };
+        self.refresh_history(&tab_id).await;
+        match navigated {
+            Ok(_) => {
+                if let Some(t) = lock(&self.state).tab_mut(&tab_id) {
+                    t.documents += 1;
+                }
+                self.refresh_info(&tab_id, &host_id).await;
+            }
+            Err(e) if e.to_string() == LOAD_TIMEOUT_TEXT => {}
+            Err(e) => {
+                let _ = self.close(&tab_id).await;
+                let reason = AppError::new(e.to_string()).as_reason();
+                return Err(AppError::text("error.backend.browserOpenFailed", &[("url", &url), ("reason", &reason)]));
+            }
+        }
+        Ok(self.opened_tab(&tab_id))
+    }
+
     fn opened_tab(&self, tab_id: &str) -> Value {
         let s = lock(&self.state);
         s.tab(tab_id).map(|t| self.public_tab(&s, t, false)).unwrap_or(Value::Null)
@@ -1274,7 +1343,7 @@ impl BrowserApp {
         {
             let s = lock(&self.state);
             let tab = s.tab(tab_id).ok_or_else(|| AppError::text("error.backend.browserTabNotFound", &[]))?;
-            if tab.owner_agent_id.is_none() {
+            if tab.owner_agent_id.is_none() || tab.private.is_some() {
                 return Err(AppError::text("error.backend.browserTeachUnavailable", &[]));
             }
         }
@@ -1800,11 +1869,11 @@ impl BrowserApp {
                 return;
             }
             s.by_host(opener_host_id).map(|o| {
-                let session = (o.agent_session.clone(), o.profile.clone());
+                let session = (o.agent_session.clone(), o.profile.clone(), o.private.clone());
                 (o.id.clone(), o.owner_thread_id.clone(), o.owner_agent_id.clone(), o.environment.clone(), o.shared_thread_ids.clone(), o.user_opened, s.owned(&o.owner_thread_id, &o.owner_agent_id) < BROWSER_TABS_LIMIT, session)
             })
         };
-        let Some((opener_id, thread, agent, environment, shared, user_opened, has_capacity, session)) = opener else { return };
+        let Some((opener_id, thread, agent, environment, shared, user_opened, has_capacity, (agent_session, profile, private))) = opener else { return };
         let allowed = url::Url::parse(url).is_ok_and(|u| u.scheme() == "http" || u.scheme() == "https");
         let refusal = if !blank && !allowed {
             Some("error.backend.popupUnsupportedAddress")
@@ -1829,7 +1898,7 @@ impl BrowserApp {
         popup.shared_thread_ids = shared;
         popup.user_opened = user_opened;
         popup.opener_tab_id = Some(opener_id.clone());
-        (popup.agent_session, popup.profile) = session;
+        (popup.agent_session, popup.profile, popup.private) = (agent_session, profile, private);
         popup.info = Some((url.to_string(), title.to_string()));
         let popup_id = popup.id.clone();
         {

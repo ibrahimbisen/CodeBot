@@ -277,9 +277,20 @@ impl Host {
         }
         self.tabs.lock().await.remove(&id);
         self.challenges.lock().await.remove(&id);
-        self.limits.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-        t.close().await?;
-        Ok(())
+        let private_context = {
+            let mut limits = self.limits.lock().unwrap_or_else(|e| e.into_inner());
+            let context = limits.get(&id).and_then(|m| m.private_context.clone());
+            limits.remove(&id);
+            context
+        };
+        let closed = t.close().await;
+        if let Some(context) = private_context
+            && let Ok(browser) = self.browser().await
+            && let Err(e) = browser.dispose_context(&context).await
+        {
+            eprintln!("browser: unable to close a private context: {e}");
+        }
+        closed
     }
 
     /// Close tabs the limits chose; one that fails to close is logged and skipped (TS: `Effect.ignore`).
@@ -770,7 +781,17 @@ impl Host {
                 // The tab is registered before the page loads, so the cookie banner watcher and the location questions
                 // already know the owner when the first document is ready.
                 let url = p["url"].as_str().unwrap_or("about:blank");
-                let t = self.ensure_browser().await?.open_tab("about:blank").await?;
+                let browser = self.ensure_browser().await?;
+                let private_context = if private_session { Some(browser.create_private_context().await?) } else { None };
+                let t = match browser.open_tab_in("about:blank", private_context.as_deref()).await {
+                    Ok(t) => t,
+                    Err(e) => {
+                        if let Some(context) = &private_context {
+                            let _ = browser.dispose_context(context).await;
+                        }
+                        return Err(e);
+                    }
+                };
                 let id = t.target_id().to_string();
                 self.tabs.lock().await.insert(id.clone(), t.clone());
                 {
@@ -781,6 +802,7 @@ impl Host {
                     meta.owner_agent = owner_agent;
                     meta.user_opened = user_opened;
                     meta.private_session = private_session;
+                    meta.private_context = private_context;
                     meta.last_used_at = p["nowMs"].as_u64().unwrap_or_else(now_ms);
                     meta.requested_url = p["url"].as_str().filter(|u| !u.is_empty()).map(String::from);
                     l.insert(meta);

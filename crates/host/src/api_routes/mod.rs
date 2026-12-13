@@ -177,6 +177,7 @@ pub struct RouteServices {
     session_use: Arc<crate::client_use::SessionUse>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
+    mcp_sign_ins: Arc<admin_tools::McpSignInRuns>,
 }
 
 impl RouteServices {
@@ -340,6 +341,9 @@ impl RouteServices {
                 if app.has("servers:mcp:get-access") {
                     served.insert(admin_tools::MCP_ACCESS_CAPABILITY.to_string());
                 }
+                if app.has("servers:mcp:sign-in") {
+                    served.insert(admin_tools::MCP_SIGN_IN_CAPABILITY.to_string());
+                }
                 if app.has("servers:mcp:sign-in-app") {
                     served.insert(admin_tools::MCP_SIGN_IN_APP_CAPABILITY.to_string());
                 }
@@ -450,6 +454,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = admin_tools::route_mcp_sign_in_app(request, app, self.mcp_owners.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = admin_tools::route_mcp_sign_in(request, app, self.mcp_owners.get(), &self.mcp_sign_ins).await? {
             return Ok(Some(answer));
         }
         let storage_views = admin_tools::StorageViews {

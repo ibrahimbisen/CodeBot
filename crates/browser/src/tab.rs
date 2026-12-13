@@ -604,14 +604,38 @@ impl Browser {
         self.attach(t["targetId"].as_str().unwrap_or("")).await
     }
 
+    /// A new private browser context (`Target.createBrowserContext`): no cookies or storage of other tabs, nothing kept.
+    pub async fn create_private_context(&self) -> Res<String> {
+        let c = self.inner.cdp.send("Target.createBrowserContext", json!({"disposeOnDetach": false}), None).await?;
+        match c["browserContextId"].as_str() {
+            Some(id) if !id.is_empty() => Ok(id.to_string()),
+            _ => err("The browser did not make a private context."),
+        }
+    }
+
+    /// Close a private browser context and its pages, and delete its data.
+    pub async fn dispose_context(&self, context_id: &str) -> Res<()> {
+        self.inner.cdp.send("Target.disposeBrowserContext", json!({"browserContextId": context_id}), None).await?;
+        Ok(())
+    }
+
     /// Open a new tab and wait for the page to load (about:blank returns at once).
     pub async fn open_tab(&self, url: &str) -> Res<Tab> {
+        self.open_tab_in(url, None).await
+    }
+
+    /// `open_tab` in a browser context (`create_private_context`); `None` is the default context.
+    pub async fn open_tab_in(&self, url: &str, context_id: Option<&str>) -> Res<Tab> {
+        let mut params = json!({"url": "about:blank", "newWindow": true});
+        if let Some(context_id) = context_id {
+            params["browserContextId"] = json!(context_id);
+        }
         let t = self
             .inner
             .cdp
             .send(
                 "Target.createTarget",
-                json!({"url": "about:blank", "newWindow": true}),
+                params,
                 None,
             )
             .await?;

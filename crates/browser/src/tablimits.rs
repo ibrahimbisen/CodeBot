@@ -50,6 +50,8 @@ pub struct TabMeta {
     pub shared_threads: HashSet<String>,
     pub user_opened: bool,
     pub private_session: bool,
+    /// The private browser context of a private tab (it closes with the tab).
+    pub private_context: Option<String>,
     pub closing: bool,
     /// Parent tab of a popup (`popupParentId`) and the tab that opened this one (`openerTabId`).
     pub popup_parent: Option<String>,

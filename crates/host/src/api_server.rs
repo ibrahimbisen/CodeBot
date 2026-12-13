@@ -125,6 +125,7 @@ struct Inner {
     browser_events: Mutex<std::collections::HashMap<&'static str, Value>>,
     /// The owner agent of each tab, from the last display state.
     browser_owners: Mutex<std::collections::HashMap<String, String>>,
+    browser_private: Mutex<HashSet<String>>,
     /// The services of the route groups (`options.vault`, ...).
     routes: RouteServices,
 }
@@ -161,6 +162,7 @@ impl LoopbackTeamApi {
                 events: EventClients::default(),
                 browser_events: Mutex::default(),
                 browser_owners: Mutex::default(),
+                browser_private: Mutex::default(),
                 routes: RouteServices::default(),
             }),
             server: tokio::sync::Mutex::new(None),
@@ -346,19 +348,19 @@ impl Inner {
                     .collect()
             })
             .unwrap_or_default();
+        let private: HashSet<String> = display
+            .get("privateTabIds")
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
         let members: std::collections::HashMap<String, MemberSummary> = {
             let store = self.store.lock();
             store.list_members().unwrap_or_default().into_iter().map(|member| (member.id.clone(), member)).collect()
         };
-        let hidden_for = |member_id: &str| -> Option<HashSet<String>> {
-            let member = members.get(member_id)?;
-            let blocked = self.routes.blocked_for(member)?;
-            Some(owners.iter().filter(|(_, owner)| blocked(owner)).map(|(tab, _)| tab.clone()).collect())
-        };
+        let hidden_for = self.hidden_tabs_for(&owners, &private);
         if let Some(gateway) = self.routes.browser_view() {
             gateway.close_refused(|member_id, tab_id| {
-                members.get(member_id).is_none_or(|member| member.disabled)
-                    || hidden_for(member_id).is_some_and(|hidden| hidden.contains(tab_id))
+                members.get(member_id).is_none_or(|member| member.disabled) || hidden_for(member_id).contains(tab_id)
             });
         }
         let views: std::cell::RefCell<std::collections::HashMap<String, Value>> = std::cell::RefCell::default();
@@ -367,7 +369,7 @@ impl Inner {
                 .borrow_mut()
                 .entry(member_id.to_string())
                 .or_insert_with(|| {
-                    let hidden = hidden_for(member_id).unwrap_or_default();
+                    let hidden = hidden_for(member_id);
                     let visible = crate::api_routes::browser::visible_display(display, &|id| hidden.contains(id));
                     json!({ "type": "browser-changed", "tabs": visible["tabs"], "activeTabId": visible["activeTabId"] })
                 })
@@ -375,20 +377,35 @@ impl Inner {
             encode_for(&event, capabilities)
         });
         *self.browser_owners.lock().unwrap_or_else(PoisonError::into_inner) = owners.clone();
-        self.publish_browser_tab_states(display, &owners);
+        *self.browser_private.lock().unwrap_or_else(PoisonError::into_inner) = private.clone();
+        self.publish_browser_tab_states(display, &owners, &private);
     }
 
-    /// The members' hidden tabs of a set of tab owners (`None`: the member sees every tab).
-    fn hidden_tabs_for(&self, owners: &std::collections::HashMap<String, String>) -> impl Fn(&str) -> HashSet<String> + '_ {
+    /// The tabs that each member does not see (`hiddenTabTest`): the tabs of the agents hidden from the member, and the
+    /// private tabs for a member who is not an owner or admin.
+    fn hidden_tabs_for(
+        &self,
+        owners: &std::collections::HashMap<String, String>,
+        private: &HashSet<String>,
+    ) -> impl Fn(&str) -> HashSet<String> + '_ {
         let members: std::collections::HashMap<String, MemberSummary> = {
             let store = self.store.lock();
             store.list_members().unwrap_or_default().into_iter().map(|member| (member.id.clone(), member)).collect()
         };
         let owners = owners.clone();
+        let private = private.clone();
         move |member_id: &str| -> HashSet<String> {
-            let Some(member) = members.get(member_id) else { return owners.keys().cloned().collect() };
-            let Some(blocked) = self.routes.blocked_for(member) else { return HashSet::new() };
-            owners.iter().filter(|(_, owner)| blocked(owner)).map(|(tab, _)| tab.clone()).collect()
+            let Some(member) = members.get(member_id) else {
+                return owners.keys().chain(private.iter()).cloned().collect();
+            };
+            if codebot_team::auth::can_administer_server(Some(member.role)) {
+                return HashSet::new();
+            }
+            let mut hidden = private.clone();
+            if let Some(blocked) = self.routes.blocked_for(member) {
+                hidden.extend(owners.iter().filter(|(_, owner)| blocked(owner)).map(|(tab, _)| tab.clone()));
+            }
+            hidden
         }
     }
 
@@ -400,6 +417,7 @@ impl Inner {
         capability: &str,
         state: Value,
         owners: &std::collections::HashMap<String, String>,
+        private: &HashSet<String>,
         visible: &dyn Fn(&Value, &dyn Fn(&str) -> bool) -> Value,
     ) {
         {
@@ -409,7 +427,7 @@ impl Inner {
             }
             last.insert(kind, state.clone());
         }
-        let hidden_for = self.hidden_tabs_for(owners);
+        let hidden_for = self.hidden_tabs_for(owners, private);
         self.events.send_each(|capabilities, member_id| {
             if !capability.is_empty() && !capabilities.contains(capability) {
                 return None;
@@ -421,7 +439,12 @@ impl Inner {
     }
 
     /// The state events of the browser's tabs: user control, page state, permissions, HTTP sign-in.
-    fn publish_browser_tab_states(&self, display: &Value, owners: &std::collections::HashMap<String, String>) {
+    fn publish_browser_tab_states(
+        &self,
+        display: &Value,
+        owners: &std::collections::HashMap<String, String>,
+        private: &HashSet<String>,
+    ) {
         use crate::api_routes::browser as routes;
         let tabs = display.get("tabs").cloned().unwrap_or(Value::Array(Vec::new()));
         let all = |_: &str| false;
@@ -435,7 +458,7 @@ impl Inner {
             let mut state = json!({ "type": kind });
             state[field] = Value::Array(list(&tabs, &all));
             let tabs = tabs.clone();
-            self.publish_browser_state(kind, capability, state, owners, &move |_, hidden| {
+            self.publish_browser_state(kind, capability, state, owners, private, &move |_, hidden| {
                 let mut shown = json!({ "type": kind });
                 shown[field] = Value::Array(list(&tabs, hidden));
                 shown
@@ -446,8 +469,9 @@ impl Inner {
     /// `browser-control-changed`: the agents' browser sessions, without the hidden tabs (`visibleControlState`).
     fn publish_browser_control(&self, state: &Value) {
         let owners = self.browser_owners.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let private = self.browser_private.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let event = json!({ "type": "browser-control-changed", "state": state });
-        self.publish_browser_state("browser-control-changed", "browser-control", event, &owners, &|event, hidden| {
+        self.publish_browser_state("browser-control-changed", "browser-control", event, &owners, &private, &|event, hidden| {
             let sessions: Vec<Value> = event["state"]["sessions"]
                 .as_array()
                 .map(|sessions| {

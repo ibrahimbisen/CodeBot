@@ -3,7 +3,7 @@
 //! [`crate::browser_view`]), over the app's browser ([`TeamBrowser`]).
 //!
 //! Access as in TS (`hiddenTabTest`): an owner or admin sees every tab; a member does not see the tabs of agents that
-//! are hidden from the member (404 `error.backend.browserTabNotFound`). The app's browser has no private tabs.
+//! are hidden from the member, or a private tab (404 `error.backend.browserTabNotFound`).
 //!
 //! Also served: user control, teach, page state, permissions, HTTP sign-in and sign-in import (cookies and local
 //! storage), the panel's visibility, and the cursor, context menu, page copy, viewport and frame size of the live
@@ -106,6 +106,10 @@ pub enum TabAction {
 pub trait TeamBrowser: Send + Sync {
     /// `listTabs()`: the `BrowserTabInfo` JSON of each tab (`id`, `ownerAgentId`, ...).
     fn list_tabs(&self) -> BoxFuture<'_, Value>;
+    /// `isPrivate(tabId)` of each tab: the ids of the private tabs (sign-in pages of the host).
+    fn private_tabs(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
     /// `getDisplayState()`: `{ tabs, activeTabId }`.
     fn display_state(&self) -> BoxFuture<'_, Value>;
     /// `getControlState()`: `{ sessions }`.
@@ -251,7 +255,10 @@ pub async fn route_browser(
         return Ok(None);
     }
     let tabs = browser.list_tabs().await;
-    let hidden_ids = hidden_tabs(&tabs, view);
+    let mut hidden_ids = hidden_tabs(&tabs, view);
+    if !view.admin {
+        hidden_ids.extend(browser.private_tabs().await);
+    }
     let hidden = |id: &str| hidden_ids.iter().any(|hidden| hidden == id);
     let tab_id = |body: &serde_json::Map<String, Value>| -> Result<String, HttpError> {
         let id = string_field(body, "tabId", false, IDENTIFIER_LIMIT)?;

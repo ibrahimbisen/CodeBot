@@ -413,6 +413,204 @@ pub async fn route_mcp_sign_in_app(
     Ok(Some(RouteAnswer::Json(200, answer)))
 }
 
+/// `MCP_SIGN_IN_CAPABILITY`.
+pub const MCP_SIGN_IN_CAPABILITY: &str = "mcp-sign-in-v1";
+const MCP_SIGN_IN_RESULT_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
+const MCP_SIGN_IN_ERROR_LIMIT: usize = 2_000;
+
+struct McpSignInRun {
+    run: u64,
+    result: Option<Value>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// `McpHostSignIns` (`HostSignInPages`): the sign-ins that peers started on the host, by sign-in key. The Rust MCP
+/// gateway opens no sign-in page, so `tabId` stays `null`.
+#[derive(Default)]
+pub struct McpSignInRuns {
+    runs: std::sync::Mutex<std::collections::HashMap<String, McpSignInRun>>,
+    next: std::sync::atomic::AtomicU64,
+}
+
+impl McpSignInRuns {
+    fn runs(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, McpSignInRun>> {
+        self.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn start(self: &Arc<Self>, key: String, app: Arc<dyn TeamAppCalls>, input: Value) {
+        let run = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some(old) = self.runs().insert(key.clone(), McpSignInRun { run, result: None, task: None })
+            && let Some(task) = old.task
+        {
+            task.abort();
+        }
+        let runs = Arc::clone(self);
+        let finish_key = key.clone();
+        let task = tokio::spawn(async move {
+            let result = match app.call("servers:mcp:sign-in", input).await {
+                Ok(result) => json!({
+                    "toolCount": result.get("toolCount").and_then(Value::as_u64).unwrap_or(0),
+                    "error": result.get("error").and_then(Value::as_str).map(limit_error),
+                }),
+                Err(failure) => json!({ "toolCount": 0, "error": limit_error(&failure.into_http().message) }),
+            };
+            if let Some(entry) = runs.runs().get_mut(&finish_key).filter(|entry| entry.run == run) {
+                entry.result = Some(result);
+                entry.task = None;
+            }
+            tokio::time::sleep(MCP_SIGN_IN_RESULT_KEPT).await;
+            let mut all = runs.runs();
+            if all.get(&finish_key).is_some_and(|entry| entry.run == run) {
+                all.remove(&finish_key);
+            }
+        });
+        if let Some(entry) = self.runs().get_mut(&key).filter(|entry| entry.run == run && entry.result.is_none()) {
+            entry.task = Some(task);
+        }
+    }
+
+    fn status(&self, key: &str) -> Value {
+        match self.runs().get(key) {
+            Some(entry) => json!({ "tabId": null, "result": entry.result }),
+            None => json!({
+                "tabId": null,
+                "result": { "toolCount": 0, "error": text("error.backend.mcpSignInAbandonedGeneric") },
+            }),
+        }
+    }
+}
+
+fn limit_error(error: &str) -> String {
+    error.chars().take(MCP_SIGN_IN_ERROR_LIMIT).collect()
+}
+
+fn sign_in_key(owners: Option<&Arc<dyn TeamMcpOwners>>, url: &str) -> String {
+    owners.map_or_else(|| url.to_string(), |owners| owners.sign_in_key(url))
+}
+
+fn bad_input(message: &str) -> HttpError {
+    HttpError::new(400, message.to_string())
+}
+
+/// The `url` of `{ url }` (`parseCancelMcpSignIn`).
+fn sign_in_url(body: &Map<String, Value>) -> Result<String, HttpError> {
+    match body.get("url").and_then(Value::as_str) {
+        Some(url) if body.len() == 1 && url.chars().count() <= 2_048 => Ok(url.to_string()),
+        _ => Err(bad_input("Invalid MCP sign-in.")),
+    }
+}
+
+/// `parseTestMcpServer(body)`: the shape of `{ config }`; the app checks the rest.
+fn sign_in_config(body: &Map<String, Value>) -> Result<&Map<String, Value>, HttpError> {
+    let config = body.get("config").and_then(Value::as_object).filter(|_| body.len() == 1);
+    let config = config.ok_or_else(|| bad_input("Invalid MCP server."))?;
+    let texts = ["id", "name", "command", "workingDirectory", "url"];
+    let fits = texts.iter().all(|name| config.get(*name).is_none_or(Value::is_string))
+        && config.get("url").is_some_and(Value::is_string)
+        && config.get("transport").is_none_or(|transport| transport == "http" || transport == "stdio")
+        && config.get("enabled").is_none_or(Value::is_boolean);
+    if fits { Ok(config) } else { Err(bad_input("Invalid MCP server.")) }
+}
+
+/// `visible(states)` of `routeMcpSignIn`: the states of the servers and addresses that the member sees.
+fn visible_sign_ins(access: Option<&McpAccess<'_>>, servers: &[Value], states: Value) -> Value {
+    let states = rows(&states).into_iter().map(|state| {
+        json!({ "mcpServerId": state.get("mcpServerId").cloned().unwrap_or(Value::Null), "signedIn": state.get("signedIn").cloned().unwrap_or(Value::Bool(false)) })
+    });
+    let Some(access) = access else { return Value::Array(states.collect()) };
+    Value::Array(
+        states
+            .filter(|state| {
+                let Some(id) = state.get("mcpServerId").and_then(Value::as_str) else { return false };
+                let url = servers.iter().find(|server| server_field(server, "id") == Some(id)).and_then(http_url);
+                access.sees(id) && url.is_none_or(|url| access.sees_address(servers, url))
+            })
+            .collect(),
+    )
+}
+
+/// `routeMcpSignIn`: a member starts, follows, cancels and ends the MCP sign-ins of the host (`mcp-sign-in-v1`).
+pub async fn route_mcp_sign_in(
+    request: &RouteRequest<'_>,
+    app: Option<&Arc<dyn TeamAppCalls>>,
+    owners: Option<&Arc<dyn TeamMcpOwners>>,
+    runs: &Arc<McpSignInRuns>,
+) -> Result<Option<RouteAnswer>, HttpError> {
+    let path = request.path;
+    let known = matches!(
+        path,
+        "/v1/admin/mcp-servers/sign-in/start"
+            | "/v1/admin/mcp-servers/sign-in/status"
+            | "/v1/admin/mcp-servers/sign-in/cancel"
+            | "/v1/admin/mcp-servers/sign-out"
+            | "/v1/admin/mcp-servers/sign-ins"
+    );
+    if request.method != "POST" || !known {
+        return Ok(None);
+    }
+    let Some(app) = app.filter(|app| app.has("servers:mcp:sign-in") && request.has(MCP_SIGN_IN_CAPABILITY)) else {
+        return Err(HttpError::new(400, text("error.team.mcpUnsupported")));
+    };
+    let access = require_mcp_access(request, owners)?;
+    let servers = rows(&app.call("servers:mcp:list", Value::Null).await.map_err(http)?);
+    let body = request.body()?;
+    match path {
+        "/v1/admin/mcp-servers/sign-in/start" => {
+            let config = sign_in_config(&body)?;
+            let url = config.get("url").and_then(Value::as_str).unwrap_or_default();
+            if let Some(access) = &access {
+                access.require_own_address(&servers, url)?;
+            }
+            let key = sign_in_key(owners, url);
+            let running = runs.runs().get(&key).is_some_and(|run| run.result.is_none());
+            if running {
+                app.call("servers:mcp:cancel-sign-in", json!({ "url": url })).await.map_err(http)?;
+            }
+            runs.start(key, Arc::clone(app), Value::Object(body.clone()));
+            Ok(Some(RouteAnswer::Json(200, json!({}))))
+        }
+        "/v1/admin/mcp-servers/sign-in/status" => {
+            let url = sign_in_url(&body)?;
+            if let Some(access) = &access {
+                access.require_visible_address(&servers, &url)?;
+            }
+            Ok(Some(RouteAnswer::Json(200, runs.status(&sign_in_key(owners, &url)))))
+        }
+        "/v1/admin/mcp-servers/sign-in/cancel" => {
+            let url = sign_in_url(&body)?;
+            if let Some(access) = &access {
+                access.require_own_address(&servers, &url)?;
+            }
+            app.call("servers:mcp:cancel-sign-in", json!({ "url": url })).await.map_err(http)?;
+            Ok(Some(RouteAnswer::Json(200, json!({}))))
+        }
+        "/v1/admin/mcp-servers/sign-out" => {
+            let id = match body.get("mcpServerId").and_then(Value::as_str) {
+                Some(id) if body.len() == 1 && !id.is_empty() && id.len() <= 128 => id.to_string(),
+                _ => return Err(bad_input("Invalid MCP server.")),
+            };
+            if let Some(access) = &access {
+                access.require_own_sign_in(&servers, &id)?;
+            }
+            let count = rows(&app.call("servers:mcp:list-sign-ins", Value::Null).await.map_err(http)?).len();
+            require_mcp_list_fits(request, count)?;
+            let states = app.call("servers:mcp:sign-out", json!({ "mcpServerId": id })).await.map_err(|failure| match failure {
+                ServiceFailure::Input(message) => HttpError::new(400, message),
+                other => other.into_http_unhandled(),
+            })?;
+            Ok(Some(RouteAnswer::Json(200, visible_sign_ins(access.as_ref(), &servers, states))))
+        }
+        _ => {
+            if !body.is_empty() {
+                return Err(bad_input("Invalid MCP sign-in list."));
+            }
+            let states = app.call("servers:mcp:list-sign-ins", Value::Null).await.map_err(http)?;
+            require_mcp_list_fits(request, rows(&states).len())?;
+            Ok(Some(RouteAnswer::Json(200, visible_sign_ins(access.as_ref(), &servers, states))))
+        }
+    }
+}
+
 /// `STORAGE_CHANNEL_CAPABILITY`.
 pub const STORAGE_CHANNEL_CAPABILITY: &str = "storage-channel-v1";
 /// `STORAGE_USER_FILES_CAPABILITY`.
