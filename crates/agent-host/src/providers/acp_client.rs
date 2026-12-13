@@ -1192,6 +1192,20 @@ pub fn create(
     })
 }
 
+/// `createProfileClient` of the ACP drivers: the facade with `profileGeneration`, without the user's MCP servers and
+/// the history store.
+pub fn create_profile(
+    provider: &str,
+    cli: &cli::CliInfo,
+    request_timeout: Duration,
+    context: &dyn ProviderContext,
+) -> Option<Arc<dyn RuntimeClient>> {
+    facade_spec(provider, cli, request_timeout, context).map(|mut spec| {
+        spec.profile_generation = true;
+        Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -94,6 +94,8 @@ struct Inner {
     mcp: Option<Arc<dyn McpServerSource>>,
     /// `context.history("acp")`: the app's store of the finished turns, by the app's thread id.
     history: Option<Arc<dyn ProviderHistory>>,
+    /// The profile client (`createProfileClient`): the agents run with `profileGeneration`.
+    profile_generation: bool,
 }
 
 /// The history store of one agent process: the agent's session ids become the app's thread ids.
@@ -234,6 +236,17 @@ fn routed_models(config: &AgentConfig, data: &[Value], steers: bool) -> Vec<Valu
 }
 
 impl CustomAgentsClient {
+    /// `createProfileClient`: the agents run with `profileGeneration`, without the user's MCP servers.
+    pub fn create_profile(request_timeout: Duration, context: &dyn ProviderContext) -> Self {
+        let client = Self::create(request_timeout, context);
+        let inner = Arc::try_unwrap(client.inner).ok().map(|mut inner| {
+            inner.profile_generation = true;
+            inner.mcp = None;
+            Arc::new(inner)
+        });
+        Self { inner: inner.expect("a new client has one owner"), events: client.events }
+    }
+
     pub fn create(request_timeout: Duration, context: &dyn ProviderContext) -> Self {
         let configs = context.custom_agent_configs().iter().filter_map(|value| AgentConfig::from_value(value, context)).collect();
         let (sender, events) = mpsc::unbounded_channel();
@@ -251,6 +264,7 @@ impl CustomAgentsClient {
                 discovery_root: Mutex::default(),
                 mcp: context.mcp_servers(),
                 history: context.history("acp"),
+                profile_generation: false,
             }),
             events: Mutex::new(Some(events)),
         }
@@ -338,7 +352,7 @@ impl Inner {
             sign_in_message: text("error.provider.customAgentSignIn"),
             kimi: None,
             authenticate: None,
-            profile_generation: false,
+            profile_generation: self.profile_generation,
             antigravity: None,
             tool_gate: self.tool_gate.clone(),
         }

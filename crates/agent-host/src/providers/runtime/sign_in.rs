@@ -1266,6 +1266,11 @@ impl ProviderRuntime {
     }
 
     /// `cancel(message, expected)`.
+    /// `#codexLogin.cancel(null)`.
+    pub(super) async fn cancel_running_codex_login(&self) {
+        self.cancel_codex_login(None, None).await;
+    }
+
     async fn cancel_codex_login(&self, message: Option<&str>, expected: Option<&Arc<CodexLogin>>) {
         let pending = {
             let mut current = lock(&self.sign_ins.codex);
@@ -1436,7 +1441,7 @@ impl ProviderRuntime {
     }
 
     /// `#cancelCliLogin(provider)` / `CliLogin.cancel(provider, message)`.
-    async fn cancel_cli_login(&self, provider: &str, message: Option<&str>) {
+    pub(super) async fn cancel_cli_login(&self, provider: &str, message: Option<&str>) {
         let Some(login) = lock(&self.sign_ins.cli).remove(provider) else { return };
         login.cancelled.store(true, Ordering::SeqCst);
         if let Some(task) = lock(&login.task).take() {
@@ -1685,6 +1690,25 @@ pub(super) async fn start_acp_authentication(
     cli: &CliInfo,
     logout: bool,
     page: Option<OpenPage>,
+    delegated: bool,
+    account: &[(String, String)],
+) -> Result<CliProcess, ProviderError> {
+    start_acp_dialogue(io, provider, cli, logout, false, page, delegated, account).await
+}
+
+/// `startAcpAuthentication({ logoutOnly: true })`: the ACP sign-out of the agent (`signOut.acpLogout`).
+pub(super) async fn start_acp_logout(io: &tokio::runtime::Handle, provider: &str, cli: &CliInfo) -> Result<CliProcess, ProviderError> {
+    start_acp_dialogue(io, provider, cli, true, true, None, false, &[]).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_acp_dialogue(
+    io: &tokio::runtime::Handle,
+    provider: &str,
+    cli: &CliInfo,
+    logout: bool,
+    logout_only: bool,
+    page: Option<OpenPage>,
     _delegated: bool,
     account: &[(String, String)],
 ) -> Result<CliProcess, ProviderError> {
@@ -1728,9 +1752,9 @@ pub(super) async fn start_acp_authentication(
         acp_sign_in::Platform::Linux
     };
     let options = SignInOptions {
-        method_id: method.to_string(),
+        method_id: if logout_only { String::new() } else { method.to_string() },
         logout,
-        logout_only: false,
+        logout_only,
         sign_out_method: None,
         delegated: false,
         open_sign_in_page: page.as_ref().map(|_| SignInPageSite::Google),

@@ -335,6 +335,18 @@ pub trait ClientFactory: Send + Sync {
         request_timeout: Duration,
         context: &dyn ProviderContext,
     ) -> Result<Arc<dyn RuntimeClient>, String>;
+
+    /// `driver.createProfileClient ?? driver.createClient`: the client of a one-shot, tool-less generation (profile,
+    /// side question). The default is the normal client.
+    fn create_profile(
+        &self,
+        provider: &str,
+        cli: &cli::CliInfo,
+        request_timeout: Duration,
+        context: &dyn ProviderContext,
+    ) -> Result<Arc<dyn RuntimeClient>, String> {
+        self.create(provider, cli, request_timeout, context)
+    }
 }
 
 /// The clients of the Rust provider crates: Codex (`codebot_providers::codex`) and the providers that TS sends to the
@@ -376,6 +388,33 @@ impl ClientFactory for DriverFactory {
                     &[("provider", crate::texts::Param::Text(drivers::provider_name(other)))],
                 )
             }),
+        }
+    }
+
+    /// The profile variants of the drivers: Pi without tools, extensions and MCP (`piProfileClient`), Muse refused
+    /// (`museProfileUnsupported`), the ACP agents and the custom agents with `profileGeneration` and without the
+    /// user's MCP servers or the history store. Codex and Claude turn their tools off in the thread params.
+    fn create_profile(
+        &self,
+        provider: &str,
+        cli: &cli::CliInfo,
+        request_timeout: Duration,
+        context: &dyn ProviderContext,
+    ) -> Result<Arc<dyn RuntimeClient>, String> {
+        match provider {
+            "pi" | "inception" | "deepseek" | "openrouter" => {
+                Ok(Arc::new(pi_client::PiRuntimeClient::create_profile(provider, cli, request_timeout, context)))
+            }
+            "muse" => Err(crate::texts::text("error.provider.museProfileUnsupported")),
+            "acp" => Ok(Arc::new(custom_agents_client::CustomAgentsClient::create_profile(request_timeout, context))),
+            "kimi" | "grok" | "cursor" | "antigravity" => acp_client::create_profile(provider, cli, request_timeout, context)
+                .ok_or_else(|| {
+                    crate::texts::text_with(
+                        "error.provider.nativeNotStarted",
+                        &[("provider", crate::texts::Param::Text(drivers::provider_name(provider)))],
+                    )
+                }),
+            _ => self.create(provider, cli, request_timeout, context),
         }
     }
 }

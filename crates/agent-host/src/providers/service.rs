@@ -147,6 +147,12 @@ pub async fn set_provider_on(host: &AgentHost, provider: &str, on: bool) -> Agen
     on_agent_thread(host, move |host| async move { Ok(host.providers().set_provider_on(&provider, on).await?) }).await
 }
 
+/// `signOutProvider(provider)`: the provider's own sign-out (Muse: `muse logout`).
+pub async fn sign_out_provider(host: &AgentHost, provider: &str) -> AgentResult<Value> {
+    let provider = provider.to_string();
+    on_agent_thread(host, move |host| async move { Ok(host.providers().sign_out_provider(&provider).await?) }).await
+}
+
 /// `refreshProviders({ automatic })`.
 pub async fn refresh_providers(host: &AgentHost, automatic: bool) -> AgentResult<Value> {
     on_agent_thread(host, move |host| async move { Ok(host.providers().refresh_providers(automatic).await?) }).await

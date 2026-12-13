@@ -502,6 +502,7 @@ pub trait CliLookup: Send + Sync {
 mod accounts;
 mod side_client;
 mod sign_in;
+mod sign_out;
 pub use accounts::provider_has_accounts;
 pub use sign_in::{OpenPage, normalize_pasted_code};
 

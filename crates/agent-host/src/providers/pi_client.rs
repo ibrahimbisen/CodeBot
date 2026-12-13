@@ -161,6 +161,35 @@ impl PiRuntimeClient {
     }
 }
 
+impl PiRuntimeClient {
+    /// `piProfileClient(provider, cli, timeout, context)`: no tools, no extensions, no MCP, the provider's key or
+    /// custom endpoints only.
+    pub fn create_profile(provider: &str, cli: &cli::CliInfo, request_timeout: Duration, context: &dyn ProviderContext) -> Self {
+        let mut options = PiOptions {
+            executable: cli.executable.clone(),
+            launch_path: cli.launch_path.clone(),
+            request_timeout: Some(request_timeout),
+            profile_generation: true,
+            ..PiOptions::default()
+        };
+        if drivers::is_key_only_provider(provider) {
+            let key = context.api_key(provider);
+            options.key_provider = Some(PiKeyProvider { id: provider.to_string(), api_key: Arc::new(move || key.clone()) });
+        } else {
+            let endpoints = context.custom_providers("pi");
+            options.custom_endpoints = Some(Arc::new(move || endpoints.clone()));
+        }
+        let (client, events) = PiClient::new(options);
+        Self {
+            provider: provider.to_string(),
+            client,
+            events: Mutex::new(Some(events)),
+            stopping: Arc::default(),
+            request_options: Arc::default(),
+        }
+    }
+}
+
 fn failure(error: PiFailure) -> ClientFailure {
     match error {
         PiFailure::Timeout { provider_name, method } => ClientFailure::Timeout { provider_name, method },

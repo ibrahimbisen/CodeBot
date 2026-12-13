@@ -416,6 +416,10 @@ impl AgentService for AgentHost {
         Ok(crate::providers::service::set_provider_on(self, provider, on).await?)
     }
 
+    async fn sign_out_provider(&self, provider: &str) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::sign_out_provider(self, provider).await?)
+    }
+
     async fn refresh_providers(&self, automatic: bool) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::refresh_providers(self, automatic).await?)
     }
