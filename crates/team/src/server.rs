@@ -76,6 +76,8 @@ pub struct SocketAccept {
     /// `client.protocol`: the first protocol the client offered (`ws` picks the first one).
     pub protocol: Option<String>,
     pub on_open: Arc<dyn Fn(EventSocket) + Send + Sync>,
+    /// The largest message the client may send ([`SOCKET_PAYLOAD_LIMIT`] unless a route takes more).
+    pub max_message: usize,
 }
 
 impl std::fmt::Debug for SocketAccept {
@@ -169,7 +171,18 @@ impl HttpResponse {
 
     /// `webSockets.handleUpgrade`: `101 Switching Protocols`, then the socket goes to `on_open`.
     pub fn accept_socket(protocol: Option<String>, on_open: Arc<dyn Fn(EventSocket) + Send + Sync>) -> Self {
-        Self { status: 101, headers: Vec::new(), body: Vec::new(), accept: Some(SocketAccept { protocol, on_open }) }
+        Self::accept_socket_up_to(protocol, SOCKET_PAYLOAD_LIMIT, on_open)
+    }
+
+    /// [`Self::accept_socket`] for a socket whose client may send messages up to `max_message` bytes (the `ws` default
+    /// of a TS socket server without `maxPayload`, such as the live browser view's).
+    pub fn accept_socket_up_to(
+        protocol: Option<String>,
+        max_message: usize,
+        on_open: Arc<dyn Fn(EventSocket) + Send + Sync>,
+    ) -> Self {
+        let accept = SocketAccept { protocol, on_open, max_message: max_message.max(1) };
+        Self { status: 101, headers: Vec::new(), body: Vec::new(), accept: Some(accept) }
     }
 }
 
@@ -313,8 +326,9 @@ fn open_socket(on_upgrade: hyper::upgrade::OnUpgrade, accept_key: String, accept
     }
     tokio::spawn(async move {
         let Ok(upgraded) = on_upgrade.await else { return };
-        // `maxPayload: EVENT_PAYLOAD_LIMIT` of the TS socket server.
-        let config = WebSocketConfig::default().max_message_size(Some(SOCKET_PAYLOAD_LIMIT)).max_frame_size(Some(SOCKET_PAYLOAD_LIMIT));
+        // `maxPayload: EVENT_PAYLOAD_LIMIT` of the TS socket server, or the larger limit of the route.
+        let limit = accept.max_message;
+        let config = WebSocketConfig::default().max_message_size(Some(limit)).max_frame_size(Some(limit));
         let socket =
             WebSocketStream::from_raw_socket(hyper_util::rt::TokioIo::new(upgraded), Role::Server, Some(config)).await;
         pump(socket, accept.on_open).await;

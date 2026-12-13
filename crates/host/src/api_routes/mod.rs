@@ -378,6 +378,7 @@ impl RouteServices {
         }
         if self.screen.get().is_some_and(|screen| screen.served()) {
             served.insert(crate::remote_screen::CAPABILITY.to_string());
+            served.insert(crate::remote_screen::SETUP_CAPABILITY.to_string());
         }
         served
     }

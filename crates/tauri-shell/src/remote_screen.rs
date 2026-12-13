@@ -2,20 +2,27 @@
 //! (`codebot_host::remote_screen`). Electron streamed the screen with Sunshine; this app does not bundle that
 //! runtime, so the host sends JPEG frames and this module makes them and plays the viewer's input:
 //!
-//! - Frames: the system's `screencapture -x -t jpg` of the display, made smaller and lighter with `sips`.
-//! - Input: CoreGraphics events (`CGEventPost` at the HID tap): the pointer, the wheel, the keys and typed text.
+//! - Frames: a ScreenCaptureKit stream of the display with hardware JPEG encoding ([`stream`]); one frame at a time
+//!   from the system's `screencapture -x -t jpg` and `sips` when the stream cannot run.
+//! - Input: CoreGraphics events (`CGEventPost` at the HID tap): the pointer, the wheel, the keys and typed text. A
+//!   character key types the viewer's character on any layout: the key of this Mac's layout that makes it
+//!   ([`keyboard`]), else the character itself. A shortcut (Command or Control) uses the key of its letter here.
+//! - Clipboard: the general pasteboard (text).
 //! - Permissions: Screen Recording (`CGPreflightScreenCaptureAccess`) for the frames and Accessibility
 //!   (`AXIsProcessTrusted`) for the input. A new session without them shows the system questions once per run.
 //! - `askOnHost`: a dialog asks the person at this Mac to allow the session.
 #![allow(unsafe_code)]
 
-use std::collections::HashSet;
+mod keyboard;
+mod stream;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use codebot_host::ports::BoxFuture;
-use codebot_host::remote_screen::{CapturedFrame, ScreenPort};
+use codebot_host::remote_screen::{CapturedFrame, FrameSink, ScreenPort, StreamGuard};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
@@ -23,6 +30,8 @@ use crate::screen_capture::{Display, mac};
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the host keeps the layout of its keyboard before it reads it again.
+const LAYOUT_AGE: Duration = Duration::from_secs(10);
 /// The JPEG quality of `sips` (0-100).
 const JPEG_QUALITY: &str = "55";
 
@@ -33,7 +42,13 @@ pub fn start(app: &AppHandle) {
     }
     let Some(core) = app.try_state::<Arc<crate::core::Core>>() else { return };
     let Some(context) = core.context() else { return };
-    let port = Arc::new(MacScreen { app: app.clone(), asked: AtomicBool::new(false), pressed: Mutex::default() });
+    let port = Arc::new(MacScreen {
+        app: app.clone(),
+        asked: AtomicBool::new(false),
+        pressed: Mutex::default(),
+        keys: Mutex::default(),
+        layout: Mutex::default(),
+    });
     codebot_core::channels::host::install_team_screen(context, port);
 }
 
@@ -43,6 +58,10 @@ struct MacScreen {
     asked: AtomicBool,
     /// The pointer buttons that are down now (for the drag events).
     pressed: Mutex<HashSet<u32>>,
+    /// The Mac key and flags of each viewer key that is down (`code`), for its release.
+    keys: Mutex<HashMap<String, (u16, u64)>>,
+    /// The characters of this Mac's keyboard layout and when they were read.
+    layout: Mutex<Option<(Instant, Arc<HashMap<char, keyboard::LayoutKey>>)>>,
 }
 
 impl MacScreen {
@@ -53,6 +72,68 @@ impl MacScreen {
         })
         .await
         .unwrap_or_default()
+    }
+
+    /// The characters of the keyboard layout (read on the main thread, kept for [`LAYOUT_AGE`]).
+    async fn layout(&self) -> Arc<HashMap<char, keyboard::LayoutKey>> {
+        if let Some((read, keys)) = self.layout.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+            && read.elapsed() < LAYOUT_AGE
+        {
+            return Arc::clone(keys);
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = self.app.run_on_main_thread(move || {
+            let keys = crate::native_guard::guarded("The keyboard layout", || Ok(keyboard::current())).unwrap_or_default();
+            let _ = tx.send(keys);
+        });
+        let keys = Arc::new(tokio::time::timeout(Duration::from_secs(2), rx).await.ok().and_then(Result::ok).unwrap_or_default());
+        *self.layout.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), Arc::clone(&keys)));
+        keys
+    }
+
+    /// A key of the viewer: a character as this Mac's layout types it, a shortcut by its letter, other keys by place.
+    async fn key(&self, down: bool, key: &str, code: &str, modifiers: u64) {
+        let flags = input::flags(modifiers);
+        if !down && let Some((keycode, held)) = self.keys.lock().unwrap_or_else(PoisonError::into_inner).remove(code) {
+            input::key(keycode, false, held);
+            return;
+        }
+        let mut chars = key.chars();
+        let single = match (chars.next(), chars.next()) {
+            (Some(character), None) if !character.is_control() => Some(character),
+            _ => None,
+        };
+        let command = modifiers & 6 != 0;
+        let alt_graph = modifiers & 3 == 3;
+        let press = |keycode: u16, flags: u64| {
+            if down {
+                self.keys.lock().unwrap_or_else(PoisonError::into_inner).insert(code.to_string(), (keycode, flags));
+            }
+            input::key(keycode, down, flags);
+        };
+        match single {
+            Some(' ') => press(49, flags),
+            Some(character) if !command || alt_graph => {
+                let found = self.layout().await.get(&character).copied();
+                match found {
+                    Some(place) => press(place.code, if place.shift { input::flags(8) } else { 0 }),
+                    None if down => input::type_text(key),
+                    None => {}
+                }
+            }
+            Some(character) => {
+                let lower = character.to_lowercase().next().unwrap_or(character);
+                let found = self.layout().await.get(&lower).map(|place| place.code);
+                if let Some(keycode) = found.or_else(|| input::key_code(code)).or_else(|| input::key_code_of_key(key)) {
+                    press(keycode, flags);
+                }
+            }
+            None => {
+                if let Some(keycode) = input::key_code(code).or_else(|| input::key_code_of_key(key)) {
+                    press(keycode, flags);
+                }
+            }
+        }
     }
 
     async fn display(&self, id: &str) -> Result<Display, String> {
@@ -134,6 +215,46 @@ impl ScreenPort for MacScreen {
         })
     }
 
+    fn stream(&self, display_id: String, max_width: u32, fps: u32, sink: FrameSink) -> BoxFuture<'_, Result<StreamGuard, String>> {
+        Box::pin(async move {
+            let display = self.display(&display_id).await?;
+            let (width, height) = pixels(&display);
+            if width == 0 || height == 0 {
+                return Err("The display has no size.".into());
+            }
+            let scaled = if width > max_width {
+                (max_width, ((u64::from(height) * u64::from(max_width)) / u64::from(width)).max(2) as u32)
+            } else {
+                (width, height)
+            };
+            stream::start(display.id, scaled, fps, sink).await
+        })
+    }
+
+    fn clipboard_count(&self) -> BoxFuture<'_, i64> {
+        Box::pin(async move { tauri::async_runtime::spawn_blocking(pasteboard::count).await.unwrap_or(0) })
+    }
+
+    fn clipboard_text(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move { tauri::async_runtime::spawn_blocking(pasteboard::text).await.ok().flatten() })
+    }
+
+    fn set_clipboard(&self, text: String) -> BoxFuture<'_, Option<i64>> {
+        Box::pin(async move {
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::features::clipboard::write_text(&text).ok()?;
+                Some(pasteboard::count())
+            })
+            .await
+            .ok()
+            .flatten()
+        })
+    }
+
+    fn names(&self) -> (String, String) {
+        (host_name(), std::env::var("USER").unwrap_or_default())
+    }
+
     fn input(&self, display_id: String, value: Value) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
             if !input::trusted() {
@@ -185,12 +306,7 @@ impl ScreenPort for MacScreen {
                     if matches!(key, "Shift" | "Control" | "Alt" | "Meta" | "AltGraph" | "OS") {
                         return Ok(());
                     }
-                    match input::key_code(code).or_else(|| input::key_code_of_key(key)) {
-                        Some(keycode) => input::key(keycode, down, flags),
-                        // A character without a key of its own (an accent, an emoji): typed on the press.
-                        None if down && key.chars().count() == 1 => input::type_text(key),
-                        None => {}
-                    }
+                    self.key(down, key, code, modifiers).await;
                     Ok(())
                 }
                 Some("text") => {
@@ -213,6 +329,34 @@ impl ScreenPort for MacScreen {
             };
             matches!(tokio::time::timeout(CONFIRM_TIMEOUT, crate::dialogs::message(&self.app, &request)).await, Ok(Ok(0)))
         })
+    }
+}
+
+/// The computer's name (without `.local`).
+fn host_name() -> String {
+    let mut buffer = [0u8; 256];
+    // SAFETY: `gethostname` writes at most `buffer.len()` bytes.
+    let status = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+    if status != 0 {
+        return String::new();
+    }
+    let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
+    let name = String::from_utf8_lossy(&buffer[..end]).to_string();
+    name.strip_suffix(".local").map(str::to_string).unwrap_or(name)
+}
+
+/// The general pasteboard: its change count and its text.
+mod pasteboard {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+
+    pub fn count() -> i64 {
+        NSPasteboard::generalPasteboard().changeCount() as i64
+    }
+
+    pub fn text() -> Option<String> {
+        // SAFETY: `NSPasteboardTypeString` is a constant of AppKit.
+        let kind = unsafe { NSPasteboardTypeString };
+        NSPasteboard::generalPasteboard().stringForType(kind).map(|text| text.to_string())
     }
 }
 
@@ -264,7 +408,7 @@ fn run(command: &mut std::process::Command) -> Result<(), String> {
 }
 
 /// The width and the height of a JPEG (its start of frame segment).
-fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(super) fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.get(..2)? != [0xFF, 0xD8] {
         return None;
     }

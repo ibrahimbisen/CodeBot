@@ -10,14 +10,18 @@
 //!   through their WebRTC viewer proxy). It draws the frames of the stream socket on a canvas and sends the pointer,
 //!   the wheel, the keys and typed text.
 //! - The stream socket (`/sessions/<id>/stream`, carried by the WebRTC desktop channel): JPEG frames with the
-//!   `OBV1` header of `browser-view-v1.ts`, and JSON input; the viewer acknowledges each frame.
+//!   `OBV1` header of `browser-view-v1.ts`, and JSON input; the viewer acknowledges each frame. The frames come from a
+//!   stream of the display ([`ScreenPort::stream`], up to [`FRAME_RATE`] frames a second); without one, the host
+//!   captures frame by frame.
+//! - The clipboard both ways: a paste in the viewer sets the host's clipboard (in parts of [`CLIPBOARD_PART`]
+//!   characters, so no message passes the socket limit) and presses Command-V; a copy on the host goes to the viewer.
+//! - The setup check and the live test (`POST /v1/remote-screen/setup` and `/test`, `remote-desktop-setup`).
 //!
 //! The screen and the input come from the app ([`ScreenPort`]: the screen capture and the system input of macOS, with
 //! its Screen Recording and Accessibility permissions). Without a port the host serves no remote screen and does not
 //! advertise `remote-desktop`.
 //!
-//! Not served: the Sunshine setup check and test (`remote-desktop-setup`), audio, clipboard, file transfer and the
-//! locked screen.
+//! Not served: audio, file transfer and the locked screen.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -37,6 +41,8 @@ use crate::texts::text;
 
 /// The capability of the remote screen routes.
 pub const CAPABILITY: &str = "remote-desktop";
+/// The capability of the setup check and the live test.
+pub const SETUP_CAPABILITY: &str = "remote-desktop-setup";
 /// `GRANT_TTL_MS`.
 const GRANT_TTL: Duration = Duration::from_secs(60);
 /// `VIEWER_COOKIE`.
@@ -45,13 +51,25 @@ const PREFIX: &str = "/v1/remote-screen/sessions/";
 /// The widest frame the host sends (a frame must fit in one WebRTC message of 1 MiB).
 const MAX_FRAME_WIDTH: u32 = 1_600;
 const MAX_SIGNAL_BYTES: usize = 1024 * 1024;
-/// Frames that wait for their acknowledgement before the host captures the next one.
-const MAX_FRAMES_IN_FLIGHT: u32 = 2;
+/// Frames that wait for their acknowledgement before the host sends the next one.
+const MAX_FRAMES_IN_FLIGHT: u32 = 3;
 /// How long the host waits for acknowledgements before it sends a frame anyway.
 const ACK_PATIENCE: Duration = Duration::from_secs(3);
-/// The shortest time between two frames.
+/// The frames a second of a display stream.
+pub const FRAME_RATE: u32 = 30;
+/// The shortest time between two frames captured one by one (without a stream).
 const FRAME_INTERVAL: Duration = Duration::from_millis(80);
-const MAX_INPUT_MESSAGE_BYTES: usize = 16 * 1024;
+/// How long a new stream may take for its first frame before the host captures one itself.
+const FIRST_FRAME_PATIENCE: Duration = Duration::from_secs(3);
+/// A stream that ends this many times in a row is given up for frame by frame capture.
+const MAX_STREAM_RESTARTS: u32 = 3;
+const MAX_INPUT_MESSAGE_BYTES: usize = 128 * 1024;
+/// The characters of one clipboard message (both ways).
+pub const CLIPBOARD_PART: usize = 16_000;
+/// `MAX_CLIPBOARD_BYTES` of the TS gateway.
+const MAX_CLIPBOARD_TEXT: usize = 1_048_576;
+/// How often the host looks for a copy on this computer while a viewer is connected.
+const CLIPBOARD_POLL: Duration = Duration::from_millis(700);
 const MAX_TEXT_INPUT: usize = 2_000;
 /// `INPUT_LIMITS.browserCoordinate`.
 const COORDINATE_LIMIT: f64 = 100_000.0;
@@ -62,6 +80,12 @@ pub struct CapturedFrame {
     pub height: u32,
     pub jpeg: Vec<u8>,
 }
+
+/// Where a display stream puts its newest frame; the stream ends when every receiver is gone or its guard is dropped.
+pub type FrameSink = tokio::sync::watch::Sender<Option<Arc<CapturedFrame>>>;
+
+/// A running display stream: dropping it stops the stream.
+pub type StreamGuard = Box<dyn std::any::Any + Send>;
 
 /// The screen and the input of this computer (the app's part).
 pub trait ScreenPort: Send + Sync {
@@ -75,6 +99,17 @@ pub trait ScreenPort: Send + Sync {
     fn ask_permissions(&self);
     /// A JPEG of the display, at most `max_width` pixels wide.
     fn capture(&self, display_id: String, max_width: u32) -> BoxFuture<'_, Result<CapturedFrame, String>>;
+    /// Starts a stream of the display (JPEG frames at most `max_width` pixels wide, at most `fps` a second) into
+    /// `sink`. `Err`: no stream now; the host then captures frame by frame.
+    fn stream(&self, display_id: String, max_width: u32, fps: u32, sink: FrameSink) -> BoxFuture<'_, Result<StreamGuard, String>>;
+    /// The change count of the clipboard (it changes with each copy).
+    fn clipboard_count(&self) -> BoxFuture<'_, i64>;
+    /// The text on the clipboard.
+    fn clipboard_text(&self) -> BoxFuture<'_, Option<String>>;
+    /// Puts the text on the clipboard: the new change count, `None` when it failed.
+    fn set_clipboard(&self, text: String) -> BoxFuture<'_, Option<i64>>;
+    /// The computer's name and the user's name, for the setup check.
+    fn names(&self) -> (String, String);
     /// One input of the viewer (`pointer` with fractions of the display, `key`, `text`), checked already.
     fn input(&self, display_id: String, input: Value) -> BoxFuture<'_, Result<(), String>>;
     /// `askOnHost`: the person at this computer allows the session of `who`.
@@ -268,6 +303,35 @@ pub struct RemoteScreenGateway {
     sessions: Mutex<HashMap<String, Session>>,
     selected: Mutex<Option<String>>,
     connections: AtomicU64,
+    test: Mutex<Option<LiveTest>>,
+}
+
+/// The live test of one session: the code it shows and the input that reached this computer.
+struct LiveTest {
+    session_id: String,
+    code: String,
+    mouse: bool,
+    keyboard: bool,
+}
+
+impl LiveTest {
+    fn status(&self) -> Value {
+        json!({ "active": true, "mouse": self.mouse, "keyboard": self.keyboard, "code": self.code })
+    }
+}
+
+fn idle_test() -> Value {
+    json!({ "active": false, "mouse": false, "keyboard": false, "code": "" })
+}
+
+/// A four digit code.
+fn test_code() -> String {
+    use ring::rand::SecureRandom;
+    let mut bytes = [0u8; 4];
+    if ring::rand::SystemRandom::new().fill(&mut bytes).is_err() {
+        bytes.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..4]);
+    }
+    format!("{:04}", u32::from_be_bytes(bytes) % 10_000)
 }
 
 impl RemoteScreenGateway {
@@ -280,6 +344,7 @@ impl RemoteScreenGateway {
             sessions: Mutex::default(),
             selected: Mutex::default(),
             connections: AtomicU64::new(0),
+            test: Mutex::default(),
         })
     }
 
@@ -449,6 +514,82 @@ impl RemoteScreenGateway {
         Ok(snapshot)
     }
 
+    /// `POST /v1/remote-screen/setup` (`checkSetup`): the `RemoteDesktopSetupStatus` of this computer.
+    pub async fn check_setup(&self) -> Result<Value, ScreenError> {
+        let Some(port) = self.port.get().cloned() else {
+            return Err(ScreenError::new(503, "host_unavailable", "error.remote.desktopSetupUnavailable"));
+        };
+        let state = |allowed: bool| if allowed { "allowed" } else { "blocked" };
+        let displays = self.displays().await;
+        let (host_name, username) = port.names();
+        let screen = port.screen_allowed();
+        let input = port.input_allowed();
+        let clip = |text: String, max: usize| text.chars().take(max).collect::<String>();
+        Ok(json!({
+            "platform": self.platform,
+            "hostName": clip(host_name, 255),
+            "username": clip(username, 255),
+            "checkedAt": iso(now_ms()),
+            "screenRecording": state(screen),
+            "accessibility": state(input),
+            "service": "allowed",
+            "displays": if displays.is_empty() { "unavailable" } else { "allowed" },
+            "guiSession": "allowed",
+            "restartRequired": false,
+            "activeSessions": self.sessions().len(),
+            "message": Value::Null,
+        }))
+    }
+
+    /// `POST /v1/remote-screen/test` (`test(sessionId, memberId, action)`): the live test of a session. The test
+    /// shows a code; the mouse and the keyboard are marked when the viewer's pointer press and key press reach this
+    /// computer.
+    pub async fn test(&self, session_id: &str, member_id: &str, action: &str) -> Result<Value, ScreenError> {
+        let owned = self.sessions().get(session_id).is_some_and(|session| session.member_id == member_id);
+        if !owned {
+            return Err(ScreenError::new(404, "session_expired", "error.remote.controlSessionNotFound"));
+        }
+        let Some(port) = self.port.get().cloned() else {
+            return Err(ScreenError::new(503, "host_unavailable", "error.remote.testRuntimeUpdate"));
+        };
+        let has_displays = action != "start" || !self.displays().await.is_empty();
+        let sessions = self.sessions().len();
+        let mut test = self.test.lock().unwrap_or_else(PoisonError::into_inner);
+        if action == "start" {
+            if sessions != 1 || test.as_ref().is_some_and(|live| live.session_id != session_id) {
+                return Err(ScreenError::new(409, "session_capacity_reached", "error.remote.testOtherSessions"));
+            }
+            if !port.screen_allowed() || !port.input_allowed() || !has_displays {
+                *test = None;
+                return Err(ScreenError::new(503, "host_permissions_required", "error.remote.testPermissions"));
+            }
+            let live = LiveTest { session_id: session_id.to_string(), code: test_code(), mouse: false, keyboard: false };
+            let status = live.status();
+            *test = Some(live);
+            return Ok(status);
+        }
+        let Some(live) = test.as_ref().filter(|live| live.session_id == session_id) else { return Ok(idle_test()) };
+        let status = live.status();
+        if action == "stop" {
+            *test = None;
+            return Ok(json!({ "active": false, "mouse": status["mouse"], "keyboard": status["keyboard"], "code": "" }));
+        }
+        Ok(status)
+    }
+
+    /// The viewer's input reached this computer: the live test of the session notes it.
+    fn note_test_input(&self, session_id: &str, input: &Value) {
+        let mut test = self.test.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(live) = test.as_mut().filter(|live| live.session_id == session_id) else { return };
+        let action = input.get("action").and_then(Value::as_str);
+        match input.get("type").and_then(Value::as_str) {
+            Some("pointer") if action == Some("down") => live.mouse = true,
+            Some("key") if action == Some("down") => live.keyboard = true,
+            Some("text") => live.keyboard = true,
+            _ => {}
+        }
+    }
+
     /// `PUT /v1/remote-screen/display` (`selectDisplay`).
     pub async fn select_display(&self, member: &MemberSummary, display_id: &str) -> Result<(), ScreenError> {
         self.require_control_role(member)?;
@@ -476,12 +617,18 @@ impl RemoteScreenGateway {
     }
 
     fn close_where(&self, test: impl Fn(&str, &Session) -> bool, reason: &str) {
-        let removed: Vec<Session> = {
+        let removed: Vec<(String, Session)> = {
             let mut sessions = self.sessions();
             let ids: Vec<String> = sessions.iter().filter(|(id, s)| test(id, s)).map(|(id, _)| id.clone()).collect();
-            ids.into_iter().filter_map(|id| sessions.remove(&id)).collect()
+            ids.into_iter().filter_map(|id| sessions.remove(&id).map(|session| (id, session))).collect()
         };
-        for session in removed {
+        {
+            let mut live = self.test.lock().unwrap_or_else(PoisonError::into_inner);
+            if live.as_ref().is_some_and(|test| removed.iter().any(|(id, _)| *id == test.session_id)) {
+                *live = None;
+            }
+        }
+        for (_, session) in removed {
             if let Some((_, control)) = session.live {
                 let _ = control.send(Control::Close(4000, reason.to_string()));
             }
@@ -575,7 +722,7 @@ impl RemoteScreenGateway {
         }
     }
 
-    /// The stream of one viewer: frames out while the viewer keeps up, input in.
+    /// The stream of one viewer: frames out while the viewer keeps up, input in, the clipboard both ways.
     async fn connect(self: Arc<Self>, id: String, socket: EventSocket) {
         let Some(port) = self.port.get().cloned() else { return };
         let number = self.connections.fetch_add(1, Ordering::SeqCst) + 1;
@@ -591,10 +738,13 @@ impl RemoteScreenGateway {
             }
         }
         let sender = socket.sender.clone();
-        let acked = Arc::new(AtomicU32::new(0));
-        let frames = tokio::spawn(capture_loop(Arc::clone(&self), Arc::clone(&port), id.clone(), sender.clone(), Arc::clone(&acked)));
+        let acks = Arc::new(Acks::default());
+        let frames = tokio::spawn(capture_loop(Arc::clone(&self), Arc::clone(&port), id.clone(), sender.clone(), Arc::clone(&acks)));
         let (jobs, queue) = mpsc::unbounded_channel();
-        let inputs = tokio::spawn(input_worker(Arc::clone(&self), Arc::clone(&port), queue));
+        let inputs = tokio::spawn(input_worker(Arc::clone(&self), Arc::clone(&port), id.clone(), queue));
+        let clipboard = Arc::new(ClipboardSync::default());
+        let copies = tokio::spawn(copy_watch(Arc::clone(&port), sender.clone(), Arc::clone(&clipboard)));
+        let mut paste = PasteParts::default();
         let mut incoming = socket.incoming;
         let peer_closed = loop {
             tokio::select! {
@@ -604,14 +754,22 @@ impl RemoteScreenGateway {
                             continue;
                         }
                         let Ok(value) = serde_json::from_str::<Value>(&text) else { continue };
-                        if value.get("type").and_then(Value::as_str) == Some("ack") {
-                            if let Some(sequence) = value.get("sequence").and_then(Value::as_u64).and_then(|s| u32::try_from(s).ok()) {
-                                acked.fetch_max(sequence, Ordering::SeqCst);
+                        match value.get("type").and_then(Value::as_str) {
+                            Some("ack") => {
+                                if let Some(sequence) = value.get("sequence").and_then(Value::as_u64).and_then(|s| u32::try_from(s).ok()) {
+                                    acks.note(sequence);
+                                }
                             }
-                            continue;
-                        }
-                        if let Some(input) = checked_input(&value) {
-                            let _ = jobs.send(input);
+                            Some("clipboard") => {
+                                if let Some(text) = paste.add(&value) {
+                                    let _ = jobs.send(Job::Paste(text, Arc::clone(&clipboard)));
+                                }
+                            }
+                            _ => {
+                                if let Some(input) = checked_input(&value) {
+                                    let _ = jobs.send(Job::Input(input));
+                                }
+                            }
                         }
                     }
                     Some(SocketMessage::Binary) => {}
@@ -628,6 +786,7 @@ impl RemoteScreenGateway {
         };
         frames.abort();
         inputs.abort();
+        copies.abort();
         if peer_closed {
             let mut sessions = self.sessions();
             if let Some(session) = sessions.get_mut(&id)
@@ -640,47 +799,149 @@ impl RemoteScreenGateway {
     }
 }
 
-/// Captures the display and sends each frame while the viewer acknowledges them.
-async fn capture_loop(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPort>, id: String, sender: SocketSender, acked: Arc<AtomicU32>) {
-    let mut sequence: u32 = 0;
-    let mut waiting_since: Option<tokio::time::Instant> = None;
-    let mut failures = 0u32;
-    while sender.is_open() {
-        let behind = sequence.saturating_sub(acked.load(Ordering::SeqCst));
-        if behind >= MAX_FRAMES_IN_FLIGHT {
-            let since = *waiting_since.get_or_insert_with(tokio::time::Instant::now);
-            if since.elapsed() < ACK_PATIENCE {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                continue;
+/// The frames the viewer acknowledged.
+#[derive(Default)]
+struct Acks {
+    acked: AtomicU32,
+    changed: tokio::sync::Notify,
+}
+
+impl Acks {
+    fn note(&self, sequence: u32) {
+        self.acked.fetch_max(sequence, Ordering::SeqCst);
+        self.changed.notify_waiters();
+    }
+
+    /// Waits until fewer than [`MAX_FRAMES_IN_FLIGHT`] frames after `sent` wait (at most [`ACK_PATIENCE`]).
+    async fn room(&self, sent: u32) {
+        let deadline = tokio::time::Instant::now() + ACK_PATIENCE;
+        loop {
+            let waiting = self.changed.notified();
+            if sent.saturating_sub(self.acked.load(Ordering::SeqCst)) < MAX_FRAMES_IN_FLIGHT {
+                return;
+            }
+            if tokio::time::timeout_at(deadline, waiting).await.is_err() {
+                return;
             }
         }
-        waiting_since = None;
+    }
+}
+
+/// The frames sent to one viewer.
+struct FrameOut {
+    gateway: Arc<RemoteScreenGateway>,
+    id: String,
+    sender: SocketSender,
+    acks: Arc<Acks>,
+    sequence: u32,
+}
+
+impl FrameOut {
+    /// Sends a frame when the viewer has room for it. False: the socket closed.
+    async fn send(&mut self, frame: &CapturedFrame) -> bool {
+        if frame.jpeg.len() + 12 > MAX_SIGNAL_BYTES {
+            return self.sender.is_open();
+        }
+        self.acks.room(self.sequence).await;
+        let next = self.sequence.wrapping_add(1).max(1);
+        let Some(bytes) = encode_frame(next, frame) else { return true };
+        if !self.sender.send_binary(bytes) {
+            return false;
+        }
+        if self.sequence == 0 {
+            self.gateway.set_phase(&self.id, "connected", Some(text("status.remote.controlConnected")));
+        }
+        self.sequence = next;
+        true
+    }
+
+    fn fail(&self, message: String) {
+        self.gateway.set_phase(&self.id, "error", Some(message.clone()));
+        let reason: String = message.chars().take(100).collect();
+        self.sender.close(1011, &reason);
+    }
+}
+
+/// The frames of the selected display: from a display stream while the app gives one, else captured one by one.
+async fn capture_loop(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPort>, id: String, sender: SocketSender, acks: Arc<Acks>) {
+    let mut out = FrameOut { gateway: Arc::clone(&gateway), id, sender, acks, sequence: 0 };
+    let mut restarts = 0u32;
+    while out.sender.is_open() && restarts < MAX_STREAM_RESTARTS {
+        let Some(display) = gateway.display_id().await else {
+            out.sender.close(1011, &text("error.remote.controlUnavailable"));
+            return;
+        };
+        let (sink, mut frames) = tokio::sync::watch::channel(None);
+        let Ok(guard) = port.stream(display.clone(), MAX_FRAME_WIDTH, FRAME_RATE, sink).await else { break };
+        let mut first = tokio::time::Instant::now() + FIRST_FRAME_PATIENCE;
+        let mut got = false;
+        let mut check = tokio::time::interval(Duration::from_secs(1));
+        let ended = loop {
+            tokio::select! {
+                changed = frames.changed() => {
+                    if changed.is_err() {
+                        break true;
+                    }
+                    let frame = frames.borrow_and_update().clone();
+                    if let Some(frame) = frame {
+                        got = true;
+                        restarts = 0;
+                        if !out.send(&frame).await {
+                            return;
+                        }
+                    }
+                }
+                _ = check.tick() => {
+                    if !out.sender.is_open() {
+                        return;
+                    }
+                    if !port.screen_allowed() {
+                        out.fail(text("error.remote.screenRecordingDenied"));
+                        return;
+                    }
+                    if gateway.display_id().await.as_deref() != Some(display.as_str()) {
+                        break false;
+                    }
+                    if !got && tokio::time::Instant::now() >= first {
+                        first = tokio::time::Instant::now() + FIRST_FRAME_PATIENCE;
+                        if let Ok(frame) = port.capture(display.clone(), MAX_FRAME_WIDTH).await
+                            && !out.send(&frame).await
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+        };
+        drop(guard);
+        if ended {
+            restarts += 1;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+    poll_loop(&gateway, &port, &mut out).await;
+}
+
+/// Captures the display frame by frame while the viewer acknowledges the frames.
+async fn poll_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<dyn ScreenPort>, out: &mut FrameOut) {
+    let mut failures = 0u32;
+    while out.sender.is_open() {
         let started = tokio::time::Instant::now();
         let Some(display) = gateway.display_id().await else {
-            sender.close(1011, &text("error.remote.controlUnavailable"));
+            out.sender.close(1011, &text("error.remote.controlUnavailable"));
             return;
         };
         match port.capture(display, MAX_FRAME_WIDTH).await {
-            Ok(frame) if frame.jpeg.len() + 12 <= MAX_SIGNAL_BYTES => {
+            Ok(frame) => {
                 failures = 0;
-                let next = sequence.wrapping_add(1).max(1);
-                let Some(bytes) = encode_frame(next, &frame) else { continue };
-                if !sender.send_binary(bytes) {
+                if !out.send(&frame).await {
                     return;
                 }
-                if sequence == 0 {
-                    gateway.set_phase(&id, "connected", Some(text("status.remote.controlConnected")));
-                }
-                sequence = next;
             }
-            Ok(_) => tokio::time::sleep(Duration::from_millis(200)).await,
             Err(error) => {
                 failures += 1;
                 if !port.screen_allowed() || failures >= 5 {
-                    let message = if port.screen_allowed() { error } else { text("error.remote.screenRecordingDenied") };
-                    gateway.set_phase(&id, "error", Some(message.clone()));
-                    let reason: String = message.chars().take(100).collect();
-                    sender.close(1011, &reason);
+                    out.fail(if port.screen_allowed() { error } else { text("error.remote.screenRecordingDenied") });
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -693,8 +954,103 @@ async fn capture_loop(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
     }
 }
 
+/// The parts of a paste from the viewer: `{ type: "clipboard", id, part, last, text }`.
+#[derive(Default)]
+struct PasteParts {
+    id: String,
+    next: u64,
+    text: String,
+    refused: bool,
+}
+
+impl PasteParts {
+    /// Adds a part: the whole text after its last part.
+    fn add(&mut self, value: &Value) -> Option<String> {
+        let id = value.get("id").and_then(Value::as_str).filter(|id| !id.is_empty() && id.len() <= 64)?;
+        let part = value.get("part").and_then(Value::as_u64)?;
+        let piece = value.get("text").and_then(Value::as_str)?;
+        let last = value.get("last").and_then(Value::as_bool).unwrap_or(true);
+        if part == 0 {
+            *self = Self { id: id.to_string(), next: 0, text: String::new(), refused: false };
+        }
+        if id != self.id || part != self.next || piece.chars().count() > CLIPBOARD_PART {
+            self.refused = true;
+        }
+        self.next = part + 1;
+        if !self.refused {
+            self.text.push_str(piece);
+            if self.text.len() > MAX_CLIPBOARD_TEXT {
+                self.refused = true;
+                self.text = String::new();
+            }
+        }
+        if !last {
+            return None;
+        }
+        let whole = std::mem::take(&mut self.text);
+        let refused = std::mem::replace(&mut self.refused, true);
+        (!refused && !whole.is_empty()).then_some(whole)
+    }
+}
+
+/// The clipboard count after the host's own paste (that copy does not go back to the viewer).
+#[derive(Default)]
+struct ClipboardSync {
+    own: std::sync::atomic::AtomicI64,
+}
+
+/// Sends each new copy on this computer to the viewer, in parts of [`CLIPBOARD_PART`] characters.
+async fn copy_watch(port: Arc<dyn ScreenPort>, sender: SocketSender, sync: Arc<ClipboardSync>) {
+    let mut seen = port.clipboard_count().await;
+    sync.own.store(seen, Ordering::SeqCst);
+    let mut number = 0u64;
+    while sender.is_open() {
+        tokio::time::sleep(CLIPBOARD_POLL).await;
+        let count = port.clipboard_count().await;
+        if count == seen {
+            continue;
+        }
+        seen = count;
+        if count == sync.own.load(Ordering::SeqCst) {
+            continue;
+        }
+        let Some(text) = port.clipboard_text().await.filter(|text| !text.is_empty() && text.len() <= MAX_CLIPBOARD_TEXT) else {
+            continue;
+        };
+        number += 1;
+        let chars: Vec<char> = text.chars().collect();
+        let parts: Vec<&[char]> = chars.chunks(CLIPBOARD_PART).collect();
+        for (index, part) in parts.iter().enumerate() {
+            let message = json!({
+                "type": "clipboard",
+                "id": format!("h{number}"),
+                "part": index,
+                "last": index + 1 == parts.len(),
+                "text": part.iter().collect::<String>(),
+            });
+            if !sender.is_open() {
+                return;
+            }
+            sender.send_text(message.to_string());
+        }
+    }
+}
+
+/// A job of the input worker.
+enum Job {
+    Input(Value),
+    /// A paste of the viewer: the text goes on the clipboard, then Command-V.
+    Paste(String, Arc<ClipboardSync>),
+}
+
+/// The paste key: Command-V (modifier 4 is Meta).
+fn paste_keys() -> [Value; 2] {
+    let key = |action: &str| json!({ "type": "key", "action": action, "key": "v", "code": "KeyV", "modifiers": 4 });
+    [key("down"), key("up")]
+}
+
 /// The input of one viewer, one at a time; a pointer move waits while other input is queued (only the last is sent).
-async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPort>, mut queue: mpsc::UnboundedReceiver<Value>) {
+async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPort>, id: String, mut queue: mpsc::UnboundedReceiver<Job>) {
     while let Some(first) = queue.recv().await {
         let mut batch = vec![first];
         while let Ok(next) = queue.try_recv() {
@@ -702,7 +1058,29 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
         }
         let Some(display) = gateway.display_id().await else { continue };
         let mut held_move: Option<Value> = None;
-        for input in batch {
+        for job in batch {
+            let input = match job {
+                Job::Input(input) => input,
+                Job::Paste(text, sync) => {
+                    if let Some(moving) = held_move.take() {
+                        let _ = port.input(display.clone(), moving).await;
+                    }
+                    match port.set_clipboard(text.clone()).await {
+                        Some(count) => {
+                            sync.own.store(count, Ordering::SeqCst);
+                            for key in paste_keys() {
+                                let _ = port.input(display.clone(), key).await;
+                            }
+                        }
+                        None => {
+                            let typed: String = text.chars().take(MAX_TEXT_INPUT).collect();
+                            let _ = port.input(display.clone(), json!({ "type": "text", "text": typed })).await;
+                        }
+                    }
+                    gateway.note_test_input(&id, &json!({ "type": "text" }));
+                    continue;
+                }
+            };
             if input.get("action").and_then(Value::as_str) == Some("move") && input.get("type").and_then(Value::as_str) == Some("pointer") {
                 held_move = Some(input);
                 continue;
@@ -710,7 +1088,9 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
             if let Some(moving) = held_move.take() {
                 let _ = port.input(display.clone(), moving).await;
             }
-            let _ = port.input(display.clone(), input).await;
+            if port.input(display.clone(), input.clone()).await.is_ok() {
+                gateway.note_test_input(&id, &input);
+            }
         }
         if let Some(moving) = held_move {
             let _ = port.input(display, moving).await;
@@ -758,7 +1138,8 @@ fn viewer_page(id: &str) -> HttpResponse {
     let session_path = format!("{PREFIX}{id}");
     let html = VIEWER_HTML
         .replace("__SESSION_PATH__", &serde_json::to_string(&session_path).unwrap_or_default())
-        .replace("__SESSION_ID__", &serde_json::to_string(id).unwrap_or_default());
+        .replace("__SESSION_ID__", &serde_json::to_string(id).unwrap_or_default())
+        .replace("__CLIPBOARD_PART__", &CLIPBOARD_PART.to_string());
     HttpResponse {
         status: 200,
         headers: vec![
@@ -837,15 +1218,73 @@ canvas.addEventListener("pointermove", (event) => {
 });
 canvas.addEventListener("wheel", (event) => { event.preventDefault(); const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1; pointer("wheel", event, { deltaX: event.deltaX * unit, deltaY: event.deltaY * unit }); }, { passive: false });
 canvas.addEventListener("contextmenu", (event) => event.preventDefault());
-const key = (action) => (event) => {
-  if (event.isComposing) return;
+const MAC_CLIENT = /Mac|iPhone|iPad/.test(navigator.platform);
+const PART = __CLIPBOARD_PART__;
+const isPaste = (event) =>
+  (MAC_CLIENT ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.altKey &&
+  (/^[a-z]$/i.test(event.key) ? event.key.toLowerCase() === "v" : event.code === "KeyV");
+const COMMANDS = new Set(["MetaLeft", "MetaRight", "OSLeft", "OSRight"]);
+const held = new Map();
+const sendKey = (action, key, code, mods) => send({ type: "key", action, key, code: code || "", modifiers: mods });
+const release = (code) => { const entry = held.get(code); held.delete(code); if (entry) sendKey("up", entry.key, code, entry.modifiers); };
+document.addEventListener("keydown", (event) => {
+  if (event.isComposing || event.key === "Dead" || event.key === "Process") return;
+  flushCopy();
+  if (isPaste(event)) return;
   event.preventDefault();
-  send({ type: "key", action, key: event.key, code: event.code || "", modifiers: modifiers(event) });
+  const mods = modifiers(event);
+  sendKey("down", event.key, event.code, mods);
+  if (MAC_CLIENT && event.metaKey && !COMMANDS.has(event.code)) {
+    setTimeout(() => sendKey("up", event.key, event.code, mods));
+    return;
+  }
+  held.set(event.code, { key: event.key, modifiers: mods });
+});
+document.addEventListener("keyup", (event) => {
+  if (event.isComposing || event.key === "Dead" || event.key === "Process") return;
+  event.preventDefault();
+  if (MAC_CLIENT && COMMANDS.has(event.code)) for (const code of [...held.keys()]) if (!COMMANDS.has(code)) release(code);
+  held.delete(event.code);
+  sendKey("up", event.key, event.code, modifiers(event));
+});
+const releaseAll = () => { for (const code of [...held.keys()]) release(code); };
+addEventListener("blur", releaseAll);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") releaseAll(); });
+let pasteNumber = 0;
+const sendClipboard = (text) => {
+  const value = String(text);
+  if (!value) return;
+  pasteNumber += 1;
+  const id = "v" + pasteNumber;
+  const count = Math.max(1, Math.ceil(value.length / PART));
+  for (let part = 0; part < count; part += 1)
+    send({ type: "clipboard", id, part, last: part === count - 1, text: value.slice(part * PART, (part + 1) * PART) });
 };
-document.addEventListener("keydown", key("down"));
-document.addEventListener("keyup", key("up"));
-document.addEventListener("paste", (event) => { const text = event.clipboardData?.getData("text/plain"); if (text) { event.preventDefault(); send({ type: "text", text: text.slice(0, 2000) }); } });
-const input = { sendText(text) { if (text) send({ type: "text", text: String(text).slice(0, 2000) }); }, onTouchCancel() {}, getLocalCursorState() { return null; } };
+document.addEventListener("paste", (event) => {
+  const text = event.clipboardData?.getData("text/plain");
+  event.preventDefault();
+  if (text) sendClipboard(text);
+}, true);
+let copied = null;
+let copyParts = [];
+let copyId = "";
+const flushCopy = () => {
+  if (copied === null || !navigator.clipboard?.writeText) return;
+  const text = copied;
+  navigator.clipboard.writeText(text).then(() => { if (copied === text) copied = null; }, () => undefined);
+};
+canvas.addEventListener("pointerdown", flushCopy, true);
+const receiveCopy = (message) => {
+  if (typeof message.text !== "string" || typeof message.id !== "string") return;
+  if (message.part === 0) { copyId = message.id; copyParts = []; }
+  if (message.id !== copyId || message.part !== copyParts.length) return;
+  copyParts.push(message.text);
+  if (!message.last) return;
+  copied = copyParts.join("");
+  copyParts = [];
+  flushCopy();
+};
+const input = { sendText(text) { if (text) sendClipboard(text); }, onTouchCancel() {}, getLocalCursorState() { return null; } };
 window.app = window.app || { stream: { getInput: () => input }, getStreamRect: () => canvas.getBoundingClientRect() };
 const draw = async (data) => {
   const bytes = new Uint8Array(data);
@@ -868,7 +1307,10 @@ const open = () => {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
-  socket.onmessage = (event) => { if (event.data instanceof ArrayBuffer) void draw(event.data); };
+  socket.onmessage = (event) => {
+    if (event.data instanceof ArrayBuffer) { void draw(event.data); return; }
+    try { const message = JSON.parse(event.data); if (message && message.type === "clipboard") receiveCopy(message); } catch {}
+  };
   socket.onclose = (event) => {
     connected = false;
     show(event.reason && event.reason !== "viewer replaced" ? event.reason : "Disconnected");

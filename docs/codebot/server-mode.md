@@ -197,13 +197,18 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   the WebRTC desktop channel or a direct socket. A member does not see the tabs of agents with access "none".
   Not served yet: user control, teach, page state, permissions, HTTP sign-in, and the cursor, context menu,
   page copy and phone-sized viewport of the live view.
-- The remote screen (`remote-desktop`): the server Mac's screen and its control. The Mac does not bundle
-  Sunshine and Moonlight, so the host serves its own viewer page on the same routes: JPEG frames of
-  `screencapture` (a few frames each second) over the WebRTC desktop channel, and the pointer, wheel, keys
-  and typed text as macOS input events. It needs Screen Recording (frames) and Accessibility (input); a new
-  session asks for them once. The remote control policy (who can control, ask on the host) applies. Not
-  served yet: the setup check and test (`remote-desktop-setup`), audio, clipboard, file transfer and the
-  locked screen.
+- The remote screen (`remote-desktop`, `remote-desktop-setup`): the server Mac's screen and its control. The Mac
+  does not bundle Sunshine and Moonlight, so the host serves its own viewer page on the same routes: JPEG frames
+  of a ScreenCaptureKit stream (up to 30 each second, VideoToolbox hardware JPEG, ImageIO when it cannot; one
+  `screencapture` frame at a time when the stream does not start) over the WebRTC desktop channel, and the
+  pointer, wheel, keys and typed text as macOS input events. A character key types the viewer's character with
+  the key of the Mac's own layout, so any keyboard layout works on both sides; a shortcut uses the key of its
+  letter. The clipboard goes both ways: a paste sets the Mac's clipboard (in parts under the socket limit) and
+  presses Command-V; a copy on the Mac goes to the viewer. The setup check reports Screen Recording,
+  Accessibility and the displays; the live test marks the mouse and the keyboard when the viewer's input
+  arrives. It needs Screen Recording (frames) and Accessibility (input); a new session asks for them once. The
+  remote control policy (who can control, ask on the host) applies. Not served yet: audio, file transfer and
+  the locked screen.
 
 Each request runs as its team member: a message, a reaction, a prompt answer and a channel command have
 the member as sender, reads are per member, and the agent access levels (Server Settings > Agent access)

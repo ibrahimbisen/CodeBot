@@ -903,8 +903,33 @@ impl Inner {
             {
                 return fail(error);
             }
-            let key = if path.ends_with("setup") { "error.remote.desktopSetupUnavailable" } else { "error.remote.desktopTestUnavailable" };
-            return fail(unavailable(key));
+            let setup = path.ends_with("setup");
+            let Some(screen) = screen else {
+                let key = if setup { "error.remote.desktopSetupUnavailable" } else { "error.remote.desktopTestUnavailable" };
+                return fail(unavailable(key));
+            };
+            let body = self.body(request, path, protocol)?;
+            let answer = if setup {
+                if !body.is_empty() {
+                    return fail(ScreenError {
+                        status: 400,
+                        code: Some("protocol_mismatch"),
+                        message: "Invalid remote desktop setup request.".to_string(),
+                    });
+                }
+                screen.check_setup().await
+            } else {
+                let action = body.get("action").and_then(Value::as_str).unwrap_or_default();
+                if !matches!(action, "start" | "status" | "stop") {
+                    return Err(HttpError::new(400, "Invalid remote desktop test action."));
+                }
+                let test_session = string_field(&body, "sessionId", false, IDENTIFIER_LIMIT)?;
+                screen.test(&test_session, &member.id, action).await
+            };
+            return match answer {
+                Ok(value) => Ok(Some(Answer::Json(200, value))),
+                Err(error) => fail(error),
+            };
         }
         if method == "GET" && path == "/v1/remote-screen/capabilities" {
             let Some(screen) = screen else { return fail(unavailable("error.remote.controlUnavailable")) };
