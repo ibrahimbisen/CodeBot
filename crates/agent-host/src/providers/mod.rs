@@ -15,6 +15,7 @@
 //! settings and credentials (`ProviderClientContext` of TS) are [`ProviderContext`]; both have idle defaults.
 //!
 //! Owner: AGENT-PROV.
+pub mod account_store;
 pub mod acp_client;
 pub mod antigravity;
 pub mod catalog;
@@ -146,6 +147,9 @@ pub trait ProviderContext: Send + Sync {
     }
     /// `providerEnvironment(provider)`: the variables the user set for the provider.
     fn provider_environment(&self, _provider: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn account_environment(&self) -> Vec<(String, String)> {
         Vec::new()
     }
     /// `context.claudeUserSetup`: the "Use my Claude Code setup" switch. The client calls it at each turn, so a change
@@ -285,6 +289,7 @@ impl ClientFactory for DriverFactory {
                 let mut config = codebot_providers::codex::CodexConfig::new(cli.executable.clone());
                 config.request_timeout = request_timeout;
                 config.extra_env = cli::cli_path_environment(cli);
+                config.extra_env.extend(context.account_environment());
                 config.extra_env.extend(variables);
                 config.config_overrides = overrides;
                 Ok(Arc::new(client::CodexRuntimeClient::new(config)))

@@ -245,10 +245,18 @@ the member as sender, reads are per member, and the agent access levels (Server 
 are checked. A member does not see an agent with access "none", or a channel with only such agents, in
 answers or live events.
 
-The Mac does not serve yet (the capability is not listed, so the clients hide the feature): the provider
-accounts (`provider-accounts-*`). They need the account pool of the providers (one CLI home for each account), which
-the Mac's agent service does not have yet. The Mac's agent service also has no sign-in for the providers that it
-does not run (pi, Muse and the terminal providers).
+- Provider accounts (`provider-accounts-v1`, `provider-account-pool-v1`, `provider-account-code-v1`,
+  `provider-many-accounts-v1`, admins only): the list, the usage, the sign-in on the host (its page in a private tab),
+  the code sign-in, rename, remove, the account of an agent and the pool. Each added account has its own CLI home
+  (`<userData>/provider-accounts/<account id>`, in `CODEX_HOME`, `CLAUDE_CONFIG_DIR` or `GROK_HOME`), and the accounts
+  are kept in `codebot-provider-accounts-v1.json` (the file of the Electron app). Codex, Claude Code and Grok have
+  accounts. An agent on an added account runs its own CLI process. In a pool, an agent at a usage limit moves to the
+  account with room (the one whose longest window resets first).
+
+The Mac does not serve yet (the capability is not listed, so the clients hide the feature): the account models
+(`provider-account-models-v1`), the API key accounts (`provider-account-keys-v1`, Cursor), the live voice account
+(`live-voice-account-v1`), and the accounts of Antigravity. The Mac's agent service also has no sign-in for the
+providers that it does not run (pi, Muse and the terminal providers).
 
 ### The Mac as a client
 

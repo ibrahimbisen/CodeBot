@@ -499,8 +499,10 @@ pub trait CliLookup: Send + Sync {
     ) -> BoxFuture<Result<cli::InstalledFirstChoice, CliError>>;
 }
 
+mod accounts;
 mod side_client;
 mod sign_in;
+pub use accounts::provider_has_accounts;
 pub use sign_in::{OpenPage, normalize_pasted_code};
 
 /// The CLI lookup of the app: the login shell's `PATH`, the copy in the app, the usual install folders.
@@ -553,6 +555,7 @@ pub struct ProviderRuntime {
     own_reads: RwLock<Arc<dyn usage::OwnUsageReads>>,
     /// The sign-ins that run now (`#codexLogin`, `#cliLogin`).
     sign_ins: sign_in::SignIns,
+    accounts: accounts::Accounts,
 }
 
 impl ProviderRuntime {
@@ -635,6 +638,7 @@ impl ProviderRuntime {
             usage: Mutex::new(usage::UsageState::default()),
             own_reads: RwLock::new(Arc::new(usage::NetworkUsageReads)),
             sign_ins: sign_in::SignIns::default(),
+            accounts: accounts::Accounts::default(),
         })
     }
 
@@ -824,6 +828,15 @@ impl ProviderRuntime {
                 if state.setting_off.contains(&id) {
                     next.insert("off".into(), json!(true));
                 }
+                if st::row_state(&row) == Some("available")
+                    && id != "acp"
+                    && let Some(accounts) = self.account_rows(&id, row.get("email").cloned().unwrap_or(Value::Null))
+                {
+                    next.insert("accounts".into(), Value::Array(accounts));
+                    if let Some(pool) = self.account_pool_value(&id) {
+                        next.insert("accountPool".into(), pool);
+                    }
+                }
                 Value::Object(next)
             })
             .collect();
@@ -863,6 +876,7 @@ impl ProviderRuntime {
         let hooks = self.hooks();
         for provider in &available {
             hooks.on_provider_resumed(provider);
+            self.check_all_accounts(provider);
         }
         if unready {
             hooks.on_providers_unready();
@@ -937,13 +951,17 @@ impl ProviderRuntime {
 
     /// `accountPool(provider)`: the account pool of a provider. The accounts (`ProviderAccounts`) are not in the Rust
     /// runtime yet: no provider has a pool.
-    pub fn account_pool(&self, _provider: &str) -> Option<Value> {
-        None
+    pub fn account_pool(&self, provider: &str) -> Option<Value> {
+        self.account_pool_value(provider)
     }
 
     /// The account ids of `poolMembers(provider, model, personPool)`: none, as [`ProviderRuntime::account_pool`].
-    pub fn pool_members(&self, _provider: &str) -> Vec<String> {
-        Vec::new()
+    pub fn pool_members(&self, provider: &str) -> Vec<String> {
+        self.pool_candidates(provider).into_iter().map(|(account, _)| account).collect()
+    }
+
+    pub fn pool_readings(&self, provider: &str) -> Vec<(String, Option<Value>)> {
+        self.pool_candidates(provider)
     }
 
     /// `setPoolInUse(provider, accountId)`: the account of the pool that the agents use now (it shows in the status).
@@ -981,7 +999,7 @@ impl ProviderRuntime {
 
     /// `hasProviderAccount(provider, accountId)`: the context answers it (ProviderAccounts is not in the host yet).
     pub fn has_provider_account(&self, provider: &str, account_id: &str) -> bool {
-        self.context().has_provider_account(provider, account_id)
+        self.stored_account(provider, Some(account_id)).is_some() || self.context().has_provider_account(provider, account_id)
     }
 
     /// `configRevision(client)`.
@@ -1050,12 +1068,23 @@ impl ProviderRuntime {
 
     /// `clientForAgent(agent)`: the shared client of the agent's provider.
     pub fn client_for_agent(&self, agent: &Value) -> Option<SharedClient> {
+        let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+        if let Some(client) = self.account_client_of(agent_id) {
+            return Some(client.shared());
+        }
+        if self.agent_account(agent).is_some() {
+            return None;
+        }
         self.client_for(&provider_for_agent(agent))
     }
 
     /// `historyClientForAgent(agent)`.
     pub fn history_client_for_agent(&self, agent: &Value) -> Option<SharedClient> {
-        self.client_for(&provider_for_agent(agent))
+        if self.agent_account(agent).is_none() {
+            return self.client_for(&provider_for_agent(agent));
+        }
+        let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+        if self.account_client_matches(agent).is_some() { self.account_client_of(agent_id).map(|client| client.shared()) } else { None }
     }
 
     /// `lastCompactionMode(agent)`.
@@ -1064,13 +1093,14 @@ impl ProviderRuntime {
     }
 
     /// `runsOnOwnProcess(agentId)`.
-    pub fn runs_on_own_process(&self, _agent_id: &str) -> bool {
-        false
+    pub fn runs_on_own_process(&self, agent_id: &str) -> bool {
+        self.has_account_client(agent_id)
     }
 
     /// `stopAgentProcess(agentId)`: stops the agent's own (confined) provider process after its start. The runtime
     /// starts no confined process yet ([`ProviderRuntime::runs_on_own_process`]), so there is none to stop.
-    pub async fn stop_agent_process(&self, _agent_id: &str) -> Result<(), ProviderError> {
+    pub async fn stop_agent_process(&self, agent_id: &str) -> Result<(), ProviderError> {
+        self.stop_agent_account_client(agent_id).await;
         Ok(())
     }
 
@@ -1096,21 +1126,42 @@ impl ProviderRuntime {
 
     /// `requireReadyClientForAgent(agent)`.
     pub fn require_ready_client_for_agent(&self, agent: &Value) -> Result<SharedClient, ProviderError> {
-        self.require_ready_client(&provider_for_agent(agent))
+        let provider = provider_for_agent(agent);
+        let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+        if !self.has_account_client(agent_id) && self.agent_account(agent).is_none() {
+            return self.require_ready_client(&provider);
+        }
+        self.client_for_agent(agent).ok_or_else(|| ProviderError::Other(with_provider("error.provider.noAgentProcess", &provider)))
     }
 
     /// `agentClientCurrent(agent)`.
-    pub fn agent_client_current(&self, _agent: &Value) -> bool {
-        true
+    pub fn agent_client_current(&self, agent: &Value) -> bool {
+        self.account_client_matches(agent).unwrap_or_else(|| {
+            let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+            !self.has_account_client(agent_id)
+        })
     }
 
     /// `agentClientRunning(agent)`.
     pub fn agent_client_running(&self, agent: &Value) -> bool {
-        self.state().has_client(&provider_for_agent(agent))
+        if !self.state().has_client(&provider_for_agent(agent)) {
+            return false;
+        }
+        if self.agent_account(agent).is_none() {
+            return true;
+        }
+        self.account_client_matches(agent) == Some(true)
     }
 
     /// `runningAgentClient(agent)`.
     pub fn running_agent_client(&self, agent: &Value) -> Option<SharedClient> {
+        if !self.agent_client_running(agent) {
+            return None;
+        }
+        if self.agent_account(agent).is_some() {
+            let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+            return self.account_client_of(agent_id).map(|client| client.shared());
+        }
         let provider = provider_for_agent(agent);
         self.state().client(&provider).map(|client| client.shared())
     }
@@ -1136,6 +1187,13 @@ impl ProviderRuntime {
             self.release_client(&provider, &shared).await;
         }
         self.ensure_provider(&provider).await?;
+        if let Some(account) = self.agent_account(agent) {
+            self.require_provider_on(&provider)?;
+            return self.ensure_account_client(agent, account).await;
+        }
+        if self.has_account_client(&agent_id) {
+            self.stop_agent_account_client(&agent_id).await;
+        }
         self.require_ready_client(&provider)
     }
 
@@ -1203,6 +1261,7 @@ impl ProviderRuntime {
                 self.reload_agent_environment_for(&provider).await;
             }
         }
+        self.release_idle_account_clients().await;
         let now = Instant::now();
         let clients = self.state().clients.clone();
         for (provider, client) in clients {
@@ -2420,6 +2479,9 @@ impl ProviderRuntime {
     /// `#handleExit(client, exit)`.
     fn handle_exit(&self, client: &Arc<ClientHandle>, exit: ProviderError) {
         let error = self.with_exit_detail(exit);
+        if self.account_client_exited(client, &error) {
+            return;
+        }
         let provider = client.provider().to_string();
         {
             let mut state = self.state();
@@ -3391,8 +3453,18 @@ impl ProviderRuntime {
         cli: &CliInfo,
         start_timeout: Option<Duration>,
     ) -> Result<(Arc<ClientHandle>, Map<String, Value>), ProviderError> {
+        self.authenticate_client_in(provider, cli, start_timeout, self.context()).await
+    }
+
+    async fn authenticate_client_in(
+        &self,
+        provider: &str,
+        cli: &CliInfo,
+        start_timeout: Option<Duration>,
+        context: Arc<dyn ProviderContext>,
+    ) -> Result<(Arc<ClientHandle>, Map<String, Value>), ProviderError> {
         let created = read(&self.factory)
-            .create(provider, cli, self.request_timeout, &*self.context())
+            .create(provider, cli, self.request_timeout, &*context)
             .map_err(|message| self.with_exit_detail(ProviderError::Other(message)))?;
         let client = ClientHandle::new(created, Some(self.io.clone()));
         self.describe(&client);
@@ -3912,6 +3984,7 @@ impl ProviderRuntime {
     /// `dispose()`: stops the timers and gives the clients to stop.
     pub fn dispose(&self) -> Vec<Arc<ClientHandle>> {
         self.dispose_sign_ins();
+        let account_clients = self.dispose_accounts();
         let mut state = self.state();
         state.disposals += 1;
         for (_, timer) in state.restart_timers.drain() {
@@ -3931,7 +4004,7 @@ impl ProviderRuntime {
         state.sign_in_files.clear();
         state.released.clear();
         state.connection_commands.clear();
-        std::mem::take(&mut state.clients).into_iter().map(|(_, client)| client).collect()
+        std::mem::take(&mut state.clients).into_iter().map(|(_, client)| client).chain(account_clients).collect()
     }
 }
 

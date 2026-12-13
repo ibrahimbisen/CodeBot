@@ -281,6 +281,7 @@ impl AgentHost {
             start_requested: std::sync::atomic::AtomicBool::new(false),
         });
         host.providers.attach_host(&host);
+        host.providers.set_accounts_folder(&host.config.user_data);
         crate::install_parts(&host);
         host
     }

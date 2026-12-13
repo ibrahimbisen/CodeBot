@@ -479,6 +479,14 @@ impl ProviderRuntime {
         }
     }
 
+    pub(super) fn kept_own_usage(&self, provider: &str) -> Option<Value> {
+        let state = lock(&self.usage);
+        if state.unreported.contains(provider) {
+            return None;
+        }
+        state.last.get(provider).cloned()
+    }
+
     /// `keptReading(provider)`.
     fn kept_reading(&self, provider: &str) -> Option<Value> {
         let state = lock(&self.usage);
@@ -692,6 +700,10 @@ impl ProviderRuntime {
         });
         futures_util::future::join_all(reads).await;
         let mut collected = collected.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for limit in self.account_usage_limits(only).await {
+            let provider = limit.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            collected.push((provider, limit));
+        }
         collected.sort_by_key(|(provider, _)| order(provider));
         json!({ "limits": collected.into_iter().map(|(_, limit)| limit).collect::<Vec<_>>() })
     }

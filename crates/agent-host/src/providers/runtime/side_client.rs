@@ -14,7 +14,7 @@ impl ProviderRuntime {
     }
 
     /// `createProfileClient(provider, accountId)`.
-    pub fn create_profile_client(&self, provider: &str, _account_id: Option<&str>) -> Result<Arc<ClientHandle>, ProviderError> {
+    pub fn create_profile_client(&self, provider: &str, account_id: Option<&str>) -> Result<Arc<ClientHandle>, ProviderError> {
         self.require_provider_on(provider)?;
         let cli = {
             let state = self.state();
@@ -26,7 +26,8 @@ impl ProviderRuntime {
                 _ => return Err(ProviderError::Other(text("error.provider.connectBeforeProfile"))),
             }
         };
-        let created = read(&self.factory).create(provider, &cli, self.request_timeout, &*self.context()).map_err(ProviderError::Other)?;
+        let context = self.client_context(provider, account_id)?;
+        let created = read(&self.factory).create(provider, &cli, self.request_timeout, &*context).map_err(ProviderError::Other)?;
         let client = ClientHandle::new(created, Some(self.io.clone()));
         self.describe(&client);
         Ok(client)

@@ -236,28 +236,119 @@ pub fn pooled(host: &AgentHost, choice: &Value, agent_id: &str) -> bool {
     person_pool_on(agent_id, provider).unwrap_or_else(|| host.providers().account_pool(provider).is_some())
 }
 
-/// `#readyPoolMembers(provider, model, agentId)`: the pool members whose model is ready. The members come from the
-/// provider account pools (`providers.poolMembers`), which have none until `ProviderAccounts` is in the runtime.
-fn ready_pool_members(host: &AgentHost, provider: &str, _model: Option<&str>, _agent_id: &str) -> Vec<String> {
-    host.providers().pool_members(provider)
+fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>) -> Vec<(String, Option<Value>)> {
+    host.providers()
+        .pool_readings(provider)
+        .into_iter()
+        .filter(|(account, _)| {
+            let Some(model) = model else { return true };
+            let mut choice = json!({ "provider": provider, "model": model });
+            if account != DEFAULT_PROVIDER_ACCOUNT_ID {
+                choice["providerAccountId"] = json!(account);
+            }
+            usage_limit_ready(host, &choice)
+        })
+        .collect()
 }
 
-/// `#poolPick(provider, model, current, openOnly, agentId)`: the account to use (`pickPoolAccount` over the ready
-/// members). With no members (no pools in the Rust runtime yet) there is none; `open_only` matters only to the member
-/// order of `pickPoolAccount`, which comes with the pools.
+fn ready_pool_members(host: &AgentHost, provider: &str, model: Option<&str>, _agent_id: &str) -> Vec<String> {
+    ready_pool_readings(host, provider, model).into_iter().map(|(account, _)| account).collect()
+}
+
+const SHORT_WINDOW_MINUTES: f64 = 24.0 * 60.0;
+const SAME_RESET_SECONDS: f64 = 10.0 * 60.0;
+
+fn windows_of(reading: &Option<Value>) -> Vec<Value> {
+    let Some(reading) = reading else { return Vec::new() };
+    ["primary", "secondary"].iter().filter_map(|key| reading.get(*key).filter(|window| window.is_object()).cloned()).collect()
+}
+
+fn window_number(window: &Value, key: &str) -> Option<f64> {
+    window.get(key).and_then(Value::as_f64)
+}
+
+fn buffer_percent(window: &Value) -> f64 {
+    match window_number(window, "windowDurationMins") {
+        None => 10.0,
+        Some(minutes) if minutes <= SHORT_WINDOW_MINUTES => 15.0,
+        Some(_) => 5.0,
+    }
+}
+
+fn used_now(window: &Value, now: f64) -> f64 {
+    match window_number(window, "resetsAt") {
+        Some(resets) if resets <= now => 0.0,
+        _ => window_number(window, "usedPercent").unwrap_or(0.0),
+    }
+}
+
+fn usable(reading: &Option<Value>, now: f64) -> bool {
+    windows_of(reading).iter().all(|window| used_now(window, now) < 100.0 - buffer_percent(window))
+}
+
+fn longest_reset(reading: &Option<Value>, now: f64) -> Option<f64> {
+    let mut longest: Option<Value> = None;
+    for window in windows_of(reading) {
+        let Some(resets) = window_number(&window, "resetsAt") else { continue };
+        if resets <= now {
+            continue;
+        }
+        let duration = window_number(&window, "windowDurationMins").unwrap_or(0.0);
+        if longest.as_ref().is_none_or(|best| duration > window_number(best, "windowDurationMins").unwrap_or(0.0)) {
+            longest = Some(window);
+        }
+    }
+    longest.and_then(|window| window_number(&window, "resetsAt"))
+}
+
+pub fn pick_pool_account(candidates: &[(String, Option<Value>)], current: Option<&str>, now: f64, open_only: bool) -> Option<String> {
+    if candidates.is_empty() {
+        return None;
+    }
+    let open: Vec<&(String, Option<Value>)> = candidates.iter().filter(|(_, reading)| usable(reading, now)).collect();
+    if open.is_empty() {
+        if open_only {
+            return None;
+        }
+        let most_left = |reading: &Option<Value>| windows_of(reading).iter().map(|window| used_now(window, now)).fold(0.0, f64::max);
+        let mut best = &candidates[0];
+        for candidate in &candidates[1..] {
+            let (left, right) = (most_left(&candidate.1), most_left(&best.1));
+            if left < right || (left == right && Some(candidate.0.as_str()) == current) {
+                best = candidate;
+            }
+        }
+        return Some(best.0.clone());
+    }
+    let rank = |reading: &Option<Value>| longest_reset(reading, now).unwrap_or(f64::INFINITY);
+    let mut best = open[0];
+    for candidate in &open[1..] {
+        let (candidate_rank, best_rank) = (rank(&candidate.1), rank(&best.1));
+        let difference = candidate_rank - best_rank;
+        if candidate_rank == best_rank || difference.abs() < SAME_RESET_SECONDS {
+            if Some(candidate.0.as_str()) == current {
+                best = candidate;
+            }
+            continue;
+        }
+        if difference < 0.0 {
+            best = candidate;
+        }
+    }
+    Some(best.0.clone())
+}
+
 pub fn pool_pick(
     host: &AgentHost,
     provider: &str,
     model: Option<&str>,
     current: Option<&str>,
-    _open_only: bool,
-    agent_id: &str,
+    open_only: bool,
+    _agent_id: &str,
 ) -> Option<String> {
-    let members = ready_pool_members(host, provider, model, agent_id);
-    if members.is_empty() {
-        return None;
-    }
-    current.filter(|current| members.iter().any(|member| member == current)).map(str::to_string).or_else(|| members.first().cloned())
+    let members = ready_pool_readings(host, provider, model);
+    let now = codebot_db::schema::now_millis() as f64 / 1000.0;
+    pick_pool_account(&members, current, now, open_only)
 }
 
 /// `#keepsPinnedAccount(agent)`.

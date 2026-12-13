@@ -265,6 +265,23 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
+    async fn sign_in_provider_account_on_host(
+        &self,
+        provider: &str,
+        account_id: Option<&str>,
+        open_page: OpenExternal,
+    ) -> Result<(), ServiceError> {
+        not_ready()
+    }
+
+    async fn cancel_provider_account_host_sign_in(&self, provider: &str) -> Result<(), ServiceError> {
+        not_ready()
+    }
+
+    async fn provider_account_usage(&self) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
     /// `changeProviderCredential(provider, change): AgentStatus`. Not ready: fails, and `change` does not run.
     async fn change_provider_credential(
         &self,

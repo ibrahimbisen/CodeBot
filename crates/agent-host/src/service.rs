@@ -445,6 +445,73 @@ impl AgentService for AgentHost {
         Ok(crate::providers::service::submit_provider_code_login(self, provider, code).await?)
     }
 
+    async fn connect_provider_account(
+        &self,
+        provider: &str,
+        account_id: Option<&str>,
+        open_external: codebot_app_services::OpenExternal,
+    ) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::connect_provider_account(self, provider, account_id, open_external).await?)
+    }
+
+    async fn connect_provider_account_key(
+        &self,
+        provider: &str,
+        _account_id: Option<&str>,
+        _key: &str,
+    ) -> Result<Value, ServiceError> {
+        Err(ServiceError::new(crate::providers::runtime::with_provider("error.provider.accountsUnsupported", provider)))
+    }
+
+    async fn sign_in_provider_account_on_host(
+        &self,
+        provider: &str,
+        account_id: Option<&str>,
+        open_page: codebot_app_services::OpenExternal,
+    ) -> Result<(), ServiceError> {
+        Ok(crate::providers::service::sign_in_provider_account_on_host(self, provider, account_id, open_page).await?)
+    }
+
+    async fn start_provider_account_code_login(&self, provider: &str, account_id: Option<&str>) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::start_provider_account_code_login(self, provider, account_id).await?)
+    }
+
+    async fn submit_provider_account_code_login(&self, provider: &str, account_id: &str, code: &str) -> Result<(), ServiceError> {
+        Ok(crate::providers::service::submit_provider_account_code_login(self, provider, account_id, code).await?)
+    }
+
+    async fn provider_account_code_login_status(&self, provider: &str, account_id: &str) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::provider_account_code_login_status(self, provider, account_id).await?)
+    }
+
+    async fn cancel_provider_account_sign_in(&self, provider: &str, account_id: &str) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::cancel_provider_account_sign_in(self, provider, account_id).await?)
+    }
+
+    async fn rename_provider_account(&self, provider: &str, account_id: &str, label: Option<&str>) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::rename_provider_account(self, provider, account_id, label).await?)
+    }
+
+    async fn remove_provider_account(&self, provider: &str, account_id: &str) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::remove_provider_account(self, provider, account_id).await?)
+    }
+
+    async fn set_provider_account_pool(&self, provider: &str, enabled: bool, left_out: Vec<String>) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::set_provider_account_pool(self, provider, enabled, left_out).await?)
+    }
+
+    async fn set_live_voice_account(&self, account_id: Option<&str>) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::set_live_voice_account(self, account_id).await?)
+    }
+
+    async fn cancel_provider_account_host_sign_in(&self, provider: &str) -> Result<(), ServiceError> {
+        Ok(crate::providers::service::cancel_provider_account_host_sign_in(self, provider).await?)
+    }
+
+    async fn provider_account_usage(&self) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::provider_account_usage(self).await?)
+    }
+
     async fn cancel_provider_code_login(&self, provider: &str) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::cancel_provider_code_login(self, provider).await?)
     }

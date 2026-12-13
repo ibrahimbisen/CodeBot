@@ -24,7 +24,7 @@ use tokio::sync::mpsc;
 /// `openExternal` / `openPage`: opens a sign-in page; the error is the text to show.
 pub type OpenPage = Arc<dyn Fn(String) -> BoxFuture<Result<(), String>> + Send + Sync>;
 
-const CLI_LOGIN_TIMEOUT: Duration = Duration::from_millis(10 * 60_000);
+pub(super) const CLI_LOGIN_TIMEOUT: Duration = Duration::from_millis(10 * 60_000);
 const CODEX_LOGIN_TIMEOUT: Duration = Duration::from_millis(10 * 60_000);
 const PROMPT_TIMEOUT: Duration = Duration::from_millis(30_000);
 const PAGE_POLL: Duration = Duration::from_millis(250);
@@ -68,7 +68,7 @@ impl CodexLogin {
 
 /// The flow of a code sign-in: what the CLI shows (`CliCodePrompt["flow"]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CodeFlow {
+pub(super) enum CodeFlow {
     Device,
     Paste,
     Link,
@@ -76,7 +76,7 @@ enum CodeFlow {
 
 /// `CliCodePrompt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum CodePrompt {
+pub(super) enum CodePrompt {
     Device { user_code: String, verification_url: String, verification_url_complete: Option<String> },
     Paste { verification_url: String },
     Link { verification_url: String },
@@ -119,53 +119,53 @@ impl CliLogin {
     }
 }
 
-struct PasteInput {
-    child: Arc<LoginChild>,
-    piped: bool,
-    submitted: Arc<AtomicBool>,
+pub(super) struct PasteInput {
+    pub(super) child: Arc<LoginChild>,
+    pub(super) piped: bool,
+    pub(super) submitted: Arc<AtomicBool>,
 }
 
 /// A started sign-in CLI (`CliLoginProcess`).
-struct CliProcess {
-    child: Option<Arc<LoginChild>>,
-    folders: Vec<PathBuf>,
-    done: BoxFuture<Result<(), ProviderError>>,
-    paste: Option<PasteInput>,
-    prompt: Option<watch::Receiver<Option<Result<Option<CodePrompt>, String>>>>,
+pub(super) struct CliProcess {
+    pub(super) child: Option<Arc<LoginChild>>,
+    pub(super) folders: Vec<PathBuf>,
+    pub(super) done: BoxFuture<Result<(), ProviderError>>,
+    pub(super) paste: Option<PasteInput>,
+    pub(super) prompt: Option<watch::Receiver<Option<Result<Option<CodePrompt>, String>>>>,
 }
 
 // ---------------------------------------------------------------- the CLI process
 
 /// A sign-in CLI in its own process group, with its output as text.
-struct LoginChild {
+pub(super) struct LoginChild {
     pid: Option<u32>,
     exit: watch::Receiver<Option<Option<i32>>>,
     stdin: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
     stopped: AtomicBool,
 }
 
-struct SpawnedLogin {
-    child: Arc<LoginChild>,
+pub(super) struct SpawnedLogin {
+    pub(super) child: Arc<LoginChild>,
     stdout: mpsc::UnboundedReceiver<String>,
     stderr: mpsc::UnboundedReceiver<String>,
 }
 
 impl LoginChild {
     /// `child.stdin.write(text)`; false when the input is closed.
-    fn write(&self, bytes: Vec<u8>) -> bool {
+    pub(super) fn write(&self, bytes: Vec<u8>) -> bool {
         lock(&self.stdin).as_ref().is_some_and(|stdin| stdin.send(bytes).is_ok())
     }
 
-    fn close_input(&self) {
+    pub(super) fn close_input(&self) {
         lock(&self.stdin).take();
     }
 
-    fn exited(&self) -> bool {
+    pub(super) fn exited(&self) -> bool {
         self.exit.borrow().is_some()
     }
 
     /// The exit code, when the CLI ended (`None` inside: a signal).
-    async fn wait(&self) -> Option<i32> {
+    pub(super) async fn wait(&self) -> Option<i32> {
         let mut exit = self.exit.clone();
         loop {
             if let Some(code) = *exit.borrow_and_update() {
@@ -178,7 +178,7 @@ impl LoginChild {
     }
 
     /// `stopProcessTree(child)`: TERM to the group, then KILL after a grace time.
-    async fn stop(&self) {
+    pub(super) async fn stop(&self) {
         if self.stopped.swap(true, Ordering::SeqCst) || self.exited() {
             return;
         }
@@ -212,7 +212,7 @@ async fn signal_group(leader: u32, _signal: &str) {
 }
 
 /// Starts a sign-in CLI: `cliSpawnTarget(executable, argv)` with the app's environment and `env` over it.
-fn spawn_login(io: &tokio::runtime::Handle, executable: &str, argv: &[String], env: &[(String, String)]) -> Result<SpawnedLogin, String> {
+pub(super) fn spawn_login(io: &tokio::runtime::Handle, executable: &str, argv: &[String], env: &[(String, String)]) -> Result<SpawnedLogin, String> {
     let _entered = io.enter();
     let platform = codebot_providers::process::Platform::current();
     let comspec = std::env::var("ComSpec").ok();
@@ -303,7 +303,7 @@ fn spawn_login(io: &tokio::runtime::Handle, executable: &str, argv: &[String], e
 }
 
 /// The app's environment with the CLI's own `PATH` and `env` over it.
-fn login_env(cli: &CliInfo, env: &[(String, String)]) -> Vec<(String, String)> {
+pub(super) fn login_env(cli: &CliInfo, env: &[(String, String)]) -> Vec<(String, String)> {
     let mut all = cli::cli_path_environment(cli);
     all.extend(env.iter().cloned());
     all
@@ -539,7 +539,7 @@ pub fn normalize_pasted_code(code: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
-fn prompt_json(prompt: &CodePrompt, expires_at: f64) -> Value {
+pub(super) fn prompt_json(prompt: &CodePrompt, expires_at: f64) -> Value {
     match prompt {
         CodePrompt::Device { user_code, verification_url, verification_url_complete } => {
             let mut value = json!({
@@ -774,7 +774,7 @@ impl ProviderRuntime {
                 let io = self.io.clone();
                 let owner = provider.to_string();
                 self.start_cli_login(provider, move |cli| {
-                    Box::pin(async move { spawn_cli_sign_in(&io, &owner, &cli, &region, capture.then_some(open)).await })
+                    Box::pin(async move { spawn_cli_sign_in(&io, &owner, &cli, &region, capture.then_some(open), &[]).await })
                 })
                 .await?;
                 Ok(self.status())
@@ -872,7 +872,7 @@ impl ProviderRuntime {
                 let io = self.io.clone();
                 let owner = provider.to_string();
                 self.start_cli_login(provider, move |cli| {
-                    Box::pin(async move { start_cli_code_login(&io, &owner, &cli, flow, piped, close_input).await })
+                    Box::pin(async move { start_cli_code_login(&io, &owner, &cli, flow, piped, close_input, &[]).await })
                 })
                 .await?;
                 self.code_prompt(provider).await
@@ -1456,12 +1456,13 @@ impl ProviderRuntime {
 
 /// `spawnCliSignIn(cli, command, region, browser)`: the provider's own sign-in command (`claude auth login`,
 /// `grok login`, `kimi login`). With `capture`, the page that the CLI opens goes to `open`.
-async fn spawn_cli_sign_in(
+pub(super) async fn spawn_cli_sign_in(
     io: &tokio::runtime::Handle,
     provider: &str,
     cli: &CliInfo,
     region: &str,
     capture: Option<OpenPage>,
+    account: &[(String, String)],
 ) -> Result<CliProcess, ProviderError> {
     let (argv, mut env, failure_text, saved): (Vec<String>, Vec<(String, String)>, Option<fn(&str) -> Option<String>>, bool) =
         match provider {
@@ -1475,12 +1476,14 @@ async fn spawn_cli_sign_in(
                 None,
                 false,
             ),
+            "codex" if !account.is_empty() => (vec!["login".into()], Vec::new(), None, false),
             "kimi" => {
                 let env = kimi_login_env(false, cli, region);
                 (kimi_login_args(cli, &env, false, region).await?, env, None, true)
             }
             other => return Err(ProviderError::Other(with_provider("error.provider.noCodeSignIn", other))),
         };
+    env.extend(account.iter().cloned());
     let mut folders = Vec::new();
     let mut capture_task = None;
     if let Some(open) = capture {
@@ -1692,13 +1695,14 @@ async fn start_acp_authentication(
 
 /// `startCliCodeLogin(...)` (and the ACP-free code sign-ins of the drivers): the CLI shows a device code, a link, or
 /// a page whose code the person pastes.
-async fn start_cli_code_login(
+pub(super) async fn start_cli_code_login(
     io: &tokio::runtime::Handle,
     provider: &str,
     cli: &CliInfo,
     flow: CodeFlow,
     piped: bool,
     close_input: bool,
+    account: &[(String, String)],
 ) -> Result<CliProcess, ProviderError> {
     let (argv, env, saved): (Vec<String>, Vec<(String, String)>, bool) = match provider {
         "claude" => {
@@ -1720,6 +1724,7 @@ async fn start_cli_code_login(
             (argv, pairs(&super::super::antigravity::PROCESS_ENV), false)
         }
         "cursor" => (vec!["login".into()], pairs(&[("NO_OPEN_BROWSER", "1")]), false),
+        "codex" if !account.is_empty() => (vec!["login".into(), "--device-auth".into()], Vec::new(), false),
         other => return Err(ProviderError::Other(with_provider("error.provider.noCodeSignIn", other))),
     };
     if flow == CodeFlow::Paste && !piped && !cfg!(target_os = "linux") {
@@ -1740,6 +1745,7 @@ async fn start_cli_code_login(
         (cli.executable.clone(), argv, Vec::new())
     };
     let mut all = login_env(cli, &env);
+    all.extend(account.iter().cloned());
     all.extend(extra);
     let SpawnedLogin { child, stdout, stderr } = spawn_login(io, &executable, &argv, &all).map_err(ProviderError::Other)?;
     if close_input && flow != CodeFlow::Paste {

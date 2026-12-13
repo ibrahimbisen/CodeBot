@@ -33,6 +33,7 @@ pub mod host_sign_in;
 pub mod member_prefs;
 pub mod message_cut;
 pub mod projects;
+pub mod provider_accounts;
 pub mod provider_settings;
 pub mod push;
 pub mod providers;
@@ -182,6 +183,8 @@ pub struct RouteServices {
     mcp_sign_ins: Arc<host_sign_in::HostSignInPages>,
     host_sign_ins: OnceLock<Arc<dyn host_sign_in::TeamHostSignIns>>,
     provider_sign_in_pages: Arc<host_sign_in::HostSignInPages>,
+    provider_accounts: OnceLock<Arc<dyn provider_accounts::TeamProviderAccounts>>,
+    provider_account_pages: Arc<host_sign_in::HostSignInPages>,
 }
 
 impl RouteServices {
@@ -239,6 +242,10 @@ impl RouteServices {
     /// on the host, with their page in a private tab.
     pub fn set_host_sign_ins(&self, sign_ins: Arc<dyn host_sign_in::TeamHostSignIns>) {
         let _ = self.host_sign_ins.set(sign_ins);
+    }
+
+    pub fn set_provider_accounts(&self, accounts: Arc<dyn provider_accounts::TeamProviderAccounts>) {
+        let _ = self.provider_accounts.set(accounts);
     }
 
     /// The browser of the host for the sign-in pages.
@@ -393,6 +400,9 @@ impl RouteServices {
         if self.host_sign_ins.get().is_some() && self.browser.get().is_some() {
             served.insert(host_sign_in::PROVIDER_HOST_SIGN_IN_CAPABILITY.to_string());
         }
+        if self.provider_accounts.get().is_some() && self.browser.get().is_some() {
+            served.extend(provider_accounts::CAPABILITIES.iter().map(|name| (*name).to_string()));
+        }
         if self.push.get().is_some() {
             served.extend(push::CAPABILITIES.iter().map(|name| (*name).to_string()));
             if self.workflows.get().is_some() {
@@ -498,6 +508,13 @@ impl RouteServices {
         let pages = &self.provider_sign_in_pages;
         if let Some(answer) =
             host_sign_in::route_provider_host_sign_in(request, provider_sign_ins, self.sign_in_browser(), pages).await?
+        {
+            return Ok(Some(answer));
+        }
+        let accounts = self.provider_accounts.get();
+        let account_pages = &self.provider_account_pages;
+        if let Some(answer) =
+            provider_accounts::route_provider_accounts(request, accounts, self.sign_in_browser(), account_pages).await?
         {
             return Ok(Some(answer));
         }

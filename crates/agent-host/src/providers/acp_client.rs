@@ -147,6 +147,7 @@ pub fn facade_spec(
             env.push(("GROK_OAUTH2_REFERRER".into(), "codebot".into()));
             env.extend(grok_extra_env(&agent_environment));
             env.extend(agent_environment.iter().cloned());
+            env.extend(context.account_environment());
             Some(FacadeSpec {
                 provider: "grok".into(),
                 label: "Grok".into(),

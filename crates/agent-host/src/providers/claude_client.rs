@@ -58,6 +58,9 @@ impl ClaudeHost for Host {
 fn environment(context: &dyn ProviderContext) -> Vec<(String, String)> {
     let inherited: Vec<(String, String)> = std::env::vars().collect();
     let mut own = context.agent_environment();
+    for (name, value) in context.account_environment() {
+        codebot_claude::agent_env::set(&mut own, &name, &value);
+    }
     for (name, value) in context.provider_environment("claude") {
         codebot_claude::agent_env::set(&mut own, &name, &value);
     }
@@ -67,7 +70,8 @@ fn environment(context: &dyn ProviderContext) -> Vec<(String, String)> {
 /// `claudeFallbackApiKey(context)`: the saved key, unless the user's variables carry their own credentials.
 fn fallback_api_key(context: &dyn ProviderContext) -> Option<String> {
     let variables = context.provider_environment("claude");
-    let own = variables.iter().any(|(name, _)| name == "ANTHROPIC_API_KEY" || name == "ANTHROPIC_AUTH_TOKEN");
+    let own = !context.account_environment().is_empty()
+        || variables.iter().any(|(name, _)| name == "ANTHROPIC_API_KEY" || name == "ANTHROPIC_AUTH_TOKEN");
     if own { None } else { context.api_key("claude") }
 }
 

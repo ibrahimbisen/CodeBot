@@ -222,3 +222,137 @@ pub async fn sign_in_codex_with_api_key(host: &AgentHost, api_key: &str) -> Agen
     let write: CredentialWrite = Box::pin(async move { runtime.save_codex_api_key(&key).await.map_err(|error| error.message()) });
     change_provider_credential(host, "codex", write).await
 }
+
+pub async fn connect_provider_account(
+    host: &AgentHost,
+    provider: &str,
+    account_id: Option<&str>,
+    open: codebot_app_services::OpenExternal,
+) -> AgentResult<Value> {
+    let (provider, account_id) = (provider.to_string(), account_id.map(str::to_string));
+    let open = page_opener(open);
+    on_agent_thread(host, move |host| async move {
+        Ok(host.providers().connect_provider_account_now(&provider, account_id.as_deref(), open).await?)
+    })
+    .await
+}
+
+pub async fn sign_in_provider_account_on_host(
+    host: &AgentHost,
+    provider: &str,
+    account_id: Option<&str>,
+    open: codebot_app_services::OpenExternal,
+) -> AgentResult<()> {
+    let (provider, account_id) = (provider.to_string(), account_id.map(str::to_string));
+    let open = page_opener(open);
+    on_agent_thread(host, move |host| async move {
+        Ok(host.providers().sign_in_provider_account_on_host(&provider, account_id.as_deref(), open).await?)
+    })
+    .await
+}
+
+pub async fn start_provider_account_code_login(host: &AgentHost, provider: &str, account_id: Option<&str>) -> AgentResult<Value> {
+    let (provider, account_id) = (provider.to_string(), account_id.map(str::to_string));
+    on_agent_thread(host, move |host| async move {
+        Ok(host.providers().start_provider_account_code_login(&provider, account_id.as_deref()).await?)
+    })
+    .await
+}
+
+pub async fn submit_provider_account_code_login(host: &AgentHost, provider: &str, account_id: &str, code: &str) -> AgentResult<()> {
+    let (provider, account_id, code) = (provider.to_string(), account_id.to_string(), code.to_string());
+    on_agent_thread(host, move |host| async move {
+        Ok(host.providers().submit_provider_account_code_login(&provider, &account_id, &code)?)
+    })
+    .await
+}
+
+pub async fn provider_account_code_login_status(host: &AgentHost, provider: &str, account_id: &str) -> AgentResult<Value> {
+    let (provider, account_id) = (provider.to_string(), account_id.to_string());
+    on_agent_thread(host, move |host| async move { Ok(host.providers().provider_account_code_login_status(&provider, &account_id)) })
+        .await
+}
+
+pub async fn cancel_provider_account_sign_in(host: &AgentHost, provider: &str, account_id: &str) -> AgentResult<Value> {
+    let (provider, account_id) = (provider.to_string(), account_id.to_string());
+    on_agent_thread(host, move |host| async move {
+        let runtime = host.providers();
+        runtime.cancel_provider_account_sign_in(&provider, &account_id).await;
+        Ok(runtime.status())
+    })
+    .await
+}
+
+pub async fn rename_provider_account(host: &AgentHost, provider: &str, account_id: &str, label: Option<&str>) -> AgentResult<Value> {
+    let (provider, account_id, label) = (provider.to_string(), account_id.to_string(), label.map(str::to_string));
+    on_agent_thread(host, move |host| async move {
+        let runtime = host.providers();
+        runtime.rename_provider_account(&provider, &account_id, label.as_deref())?;
+        Ok(runtime.status())
+    })
+    .await
+}
+
+pub async fn remove_provider_account(host: &AgentHost, provider: &str, account_id: &str) -> AgentResult<Value> {
+    let (provider, account_id) = (provider.to_string(), account_id.to_string());
+    on_agent_thread(host, move |host| async move {
+        let runtime = Arc::clone(host.providers());
+        runtime.remove_provider_account(&provider, &account_id).await?;
+        let limits = host.usage_limits();
+        limits.account_reset(&provider, Some(&account_id));
+        limits.credential_changed(&provider, Some(&account_id));
+        Ok(runtime.status())
+    })
+    .await
+}
+
+pub async fn set_provider_account_pool(host: &AgentHost, provider: &str, enabled: bool, left_out: Vec<String>) -> AgentResult<Value> {
+    let provider = provider.to_string();
+    on_agent_thread(host, move |host| async move {
+        let runtime = host.providers();
+        runtime.set_provider_account_pool(&provider, enabled, &left_out)?;
+        super::failover::refresh_pool_in_use(&host, &provider);
+        Ok(runtime.status())
+    })
+    .await
+}
+
+pub async fn set_live_voice_account(host: &AgentHost, account_id: Option<&str>) -> AgentResult<Value> {
+    let account_id = account_id.map(str::to_string);
+    on_agent_thread(host, move |host| async move {
+        let runtime = host.providers();
+        runtime.set_live_voice_account(account_id.as_deref())?;
+        Ok(runtime.status())
+    })
+    .await
+}
+
+pub async fn provider_account_usage(host: &AgentHost) -> AgentResult<Value> {
+    on_agent_thread(host, move |host| async move {
+        let limits: Vec<Value> = host
+            .providers()
+            .account_usage_limits_of_all()
+            .await
+            .into_iter()
+            .map(|limit| {
+                serde_json::json!({
+                    "id": limit.get("id").cloned().unwrap_or(Value::Null),
+                    "accountId": limit.get("accountId").cloned().unwrap_or(Value::Null),
+                    "primary": limit.get("primary").cloned().unwrap_or(Value::Null),
+                    "secondary": limit.get("secondary").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .collect();
+        Ok(serde_json::json!({ "limits": limits }))
+    })
+    .await
+}
+
+pub async fn cancel_provider_account_host_sign_in(host: &AgentHost, provider: &str) -> AgentResult<()> {
+    let provider = provider.to_string();
+    on_agent_thread(host, move |host| async move {
+        host.providers().cancel_provider_account_host_sign_in(&provider).await;
+        Ok(())
+    })
+    .await
+}

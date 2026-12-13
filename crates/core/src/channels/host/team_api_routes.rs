@@ -77,6 +77,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         host: crate::channels::agent::host(context),
     }));
     routes.set_host_sign_ins(Arc::new(HostSignIns(context.services.clone())));
+    routes.set_provider_accounts(Arc::new(HostProviderAccounts(context.services.clone())));
     let agents = super::team_routes::AppAgents {
         services: context.services.clone(),
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
@@ -1548,6 +1549,131 @@ impl codebot_host::api_routes::host_sign_in::TeamHostSignIns for HostSignIns {
                 .sign_in_mcp_server_on_host(input, host_page_opener(open))
                 .await
                 .map_err(|error| ServiceFailure::Failed(codebot_provider_admin::secrets::redact(&error.message)))
+        })
+    }
+}
+
+struct HostProviderAccounts(AppServices);
+
+fn account_failure(error: codebot_app_services::ServiceError) -> ServiceFailure {
+    ServiceFailure::Conflict(codebot_provider_admin::secrets::redact(&error.message))
+}
+
+impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostProviderAccounts {
+    fn is_provider(&self, provider: &str) -> bool {
+        codebot_provider_admin::handlers::parse_provider_id(&json!(provider)).is_ok()
+    }
+
+    fn ended_text(&self, provider: &str) -> String {
+        codebot_agent_host::providers::runtime::with_provider("error.provider.hostSignInEnded", provider)
+    }
+
+    fn status(&self) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let services = self.0.clone();
+        Box::pin(async move { services.agents().get_status().await.map_err(account_failure) })
+    }
+
+    fn agents(&self) -> BoxFuture<'static, Result<Vec<Value>, ServiceFailure>> {
+        let services = self.0.clone();
+        Box::pin(async move { services.agents().list_agents().await.map_err(account_failure) })
+    }
+
+    fn usage(&self) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let services = self.0.clone();
+        Box::pin(async move { services.agents().provider_account_usage().await.map_err(account_failure) })
+    }
+
+    fn sign_in(
+        &self,
+        provider: &str,
+        account_id: Option<&str>,
+        open: codebot_host::api_routes::host_sign_in::OpenPage,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        let services = self.0.clone();
+        let (provider, account_id) = (provider.to_owned(), account_id.map(str::to_owned));
+        Box::pin(async move {
+            services
+                .agents()
+                .sign_in_provider_account_on_host(&provider, account_id.as_deref(), host_page_opener(open))
+                .await
+                .map_err(|error| codebot_provider_admin::secrets::redact(&error.message))
+        })
+    }
+
+    fn cancel_sign_in(&self, provider: &str) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let provider = provider.to_owned();
+        Box::pin(async move { services.agents().cancel_provider_account_host_sign_in(&provider).await.map_err(account_failure) })
+    }
+
+    fn rename(&self, provider: &str, account_id: &str, label: Option<&str>) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let (provider, account_id, label) = (provider.to_owned(), account_id.to_owned(), label.map(str::to_owned));
+        Box::pin(async move {
+            services.agents().rename_provider_account(&provider, &account_id, label.as_deref()).await.map(drop).map_err(account_failure)
+        })
+    }
+
+    fn remove(&self, provider: &str, account_id: &str) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let (provider, account_id) = (provider.to_owned(), account_id.to_owned());
+        Box::pin(async move {
+            if provider == "claude" && account_id == codebot_agent_host::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID {
+                return Err(ServiceFailure::Conflict(codebot_agent_host::providers::runtime::with_provider(
+                    "error.provider.accountUsesKey",
+                    &provider,
+                )));
+            }
+            services.agents().remove_provider_account(&provider, &account_id).await.map(drop).map_err(account_failure)
+        })
+    }
+
+    fn set_agent_account(&self, agent_id: &str, account_id: Option<&str>) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let input = json!({ "agentId": agent_id, "providerAccountId": account_id });
+        Box::pin(async move { services.agents().update_agent(input, None, false).await.map(drop).map_err(account_failure) })
+    }
+
+    fn set_pool(&self, provider: &str, enabled: bool, left_out: Vec<String>) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let provider = provider.to_owned();
+        Box::pin(async move {
+            services.agents().set_provider_account_pool(&provider, enabled, left_out).await.map(drop).map_err(account_failure)
+        })
+    }
+
+    fn start_code(&self, provider: &str, account_id: Option<&str>) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let services = self.0.clone();
+        let (provider, account_id) = (provider.to_owned(), account_id.map(str::to_owned));
+        Box::pin(async move {
+            services.agents().start_provider_account_code_login(&provider, account_id.as_deref()).await.map_err(account_failure)
+        })
+    }
+
+    fn submit_code(&self, provider: &str, account_id: &str, code: &str) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let (provider, account_id, code) = (provider.to_owned(), account_id.to_owned(), code.to_owned());
+        if !code.is_empty() {
+            codebot_provider_admin::secrets::register(&code);
+        }
+        Box::pin(async move {
+            services.agents().submit_provider_account_code_login(&provider, &account_id, &code).await.map_err(account_failure)
+        })
+    }
+
+    fn code_status(&self, provider: &str, account_id: &str) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let services = self.0.clone();
+        let (provider, account_id) = (provider.to_owned(), account_id.to_owned());
+        Box::pin(async move {
+            services.agents().provider_account_code_login_status(&provider, &account_id).await.map_err(account_failure)
+        })
+    }
+
+    fn cancel_code(&self, provider: &str, account_id: &str) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let (provider, account_id) = (provider.to_owned(), account_id.to_owned());
+        Box::pin(async move {
+            services.agents().cancel_provider_account_sign_in(&provider, &account_id).await.map(drop).map_err(account_failure)
         })
     }
 }
