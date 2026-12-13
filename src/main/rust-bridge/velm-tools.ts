@@ -68,7 +68,7 @@ export function velmToolAnswer(reply: unknown): DynamicToolResult | undefined {
 }
 
 export const VELM_TOOLS_UNREADABLE =
-  "Velm's tools answered in a form this app cannot read. Try again; if it happens again, restart Open Bot Code.";
+  "Velm's tools answered in a form this app cannot read. Try again; if it happens again, restart CodeBot.";
 
 const CORE_NOT_RUNNING = "The Rust core is not running, so Velm cannot be reached. Try again in a moment.";
 
@@ -86,7 +86,7 @@ export function velmToolError(error: unknown): string {
   if (error instanceof RustBridgeUnavailableError) return CORE_NOT_RUNNING;
   if (error instanceof RustBridgeBusyError) return "The Rust core is busy. Try again in a moment.";
   if (error instanceof RustBridgeRpcError && error.code === METHOD_NOT_FOUND)
-    return "This Rust core has no Velm tools. Restart Open Bot Code, so that it starts the core that comes with it.";
+    return "This Rust core has no Velm tools. Restart CodeBot, so that it starts the core that comes with it.";
   if (error instanceof RustBridgeRpcError) return error.message;
   return `Velm could not be reached (${messageOf(error)}).`;
 }
@@ -94,7 +94,7 @@ export function velmToolError(error: unknown): string {
 /** What the agent reads when velmd could not be made ready before the call. */
 export function velmStartError(error: unknown): string {
   if (error instanceof RustBridgeRpcError)
-    return `Velm could not be started (${error.message.trim().replace(/\.$/u, "")}). Open Velm in Open Bot Code to see why, then try again.`;
+    return `Velm could not be started (${error.message.trim().replace(/\.$/u, "")}). Open Velm in CodeBot to see why, then try again.`;
   return velmToolError(error);
 }
 

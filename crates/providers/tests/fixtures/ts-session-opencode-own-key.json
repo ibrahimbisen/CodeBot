@@ -25,7 +25,7 @@
       "params": {
         "threadId": "s-2",
         "turnId": "3075a3cd-365c-45b1-930d-88749799dbbd",
-        "message": "OpenCode did not use the key that you saved in OpenBot Code. It used a different OpenCode Go key that OpenCode keeps itself, and OpenCode Go refused that key. To remove that key, run `opencode auth logout opencode-go` in a terminal on the computer that runs the agent, and choose the key. Then try again.",
+        "message": "OpenCode did not use the key that you saved in CodeBot. It used a different OpenCode Go key that OpenCode keeps itself, and OpenCode Go refused that key. To remove that key, run `opencode auth logout opencode-go` in a terminal on the computer that runs the agent, and choose the key. Then try again.",
         "causeCode": "authentication"
       }
     },

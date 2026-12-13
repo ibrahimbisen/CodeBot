@@ -148,7 +148,7 @@ Status: **done** = ported and tested (unit test with `FakeHost`, or the screensh
 
 | Electron behaviour | Tauri | Status |
 | --- | --- | --- |
-| Window: not a panel, `floating` on macOS, all Spaces without full screen (macOS), resizable, min 300x220, `#111415`, title "OpenBot Code Browser", shadow | same builder options | done (report, snapshot) |
+| Window: not a panel, `floating` on macOS, all Spaces without full screen (macOS), resizable, min 300x220, `#111415`, title "CodeBot Browser", shadow | same builder options | done (report, snapshot) |
 | `followAppearance`: background follows the light or dark appearance | follows the system theme (`ThemeChanged`); light `#f5f5f6`, dark `#111415` | done for the system theme (see Gaps) |
 | Saved bounds clamped to a work area, else beside the main window | `pip_bounds` | done (unit) |
 | Page and hover controls (two web views) | one web view: page plus a 30 pt controls layer (`surface.ts`) | done (`pip-hover.png`: dock and close buttons) |

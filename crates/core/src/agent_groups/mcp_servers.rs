@@ -872,14 +872,14 @@ mod tests {
         assert_eq!(unsupported.message, "MCP servers are not supported by this server.");
         assert_eq!(call(&setup, "servers:mcp:list-sign-ins", "s1", Value::Null).await.unwrap(), json!([]));
         let copy = call(&setup, "servers:mcp:copy-sign-in-link", "s1", json!({ "url": "https://x" })).await.unwrap_err();
-        assert_eq!(copy.message, "Sign-in to an MCP server works only in OpenBot Code on the host computer.");
+        assert_eq!(copy.message, "Sign-in to an MCP server works only in CodeBot on the host computer.");
         setup.remote.capabilities.lock().unwrap().push(MCP_SERVERS_CAPABILITY);
         let access = call(&setup, "servers:mcp:get-access", "s1", Value::Null).await.unwrap_err();
         assert_eq!(access.message, "MCP servers are not supported by this server.");
         let app = call(&setup, "servers:mcp:sign-in-app", "s1", json!({ "mcpServerId": "m1" })).await.unwrap_err();
-        assert_eq!(app.message, "This server does not support sign-in apps. Update OpenBot Code on the host.");
+        assert_eq!(app.message, "This server does not support sign-in apps. Update CodeBot on the host.");
         let sign_out = call(&setup, "servers:mcp:sign-out", "s1", json!({ "mcpServerId": "m1" })).await.unwrap_err();
-        assert_eq!(sign_out.message, "Sign-in to an MCP server works only in OpenBot Code on the host computer.");
+        assert_eq!(sign_out.message, "Sign-in to an MCP server works only in CodeBot on the host computer.");
     }
 
     #[tokio::test]
@@ -950,7 +950,7 @@ mod tests {
         );
         *setup.remote.summaries.lock().unwrap() = vec![json!({ "id": "s1", "role": "admin", "active": true })];
         let result = call(&setup, "servers:mcp:sign-in", "s1", json!({ "config": config() })).await.unwrap();
-        assert_eq!(result["error"], json!("Sign-in to an MCP server works only in OpenBot Code on the host computer."));
+        assert_eq!(result["error"], json!("Sign-in to an MCP server works only in CodeBot on the host computer."));
         assert!(!host_only_sign_in_page("https://127.0.0.1/a"));
         assert!(host_only_sign_in_page("http://[::1]:8/a"));
         assert!(host_only_sign_in_page("http://LOCALHOST:8/a"));

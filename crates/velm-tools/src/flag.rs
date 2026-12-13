@@ -7,7 +7,7 @@
 pub const FLAG: &str = "CODEBOT_VELM";
 
 /// The answer of every tool while the switch is off.
-pub const OFF: &str = "The Velm tools are turned off. They need CODEBOT_VELM=1 in Open Bot Code's environment.";
+pub const OFF: &str = "The Velm tools are turned off. They need CODEBOT_VELM=1 in CodeBot's environment.";
 /// The answer of every tool on a system Velm does not run on yet.
 pub const UNSUPPORTED: &str =
     "Velm does not run on this system yet (only on macOS and Windows), so its boards cannot be reached.";

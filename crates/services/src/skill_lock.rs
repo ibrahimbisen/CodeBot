@@ -50,7 +50,7 @@ pub mod text {
         )
     }
     pub fn managed_slug(slug: &str) -> String {
-        format!("OpenBot Code gives every agent its own {slug} skill. Give this skill a different name.")
+        format!("CodeBot gives every agent its own {slug} skill. Give this skill a different name.")
     }
 }
 

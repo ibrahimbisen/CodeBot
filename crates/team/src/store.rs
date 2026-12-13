@@ -71,7 +71,7 @@ pub const MSG_SERVER_NOT_ACTIVE: &str = "This server is no longer the active one
 pub const MSG_INVITE_INVALID: &str = "The invitation is invalid or expired.";
 pub const MSG_PERMANENT_INVITE_EMAIL: &str = "A permanent invitation link cannot have an email address.";
 pub const MSG_USERNAME_TAKEN: &str = "This username is already in use.";
-pub const MSG_INVITE_REQUIRES_ACCOUNT: &str = "This invitation requires a verified OpenBot Code account.";
+pub const MSG_INVITE_REQUIRES_ACCOUNT: &str = "This invitation requires a verified CodeBot account.";
 pub const MSG_LOGIN_INCORRECT: &str = "The username or password is incorrect.";
 pub const MSG_CURRENT_PASSWORD_INCORRECT: &str = "The current password is incorrect.";
 pub const MSG_MEMBER_NOT_FOUND: &str = "Team member not found.";
@@ -850,7 +850,7 @@ fn logo_root_of(path: &Path) -> PathBuf {
 fn parse_loaded(path_hint: &str, text: &str) -> Result<Loaded> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let value: Value = serde_json::from_str(body)
-        .map_err(|_| StoreError::new(format!("OpenBot Code cannot read {path_hint}. The file is damaged.")))?;
+        .map_err(|_| StoreError::new(format!("CodeBot cannot read {path_hint}. The file is damaged.")))?;
     let version = value.get("version").and_then(Value::as_i64);
     if version == Some(2) {
         if let Ok(file) = serde_json::from_value::<StoredTeamFile>(value) {

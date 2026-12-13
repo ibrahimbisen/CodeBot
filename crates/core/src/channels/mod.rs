@@ -210,9 +210,12 @@ pub struct Renderer {
     pub main_window: Option<Emit>,
 }
 
+/// The visible product name. Do not use it for a storage name: see [`KEY_STORE_APP_NAME`].
+pub const APP_DISPLAY_NAME: &str = "CodeBot";
 /// `app.getName()` of the Electron app (`app.setName("OpenBot Code")`): the name of the system key store entry
-/// ("OpenBot Code Safe Storage" in the macOS Keychain).
-pub const APP_NAME: &str = "OpenBot Code";
+/// ("OpenBot Code Safe Storage" in the macOS Keychain). It is the product name from before the rename to CodeBot and
+/// must not change, or the app cannot read the saved secrets.
+pub const KEY_STORE_APP_NAME: &str = "OpenBot Code";
 /// `SECRET_STORAGE_KEY_FILE` (`src/main/secret-storage-cipher.ts`): the app's own key file in the data folder.
 pub const SECRET_STORAGE_KEY_FILE: &str = "secret-storage.key";
 /// `error.app.secretStorageUnavailable` (English): the text of [`Context::cipher`] for most stores.
@@ -251,7 +254,7 @@ pub fn use_system_keys() -> bool {
 pub fn app_cipher(user_data: &Path, unavailable_message: &str) -> AppCipher {
     AppCipher::open(&StorageParams {
         platform: Platform::current(),
-        app_name: APP_NAME.to_owned(),
+        app_name: KEY_STORE_APP_NAME.to_owned(),
         user_data: user_data.to_path_buf(),
         key_path: user_data.join(SECRET_STORAGE_KEY_FILE),
         // Chromium's choice of the Linux key store, with Electron's `configureLinuxPasswordStore`.

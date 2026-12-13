@@ -478,7 +478,7 @@
             "language": null
           },
           "answer": {
-            "error": "OpenBot Code could not read the reply aloud.",
+            "error": "CodeBot could not read the reply aloud.",
             "reference": null
           },
           "events": [],

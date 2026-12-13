@@ -220,7 +220,7 @@
    "params": {
     "threadId": "s-2",
     "turnId": "0d5ac8ef-b850-4bcf-bdfb-5cb47b9ebeba",
-    "message": "fake repeated a failed step many times, so OpenBot Code stopped this turn. Send the message again, or choose another model.",
+    "message": "fake repeated a failed step many times, so CodeBot stopped this turn. Send the message again, or choose another model.",
     "causeCode": "turn_limit"
    }
   },

@@ -3,7 +3,7 @@
 //! The icon is there only while the app keeps running in the background (the macOS menu bar switch), while the main
 //! window was hidden by "Keep Running" with agents at work, or while members control this computer. Its menu: one
 //! disabled line per member in control and "Stop all remote control" (while remote control is on), then "Open
-//! OpenBot Code" and "Quit OpenBot Code". A click on the icon opens the main window; on macOS the click also shows the
+//! CodeBot" and "Quit CodeBot". A click on the icon opens the main window; on macOS the click also shows the
 //! menu (Electron's `Tray` with a context menu). Icons: macOS the template image of the menu bar
 //! (`build/macos/tray/trayTemplate@2x.png`, 18 points), Windows the app icon at 16 points, Linux at 32.
 use std::sync::Mutex;
@@ -239,17 +239,17 @@ mod tests {
     #[test]
     fn the_menu_follows_remote_control() {
         let (tooltip, lines) = menu_model(&[]);
-        assert_eq!(tooltip, "OpenBot Code");
+        assert_eq!(tooltip, "CodeBot");
         assert_eq!(
             lines,
             vec![
-                Line::Item { id: OPEN_ID.into(), label: "Open OpenBot Code".into(), enabled: true },
+                Line::Item { id: OPEN_ID.into(), label: "Open CodeBot".into(), enabled: true },
                 Line::Separator,
-                Line::Item { id: QUIT_ID.into(), label: "Quit OpenBot Code".into(), enabled: true },
+                Line::Item { id: QUIT_ID.into(), label: "Quit CodeBot".into(), enabled: true },
             ]
         );
         let (tooltip, lines) = menu_model(&["Ada".into(), "Linus".into()]);
-        assert_eq!(tooltip, "OpenBot Code: remote control is on");
+        assert_eq!(tooltip, "CodeBot: remote control is on");
         assert_eq!(lines[0], Line::Item { id: "tray-controlled-0".into(), label: "Ada controls this computer".into(), enabled: false });
         assert_eq!(lines[1], Line::Item { id: "tray-controlled-1".into(), label: "Linus controls this computer".into(), enabled: false });
         assert_eq!(lines[2], Line::Item { id: STOP_REMOTE_ID.into(), label: "Stop all remote control".into(), enabled: true });

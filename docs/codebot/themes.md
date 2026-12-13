@@ -21,13 +21,13 @@ At first start CodeBot writes the built-in palettes there, so you can copy and e
 
 | File | Visible name | Appearance |
 | --- | --- | --- |
-| `codebot-dark.json` | OpenBot Code Dark | dark (the original look) |
-| `codebot-light.json` | OpenBot Code Light | light |
-| `codebot-dark-modern.json` | OpenBot Code Dark Modern | dark, neutral grey with a blue accent |
-| `codebot-light-modern.json` | OpenBot Code Light Modern | light, white with a blue accent |
-| `codebot-high-contrast.json` | OpenBot Code High Contrast | dark, black with white text and a yellow accent |
-| `codebot-dark-warm.json` | OpenBot Code Warm Dark | dark, brown with an amber accent |
-| `codebot-dark-blue.json` | OpenBot Code Blue Dark | dark, navy with a cyan accent |
+| `codebot-dark.json` | CodeBot Dark | dark (the original look) |
+| `codebot-light.json` | CodeBot Light | light |
+| `codebot-dark-modern.json` | CodeBot Dark Modern | dark, neutral grey with a blue accent |
+| `codebot-light-modern.json` | CodeBot Light Modern | light, white with a blue accent |
+| `codebot-high-contrast.json` | CodeBot High Contrast | dark, black with white text and a yellow accent |
+| `codebot-dark-warm.json` | CodeBot Warm Dark | dark, brown with an amber accent |
+| `codebot-dark-blue.json` | CodeBot Blue Dark | dark, navy with a cyan accent |
 
 The values are original. They are not copied from a VS Code theme file. They are in
 `packages/contracts/src/app-theme-defaults.ts`. In the five new palettes, text, muted text, accent,

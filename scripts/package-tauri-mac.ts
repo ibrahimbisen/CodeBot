@@ -17,7 +17,7 @@ import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-export const DEFAULT_REPOSITORY = "ibrahimbisen/Open-Bot-Code-";
+export const DEFAULT_REPOSITORY = "ibrahimbisen/CodeBot";
 
 export function zipName(version: string): string {
   return `OpenBot-Code-${version}-arm64.zip`;

@@ -153,7 +153,7 @@ export const messages = defineMessages("explorer", {
   "explorer.preview.showMore": { one: "Show {count} more item", other: "Show {count} more items" },
   "explorer.checkpoints.title": "Checkpoints",
   "explorer.checkpoints.empty":
-    "No checkpoints yet. OpenBot Code saves the project files at the start and at the end of each agent turn.",
+    "No checkpoints yet. CodeBot saves the project files at the start and at the end of each agent turn.",
   "explorer.checkpoints.kind.turnStart": "Before turn",
   "explorer.checkpoints.kind.turnEnd": "After turn",
   "explorer.checkpoints.kind.safety": "Before restore",
@@ -161,7 +161,7 @@ export const messages = defineMessages("explorer", {
   "explorer.checkpoints.restoreLabel": "Restore the files to {time}",
   "explorer.checkpoints.restoreTitle": "Restore the files?",
   "explorer.checkpoints.restoreDescription":
-    "The files in the project folder go back to the checkpoint from {time}. OpenBot Code first saves a checkpoint of the current files, so you can undo this.",
+    "The files in the project folder go back to the checkpoint from {time}. CodeBot first saves a checkpoint of the current files, so you can undo this.",
   "explorer.checkpoints.restoreConfirm": "Restore files",
   "explorer.checkpoints.restored": {
     one: '{count} file restored. To undo, restore the newest "Before restore" checkpoint.',

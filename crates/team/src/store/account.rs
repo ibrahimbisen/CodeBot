@@ -25,9 +25,9 @@ pub const MSG_INVITE_EMAIL_MISMATCH: &str = "This invitation belongs to a differ
 /// `error.team.memberDisabled`.
 pub const MSG_MEMBER_DISABLED: &str = "This team member is disabled.";
 /// `error.team.accountNotMember`.
-pub const MSG_ACCOUNT_NOT_MEMBER: &str = "This OpenBot Code account is not a member of the team.";
-pub const MSG_OWNER_NOT_LINKED: &str = "This host is not linked to an OpenBot Code owner account.";
-pub const MSG_OWNER_EMAIL_REQUIRED: &str = "Sign in with the OpenBot Code email that created this host.";
+pub const MSG_ACCOUNT_NOT_MEMBER: &str = "This CodeBot account is not a member of the team.";
+pub const MSG_OWNER_NOT_LINKED: &str = "This host is not linked to an CodeBot owner account.";
+pub const MSG_OWNER_EMAIL_REQUIRED: &str = "Sign in with the CodeBot email that created this host.";
 pub const MSG_ACCOUNT_CHANGED_DURING_CREATE: &str = "The signed-in account changed while this server was being created.";
 pub const MSG_ACCOUNT_NAME_TOO_LONG: &str = "Account name is too long.";
 pub const MSG_AVATAR_URL_TOO_LONG: &str = "The account avatar URL is too long.";
@@ -36,13 +36,13 @@ pub const MSG_OWNER_MEMBERSHIP_CONFLICT: &str = "The control-plane owner members
 pub const MSG_OWNER_IDENTITY_MISMATCH: &str = "The control-plane owner identity does not match this host.";
 pub const MSG_KEY_ROTATION_MISSING: &str = "No server key change is waiting.";
 pub const MSG_LOGO_INVALID: &str = "Choose a valid PNG, JPEG, or WebP image up to 512 KB.";
-pub const MSG_THIS_NOT_CONFIGURED: &str = "This OpenBot Code has not been configured.";
+pub const MSG_THIS_NOT_CONFIGURED: &str = "This CodeBot has not been configured.";
 /// `INPUT_LIMITS.accountName`, `INPUT_LIMITS.avatarUrl`, `AVATAR_IMAGE_LIMITS.storedBytes`.
 const ACCOUNT_NAME_LIMIT: usize = 120;
 const AVATAR_URL_LIMIT: usize = 2_048;
 const AVATAR_STORED_BYTES: usize = 512 * 1024;
 
-/// `CentralAuthUser`: the signed-in OpenBot Code account. `chat_color` is `None` when the field is absent
+/// `CentralAuthUser`: the signed-in CodeBot account. `chat_color` is `None` when the field is absent
 /// (`undefined`), `Some(None)` for `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CentralUser {

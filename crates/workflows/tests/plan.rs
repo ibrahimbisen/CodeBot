@@ -415,7 +415,7 @@ fn unsupported_nodes_fail_the_step_and_the_run() {
         plan(&host.run(run["id"].as_str().unwrap()), &host.steps(run["id"].as_str().unwrap()), "x", "UTC", NOW + 1);
     assert_eq!(second.status.as_deref(), Some("failed"));
     let Op::SettleStep { end, .. } = second.ops.last().unwrap() else { panic!() };
-    assert_eq!(end["error"], "This version of OpenBot Code cannot run image, file and message steps yet.");
+    assert_eq!(end["error"], "This version of CodeBot cannot run image, file and message steps yet.");
 }
 
 #[test]

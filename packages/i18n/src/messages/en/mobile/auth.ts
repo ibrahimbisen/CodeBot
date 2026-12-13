@@ -1,7 +1,7 @@
 import { defineMessages } from "../../../message";
 
 export const messages = defineMessages("mobile.auth", {
-  "mobile.auth.logo.animate": "Animate OpenBot Code logo",
+  "mobile.auth.logo.animate": "Animate CodeBot logo",
   "mobile.auth.logo.animateHint": "Makes the logo wink",
   "mobile.auth.scanQrCode": "Scan QR code",
   "mobile.auth.closeScanner": "Close scanner",
@@ -15,26 +15,26 @@ export const messages = defineMessages("mobile.auth", {
   "mobile.auth.scanner.verifying": "Verifying the one-time code.",
   "mobile.auth.scanner.checkingServer": "Checking the server identity.",
   "mobile.auth.scanner.keepCentered": "Keep the QR code centered inside the frame.",
-  "mobile.auth.scanner.connectFallback": "OpenBot Code could not connect this phone.",
+  "mobile.auth.scanner.connectFallback": "CodeBot could not connect this phone.",
   "mobile.auth.scanner.cameraFailed": "Could not start the camera. Try again.",
   "mobile.auth.camera.title": "Camera access required",
   "mobile.auth.camera.pairingReason":
-    "OpenBot Code uses the camera only to scan the one-time QR code shown in the desktop app.",
-  "mobile.auth.camera.invitationReason": "OpenBot Code uses the camera only to scan the invitation QR code.",
+    "CodeBot uses the camera only to scan the one-time QR code shown in the desktop app.",
+  "mobile.auth.camera.invitationReason": "CodeBot uses the camera only to scan the invitation QR code.",
   "mobile.auth.camera.blocked":
-    "Camera access is blocked. Enable it for OpenBot Code in device settings, then return here to scan the code.",
+    "Camera access is blocked. Enable it for CodeBot in device settings, then return here to scan the code.",
   "mobile.auth.camera.allow": "Allow camera access",
   "mobile.auth.camera.openSettings": "Open settings",
   "mobile.auth.signIn.title": "Your agents, anywhere.",
-  "mobile.auth.signIn.subtitle": "Connect to OpenBot Code on your computer.",
+  "mobile.auth.signIn.subtitle": "Connect to CodeBot on your computer.",
   "mobile.auth.signIn.helpTitle": "Where is the QR code?",
-  "mobile.auth.signIn.helpStep1": "1. Open OpenBot Code on your computer.",
+  "mobile.auth.signIn.helpStep1": "1. Open CodeBot on your computer.",
   "mobile.auth.signIn.helpStep2": "2. Go to Settings → Mobile Connect.",
   "mobile.auth.signIn.helpStep3": "3. Choose Add phone → Yes, sign in, then scan the code here.",
   "mobile.auth.signIn.accountButton": "Sign in with Nextcloud",
   "mobile.auth.account.title": "Sign in with Nextcloud",
   "mobile.auth.account.description":
-    "Enter the address of your OpenBot Code account service. Nextcloud then asks for your user name and password.",
+    "Enter the address of your CodeBot account service. Nextcloud then asks for your user name and password.",
   "mobile.auth.account.label": "Account service address",
   "mobile.auth.account.placeholder": "account.example.com",
   "mobile.auth.account.signalLabel": "Signal address (optional)",
@@ -47,7 +47,7 @@ export const messages = defineMessages("mobile.auth", {
     "Enter the address of your account service, for example account.example.com.",
   "mobile.auth.account.error.invalidSignal":
     "Enter a Signal address that starts with wss://, or leave the field empty.",
-  "mobile.auth.account.error.notAccountService": "This address is not a OpenBot Code account service.",
+  "mobile.auth.account.error.notAccountService": "This address is not a CodeBot account service.",
   "mobile.auth.account.error.startFailed": "The account service could not start the sign-in. Try again.",
   "mobile.auth.account.error.loginFailed": "The sign-in did not finish. Try again.",
   "mobile.auth.account.error.wait": "Too many sign-in attempts. Wait before you try again.",
@@ -57,17 +57,17 @@ export const messages = defineMessages("mobile.auth", {
   "mobile.auth.done.body": "You are signed in.",
   "mobile.auth.error.sessionEnded": "Your session has ended. Sign in again.",
   "mobile.auth.error.connectionInProgress": "Another connection is in progress. Wait for it to finish.",
-  "mobile.auth.error.invalidCode": "This is not a valid OpenBot Code Mobile Connect code.",
+  "mobile.auth.error.invalidCode": "This is not a valid CodeBot Mobile Connect code.",
   "mobile.auth.error.codeOutdated": "Generate a new Mobile Connect code in an updated desktop app.",
   "mobile.auth.error.alreadySignedIn": "You are already signed in. Sign out before connecting another account.",
   "mobile.auth.error.desktopUnreachable":
-    "OpenBot Code could not reach your desktop. Keep both devices on the same Wi-Fi network and allow Local Network access.",
+    "CodeBot could not reach your desktop. Keep both devices on the same Wi-Fi network and allow Local Network access.",
   "mobile.auth.error.accountServiceUnreachable":
-    "OpenBot Code could not reach the account service. Check your connection and try again.",
+    "CodeBot could not reach the account service. Check your connection and try again.",
   "mobile.auth.error.codeExpired": "This Mobile Connect code is invalid or has expired.",
   "mobile.auth.error.revokePreviousFailed":
     "Could not revoke the previous mobile session. Check your connection and scan again.",
-  "mobile.auth.error.verifyFailed": "OpenBot Code could not verify this mobile session.",
+  "mobile.auth.error.verifyFailed": "CodeBot could not verify this mobile session.",
   "mobile.auth.error.sessionsLoadFailed": "Could not load account sessions. Try again.",
   "mobile.auth.error.useSignOut": "Use Sign out to disconnect this device.",
   "mobile.auth.error.desktopSession": "Desktop sessions cannot be disconnected from mobile.",

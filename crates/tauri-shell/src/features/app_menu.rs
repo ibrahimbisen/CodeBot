@@ -111,7 +111,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let stop_all = item(STOP_ALL_AGENTS_ID, text::STOP_ALL_AGENTS, Some(keys::STOP_ALL_AGENTS))?;
     let check = item(CHECK_FOR_UPDATES_ID, text::CHECK_FOR_UPDATES, None)?;
     let settings = item(SETTINGS_ID, text::PREFERENCES, Some(keys::SETTINGS))?;
-    let name = super::login_item::APP_NAME;
+    let name = crate::app_info::NAME;
     let (s1, s2, s3, s4) = (separator()?, separator()?, separator()?, separator()?);
     let app_menu = if macos {
         let hide_label = format!("{} {name}", roles::HIDE_PREFIX);

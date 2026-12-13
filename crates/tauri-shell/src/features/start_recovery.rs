@@ -3,7 +3,7 @@
 //! `app-update/installer-download.ts` and `maintenance-service.ts` (`exportStartDiagnostics`).
 //!
 //! When the start attempts find a start loop (3 starts of this version in a row did not finish, `start_attempts`),
-//! the start waits: a window shows "OpenBot Code did not open" with Try again, Download previous (or latest)
+//! the start waits: a window shows "CodeBot did not open" with Try again, Download previous (or latest)
 //! version, Export diagnostics, Open data folder and Quit. Try again goes on with the start (the window closes once
 //! the start ran); Quit and the window's close quit the app.
 //!
@@ -833,9 +833,9 @@ mod tests {
     fn the_page_is_that_of_electron() {
         let page = recovery_page(&request(Some("0.79.0"), 3), None);
         assert!(page.contains("<body class=\"intro\">"));
-        assert!(page.contains("<title>OpenBot Code recovery</title>"));
-        assert!(page.contains("<h1>OpenBot Code did not open</h1>"));
-        assert!(page.contains("<p>OpenBot Code 0.80.0 stopped before it opened, 3 times in a row. Your local data was not reset or overwritten.</p>"));
+        assert!(page.contains("<title>CodeBot recovery</title>"));
+        assert!(page.contains("<h1>CodeBot did not open</h1>"));
+        assert!(page.contains("<p>CodeBot 0.80.0 stopped before it opened, 3 times in a row. Your local data was not reset or overwritten.</p>"));
         assert!(page.contains(&format!("<p class=\"muted\">{}</p>", text::RECOVERY_HINT)));
         assert!(page.contains(
             "<div class=\"actions\">\n<a class=\"button primary\" href=\"https://codebot.invalid/recovery/retry\">Try again</a>\n<a class=\"button\" href=\"https://codebot.invalid/recovery/previous-version\">Download previous version</a>\n<a class=\"button\" href=\"https://codebot.invalid/recovery/export-diagnostics\">Export diagnostics</a>\n<a class=\"button\" href=\"https://codebot.invalid/recovery/open-data-folder\">Open data folder</a>\n<a class=\"button\" href=\"https://codebot.invalid/recovery/quit\">Quit</a>\n</div>"

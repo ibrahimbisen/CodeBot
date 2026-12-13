@@ -49,7 +49,7 @@ Work packages (column W) are described in [decisions.md](decisions.md#work-packa
 | ID | Requirement | W | Status | Proof |
 | --- | --- | --- | --- | --- |
 | 3.1 | Fork latest OpenBot main | W00 | done | Upstream `main` HEAD on 2026-11-25 was `100c60e89`; `git status` of the copied download against it showed no difference |
-| 3.2 | Product name CodeBot in all user-facing text | W00 | done | Visible name is "OpenBot Code" by decision D18 (commit `603fda7d0`). `check:branding` has 0 findings: `CS/CodeBot/.codebot-build/check-branding/report.json`, `CS/_wt/g1-release/.codebot-build/check-branding/report.json` (D2, commit `e9b24fd6a`) |
+| 3.2 | Product name CodeBot in all user-facing text | W00 | done | Visible name is "CodeBot" by decision D18 (commit `603fda7d0`). `check:branding` has 0 findings: `CS/CodeBot/.codebot-build/check-branding/report.json`, `CS/_wt/g1-release/.codebot-build/check-branding/report.json` (D2, commit `e9b24fd6a`) |
 | 3.3 | CodeBot bundle ID and app ID, side-by-side install | W00 | partial | `electron-builder.yml` has appId `app.codebot.desktop` and scheme `codebot`. Not checked: an install of a packaged build next to OpenBot |
 | 3.4 | Data folder ~/CodeBot, userData CodeBot | W00 | partial | Data folder rename in `src/backend/agent-store.ts` and `src/main/index.ts` (commit `3377172d0`). Not checked: a run that lists the folders |
 | 3.5 | Keep copyright notice, LICENSE, NOTICE | W00 | done | `git diff openbot-baseline main -- LICENSE NOTICE` is empty; `electron-builder.yml` keeps the copyright line. `README.md` and `docs/codebot/README.md` explain it |
@@ -266,7 +266,7 @@ Result values: `met`, `partly met`, `not met`. Items that need macOS or Linux ha
 
 | ID | Criterion | Result | Proof or what is missing |
 | --- | --- | --- | --- |
-| 20.1 | Named CodeBot everywhere a user can see | met | Visible name "OpenBot Code" by D18; `check:branding` 0 findings: `CS/CodeBot/.codebot-build/check-branding/report.json` |
+| 20.1 | Named CodeBot everywhere a user can see | met | Visible name "CodeBot" by D18; `check:branding` 0 findings: `CS/CodeBot/.codebot-build/check-branding/report.json` |
 | 20.2 | Create a project on a folder, open 3 chats, see them in history | met | "open three chats in one project and see them in the history list": `CS/_archive/d1-tests/.codebot-build/d1/reports/project-shell.json` |
 | 20.3 | Five projects run chats at the same time, status dots correct | met | Engine: `CS/CodeBot/.codebot-build/projects-e2e/report.json`; screen: five projects, "status dot of a project follows its chats" in `CS/_archive/d1-tests/.codebot-build/d1/reports/project-shell.json` |
 | 20.4 | Two chats from two projects side by side, each with its file tree | met | `CS/_archive/test-run-3/test:shell-integration.log`, `CS/CodeBot/.codebot-build/w12b/screens/two-projects-side-by-side-dark.png` |

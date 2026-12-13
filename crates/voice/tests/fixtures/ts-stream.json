@@ -552,7 +552,7 @@
      },
      "finish": null,
      "threw": {
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      }
     }
@@ -734,7 +734,7 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": null,
@@ -747,12 +747,12 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": null,
      "threw": {
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      }
     },
@@ -763,12 +763,12 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "threw": null
@@ -891,7 +891,7 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": null,
@@ -921,7 +921,7 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": null,
@@ -934,7 +934,7 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": null,
@@ -961,7 +961,7 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": null,
@@ -988,7 +988,7 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": null,
@@ -1015,7 +1015,7 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": null,
@@ -1042,7 +1042,7 @@
      "text": "",
      "ready": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "finish": null,
@@ -1148,7 +1148,7 @@
      },
      "finish": null,
      "threw": {
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      }
     },
@@ -1162,7 +1162,7 @@
      },
      "finish": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "threw": null
@@ -1177,7 +1177,7 @@
      },
      "finish": {
       "state": "rejected",
-      "error": "OpenBot Code could not transcribe this recording.",
+      "error": "CodeBot could not transcribe this recording.",
       "reference": null
      },
      "threw": null
@@ -3749,7 +3749,7 @@
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not transcribe this recording.",
+       "error": "CodeBot could not transcribe this recording.",
        "reference": null
       }
      ],
@@ -3773,12 +3773,12 @@
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not transcribe this recording.",
+       "error": "CodeBot could not transcribe this recording.",
        "reference": null
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not transcribe this recording.",
+       "error": "CodeBot could not transcribe this recording.",
        "reference": null
       }
      ],
@@ -3802,12 +3802,12 @@
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not transcribe this recording.",
+       "error": "CodeBot could not transcribe this recording.",
        "reference": null
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not transcribe this recording.",
+       "error": "CodeBot could not transcribe this recording.",
        "reference": null
       },
       {

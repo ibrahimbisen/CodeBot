@@ -66,7 +66,7 @@ the host answers from that thread. A draft thread has no messages yet, so it sho
 question. Close tab deletes all side questions of the agent.
 
 The question pane is BTW in the launcher and the Add menu, and in the composer Add menu, when the
-side question is available. The composer also lists `/btw` as an OpenBot Code command
+side question is available. The composer also lists `/btw` as an CodeBot command
 (`side-question-command.ts`). `/btw <question>` opens the pane and asks the question at once;
 `/btw` alone opens the pane. The command does not go to the agent, so a running turn and the queue
 do not change. The entry replaces an engine command with the same name.

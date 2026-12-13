@@ -32,16 +32,16 @@ pub const CHANNELS: &[&str] = &[
 pub const LOCAL_SERVER_ID: &str = "local";
 /// `INPUT_LIMITS.identifier`.
 const MAX_IDENTIFIER: usize = 128;
-/// The product name in notification titles (`new Notification({ title: "OpenBot Code", ... })`).
-const NOTIFICATION_TITLE: &str = "OpenBot Code";
+/// The product name in notification titles (`new Notification({ title: "CodeBot", ... })`).
+const NOTIFICATION_TITLE: &str = "CodeBot";
 
 /// English texts of the i18n catalog (packages/i18n/src/messages/en); the only catalog there is. A test compares them.
 pub mod text {
     pub const NOTIFICATION_TEST: &str = "Notifications are working.";
-    pub const NOTIFICATION_WELCOME: &str = "OpenBot Code will tell you here when an agent needs you.";
+    pub const NOTIFICATION_WELCOME: &str = "CodeBot will tell you here when an agent needs you.";
     pub const NOTIFICATIONS_UNSUPPORTED: &str = "This system does not support desktop notifications.";
     pub const NOTIFICATION_SETTINGS_MISSING: &str = "This system has no notification settings page.";
-    pub const EXPLORER_CLIENT_UNSUPPORTED: &str = "This OpenBot Code version cannot show the files of a server.";
+    pub const EXPLORER_CLIENT_UNSUPPORTED: &str = "This CodeBot version cannot show the files of a server.";
     pub const REMOTE_SERVER_NOT_FOUND: &str = "Remote server not found.";
 }
 
@@ -271,7 +271,7 @@ mod tests {
                 .unwrap();
         });
         let shown = effects.shown.lock().unwrap().clone();
-        assert_eq!(shown, vec![json!({"title": "OpenBot Code", "body": text::NOTIFICATION_WELCOME})]);
+        assert_eq!(shown, vec![json!({"title": "CodeBot", "body": text::NOTIFICATION_WELCOME})]);
         let file = std::fs::read_to_string(dir.path().join(NOTIFICATION_PREFERENCE_FILE)).unwrap();
         assert_eq!(
             file,
@@ -309,7 +309,7 @@ mod tests {
         let effects = effects(true);
         let mac = Routes::new(dir.path().to_path_buf(), "macos");
         run(mac.call(&effects, "notifications:test", &[])).unwrap();
-        assert_eq!(effects.shown.lock().unwrap()[0], json!({"title": "OpenBot Code", "body": text::NOTIFICATION_TEST}));
+        assert_eq!(effects.shown.lock().unwrap()[0], json!({"title": "CodeBot", "body": text::NOTIFICATION_TEST}));
         run(mac.call(&effects, "notifications:open-settings", &[])).unwrap();
         assert_eq!(
             effects.opened.lock().unwrap()[0],

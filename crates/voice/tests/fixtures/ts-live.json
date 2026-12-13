@@ -1507,7 +1507,7 @@
      "calls": [
       {
        "state": "rejected",
-       "error": "This server does not support Codex live voice. Update OpenBot Code on the computer that runs it.",
+       "error": "This server does not support Codex live voice. Update CodeBot on the computer that runs it.",
        "reference": null
       }
      ],
@@ -4863,7 +4863,7 @@
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not keep the voice recording.",
+       "error": "CodeBot could not keep the voice recording.",
        "reference": null
       }
      ],
@@ -4890,12 +4890,12 @@
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not keep the voice recording.",
+       "error": "CodeBot could not keep the voice recording.",
        "reference": null
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not keep the voice recording.",
+       "error": "CodeBot could not keep the voice recording.",
        "reference": null
       }
      ],
@@ -4922,17 +4922,17 @@
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not keep the voice recording.",
+       "error": "CodeBot could not keep the voice recording.",
        "reference": null
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not keep the voice recording.",
+       "error": "CodeBot could not keep the voice recording.",
        "reference": null
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not keep the voice recording.",
+       "error": "CodeBot could not keep the voice recording.",
        "reference": null
       }
      ],
@@ -4959,17 +4959,17 @@
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not keep the voice recording.",
+       "error": "CodeBot could not keep the voice recording.",
        "reference": null
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not keep the voice recording.",
+       "error": "CodeBot could not keep the voice recording.",
        "reference": null
       },
       {
        "state": "rejected",
-       "error": "OpenBot Code could not keep the voice recording.",
+       "error": "CodeBot could not keep the voice recording.",
        "reference": null
       },
       {

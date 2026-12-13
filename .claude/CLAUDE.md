@@ -1,6 +1,6 @@
 # CodeBot: start here
 
-CodeBot (visible name "OpenBot Code", decision D18) is a fork of the upstream project that NOTICE names: TypeScript, Bun, Electron,
+CodeBot (visible name "CodeBot", decision D18) is a fork of the upstream project that NOTICE names: TypeScript, Bun, Electron,
 SolidJS. The root `AGENTS.md` holds the repository rules and applies in full. This folder adds a
 codebase map so that a new agent can find code without hours of reading.
 

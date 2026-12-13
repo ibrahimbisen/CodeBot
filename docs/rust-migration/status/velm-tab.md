@@ -1,6 +1,6 @@
-# velm-tab status: the Velm tab in the Open Bot Code renderer (stream VD)
+# velm-tab status: the Velm tab in the CodeBot renderer (stream VD)
 
-The renderer side of Velm inside Open Bot Code: a rail entry, a page with Velm's web client in a same-origin
+The renderer side of Velm inside CodeBot: a rail entry, a page with Velm's web client in a same-origin
 iframe, the embed handshake, and the actions that open a board from other parts of the app. Velm side:
 `docs/embed/protocol.md` (protocol 1) and `docs/embed/coordination.md` in the Velm clone
 (`$OBC/velm`, branch `velm-embed`). Host side (velmd sidecar, `velm:*` methods): `velm-host.md` (stream VC).
@@ -72,8 +72,8 @@ iframe, the embed handshake, and the actions that open a board from other parts 
     -> `{saved}`), one save at a time, and `velm:file-saved {id, saved, error?}` back: `saved: false` without
     `error` when the person cancelled; with `error` (one line, at most 300 characters) when the write failed or the
     file was unusable. The reason is short, so the board's "Could not save X: <error>." reads well: EACCES/EPERM
-    "permission denied: OpenBot Code may not write to that folder", ENOSPC "the disk is full", EROFS "that folder is
-    read-only", ENOENT "that folder no longer exists", an unreadable file "OpenBot Code could not read the file";
+    "permission denied: CodeBot may not write to that folder", ENOSPC "the disk is full", EROFS "that folder is
+    read-only", ENOENT "that folder no longer exists", an unreadable file "CodeBot could not read the file";
     another plain reason from the host is passed on (`userErrorMessage`), and anything technical becomes "the file
     could not be written". Every request with a usable id is answered, so Velm never
     waits. Electron: `src/main/velm-save-file.ts` shows the save

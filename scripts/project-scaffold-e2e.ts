@@ -379,7 +379,7 @@ try {
   const map = readFileSync(join(shop, ".claude", "docs", "file-map.md"), "utf8");
   pass(
     "A chat start writes the file map in the project folder, with the files and their descriptions",
-    map.startsWith("# File map\n\nOpenBot Code writes this file.") &&
+    map.startsWith("# File map\n\nCodeBot writes this file.") &&
       map.includes("`src/`") &&
       map.includes("Holds the items that a buyer picked.") &&
       map.includes("shop: A small web shop"),

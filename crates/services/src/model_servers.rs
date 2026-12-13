@@ -700,7 +700,7 @@ pub fn server_failure_text(failure: &ReadFailure, host: &str, timeout_ms: u64, k
         ReadFailure::Refused => format!("The model server at {host} refused the connection. Start the model server on that machine."),
         ReadFailure::NotFound => format!("The address {host} was not found. Check the name of the machine."),
         ReadFailure::Timeout => format!("The model server at {host} gave no answer in {} seconds.", seconds(timeout_ms)),
-        ReadFailure::Redirect => format!("The model server at {host} sent a redirect. OpenBot Code does not follow a redirect, to keep the API key safe."),
+        ReadFailure::Redirect => format!("The model server at {host} sent a redirect. CodeBot does not follow a redirect, to keep the API key safe."),
         ReadFailure::Unauthorized(_) if key_sent => format!("The model server at {host} refused the API key. Check the key of this machine."),
         ReadFailure::Unauthorized(_) => format!("The model server at {host} needs an API key. Add the key of this machine."),
         ReadFailure::Http(_) => format!("The model server at {host} answered with the HTTP status {}.", failure.status()),
@@ -718,7 +718,7 @@ fn unreachable_text(host: &str) -> String {
 pub fn gpu_failure_text(failure: &ReadFailure, host: &str, timeout_ms: u64) -> String {
     match failure {
         ReadFailure::Timeout => format!("The GPU status address {host} gave no answer in {} seconds.", seconds(timeout_ms)),
-        ReadFailure::Redirect => format!("The GPU status address {host} sent a redirect. OpenBot Code does not follow a redirect."),
+        ReadFailure::Redirect => format!("The GPU status address {host} sent a redirect. CodeBot does not follow a redirect."),
         ReadFailure::Unauthorized(_) | ReadFailure::Http(_) => {
             format!("The GPU status address {host} answered with the HTTP status {}.", failure.status())
         }
@@ -729,7 +729,7 @@ pub fn gpu_failure_text(failure: &ReadFailure, host: &str, timeout_ms: u64) -> S
 }
 
 fn gpu_invalid_text(host: &str) -> String {
-    format!("The GPU status address {host} sent no GPU values that OpenBot Code can read.")
+    format!("The GPU status address {host} sent no GPU values that CodeBot can read.")
 }
 
 pub const GPU_URL_INVALID: &str = "The GPU status URL must be an http or https address with no user name and no password.";

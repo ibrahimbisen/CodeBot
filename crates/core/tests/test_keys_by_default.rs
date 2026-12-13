@@ -1,4 +1,4 @@
-//! Review W-11: no test, tool or recorder reaches the user's key store (the Keychain item "OpenBot Code Safe
+//! Review W-11: no test, tool or recorder reaches the user's key store (the Keychain item "CodeBot Safe
 //! Storage"). A core made without `ServicesConfig::with_system_key_store` chooses test keys for the app's secret
 //! cipher by itself (an integration test does not get `cfg!(test)`, and the groups of a core with a data folder use
 //! the cipher at once). A process that chooses nothing has no key at all, and the key store calls of `codebot_os`

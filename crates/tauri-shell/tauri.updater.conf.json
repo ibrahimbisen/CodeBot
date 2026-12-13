@@ -6,7 +6,7 @@
   "plugins": {
     "updater": {
       "pubkey": "",
-      "endpoints": ["https://github.com/ibrahimbisen/Open-Bot-Code-/releases/latest/download/tauri-latest.json"],
+      "endpoints": ["https://github.com/ibrahimbisen/CodeBot/releases/latest/download/tauri-latest.json"],
       "windows": {
         "installMode": "passive"
       }

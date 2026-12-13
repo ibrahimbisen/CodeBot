@@ -63,13 +63,13 @@ impl CallError {
         match self {
             CallError::Unreachable(_) => Failure::new(NOT_RUNNING),
             CallError::Refused(Refused { status: 401 | 403, .. }) => Failure::new(
-                "Velm refused the connection key Open Bot Code gave it. Restart Velm from Open Bot Code, then try again.",
+                "Velm refused the connection key CodeBot gave it. Restart Velm from CodeBot, then try again.",
             ),
             CallError::Refused(Refused { status: 503, .. }) => {
                 Failure::new("Velm is busy. Wait a few seconds, then try again.")
             }
             CallError::Refused(Refused { status, reason }) if status >= 500 => Failure::new(format!(
-                "Velm failed while answering ({}). Try again; if it keeps failing, restart Velm from Open Bot Code.",
+                "Velm failed while answering ({}). Try again; if it keeps failing, restart Velm from CodeBot.",
                 if reason.is_empty() { format!("status {status}") } else { reason }
             )),
             CallError::Refused(Refused { status, reason }) => Failure::new(if reason.is_empty() {

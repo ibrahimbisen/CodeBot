@@ -2,8 +2,8 @@ import { defineMessages } from "../../message";
 
 export const messages = defineMessages("cloudSync", {
   "cloudSync.title": "Cloud Sync",
-  "cloudSync.description": "Sign in to your Cloud Sync server to use your files in OpenBot Code.",
-  "cloudSync.loadFailed": "OpenBot Code could not read the Cloud Sync status.",
+  "cloudSync.description": "Sign in to your Cloud Sync server to use your files in CodeBot.",
+  "cloudSync.loadFailed": "CodeBot could not read the Cloud Sync status.",
   "cloudSync.actionFailed": "The Cloud Sync action failed.",
   "cloudSync.address.title": "Server address",
   "cloudSync.address.description": "The address of your Cloud Sync (Nextcloud) server.",

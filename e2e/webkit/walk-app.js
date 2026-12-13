@@ -89,7 +89,7 @@ void (async () => {
   });
 
   await screen("app-sidebar-search", async () => {
-    await w.click(await optionalButton("Search OpenBot Code", "sidebar search"), { wait: 700 });
+    await w.click(await optionalButton("Search CodeBot", "sidebar search"), { wait: 700 });
     await w.waitFor(() => openLayer().length > 0, 5_000, "search dialog");
   });
 

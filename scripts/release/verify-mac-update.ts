@@ -61,7 +61,7 @@ function main(): void {
       dir: { type: "string" },
       version: { type: "string" },
       pubkey: { type: "string" },
-      repository: { type: "string", default: "ibrahimbisen/Open-Bot-Code-" },
+      repository: { type: "string", default: "ibrahimbisen/CodeBot" },
     },
     strict: true,
   });

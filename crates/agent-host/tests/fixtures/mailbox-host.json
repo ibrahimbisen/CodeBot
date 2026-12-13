@@ -216,7 +216,7 @@
           "args": [["${root}/src/empty.txt"]],
           "save": "d0",
           "error": {
-            "message": "empty.txt is empty or OpenBot Code cannot read it. Save the file again, then attach it again.",
+            "message": "empty.txt is empty or CodeBot cannot read it. Save the file again, then attach it again.",
             "reference": null
           },
           "events": [],
@@ -481,7 +481,7 @@
           "op": "service.prepareVoiceRecording",
           "args": [""],
           "error": {
-            "message": "voice.webm is empty or OpenBot Code cannot read it. Save the file again, then attach it again.",
+            "message": "voice.webm is empty or CodeBot cannot read it. Save the file again, then attach it again.",
             "reference": null
           },
           "events": [],

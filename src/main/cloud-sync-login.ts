@@ -7,7 +7,7 @@ import type { CloudSyncRecord } from "./cloud-sync-store";
 const REQUEST_TIMEOUT_MS = 20_000;
 const LOGIN_LIFETIME_MS = 20 * 60_000;
 const MAX_ANSWER_CHARACTERS = 256 * 1024;
-const CLIENT_NAME = "OpenBot Code";
+const CLIENT_NAME = "CodeBot";
 
 const startSchema = Schema.Struct({
   login: Schema.NonEmptyString,

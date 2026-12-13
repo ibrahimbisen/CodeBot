@@ -6713,7 +6713,7 @@
           "payload": null,
           "result": {
             "error": {
-              "message": "OpenBot Code cannot receive Slack events on this computer. Sign in, give this computer a name, and try again.",
+              "message": "CodeBot cannot receive Slack events on this computer. Sign in, give this computer a name, and try again.",
               "reference": null
             }
           },
@@ -6724,7 +6724,7 @@
           "payload": null,
           "result": {
             "error": {
-              "message": "OpenBot Code cannot receive Discord events on this computer. Sign in, give this computer a name, and try again.",
+              "message": "CodeBot cannot receive Discord events on this computer. Sign in, give this computer a name, and try again.",
               "reference": null
             }
           },
@@ -15527,7 +15527,7 @@
           },
           "result": {
             "error": {
-              "message": "OpenBot Code cannot list Discord roles yet. Try again later.",
+              "message": "CodeBot cannot list Discord roles yet. Try again later.",
               "reference": null
             }
           },
@@ -15913,7 +15913,7 @@
           },
           "result": {
             "error": {
-              "message": "OpenBot Code cannot receive Discord events on this computer. Sign in, give this computer a name, and try again.",
+              "message": "CodeBot cannot receive Discord events on this computer. Sign in, give this computer a name, and try again.",
               "reference": null
             }
           },
@@ -16918,7 +16918,7 @@
           },
           "result": {
             "error": {
-              "message": "OpenBot Code cannot reach Telegram on this computer. Sign in, give this computer a name, and try again.",
+              "message": "CodeBot cannot reach Telegram on this computer. Sign in, give this computer a name, and try again.",
               "reference": null
             }
           },
@@ -17293,7 +17293,7 @@
           },
           "result": {
             "error": {
-              "message": "OpenBot Code cannot connect Telegram now. Try again later.",
+              "message": "CodeBot cannot connect Telegram now. Try again later.",
               "reference": null
             }
           },
@@ -18045,7 +18045,7 @@
           },
           "result": {
             "error": {
-              "message": "OpenBot Code cannot connect Telegram now. Try again later.",
+              "message": "CodeBot cannot connect Telegram now. Try again later.",
               "reference": null
             }
           },
@@ -20750,7 +20750,7 @@
           },
           "result": {
             "error": {
-              "message": "The server sent a page that OpenBot Code does not open.",
+              "message": "The server sent a page that CodeBot does not open.",
               "reference": null
             }
           },
@@ -21443,7 +21443,7 @@
           },
           "result": {
             "error": {
-              "message": "The server sent a page that OpenBot Code does not open.",
+              "message": "The server sent a page that CodeBot does not open.",
               "reference": null
             }
           },
@@ -21581,7 +21581,7 @@
           },
           "result": {
             "error": {
-              "message": "This server cannot set Discord roles. Update OpenBot Code on it.",
+              "message": "This server cannot set Discord roles. Update CodeBot on it.",
               "reference": null
             }
           },
@@ -21597,7 +21597,7 @@
           },
           "result": {
             "error": {
-              "message": "This server cannot set Discord roles. Update OpenBot Code on it.",
+              "message": "This server cannot set Discord roles. Update CodeBot on it.",
               "reference": null
             }
           },
@@ -21968,7 +21968,7 @@
           },
           "result": {
             "error": {
-              "message": "This server cannot manage its connections from here. Update OpenBot Code on the host.",
+              "message": "This server cannot manage its connections from here. Update CodeBot on the host.",
               "reference": null
             }
           },
@@ -21985,7 +21985,7 @@
           },
           "result": {
             "error": {
-              "message": "This server cannot set Discord roles. Update OpenBot Code on it.",
+              "message": "This server cannot set Discord roles. Update CodeBot on it.",
               "reference": null
             }
           },

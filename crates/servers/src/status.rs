@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn protocol_errors_block_the_server() {
-        let outcome = classify_error(&Failure::protocol(ProtocolCode::HostUpdateRequired, "Update OpenBot Code on the host before connecting."));
+        let outcome = classify_error(&Failure::protocol(ProtocolCode::HostUpdateRequired, "Update CodeBot on the host before connecting."));
         assert_eq!(outcome.state, Some("incompatible"));
         assert_eq!(outcome.issue.unwrap().reference.as_deref(), Some("protocol/host_update_required"));
         let refused = classify_error(&Failure::request(403, "No.", Some("protocol_error".into())));

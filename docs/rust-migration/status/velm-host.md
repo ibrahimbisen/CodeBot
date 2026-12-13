@@ -1,4 +1,4 @@
-# velm-host status: Velm inside Open Bot Code (crate `velm-host`, stream VC)
+# velm-host status: Velm inside CodeBot (crate `velm-host`, stream VC)
 
 Crate `crates/velm-host` (package `codebot-velm-host`, lib `codebot_velm_host`), adapter `src/main/rust-bridge/velm.ts`.
 Flag `CODEBOT_VELM` (off by default). macOS and Windows; on Linux the status is `disabled` with code

@@ -373,7 +373,7 @@ fn golden() -> serde_json::Value {
 fn rendered(key: &str) -> &'static str {
     match key {
         "status.computerUse.unsupported" => "Computer Use is available on macOS, Windows and Linux.",
-        "status.computerUse.driverMissing" => "This build of OpenBot Code carries no Computer Use driver.",
+        "status.computerUse.driverMissing" => "This build of CodeBot carries no Computer Use driver.",
         other => panic!("no text for {other}"),
     }
 }

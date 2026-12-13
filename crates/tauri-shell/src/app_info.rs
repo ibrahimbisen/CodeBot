@@ -2,7 +2,8 @@
 //! and the facts of this computer that change what the renderer shows: drawing without the GPU, the hour cycle that
 //! macOS forces, the support of the windows above other apps (Linux), and whether the Dynamic Island can show.
 //!
-//! - `name`: `app.setName("OpenBot Code")` (`src/main/index.ts`).
+//! - `name`: the visible product name. The Electron app keeps `app.setName("OpenBot Code")` (`src/main/index.ts`), because
+//!   that name also names its Keychain item.
 //! - `version`: the app version, `version` of package.json (`tauri.conf.json` reads it from there).
 //! - `platform`: Node's `process.platform` names.
 //! - `variant`: `readAppVariant` (`features::app_variant`).
@@ -18,8 +19,8 @@ use serde_json::{Value, json};
 use tauri::AppHandle;
 
 pub const CHANNEL: &str = "app:get-info";
-/// `app.setName` in `src/main/index.ts`.
-pub const NAME: &str = "OpenBot Code";
+/// The visible product name.
+pub const NAME: &str = "CodeBot";
 
 /// The facts of one answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,7 +136,7 @@ mod tests {
     fn the_optional_fields_come_only_when_set() {
         assert_eq!(
             info(&facts()),
-            json!({ "name": "OpenBot Code", "version": "0.80.0", "platform": "darwin", "variant": "production" })
+            json!({ "name": "CodeBot", "version": "0.80.0", "platform": "darwin", "variant": "production" })
         );
         let all = Facts {
             software_rendering: true,
@@ -147,7 +148,7 @@ mod tests {
         assert_eq!(
             info(&all),
             json!({
-                "name": "OpenBot Code", "version": "0.80.0", "platform": "darwin", "variant": "production",
+                "name": "CodeBot", "version": "0.80.0", "platform": "darwin", "variant": "production",
                 "softwareRendering": true, "hourCycle": "h23", "aboveAppsSupport": "restart",
                 "dynamicIslandUnavailable": true
             })
@@ -171,7 +172,7 @@ mod tests {
         assert!(!software_rendering("linux", env(&[("WEBKIT_DISABLE_COMPOSITING_MODE", "0")])));
         assert!(!software_rendering("macos", env(&[("LIBGL_ALWAYS_SOFTWARE", "1")])));
         let main = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/main/index.ts")).unwrap();
-        assert!(main.contains(&format!("app.setName(\"{NAME}\");")));
+        assert!(main.contains("app.setName(\"OpenBot Code\");"));
         let cycle =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/main/system-hour-cycle.ts"))
                 .unwrap();

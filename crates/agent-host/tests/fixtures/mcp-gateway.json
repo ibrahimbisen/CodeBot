@@ -917,7 +917,7 @@
         },
         {
           "emitError": "mcp_server_not_started",
-          "text": "OpenBot Code could not start the MCP server files2, because its program is not installed on the computer that runs OpenBot Code. Install the app that gives files2 on that computer, or turn files2 off in Marketplace, Apps."
+          "text": "CodeBot could not start the MCP server files2, because its program is not installed on the computer that runs CodeBot. Install the app that gives files2 on that computer, or turn files2 off in Marketplace, Apps."
         },
         {
           "warn": "An MCP server was not given to a provider.",

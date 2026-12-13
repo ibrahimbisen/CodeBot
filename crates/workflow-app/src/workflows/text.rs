@@ -2,7 +2,7 @@
 //! (`packages/i18n/src/messages/en`). A test compares every text here with the catalog.
 
 const TEXTS: &[(&str, &str)] = &[
-    ("error.app.notReady", "OpenBot Code is not ready."),
+    ("error.app.notReady", "CodeBot is not ready."),
     ("error.backend.attachLimit", "Attach at most {limit} files."),
     ("error.backend.libraryFolderGone", "The folder does not exist or is already deleted."),
     ("error.backend.libraryFolderName", "A folder name must have 1 to {limit} characters."),
@@ -63,8 +63,8 @@ const TEXTS: &[(&str, &str)] = &[
         "error.workflow.githubUncertain",
         "The change stopped on its way. It can be on GitHub. Look there before you run the step again.",
     ),
-    ("error.workflow.handoffFailed", "OpenBot Code could not send this step to its agent."),
-    ("error.workflow.interrupted", "OpenBot Code stopped while this step ran. Run it again."),
+    ("error.workflow.handoffFailed", "CodeBot could not send this step to its agent."),
+    ("error.workflow.interrupted", "CodeBot stopped while this step ran. Run it again."),
     (
         "error.workflow.mediaEmptyRequest",
         "Write a description, or run the steps before this one so that a text or a picture comes in.",
@@ -78,12 +78,12 @@ const TEXTS: &[(&str, &str)] = &[
         "A model step can read only PNG, JPEG, GIF and WebP pictures. Connect a picture of one of these types.",
     ),
     ("error.workflow.modelUnavailable", "The model of this step is not available. Choose a different model for this step."),
-    ("error.workflow.newerSteps", "This workflow has steps from a newer OpenBot Code. Update OpenBot Code to change it."),
+    ("error.workflow.newerSteps", "This workflow has steps from a newer CodeBot. Update CodeBot to change it."),
     ("error.workflow.noDecision", "This step does not wait for a decision."),
     ("error.workflow.nodeMissing", "This step is not in the workflow."),
-    ("error.workflow.nodeUnsupported", "This version of OpenBot Code cannot run image, file and message steps yet."),
+    ("error.workflow.nodeUnsupported", "This version of CodeBot cannot run image, file and message steps yet."),
     ("error.workflow.notRetryable", "Only a step that failed or stopped can run again."),
-    ("error.workflow.outputChannelFailed", "OpenBot Code could not post the result in the channel. Run the step again."),
+    ("error.workflow.outputChannelFailed", "CodeBot could not post the result in the channel. Run the step again."),
     ("error.workflow.outputChannelMissing", "Choose a channel for this output."),
     (
         "error.workflow.outputConnectionOff",
@@ -91,7 +91,7 @@ const TEXTS: &[(&str, &str)] = &[
     ),
     ("error.workflow.outputNotRunning", "The messaging connection does not run now. Try again when it runs."),
     ("error.workflow.outputPlaceMissing", "Choose a messaging place for this output."),
-    ("error.workflow.outputRefused", "The place refused the post. Make sure that OpenBot Code can post there."),
+    ("error.workflow.outputRefused", "The place refused the post. Make sure that CodeBot can post there."),
     (
         "error.workflow.outputUncertain",
         "The post stopped on its way. Part of it can be in the place. Look there before you try again.",
@@ -106,7 +106,7 @@ const TEXTS: &[(&str, &str)] = &[
     ("error.workflow.runMissing", "This run no longer exists."),
     (
         "error.workflow.serverTooOld",
-        "This server does not support workflows. Update OpenBot Code on the computer that runs it.",
+        "This server does not support workflows. Update CodeBot on the computer that runs it.",
     ),
     (
         "error.workflow.sourceNotDone",
@@ -114,19 +114,19 @@ const TEXTS: &[(&str, &str)] = &[
     ),
     (
         "error.workflow.serverTooOld",
-        "This server does not support workflows. Update OpenBot Code on the computer that runs it.",
+        "This server does not support workflows. Update CodeBot on the computer that runs it.",
     ),
     ("error.workflow.stepMissing", "This step no longer exists."),
     ("error.workflow.tooLarge", "This workflow is too large to save. Remove some drawings or long texts, then try again."),
     (
         "error.workflow.unknownValue",
-        "This OpenBot Code does not know a setting of a step. Update OpenBot Code, then try again.",
+        "This CodeBot does not know a setting of a step. Update CodeBot, then try again.",
     ),
     ("error.workflow.versionMissing", "This version of the workflow no longer exists."),
     ("error.workflow.webhookMissing", "This step is not a webhook trigger. Save the workflow, then try again."),
     ("error.team.workflowFoldersUnsupported", "Workflow folders are not supported by this connection."),
     ("dialog.saveWorkflow", "Save the workflow file"),
-    ("dialog.filter.workflow", "OpenBot Code workflow files"),
+    ("dialog.filter.workflow", "CodeBot workflow files"),
 ];
 
 /// The catalog text of `key` (the key itself when it is not in the table, as `sourceText` does for a missing key).

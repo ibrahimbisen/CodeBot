@@ -16733,7 +16733,7 @@
               "a": [
                 "d1",
                 "failed",
-                "ChatGPT did not open this chat in time, so this message did not start. On the computer that runs OpenBot Code, open Providers, select ChatGPT and click Restart. Then try again."
+                "ChatGPT did not open this chat in time, so this message did not start. On the computer that runs CodeBot, open Providers, select ChatGPT and click Restart. Then try again."
               ],
               "r": null
             },
@@ -16756,7 +16756,7 @@
               "k": "hooks.emitError",
               "a": [
                 "delivery_start_failed",
-                "ChatGPT did not open this chat in time, so this message did not start. On the computer that runs OpenBot Code, open Providers, select ChatGPT and click Restart. Then try again.",
+                "ChatGPT did not open this chat in time, so this message did not start. On the computer that runs CodeBot, open Providers, select ChatGPT and click Restart. Then try again.",
                 "a1"
               ],
               "r": null
@@ -22362,7 +22362,7 @@
               "k": "hooks.emitError",
               "a": [
                 "delivery_start_unconfirmed",
-                "Codex did not confirm in time that it started this message. OpenBot Code does not send it again, so the work does not run twice. OpenBot Code waits up to 5 minutes for the agent to start.",
+                "Codex did not confirm in time that it started this message. CodeBot does not send it again, so the work does not run twice. CodeBot waits up to 5 minutes for the agent to start.",
                 "a1"
               ],
               "r": null
@@ -23278,7 +23278,7 @@
               "k": "hooks.emitError",
               "a": [
                 "delivery_start_unconfirmed",
-                "Codex did not confirm in time that it started this message. OpenBot Code does not send it again, so the work does not run twice. OpenBot Code waits up to 5 minutes for the agent to start.",
+                "Codex did not confirm in time that it started this message. CodeBot does not send it again, so the work does not run twice. CodeBot waits up to 5 minutes for the agent to start.",
                 "a1"
               ],
               "r": null
@@ -24176,7 +24176,7 @@
               "k": "hooks.emitError",
               "a": [
                 "delivery_start_unconfirmed",
-                "Codex did not confirm in time that it started this message. OpenBot Code does not send it again, so the work does not run twice. OpenBot Code waits up to 5 minutes for the agent to start.",
+                "Codex did not confirm in time that it started this message. CodeBot does not send it again, so the work does not run twice. CodeBot waits up to 5 minutes for the agent to start.",
                 "a1"
               ],
               "r": null
@@ -30262,7 +30262,7 @@
               "a": [
                 "d1",
                 "failed",
-                "ChatGPT did not open a new chat in time, so this message did not start. On the computer that runs OpenBot Code, open Providers, select ChatGPT and click Restart. Then try again."
+                "ChatGPT did not open a new chat in time, so this message did not start. On the computer that runs CodeBot, open Providers, select ChatGPT and click Restart. Then try again."
               ],
               "r": null
             },
@@ -30285,7 +30285,7 @@
               "k": "hooks.emitError",
               "a": [
                 "delivery_start_failed",
-                "ChatGPT did not open a new chat in time, so this message did not start. On the computer that runs OpenBot Code, open Providers, select ChatGPT and click Restart. Then try again.",
+                "ChatGPT did not open a new chat in time, so this message did not start. On the computer that runs CodeBot, open Providers, select ChatGPT and click Restart. Then try again.",
                 "a1"
               ],
               "r": null
@@ -32132,7 +32132,7 @@
                 "c-a1",
                 null
               ],
-              "e": "{\"kind\":\"ProviderSettingsConflictError\",\"message\":\"Kimi changed this chat while OpenBot Code applied its settings. Try again.\",\"providerName\":\"Kimi\"}"
+              "e": "{\"kind\":\"ProviderSettingsConflictError\",\"message\":\"Kimi changed this chat while CodeBot applied its settings. Try again.\",\"providerName\":\"Kimi\"}"
             },
             {
               "k": "store.list",

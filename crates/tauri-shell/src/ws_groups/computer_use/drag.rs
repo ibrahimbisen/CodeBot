@@ -6,7 +6,7 @@ use super::{HELP_LABEL, app_bundle};
 use std::path::{Path, PathBuf};
 
 /// `error.computerUse.noAppToDrag`.
-pub const TEXT_NO_APP_TO_DRAG: &str = "This build of OpenBot Code has no application to drag.";
+pub const TEXT_NO_APP_TO_DRAG: &str = "This build of CodeBot has no application to drag.";
 /// `error.computerUse.helpWindowChanged`.
 pub const TEXT_HELP_WINDOW_CHANGED: &str = "The permission help window changed before the drag started.";
 /// `new Error("The Computer Use drag must start in the help window.")`.

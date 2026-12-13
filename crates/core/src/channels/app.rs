@@ -187,7 +187,7 @@ pub fn external_destination(input: &Value, report_problem: impl FnOnce() -> Stri
         Some("hermes-install") => "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
         Some("feedback" | "discord") => "https://github.com/your-org/codebot/discussions",
         Some("report-problem") => return Ok(Some(report_problem())),
-        Some("changelog") => "https://github.com/ibrahimbisen/Open-Bot-Code-/releases",
+        Some("changelog") => "https://github.com/ibrahimbisen/CodeBot/releases",
         Some("guides") => "https://github.com/your-org/codebot/tree/main/docs",
         Some("github") => "https://github.com/your-org/codebot",
         Some("grok-bot-export") => "https://x.ai/bot/pOUBH2kQK8CKvM7nW8stG",

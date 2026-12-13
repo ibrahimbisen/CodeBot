@@ -2,7 +2,7 @@
 //! literal texts of the handlers). A test compares each with its catalog line or its TypeScript source.
 
 /// `error.app.notReady`.
-pub const NOT_READY: &str = "OpenBot Code is not ready.";
+pub const NOT_READY: &str = "CodeBot is not ready.";
 /// `error.team.folderUnavailable`: a browse of this computer's folders from this computer.
 /// W-17: a path that the main side did not hand out.
 pub const NOT_GRANTED: &str = "File not granted. Drop or choose the file again.";

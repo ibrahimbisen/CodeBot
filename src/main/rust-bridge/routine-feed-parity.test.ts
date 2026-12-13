@@ -70,7 +70,7 @@ const cipher = {
 function icsCases(): Json[] {
   const cases: Json[] = [
     {
-      calendarName: "OpenBot Code routines",
+      calendarName: "CodeBot routines",
       now: "2026-05-01T08:15:30.250Z",
       descriptions: { r1: "Agent: Ann\nTime zone: UTC", r2: "Channel: a;b,c\\d\r\nnext\rline" },
       calendar: {

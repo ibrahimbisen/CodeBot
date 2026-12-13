@@ -73,7 +73,7 @@ pub struct BuiltInPalette {
 pub const BUILT_IN_THEME_PALETTES: [BuiltInPalette; 7] = [
     BuiltInPalette {
         id: "codebot-dark",
-        name: "OpenBot Code Dark",
+        name: "CodeBot Dark",
         scheme: "dark",
         colors: [
             "#1a1a1a", "#0d0d0d", "#1a1a1a", "#212121", "#ffffff", "#979797", "#3a3a3a", "#007cf7", "#ffffff",
@@ -82,7 +82,7 @@ pub const BUILT_IN_THEME_PALETTES: [BuiltInPalette; 7] = [
     },
     BuiltInPalette {
         id: "codebot-light",
-        name: "OpenBot Code Light",
+        name: "CodeBot Light",
         scheme: "light",
         colors: [
             "#f5f5f6", "#e8e8eb", "#f5f5f6", "#ffffff", "#141414", "#6b6b70", "#c4c4ca", "#007cf7", "#ffffff",
@@ -91,7 +91,7 @@ pub const BUILT_IN_THEME_PALETTES: [BuiltInPalette; 7] = [
     },
     BuiltInPalette {
         id: "codebot-dark-modern",
-        name: "OpenBot Code Dark Modern",
+        name: "CodeBot Dark Modern",
         scheme: "dark",
         colors: [
             "#1e1f24", "#16171b", "#191a1f", "#25272d", "#e6e7ea", "#a3a6ae", "#3d4048", "#5aa9ff", "#07192e",
@@ -100,7 +100,7 @@ pub const BUILT_IN_THEME_PALETTES: [BuiltInPalette; 7] = [
     },
     BuiltInPalette {
         id: "codebot-light-modern",
-        name: "OpenBot Code Light Modern",
+        name: "CodeBot Light Modern",
         scheme: "light",
         colors: [
             "#fafafb", "#ececf0", "#f1f1f4", "#ffffff", "#1b1c20", "#4d5059", "#a9adb8", "#1d5fc4", "#ffffff",
@@ -109,7 +109,7 @@ pub const BUILT_IN_THEME_PALETTES: [BuiltInPalette; 7] = [
     },
     BuiltInPalette {
         id: "codebot-high-contrast",
-        name: "OpenBot Code High Contrast",
+        name: "CodeBot High Contrast",
         scheme: "dark",
         colors: [
             "#000000", "#000000", "#000000", "#0a0a0a", "#ffffff", "#e8e8e8", "#c0c0c0", "#ffd60a", "#000000",
@@ -118,7 +118,7 @@ pub const BUILT_IN_THEME_PALETTES: [BuiltInPalette; 7] = [
     },
     BuiltInPalette {
         id: "codebot-dark-warm",
-        name: "OpenBot Code Warm Dark",
+        name: "CodeBot Warm Dark",
         scheme: "dark",
         colors: [
             "#231f1b", "#191613", "#1d1a16", "#2c2722", "#efe6da", "#b3a595", "#4a4137", "#e8a05a", "#2a1807",
@@ -127,7 +127,7 @@ pub const BUILT_IN_THEME_PALETTES: [BuiltInPalette; 7] = [
     },
     BuiltInPalette {
         id: "codebot-dark-blue",
-        name: "OpenBot Code Blue Dark",
+        name: "CodeBot Blue Dark",
         scheme: "dark",
         colors: [
             "#10192a", "#0a111e", "#0d1524", "#17233a", "#e3ebf7", "#93a6c4", "#2b3d5c", "#4cc2ff", "#04202e",

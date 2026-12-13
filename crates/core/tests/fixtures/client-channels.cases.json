@@ -751,7 +751,7 @@
         "hiddenIds": []
       },
       "readOnly": true,
-      "setError": "The detection settings were written by a newer version of OpenBot Code, or the file cannot be read. Update OpenBot Code to change them."
+      "setError": "The detection settings were written by a newer version of CodeBot, or the file cannot be read. Update CodeBot to change them."
     },
     {
       "text": "{\"version\":2,\"settings\":{\"enabled\":true,\"addresses\":[],\"folders\":[],\"hiddenIds\":[]}}",
@@ -762,7 +762,7 @@
         "hiddenIds": []
       },
       "readOnly": true,
-      "setError": "The detection settings were written by a newer version of OpenBot Code, or the file cannot be read. Update OpenBot Code to change them."
+      "setError": "The detection settings were written by a newer version of CodeBot, or the file cannot be read. Update CodeBot to change them."
     },
     {
       "text": "{\"version\":1,\"settings\":{\"enabled\":true}}",
@@ -773,7 +773,7 @@
         "hiddenIds": []
       },
       "readOnly": true,
-      "setError": "The detection settings were written by a newer version of OpenBot Code, or the file cannot be read. Update OpenBot Code to change them."
+      "setError": "The detection settings were written by a newer version of CodeBot, or the file cannot be read. Update CodeBot to change them."
     }
   ]
 }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the macOS release of OpenBot Code (the Rust/Tauri app) on this Mac instead of GitHub. It does what the
+# Builds the macOS release of CodeBot (the Rust/Tauri app) on this Mac instead of GitHub. It does what the
 # CI jobs `build-velm-macos` and `build-macos-tauri` of .github/workflows/release.yml do, then packages with
 # scripts/package-tauri-mac.ts (the same script as CI).
 #
@@ -22,7 +22,7 @@ set +x
 
 OBC="${OBC:-$HOME/OBC-Finish}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-REPOSITORY="ibrahimbisen/Open-Bot-Code-"
+REPOSITORY="ibrahimbisen/CodeBot"
 REMOTE="codebot"
 VELM_DEFAULT_REF="9278c9bda56907764bc34f5f6203ae94ee22e52b"   # keep equal to build-velm-macos in release.yml
 SIGNING_IDENTITY="${CODEBOT_SIGNING_IDENTITY:-E8F7BB41EE6B60F8B9812E30831D9770344D7EFD}"
@@ -248,7 +248,7 @@ else
       --app "$APP" \
       --updater-archive "$BUNDLE/OpenBot Code.app.tar.gz" \
       --version "$version" \
-      --notes "OpenBot Code v$version" \
+      --notes "CodeBot v$version" \
       --out "$OUT"
   )
 
@@ -258,7 +258,7 @@ else
   ditto "$APP" "$stage/OpenBot Code.app"
   ln -s /Applications "$stage/Applications"
   rm -f "$DMG"
-  hdiutil create -quiet -volname "OpenBot Code" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$DMG"
+  hdiutil create -quiet -volname "CodeBot" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$DMG"
   rm -rf "$stage"
   codesign --force --sign "$SIGNING_IDENTITY" --timestamp "$DMG" || codesign --force --sign "$SIGNING_IDENTITY" --timestamp=none "$DMG"
 

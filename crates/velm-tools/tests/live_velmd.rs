@@ -615,7 +615,7 @@ fn files_go_only_where_the_user_keeps_files_and_a_board_is_shown_only_by_the_app
         tools::EXPORT_BOARD,
         json!({ "board": id, "format": "svg", "save_to": server.dir.join("boards").join("export.svg").display().to_string() }),
     );
-    assert!(error.contains("where Open Bot Code writes no files"), "{error}");
+    assert!(error.contains("where CodeBot writes no files"), "{error}");
     let error = refused(tools::EXPORT_BOARD, json!({ "board": id, "format": "pdf" }));
     assert!(error.contains("needs save_to"), "{error}");
     // Outside the app, a board cannot be put on screen: the tool says so plainly.

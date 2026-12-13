@@ -9,7 +9,7 @@ pub const LOCAL_SERVERS_FILE: &str = "codebot-local-servers-v1.json";
 
 /// `error.remote.localServersReadOnly`.
 pub const TEXT_READ_ONLY: &str =
-    "This version of OpenBot Code cannot read the list of servers on this computer. Update OpenBot Code.";
+    "This version of CodeBot cannot read the list of servers on this computer. Update CodeBot.";
 
 /// `error.remote.localServerLimit` with `{limit}`.
 pub fn text_limit(limit: usize) -> String {
@@ -120,7 +120,7 @@ pub fn is_empty_stored_file(contents: &str) -> bool {
 
 /// `error.storage.unreadableFile`.
 pub fn text_unreadable(path: &Path) -> String {
-    format!("OpenBot Code cannot read {}. The file is damaged.", path.display())
+    format!("CodeBot cannot read {}. The file is damaged.", path.display())
 }
 
 fn decode_file(path: &Path, contents: &str) -> Result<(Vec<StoredLocalServer>, Vec<String>), String> {

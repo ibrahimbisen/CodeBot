@@ -697,7 +697,7 @@
     "result": {
      "ok": false,
      "field": "address",
-     "message": "OpenBot Code could not connect to {host}."
+     "message": "CodeBot could not connect to {host}."
     }
    },
    "get": null,
@@ -1974,7 +1974,7 @@
    "speaks": true,
    "before": "{\"version\":1,\"server\":{\"address\":\"http://{host}\",\"routes\":{\"dictation\":true,\"speech\":true,\"transcriptionModel\":\"org/whisper-1\",\"speechModel\":\"kokoro\",\"voice\":\"af_bella\"}}}\n",
    "answer": {
-    "error": "{host} sent audio that OpenBot Code cannot play. Use a server that sends WAV.",
+    "error": "{host} sent audio that CodeBot cannot play. Use a server that sends WAV.",
     "reference": "http/127"
    },
    "get": {

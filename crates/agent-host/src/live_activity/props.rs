@@ -31,7 +31,7 @@ enum Message {
 }
 
 const EN: &[(&str, Message)] = &[
-    ("mobile.liveActivity.appName", Message::Text("OpenBot Code")),
+    ("mobile.liveActivity.appName", Message::Text("CodeBot")),
     ("mobile.liveActivity.badge.working", Message::Text("Working")),
     ("mobile.liveActivity.badge.message", Message::Text("Message")),
     ("mobile.liveActivity.badge.question", Message::Text("Questions")),
@@ -50,7 +50,7 @@ const EN: &[(&str, Message)] = &[
     ("mobile.liveActivity.button.approve", Message::Text("Approve")),
     ("mobile.liveActivity.button.openDetails", Message::Text("Open details")),
     ("mobile.liveActivity.stale.label", Message::Text("Not current")),
-    ("mobile.liveActivity.stale.detail", Message::Text("Open OpenBot Code to see the current state.")),
+    ("mobile.liveActivity.stale.detail", Message::Text("Open CodeBot to see the current state.")),
     ("mobile.liveActivity.island.taskWorking", Message::Text("Working on your request")),
     (
         "mobile.liveActivity.island.subagentsRunning",
@@ -61,7 +61,7 @@ const EN: &[(&str, Message)] = &[
         Message::Plural { one: "{count} background command running", other: "{count} background commands running" },
     ),
     ("mobile.liveActivity.island.questionHeader", Message::Text("Question from your agent")),
-    ("mobile.liveActivity.island.questionText", Message::Text("Open OpenBot Code to answer this question.")),
+    ("mobile.liveActivity.island.questionText", Message::Text("Open CodeBot to answer this question.")),
     ("mobile.liveActivity.island.optionFallback", Message::Text("Option {number}")),
     ("mobile.liveActivity.island.takeoverTitle", Message::Text("Browser step needs you")),
     (

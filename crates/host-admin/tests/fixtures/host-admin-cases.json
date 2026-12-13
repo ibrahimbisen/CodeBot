@@ -4185,7 +4185,7 @@
           }
         },
         "error": {
-          "message": "OpenBot Code sets PATH for this provider. Remove this variable.",
+          "message": "CodeBot sets PATH for this provider. Remove this variable.",
           "reference": "error/ProviderEnvironmentRefused"
         },
         "calls": []

@@ -57,7 +57,7 @@ const LIMIT_ENTRY_LENGTH: usize = 2_048;
 const LIMIT_HIDDEN: usize = 64;
 
 pub mod text {
-    pub const READ_ONLY: &str = "The detection settings were written by a newer version of OpenBot Code, or the file cannot be read. Update OpenBot Code to change them.";
+    pub const READ_ONLY: &str = "The detection settings were written by a newer version of CodeBot, or the file cannot be read. Update CodeBot to change them.";
     pub const ENTRY_INVALID: &str =
         "An address must be an http:// or https:// URL with no password, and a folder must be an absolute path.";
     pub const ENTRIES_TOO_MANY: &str = "There are too many addresses or folders.";

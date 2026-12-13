@@ -130,7 +130,7 @@ impl PageHost for TauriPageHost {
 /// new windows.
 fn build_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
-        .title("OpenBot Code Team WebRTC")
+        .title("CodeBot Team WebRTC")
         .visible(false)
         .focused(false)
         .skip_taskbar(true)

@@ -45,7 +45,7 @@ pub mod text {
     pub const FAILED: &str = "The agent did not answer as an ACP agent.";
     /// `error.provider.customAgentProtocolVersion` with `{version}`.
     pub fn protocol_version(version: &str) -> String {
-        format!("The agent uses ACP version {version}. OpenBot Code uses version 1.")
+        format!("The agent uses ACP version {version}. CodeBot uses version 1.")
     }
 }
 

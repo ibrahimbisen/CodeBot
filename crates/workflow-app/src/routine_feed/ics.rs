@@ -133,7 +133,7 @@ mod tests {
             ],
         });
         let describe = |id: &str| format!("Agent: Ann\nTime zone: UTC ({id})");
-        let text = FeedText { calendar_name: "OpenBot Code routines".to_owned(), description: &describe };
+        let text = FeedText { calendar_name: "CodeBot routines".to_owned(), description: &describe };
         let now = codebot_db::schema::parse_iso_millis("2026-05-01T00:00:00.000Z").unwrap();
         let document = routine_feed_ics(&calendar, &text, now);
         let expected = [
@@ -142,8 +142,8 @@ mod tests {
             "PRODID:-//CodeBot//Routines//EN",
             "CALSCALE:GREGORIAN",
             "METHOD:PUBLISH",
-            "NAME:OpenBot Code routines",
-            "X-WR-CALNAME:OpenBot Code routines",
+            "NAME:CodeBot routines",
+            "X-WR-CALNAME:CodeBot routines",
             "REFRESH-INTERVAL;VALUE=DURATION:PT15M",
             "X-PUBLISHED-TTL:PT15M",
             "BEGIN:VEVENT",

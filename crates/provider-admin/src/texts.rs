@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const PRODUCT_NAME: &str = "OpenBot Code";
+const PRODUCT_NAME: &str = "CodeBot";
 const FORMER_PRODUCT_NAME: &str = "CodeBot";
 const BUCKET_LENGTH: usize = 4;
 

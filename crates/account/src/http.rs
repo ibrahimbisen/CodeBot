@@ -93,7 +93,7 @@ impl HttpTransport {
             .http_status_as_error(false)
             .tls_config(tls)
             .max_redirects(20)
-            .user_agent("OpenBot Code")
+            .user_agent("CodeBot")
             .build();
         Self { agent: Arc::new(ureq::Agent::new_with_config(config)) }
     }

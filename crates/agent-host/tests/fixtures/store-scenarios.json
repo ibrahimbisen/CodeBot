@@ -7581,7 +7581,7 @@
         {
           "op": "start",
           "error": {
-            "message": "OpenBot Code cannot read <root>/userData/bots.json. The file is damaged.",
+            "message": "CodeBot cannot read <root>/userData/bots.json. The file is damaged.",
             "reference": null
           },
           "events": [],
@@ -7677,7 +7677,7 @@
         {
           "op": "start",
           "error": {
-            "message": "Stored agent profiles use the old role field; update the data before starting OpenBot Code.",
+            "message": "Stored agent profiles use the old role field; update the data before starting CodeBot.",
             "reference": null
           },
           "events": [],
@@ -7748,7 +7748,7 @@
         {
           "op": "start",
           "error": {
-            "message": "Agent state is corrupt or from a newer OpenBot Code version; refusing to overwrite it.",
+            "message": "Agent state is corrupt or from a newer CodeBot version; refusing to overwrite it.",
             "reference": null
           },
           "events": [],
@@ -7782,7 +7782,7 @@
         {
           "op": "start",
           "error": {
-            "message": "Agent state is corrupt or from a newer OpenBot Code version; refusing to overwrite it.",
+            "message": "Agent state is corrupt or from a newer CodeBot version; refusing to overwrite it.",
             "reference": null
           },
           "events": [],
@@ -7819,7 +7819,7 @@
         {
           "op": "start",
           "error": {
-            "message": "Agent state is corrupt or from a newer OpenBot Code version; refusing to overwrite it.",
+            "message": "Agent state is corrupt or from a newer CodeBot version; refusing to overwrite it.",
             "reference": null
           },
           "events": [],
@@ -8393,7 +8393,7 @@
         {
           "op": "start",
           "error": {
-            "message": "Stored agent profile agent-<uuid:1> has an unreadable \"workspacePath\" value; update the data before starting OpenBot Code.",
+            "message": "Stored agent profile agent-<uuid:1> has an unreadable \"workspacePath\" value; update the data before starting CodeBot.",
             "reference": null
           },
           "events": [],

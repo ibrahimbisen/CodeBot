@@ -25,7 +25,7 @@ pub mod text {
     pub const FAILED: &str =
         "Could not read Bitwarden. Install the bw CLI, sign in, unlock it, and create one folder named Shared with CodeBot. Connect with a new session key.";
     pub const CLI_MISSING: &str =
-        "OpenBot Code cannot find the Bitwarden CLI. Install bw, make sure that it works in a new terminal, then connect again.";
+        "CodeBot cannot find the Bitwarden CLI. Install bw, make sure that it works in a new terminal, then connect again.";
     pub const FOLDER_MISSING: &str =
         "Bitwarden must have exactly one folder named Shared with CodeBot. Create it or remove the extra one, then connect again.";
     pub const HOST_INPUT: &str = "Enter an HTTPS server address, the API key client_id and client_secret, and the master password.";

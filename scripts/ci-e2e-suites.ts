@@ -373,7 +373,7 @@ const APP: CiE2eEntry[] = [
 
 const PROJECT_LAYOUT =
   "Drives the project layout, which the app does not show (projectShell is false in WorkspaceShell.tsx).";
-const PRODUCT_NAME = "Expects the old product name CodeBot in a message; the app says OpenBot Code.";
+const PRODUCT_NAME = "Was skipped while the app said OpenBot Code; the app says CodeBot again, so it can be turned on.";
 const TOOL_CALL = "tool_call finds no tool with the name that the test calls.";
 
 const KNOWN_FAILURES: Record<string, string> = {

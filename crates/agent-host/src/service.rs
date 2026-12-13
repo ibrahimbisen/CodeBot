@@ -1048,7 +1048,7 @@ mod tests {
         let input = json!({ "projectId": "project-1", "name": "Ada", "role": "Reviewer", "avatarSeed": "seed-1" });
         let agent = services.agents().create_project_agent(input).await.expect("agent");
         let id = agent["id"].as_str().unwrap().to_string();
-        // `agent:tasks:reads` answered "OpenBot Code is not ready." while the reader id was a stub.
+        // `agent:tasks:reads` answered "CodeBot is not ready." while the reader id was a stub.
         let reads = host
             .run(move |host| async move { crate::threads::service::list_agent_task_reads(&host, &id).await })
             .await
@@ -1063,7 +1063,7 @@ mod tests {
         let host = host(services.clone());
         services.install_agents(host.clone());
         let agents = services.agents();
-        // `app:save-setup` answered "OpenBot Code is not ready." while these two had no host method.
+        // `app:save-setup` answered "CodeBot is not ready." while these two had no host method.
         assert_eq!(agents.set_preferred_provider("claude", Some("sonnet")).await, Ok(()));
         assert_eq!(host.providers().preferred_provider(), "claude");
         assert_eq!(agents.initialize_agent().await, Ok(()));

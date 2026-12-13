@@ -909,12 +909,12 @@ mod mock_feed {
     /// The manifest that release.yml published for v0.80.55 (the signature is the base64 of the whole `.sig` file).
     const RELEASE_MANIFEST: &str = r#"{
   "version": "0.80.55",
-  "notes": "OpenBot Code v0.80.55",
+  "notes": "CodeBot v0.80.55",
   "pub_date": "2026-12-11T11:01:16.142Z",
   "platforms": {
     "darwin-aarch64": {
       "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUc01PV3VNUUo3cWhCRitwZmx5NDZXUWRvRlArY1QrWU1CQXdJZ3AxRkR3VTNueVh0WlJabWRCUEZxcHpJV2RmelVZR1V1RHpXL25tOTJkczJwQ3pYZDhZMVUxdGcyWHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTg2ODc0CWZpbGU6T3BlbkJvdCBDb2RlLmFwcC50YXIuZ3oJdmVyc2lvbjowLjgwLjU1CjJ3MDdxRWFVS0R6V3Y1ZEFVUlVRQjFlU0lvU0J1N0hKVDNhWW50VWVuSFRZWUxLWmVLdTVYQStLays4TXZLTVpUV1dSNmVEK1dpbDltTEFXWG9mZ0RnPT0K",
-      "url": "https://github.com/ibrahimbisen/Open-Bot-Code-/releases/download/v0.80.55/OpenBot-Code-0.80.55-arm64.app.tar.gz"
+      "url": "https://github.com/ibrahimbisen/CodeBot/releases/download/v0.80.55/OpenBot-Code-0.80.55-arm64.app.tar.gz"
     }
   }
 }"#;

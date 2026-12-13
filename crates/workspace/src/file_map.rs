@@ -450,7 +450,7 @@ pub fn build_map(root: &Path) -> String {
     let mut header = vec![
         "# File map".to_owned(),
         String::new(),
-        "OpenBot Code writes this file. Do not edit it: the app replaces it when files change.".to_owned(),
+        "CodeBot writes this file. Do not edit it: the app replaces it when files change.".to_owned(),
         "Each folder shows its file count. Each file shows its first heading, doc comment or exports.".to_owned(),
         "Folders that start with a dot, and very deep folders, show only their file count.".to_owned(),
     ];
@@ -578,7 +578,7 @@ mod tests {
         std::fs::write(root.join("src/deep/a.ts"), "// Helper\n").unwrap();
         std::fs::write(root.join("node_modules/x/i.js"), "x").unwrap();
         let map = build_map(root);
-        assert!(map.starts_with("# File map\n\nOpenBot Code writes this file."));
+        assert!(map.starts_with("# File map\n\nCodeBot writes this file."));
         assert!(map.contains("- `src/` (2 files)\n  - `deep/` (1 file)\n    - `a.ts`: Helper\n  - `main.rs`: exports run\n"), "{map}");
         assert!(map.contains("- `README.md`: My project"));
         assert!(!map.contains("secret.txt") && !map.contains("node_modules"));

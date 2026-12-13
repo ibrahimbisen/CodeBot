@@ -16,8 +16,8 @@ import {
 } from "./server-setup-port";
 
 const APP_URL = "https://github.com/your-org/codebot";
-const PRODUCT_NAME = "OpenBot Code";
-const DEFAULT_SERVER_NAME = "OpenBot Code";
+const PRODUCT_NAME = "CodeBot";
+const DEFAULT_SERVER_NAME = "CodeBot";
 const STATUS_POLL_MS = 2_000;
 const ERROR_POLL_MS = 10_000;
 

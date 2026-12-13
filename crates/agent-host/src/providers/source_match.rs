@@ -6,8 +6,9 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const PRODUCT_NAME: &str = "OpenBot Code";
-const FORMER_PRODUCT_NAME: &str = "CodeBot";
+const PRODUCT_NAME: &str = "CodeBot";
+/// The product name before the rename to CodeBot, which older hosts still send.
+const FORMER_PRODUCT_NAME: &str = "OpenBot Code";
 const BUCKET_LENGTH: usize = 4;
 
 struct Template {

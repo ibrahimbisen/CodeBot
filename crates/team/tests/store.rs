@@ -271,7 +271,7 @@ fn an_email_invitation_needs_an_account() {
     assert!(store.preview_invite(&invite.token).unwrap().email_bound);
     assert_eq!(
         store.accept_invite(&invite.token, "friend.one", "another long password").unwrap_err().0,
-        "This invitation requires a verified OpenBot Code account."
+        "This invitation requires a verified CodeBot account."
     );
     let id = store.list_invites().unwrap()[0].id.clone();
     store.revoke_invite(&id).unwrap();

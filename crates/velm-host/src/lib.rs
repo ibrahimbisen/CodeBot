@@ -1,4 +1,4 @@
-//! Velm inside Open Bot Code: this crate runs Velm's board server `velmd` as a local sidecar and serves the `velm:*`
+//! Velm inside CodeBot: this crate runs Velm's board server `velmd` as a local sidecar and serves the `velm:*`
 //! methods. Off unless `CODEBOT_VELM=1`; macOS and Windows only (Linux reports "unsupported").
 //!
 //! How the parts fit (plan: docs/rust-migration/velm-embed-plan.md; Velm side: `docs/embed/` in the Velm repo):

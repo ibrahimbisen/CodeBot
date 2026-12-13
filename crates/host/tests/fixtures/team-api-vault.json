@@ -55,7 +55,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"This server cannot open its Vault from here. Update OpenBot Code on the host.\"}\n"
+      "responseBody": "{\"error\":\"This server cannot open its Vault from here. Update CodeBot on the host.\"}\n"
     },
     {
       "name": "v2 list with only vault-v1",
@@ -74,7 +74,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"This server cannot open its Vault from here. Update OpenBot Code on the host.\"}\n"
+      "responseBody": "{\"error\":\"This server cannot open its Vault from here. Update CodeBot on the host.\"}\n"
     },
     {
       "name": "list as a member",
@@ -662,7 +662,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"This server cannot open its Vault from here. Update OpenBot Code on the host.\"}\n"
+      "responseBody": "{\"error\":\"This server cannot open its Vault from here. Update CodeBot on the host.\"}\n"
     },
     {
       "name": "import as a member",

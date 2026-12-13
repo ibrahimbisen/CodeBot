@@ -116,7 +116,7 @@ fn is_published(status: &HostStartStatus) -> bool {
 /// `publishMobileConnectHost(host)`.
 async fn publish(host: &dyn AccountHost) -> Result<HostBinding, AuthError> {
     if !host.configured().await {
-        host.configure("OpenBot Code").await?;
+        host.configure("CodeBot").await?;
     }
     let status = host.start().await?;
     if !is_published(&status) {

@@ -63,7 +63,7 @@ pub enum Action {
 
 /// English texts of the TS `sourceText` keys used here.
 pub mod text {
-    pub const NO_START: &str = "The provider did not start, so the sign-in could not begin. Try again, or restart OpenBot Code.";
+    pub const NO_START: &str = "The provider did not start, so the sign-in could not begin. Try again, or restart CodeBot.";
     pub const TIMED_OUT: &str = "The sign-in timed out.";
     pub const STOPPED: &str = "The sign-in stopped before it was complete.";
     pub const NO_BROWSER_USE_CODE: &str = "This computer has no browser for the Google sign-in. Choose Log in with code, open the link on any device, then paste the code.";
@@ -71,7 +71,7 @@ pub mod text {
     pub const BROWSER_OPEN_FAILED: &str = "Gemini could not open the sign-in page in your browser. Check your default browser, then connect again.";
     pub const FAILED: &str = "The sign-in did not complete.";
     pub const FAILED_REASON: &str = "The sign-in did not complete: {reason}";
-    pub const NETWORK: &str = "The sign-in could not reach the provider's server. Check the network connection and the DNS settings of the computer that runs OpenBot Code, then try again.";
+    pub const NETWORK: &str = "The sign-in could not reach the provider's server. Check the network connection and the DNS settings of the computer that runs CodeBot, then try again.";
     pub const SIGN_OUT_FAILED: &str = "The sign-out did not complete.";
     pub const SIGN_OUT_FAILED_REASON: &str = "The sign-out did not complete: {reason}";
     pub const METHOD_MISSING: &str = "This provider does not offer this sign-in on this computer. Update the provider, then try again.";

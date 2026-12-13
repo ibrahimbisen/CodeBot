@@ -38,32 +38,32 @@ use tokio::sync::{Notify, watch};
 pub mod text {
     pub const UNSUPPORTED: &str = "Updates are available in installed desktop builds.";
     pub const NOT_READY: &str = "An update is not ready to install.";
-    pub const RESTART_FAILED: &str = "OpenBot Code could not restart to install the update.";
+    pub const RESTART_FAILED: &str = "CodeBot could not restart to install the update.";
     pub const DOWNLOAD_STALLED: &str = "The update download stopped responding. Try again.";
-    pub const INSTALL_FAILED: &str = "Could not install the update. Quit and reopen OpenBot Code, then try again.";
+    pub const INSTALL_FAILED: &str = "Could not install the update. Quit and reopen CodeBot, then try again.";
     pub const NOT_INSTALLED: &str = "The last restart did not install the update. Restart to try again.";
     pub const DOWNLOAD_FAILED: &str = "Could not download the update. Try again.";
-    pub const SIGNATURE_NOT_CONFIRMED: &str = "OpenBot Code could not verify the update. Try again. If this error continues, download OpenBot Code from codebot.example/download.";
+    pub const SIGNATURE_NOT_CONFIRMED: &str = "CodeBot could not verify the update. Try again. If this error continues, download CodeBot from codebot.example/download.";
     pub const CHECK_FAILED: &str = "Could not check for updates. Try again.";
     pub const CHECK_STALLED: &str = "The update check stopped responding. Try again.";
     pub const CHECK_OFFLINE: &str =
         "Could not reach the update service. Check your internet connection, then try again.";
     pub const CHECK_UNAVAILABLE: &str =
-        "The update service did not answer. OpenBot Code tries again on its own in a few minutes.";
+        "The update service did not answer. CodeBot tries again on its own in a few minutes.";
     pub const CHECK_NO_RELEASE: &str =
-        "No published update was found for this platform. OpenBot Code tries again on its own in a few minutes.";
-    pub const MANAGED_BY_NIX: &str = "Nix installs updates for this copy of OpenBot Code. Update it with Nix.";
-    pub const SIBLING_SESSION: &str = "Another OpenBot Code session is still running from this application. Stop OpenBot Code in every other macOS user account first, then install the update again.";
+        "No published update was found for this platform. CodeBot tries again on its own in a few minutes.";
+    pub const MANAGED_BY_NIX: &str = "Nix installs updates for this copy of CodeBot. Update it with Nix.";
+    pub const SIBLING_SESSION: &str = "Another CodeBot session is still running from this application. Stop CodeBot in every other macOS user account first, then install the update again.";
     pub const SIBLING_SESSION_SAME_ACCOUNT: &str =
-        "Another OpenBot Code process is still running in this user account. Quit it, then install the update again.";
+        "Another CodeBot process is still running in this user account. Quit it, then install the update again.";
     pub const SIBLING_CHECK_FAILED: &str =
-        "Could not verify other OpenBot Code sessions. Try again before installing.";
-    pub const READ_ONLY_LOCATION: &str = "OpenBot Code cannot install updates from this location. Quit OpenBot Code. In Finder, drag OpenBot Code into the Applications folder (if it is already there, drag it out and back in). Then open OpenBot Code and install the update again.";
-    pub const APP_IMAGE_MISSING: &str = "OpenBot Code cannot install the update because its AppImage file was moved, renamed or replaced. Quit OpenBot Code, then open the AppImage file again.";
-    pub const APP_IMAGE_READ_ONLY: &str = "OpenBot Code cannot install updates in the folder of its AppImage file. Quit OpenBot Code, move the AppImage file to a folder in your home folder, then open it and install the update again.";
+        "Could not verify other CodeBot sessions. Try again before installing.";
+    pub const READ_ONLY_LOCATION: &str = "CodeBot cannot install updates from this location. Quit CodeBot. In Finder, drag CodeBot into the Applications folder (if it is already there, drag it out and back in). Then open CodeBot and install the update again.";
+    pub const APP_IMAGE_MISSING: &str = "CodeBot cannot install the update because its AppImage file was moved, renamed or replaced. Quit CodeBot, then open the AppImage file again.";
+    pub const APP_IMAGE_READ_ONLY: &str = "CodeBot cannot install updates in the folder of its AppImage file. Quit CodeBot, move the AppImage file to a folder in your home folder, then open it and install the update again.";
     pub const REMOTE_DISABLED: &str = "Updates from server admins are turned off on this computer.";
-    pub const RESTART_STARTED: &str = "OpenBot Code is already restarting to install the update.";
-    pub const ALREADY_RESTARTING: &str = "OpenBot Code is already restarting.";
+    pub const RESTART_STARTED: &str = "CodeBot is already restarting to install the update.";
+    pub const ALREADY_RESTARTING: &str = "CodeBot is already restarting.";
     pub const NO_SERVER: &str = crate::features::update_feed::NO_SERVER;
     /// `parseUpdatePreference` and `parseIdleRestartTarget` (`src/main/ipc/app-inputs.ts`).
     pub const PREFERENCE_REQUIRED: &str = "Update preference is required.";

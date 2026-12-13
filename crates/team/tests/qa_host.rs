@@ -128,7 +128,7 @@ fn a_file_of_only_a_byte_order_mark_is_empty_and_one_of_next_line_is_damaged() {
     assert_eq!(io.text().as_deref(), Some("\u{85}"), "a damaged file stays");
 }
 
-/// TS `parseStoredJson(this.#path, ...)`: "OpenBot Code cannot read {path}. The file is damaged." with the real path.
+/// TS `parseStoredJson(this.#path, ...)`: "CodeBot cannot read {path}. The file is damaged." with the real path.
 #[test]
 fn the_damaged_file_message_names_the_file() {
     let dir = std::env::temp_dir().join(format!("qa-wt-team-{}", std::process::id()));
@@ -137,5 +137,5 @@ fn the_damaged_file_message_names_the_file() {
     std::fs::write(&path, "{ not json").unwrap();
     let error = TeamStore::open(&path).initialize().unwrap_err().to_string();
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(error, format!("OpenBot Code cannot read {}. The file is damaged.", path.display()));
+    assert_eq!(error, format!("CodeBot cannot read {}. The file is damaged.", path.display()));
 }

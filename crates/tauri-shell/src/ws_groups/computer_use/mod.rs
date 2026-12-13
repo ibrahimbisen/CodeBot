@@ -48,7 +48,7 @@ const PAGE_LOAD_LIMIT: Duration = Duration::from_secs(30);
 const TEXT_UNKNOWN_PERMISSION: &str = "Unknown macOS permission.";
 const TEXT_SHOW_FAILED: &str = "The Computer Use permission steps could not be shown.";
 /// `error.computerUse.noAppToShow`.
-const TEXT_NO_APP_TO_SHOW: &str = "This build of OpenBot Code has no application to show.";
+const TEXT_NO_APP_TO_SHOW: &str = "This build of CodeBot has no application to show.";
 const TEXT_HELP_CLOSED: &str = "The permission help window closed before its page loaded.";
 
 /// `MacPermissionId` and `MAC_PERMISSION_URLS`.

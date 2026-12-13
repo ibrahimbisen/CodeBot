@@ -1,7 +1,7 @@
 # Remote desktop: set-up guide
 
 With remote desktop you see and control the screen of one of your computers from another computer, like
-Chrome Remote Desktop, from inside OpenBot Code. This guide is for a home server with Debian and Docker.
+Chrome Remote Desktop, from inside CodeBot. This guide is for a home server with Debian and Docker.
 
 ## What you need
 
@@ -29,7 +29,7 @@ Do these on the home server.
 1. Get the code of the release that your computers use:
 
    ```sh
-   git clone https://github.com/ibrahimbisen/Open-Bot-Code-.git /opt/codebot
+   git clone https://github.com/ibrahimbisen/CodeBot.git /opt/codebot
    cd /opt/codebot
    ```
 
@@ -94,7 +94,7 @@ Do these on the home server.
    - `TURN_DOMAIN=homeserver.example-tailnet.ts.net` and `TURN_PUBLIC_IP=<Tailscale IPv4 of the server>`.
      TURN is not used on this path, but the compose file needs the values.
    - `TURN_TLS_DISABLED=true`: no TLS certificate is necessary for TURN on this path.
-4. In OpenBot Code on each computer that you want to control, open Settings > Mobile Connect > How devices
+4. In CodeBot on each computer that you want to control, open Settings > Mobile Connect > How devices
    connect and choose **Private network**. The badge "Tailscale found" shows that the computer is in the
    tailnet. With this choice the computer uses no STUN and no TURN: the picture goes directly between the
    Tailscale addresses (100.x.y.z) of the two computers, or through Tailscale's own relay when there is no
@@ -154,7 +154,7 @@ Notes:
 
 ## 3. App settings on each computer
 
-1. Install OpenBot Code from the GitHub release.
+1. Install CodeBot from the GitHub release.
 2. Settings > Profile > Account service: enter the `ACCOUNT_PUBLIC_URL`, save, and choose **Sign in**. Sign in
    with your Nextcloud user. Use the same user on all your computers.
 3. Server Settings > Hidden features > **Remote desktop** is on by default. Server Settings > Remote desktop
@@ -175,7 +175,7 @@ service.
 
 ### macOS
 
-- System Settings > Privacy & Security > **Screen Recording**: turn on OpenBot Code (macOS can also list
+- System Settings > Privacy & Security > **Screen Recording**: turn on CodeBot (macOS can also list
   `Sunshine`; turn on the one that the prompt names). If Sunshine is not in the list, select **Show Sunshine in
   Finder** in the app and add `Sunshine.app` with **+**.
 - System Settings > Privacy & Security > **Accessibility**: the same, for mouse and keyboard control.
@@ -186,7 +186,7 @@ service.
 
 ### Windows
 
-- No permission list. When Windows Firewall asks about `streamer.exe` or OpenBot Code, allow **Private
+- No permission list. When Windows Firewall asks about `streamer.exe` or CodeBot, allow **Private
   networks** (also **Public networks** if you connect from outside your home).
 - A user must be logged in. Windows does not let a normal program control UAC prompts, the lock screen or
   the login screen; those show black or do not take input.

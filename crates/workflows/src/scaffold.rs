@@ -312,7 +312,7 @@ pub fn file_map_mentioned(folder: &Path) -> bool {
 /// `fileMapNote`: the line sent to the agent.
 pub fn file_map_note(folder: &Path) -> String {
     format!(
-        "A short file map of this folder is in {}. Read it first to find files. OpenBot Code rewrites it when files change, so do not edit it; it can be up to 10 minutes old.",
+        "A short file map of this folder is in {}. Read it first to find files. CodeBot rewrites it when files change, so do not edit it; it can be up to 10 minutes old.",
         folder.join(PROJECT_FILE_MAP_PATH).display()
     )
 }
@@ -328,7 +328,7 @@ const HEAD_BYTES: usize = 4_096;
 const DESCRIPTION_CHARACTERS: usize = 110;
 const DESCRIBED_FILES: usize = 600;
 const MAP_TITLE: &str = "# File map";
-const MAP_OWNER_LINE: &str = "OpenBot Code writes this file. Do not edit it: the app replaces it when files change.";
+const MAP_OWNER_LINE: &str = "CodeBot writes this file. Do not edit it: the app replaces it when files change.";
 
 const SKIPPED_FOLDERS: &[&str] = &[
     ".git", ".hg", ".svn", "node_modules", "dist", "build", "out", ".next", ".nuxt", ".turbo", ".cache", ".parcel-cache",

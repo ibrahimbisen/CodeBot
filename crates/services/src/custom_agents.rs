@@ -44,7 +44,7 @@ pub mod text {
     pub const ARGS_INVALID: &str = "An argument cannot contain a line break. Use at most 32 arguments.";
     pub const WINDOWS_SCRIPT: &str = "A .cmd or .bat command can take only letters, numbers and - _ . , : = @ + / \\ in its arguments.";
     pub const READ_ONLY: &str =
-        "The saved custom agents were written by a newer version of OpenBot Code, or the file cannot be read. Update OpenBot Code to change them.";
+        "The saved custom agents were written by a newer version of CodeBot, or the file cannot be read. Update CodeBot to change them.";
     pub const NO_SECURE_STORAGE: &str = "This computer has no secure storage, so environment values cannot be saved. Remove them and try again.";
     pub const NOT_SAVED: &str = "This custom agent is not saved. Refresh the list and try again.";
     pub const BINDING_CHANGED: &str = "The custom agent changed during installation. Try again.";

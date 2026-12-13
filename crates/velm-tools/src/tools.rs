@@ -338,7 +338,7 @@ fn open_board(args: &Value) -> Outcome<Value> {
     Ok(json!({
         "board": board_json(&id, &title),
         "shown": true,
-        "note": "Open Bot Code shows this board in its Velm tab now.",
+        "note": "CodeBot shows this board in its Velm tab now.",
     }))
 }
 

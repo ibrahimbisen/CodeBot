@@ -1,16 +1,16 @@
 pub const CLOUD_SYNC_ADDRESS_INVALID: &str = "Enter a valid https address of the Cloud Sync server.";
-pub const CLOUD_SYNC_UNREACHABLE: &str = "OpenBot Code cannot reach the Cloud Sync server.";
+pub const CLOUD_SYNC_UNREACHABLE: &str = "CodeBot cannot reach the Cloud Sync server.";
 pub const CLOUD_SYNC_UNEXPECTED_ANSWER: &str = "The Cloud Sync server sent an unexpected answer.";
 pub const CLOUD_SYNC_SIGN_IN_EXPIRED: &str = "The Cloud Sync sign-in expired. Sign in again.";
 pub const CLOUD_SYNC_SIGN_IN_REFUSED: &str = "The Cloud Sync server refused the sign-in.";
 pub const CLOUD_SYNC_FILE_UNREADABLE: &str = "The Cloud Sync sign-in file is unreadable. Sign in again.";
 pub const CLOUD_SYNC_REVOKE_FAILED: &str = "You are signed out here, but the server did not remove the app password. Remove it in the security settings of the server.";
 pub const SECRET_STORAGE_UNAVAILABLE: &str = "System secret storage is unavailable.";
-pub const APP_NOT_READY: &str = "OpenBot Code is not ready.";
+pub const APP_NOT_READY: &str = "CodeBot is not ready.";
 
 pub const SHARE_SIGNED_OUT: &str = "Sign in to Cloud Sync to share live pages.";
 pub const SHARE_UNAUTHORIZED: &str = "The Cloud Sync sign-in is no longer valid. Sign in again to share live pages.";
-pub const SHARE_UNREACHABLE: &str = "OpenBot Code cannot reach the Cloud Sync server for sharing. Try again.";
+pub const SHARE_UNREACHABLE: &str = "CodeBot cannot reach the Cloud Sync server for sharing. Try again.";
 pub const SHARE_UNEXPECTED_ANSWER: &str = "The Cloud Sync server sent an unexpected answer about sharing.";
 pub const SHARE_REFUSED: &str = "The Cloud Sync server refused this sharing request.";
 pub const SHARE_NOT_ALLOWED: &str = "You may not share this live page. Ask its owner.";

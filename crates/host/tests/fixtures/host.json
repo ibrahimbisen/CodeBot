@@ -123,7 +123,7 @@
  },
  "out recheck calls": [],
  "out configure": {
-  "error": "Error[ref:http/401/unauthorized]: Sign in to OpenBot Code first."
+  "error": "Error[ref:http/401/unauthorized]: Sign in to CodeBot first."
  },
  "out configure calls": [],
  "out configure bad": {
@@ -135,11 +135,11 @@
  },
  "out identity calls": [],
  "out rotate": {
-  "error": "Error[ref:http/401/unauthorized]: Sign in to OpenBot Code first."
+  "error": "Error[ref:http/401/unauthorized]: Sign in to CodeBot first."
  },
  "out rotate calls": [],
  "out start": {
-  "error": "Error: Name this OpenBot Code before publishing it."
+  "error": "Error: Name this CodeBot before publishing it."
  },
  "out start calls": [],
  "out stop": {
@@ -164,7 +164,7 @@
  },
  "out stop calls": [],
  "out invite": {
-  "error": "Error: Name this OpenBot Code before publishing it."
+  "error": "Error: Name this CodeBot before publishing it."
  },
  "out invite calls": [],
  "out invite bad": {
@@ -218,7 +218,7 @@
    "remoteDesktopUnattended": false,
    "remoteDesktopActiveSessions": 0,
    "remoteDesktopMaxSessions": 4,
-   "message": "Registered this OpenBot Code for WebRTC access."
+   "message": "Registered this CodeBot for WebRTC access."
   }
  },
  "in configure calls": [
@@ -241,7 +241,7 @@
    "remoteDesktopUnattended": false,
    "remoteDesktopActiveSessions": 0,
    "remoteDesktopMaxSessions": 4,
-   "message": "Registered this OpenBot Code for WebRTC access."
+   "message": "Registered this CodeBot for WebRTC access."
   }
  },
  "in status calls": [],
@@ -474,7 +474,7 @@
    "remoteDesktopUnattended": false,
    "remoteDesktopActiveSessions": 0,
    "remoteDesktopMaxSessions": 4,
-   "message": "This OpenBot Code is private."
+   "message": "This CodeBot is private."
   }
  },
  "in stop calls": [],
@@ -495,7 +495,7 @@
    "remoteDesktopUnattended": false,
    "remoteDesktopActiveSessions": 0,
    "remoteDesktopMaxSessions": 4,
-   "message": "This OpenBot Code is private."
+   "message": "This CodeBot is private."
   }
  },
  "in status after stop calls": [],
@@ -504,7 +504,7 @@
  },
  "in identity fails calls": [],
  "in identity signed out": {
-  "error": "Error[ref:http/401/unauthorized]: Sign in to OpenBot Code first."
+  "error": "Error[ref:http/401/unauthorized]: Sign in to CodeBot first."
  },
  "in identity signed out calls": [],
  "official configure": {
@@ -524,7 +524,7 @@
    "remoteDesktopUnattended": false,
    "remoteDesktopActiveSessions": 0,
    "remoteDesktopMaxSessions": 4,
-   "message": "Registered this OpenBot Code for WebRTC access."
+   "message": "Registered this CodeBot for WebRTC access."
   }
  },
  "official configure calls": [

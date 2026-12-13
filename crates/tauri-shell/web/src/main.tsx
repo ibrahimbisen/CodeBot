@@ -102,7 +102,7 @@ async function startApp() {
 
 /** The detached browser window (`&window=browser`, crates/tauri-shell/src/browser.rs): src/renderer/browser-window.html. */
 async function startBrowserWindow() {
-  document.title = "OpenBot Code Browser";
+  document.title = "CodeBot Browser";
   await import("../../../../src/preload/index");
   await import("../../../../src/renderer/src/features/browser/browser-window");
 }

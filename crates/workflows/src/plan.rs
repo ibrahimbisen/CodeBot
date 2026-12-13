@@ -31,7 +31,7 @@ use crate::graph::{
 };
 use crate::runstore::{MemoryRunStore, RunStore};
 
-pub const MSG_NODE_UNSUPPORTED: &str = "This version of OpenBot Code cannot run image, file and message steps yet.";
+pub const MSG_NODE_UNSUPPORTED: &str = "This version of CodeBot cannot run image, file and message steps yet.";
 /// `error.workflow.answerSetup`.
 pub const MSG_ANSWER_SETUP: &str =
     "The answer fields of this workflow have a problem here: {fields}. Correct the workflow, then run the step again.";

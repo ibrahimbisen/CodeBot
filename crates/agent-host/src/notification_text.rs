@@ -55,8 +55,8 @@ pub const EN: &[(&str, Message)] = &[
     (
         "notification.usageLimit.body",
         Message::Plural {
-            one: "{count} agent waits. OpenBot Code will try again later.",
-            other: "{count} agents wait. OpenBot Code will try again later.",
+            one: "{count} agent waits. CodeBot will try again later.",
+            other: "{count} agents wait. CodeBot will try again later.",
         },
     ),
     (
@@ -228,8 +228,8 @@ mod tests {
     fn values_plurals_and_unknown_names() {
         let t = Translator::for_locale("en");
         assert_eq!(t.t("notification.channelTitle", &[("agent", "Ada".into()), ("channel", "dev".into())]), "Ada in dev");
-        assert_eq!(t.t("notification.usageLimit.body", &[("count", 1.into())]), "1 agent waits. OpenBot Code will try again later.");
-        assert_eq!(t.t("notification.usageLimit.body", &[("count", 2.into())]), "2 agents wait. OpenBot Code will try again later.");
+        assert_eq!(t.t("notification.usageLimit.body", &[("count", 1.into())]), "1 agent waits. CodeBot will try again later.");
+        assert_eq!(t.t("notification.usageLimit.body", &[("count", 2.into())]), "2 agents wait. CodeBot will try again later.");
         assert_eq!(t.t("notification.usageLimit.bodyResets", &[("count", 0.into()), ("reset", "3:45 PM".into())]), "0 agents wait. Resets 3:45 PM.");
         // A value that looks like a placeholder is not read again.
         assert_eq!(t.t("notification.needsApprovalFor", &[("action", "{action}".into())]), "Needs your approval: {action}");

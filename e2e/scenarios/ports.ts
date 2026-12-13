@@ -163,7 +163,7 @@ function placeholders(context: ScenarioContext): [string, string][] {
  * that Electron's IPC wrapper adds to an error that the Tauri shell has no id for; it is dropped from both.
  */
 const REFUSED_DOWNLOAD =
-  /OpenBot Code could not download \S+?\. (?:Request was cancelled\.|connect ECONNRESET \S+|EEXIST[^\n]*)|Download failed\. Try again\./gu;
+  /CodeBot could not download \S+?\. (?:Request was cancelled\.|connect ECONNRESET \S+|EEXIST[^\n]*)|Download failed\. Try again\./gu;
 
 function cleanText(text: string, pairs: [string, string][]): string {
   let out = text;

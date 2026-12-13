@@ -470,7 +470,7 @@ impl LocalSkillLibrary {
 
     fn name_clash(&self, info: &catalog::SkillPreview) -> Result<(), ServiceError> {
         if MANAGED_SKILL_SLUGS.contains(&info.slug.as_str()) {
-            return Err(fail(format!("OpenBot Code gives every agent its own {} skill. Give this skill a different name.", info.slug)));
+            return Err(fail(format!("CodeBot gives every agent its own {} skill. Give this skill a different name.", info.slug)));
         }
         let listing = self.list_with_unreadable()?;
         if let Some(taken) = listing["skills"].as_array().and_then(|l| l.iter().find(|s| s["slug"] == info.slug.as_str())) {

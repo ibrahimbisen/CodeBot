@@ -342,4 +342,4 @@ These are in the PRD and are not in the app yet. Other work packages build them.
 | Dark Modern, Light Modern, high-contrast, warm dark and blue dark themes | W16 (PRD 16.3) |
 | The home server as the engine (Phase 2): switch between "This computer" and "Home server" | W17 |
 | The mobile app for the self-hosted services | W18 |
-| The visible name "OpenBot Code" | One pass after all packages merge |
+| The visible name "CodeBot" | One pass after all packages merge |

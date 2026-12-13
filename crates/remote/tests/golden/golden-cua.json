@@ -202,7 +202,7 @@
             "granted": false
           }
         ],
-        "message": "This build of OpenBot Code carries no Computer Use driver."
+        "message": "This build of CodeBot carries no Computer Use driver."
       },
       "states": [],
       "missing": [],

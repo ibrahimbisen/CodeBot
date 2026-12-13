@@ -235,5 +235,5 @@ export const refreshAgentFileMap = Effect.fn("ProjectScaffold.refreshAgentFileMa
 });
 
 export function fileMapNote(folder: string): string {
-  return `A short file map of this folder is in ${join(folder, PROJECT_FILE_MAP_PATH)}. Read it first to find files. OpenBot Code rewrites it when files change, so do not edit it; it can be up to 10 minutes old.`;
+  return `A short file map of this folder is in ${join(folder, PROJECT_FILE_MAP_PATH)}. Read it first to find files. CodeBot rewrites it when files change, so do not edit it; it can be up to 10 minutes old.`;
 }

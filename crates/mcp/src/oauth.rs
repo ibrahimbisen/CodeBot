@@ -2194,7 +2194,7 @@ async fn serve(mut stream: tokio::net::TcpStream, attempts: &Attempts) {
         .map(|(_, value)| value.trim().to_owned());
     let (status, key) = answer(&method, &target, host.as_deref(), attempts).await;
     let page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>OpenBot Code</title></head><body style=\"font-family:system-ui;padding:2rem\"><p>{}</p></body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>CodeBot</title></head><body style=\"font-family:system-ui;padding:2rem\"><p>{}</p></body></html>",
         escape_html(&text(key))
     );
     let reason = match status {

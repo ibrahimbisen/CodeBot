@@ -153,7 +153,7 @@ Second pass (2026-12-10), also matching Electron, nothing to file:
 - Secret storage: the core passes `linux_backend: None` (`core/src/channels/mod.rs:252`), so `os/src/safe_storage.rs:333`
   picks the backend as Chromium does plus Electron's `configureLinuxPasswordStore` (`keyring::app_backend`: a desktop
   that Chromium maps to "basic" gets gnome-libsecret); KWallet 4/5/6 and Secret Service over D-Bus; the app name
-  "OpenBot Code" (`APP_NAME`) as Electron's `app.getName()`. Windows: the `Local State` key under DPAPI in the data
+  "CodeBot" (`APP_NAME`) as Electron's `app.getName()`. Windows: the `Local State` key under DPAPI in the data
   folder (`safe_storage/local_state.rs`), no key file (Electron's key file fallback is macOS/Linux only).
 - Linux tray: no left-click handling (`tray.rs:144-158`, the release `Click` event); with AppIndicator neither Electron
   nor Tauri gets a click there, so both rely on the menu's Open item. Icon 32 px on Linux, 16 pt on Windows, as

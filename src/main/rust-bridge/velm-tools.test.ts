@@ -134,7 +134,7 @@ describe("velm:tools.call", () => {
     });
     const result = await velmToolPort(() => core, failing).call("velm_list_boards", {});
     expect(errorOf(result)).toBe(
-      "Velm could not be started (velmd was not found). Open Velm in Open Bot Code to see why, then try again.",
+      "Velm could not be started (velmd was not found). Open Velm in CodeBot to see why, then try again.",
     );
     expect(velmStartError(new RustBridgeUnavailableError("down"))).toContain("The Rust core is not running");
     expect(core.request).toHaveBeenCalledTimes(1);

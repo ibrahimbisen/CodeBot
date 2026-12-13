@@ -294,7 +294,7 @@ pub mod fake {
         fn ensure_main_window(&self) -> Result<String, String> {
             if !self.exists(MAIN_LABEL) {
                 if !*self.main_creatable.borrow() {
-                    return Err("The OpenBot Code window is unavailable.".into());
+                    return Err("The CodeBot window is unavailable.".into());
                 }
                 self.windows.borrow_mut().insert(
                     MAIN_LABEL.into(),

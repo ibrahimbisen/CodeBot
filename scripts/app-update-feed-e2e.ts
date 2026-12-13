@@ -221,7 +221,7 @@ try {
       assert.ok(!/provider: github/u.test(config), "no GitHub API provider");
       assert.equal(
         RELEASE_FEED_URL,
-        "https://github.com/ibrahimbisen/Open-Bot-Code-/releases/latest/download/",
+        "https://github.com/ibrahimbisen/CodeBot/releases/latest/download/",
         "the default feed is the latest GitHub release of the repository",
       );
       assert.equal(builderEnvironment({}).CODEBOT_UPDATE_URL, RELEASE_FEED_URL, "no URL gives the GitHub feed");
@@ -323,12 +323,12 @@ try {
     assert.ok(!installsUpdatesInPlace("darwin", "adhoc"));
     assert.ok(!installsUpdatesInPlace("darwin", "unsigned"));
     assert.ok(installsUpdatesInPlace("win32", null) && installsUpdatesInPlace("linux", null));
-    assert.equal(githubReleaseRepository(RELEASE_FEED_URL), "ibrahimbisen/Open-Bot-Code-");
+    assert.equal(githubReleaseRepository(RELEASE_FEED_URL), "ibrahimbisen/CodeBot");
     assert.equal(
       releasePageUrl(RELEASE_FEED_URL, "0.79.12"),
-      "https://github.com/ibrahimbisen/Open-Bot-Code-/releases/tag/v0.79.12",
+      "https://github.com/ibrahimbisen/CodeBot/releases/tag/v0.79.12",
     );
-    assert.equal(releasePageUrl(RELEASE_FEED_URL), "https://github.com/ibrahimbisen/Open-Bot-Code-/releases/latest");
+    assert.equal(releasePageUrl(RELEASE_FEED_URL), "https://github.com/ibrahimbisen/CodeBot/releases/latest");
     assert.equal(releasePageUrl("https://updates.example.com/codebot/", "0.79.12"), null, "a home server has no page");
 
     const repository = "/owner/repo/releases";

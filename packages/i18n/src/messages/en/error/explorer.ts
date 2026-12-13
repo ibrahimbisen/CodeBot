@@ -22,7 +22,7 @@ export const messages = defineMessages("error.explorer", {
   "error.explorer.ghNoAnswer": "GitHub CLI did not answer.",
   "error.explorer.gitActionRemote": "This server does not support commit and push from the app yet.",
   "error.explorer.serverUnsupported": "This server cannot show files. Update the server.",
-  "error.explorer.clientUnsupported": "This OpenBot Code version cannot show the files of a server.",
+  "error.explorer.clientUnsupported": "This CodeBot version cannot show the files of a server.",
   "error.explorer.remoteFailed": "The server could not finish this file action. Try again.",
   "error.explorer.checkpointMissing": "This checkpoint does not exist anymore.",
   "error.explorer.checkpointNoRepository": "Checkpoints need a Git repository in the project folder.",

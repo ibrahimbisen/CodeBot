@@ -181,7 +181,7 @@ async fn agent_tools_reach_the_velmd_that_velm_host_runs(velmd: PathBuf) {
         )
         .await;
     let text = refused["result"]["contentItems"][0]["text"].as_str().unwrap_or_default().to_owned();
-    assert!(text.contains("where Open Bot Code writes no files"), "{refused}");
+    assert!(text.contains("where CodeBot writes no files"), "{refused}");
 
     // Mistakes: a call without a tool is refused by the method; an unknown tool is an answer the agent reads.
     let refused = client.call("velm:tools.call", json!({})).await;

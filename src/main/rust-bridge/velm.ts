@@ -9,7 +9,7 @@ import {
 } from "./client";
 
 /**
- * Velm (the board app) inside Open Bot Code. The Rust core runs Velm's board server `velmd` as its own child on
+ * Velm (the board app) inside CodeBot. The Rust core runs Velm's board server `velmd` as its own child on
  * 127.0.0.1 with a random port and token (crate `codebot-velm-host`); the renderer shows Velm's web client in a
  * same-origin iframe under `/velm/` and hands it the token by postMessage (Velm's `docs/embed/protocol.md`).
  *

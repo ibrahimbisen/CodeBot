@@ -196,7 +196,7 @@ fn failures_give_the_typescript_texts() {
     let redirect = Route { status: 302, headers: vec![("Location", "http://127.0.0.1:1/v1/models".to_owned())], ..Route::default() };
     assert_eq!(
         error_of(redirect, Some("sk"), 2000).0,
-        "The model server at HOST sent a redirect. OpenBot Code does not follow a redirect, to keep the API key safe."
+        "The model server at HOST sent a redirect. CodeBot does not follow a redirect, to keep the API key safe."
     );
     let (text, reading) = error_of(status_route(401), Some("sk"), 2000);
     assert_eq!((text.as_str(), reading["unauthorized"].clone()), ("The model server at HOST refused the API key. Check the key of this machine.", json!(true)));

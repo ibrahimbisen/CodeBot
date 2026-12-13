@@ -11,13 +11,13 @@ pub const NO_ANSWER: &str = TEXT_NO_ANSWER;
 pub const STOPPED: &str = TEXT_STOPPED;
 pub const STOP: &str = "Stop";
 pub const NO_AGENT: &str =
-    "No agent can answer here yet. Add the Slack Orchestrator in OpenBot Code.";
+    "No agent can answer here yet. Add the Slack Orchestrator in CodeBot.";
 pub const DISCORD_NO_AGENT: &str =
-    "No agent can answer here yet. Add the Discord Orchestrator in OpenBot Code.";
-pub const TELEGRAM_NO_AGENT: &str = "No agent can answer here yet. In OpenBot Code, open Marketplace > Apps > Telegram and click Add agent.";
+    "No agent can answer here yet. Add the Discord Orchestrator in CodeBot.";
+pub const TELEGRAM_NO_AGENT: &str = "No agent can answer here yet. In CodeBot, open Marketplace > Apps > Telegram and click Add agent.";
 pub const WHATSAPP_NO_AGENT: &str =
-    "No agent can answer here yet. Add the WhatsApp Orchestrator in OpenBot Code.";
-pub const APPROVAL_TITLE: &str = "OpenBot Code asks for approval to continue.";
+    "No agent can answer here yet. Add the WhatsApp Orchestrator in CodeBot.";
+pub const APPROVAL_TITLE: &str = "CodeBot asks for approval to continue.";
 const APPROVAL_TITLE_TEAMMATE: &str = "Teammate {agent} asks for approval to continue.";
 pub const APPROVAL_COMMAND: &str = "Run a command";
 pub const APPROVAL_FILE_CHANGE: &str = "Change files";
@@ -26,10 +26,10 @@ pub const APPROVE: &str = "Approve";
 pub const DENY: &str = "Deny";
 const APPROVED_BY: &str = "Approved by {user}.";
 const DENIED_BY: &str = "Denied by {user}.";
-pub const ANSWERED_ON_HOST: &str = "Answered on the OpenBot Code host.";
+pub const ANSWERED_ON_HOST: &str = "Answered on the CodeBot host.";
 pub const REQUEST_INACTIVE: &str = "This request is no longer active.";
-const ONLY_REQUESTER: &str = "Only {user} can do this. The OpenBot Code host can also answer.";
-pub const HOST_ONLY: &str = "Only the OpenBot Code host can answer this request.";
+const ONLY_REQUESTER: &str = "Only {user} can do this. The CodeBot host can also answer.";
+pub const HOST_ONLY: &str = "Only the CodeBot host can answer this request.";
 const FILES_SKIPPED: &str = "Some files were not sent: {names}.";
 pub const WHATSAPP_NOT_DELIVERED: &str =
     "WhatsApp did not accept this answer, so the person did not get it.";

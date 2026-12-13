@@ -23,7 +23,7 @@ const HAPTIC_THROTTLE: Duration = Duration::from_millis(300);
 const HAPTIC_SECOND_TAP: Duration = Duration::from_millis(40);
 pub const TOPMOST_CHECK_MS: u64 = 2000;
 /// `error.backend.windowUnavailable`.
-pub const TEXT_WINDOW_UNAVAILABLE: &str = "The OpenBot Code window is unavailable.";
+pub const TEXT_WINDOW_UNAVAILABLE: &str = "The CodeBot window is unavailable.";
 /// `menu.hideDynamicIsland`.
 pub const TEXT_HIDE_ISLAND: &str = "Hide Dynamic Island";
 
@@ -408,7 +408,7 @@ impl Host for TauriHost<'_> {
         let label = spec.label.clone();
         // Test mode: the web data store of the data folder, as for the main window (`web_data`).
         let mut builder = crate::web_data::apply(self.app, WebviewWindowBuilder::new(self.app, &spec.label, url))
-            .title(if pip { pip::TITLE } else { "OpenBot Code" })
+            .title(if pip { pip::TITLE } else { "CodeBot" })
             .decorations(false)
             .resizable(pip)
             .maximizable(false)

@@ -16,12 +16,12 @@ Research date: 2026-12-07. "Unverified" marks a point that no test here confirme
 | Administrator prompt (UAC) | Yes, with the service | Not applicable | Not applicable |
 | Sign-in screen while you stay signed in (Switch User) | Yes, with the service | Yes, with the login window agent (unverified on a real Mac) | No |
 | After a restart or a sign-out | No | No | No |
-| Disk encryption unlock before boot (BitLocker PIN, FileVault) | No | No in OpenBot Code; macOS 26+ on Apple silicon can unlock FileVault over SSH | No |
+| Disk encryption unlock before boot (BitLocker PIN, FileVault) | No | No in CodeBot; macOS 26+ on Apple silicon can unlock FileVault over SSH | No |
 
 The limit in the last two rows is the same for every OS: the app is a per-user program, and the Team API
 host, the Signal connection and the WebRTC path run inside it. After a restart or a sign-out, no
-OpenBot Code process runs, so nothing answers a remote connection. Chrome Remote Desktop solves this
-with a separate host program that runs as a system service. Doing the same for OpenBot Code means
+CodeBot process runs, so nothing answers a remote connection. Chrome Remote Desktop solves this
+with a separate host program that runs as a system service. Doing the same for CodeBot means
 running the host (Team API, Signal, WebRTC) without a signed-in user. That is a much larger change and
 is not part of this work.
 
@@ -49,7 +49,7 @@ that session, and starts `sunshine.exe` with `CreateProcessAsUser` on `winsta0\d
 `WTS_CONSOLE_CONNECT` it restarts Sunshine in the new console session. Sunshine then follows the input
 desktop (`OpenInputDesktop` + `SetThreadDesktop`) and captures the secure desktop with DXGI.
 
-What OpenBot Code does (`resources/remote-desktop-service/windows/RemoteDesktopService.cs`):
+What CodeBot does (`resources/remote-desktop-service/windows/RemoteDesktopService.cs`):
 
 - The service `OpenBotCodeRemoteDesktop` runs as LocalSystem, start type "demand". It is installed in
   `%ProgramFiles%\OpenBot Code Remote Desktop` with a copy of the Sunshine runtime, so a normal user
@@ -93,15 +93,15 @@ Facts from Apple (Developer Technical Support, forum thread
   On a Mac with Apple silicon and macOS 26 or later, "FileVault can be unlocked over SSH after a
   restart if Remote Login is turned on and a network connection is available"
   ([Apple Platform Security](https://support.apple.com/guide/security/sec8447f5049/web)). That is
-  Apple's SSH, not OpenBot Code. `fdesetup authrestart` skips the unlock for one planned restart.
+  Apple's SSH, not CodeBot. `fdesetup authrestart` skips the unlock for one planned restart.
   Parsec documents that its login screen access needs FileVault off.
 - The normal lock screen belongs to the signed-in session. The current app refuses a remote session
   while the Mac is locked (`error.remote.macScreenLocked`), because capture from the session does not
   give a usable lock screen. Chrome Remote Desktop moves to the login window with a private API
-  (`SACSwitchToLoginWindow`); OpenBot Code does not use private APIs. So the plain lock screen stays out
+  (`SACSwitchToLoginWindow`); CodeBot does not use private APIs. So the plain lock screen stays out
   of reach.
 
-What OpenBot Code does:
+What CodeBot does:
 
 - An agent `app.openbotcode.remote-desktop.loginwindow` in `/Library/LaunchAgents` with
   `LimitLoadToSessionType = LoginWindow`. It runs a root-owned copy of Sunshine in

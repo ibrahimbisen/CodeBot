@@ -995,11 +995,11 @@
    "safe": true
   },
   {
-   "message": "Update OpenBot Code Mobile or the desktop app before connecting.",
+   "message": "Update CodeBot Mobile or the desktop app before connecting.",
    "safe": true
   },
   {
-   "message": "Update OpenBot Code on the host before connecting.",
+   "message": "Update CodeBot on the host before connecting.",
    "safe": true
   },
   {
@@ -1011,7 +1011,7 @@
    "safe": true
   },
   {
-   "message": "Signal and this app do not agree on the connection protocol. Update OpenBot Code, then try again.",
+   "message": "Signal and this app do not agree on the connection protocol. Update CodeBot, then try again.",
    "safe": true
   },
   {
@@ -1031,11 +1031,11 @@
    "safe": true
   },
   {
-   "message": "This computer cannot reach the OpenBot Code connection service. Check its internet connection. OpenBot Code connects again automatically.",
+   "message": "This computer cannot reach the CodeBot connection service. Check its internet connection. CodeBot connects again automatically.",
    "safe": true
   },
   {
-   "message": "The server did not answer in time. OpenBot Code connects again automatically.",
+   "message": "The server did not answer in time. CodeBot connects again automatically.",
    "safe": true
   },
   {
@@ -1047,11 +1047,11 @@
    "safe": true
   },
   {
-   "message": "OpenBot Code could not reach the OpenBot Code service. Check your connection.",
+   "message": "CodeBot could not reach the CodeBot service. Check your connection.",
    "safe": true
   },
   {
-   "message": "The OpenBot Code service did not answer in time. Try again.",
+   "message": "The CodeBot service did not answer in time. Try again.",
    "safe": true
   },
   {
@@ -1071,7 +1071,7 @@
    "safe": true
   },
   {
-   "message": "This host is no longer registered with the OpenBot Code service.",
+   "message": "This host is no longer registered with the CodeBot service.",
    "safe": true
   },
   {
@@ -1087,15 +1087,15 @@
    "safe": true
   },
   {
-   "message": "Remote connections are not set up on this OpenBot Code service.",
+   "message": "Remote connections are not set up on this CodeBot service.",
    "safe": true
   },
   {
-   "message": "OpenBot Code cannot verify this server because its security key is missing or changed. Ask the server owner to check the server.",
+   "message": "CodeBot cannot verify this server because its security key is missing or changed. Ask the server owner to check the server.",
    "safe": true
   },
   {
-   "message": "OpenBot Code could not start the connection to this server. If this continues, quit OpenBot Code and open it again.",
+   "message": "CodeBot could not start the connection to this server. If this continues, quit CodeBot and open it again.",
    "safe": true
   },
   {
@@ -1207,11 +1207,11 @@
    "safe": false
   },
   {
-   "message": "Update OpenBot Code Mobile or the desktop app before connecting. ",
+   "message": "Update CodeBot Mobile or the desktop app before connecting. ",
    "safe": false
   },
   {
-   "message": "Update OpenBot Code on the host before connecting. ",
+   "message": "Update CodeBot on the host before connecting. ",
    "safe": false
   },
   {
@@ -1223,7 +1223,7 @@
    "safe": false
   },
   {
-   "message": "Signal and this app do not agree on the connection protocol. Update OpenBot Code, then try again. ",
+   "message": "Signal and this app do not agree on the connection protocol. Update CodeBot, then try again. ",
    "safe": false
   },
   {
@@ -1243,11 +1243,11 @@
    "safe": false
   },
   {
-   "message": "This computer cannot reach the OpenBot Code connection service. Check its internet connection. OpenBot Code connects again automatically. ",
+   "message": "This computer cannot reach the CodeBot connection service. Check its internet connection. CodeBot connects again automatically. ",
    "safe": false
   },
   {
-   "message": "The server did not answer in time. OpenBot Code connects again automatically. ",
+   "message": "The server did not answer in time. CodeBot connects again automatically. ",
    "safe": false
   },
   {
@@ -1259,11 +1259,11 @@
    "safe": false
   },
   {
-   "message": "OpenBot Code could not reach the OpenBot Code service. Check your connection. ",
+   "message": "CodeBot could not reach the CodeBot service. Check your connection. ",
    "safe": false
   },
   {
-   "message": "The OpenBot Code service did not answer in time. Try again. ",
+   "message": "The CodeBot service did not answer in time. Try again. ",
    "safe": false
   },
   {
@@ -1283,7 +1283,7 @@
    "safe": false
   },
   {
-   "message": "This host is no longer registered with the OpenBot Code service. ",
+   "message": "This host is no longer registered with the CodeBot service. ",
    "safe": false
   },
   {
@@ -1299,43 +1299,43 @@
    "safe": false
   },
   {
-   "message": "Remote connections are not set up on this OpenBot Code service. ",
+   "message": "Remote connections are not set up on this CodeBot service. ",
    "safe": false
   },
   {
-   "message": "OpenBot Code cannot verify this server because its security key is missing or changed. Ask the server owner to check the server. ",
+   "message": "CodeBot cannot verify this server because its security key is missing or changed. Ask the server owner to check the server. ",
    "safe": false
   },
   {
-   "message": "OpenBot Code could not start the connection to this server. If this continues, quit OpenBot Code and open it again. ",
+   "message": "CodeBot could not start the connection to this server. If this continues, quit CodeBot and open it again. ",
    "safe": false
   },
   {
-   "message": "Too many connection attempts. OpenBot Code tries again in 7 seconds.",
+   "message": "Too many connection attempts. CodeBot tries again in 7 seconds.",
    "safe": true
   },
   {
-   "message": "Too many connection attempts. OpenBot Code tries again in 123456 seconds.",
+   "message": "Too many connection attempts. CodeBot tries again in 123456 seconds.",
    "safe": true
   },
   {
-   "message": "Too many connection attempts. OpenBot Code tries again in 1234567 seconds.",
+   "message": "Too many connection attempts. CodeBot tries again in 1234567 seconds.",
    "safe": false
   },
   {
-   "message": "Too many connection attempts. OpenBot Code tries again in  seconds.",
+   "message": "Too many connection attempts. CodeBot tries again in  seconds.",
    "safe": false
   },
   {
-   "message": "Too many connection attempts. OpenBot Code tries again in -1 seconds.",
+   "message": "Too many connection attempts. CodeBot tries again in -1 seconds.",
    "safe": false
   },
   {
-   "message": "Too many connection attempts. OpenBot Code tries again in 1.5 seconds.",
+   "message": "Too many connection attempts. CodeBot tries again in 1.5 seconds.",
    "safe": false
   },
   {
-   "message": "Too many connection attempts. OpenBot Code tries again in ٣ seconds.",
+   "message": "Too many connection attempts. CodeBot tries again in ٣ seconds.",
    "safe": false
   },
   {

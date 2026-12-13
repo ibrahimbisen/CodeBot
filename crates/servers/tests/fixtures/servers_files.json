@@ -2457,7 +2457,7 @@
           ],
           "outcome": {
             "error": {
-              "message": "This server cannot keep your own notification level for each agent. Update OpenBot Code on the computer that runs it.",
+              "message": "This server cannot keep your own notification level for each agent. Update CodeBot on the computer that runs it.",
               "reference": null
             }
           },
@@ -2480,7 +2480,7 @@
           ],
           "outcome": {
             "error": {
-              "message": "This server cannot keep your own notification level for each agent. Update OpenBot Code on the computer that runs it.",
+              "message": "This server cannot keep your own notification level for each agent. Update CodeBot on the computer that runs it.",
               "reference": null
             }
           },

@@ -196,8 +196,8 @@ JS `trim` removes U+FEFF and keeps U+0085; Rust `str::trim` keeps U+FEFF and rem
 ### #8 FIXED (low): damaged team file message lacks the path
 
 - Where: `store.rs:818,832` `parse_loaded("the team server file", ...)`.
-- Expected (TS `parseStoredJson(this.#path, ...)`): "OpenBot Code cannot read /path/team-server.json. The file is
-  damaged." Actual: "OpenBot Code cannot read the team server file. The file is damaged." (`team:host.open` path).
+- Expected (TS `parseStoredJson(this.#path, ...)`): "CodeBot cannot read /path/team-server.json. The file is
+  damaged." Actual: "CodeBot cannot read the team server file. The file is damaged." (`team:host.open` path).
 - Test: `qa_host.rs` `the_damaged_file_message_names_the_file`.
 
 ### #5 FIXED (low): error text at the end of the JS date range

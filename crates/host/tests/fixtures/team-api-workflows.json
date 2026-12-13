@@ -1568,7 +1568,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"This server does not support workflows. Update OpenBot Code on the computer that runs it.\"}\n"
+      "responseBody": "{\"error\":\"This server does not support workflows. Update CodeBot on the computer that runs it.\"}\n"
     },
     {
       "name": "GET of the list route",
@@ -2555,7 +2555,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"This server does not support workflows. Update OpenBot Code on the computer that runs it.\"}\n"
+      "responseBody": "{\"error\":\"This server does not support workflows. Update CodeBot on the computer that runs it.\"}\n"
     },
     {
       "name": "keep a picture",
@@ -2745,7 +2745,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"This server does not support workflows. Update OpenBot Code on the computer that runs it.\"}\n"
+      "responseBody": "{\"error\":\"This server does not support workflows. Update CodeBot on the computer that runs it.\"}\n"
     },
     {
       "name": "step settings",
@@ -2897,7 +2897,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"This server does not support workflows. Update OpenBot Code on the computer that runs it.\"}\n"
+      "responseBody": "{\"error\":\"This server does not support workflows. Update CodeBot on the computer that runs it.\"}\n"
     },
     {
       "name": "folders without the capability",

@@ -724,7 +724,7 @@
       "replyThreadId": "T1"
      },
      {
-      "text": "No agent can answer here yet. In OpenBot Code, open Marketplace > Apps > Telegram and click Add agent."
+      "text": "No agent can answer here yet. In CodeBot, open Marketplace > Apps > Telegram and click Add agent."
      }
     ],
     [
@@ -1455,7 +1455,7 @@
       "replyThreadId": "T1"
      },
      {
-      "text": "OpenBot Code asks for approval to continue.\n**Run a command**\n```\nrm -rf build\n/repo\n```",
+      "text": "CodeBot asks for approval to continue.\n**Run a command**\n```\nrm -rf build\n/repo\n```",
       "buttons": [
        {
         "action": "accept",
@@ -1483,7 +1483,7 @@
       "replyThreadId": "T1"
      },
      "U2",
-     "Only <@U1> can do this. The OpenBot Code host can also answer.",
+     "Only <@U1> can do this. The CodeBot host can also answer.",
      null
     ],
     [
@@ -1503,7 +1503,7 @@
      },
      "m1",
      {
-      "text": "OpenBot Code asks for approval to continue.\n**Run a command**\n```\nrm -rf build\n/repo\n```\nApproved by <@U1>."
+      "text": "CodeBot asks for approval to continue.\n**Run a command**\n```\nrm -rf build\n/repo\n```\nApproved by <@U1>."
      }
     ],
     [
@@ -1730,7 +1730,7 @@
      },
      "m1",
      {
-      "text": "Teammate Helper asks for approval to continue.\n**Change files**\n```\nupdate the docs\n```\nAnswered on the OpenBot Code host."
+      "text": "Teammate Helper asks for approval to continue.\n**Change files**\n```\nupdate the docs\n```\nAnswered on the CodeBot host."
      }
     ],
     [
@@ -1744,7 +1744,7 @@
       "replyThreadId": "T1"
      },
      {
-      "text": "OpenBot Code asks for approval to continue.\n**Get more permissions**\n```\n/repo\n```",
+      "text": "CodeBot asks for approval to continue.\n**Get more permissions**\n```\n/repo\n```",
       "buttons": [
        {
         "action": "accept",
@@ -1772,7 +1772,7 @@
       "replyThreadId": "T1"
      },
      "U1",
-     "Only the OpenBot Code host can answer this request.",
+     "Only the CodeBot host can answer this request.",
      null
     ],
     [
@@ -1787,7 +1787,7 @@
      },
      "m2",
      {
-      "text": "OpenBot Code asks for approval to continue.\n**Get more permissions**\n```\n/repo\n```\nAnswered on the OpenBot Code host."
+      "text": "CodeBot asks for approval to continue.\n**Get more permissions**\n```\n/repo\n```\nAnswered on the CodeBot host."
      }
     ],
     [
@@ -1941,7 +1941,7 @@
       "replyThreadId": "T1"
      },
      {
-      "text": "OpenBot Code asks for approval to continue.\n**Run a command**\n```\nrm -rf build\n/repo\n```",
+      "text": "CodeBot asks for approval to continue.\n**Run a command**\n```\nrm -rf build\n/repo\n```",
       "buttons": [
        {
         "action": "accept",
@@ -1975,7 +1975,7 @@
      },
      "m1",
      {
-      "text": "OpenBot Code asks for approval to continue.\n**Run a command**\n```\nrm -rf build\n/repo\n```\nThis request is no longer active."
+      "text": "CodeBot asks for approval to continue.\n**Run a command**\n```\nrm -rf build\n/repo\n```\nThis request is no longer active."
      }
     ],
     [
@@ -2166,7 +2166,7 @@
       "replyThreadId": "T1"
      },
      "U2",
-     "Only <@U1> can do this. The OpenBot Code host can also answer.",
+     "Only <@U1> can do this. The CodeBot host can also answer.",
      null
     ],
     [
@@ -2605,7 +2605,7 @@
      },
      "m2",
      {
-      "text": "OpenBot Code finished without a written answer."
+      "text": "CodeBot finished without a written answer."
      }
     ],
     [
@@ -5569,11 +5569,11 @@
   },
   {
    "key": "status.messaging.failed",
-   "text": "OpenBot Code could not finish this request. The OpenBot Code host has the details."
+   "text": "CodeBot could not finish this request. The CodeBot host has the details."
   },
   {
    "key": "status.messaging.noAnswer",
-   "text": "OpenBot Code finished without a written answer."
+   "text": "CodeBot finished without a written answer."
   },
   {
    "key": "status.messaging.stopped",
@@ -5585,23 +5585,23 @@
   },
   {
    "key": "status.messaging.noAgent",
-   "text": "No agent can answer here yet. Add the Slack Orchestrator in OpenBot Code."
+   "text": "No agent can answer here yet. Add the Slack Orchestrator in CodeBot."
   },
   {
    "key": "status.messaging.discordNoAgent",
-   "text": "No agent can answer here yet. Add the Discord Orchestrator in OpenBot Code."
+   "text": "No agent can answer here yet. Add the Discord Orchestrator in CodeBot."
   },
   {
    "key": "status.messaging.telegramNoAgent",
-   "text": "No agent can answer here yet. In OpenBot Code, open Marketplace > Apps > Telegram and click Add agent."
+   "text": "No agent can answer here yet. In CodeBot, open Marketplace > Apps > Telegram and click Add agent."
   },
   {
    "key": "status.messaging.whatsappNoAgent",
-   "text": "No agent can answer here yet. Add the WhatsApp Orchestrator in OpenBot Code."
+   "text": "No agent can answer here yet. Add the WhatsApp Orchestrator in CodeBot."
   },
   {
    "key": "status.messaging.approvalTitle",
-   "text": "OpenBot Code asks for approval to continue."
+   "text": "CodeBot asks for approval to continue."
   },
   {
    "key": "status.messaging.approvalTitleTeammate",
@@ -5637,7 +5637,7 @@
   },
   {
    "key": "status.messaging.answeredOnHost",
-   "text": "Answered on the OpenBot Code host."
+   "text": "Answered on the CodeBot host."
   },
   {
    "key": "status.messaging.requestInactive",
@@ -5645,11 +5645,11 @@
   },
   {
    "key": "status.messaging.onlyRequester",
-   "text": "Only @U1 can do this. The OpenBot Code host can also answer."
+   "text": "Only @U1 can do this. The CodeBot host can also answer."
   },
   {
    "key": "status.messaging.hostOnly",
-   "text": "Only the OpenBot Code host can answer this request."
+   "text": "Only the CodeBot host can answer this request."
   },
   {
    "key": "status.messaging.filesSkipped",

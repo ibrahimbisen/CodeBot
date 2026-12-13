@@ -2,7 +2,7 @@
 //! `tests/parity.rs` checks each against `sourceText` of the recorded TypeScript.
 
 /// `error.app.notReady`.
-pub const NOT_READY: &str = "OpenBot Code is not ready.";
+pub const NOT_READY: &str = "CodeBot is not ready.";
 /// `error.messaging.notConnected`.
 pub const SLACK_NOT_CONNECTED: &str = "This Slack workspace is not connected.";
 /// `error.messaging.discordNotConnected`.
@@ -21,19 +21,19 @@ pub const TELEGRAM_UNSUPPORTED: &str = "This computer cannot connect to Telegram
 pub const WHATSAPP_UNSUPPORTED: &str = "This computer cannot connect to WhatsApp.";
 /// `error.messaging.relayUnavailable`.
 pub const SLACK_RELAY_UNAVAILABLE: &str =
-    "OpenBot Code cannot receive Slack events on this computer. Sign in, give this computer a name, and try again.";
+    "CodeBot cannot receive Slack events on this computer. Sign in, give this computer a name, and try again.";
 /// `error.messaging.discordRelayUnavailable`.
 pub const DISCORD_RELAY_UNAVAILABLE: &str =
-    "OpenBot Code cannot receive Discord events on this computer. Sign in, give this computer a name, and try again.";
+    "CodeBot cannot receive Discord events on this computer. Sign in, give this computer a name, and try again.";
 /// `error.messaging.discordRolesUnsupported`.
-pub const DISCORD_ROLES_UNSUPPORTED: &str = "OpenBot Code cannot list Discord roles yet. Try again later.";
+pub const DISCORD_ROLES_UNSUPPORTED: &str = "CodeBot cannot list Discord roles yet. Try again later.";
 /// `error.messaging.telegramRelayUnavailable`.
 pub const TELEGRAM_RELAY_UNAVAILABLE: &str =
-    "OpenBot Code cannot reach Telegram on this computer. Sign in, give this computer a name, and try again.";
+    "CodeBot cannot reach Telegram on this computer. Sign in, give this computer a name, and try again.";
 /// `error.messaging.telegramRelayUnreachable`.
-pub const TELEGRAM_RELAY_UNREACHABLE: &str = "OpenBot Code cannot connect to its service from this computer. Check the internet connection, VPN, proxy, or firewall, and try again.";
+pub const TELEGRAM_RELAY_UNREACHABLE: &str = "CodeBot cannot connect to its service from this computer. Check the internet connection, VPN, proxy, or firewall, and try again.";
 /// `error.messaging.telegramServiceUnavailable`.
-pub const TELEGRAM_SERVICE_UNAVAILABLE: &str = "OpenBot Code cannot connect Telegram now. Try again later.";
+pub const TELEGRAM_SERVICE_UNAVAILABLE: &str = "CodeBot cannot connect Telegram now. Try again later.";
 /// `error.provider.credentialFileTooLarge`.
 pub const CREDENTIAL_FILE_TOO_LARGE: &str = "The provider credential file is too large.";
 /// `error.provider.credentialFileUnreadable`.
@@ -42,15 +42,15 @@ pub const CREDENTIAL_FILE_UNREADABLE: &str = "The provider credential file is un
 pub const INTEGRATIONS_SECTION: &str = "Integrations";
 /// `status.messaging.telegramLinked` (`{bot}`).
 pub const TELEGRAM_LINKED: &str =
-    "OpenBot Code is connected to this chat. Mention {bot} or reply to a message of OpenBot Code to ask the agents.";
+    "CodeBot is connected to this chat. Mention {bot} or reply to a message of CodeBot to ask the agents.";
 
 /// `error.team.connectorsUnsupported`: the remote server has no connectors routes.
 pub const CONNECTORS_UNSUPPORTED: &str =
-    "This server cannot manage its connections from here. Update OpenBot Code on the host.";
+    "This server cannot manage its connections from here. Update CodeBot on the host.";
 /// `error.team.discordAccessUnsupported`.
-pub const DISCORD_ACCESS_UNSUPPORTED: &str = "This server cannot set Discord roles. Update OpenBot Code on it.";
+pub const DISCORD_ACCESS_UNSUPPORTED: &str = "This server cannot set Discord roles. Update CodeBot on it.";
 /// `error.team.connectorPageRefused`: a remote server sent a page that is not a platform's install page.
-pub const CONNECTOR_PAGE_REFUSED: &str = "The server sent a page that OpenBot Code does not open.";
+pub const CONNECTOR_PAGE_REFUSED: &str = "The server sent a page that CodeBot does not open.";
 /// `status.messaging.whatsappOrchestratorName`.
 pub const WHATSAPP_ORCHESTRATOR_NAME: &str = "WhatsApp Orchestrator";
 /// `status.messaging.whatsappOrchestratorTitle`.

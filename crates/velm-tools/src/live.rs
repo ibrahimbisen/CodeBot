@@ -281,7 +281,7 @@ fn board_failure(id: &str, error: CallError) -> Failure {
 fn unreadable(id: &str, error: &DocError) -> Failure {
     match error {
         DocError::UnsupportedSchema { .. } => Failure::new(format!(
-            "The board \"{id}\" was saved by a newer Velm than these tools understand, so they cannot change it. Update Open Bot Code."
+            "The board \"{id}\" was saved by a newer Velm than these tools understand, so they cannot change it. Update CodeBot."
         )),
         other => Failure::new(format!("The board \"{id}\" could not be read ({other}).")),
     }

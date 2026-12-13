@@ -98,7 +98,7 @@ describe("direct mode in the connect dialog", () => {
       expect(t.connect).toHaveBeenCalledWith({ platform: "discord", botToken: "discord-token", place: "2" }),
     );
     await waitFor(() => expect(onDirectConnected).toHaveBeenCalledWith("2"));
-    expect(await screen.findByText("Connected. OpenBot Code is loading the connection.")).toBeInTheDocument();
+    expect(await screen.findByText("Connected. CodeBot is loading the connection.")).toBeInTheDocument();
     expect(screen.queryByLabelText("Bot token")).not.toBeInTheDocument();
   });
 
@@ -125,7 +125,7 @@ describe("direct mode in the connect dialog", () => {
     await typeInto("Bot token", "token");
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The platform asked OpenBot Code to wait.");
+    expect(alert).toHaveTextContent("The platform asked CodeBot to wait.");
     expect(alert).toHaveTextContent("Discord asked to wait 30 seconds.");
   });
 
@@ -168,7 +168,7 @@ describe("direct mode in the connect dialog", () => {
     await waitFor(() =>
       expect(t.probe).toHaveBeenCalledWith({ platform: "slack", botToken: "xoxb-1", appToken: "xapp-1" }),
     );
-    expect(await screen.findByText("OpenBot Code connects to the workspace Acme.")).toBeInTheDocument();
+    expect(await screen.findByText("CodeBot connects to the workspace Acme.")).toBeInTheDocument();
     expect(
       screen.getByText(/The app does not have these scopes: files:write and reactions:write\./),
     ).toBeInTheDocument();
@@ -181,7 +181,7 @@ describe("direct mode in the connect dialog", () => {
     await waitFor(() => expect(onDirectConnected).toHaveBeenCalledWith("T1"));
   });
 
-  it("goes back to the OpenBot Code app, and shows no direct mode without the control", async () => {
+  it("goes back to the CodeBot app, and shows no direct mode without the control", async () => {
     const t = control([]);
     discordDialog(t.direct);
     fireEvent.click(await screen.findByRole("button", { name: "Use my own bot" }));
@@ -239,7 +239,7 @@ describe("direct mode in the connect dialog", () => {
     await waitFor(() =>
       expect(t.connect).toHaveBeenCalledWith({ platform: "telegram", botToken: "123:abc", place: "-100" }),
     );
-    expect(await screen.findByText("Connected. OpenBot Code is loading the connection.")).toBeInTheDocument();
+    expect(await screen.findByText("Connected. CodeBot is loading the connection.")).toBeInTheDocument();
   });
 });
 
@@ -269,9 +269,7 @@ describe("direct connections in the panel", () => {
 
   it("says that a direct connection runs without the service", async () => {
     panel([connection({ mode: "direct" })], undefined);
-    expect(
-      await screen.findByText("Your own bot. No message goes through the OpenBot Code service."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Your own bot. No message goes through the CodeBot service.")).toBeInTheDocument();
   });
 
   it("asks for a new token when the platform refused the token of a direct connection", async () => {

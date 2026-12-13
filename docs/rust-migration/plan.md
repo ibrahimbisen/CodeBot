@@ -1,4 +1,4 @@
-# Open Bot Code: Rust migration plan
+# CodeBot: Rust migration plan
 
 Basis: repo read-only survey (CLAUDE.md, architecture-digest, grep of Electron-only APIs, LOC counts) and a short web check on Tauri 2. LOC are rough (include tests unless noted). "Unverified" marks things I did not confirm.
 

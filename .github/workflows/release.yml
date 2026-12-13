@@ -67,7 +67,7 @@ jobs:
           gh release create "v$VERSION" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "OpenBot Code v$VERSION" \
+            --title "CodeBot v$VERSION" \
             --generate-notes \
             --draft
 
@@ -518,7 +518,7 @@ jobs:
             --app "$bundle/OpenBot Code.app" \
             --updater-archive "$bundle/OpenBot Code.app.tar.gz" \
             --version "$VERSION" \
-            --notes "OpenBot Code v$VERSION" \
+            --notes "CodeBot v$VERSION" \
             --out dist-tauri
 
       - name: Keep the dry run files

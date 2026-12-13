@@ -6,7 +6,7 @@ import type { VelmBoard } from "./velm-embed-protocol";
 import type { VelmHost, VelmHostStatus, VelmPort } from "./velm-port";
 import { listenToVelmHost, takeVelmBoardRequest, velmHostStatus } from "./velm-requests";
 
-const MAC: AppInfo = { name: "OpenBot Code", version: "1.0.0", platform: "darwin", variant: "production" };
+const MAC: AppInfo = { name: "CodeBot", version: "1.0.0", platform: "darwin", variant: "production" };
 const LINUX: AppInfo = { ...MAC, platform: "linux" };
 const stops: (() => void)[] = [];
 

@@ -38,8 +38,8 @@ fn source_text(key: &str) -> String {
     match key {
         "error.agent.screenCaptureDisplayMissing" => "That display is not connected now. Call list_capture_sources to get the current display ids.",
         "error.agent.screenCaptureFailed" => "The screen capture failed. Try again.",
-        "error.agent.screenCaptureListPermission" => "OpenBot Code does not have the Screen Recording permission yet, so it cannot list the windows. To capture a display, call capture_screen with target screen. The user approves the capture first, and then macOS can ask the user for the permission.",
-        "error.agent.screenCapturePermissionMissing" => "OpenBot Code does not have the Screen Recording permission. Ask the user to open System Settings > Privacy & Security > Screen & System Audio Recording, turn on OpenBot Code, then quit and open OpenBot Code again.",
+        "error.agent.screenCaptureListPermission" => "CodeBot does not have the Screen Recording permission yet, so it cannot list the windows. To capture a display, call capture_screen with target screen. The user approves the capture first, and then macOS can ask the user for the permission.",
+        "error.agent.screenCapturePermissionMissing" => "CodeBot does not have the Screen Recording permission. Ask the user to open System Settings > Privacy & Security > Screen & System Audio Recording, turn on CodeBot, then quit and open CodeBot again.",
         "error.agent.screenCaptureRegionOutside" => "The region is not inside one display. Use desktop points inside the bounds of one display from list_capture_sources.",
         "error.agent.screenCaptureWindowMissing" => "That window is not open now. Call list_capture_sources to get the current window ids.",
         _ => key,

@@ -1,7 +1,7 @@
 import { defineMessages } from "../../message";
 
 export const messages = defineMessages("conversation", {
-  "conversation.globalSearch.title": "Search OpenBot Code",
+  "conversation.globalSearch.title": "Search CodeBot",
   "conversation.globalSearch.filter": "Filter results",
   "conversation.globalSearch.tab.all": "All",
   "conversation.globalSearch.tab.messages": "Messages",
@@ -113,7 +113,7 @@ export const messages = defineMessages("conversation", {
   "conversation.threads.error.start": "Could not start the thread.",
   "conversation.threads.error.branch": "Could not branch the chat.",
   "conversation.threads.error.send": "Could not send the message to the thread.",
-  "conversation.threads.error.files": "This server does not take files in a thread. Update OpenBot Code on it.",
+  "conversation.threads.error.files": "This server does not take files in a thread. Update CodeBot on it.",
   "conversation.threads.error.stop": "Could not stop the thread.",
   "conversation.threads.error.archive": "Could not archive the thread.",
   "conversation.threads.error.restore": "Could not restore the thread.",

@@ -107,7 +107,7 @@ pub fn open_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         return Ok(window);
     }
     // Its place and size: the saved bounds back on their display, else 1200x820 on the pointer's display (`features`).
-    let builder = crate::features::main_window_builder(app, builder(app, MAIN_LABEL, "").title("OpenBot Code"));
+    let builder = crate::features::main_window_builder(app, builder(app, MAIN_LABEL, "").title("CodeBot"));
     // Test mode: the `SPIKE_EVAL_FILE` script runs when the main page has finished loading.
     let script = eval_script(test_mode(), std::env::var_os("SPIKE_EVAL_FILE"));
     let builder = match script {
@@ -177,7 +177,7 @@ pub fn open_chat_window(app: &AppHandle, server_id: &str, agent_id: &str) -> tau
     }
     let query = format!("&window=chat&server={}&agent={}", encode(server_id), encode(agent_id));
     let window = builder(app, &label, &query)
-        .title("OpenBot Code")
+        .title("CodeBot")
         .inner_size(560.0, 760.0)
         .min_inner_size(380.0, 480.0)
         .build()?;

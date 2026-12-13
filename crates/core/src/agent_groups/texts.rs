@@ -14,7 +14,7 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     // `mcpServers` (`mcp_servers`).
     ("error.team.mcpAccessStale", "Someone changed the access to this MCP server. Make your change again."),
     ("error.mcp.unsupported", "MCP servers are not supported by this server."),
-    ("error.mcp.signInOnHost", "Sign-in to an MCP server works only in OpenBot Code on the host computer."),
+    ("error.mcp.signInOnHost", "Sign-in to an MCP server works only in CodeBot on the host computer."),
     (
         "error.mcp.signInPageOnServer",
         "This sign-in page opens only on the server. Ask an owner or admin of the server to sign in.",
@@ -23,7 +23,7 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
         "error.mcp.signInPageOnServerSwitch",
         "This sign-in page opens only on the server. Switch to this server, then choose Sign in again.",
     ),
-    ("error.mcp.signInAppUnsupported", "This server does not support sign-in apps. Update OpenBot Code on the host."),
+    ("error.mcp.signInAppUnsupported", "This server does not support sign-in apps. Update CodeBot on the host."),
     ("error.mcp.relayEnded", "This sign-in ended. Start it again."),
     ("error.mcp.signInLinkNotReady", "The sign-in page is not open yet. Try again in a moment."),
     (
@@ -44,23 +44,23 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ("error.attachment.previewTooLarge", "The file exceeds the 100 MB limit."),
     (
         "error.attachment.mediaUnsupported",
-        "This server does not support MP3 or MOV attachments. Update OpenBot Code on the host and retry.",
+        "This server does not support MP3 or MOV attachments. Update CodeBot on the host and retry.",
     ),
     (
         "error.attachment.emlUnsupported",
-        "This server does not support EML attachments. Update OpenBot Code on the host and retry.",
+        "This server does not support EML attachments. Update CodeBot on the host and retry.",
     ),
     (
         "error.attachment.zipUnsupported",
-        "This server does not support ZIP attachments. Update OpenBot Code on the host and retry.",
+        "This server does not support ZIP attachments. Update CodeBot on the host and retry.",
     ),
     (
         "error.attachment.mp4Unsupported",
-        "This server does not support MP4 attachments. Update OpenBot Code on the host and retry.",
+        "This server does not support MP4 attachments. Update CodeBot on the host and retry.",
     ),
     (
         "error.attachment.svgUnsupported",
-        "This server does not support SVG attachments. Update OpenBot Code on the host and retry.",
+        "This server does not support SVG attachments. Update CodeBot on the host and retry.",
     ),
 ];
 

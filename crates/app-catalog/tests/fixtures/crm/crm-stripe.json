@@ -196,7 +196,7 @@
    },
    "outcome": {
     "error": {
-     "message": "Stripe sent an answer that OpenBot Code cannot read. Try again later.",
+     "message": "Stripe sent an answer that CodeBot cannot read. Try again later.",
      "reference": "code/refused"
     }
    },
@@ -232,7 +232,7 @@
    },
    "outcome": {
     "error": {
-     "message": "OpenBot Code cannot connect to Stripe. Check the internet connection.",
+     "message": "CodeBot cannot connect to Stripe. Check the internet connection.",
      "reference": "code/refused"
     }
    },
@@ -276,7 +276,7 @@
    },
    "outcome": {
     "error": {
-     "message": "Stripe sent an answer that OpenBot Code cannot read. Try again later.",
+     "message": "Stripe sent an answer that CodeBot cannot read. Try again later.",
      "reference": "code/refused"
     }
    },

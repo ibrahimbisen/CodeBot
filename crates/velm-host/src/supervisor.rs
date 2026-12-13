@@ -540,7 +540,7 @@ impl Actor {
                     }
                 }
                 Err(files::LockError::InUse) => {
-                    let message = format!("Another Open Bot Code uses the Velm folder {}.", dir.display());
+                    let message = format!("Another CodeBot uses the Velm folder {}.", dir.display());
                     return Err((Problem::new(Code::VelmDataInUse, message), true));
                 }
                 Err(files::LockError::Io(e)) => {

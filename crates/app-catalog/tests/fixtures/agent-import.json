@@ -22,7 +22,7 @@
     },
     {
       "name": "stage notExport",
-      "error": "codebot-import.json is not an OpenBot Code agent export.",
+      "error": "codebot-import.json is not an CodeBot agent export.",
       "log": []
     },
     {

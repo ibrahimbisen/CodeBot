@@ -351,7 +351,7 @@
       },
       "outcome": {
         "toolCount": 0,
-        "error": "The server stopped before it answered. Run the command in a terminal to see its error. This command runs the mcp-remote bridge. Choose Streamable HTTP with the URL https://mcp.example.com/x instead, and OpenBot Code signs you in.",
+        "error": "The server stopped before it answered. Run the command in a terminal to see its error. This command runs the mcp-remote bridge. Choose Streamable HTTP with the URL https://mcp.example.com/x instead, and CodeBot signs you in.",
         "tools": [],
         "needs": null
       }
@@ -725,7 +725,7 @@
       "place": "host",
       "outcome": {
         "toolCount": 0,
-        "error": "This server asks for a sign-in. Sign in to it in OpenBot Code on the host computer.",
+        "error": "This server asks for a sign-in. Sign in to it in CodeBot on the host computer.",
         "tools": [],
         "needs": "sign_in"
       }
@@ -1007,7 +1007,7 @@
       },
       "outcome": {
         "toolCount": 0,
-        "error": "OpenBot Code could not reach the server. Check the URL and your network.",
+        "error": "CodeBot could not reach the server. Check the URL and your network.",
         "tools": [],
         "needs": null
       }
@@ -1053,7 +1053,7 @@
       },
       "outcome": {
         "toolCount": 0,
-        "error": "OpenBot Code could not reach the server. Check the URL and your network.",
+        "error": "CodeBot could not reach the server. Check the URL and your network.",
         "tools": [],
         "needs": null
       }

@@ -498,7 +498,7 @@ async function bitwardenScenario(p: P): Promise<unknown> {
 }
 
 const BW_CLI_MISSING =
-  "OpenBot Code cannot find the Bitwarden CLI. Install bw, make sure that it works in a new terminal, then connect again.";
+  "CodeBot cannot find the Bitwarden CLI. Install bw, make sure that it works in a new terminal, then connect again.";
 
 async function connectorScenario(p: P): Promise<unknown> {
   const dir = scratch(p.files, p.links);

@@ -3,7 +3,7 @@ use futures_util::{Stream, StreamExt};
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 
-pub const CLIENT_NAME: &str = "OpenBot Code";
+pub const CLIENT_NAME: &str = "CodeBot";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {

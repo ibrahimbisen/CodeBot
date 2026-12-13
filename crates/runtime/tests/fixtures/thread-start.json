@@ -15699,7 +15699,7 @@
        ]
       }
      },
-     "error": "{\"kind\":\"ProviderStoppedError\",\"message\":\"ChatGPT did not answer in time. The computer may be busy. OpenBot Code will try again.\",\"providerName\":\"Codex\"}",
+     "error": "{\"kind\":\"ProviderStoppedError\",\"message\":\"ChatGPT did not answer in time. The computer may be busy. CodeBot will try again.\",\"providerName\":\"Codex\"}",
      "calls": [
       {
        "k": "store.ensureThreadId",
@@ -16017,7 +16017,7 @@
        ]
       }
      },
-     "error": "{\"kind\":\"ProviderStoppedError\",\"message\":\"ChatGPT did not answer in time. The computer may be busy. OpenBot Code will try again.\",\"providerName\":\"Codex\"}",
+     "error": "{\"kind\":\"ProviderStoppedError\",\"message\":\"ChatGPT did not answer in time. The computer may be busy. CodeBot will try again.\",\"providerName\":\"Codex\"}",
      "calls": [
       {
        "k": "store.ensureThreadId",
@@ -16335,7 +16335,7 @@
        ]
       }
      },
-     "error": "{\"kind\":\"Error\",\"message\":\"OpenBot Code could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart OpenBot Code.\"}",
+     "error": "{\"kind\":\"Error\",\"message\":\"CodeBot could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart CodeBot.\"}",
      "calls": [
       {
        "k": "store.ensureThreadId",
@@ -16721,7 +16721,7 @@
        ]
       }
      },
-     "error": "{\"kind\":\"ProviderStoppedError\",\"message\":\"ChatGPT did not answer in time. The computer may be busy. OpenBot Code will try again.\",\"providerName\":\"Codex\"}",
+     "error": "{\"kind\":\"ProviderStoppedError\",\"message\":\"ChatGPT did not answer in time. The computer may be busy. CodeBot will try again.\",\"providerName\":\"Codex\"}",
      "calls": [
       {
        "k": "store.ensureThreadId",
@@ -17048,7 +17048,7 @@
        ]
       }
      },
-     "error": "{\"kind\":\"Error\",\"message\":\"OpenBot Code could not register Computer Use in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart OpenBot Code. You can turn off Computer Use in the teammate settings to continue without it.\"}",
+     "error": "{\"kind\":\"Error\",\"message\":\"CodeBot could not register Computer Use in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart CodeBot. You can turn off Computer Use in the teammate settings to continue without it.\"}",
      "calls": [
       {
        "k": "store.ensureThreadId",
@@ -18536,7 +18536,7 @@
        ]
       }
      },
-     "error": "{\"kind\":\"Error\",\"message\":\"OpenBot Code could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart OpenBot Code.\"}",
+     "error": "{\"kind\":\"Error\",\"message\":\"CodeBot could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart CodeBot.\"}",
      "calls": [
       {
        "k": "store.ensureThreadId",
@@ -18911,7 +18911,7 @@
        ]
       }
      },
-     "error": "{\"kind\":\"Error\",\"message\":\"OpenBot Code could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart OpenBot Code.\"}",
+     "error": "{\"kind\":\"Error\",\"message\":\"CodeBot could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart CodeBot.\"}",
      "calls": [
       {
        "k": "store.ensureThreadId",
@@ -20263,7 +20263,7 @@
        ]
       }
      },
-     "error": "{\"kind\":\"Error\",\"message\":\"OpenBot Code could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart OpenBot Code.\"}",
+     "error": "{\"kind\":\"Error\",\"message\":\"CodeBot could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart CodeBot.\"}",
      "calls": [
       {
        "k": "store.ensureThreadId",
@@ -20613,7 +20613,7 @@
        ]
       }
      },
-     "error": "{\"kind\":\"Error\",\"message\":\"OpenBot Code could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart OpenBot Code.\"}",
+     "error": "{\"kind\":\"Error\",\"message\":\"CodeBot could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart CodeBot.\"}",
      "calls": [
       {
        "k": "store.ensureThreadId",

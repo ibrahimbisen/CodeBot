@@ -244,7 +244,7 @@ const windowsFolder = join(process.env.LOCALAPPDATA ?? "", "Programs", "CodeBot"
 const linuxAppImage = "/opt/CodeBot/CodeBot.AppImage";
 
 function executablePath(): string {
-  if (target === "macos") return join(macBundle, "Contents", "MacOS", "OpenBot Code");
+  if (target === "macos") return join(macBundle, "Contents", "MacOS", "CodeBot");
   if (target === "windows") return join(windowsFolder, "OpenBot Code.exe");
   return linuxAppImage;
 }

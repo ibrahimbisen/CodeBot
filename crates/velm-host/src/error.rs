@@ -13,7 +13,7 @@ pub enum Code {
     VelmdNotFound,
     /// No usable data folder (none known, refused, cannot be created).
     VelmDataDir,
-    /// Another process uses this Velm data folder (another Open Bot Code, or a velmd that holds its lock).
+    /// Another process uses this Velm data folder (another CodeBot, or a velmd that holds its lock).
     VelmDataInUse,
     /// The OS could not start velmd.
     VelmdSpawnFailed,

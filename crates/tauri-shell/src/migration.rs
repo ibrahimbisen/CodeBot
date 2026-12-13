@@ -194,7 +194,7 @@ pub fn next_step(outcome: &Outcome, lock: impl FnOnce() -> ElectronLock) -> Next
 
 /// The message when the app cannot open the data folder now. The reason says what to do.
 pub fn blocked_message(why: &str) -> String {
-    format!("OpenBot Code cannot open your data now: {}.", why.trim_end_matches('.'))
+    format!("CodeBot cannot open your data now: {}.", why.trim_end_matches('.'))
 }
 
 /// The message when the Electron lock names another computer.
@@ -312,7 +312,7 @@ fn ask_other_computer(app: &AppHandle, data: PathBuf, message: String, start: St
     let handle = app.clone();
     app.dialog()
         .message(message)
-        .title("OpenBot Code")
+        .title("CodeBot")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(OPEN_ANYWAY.to_owned(), QUIT.to_owned()))
         .show(move |open_anyway| {
@@ -351,7 +351,7 @@ fn quit_with(app: &AppHandle, message: String) {
     let handle = app.clone();
     app.dialog()
         .message(message)
-        .title("OpenBot Code")
+        .title("CodeBot")
         .kind(MessageDialogKind::Error)
         .buttons(MessageDialogButtons::Ok)
         .show(move |_| handle.exit(1));
@@ -363,7 +363,7 @@ const PROGRESS_PAGE: &str = r#"<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="color-scheme" content="light dark">
-<title>OpenBot Code</title>
+<title>CodeBot</title>
 <style>
 html, body { height: 100%; margin: 0; }
 body { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 0 24px; cursor: default;
@@ -383,7 +383,7 @@ p { margin: 0; line-height: 1.4; }
 </head>
 <body>
 <div class="spinner" role="progressbar" aria-label="Updating your data"></div>
-<div><p><strong>Updating your data</strong></p><p class="note">OpenBot Code opens when this is done.</p></div>
+<div><p><strong>Updating your data</strong></p><p class="note">CodeBot opens when this is done.</p></div>
 </body>
 </html>
 "#;
@@ -406,7 +406,7 @@ fn open_progress_window(app: &AppHandle) -> Result<(), String> {
     let builder = WebviewWindowBuilder::new(app, PROGRESS_LABEL, WebviewUrl::External(url));
     // Test mode: the web data store of the data folder (`web_data`), like every other window.
     crate::web_data::apply(app, builder)
-        .title("OpenBot Code")
+        .title("CodeBot")
         .inner_size(360.0, 120.0)
         .resizable(false)
         .maximizable(false)
@@ -609,10 +609,10 @@ mod tests {
     fn a_blocked_migration_quits_and_every_other_outcome_starts() {
         let why = "the Electron app is running (process 42 holds /d/SingletonLock); quit it, then open this app again";
         let next = next_step(&Outcome::Blocked(why.into()), || ElectronLock::Held("process 42".into()));
-        assert_eq!(next, Next::Quit(format!("OpenBot Code cannot open your data now: {why}.")));
+        assert_eq!(next, Next::Quit(format!("CodeBot cannot open your data now: {why}.")));
         // A neutral text: the reason says what to do (a full disk, a read-only folder, ...); no second period.
         let next = next_step(&Outcome::Blocked("the disk is full.".into()), || ElectronLock::Free);
-        assert_eq!(next, Next::Quit("OpenBot Code cannot open your data now: the disk is full.".into()));
+        assert_eq!(next, Next::Quit("CodeBot cannot open your data now: the disk is full.".into()));
         assert_eq!(next_step(&Outcome::Interrupted("cannot take the migration lock".into()), never), Next::Start);
         assert_eq!(next_step(&Outcome::NothingToMigrate, never), Next::Start);
         assert_eq!(next_step(&Outcome::AlreadyDone { id: "m1".into() }, never), Next::Start);
@@ -624,7 +624,7 @@ mod tests {
             "the data folder is in use on another computer (SingletonLock names the computer \"mini\" (process 7))";
         let next = next_step(&Outcome::Blocked(why.into()), || ElectronLock::OtherHost("mini".into()));
         let Next::AskOtherComputer(message) = next else { panic!("{next:?}") };
-        assert!(message.starts_with(&format!("OpenBot Code cannot open your data now: {why}.")), "{message}");
+        assert!(message.starts_with(&format!("CodeBot cannot open your data now: {why}.")), "{message}");
         assert!(message.contains(OPEN_ANYWAY), "{message}");
         // The migration thread ended without an outcome: the snapshot may not be settled.
         assert!(matches!(next_step(&stopped(), || ElectronLock::Free), Next::Quit(_)));

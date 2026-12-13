@@ -235,7 +235,7 @@ async fn refusals_401_400_413() {
     let ticket = json!({ "accountTicket": "t" }).to_string();
     let account = send(port, "POST", "/v1/auth/account", &[], Some(ticket.as_bytes())).await;
     assert_eq!(account.status, 401);
-    assert_eq!(account.json(), json!({ "error": "OpenBot Code sign-in is required." }));
+    assert_eq!(account.json(), json!({ "error": "CodeBot sign-in is required." }));
     setup.api.stop().await.unwrap();
 }
 

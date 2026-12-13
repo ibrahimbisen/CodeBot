@@ -28,7 +28,7 @@ pub const CHANNEL_PREFERENCE: &str = "dynamic-island:preference";
 pub const CHANNEL_GEOMETRY: &str = "dynamic-island:geometry";
 pub const CHANNEL_ACTION: &str = "dynamic-island:action";
 
-pub const TEXT_WINDOW_TEMPORARILY_UNAVAILABLE: &str = "The OpenBot Code window is temporarily unavailable.";
+pub const TEXT_WINDOW_TEMPORARILY_UNAVAILABLE: &str = "The CodeBot window is temporarily unavailable.";
 
 pub fn idle_presentation() -> Value {
     json!({ "serverId": "local", "mode": "idle" })
@@ -994,7 +994,7 @@ mod tests {
         assert!(host.sent_to("main", CHANNEL_ACTION).is_empty(), "open-app only shows the window");
         let none = FakeHost::new(Platform::Mac, vec![notched()]);
         *none.main_creatable.borrow_mut() = false;
-        assert_eq!(island.route_action(&none, &open).unwrap_err(), "The OpenBot Code window is unavailable.");
+        assert_eq!(island.route_action(&none, &open).unwrap_err(), "The CodeBot window is unavailable.");
     }
 
     #[test]

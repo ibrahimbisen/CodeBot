@@ -258,7 +258,7 @@ impl ScreenPort for MacScreen {
     fn input(&self, display_id: String, value: Value) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
             if !input::trusted() {
-                return Err("The host has not allowed OpenBot Code to control this computer (Accessibility).".into());
+                return Err("The host has not allowed CodeBot to control this computer (Accessibility).".into());
             }
             let display = self.display(&display_id).await?;
             let modifiers = value.get("modifiers").and_then(Value::as_u64).unwrap_or(0);

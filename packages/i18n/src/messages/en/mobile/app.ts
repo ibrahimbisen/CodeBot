@@ -38,12 +38,12 @@ export const messages = defineMessages("mobile.app", {
   "mobile.app.route.marketplace": "Marketplace",
   "mobile.app.route.library": "Library",
   "mobile.app.quickAction.search": "Search",
-  "mobile.app.quickAction.share": "Share OpenBot Code",
+  "mobile.app.quickAction.share": "Share CodeBot",
   "mobile.app.quickAction.support": "Wait, don't delete me!",
   "mobile.app.quickAction.supportSubtitle": "Tell us what to make better",
   "mobile.app.update.install": "Update",
-  "mobile.app.update.storeFailed": "Open the App Store or Google Play and update OpenBot Code there.",
+  "mobile.app.update.storeFailed": "Open the App Store or Google Play and update CodeBot there.",
   "mobile.app.update.requiredTitle": "Update required",
   "mobile.app.update.requiredBody":
-    "OpenBot Code {version} is no longer supported. Update to {minimum} or newer to continue.",
+    "CodeBot {version} is no longer supported. Update to {minimum} or newer to continue.",
 });

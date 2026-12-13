@@ -19,7 +19,7 @@ pub const CAPABILITY: &str = "explorer-v1";
 /// `error.explorer.serverUnsupported`.
 pub const SERVER_UNSUPPORTED: &str = "This server cannot show files. Update the server.";
 /// `error.explorer.clientUnsupported`.
-pub const CLIENT_UNSUPPORTED: &str = "This OpenBot Code version cannot show the files of a server.";
+pub const CLIENT_UNSUPPORTED: &str = "This CodeBot version cannot show the files of a server.";
 
 /// The scoped explorer channels: each has a branch for another server.
 pub const CHANNELS: [&str; 15] = [

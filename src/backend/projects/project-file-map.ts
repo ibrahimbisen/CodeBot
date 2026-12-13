@@ -18,7 +18,7 @@ const HEAD_BYTES = 4_096;
 const DESCRIPTION_CHARACTERS = 110;
 const DESCRIBED_FILES = 600;
 const MAP_TITLE = "# File map";
-const MAP_OWNER_LINE = "OpenBot Code writes this file. Do not edit it: the app replaces it when files change.";
+const MAP_OWNER_LINE = "CodeBot writes this file. Do not edit it: the app replaces it when files change.";
 
 const SKIPPED_FOLDERS = new Set([
   ".git",

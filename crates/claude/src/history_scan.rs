@@ -67,7 +67,7 @@ const RESUME_POINT_KEY: &str = "resume_point";
 const TYPES: [&str; 5] = ["user", "assistant", "system", "progress", "attachment"];
 
 /// `error.provider.messageTooLarge` for Claude (256 MB).
-pub const TEXT_LINE_TOO_LONG: &str = "OpenBot Code stopped Claude because it sent a message larger than 256 MB.";
+pub const TEXT_LINE_TOO_LONG: &str = "CodeBot stopped Claude because it sent a message larger than 256 MB.";
 pub const TEXT_CHANGED: &str = "Claude transcript changed while it was being read.";
 pub const TEXT_CYCLE: &str = "Claude transcript contains a parent cycle.";
 pub const TEXT_ABORTED: &str = "The history read was stopped.";

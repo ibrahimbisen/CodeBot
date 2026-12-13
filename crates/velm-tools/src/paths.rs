@@ -1,5 +1,5 @@
 //! Where a tool may write a file (`velm_export_board`'s `save_to`): a new file in a folder that exists, and never in a
-//! folder Velm keeps its boards in. That is velmd's data folder (Open Bot Code's own boards, `<app data>/velm`, which
+//! folder Velm keeps its boards in. That is velmd's data folder (CodeBot's own boards, `<app data>/velm`, which
 //! velmd reads as boards and pictures) and the native Velm app's data folder (`<base>/Vellum`, the rule of
 //! `codebot_velm_host::settings::check_data_dir`). Both the path as given and the path with its folders' links
 //! resolved are checked, so a link cannot lead into them.
@@ -44,7 +44,7 @@ fn protected(path: &Path, data_dir: Option<&Path>) -> Option<&'static str> {
     if in_native_app_folder(path) {
         return Some("the native Velm app's data folder");
     }
-    data_dir.filter(|dir| inside(path, dir)).map(|_| "the folder Velm keeps Open Bot Code's boards in")
+    data_dir.filter(|dir| inside(path, dir)).map(|_| "the folder Velm keeps CodeBot's boards in")
 }
 
 /// Checks that `text` names a new file the tools may write, and answers it with its folder's links resolved.
@@ -76,7 +76,7 @@ pub fn new_file(text: &str, field: &str, data_dir: Option<&Path>) -> Outcome<Pat
         for dir in [data_dir, data_real.as_deref()] {
             if let Some(place) = protected(candidate, dir) {
                 return Err(Failure::new(format!(
-                    "{field}: {} is in {place}, where Open Bot Code writes no files. Choose another folder.",
+                    "{field}: {} is in {place}, where CodeBot writes no files. Choose another folder.",
                     path.display()
                 )));
             }
@@ -136,7 +136,7 @@ mod tests {
         std::fs::create_dir_all(data.join("boards")).unwrap();
         let inside_data = data.join("boards").join("export.vellum");
         let refused = new_file(inside_data.to_str().unwrap(), "save_to", Some(&data)).unwrap_err().message;
-        assert!(refused.contains("keeps Open Bot Code's boards"), "{refused}");
+        assert!(refused.contains("keeps CodeBot's boards"), "{refused}");
         #[cfg(unix)]
         {
             let link = dir.path().join("elsewhere");

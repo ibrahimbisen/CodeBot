@@ -753,7 +753,7 @@
    },
    "outcome": {
     "error": {
-     "message": "OpenBot Code cannot find nothing-here. Enter the full path of the command.",
+     "message": "CodeBot cannot find nothing-here. Enter the full path of the command.",
      "reference": null
     }
    }
@@ -765,7 +765,7 @@
    },
    "outcome": {
     "error": {
-     "message": "OpenBot Code cannot find /no/such/agent. Enter the full path of the command.",
+     "message": "CodeBot cannot find /no/such/agent. Enter the full path of the command.",
      "reference": null
     }
    }
@@ -865,7 +865,7 @@
    },
    "outcome": {
     "error": {
-     "message": "The agent uses ACP version 2. OpenBot Code uses version 1.",
+     "message": "The agent uses ACP version 2. CodeBot uses version 1.",
      "reference": null
     }
    }
@@ -1102,7 +1102,7 @@
    },
    "outcome": {
     "error": {
-     "message": "This server cannot change its custom agents. Update OpenBot Code on it.",
+     "message": "This server cannot change its custom agents. Update CodeBot on it.",
      "reference": null
     }
    }
@@ -1119,7 +1119,7 @@
    },
    "outcome": {
     "error": {
-     "message": "This server cannot change its custom agents. Update OpenBot Code on it.",
+     "message": "This server cannot change its custom agents. Update CodeBot on it.",
      "reference": null
     }
    }
@@ -1149,7 +1149,7 @@
    },
    "outcome": {
     "error": {
-     "message": "This server cannot change its custom agents. Update OpenBot Code on it.",
+     "message": "This server cannot change its custom agents. Update CodeBot on it.",
      "reference": null
     }
    }

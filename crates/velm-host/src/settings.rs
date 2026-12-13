@@ -347,7 +347,7 @@ pub fn check_data_dir_with(dir: &Path, xdg_data_home: Option<&Path>) -> Result<(
             .any(|folder| is_inside(path, folder));
         if in_moved || is_native_app_folder(path) {
             return Err(format!(
-                "{} is the native Velm app's own data folder. Open Bot Code keeps its own boards in its app data folder.",
+                "{} is the native Velm app's own data folder. CodeBot keeps its own boards in its app data folder.",
                 path.display()
             ));
         }

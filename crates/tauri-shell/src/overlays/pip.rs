@@ -10,7 +10,7 @@ use super::host::{Host, OpenSpec, Surface, Timer};
 pub const LABEL_PREFIX: &str = "pip-";
 pub const CHANNEL_EVENT: &str = "browser:picture-in-picture-event";
 pub const HOVER_POLL_MS: u64 = 150;
-pub const TITLE: &str = "OpenBot Code Browser";
+pub const TITLE: &str = "CodeBot Browser";
 pub const DARK_BACKGROUND: (u8, u8, u8) = (0x11, 0x14, 0x15);
 pub const LIGHT_BACKGROUND: (u8, u8, u8) = (0xf5, 0xf5, 0xf6);
 pub const HOVER_CLASS: &str = "browser-pip-window-hover";

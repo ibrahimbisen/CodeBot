@@ -25,7 +25,7 @@
    "params": {
     "threadId": "s-2",
     "turnId": "7d287608-d268-449c-a43b-b76ddb1c1a48",
-    "message": "fake lost its sign-in, so OpenBot Code ended its process. Send your message again.",
+    "message": "fake lost its sign-in, so CodeBot ended its process. Send your message again.",
     "causeCode": "authentication"
    }
   },
@@ -42,7 +42,7 @@
   },
   {
    "event": "exit",
-   "message": "fake lost its sign-in, so OpenBot Code ended its process. Send your message again."
+   "message": "fake lost its sign-in, so CodeBot ended its process. Send your message again."
   }
  ],
  "results": [

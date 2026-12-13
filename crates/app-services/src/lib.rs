@@ -13,7 +13,7 @@
 //! - A dependent never keeps its own copy of these services. It reads the service from [`AppServices`] at the time of
 //!   each call (`services.agents()`), because the owner installs the real service later than the dependents register.
 //! - Every trait method has a default body: the answer of a not-ready (or signed-out) Electron app. Reads of lists give
-//!   an empty list, other calls fail with [`ServiceError::not_ready`] ("OpenBot Code is not ready."); the account is
+//!   an empty list, other calls fail with [`ServiceError::not_ready`] ("CodeBot is not ready."); the account is
 //!   signed out ([`ServiceError::sign_in_first`]); the remote servers know no server ([`ServiceError::server_not_found`]).
 //!   The doc of each method says which.
 //! - The owner implements the trait on its service and installs it with `install_*`, in its group's `register`

@@ -171,10 +171,10 @@ async fn without_a_host_or_servers_the_app_is_not_ready_and_no_server_is_known()
     let services = AppServices::not_ready();
     let manager = RemoteDesktopManager::new(services.clone(), Arc::new(|_| {}));
     let error = handlers::answer(&services, &manager, "remote-desktop:check-setup", &json!("local")).await.unwrap_err();
-    assert_eq!(error.message, "OpenBot Code is not ready.");
+    assert_eq!(error.message, "CodeBot is not ready.");
     let error = handlers::answer(&services, &manager, "remote-desktop:connect", &json!({ "serverId": "s" })).await.unwrap_err();
     assert_eq!(error.message, "Remote server not found.");
     let error = handlers::answer(&services, &manager, "remote-desktop:check-setup", &json!("s")).await.unwrap_err();
-    assert_eq!(error.message, "Update OpenBot Code on the host to check remote desktop setup.");
+    assert_eq!(error.message, "Update CodeBot on the host to check remote desktop setup.");
     assert_eq!(handlers::answer(&services, &manager, "remote-desktop:list", &Value::Null).await, Ok(json!([])));
 }

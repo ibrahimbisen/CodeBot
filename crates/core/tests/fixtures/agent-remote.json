@@ -2225,7 +2225,7 @@
         "params": {
           "serverId": "old"
         },
-        "error": "This server cannot keep your pinned chats for all of your devices. Update OpenBot Code on the computer that runs it.",
+        "error": "This server cannot keep your pinned chats for all of your devices. Update CodeBot on the computer that runs it.",
         "reference": null,
         "calls": []
       },
@@ -2242,7 +2242,7 @@
             ]
           }
         },
-        "error": "This server cannot keep your pinned chats for all of your devices. Update OpenBot Code on the computer that runs it.",
+        "error": "This server cannot keep your pinned chats for all of your devices. Update CodeBot on the computer that runs it.",
         "reference": null,
         "calls": []
       },
@@ -2254,7 +2254,7 @@
             "items": []
           }
         },
-        "error": "This server cannot keep your pinned chats for all of your devices. Update OpenBot Code on the computer that runs it.",
+        "error": "This server cannot keep your pinned chats for all of your devices. Update CodeBot on the computer that runs it.",
         "reference": null,
         "calls": []
       },
@@ -2654,7 +2654,7 @@
             "saveToVault": true
           }
         },
-        "error": "This server cannot open its Vault from here. Update OpenBot Code on the host.",
+        "error": "This server cannot open its Vault from here. Update CodeBot on the host.",
         "reference": null,
         "calls": []
       },
@@ -5255,7 +5255,7 @@
         "params": {
           "serverId": "old"
         },
-        "error": "This server cannot keep your pinned chats for all of your devices. Update OpenBot Code on the computer that runs it.",
+        "error": "This server cannot keep your pinned chats for all of your devices. Update CodeBot on the computer that runs it.",
         "reference": null,
         "calls": []
       },
@@ -5272,7 +5272,7 @@
             ]
           }
         },
-        "error": "This server cannot keep your pinned chats for all of your devices. Update OpenBot Code on the computer that runs it.",
+        "error": "This server cannot keep your pinned chats for all of your devices. Update CodeBot on the computer that runs it.",
         "reference": null,
         "calls": []
       },
@@ -5284,7 +5284,7 @@
             "items": []
           }
         },
-        "error": "This server cannot keep your pinned chats for all of your devices. Update OpenBot Code on the computer that runs it.",
+        "error": "This server cannot keep your pinned chats for all of your devices. Update CodeBot on the computer that runs it.",
         "reference": null,
         "calls": []
       },
@@ -5672,7 +5672,7 @@
             "saveToVault": true
           }
         },
-        "error": "This server cannot open its Vault from here. Update OpenBot Code on the host.",
+        "error": "This server cannot open its Vault from here. Update CodeBot on the host.",
         "reference": null,
         "calls": []
       },

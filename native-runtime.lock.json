@@ -385,7 +385,7 @@
       }
     },
     "artifactRelease": {
-      "repository": "ibrahimbisen/Open-Bot-Code-",
+      "repository": "ibrahimbisen/CodeBot",
       "tag": "remote-desktop-runtime-a9c3a7d6c3addff3773dc49e6a7b90de50654338ae4a0f4825d2d13fbc0afafe",
       "inputDigest": "a9c3a7d6c3addff3773dc49e6a7b90de50654338ae4a0f4825d2d13fbc0afafe",
       "manifestAsset": "remote-desktop-runtime-manifest.json",

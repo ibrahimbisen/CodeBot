@@ -4,7 +4,7 @@
 //! The feed is the first valid URL of: the URL saved in Settings > Updates (`codebot-update-feed-v1.json` in the data
 //! folder), `CODEBOT_UPDATE_URL`, the URL of the build. The build URL exists only in a packaged app (Electron reads
 //! `app-update.yml`): the `CODEBOT_UPDATE_URL` of the build (`option_env!`), else the app's GitHub releases
-//! (`https://github.com/ibrahimbisen/Open-Bot-Code-/releases/latest/download/`, as `scripts/codebot/electron-builder.ts`).
+//! (`https://github.com/ibrahimbisen/CodeBot/releases/latest/download/`, as `scripts/codebot/electron-builder.ts`).
 //! A URL is valid when it is https (http only for a computer on the own network), has no user name or password and
 //! is at most 2048 characters; it always ends with `/` and has no fragment.
 //!
@@ -23,7 +23,7 @@ pub const UPDATE_FEED_FILE: &str = "codebot-update-feed-v1.json";
 /// `UPDATE_URL_ENVIRONMENT_VARIABLE`.
 pub const ENVIRONMENT_VARIABLE: &str = "CODEBOT_UPDATE_URL";
 /// `RELEASE_FEED_URL` (`RELEASE_REPOSITORY` of `packages/contracts/src/release-repository.ts`).
-pub const RELEASE_FEED_URL: &str = "https://github.com/ibrahimbisen/Open-Bot-Code-/releases/latest/download/";
+pub const RELEASE_FEED_URL: &str = "https://github.com/ibrahimbisen/CodeBot/releases/latest/download/";
 /// The update manifest of the Tauri updater in the feed folder.
 pub const TAURI_MANIFEST: &str = "tauri-latest.json";
 /// `APP_UPDATE_FEED_URL_MAX_LENGTH` and `URL_MAX_LENGTH`.
@@ -34,7 +34,7 @@ const PRIVATE_NAME_SUFFIXES: [&str; 7] = [".localhost", ".local", ".lan", ".home
 pub const URL_INVALID: &str = "The update server URL is not valid. Use a URL that starts with https://.";
 pub const URL_CREDENTIALS: &str = "Remove the user name and the password from the update server URL.";
 pub const URL_INSECURE: &str = "Use https:// for the update server URL. http:// is permitted only for a computer on your own network.";
-pub const URL_NOT_SAVED: &str = "OpenBot Code could not save the update server URL. Try again.";
+pub const URL_NOT_SAVED: &str = "CodeBot could not save the update server URL. Try again.";
 /// `error.appUpdate.noServer`: the updater's check without a feed.
 #[cfg_attr(not(feature = "updater"), allow(dead_code))]
 pub const NO_SERVER: &str = "No update server is set. Enter the update server URL in Settings > Updates.";
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(resolve(None, None, None).to_json(), json!({ "url": null, "source": null, "savedUrl": null }));
         assert_eq!(build_url(false), None);
         assert_eq!(build_url(true).as_deref(), Some(RELEASE_FEED_URL));
-        assert_eq!(file_url(RELEASE_FEED_URL, TAURI_MANIFEST).unwrap().as_str(), "https://github.com/ibrahimbisen/Open-Bot-Code-/releases/latest/download/tauri-latest.json");
+        assert_eq!(file_url(RELEASE_FEED_URL, TAURI_MANIFEST).unwrap().as_str(), "https://github.com/ibrahimbisen/CodeBot/releases/latest/download/tauri-latest.json");
         assert_eq!(file_url("https://u.test/f/?t=1", TAURI_MANIFEST).unwrap().as_str(), "https://u.test/f/tauri-latest.json?t=1");
     }
 
@@ -376,7 +376,7 @@ mod tests {
         assert!(feed.contains("export const UPDATE_FEED_FILE = \"codebot-update-feed-v1.json\";"));
         assert!(feed.contains("const URL_MAX_LENGTH = 2_048;"));
         assert!(feed.contains("[\".localhost\", \".local\", \".lan\", \".home\", \".home.arpa\", \".internal\", \".localdomain\"]"));
-        assert!(read("packages/contracts/src/release-repository.ts").contains("export const RELEASE_REPOSITORY = \"ibrahimbisen/Open-Bot-Code-\";"));
+        assert!(read("packages/contracts/src/release-repository.ts").contains("export const RELEASE_REPOSITORY = \"ibrahimbisen/CodeBot\";"));
         assert!(read("scripts/codebot/electron-builder.ts").contains("if (value === undefined) return RELEASE_FEED_URL;"));
         let texts = read("packages/i18n/src/messages/en/error/appUpdate.ts");
         for text in [URL_INVALID, URL_CREDENTIALS, URL_NOT_SAVED, NO_SERVER] {

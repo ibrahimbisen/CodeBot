@@ -415,7 +415,7 @@ fn create_window(app: &AppHandle, label: &str, bounds: Rect) -> Result<(WebviewW
     let sender = Mutex::new(Some(sender));
     let page = format!("index.html?mode={}&surface=computer-use-highlight", shell::render_mode());
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-        .title("OpenBot Code")
+        .title("CodeBot")
         .visible(false)
         .transparent(true)
         .decorations(false)

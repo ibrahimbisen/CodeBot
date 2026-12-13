@@ -93,7 +93,7 @@ export function setVelmToolPort(port: VelmToolPort | null): void {
 }
 
 export const VELM_TOOLS_UNAVAILABLE =
-  "Velm is not available in this Open Bot Code. Its tools need CODEBOT_VELM=1 and the Rust core (CODEBOT_RUST_CORE=1), on macOS or Windows.";
+  "Velm is not available in this CodeBot. Its tools need CODEBOT_VELM=1 and the Rust core (CODEBOT_RUST_CORE=1), on macOS or Windows.";
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);

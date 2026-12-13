@@ -24,8 +24,9 @@ function forms(message: Message): readonly string[] {
   );
 }
 
-const PRODUCT_NAME = "OpenBot Code";
-const FORMER_PRODUCT_NAME = "CodeBot";
+const PRODUCT_NAME = "CodeBot";
+// The product name before the rename to CodeBot, which older hosts still send.
+const FORMER_PRODUCT_NAME = "OpenBot Code";
 
 function productPattern(escaped: string): string {
   return escaped.split(PRODUCT_NAME).join(`(?:${PRODUCT_NAME}|${FORMER_PRODUCT_NAME})`);

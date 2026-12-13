@@ -442,7 +442,7 @@ localStorage and IndexedDB of the partitions are not carried over (listed only i
 off). When the browser first starts for a profile (`restore_cookies` in `host.rs`, before the first tab), the host reads
 the matching partition (`profile` -> `codebot-browser`; `session` -> the session's own `codebot-browser-profile-<id>` /
 `codebot-browser-agent-<key>`) with `codebot_migrate::chromium::cookies::read`: plain cookies without a key, the
-Electron app's key (`SystemKeys { app_name: "OpenBot Code", create: false }`) only when an encrypted cookie needs it.
+Electron app's key (`SystemKeys { app_name: "CodeBot", create: false }`) only when an encrypted cookie needs it.
 Expired cookies are not sent; a host-only cookie gets `url`, a domain cookie its `domain`, a partitioned cookie its
 `partitionKey` (cross-site bit derived from the hosts: the Electron table's bit is not read). `Storage.setCookies` in
 chunks of 100 (one by one after a refused chunk); a cookie the profile already has (name, domain, path, partition) is

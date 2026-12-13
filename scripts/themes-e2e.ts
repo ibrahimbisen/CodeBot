@@ -524,7 +524,7 @@ try {
   }
   record(
     "Visible theme names use the product name",
-    BUILT_IN_THEME_PALETTES.every((palette) => palette.name.startsWith("OpenBot Code ")),
+    BUILT_IN_THEME_PALETTES.every((palette) => palette.name.startsWith("CodeBot ")),
   );
 
   for (const palette of BUILT_IN_THEME_PALETTES) {

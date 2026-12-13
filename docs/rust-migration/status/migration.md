@@ -103,7 +103,7 @@ store entries. Path rules with Windows and Linux tests: `crates/migrate/src/path
 
 | Item | macOS | Windows | Linux | Migration |
 |---|---|---|---|---|
-| `safeStorage` key | Keychain item, service "OpenBot Code Safe Storage", account "OpenBot Code Key" (older "OpenBot Code") | DPAPI-sealed key in `userData/Local State` | libsecret or KWallet entry of "OpenBot Code", else the fixed "peanuts" key (v10) | reused read only (`SystemKeys { create: false }`); never sealed again |
+| `safeStorage` key | Keychain item, service "OpenBot Code Safe Storage", account "OpenBot Code Key" (older "CodeBot") | DPAPI-sealed key in `userData/Local State` | libsecret or KWallet entry of "CodeBot", else the fixed "peanuts" key (v10) | reused read only (`SystemKeys { create: false }`); never sealed again |
 | Workspace folders `~/CodeBot/{Agents,Bots,Shared,Downloads,Servers}`, `~/CodeBot/Shared/Data/agent-data.db` | home | home | home | same paths in both apps; nothing to do |
 | Updater cache | `~/Library/Caches/codebot-updater`, Squirrel `~/Library/Caches/app.codebot.desktop.ShipIt` | `%LOCALAPPDATA%\codebot-updater` | `~/.cache/codebot-updater` | not migrated (the Tauri updater has its own) |
 | Login item (preference in `codebot-app-behavior-preference-v1.json`) | `SMAppService` main app (bundle) | `HKCU\...\CurrentVersion\Run`, value for `app.codebot.desktop` (old exe path) | `~/.config/autostart/codebot.desktop` (old path) | shell re-applies it from the preference (request) |
@@ -236,7 +236,7 @@ Gaps found, and what changed:
 | A panic in a step or in `run` ended the shell's thread; the shell then started the app | `catch_unwind` per step (recorded in the report, the run goes on) and around `run` | `a_step_that_fails_inside_is_recorded_once_and_the_run_goes_on`, `an_internal_error_outside_the_steps_keeps_the_folder_closed_until_the_snapshot_is_made` |
 | A full disk during the snapshot left a partial snapshot that restore used | the snapshot is given up and removed; restore refuses | `a_full_disk_during_the_snapshot_leaves_no_partial_snapshot_and_the_app_starts` |
 | One unreadable subfolder stopped the whole plan | the plan skips it with a warning | `an_unreadable_folder_or_file_does_not_stop_the_migration` |
-| The Electron lock was checked only before the first run: Electron started after a migration, or during the copy, was not seen | checked at every start, after each pass and at the end | `a_running_electron_app_or_server_process_blocks_every_start_also_after_the_migration`, `an_electron_app_that_starts_during_the_snapshot_keeps_the_folder_closed_until_it_quits` (a real process named "OpenBot Code") |
+| The Electron lock was checked only before the first run: Electron started after a migration, or during the copy, was not seen | checked at every start, after each pass and at the end | `a_running_electron_app_or_server_process_blocks_every_start_also_after_the_migration`, `an_electron_app_that_starts_during_the_snapshot_keeps_the_folder_closed_until_it_quits` (a real process named "CodeBot") |
 | Server processes (`local-servers/<id>/`) were not checked; their sealed values were opened with the main key file | lock check and secrets check per server folder | the same test, `server_data_folders_and_links_are_handled` |
 | Stale locks after a crash: own process id, a lock from before the restart, a process id used again | free | unit tests in `electron_lock.rs` |
 | A file changed during the copy gave a snapshot of mixed times | copy passes; data that does not settle gives up the snapshot | `a_file_written_during_the_copy_is_copied_again`, `a_file_that_keeps_changing_gives_up_the_snapshot` |
@@ -253,7 +253,7 @@ Gaps found, and what changed:
 | Damaged Chromium stores | 300 random damages of the fixture's LevelDB files; the readers never panic | `damaged_chromium_stores_never_stop_the_readers` |
 
 Copy mode makes its target folder private (0700). `tests/common/mod.rs` holds the shared fixtures and `FakeApp` (a
-copy of the test program named "OpenBot Code" with a `SingletonLock`).
+copy of the test program named "CodeBot" with a `SingletonLock`).
 
 ## Limits and open points
 
@@ -266,7 +266,7 @@ copy of the test program named "OpenBot Code" with a `SingletonLock`).
   after 1 s. About 0.7 ms per small file and 15 s per 200 MB database (debug build).
 - WebKit's localStorage quota (about 5 MB per origin) is smaller than Chromium's: very large values are refused and
   named in the seed report (user content is written first).
-- The Keychain account "OpenBot Code Key" is read, and the legacy account "OpenBot Code" only when it is missing
+- The Keychain account "OpenBot Code Key" is read, and the legacy account "CodeBot" only when it is missing
   (`codebot_os::safe_storage::keychain`, read only). A value sealed with a key that is gone (for example under an
   older app name) stays as it is and is counted as not opened.
 - A downgrade to Electron after the Tauri app raised a database's `user_version` needs the snapshot restore (the old

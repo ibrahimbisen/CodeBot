@@ -4194,7 +4194,7 @@
             "contentItems": [
               {
                 "type": "inputText",
-                "text": "{\"error\":\"OpenBot Code could not start the task. Do the work in this turn instead.\"}"
+                "text": "{\"error\":\"CodeBot could not start the task. Do the work in this turn instead.\"}"
               }
             ]
           },

@@ -14,9 +14,9 @@ pub const ROLE_NAME_LIMIT: usize = 100;
 /// Source texts (`status.messaging.*`) the final post uses.
 pub const TEXT_STOPPED: &str = "Stopped.";
 pub const TEXT_FAILED: &str =
-    "OpenBot Code could not finish this request. The OpenBot Code host has the details.";
+    "CodeBot could not finish this request. The CodeBot host has the details.";
 pub const TEXT_DELEGATED: &str = "A teammate is working on it. The answer comes here.";
-pub const TEXT_NO_ANSWER: &str = "OpenBot Code finished without a written answer.";
+pub const TEXT_NO_ANSWER: &str = "CodeBot finished without a written answer.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

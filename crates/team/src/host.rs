@@ -44,8 +44,8 @@ const AGENT_CREATE_MODEL_CAPABILITY: &str = "agent-create-model";
 
 const MSG_ADMIN_REQUIRED: &str = "Administrator access is required.";
 const MSG_JSON_REQUIRED: &str = "A valid JSON object is required.";
-const MSG_CLIENT_UPDATE_REQUIRED: &str = "Update this OpenBot Code client before connecting to this host.";
-const MSG_HOST_UPDATE_REQUIRED: &str = "Update OpenBot Code on the host before connecting.";
+const MSG_CLIENT_UPDATE_REQUIRED: &str = "Update this CodeBot client before connecting to this host.";
+const MSG_HOST_UPDATE_REQUIRED: &str = "Update CodeBot on the host before connecting.";
 const MSG_LOGO_NOT_FOUND: &str = "Server logo not found.";
 const MSG_UPDATE_REQUIRED: &str = "Update required.";
 const MSG_OWNER_CANNOT_CHANGE: &str = "The owner account cannot be changed.";

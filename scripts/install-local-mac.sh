@@ -7,7 +7,7 @@ mkdir -p "$HOME/Applications"
 rm -rf "$target"
 ditto "$source_app" "$target"
 xattr -cr "$target"
-feed_url="${CODEBOT_UPDATE_URL:-https://github.com/ibrahimbisen/Open-Bot-Code-/releases/latest/download/}"
+feed_url="${CODEBOT_UPDATE_URL:-https://github.com/ibrahimbisen/CodeBot/releases/latest/download/}"
 printf "provider: generic\nurl: %s\nupdaterCacheDirName: codebot-updater\n" "$feed_url" > "$target/Contents/Resources/app-update.yml"
 codesign --force --deep --timestamp --options runtime \
   --entitlements build/entitlements.mac.inherit.plist --sign "$identity" "$target"

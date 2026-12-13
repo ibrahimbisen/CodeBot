@@ -24,7 +24,7 @@ export const messages = defineMessages("livePages.share", {
   "livePages.share.remove": "Remove {name}",
   "livePages.share.removeTitle": "Remove access for {name}?",
   "livePages.share.removeDescription": "{name} can no longer open this live page through this share.",
-  "livePages.share.loadFailed": "OpenBot Code could not read who has access.",
+  "livePages.share.loadFailed": "CodeBot could not read who has access.",
   "livePages.share.searchFailed": "The search failed.",
   "livePages.share.actionFailed": "The sharing change failed.",
 });

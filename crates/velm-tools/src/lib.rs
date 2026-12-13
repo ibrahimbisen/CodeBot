@@ -1,4 +1,4 @@
-//! Agent tools that read and draw Velm boards (`velm_*`), for Open Bot Code's agents.
+//! Agent tools that read and draw Velm boards (`velm_*`), for CodeBot's agents.
 //!
 //! The tools work on Velm's own document model (`vellum-doc`, Loro) against the local velmd: a board is loaded from
 //! `/snapshot`, changed in memory, and the change is sent through `/sync`, the route a Velm tab syncs through, so an

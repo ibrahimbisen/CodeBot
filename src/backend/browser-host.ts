@@ -332,7 +332,7 @@ const CLOSED_TAB_ERRORS: Readonly<Record<ClosedTabReason, (tabId: string) => str
   page: (tabId) =>
     `Browser tab ${tabId} is closed: the page in it closed its own tab (a script of the site called window.close()). The browser did not fail. Open the address again if you need the page. A site that closes its tab each time does not let an automated browser use it.`,
   idle: (tabId) =>
-    `Browser tab ${tabId} is closed: no agent used it for ${IDLE_CLOSE_MINUTES} minute, so OpenBot Code closed it to free memory. Open the address again if you still need the page.`,
+    `Browser tab ${tabId} is closed: no agent used it for ${IDLE_CLOSE_MINUTES} minute, so CodeBot closed it to free memory. Open the address again if you still need the page.`,
   limit: (tabId) =>
     `Browser tab ${tabId} is closed: the browser tab limit for agents was reached, and this tab was the least recently used free tab. Open the address again if you still need the page.`,
 };

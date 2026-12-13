@@ -179,11 +179,11 @@ fn a_usage_limit_counts_the_agents_and_says_when_it_resets() {
     let one = content::for_usage_limit(&event(1, json!(null)), &agent(false), &t, &now, "needs-me").unwrap();
     assert_eq!(
         (one.title.as_str(), one.body.as_str(), one.thread_id.as_deref()),
-        ("ChatGPT account reached its limit", "1 agent waits. OpenBot Code will try again later.", Some("t0")),
+        ("ChatGPT account reached its limit", "1 agent waits. CodeBot will try again later.", Some("t0")),
         "no agent check: the agent has notifications off"
     );
     let many = content::for_usage_limit(&event(3, json!(null)), &[], &t, &now, "all").unwrap();
-    assert_eq!((many.body.as_str(), many.thread_id), ("3 agents wait. OpenBot Code will try again later.", None));
+    assert_eq!((many.body.as_str(), many.thread_id), ("3 agents wait. CodeBot will try again later.", None));
     let reset_at = |hour: i8, day: i8| {
         let local = jiff::civil::date(2026, 12, day).at(hour, 5, 0, 0);
         let zone = jiff::tz::TimeZone::system();
@@ -583,7 +583,7 @@ async fn a_subagent_failure_and_a_usage_limit_notify() {
     assert!(run(&World { level: "needs-me", ..WORLD }, &failed, true, true, false).await.is_empty());
     let usage = json!({ "type": "usage-limit-reached", "agentId": "a1", "provider": "claude", "agentCount": 2, "resetsAt": null });
     let shown = run(&World { level: "needs-me", notifications: false, ..WORLD }, &usage, true, true, false).await;
-    assert_eq!((shown[0].title.as_str(), shown[0].body.as_str()), ("Claude account reached its limit", "2 agents wait. OpenBot Code will try again later."));
+    assert_eq!((shown[0].title.as_str(), shown[0].body.as_str()), ("Claude account reached its limit", "2 agents wait. CodeBot will try again later."));
     assert_eq!(shown[0].thread_id.as_deref(), Some("t0"));
     assert!(run(&WORLD, &usage, false, true, false).await.is_empty());
 }

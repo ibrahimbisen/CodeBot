@@ -11603,7 +11603,7 @@
         {
           "op": "start",
           "error": {
-            "message": "OpenBot Code cannot read <root>/userData/mailbox.json. The file is damaged.",
+            "message": "CodeBot cannot read <root>/userData/mailbox.json. The file is damaged.",
             "reference": null
           },
           "events": [],
@@ -11642,7 +11642,7 @@
         {
           "op": "start",
           "error": {
-            "message": "Mailbox state is corrupt or from a newer OpenBot Code version; refusing to overwrite it.",
+            "message": "Mailbox state is corrupt or from a newer CodeBot version; refusing to overwrite it.",
             "reference": null
           },
           "events": [],
@@ -11668,7 +11668,7 @@
         {
           "op": "start",
           "error": {
-            "message": "Mailbox state is corrupt or from a newer OpenBot Code version; refusing to overwrite it.",
+            "message": "Mailbox state is corrupt or from a newer CodeBot version; refusing to overwrite it.",
             "reference": null
           },
           "events": [],
@@ -11694,7 +11694,7 @@
         {
           "op": "start",
           "error": {
-            "message": "Mailbox state is corrupt or from a newer OpenBot Code version; refusing to overwrite it.",
+            "message": "Mailbox state is corrupt or from a newer CodeBot version; refusing to overwrite it.",
             "reference": null
           },
           "events": [],

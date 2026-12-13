@@ -39,7 +39,7 @@ const SESSION_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub const PROVIDER_HOMES_FOLDER: &str = "provider-homes";
 
 /// `error.remote.localServerNotStarted`.
-pub const TEXT_NOT_STARTED: &str = "The server on this computer did not start. Try again. If it does not start, restart OpenBot Code on this computer.";
+pub const TEXT_NOT_STARTED: &str = "The server on this computer did not start. Try again. If it does not start, restart CodeBot on this computer.";
 /// `error.remote.localServerNotFound`.
 pub const TEXT_NOT_FOUND: &str = "This server is not on this computer.";
 /// `error.remote.localServerAccountRemovalFailed`.

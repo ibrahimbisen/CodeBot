@@ -305,10 +305,10 @@ const STATUS_TEXTS: &[(&str, &str)] = &[
     ("status.computerUse.driverNoAnswer", "The Computer Use driver did not answer. {reason}"),
     ("status.computerUse.driverStopped", "The Computer Use driver stopped."),
     ("status.computerUse.unsupported", "Computer Use is available on macOS, Windows and Linux."),
-    ("status.computerUse.driverMissing", "This build of OpenBot Code carries no Computer Use driver."),
+    ("status.computerUse.driverMissing", "This build of CodeBot carries no Computer Use driver."),
     (
         "status.computerUse.inputRefused",
-        "On this desktop, OpenBot Code cannot type or click in other apps. For tasks on websites, ask the agent to use the OpenBot Code browser.",
+        "On this desktop, CodeBot cannot type or click in other apps. For tasks on websites, ask the agent to use the CodeBot browser.",
     ),
 ];
 
@@ -527,7 +527,7 @@ mod tests {
             missing.state().await,
             json!({ "status": "driver-missing",
                 "permissions": [{ "id": "screen-recording", "granted": false }, { "id": "accessibility", "granted": false }],
-                "message": "This build of OpenBot Code carries no Computer Use driver." })
+                "message": "This build of CodeBot carries no Computer Use driver." })
         );
         missing.stop().await;
         computer_use("darwin", true, folder.path()).stop().await;

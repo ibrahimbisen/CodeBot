@@ -10,7 +10,7 @@
     "answers": {},
     "csv": null,
     "outcome": {
-      "error": "This server cannot open its Vault from here. Update OpenBot Code on the host."
+      "error": "This server cannot open its Vault from here. Update CodeBot on the host."
     },
     "calls": [],
     "clipboard": [],
@@ -648,7 +648,7 @@
     "answers": {},
     "csv": null,
     "outcome": {
-      "error": "This server cannot open its Vault from here. Update OpenBot Code on the host."
+      "error": "This server cannot open its Vault from here. Update CodeBot on the host."
     },
     "calls": [],
     "clipboard": [],
@@ -954,7 +954,7 @@
     "answers": {},
     "csv": "url,username,password,totp\nhttps://a.test,ann,pw-123456,JBSWY3DPEHPK3PXP\nhttps://b.test,bob,pw-654321,\n",
     "outcome": {
-      "error": "This server cannot open its Vault from here. Update OpenBot Code on the host."
+      "error": "This server cannot open its Vault from here. Update CodeBot on the host."
     },
     "calls": [],
     "clipboard": [],
@@ -1069,7 +1069,7 @@
     "answers": {},
     "csv": null,
     "outcome": {
-      "error": "This server cannot manage its connections from here. Update OpenBot Code on the host."
+      "error": "This server cannot manage its connections from here. Update CodeBot on the host."
     },
     "calls": [],
     "clipboard": [],
@@ -1571,7 +1571,7 @@
     "answers": {},
     "csv": null,
     "outcome": {
-      "error": "This server cannot manage its connections from here. Update OpenBot Code on the host."
+      "error": "This server cannot manage its connections from here. Update CodeBot on the host."
     },
     "calls": [],
     "clipboard": [],
@@ -1846,7 +1846,7 @@
     "answers": {},
     "csv": null,
     "outcome": {
-      "error": "This server cannot manage its connections from here. Update OpenBot Code on the host."
+      "error": "This server cannot manage its connections from here. Update CodeBot on the host."
     },
     "calls": [],
     "clipboard": [],

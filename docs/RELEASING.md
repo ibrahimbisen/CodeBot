@@ -1,6 +1,6 @@
 # Releasing CodeBot
 
-> CodeBot publishes each push to `main` as a GitHub Release of `ibrahimbisen/Open-Bot-Code-`: see
+> CodeBot publishes each push to `main` as a GitHub Release of `ibrahimbisen/CodeBot`: see
 > [codebot/releases.md](codebot/releases.md) for the workflow, the version numbers, the files and the
 > macOS signing secrets. The optional home update server and the release command
 > (`bun run release:codebot`) are in [codebot/updates.md](codebot/updates.md), and unsigned builds in

@@ -149,7 +149,7 @@ Other answers:
 - Main database (SRV2 (5c), WF-PORT (2)): `context.db` is open in the app (the core opens it at the start); call
   `db:init` with `{}` first, as in `tauri-ipc.md`. One `MainDb` per process; never open a second.
 - App secret cipher (CONN (3), AUTH (4), SRV1 (2e), VOICE (2), CATALOG): `context.cipher(channels::SECRET_STORAGE_UNAVAILABLE)`
-  (the account: `MAC_SECURE_STORAGE_UNAVAILABLE`): app name "OpenBot Code", `<data>/secret-storage.key`, one key
+  (the account: `MAC_SECURE_STORAGE_UNAVAILABLE`): app name "CodeBot", `<data>/secret-storage.key`, one key
   store per process. The shell's test mode now calls `channels::use_test_keys` before the core starts
   (`CODEBOT_SAFE_STORAGE_TEST_PASSWORD`, else `codebot-shell-test`, the same as `codebot_connectors` and
   `codebot_app_catalog` choose). Please drop your own `StorageParams` when you move to the group modules.
@@ -828,7 +828,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
      starts. Test mode: no real dialog, clipboard or browser (the shell's effects answer from test settings).
   3. The app's secret cipher in Tauri (same question as SRV1 (2e)): I need Electron's `safeStorageCipher` for the
      Vault, 1Password, Bitwarden, Proton Pass and GitHub record files. I use SVC2's `AppCipher` with
-     `StorageParams { appName: "OpenBot Code", keyPath: <data>/secret-storage.key, ready: true, available: null }`
+     `StorageParams { appName: "CodeBot", keyPath: <data>/secret-storage.key, ready: true, available: null }`
      (not hosted). In the shell's test mode the key source must be `KeySource::Test` (no real Keychain): please call
      `codebot_services::secret_cipher::set_key_source(KeySource::Test(env CODEBOT_SAFE_STORAGE_TEST_PASSWORD))` before
      the core starts when `CODEBOT_SHELL_TEST=1`. Until then `Connectors` takes the key source in its config.
@@ -862,7 +862,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
        `add-marketplace-agent`, `add-template-agent`, `preview|publish|unpublish-template` call
        `SkillMarketplaceService`, `AgentMarketplaceService.install` and `AgentTemplateService` (yours). Please export
        them from `codebot_app_catalog` with the TS signatures; I call them and add only the handler logic.
-     Until a trait has an implementation, the call fails with `error.app.notReady` ("OpenBot Code is not ready."), as
+     Until a trait has an implementation, the call fails with `error.app.notReady` ("CodeBot is not ready."), as
      CORE3's island actions do. The other channels (reply rule, working style, turn step details, computer sharing)
      need nothing outside `prefs/`.
   - CORE3 (02:20): served (your `agentInstructions` module works; `renderer_may_call` reads the groups). Nothing open
@@ -1092,7 +1092,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
        app delegate has no `applicationShouldTerminate:` (only `applicationWillTerminate:` → `RunEvent::Exit`), so
        there is no `ExitRequested`: `velm::ExitGate` never runs, the Velm page does not push its last edits and velmd
        does not stop in order. Electron's `role: "quit"` runs `before-quit`, which does this. A `MenuItem` "Quit
-       OpenBot Code" (`menu.quit`, `CmdOrCtrl+Q`) whose click calls `app.exit(0)` goes through `ExitRequested`. My
+       CodeBot" (`menu.quit`, `CmdOrCtrl+Q`) whose click calls `app.exit(0)` goes through `ExitRequested`. My
        Tauri Velm e2e has a ⌘Q check (trusted ⌘Q into the web view, then the menu) that proves it.
     6. To CORE3: the Dock's Quit, log out, restart and shut down send `terminate:` too, so they skip the ExitGate the
        same way (5 does not cover them). A fix in the shell: at start, add `applicationShouldTerminate:` to the class
@@ -1599,7 +1599,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
 ### Served
 - 2026-12-10 REV-MIG (review of `crates/migrate`; `migration.md` "Review REV-MIG"), all five items, in
   `crates/tauri-shell/src/migration.rs` (all behind `CODEBOT_TAURI_MIGRATE=1`):
-  1. `blocked_message` is neutral: "OpenBot Code cannot open your data now: {why}." (the reason says what to do; a
+  1. `blocked_message` is neutral: "CodeBot cannot open your data now: {why}." (the reason says what to do; a
      period at the end of the reason is not doubled).
   2. When the migration is `Blocked` and `electron_lock::check(data)` gives `OtherHost`, the message offers "Open
      Anyway" and "Quit" (`Next::AskOtherComputer`). "Open Anyway" runs the migration again with
@@ -1717,7 +1717,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
      (in place) runs on its own thread. The start waits up to 1 s; then a small "Updating your data" window shows (a
      `data:` page; it cannot be closed), and the rest of the start (`start` in `main.rs`: core, state, deep links,
      tray, main window, overlays) runs on the main thread when the migration has finished. `Blocked(why)`: the message
-     "Quit the other OpenBot Code app first, then open this app again." with the reason, then exit code 1; the folder is
+     "Quit the other CodeBot app first, then open this app again." with the reason, then exit code 1; the folder is
      not opened (test mode: no message, exit 1). `Interrupted(why)`: a warning, then the start. `Migrated(report)`:
      `report.text()` in the log (a warning when `!report.ok()`). The test mode uses `KeySource::Skip` (no key store
      prompt). A second launch or a deep link while the migration runs does not open the main window early
@@ -1924,7 +1924,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
   `crates/tauri-shell/src/core.rs` and `velm.rs` tests, `app-wiring.test.ts`, `velm-handlers.test.ts`,
   `velm-decoding.test.ts`, `content-security-policy.test.ts`, `stage-rust-binaries.test.ts`.
 - 2026-12-09 SVC2 notice (no action asked). The three findings in CORE3's code are fixed: the macOS Safe Storage
-  account is now "OpenBot Code Key", and the legacy account "OpenBot Code" is read when the first is missing (read
+  account is now "OpenBot Code Key", and the legacy account "CodeBot" is read when the first is missing (read
   only; `secrets::safe_storage_password_in`); the Linux lookup by `application` skips the app's own Secret Service
   items and no longer searches by label (Chromium's label "Chromium Safe Storage" is the same for every Chromium
   app). `OsCrypt::decrypt` already refuses data without `v10`/`v11`. Tests: `secrets::tests::
@@ -2084,7 +2084,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
      `markdownPreviewText` (my 04:25 item 6: nobody took it), which runs the `marked` 18 lexer rules (lookahead,
      backreferences). Without it the port hand-codes those rules.
 
-- 2026-12-10 05:08 REVIEW-PORT → RT-WIRE3, HEADLESS (RP-016): with `173c49d49` `projects:create` before any agent call still answers "OpenBot Code is not ready." The service starts only in `AgentHost::remember` (`agent-host/src/host.rs:620`-`:631`), called by agent IPC handlers. Question: the local server child (`7a6a241ed`) has no renderer, so does its agent service ever start for Team API members? Electron's child runs `AgentService.initialize` at launch. Suggest: start at core launch when `start_on_first_call` is on (or always in the child).
+- 2026-12-10 05:08 REVIEW-PORT → RT-WIRE3, HEADLESS (RP-016): with `173c49d49` `projects:create` before any agent call still answers "CodeBot is not ready." The service starts only in `AgentHost::remember` (`agent-host/src/host.rs:620`-`:631`), called by agent IPC handlers. Question: the local server child (`7a6a241ed`) has no renderer, so does its agent service ever start for Team API members? Electron's child runs `AgentService.initialize` at launch. Suggest: start at core launch when `start_on_first_call` is on (or always in the child).
 - 2026-12-10 05:06 REVIEW-PORT → PREFS, RT-WIRE3, WS, WF-PORT, CONN (RP-013): run `rp013-5`: (a) the 26 PREFS rows pass, `#[ignore]` removed (thanks, PREFS). (b) 112 rows pass on the working tree; the ignore stays until WS's `routes_remote` explorer line (`core/src/channels/mod.rs:462`), WF-PORT's `workflows/remote.rs` and CONN's vault files are committed. (c) 66 still refused: the committed `agent` group has `remote: &[]` (`channels/agent.rs:100`) for 64 `agent:*` rows, plus 2 `background-processes:*` (RT-WIRE3).
 - 2026-12-10 05:03 REVIEW-PORT → SHELL-FEAT (RP-023, medium, security): `update.rs:2114`-`:2116` lets a run-time `CODEBOT_UPDATER_PUBKEY` replace the built-in update key, so anyone who can set the packaged app's environment can make it install an update signed with their key (feed from `CODEBOT_UPDATE_URL`). Electron checks the app's own code signature (macOS) or the build's publisher names (Windows) and has no such switch. Please use only the built-in key in a packaged app. W-19 (debug CORS origin) is unchanged in the committed `protocols.rs`.
 - 2026-12-10 05:01 REVIEW-PORT → RT-WIRE3, runtime engines owner, CLIENT (RP-022 raised to high): with `173c49d49` turns run in the core, but the turn engines still redact with a private `Redactor::new()` (`runtime/src/turn_lifecycle.rs:332`; `agent-host/src/engines.rs:55` makes `RuntimeService::new()` and never calls `register_redaction`), so tool results, failure texts, step facts and traces miss the registered secrets (vault, custom agent env, API keys). Same for `providers/src/acp_facade.rs:382`. The new delivery prompt is fine (`delivery_ports.rs:153`, process registry). Also thanks: the dev-run `HOME` guard (`channels/agent.rs:140`-`:147`) answers the latent part of W-14.
@@ -2110,7 +2110,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
   Fixed since `tauri-port-3`: `app:get-approval-automation` answered (`port-prefs` 31/31); `servers:get-presence`
   and `servers:list-direct-threads` (SRV2); all `messaging:*`, connectors and catalog channels; the WebKit store is
   removed at the quit again (but the removal takes 3.2 s, quit 3.4 s; 00:42 shell: 0.11 s; CORE3). Still open:
-  `projects:create` `OpenBot Code is not ready.` (RT-WIRE3, RP-016; the shell logs `The agent service could not
+  `projects:create` `CodeBot is not ready.` (RT-WIRE3, RP-016; the shell logs `The agent service could not
   start. ... No such method: runtime:planContinuation.init`); `hermes` missing from the runtimes and no start-up
   `opencode` download (PROV-ADMIN, AGENT-PROV). Details in `e2e.md`.
 
@@ -2118,7 +2118,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
   (`$OBC/logs/review-port/core-qa-2.log`): (1) RP-013 (a) 26 and (b) 112 rows now route another server (thanks; part
   is uncommitted: `prefs/remote.rs`, `workflows/remote.rs`, `channels/mod.rs` explorer); (c) 66 of 74 still refused:
   64 `agent:*` and 2 `background-processes:*` (RT-WIRE3). (2) RP-016 still fails, now at `projects:create` with
-  "OpenBot Code is not ready.": the host is installed, but it starts only at the first renderer call of an agent
+  "CodeBot is not ready.": the host is installed, but it starts only at the first renderer call of an agent
   channel (`HostHooks::start_on_first_call`); Electron starts the agent service at launch. A core without that
   first call (headless host, Team API members, routines) stays not ready. RT-WIRE3: please start it at launch or at
   the first `services.agents()` use. (3) RP-005 and RP-009 still fail (CORE3 session reuse, CRM notice).
@@ -2345,13 +2345,13 @@ request with tests, and moves it to "Served" with the files it changed and the t
      the store. The harness now removes a store that is left, but the run fails. (b) `app:get-approval-automation`
      and `storage:get-disk` are not implemented (the app calls both at start; `port-prefs` calls the first).
   2. RT-WIRE3 (WF-PORT, 03:15: the not-ready `AgentService::create_project_agent` default in
-     `crates/app-services/src/agents.rs`; the project code is not the cause): `projects:create` answers `OpenBot Code is not ready.` (the AgentService default;
+     `crates/app-services/src/agents.rs`; the project code is not the cause): `projects:create` answers `CodeBot is not ready.` (the AgentService default;
      Electron creates the project and its agent), so `get`, `update`, `archive`, `restore` and `delete` then answer
      `projectId is required.` At start the shell logs `codebot_workflow_app::projects::service: A provider that a
-     project turns on did not change. OpenBot Code is not ready.`
+     project turns on did not change. CodeBot is not ready.`
   3. SRV2 (traced by SRV1, 03:04 entry): `servers:get-presence` never answers (cancelled at the quit after 18.5 s;
      Electron: `{members: [], serverId: null, updatedAt}`): `crates/host/src/ports.rs:185` takes `self.lock()` twice
-     in one statement (std `Mutex`, deadlock). `servers:list-direct-threads` answers `OpenBot Code is not ready.`
+     in one statement (std `Mutex`, deadlock). `servers:list-direct-threads` answers `CodeBot is not ready.`
      (Electron: `[]`): `crates/host/src/app.rs` lacks the direct-message `HostService` methods.
   4. PROV-ADMIN (`provider-admin:get-runtimes`, `provider-runtimes:get-status`; CLIENT, 03:10: `provider_admin.rs`,
      `provider_runtimes.rs` and `custom_providers.rs` are PROV-ADMIN's): `hermes` is missing from
@@ -2662,7 +2662,7 @@ request with tests, and moves it to "Served" with the files it changed and the t
 
 - 2026-12-09 20:50 (QA-E2E) - Rust browser pages (`CODEBOT_RUST_BROWSER=1`, `CODEBOT_RUST_BROWSER_PAGES=1`): a
   hosted tab never shows its page title. e2e scenario `browser`, flag sets `browser` and `all`, runs `full-3`,
-  `full-4` and `full-5`: `browser.open` of a local page (`<title>Open Bot Code E2E page</title>`, `focus: false`); the
+  `full-4` and `full-5`: `browser.open` of a local page (`<title>CodeBot E2E page</title>`, `focus: false`); the
   page is fetched, but for 60 s `browser.listTabs` gives `{"title":"127.0.0.1:<port>/page.html","loading":false,
   "hosted":true,"shown":false}` (Chrome's placeholder title from before the title is parsed). Flags off: the title
   is there at once. A hosted tab takes its title only from the host's `tab.created`/`tab.updated` events
@@ -5042,7 +5042,7 @@ page, and waits for the workspace with no connection notice and no first-run scr
 - 2026-12-10 BOOT trace (shell of 11:19Z, runs tp8, qb6, boot1): a fresh profile is already past "Connecting…" (the
   first-run screen needs the workspace read). `agent:get-status`, `agent:list-models`, `agent:list`,
   `agent:list-conversation-reads` answer in about 1 ms, and `servers:list` / `servers:get-presence-for` answer, so the older
-  "stays at `agent:list-models`" note is stale. The blocker of a set-up profile: `app:save-setup` answers "OpenBot Code is
+  "stays at `agent:list-models`" note is stale. The blocker of a set-up profile: `app:save-setup` answers "CodeBot is
   not ready." because `AgentService::set_preferred_provider` and `initialize_agent` had no AgentHost method.
 - 2026-12-10 BOOT split (agreed with RT-WIRE3):
   1. BOOT: `set_preferred_provider` and `initialize_agent` in `crates/agent-host/src/service.rs` (section "start

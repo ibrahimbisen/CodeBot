@@ -1,6 +1,6 @@
 # Releases through GitHub
 
-Decision D22. The code is in `https://github.com/ibrahimbisen/Open-Bot-Code-`. Each push to `main`
+Decision D22. The code is in `https://github.com/ibrahimbisen/CodeBot`. Each push to `main`
 makes a new version of the desktop app, and the installed apps get it from the GitHub Releases of that
 repository.
 
@@ -92,7 +92,7 @@ To test a release without making one: GitHub > Actions > Release > Run workflow,
 **dry_run**, or
 
 ```sh
-gh workflow run release.yml -R ibrahimbisen/Open-Bot-Code- --ref <branch> -f dry_run=true
+gh workflow run release.yml -R ibrahimbisen/CodeBot --ref <branch> -f dry_run=true
 ```
 
 A dry run builds and packages all three systems as a release does, but it makes no draft release, uploads
@@ -119,7 +119,7 @@ The first pin: after this workflow file is on `main`, the push that brings it bu
 prerelease for the current recipe. Then pin it and push the lock (the next release then contains the runtime):
 
 ```sh
-gh release download remote-desktop-runtime-<input digest> -R ibrahimbisen/Open-Bot-Code- --pattern remote-desktop-runtime-manifest.json
+gh release download remote-desktop-runtime-<input digest> -R ibrahimbisen/CodeBot --pattern remote-desktop-runtime-manifest.json
 bun scripts/pin-remote-desktop-runtime.ts remote-desktop-runtime-manifest.json
 bunx biome check --write native-runtime.lock.json
 ```
@@ -129,8 +129,8 @@ hand on your branch, and pin its result on the same branch before you merge, bec
 when a pinned lock does not match:
 
 ```sh
-gh workflow run remote-desktop-runtime.yml -R ibrahimbisen/Open-Bot-Code- --ref <branch>
-gh release download remote-desktop-runtime-<input digest> -R ibrahimbisen/Open-Bot-Code- --pattern remote-desktop-runtime-manifest.json
+gh workflow run remote-desktop-runtime.yml -R ibrahimbisen/CodeBot --ref <branch>
+gh release download remote-desktop-runtime-<input digest> -R ibrahimbisen/CodeBot --pattern remote-desktop-runtime-manifest.json
 bun scripts/pin-remote-desktop-runtime.ts remote-desktop-runtime-manifest.json
 ```
 
@@ -182,7 +182,7 @@ not signed (see [unsigned-builds.md](unsigned-builds.md)).
 ## How users get updates
 
 The installed app reads `latest.yml`, `latest-mac.yml` or `latest-linux.yml` from
-`https://github.com/ibrahimbisen/Open-Bot-Code-/releases/latest/download/`. GitHub sends that address
+`https://github.com/ibrahimbisen/CodeBot/releases/latest/download/`. GitHub sends that address
 to the files of the latest published release, so the app needs no GitHub account and no API call.
 The app checks 12 seconds after start and then every hour. On Windows and Linux it downloads the new
 version and shows "Restart to update".

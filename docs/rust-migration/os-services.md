@@ -11,7 +11,7 @@ connector stores, MCP OAuth, browser proxies, ingress queue key), encrypted by `
 | Blob | Where used | Rust |
 | --- | --- | --- |
 | `obk1` + iv + tag + ciphertext, AES-256-GCM, key in `<userData>/secret-storage.key` (base64, 0600) | Linux always; macOS when Keychain is unavailable | `KeyFileCipher`: byte-identical (golden test) |
-| `v10` AES-128-CBC (Electron safeStorage, macOS). Key = PBKDF2-SHA1(Keychain password, "saltysalt", 1003). Keychain item: service `OpenBot Code Safe Storage`, account `OpenBot Code` | macOS default | `OsCrypt::macos_from_password` + `keychain_safe_storage_password` (golden test against Node-made blob) |
+| `v10` AES-128-CBC (Electron safeStorage, macOS). Key = PBKDF2-SHA1(Keychain password, "saltysalt", 1003). Keychain item: service `OpenBot Code Safe Storage`, account `CodeBot` | macOS default | `OsCrypt::macos_from_password` + `keychain_safe_storage_password` (golden test against Node-made blob) |
 | `v10`/`v11` CBC, 1 iteration, password `peanuts` or Secret Service password | Linux safeStorage (old blobs) | `OsCrypt::linux_*`; Secret Service lookup is NOT done (keyring crate cannot query by Chromium's attributes) |
 | `v10` + nonce + AES-256-GCM, key DPAPI-wrapped in `<userData>/Local State` (`os_crypt.encrypted_key`, "DPAPI" prefix) | Windows | `OsCrypt::windows_from_master_key` given the raw key. DPAPI unwrap needs Win32 FFI (unsafe, denied workspace-wide): do it in the shell or a small allow-unsafe module |
 

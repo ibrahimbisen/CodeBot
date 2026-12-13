@@ -2,7 +2,7 @@ import type { AppThemePalette } from "./app-appearance";
 
 export const CODEBOT_DARK_PALETTE: AppThemePalette = {
   id: "codebot-dark",
-  name: "OpenBot Code Dark",
+  name: "CodeBot Dark",
   scheme: "dark",
   colors: {
     canvas: "#1a1a1a",
@@ -22,7 +22,7 @@ export const CODEBOT_DARK_PALETTE: AppThemePalette = {
 
 export const CODEBOT_LIGHT_PALETTE: AppThemePalette = {
   id: "codebot-light",
-  name: "OpenBot Code Light",
+  name: "CodeBot Light",
   scheme: "light",
   colors: {
     canvas: "#f5f5f6",
@@ -42,7 +42,7 @@ export const CODEBOT_LIGHT_PALETTE: AppThemePalette = {
 
 export const CODEBOT_DARK_MODERN_PALETTE: AppThemePalette = {
   id: "codebot-dark-modern",
-  name: "OpenBot Code Dark Modern",
+  name: "CodeBot Dark Modern",
   scheme: "dark",
   colors: {
     canvas: "#1e1f24",
@@ -62,7 +62,7 @@ export const CODEBOT_DARK_MODERN_PALETTE: AppThemePalette = {
 
 export const CODEBOT_LIGHT_MODERN_PALETTE: AppThemePalette = {
   id: "codebot-light-modern",
-  name: "OpenBot Code Light Modern",
+  name: "CodeBot Light Modern",
   scheme: "light",
   colors: {
     canvas: "#fafafb",
@@ -82,7 +82,7 @@ export const CODEBOT_LIGHT_MODERN_PALETTE: AppThemePalette = {
 
 export const CODEBOT_HIGH_CONTRAST_PALETTE: AppThemePalette = {
   id: "codebot-high-contrast",
-  name: "OpenBot Code High Contrast",
+  name: "CodeBot High Contrast",
   scheme: "dark",
   colors: {
     canvas: "#000000",
@@ -102,7 +102,7 @@ export const CODEBOT_HIGH_CONTRAST_PALETTE: AppThemePalette = {
 
 export const CODEBOT_WARM_DARK_PALETTE: AppThemePalette = {
   id: "codebot-dark-warm",
-  name: "OpenBot Code Warm Dark",
+  name: "CodeBot Warm Dark",
   scheme: "dark",
   colors: {
     canvas: "#231f1b",
@@ -122,7 +122,7 @@ export const CODEBOT_WARM_DARK_PALETTE: AppThemePalette = {
 
 export const CODEBOT_BLUE_DARK_PALETTE: AppThemePalette = {
   id: "codebot-dark-blue",
-  name: "OpenBot Code Blue Dark",
+  name: "CodeBot Blue Dark",
   scheme: "dark",
   colors: {
     canvas: "#10192a",

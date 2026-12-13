@@ -6,7 +6,7 @@ pub const REMOTE_SERVER_NOT_FOUND: &str = "Remote server not found.";
 
 pub mod crm {
     pub const SERVER_TOO_OLD: &str =
-        "This server does not support the CRM. Update OpenBot Code on the computer that runs it.";
+        "This server does not support the CRM. Update CodeBot on the computer that runs it.";
     pub const CUSTOMER_MISSING: &str = "This customer no longer exists.";
     pub const PLAN_MISSING: &str = "This plan no longer exists.";
     pub const PAYMENT_MISSING: &str = "This payment no longer exists.";
@@ -37,10 +37,10 @@ pub mod crm {
     pub const SOURCE_PERMISSION: &str =
         "This key cannot read customers, invoices, subscriptions, events and products. Give it read access to them.";
     pub const SOURCE_RATE_LIMITED: &str = "Stripe got too many requests. Try again in a minute.";
-    pub const SOURCE_NETWORK: &str = "OpenBot Code cannot connect to Stripe. Check the internet connection.";
-    pub const SOURCE_FAILED: &str = "Stripe sent an answer that OpenBot Code cannot read. Try again later.";
-    pub const SOURCE_KEY_SAVE_FAILED: &str = "OpenBot Code cannot save the Stripe key on this computer.";
-    pub const SETTINGS_SAVE_FAILED: &str = "OpenBot Code cannot save the CRM setting on this server.";
+    pub const SOURCE_NETWORK: &str = "CodeBot cannot connect to Stripe. Check the internet connection.";
+    pub const SOURCE_FAILED: &str = "Stripe sent an answer that CodeBot cannot read. Try again later.";
+    pub const SOURCE_KEY_SAVE_FAILED: &str = "CodeBot cannot save the Stripe key on this computer.";
+    pub const SETTINGS_SAVE_FAILED: &str = "CodeBot cannot save the CRM setting on this server.";
 }
 
 #[cfg(test)]

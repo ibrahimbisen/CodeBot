@@ -3,7 +3,7 @@
   "unsafe": "The host returned data that this app could not safely use.",
   "texts": {
     "serverUnsupported": "This server cannot show files. Update the server.",
-    "clientUnsupported": "This OpenBot Code version cannot show the files of a server."
+    "clientUnsupported": "This CodeBot version cannot show the files of a server."
   },
   "answers": {
     "/v1/explorer/roots": {
@@ -8138,7 +8138,7 @@
       "mode": "good",
       "error": {
         "name": "Error",
-        "message": "This OpenBot Code version cannot show the files of a server."
+        "message": "This CodeBot version cannot show the files of a server."
       },
       "effects": []
     },
@@ -8179,7 +8179,7 @@
       "mode": "good",
       "error": {
         "name": "Error",
-        "message": "This OpenBot Code version cannot show the files of a server."
+        "message": "This CodeBot version cannot show the files of a server."
       },
       "effects": []
     },
@@ -8289,7 +8289,7 @@
       "mode": "good",
       "error": {
         "name": "Error",
-        "message": "This OpenBot Code version cannot show the files of a server."
+        "message": "This CodeBot version cannot show the files of a server."
       },
       "effects": []
     },
@@ -8328,7 +8328,7 @@
       "mode": "good",
       "error": {
         "name": "Error",
-        "message": "This OpenBot Code version cannot show the files of a server."
+        "message": "This CodeBot version cannot show the files of a server."
       },
       "effects": []
     },
@@ -8348,7 +8348,7 @@
       "mode": "bad",
       "error": {
         "name": "Error",
-        "message": "This OpenBot Code version cannot show the files of a server."
+        "message": "This CodeBot version cannot show the files of a server."
       },
       "effects": []
     },
@@ -8368,7 +8368,7 @@
       "mode": "null",
       "error": {
         "name": "Error",
-        "message": "This OpenBot Code version cannot show the files of a server."
+        "message": "This CodeBot version cannot show the files of a server."
       },
       "effects": []
     },
@@ -8388,7 +8388,7 @@
       "mode": "good",
       "error": {
         "name": "Error",
-        "message": "This OpenBot Code version cannot show the files of a server."
+        "message": "This CodeBot version cannot show the files of a server."
       },
       "effects": []
     },
@@ -8423,7 +8423,7 @@
       "mode": "good",
       "error": {
         "name": "Error",
-        "message": "This OpenBot Code version cannot show the files of a server."
+        "message": "This CodeBot version cannot show the files of a server."
       },
       "effects": []
     },
@@ -8541,7 +8541,7 @@
       "mode": "good",
       "error": {
         "name": "Error",
-        "message": "This OpenBot Code version cannot show the files of a server."
+        "message": "This CodeBot version cannot show the files of a server."
       },
       "effects": []
     },

@@ -74,7 +74,7 @@ impl Locate for HostLocator {
         match self.wait(SHOW_WAIT, async move { host.call("velm:open-board", params).await }) {
             Some(Ok(_)) => Ok(()),
             Some(Err(problem)) => Err(not_shown(&problem)),
-            None => Err("Open Bot Code did not answer in time, so the board may not be on screen. Ask the user to open it in the Velm tab.".into()),
+            None => Err("CodeBot did not answer in time, so the board may not be on screen. Ask the user to open it in the Velm tab.".into()),
         }
     }
 }
@@ -86,7 +86,7 @@ impl HostLocator {
         match self.wait(START_WAIT, async move { host.connect().await }) {
             Some(Ok(connection)) => Ok(connection),
             Some(Err(problem)) => Err(not_started(&problem)),
-            None => Err("Velm did not start in time. Open Velm in Open Bot Code to see why, then try again.".into()),
+            None => Err("Velm did not start in time. Open Velm in CodeBot to see why, then try again.".into()),
         }
     }
 
@@ -108,14 +108,14 @@ impl HostLocator {
 
 fn not_shown(problem: &Problem) -> String {
     format!(
-        "Open Bot Code could not show the board ({}). Ask the user to open it in the Velm tab.",
+        "CodeBot could not show the board ({}). Ask the user to open it in the Velm tab.",
         problem.message.trim().trim_end_matches('.')
     )
 }
 
 fn not_started(problem: &Problem) -> String {
     format!(
-        "Velm could not be started ({}). Open Velm in Open Bot Code to see why, then try again.",
+        "Velm could not be started ({}). Open Velm in CodeBot to see why, then try again.",
         problem.message.trim().trim_end_matches('.')
     )
 }
@@ -130,7 +130,7 @@ mod tests {
         let problem = Problem::new(Code::VelmdNotFound, "velmd was not found");
         assert_eq!(
             not_started(&problem),
-            "Velm could not be started (velmd was not found). Open Velm in Open Bot Code to see why, then try again."
+            "Velm could not be started (velmd was not found). Open Velm in CodeBot to see why, then try again."
         );
         let problem = Problem::new(Code::VelmUnavailable, "Velm could not start.");
         assert!(not_started(&problem).starts_with("Velm could not be started (Velm could not start)."));

@@ -290,7 +290,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": tools::OPEN_BOARD,
-            "description": "Show a Velm board to the user: Open Bot Code switches to its Velm tab with the board open, as if the user had opened it there. Use it when the user asks to see or open a board, or to show a board you made for them; never just to work on a board (the other tools do not need it open).",
+            "description": "Show a Velm board to the user: CodeBot switches to its Velm tab with the board open, as if the user had opened it there. Use it when the user asks to see or open a board, or to show a board you made for them; never just to work on a board (the other tools do not need it open).",
             "inputSchema": {
                 "type": "object",
                 "properties": { "board": board() },

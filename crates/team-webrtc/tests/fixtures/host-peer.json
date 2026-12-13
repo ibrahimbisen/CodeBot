@@ -518,7 +518,7 @@
             {
               "peerId": "peer-1",
               "channel": "rpc",
-              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r8\",\"error\":{\"code\":\"client_update_required\",\"message\":\"Update this OpenBot Code client before connecting to this host.\",\"retryable\":false,\"status\":426}}"
+              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r8\",\"error\":{\"code\":\"client_update_required\",\"message\":\"Update this CodeBot client before connecting to this host.\",\"retryable\":false,\"status\":426}}"
             }
           ],
           "disconnects": [],

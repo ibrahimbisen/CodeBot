@@ -1,4 +1,4 @@
-# Handoff: Open Bot Code Rust rewrite + Tauri app + Velm (2026-12-10, 03:10)
+# Handoff: CodeBot Rust rewrite + Tauri app + Velm (2026-12-10, 03:10)
 
 Paused on purpose. The user continues in a new session (another account). Everything below is on disk and
 committed locally (never pushed).
@@ -27,7 +27,7 @@ committed locally (never pushed).
 | `~/Developer/velm` | `velm-embed` | see `git log -1` (after 90abdfa) |
 
 The user's own push failed (403): their GitHub account has no write access to
-`ibrahimbisen/Open-Bot-Code-`. A backup push needs access or a private repo of their own.
+`ibrahimbisen/CodeBot`. A backup push needs access or a private repo of their own.
 
 ## Tools (durable copies in `~/Developer/obc-tools/`)
 

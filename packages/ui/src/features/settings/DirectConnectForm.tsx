@@ -16,7 +16,7 @@ import { useText } from "../../text";
 
 /**
  * Direct mode: the user's own Slack app, Discord bot or Telegram bot. Its tokens go to the secret store of this
- * computer, and the connection does not use the OpenBot Code service. The connector gives this control only when
+ * computer, and the connection does not use the CodeBot service. The connector gives this control only when
  * direct mode is on for the computer (never for a remote server).
  */
 export interface DirectConnectControl {
@@ -378,7 +378,7 @@ export function DirectConnectFields(props: { platform: MessagingDirectPlatform; 
   );
 }
 
-/** The buttons of the direct form: back to the OpenBot Code app, check again, and check or connect. */
+/** The buttons of the direct form: back to the CodeBot app, check again, and check or connect. */
 export function DirectConnectActions(props: {
   platform: MessagingDirectPlatform;
   model: DirectConnectModel;

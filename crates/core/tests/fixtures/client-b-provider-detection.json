@@ -784,7 +784,7 @@
     "savedProviderId": "saved"
    },
    "result": {
-    "error": "OpenBot Code could not connect to 127.0.0.1:9."
+    "error": "CodeBot could not connect to 127.0.0.1:9."
    },
    "requests": []
   },

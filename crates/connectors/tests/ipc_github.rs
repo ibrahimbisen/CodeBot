@@ -398,7 +398,7 @@ async fn github_without_an_app_is_unavailable() {
     let mut client = Client::start(registry);
     let reply = client.call("github-connector:status", Value::Null).await;
     assert_eq!(reply.ok(), &json!({ "available": false, "state": "disconnected", "login": null, "avatarUrl": null, "userCode": null, "verificationUri": null, "error": null }));
-    assert_eq!(client.call("github-connector:connect", Value::Null).await.message(), "This build of OpenBot Code has no GitHub App.");
+    assert_eq!(client.call("github-connector:connect", Value::Null).await.message(), "This build of CodeBot has no GitHub App.");
     assert_eq!(client.call("github-connector:open-install", Value::Null).await.ok(), &Value::Null);
     assert!(connectors.github().mcp_server().is_none());
 }

@@ -12663,7 +12663,7 @@
         "d",
         "Hermes could not finish this turn. If its reply gives a reason, do what it says. If not, an MCP server of this agent can be unavailable: check it in Marketplace, Apps, then send your message again.",
         "Hermes lost its connection during this message, so it does not know if the work finished. Check what the agent did before you send the message again.",
-        "Hermes refused this message before it started. Send it again. If Hermes refuses each message, restart OpenBot Code on the computer that runs this agent.",
+        "Hermes refused this message before it started. Send it again. If Hermes refuses each message, restart CodeBot on the computer that runs this agent.",
         "d"
       ],
       "emptyAnswer": null,
@@ -12778,7 +12778,7 @@
         "Prov stopped without an answer. Send the message again.",
         "Hermes could not finish this turn. If its reply gives a reason, do what it says. If not, an MCP server of this agent can be unavailable: check it in Marketplace, Apps, then send your message again.",
         "Hermes lost its connection during this message, so it does not know if the work finished. Check what the agent did before you send the message again.",
-        "Hermes refused this message before it started. Send it again. If Hermes refuses each message, restart OpenBot Code on the computer that runs this agent.",
+        "Hermes refused this message before it started. Send it again. If Hermes refuses each message, restart CodeBot on the computer that runs this agent.",
         "d"
       ],
       "emptyAnswer": [

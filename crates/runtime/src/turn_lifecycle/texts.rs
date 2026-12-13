@@ -22,13 +22,13 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ),
     (
         "error.agent.compactionLoopStopped",
-        "{provider} compacted the context again and again, and each time it stayed too full to continue, so OpenBot Code stopped this turn. Turn off the MCP servers or computer use that this agent does not need, then send a message. If you or the agent changed when {provider} compacts, undo that change.",
+        "{provider} compacted the context again and again, and each time it stayed too full to continue, so CodeBot stopped this turn. Turn off the MCP servers or computer use that this agent does not need, then send a message. If you or the agent changed when {provider} compacts, undo that change.",
     ),
     ("error.backend.providerModelAtCapacity", "The model is at capacity. The provider tries again in a few minutes. To continue now, stop the turn and choose a different model."),
     ("error.backend.providerRetrying", "The provider failed this request {attempts} times and tries again. If the agent does not continue, stop the turn."),
     (
         "error.backend.providerRetryingLargeContext",
-        "The provider failed this request {attempts} times and tries again. This chat uses {percent}% of the model's context window. If the agent does not continue, stop the turn: OpenBot Code then compacts the chat before the next message.",
+        "The provider failed this request {attempts} times and tries again. This chat uses {percent}% of the model's context window. If the agent does not continue, stop the turn: CodeBot then compacts the chat before the next message.",
     ),
     (
         "error.provider.codexAccountSettingsUnreadable",
@@ -44,7 +44,7 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ),
     (
         "error.backend.mcpAppAutoReview",
-        "This ChatGPT app does not run when the agent has Ask first or Full access. The app needs the automatic approval review of Codex, which OpenBot Code does not support yet. You can try Workspace only for Access in the agent settings, then ask the agent again.",
+        "This ChatGPT app does not run when the agent has Ask first or Full access. The app needs the automatic approval review of Codex, which CodeBot does not support yet. You can try Workspace only for Access in the agent settings, then ask the agent again.",
     ),
     ("error.provider.signInExpired", "Your {provider} sign-in expired. Sign in again to continue."),
     (
@@ -67,18 +67,18 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ("error.backend.turnNotStarted", "The provider did not start this turn."),
     (
         "error.backend.turnStartUnconfirmed",
-        "{provider} did not confirm in time that it started this message. OpenBot Code does not send it again, so the work does not run twice. OpenBot Code waits up to 5 minutes for the agent to start.",
+        "{provider} did not confirm in time that it started this message. CodeBot does not send it again, so the work does not run twice. CodeBot waits up to 5 minutes for the agent to start.",
     ),
     ("error.backend.turnStartAbandoned", "The agent did not start this message in 5 minutes. Send the message again."),
     ("error.backend.threadArchived", "This thread is archived. Restore it to send a message."),
     ("error.provider.stoppedBeforeStart", "{provider} stopped before this message started. Send the message again."),
     (
         "error.provider.sessionStartTimedOut",
-        "{provider} did not open a new chat in time, so this message did not start. On the computer that runs OpenBot Code, open Providers, select {provider} and click Restart. Then try again.",
+        "{provider} did not open a new chat in time, so this message did not start. On the computer that runs CodeBot, open Providers, select {provider} and click Restart. Then try again.",
     ),
     (
         "error.provider.sessionResumeTimedOut",
-        "{provider} did not open this chat in time, so this message did not start. On the computer that runs OpenBot Code, open Providers, select {provider} and click Restart. Then try again.",
+        "{provider} did not open this chat in time, so this message did not start. On the computer that runs CodeBot, open Providers, select {provider} and click Restart. Then try again.",
     ),
     (
         "error.provider.codexThreadInUse",

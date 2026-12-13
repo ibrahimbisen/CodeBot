@@ -49,7 +49,7 @@ flags-off baseline passed every scenario it ran in every run (`explorer` skipped
 
 Kept current after every loop run; each is filed in `integration-health.md` ("Open problems"). State after `tp8` (shell 05:19).
 
-1. RT-WIRE3 / WF-PORT: `projects:create` answers `OpenBot Code is not ready.` (AgentService not installed, RP-016),
+1. RT-WIRE3 / WF-PORT: `projects:create` answers `CodeBot is not ready.` (AgentService not installed, RP-016),
    so `get`, `update`, `archive`, `restore`, `delete` answer `projectId is required.` and `listActivity` is empty. The
    shell logs `The agent service could not start. ... No such method: runtime:planContinuation.init`.
 2. PROV-ADMIN / AGENT-PROV: `hermes` is listed since `tp7` but as `phase: "ready", progress: 100` in a fresh temp
@@ -474,9 +474,9 @@ in Electron (bad input on purpose, signed out, no remote server).
 | scenario | vs Electron | calls answered | differences or not ready (owner) |
 |---|---|---|---|
 | `port-prefs` | not-ready | 30/31 | `app:get-approval-automation` (CORE3); the other 30 answers and the 3 preference events match |
-| `port-projects` | differs (18) | 11/11 | `projects:create` answers `OpenBot Code is not ready.`: the not-ready `AgentService::create_project_agent` default (WF-PORT, 03:15: waits for RT-WIRE3 to install the agent service), so the later calls have no project id |
+| `port-projects` | differs (18) | 11/11 | `projects:create` answers `CodeBot is not ready.`: the not-ready `AgentService::create_project_agent` default (WF-PORT, 03:15: waits for RT-WIRE3 to install the agent service), so the later calls have no project id |
 | `port-auth` | same | 6/6 | |
-| `port-servers` | differs (4) | 8/8 | `servers:get-presence` never answers (15 s step timeout; a double lock in `crates/host/src/ports.rs:185`); `servers:list-direct-threads` answers `OpenBot Code is not ready.` (SRV2, traced by SRV1) |
+| `port-servers` | differs (4) | 8/8 | `servers:get-presence` never answers (15 s step timeout; a double lock in `crates/host/src/ports.rs:185`); `servers:list-direct-threads` answers `CodeBot is not ready.` (SRV2, traced by SRV1) |
 | `port-messaging` | not-ready | 0/7 | all 7 `messaging:*` (MSG3) |
 | `port-provider-admin` | differs (12) | 8/9 | PROV-ADMIN, 03:12: `bun` start-up download fixed in the tree, not yet in a shell build; `opencode` (the renderer asks for it from the setup picker) and `hermes` (from the agent status) wait for `agent:get-status` and `agent:list-models` (RT-WIRE3, AGENT-PROV); `provider-detection:get-settings` not ready (CLIENT) |
 | `port-voice` | same | 8/8 | |
@@ -729,7 +729,7 @@ harness, not the app, and are not filed.
 
 `CODEBOT_E2E_BOOT=1 CODEBOT_E2E_DATA_DIR=boot e2e/run.sh --tauri-only --tauri-mode app --run-id bootN --tauri-scenarios boot-main`.
 - boot10 (shell 16:55Z, before the fix): `boot-main` passes on Tauri but differs from Electron in one step:
-  `app:save-setup` answered "OpenBot Code is not ready." (`AgentService::set_preferred_provider` and `initialize_agent`
+  `app:save-setup` answered "CodeBot is not ready." (`AgentService::set_preferred_provider` and `initialize_agent`
   had no AgentHost method). No startup call hangs: `agent:get-status`, `agent:list-models`, `agent:list`, `servers:*`
   answer in about 1 ms (the `agent:list-models` note is stale). Other startup misses: `agent:get-usage` not implemented
   (contract table only, page continues), `auth:list-owner-transfers` 401 and `projects:get` "no longer exists" (same as Electron).
@@ -778,7 +778,7 @@ were run: 16 pass the same, 7 differ (sandbox text or filed items), 1 skipped, 1
 
 Diffs, ranked by user impact:
 
-1. Data export. `qab-storage`: `storage:export-data` and `storage:export-diagnostics` answer "OpenBot Code is not ready." on Tauri
+1. Data export. `qab-storage`: `storage:export-data` and `storage:export-diagnostics` answer "CodeBot is not ready." on Tauri
    (Electron saves a zip and a json; the earlier `qb4` run saw `saved: false`, so a code path changed since). Owner: storage or
    maintenance group in `crates/core` / `agent-host` (not located).
 2. Projects default agent. `port-projects` `create`/`get`/`update`: first agent runtime is `provider codex, model gpt-5.5,

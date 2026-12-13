@@ -125,7 +125,7 @@ No key is made and no workflow is changed here.
    files (`createUpdaterArtifacts`).
 4. Make `tauri-latest.json` from the `.sig` files and the file URLs, and upload it with the files to the GitHub
    release. The app reads
-   `https://github.com/ibrahimbisen/Open-Bot-Code-/releases/latest/download/tauri-latest.json`.
+   `https://github.com/ibrahimbisen/CodeBot/releases/latest/download/tauri-latest.json`.
 5. `dangerousInsecureTransportProtocol` is on so that an http server on the own network works (as in Electron).
    `features/update_feed.rs` refuses all other http URLs.
 6. Recommended when all releases are signed by this Tauri CLI: set `requireSignedVersion` (it stops a downgrade

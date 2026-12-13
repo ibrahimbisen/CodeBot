@@ -20,7 +20,7 @@ export const messages = defineMessages("agent", {
   "agent.background.lastMessage": "Last message",
   "agent.background.output": "Output",
   "agent.background.noOutput": "No output was saved for this process.",
-  "agent.background.kept": "Finished processes are kept until OpenBot Code restarts.",
+  "agent.background.kept": "Finished processes are kept until CodeBot restarts.",
   "agent.setup.nameFallback": "New agent",
   "agent.setup.titleAdditional": "Create a new agent",
   "agent.setup.titleFirst": "Create your first agent",

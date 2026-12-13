@@ -56,7 +56,7 @@ struct Blocker {
     request: Option<isize>,
 }
 
-const BLOCKER_REASON: &str = "OpenBot Code keeps this computer awake";
+const BLOCKER_REASON: &str = "CodeBot keeps this computer awake";
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]

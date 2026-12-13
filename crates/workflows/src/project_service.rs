@@ -42,7 +42,7 @@ impl ProjectFailure {
             "error.project.agentNotFound" => "This agent is not part of the project.",
             "error.project.agentNameRequired" => "Give the agent a name.",
             "error.project.folderMissing" => "This folder does not exist.",
-            "error.project.folderProtected" => "OpenBot Code cannot use this folder. Choose a different folder.",
+            "error.project.folderProtected" => "CodeBot cannot use this folder. Choose a different folder.",
             "error.project.workspaceOutside" => {
                 "The workspace of a project agent must be a project folder or a folder in one. Choose a different folder."
             }

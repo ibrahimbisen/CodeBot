@@ -50,7 +50,7 @@ describe("package-tauri-mac", () => {
       version: "1.2.34",
       notes: "Notes",
       pubDate: "2026-12-10T12:00:00.000Z",
-      url: releaseAssetUrl("ibrahimbisen/Open-Bot-Code-", "1.2.34", archiveName("1.2.34")),
+      url: releaseAssetUrl("ibrahimbisen/CodeBot", "1.2.34", archiveName("1.2.34")),
       signature: "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZw==\n",
     });
     expect(JSON.parse(json)).toEqual({
@@ -60,7 +60,7 @@ describe("package-tauri-mac", () => {
       platforms: {
         "darwin-aarch64": {
           signature: "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZw==",
-          url: "https://github.com/ibrahimbisen/Open-Bot-Code-/releases/download/v1.2.34/OpenBot-Code-1.2.34-arm64.app.tar.gz",
+          url: "https://github.com/ibrahimbisen/CodeBot/releases/download/v1.2.34/OpenBot-Code-1.2.34-arm64.app.tar.gz",
         },
       },
     });

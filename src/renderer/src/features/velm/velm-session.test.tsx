@@ -673,7 +673,7 @@ describe("Velm requests from the rest of the app", () => {
       protocol: 1,
       id: "electron",
       saved: false,
-      error: "permission denied: OpenBot Code may not write to that folder",
+      error: "permission denied: CodeBot may not write to that folder",
     });
     expect(answer("tauri")).toEqual({ ...answer("electron"), id: "tauri" });
     expect(answer("shell")).toMatchObject({ saved: false, error: "Velm is off. Set CODEBOT_VELM=1 to turn it on." });
@@ -686,7 +686,7 @@ describe("Velm requests from the rest of the app", () => {
     expect(answer("cancel")).toEqual({ type: "velm:file-saved", protocol: 1, id: "cancel", saved: false });
     expect(answer("unreadable")).toMatchObject({
       saved: false,
-      error: "OpenBot Code could not read the file",
+      error: "CodeBot could not read the file",
     });
     expect(velm.saveFile).toHaveBeenCalledTimes(10);
   });

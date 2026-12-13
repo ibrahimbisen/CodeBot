@@ -112,7 +112,7 @@ async fn the_local_server_stays_here_and_others_go_to_their_server() {
 async fn an_old_server_is_refused_before_any_request() {
     let servers = Servers::default();
     let failure = call(&servers, "workflows:delete", json!("w1")).await.unwrap_err();
-    assert_eq!(failure.0, "This server does not support workflows. Update OpenBot Code on the computer that runs it.");
+    assert_eq!(failure.0, "This server does not support workflows. Update CodeBot on the computer that runs it.");
     // `remoteFolders`: its own text.
     let servers_v1 = Servers { capabilities: vec![remote::WORKFLOWS_CAPABILITY], ..Servers::default() };
     let folders = call(&servers_v1, "workflows:folders", Value::Null).await.unwrap_err();
@@ -206,7 +206,7 @@ async fn a_remote_export_is_saved_only_where_the_dialog_says() {
         opened[0]["defaultPath"],
         json!(root.join("Downloads").join("Team flow.codebot-workflow.json").to_string_lossy())
     );
-    assert_eq!(opened[0]["filters"], json!([{ "name": "OpenBot Code workflow files", "extensions": ["json"] }]));
+    assert_eq!(opened[0]["filters"], json!([{ "name": "CodeBot workflow files", "extensions": ["json"] }]));
     let seen = servers.seen.lock().unwrap().clone();
     assert_eq!(seen[0]["path"], "/v1/workflows/export");
     assert_eq!(seen[0]["body"], json!({ "workflowId": "w1" }));

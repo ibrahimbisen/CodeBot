@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn references_follow_error_reference() {
         assert_eq!(message_reference("Voice audio must be a 16 kHz mono PCM WAV file."), None);
-        assert_eq!(message_reference("OpenBot Code could not transcribe this recording."), None);
+        assert_eq!(message_reference("CodeBot could not transcribe this recording."), None);
         assert_eq!(message_reference("EACCES: permission denied, open '/x'").as_deref(), Some("errno/EACCES"));
         assert_eq!(message_reference("HTTP 503: down").as_deref(), Some("http/503"));
         assert_eq!(message_reference("fetch failed").as_deref(), Some("network/fetch"));

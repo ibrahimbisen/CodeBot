@@ -198,11 +198,11 @@
         "savedKeyShadowed": true
       },
       "local": {
-        "shown": "OpenCode did not use the key that you saved in OpenBot Code. It used a different OpenCode Go key that OpenCode keeps itself, and OpenCode Go refused that key. To remove that key, run `opencode auth logout opencode-go` in a terminal on the computer that runs the agent, and choose the key. Then try again.",
+        "shown": "OpenCode did not use the key that you saved in CodeBot. It used a different OpenCode Go key that OpenCode keeps itself, and OpenCode Go refused that key. To remove that key, run `opencode auth logout opencode-go` in a terminal on the computer that runs the agent, and choose the key. Then try again.",
         "logs": []
       },
       "remote": {
-        "shown": "OpenCode did not use the key that you saved in OpenBot Code. It used a different OpenCode Go key that OpenCode keeps itself, and OpenCode Go refused that key. To remove that key, run `opencode auth logout opencode-go` in a terminal on the computer that runs the agent, and choose the key. Then try again.",
+        "shown": "OpenCode did not use the key that you saved in CodeBot. It used a different OpenCode Go key that OpenCode keeps itself, and OpenCode Go refused that key. To remove that key, run `opencode auth logout opencode-go` in a terminal on the computer that runs the agent, and choose the key. Then try again.",
         "logs": []
       }
     },
@@ -1015,11 +1015,11 @@
         "savedKeyShadowed": false
       },
       "local": {
-        "shown": "The model server ran out of memory for this chat. Start a new chat, or load the model with a smaller context length and enter the same window in its OpenBot Code provider settings.",
+        "shown": "The model server ran out of memory for this chat. Start a new chat, or load the model with a smaller context length and enter the same window in its CodeBot provider settings.",
         "logs": []
       },
       "remote": {
-        "shown": "The model server ran out of memory for this chat. Start a new chat, or load the model with a smaller context length and enter the same window in its OpenBot Code provider settings.",
+        "shown": "The model server ran out of memory for this chat. Start a new chat, or load the model with a smaller context length and enter the same window in its CodeBot provider settings.",
         "logs": []
       }
     },
@@ -1040,11 +1040,11 @@
         "savedKeyShadowed": false
       },
       "local": {
-        "shown": "This chat does not fit in the model's context window. In Ollama or LM Studio, load the model with a larger context length, and enter the same window in its OpenBot Code provider settings. Or choose a larger model.",
+        "shown": "This chat does not fit in the model's context window. In Ollama or LM Studio, load the model with a larger context length, and enter the same window in its CodeBot provider settings. Or choose a larger model.",
         "logs": ["OpenCode request does not fit the model's context window: prompt is longer than the context length"]
       },
       "remote": {
-        "shown": "This chat does not fit in the model's context window. In Ollama or LM Studio, load the model with a larger context length, and enter the same window in its OpenBot Code provider settings. Or choose a larger model.",
+        "shown": "This chat does not fit in the model's context window. In Ollama or LM Studio, load the model with a larger context length, and enter the same window in its CodeBot provider settings. Or choose a larger model.",
         "logs": ["OpenCode request does not fit the model's context window: prompt is longer than the context length"]
       }
     },
@@ -1269,11 +1269,11 @@
         "savedKeyShadowed": false
       },
       "local": {
-        "shown": "OpenCode could not connect to the model provider. Check the network connection of the computer that runs OpenBot Code, then try again.\nfetch failed: ECONNREFUSED",
+        "shown": "OpenCode could not connect to the model provider. Check the network connection of the computer that runs CodeBot, then try again.\nfetch failed: ECONNREFUSED",
         "logs": []
       },
       "remote": {
-        "shown": "OpenCode could not connect to the model provider. Check the network connection of the computer that runs OpenBot Code, then try again.\nfetch failed: ECONNREFUSED",
+        "shown": "OpenCode could not connect to the model provider. Check the network connection of the computer that runs CodeBot, then try again.\nfetch failed: ECONNREFUSED",
         "logs": []
       }
     },

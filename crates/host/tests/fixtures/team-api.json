@@ -51,7 +51,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"Update this OpenBot Code client before connecting to this host.\",\"code\":\"client_update_required\",\"host\":{\"appVersion\":\"1.2.3\",\"protocol\":{\"minimum\":1,\"maximum\":10},\"capabilities\":[\"browser-secret-handoff\",\"agent-runtime-snapshots\",\"browser-control\",\"conversation-pagination\",\"direct-messages\",\"hosted-site-event-markers\",\"remote-desktop\",\"routine-event-markers\",\"routine-run-event-markers\",\"sidebar-layout\",\"agent-duplication\",\"opencode\",\"local-providers\",\"local-providers-v2\",\"queue-edit-v1\",\"browser-navigation\",\"browser-view\",\"browser-view-frame-point\",\"browser-view-cursor\",\"browser-view-clipboard\",\"browser-view-viewport\",\"browser-view-context-menu\",\"agent-profile-generation\",\"agent-analytics\",\"host-analytics\",\"installed-skills\",\"agent-activity\",\"conversation-unread\",\"model-scoped-usage\",\"agent-create-model\",\"eml-attachments\",\"media-attachments\",\"zip-attachments\",\"member-leave-v1\",\"context-reset-v1\",\"quiet-turn-v1\",\"message-client-id-v1\",\"workspace-directory-v1\"]}}\n"
+      "responseBody": "{\"error\":\"Update this CodeBot client before connecting to this host.\",\"code\":\"client_update_required\",\"host\":{\"appVersion\":\"1.2.3\",\"protocol\":{\"minimum\":1,\"maximum\":10},\"capabilities\":[\"browser-secret-handoff\",\"agent-runtime-snapshots\",\"browser-control\",\"conversation-pagination\",\"direct-messages\",\"hosted-site-event-markers\",\"remote-desktop\",\"routine-event-markers\",\"routine-run-event-markers\",\"sidebar-layout\",\"agent-duplication\",\"opencode\",\"local-providers\",\"local-providers-v2\",\"queue-edit-v1\",\"browser-navigation\",\"browser-view\",\"browser-view-frame-point\",\"browser-view-cursor\",\"browser-view-clipboard\",\"browser-view-viewport\",\"browser-view-context-menu\",\"agent-profile-generation\",\"agent-analytics\",\"host-analytics\",\"installed-skills\",\"agent-activity\",\"conversation-unread\",\"model-scoped-usage\",\"agent-create-model\",\"eml-attachments\",\"media-attachments\",\"zip-attachments\",\"member-leave-v1\",\"context-reset-v1\",\"quiet-turn-v1\",\"message-client-id-v1\",\"workspace-directory-v1\"]}}\n"
     },
     {
       "name": "identity with a bad protocol",
@@ -83,7 +83,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"Update OpenBot Code on the host before connecting.\",\"code\":\"host_update_required\",\"host\":{\"appVersion\":\"1.2.3\",\"protocol\":{\"minimum\":1,\"maximum\":10},\"capabilities\":[\"browser-secret-handoff\",\"agent-runtime-snapshots\",\"browser-control\",\"conversation-pagination\",\"direct-messages\",\"hosted-site-event-markers\",\"remote-desktop\",\"routine-event-markers\",\"routine-run-event-markers\",\"sidebar-layout\",\"agent-duplication\",\"opencode\",\"local-providers\",\"local-providers-v2\",\"queue-edit-v1\",\"browser-navigation\",\"browser-view\",\"browser-view-frame-point\",\"browser-view-cursor\",\"browser-view-clipboard\",\"browser-view-viewport\",\"browser-view-context-menu\",\"agent-profile-generation\",\"agent-analytics\",\"host-analytics\",\"installed-skills\",\"agent-activity\",\"conversation-unread\",\"model-scoped-usage\",\"agent-create-model\",\"eml-attachments\",\"media-attachments\",\"zip-attachments\",\"member-leave-v1\",\"context-reset-v1\",\"quiet-turn-v1\",\"message-client-id-v1\",\"workspace-directory-v1\"]},\"client\":{\"appVersion\":\"1.2.3\",\"protocol\":99}}\n"
+      "responseBody": "{\"error\":\"Update CodeBot on the host before connecting.\",\"code\":\"host_update_required\",\"host\":{\"appVersion\":\"1.2.3\",\"protocol\":{\"minimum\":1,\"maximum\":10},\"capabilities\":[\"browser-secret-handoff\",\"agent-runtime-snapshots\",\"browser-control\",\"conversation-pagination\",\"direct-messages\",\"hosted-site-event-markers\",\"remote-desktop\",\"routine-event-markers\",\"routine-run-event-markers\",\"sidebar-layout\",\"agent-duplication\",\"opencode\",\"local-providers\",\"local-providers-v2\",\"queue-edit-v1\",\"browser-navigation\",\"browser-view\",\"browser-view-frame-point\",\"browser-view-cursor\",\"browser-view-clipboard\",\"browser-view-viewport\",\"browser-view-context-menu\",\"agent-profile-generation\",\"agent-analytics\",\"host-analytics\",\"installed-skills\",\"agent-activity\",\"conversation-unread\",\"model-scoped-usage\",\"agent-create-model\",\"eml-attachments\",\"media-attachments\",\"zip-attachments\",\"member-leave-v1\",\"context-reset-v1\",\"quiet-turn-v1\",\"message-client-id-v1\",\"workspace-directory-v1\"]},\"client\":{\"appVersion\":\"1.2.3\",\"protocol\":99}}\n"
     },
     {
       "name": "identity",
@@ -217,7 +217,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"OpenBot Code sign-in is required.\"}\n"
+      "responseBody": "{\"error\":\"CodeBot sign-in is required.\"}\n"
     },
     {
       "name": "sign in",
@@ -268,7 +268,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"OpenBot Code sign-in is required.\"}\n"
+      "responseBody": "{\"error\":\"CodeBot sign-in is required.\"}\n"
     },
     {
       "name": "account join, account service down",
@@ -421,7 +421,7 @@
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       },
-      "responseBody": "{\"error\":\"OpenBot Code sign-in is required.\"}\n"
+      "responseBody": "{\"error\":\"CodeBot sign-in is required.\"}\n"
     },
     {
       "name": "account sign in, account service down",

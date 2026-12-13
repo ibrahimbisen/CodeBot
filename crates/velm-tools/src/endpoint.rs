@@ -58,10 +58,10 @@ where
 }
 
 pub(crate) const NO_APP: &str =
-    "These Velm tools run outside Open Bot Code's window, so they cannot show a board. Ask the user to open it in the Velm tab.";
+    "These Velm tools run outside CodeBot's window, so they cannot show a board. Ask the user to open it in the Velm tab.";
 
 pub(crate) const NOT_RUNNING: &str =
-    "Velm is not running, so its boards cannot be reached. Open Velm in Open Bot Code, wait until it has loaded, then try again.";
+    "Velm is not running, so its boards cannot be reached. Open Velm in CodeBot, wait until it has loaded, then try again.";
 
 pub const URL_VARIABLE: &str = "CODEBOT_VELM_URL";
 pub const TOKEN_VARIABLE: &str = "CODEBOT_VELM_TOKEN";

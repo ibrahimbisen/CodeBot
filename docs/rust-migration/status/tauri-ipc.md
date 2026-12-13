@@ -183,7 +183,7 @@ Coverage is TAURI divided by all channels that are not SHELL-FEAT. The target is
   server to the group (`codebot_core::channels::routes_remote`).
 - A scoped core channel that is in no `GROUP.remote` answers the local server only: `ipc_invoke` checks its server
   like `parseAgentRequest` does and refuses every other server (`crates/tauri-shell/src/contract.rs`
-  `require_local_server`; for `explorer:*` with the Electron text "This OpenBot Code version cannot show the files of
+  `require_local_server`; for `explorer:*` with the Electron text "This CodeBot version cannot show the files of
   a server."). The generated table marks these rows "(local server only)" and counts them per group in the column
   "Local only". Where Electron has no remote branch either (a plain refusal), that is parity. Where Electron sends the
   call to the other server, the row is marked "(local server only; RP-013)": a parity gap of the group's owner

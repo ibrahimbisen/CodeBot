@@ -123,12 +123,12 @@ pub fn provider_label(provider: &str) -> &str {
 }
 
 pub const SELECTED_GONE: &str = "The selected agent no longer exists.";
-pub const MCP_CONFIG: &str = "OpenBot Code could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart OpenBot Code.";
-pub const COMPUTER_USE_CONFIG: &str = "OpenBot Code could not register Computer Use in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart OpenBot Code. You can turn off Computer Use in the teammate settings to continue without it.";
+pub const MCP_CONFIG: &str = "CodeBot could not register MCP servers in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart CodeBot.";
+pub const COMPUTER_USE_CONFIG: &str = "CodeBot could not register Computer Use in the Codex configuration. Check that your Codex config.toml is valid and writable, then restart CodeBot. You can turn off Computer Use in the teammate settings to continue without it.";
 
 /// `sourceText("error.provider.cliTimedOut", { provider })`.
 pub fn cli_timed_out(provider: &str) -> String {
-    format!("{provider} did not answer in time. The computer may be busy. OpenBot Code will try again.")
+    format!("{provider} did not answer in time. The computer may be busy. CodeBot will try again.")
 }
 
 /// `DEFAULT_REPLY_RULE` (packages/contracts/src/ipc-projects.ts).

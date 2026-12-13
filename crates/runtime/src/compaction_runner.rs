@@ -37,16 +37,16 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 /// `sourceText("error.backend.contextCompactionIneffective", { percent })`.
-pub const TEXT_INEFFECTIVE: &str = "Compaction does not make this chat smaller: after two compactions it still uses {percent}% of the model's context window, so OpenBot Code stops compacting it. Tools and instructions use most of the window. Turn off the MCP servers or computer use that this agent does not need, or select a model with a larger window. Then start a new chat.";
+pub const TEXT_INEFFECTIVE: &str = "Compaction does not make this chat smaller: after two compactions it still uses {percent}% of the model's context window, so CodeBot stops compacting it. Tools and instructions use most of the window. Turn off the MCP servers or computer use that this agent does not need, or select a model with a larger window. Then start a new chat.";
 /// `sourceText("error.backend.contextCompactionStopped")`.
-pub const TEXT_STOPPED: &str = "Two compactions of this chat failed in a row, so OpenBot Code stops compacting it automatically. Each try sends the whole chat to the model and uses your plan limit. Select Compact now to try again, or start a new chat.";
+pub const TEXT_STOPPED: &str = "Two compactions of this chat failed in a row, so CodeBot stops compacting it automatically. Each try sends the whole chat to the model and uses your plan limit. Select Compact now to try again, or start a new chat.";
 /// `sourceText("error.backend.contextCompactionRetrying")`.
-pub const TEXT_RETRYING: &str = "The provider could not compact this chat and tries again. New messages in this chat wait until the compaction ends. If it does not end soon, OpenBot Code stops it and sends your messages.";
+pub const TEXT_RETRYING: &str = "The provider could not compact this chat and tries again. New messages in this chat wait until the compaction ends. If it does not end soon, CodeBot stops it and sends your messages.";
 /// `sourceText("error.backend.contextCompactionFailed")`.
 pub const TEXT_FAILED: &str =
     "Compacting this chat failed. The chat did not change. Messages that wait go to the agent now.";
 /// `sourceText("error.backend.contextCompactionTimedOut")`.
-pub const TEXT_TIMED_OUT: &str = "Compacting this chat timed out, so OpenBot Code stopped it. The chat did not change. Messages that wait go to the agent now.";
+pub const TEXT_TIMED_OUT: &str = "Compacting this chat timed out, so CodeBot stopped it. The chat did not change. Messages that wait go to the agent now.";
 
 /// `FailureContext` of the TS `emitError` call: only the members the compaction code sets.
 #[derive(Debug, Clone, PartialEq)]

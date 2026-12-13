@@ -153,7 +153,7 @@ pub mod texts {
     pub const SIDEBAR_FOLDERS_UNSUPPORTED: &str = "Folders in folders are not supported by this connection.";
     /// `error.team.sidebarPinsUnsupported`.
     pub const SIDEBAR_PINS_UNSUPPORTED: &str =
-        "This server cannot keep your pinned chats for all of your devices. Update OpenBot Code on the computer that runs it.";
+        "This server cannot keep your pinned chats for all of your devices. Update CodeBot on the computer that runs it.";
     /// `error.team.agentHideUnsupported`.
     pub const AGENT_HIDE_UNSUPPORTED: &str = "Hiding agents is not supported by this connection.";
     /// `error.team.agentWaitsUnsupported`.
@@ -177,7 +177,7 @@ pub mod texts {
     /// `error.team.backgroundProcessesUnsupported`.
     pub const BACKGROUND_PROCESSES_UNSUPPORTED: &str = "Background processes are not supported by this connection.";
     /// `error.team.vaultUnsupported`.
-    pub const VAULT_UNSUPPORTED: &str = "This server cannot open its Vault from here. Update OpenBot Code on the host.";
+    pub const VAULT_UNSUPPORTED: &str = "This server cannot open its Vault from here. Update CodeBot on the host.";
 }
 
 fn failure(error: AgentError) -> Failure {

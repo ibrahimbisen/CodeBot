@@ -163,7 +163,7 @@ async fn open_external_opens_the_page_of_the_destination() {
     let error = open_external(services(&fake), facts.clone(), json!("download")).await.unwrap_err();
     assert!(text(&error).contains("No update server is set."), "{}", text(&error));
     let calls = fake.calls();
-    assert_eq!(calls[0], "link https://github.com/ibrahimbisen/Open-Bot-Code-/releases");
+    assert_eq!(calls[0], "link https://github.com/ibrahimbisen/CodeBot/releases");
     assert!(calls[1].starts_with("link https://github.com/") && calls[1].contains("version=1.2.3"), "{}", calls[1]);
     assert!(!calls[1].contains("install-source"), "a packaged app is not built from source");
     assert_eq!(calls.len(), 2);

@@ -42,10 +42,10 @@ pub const TIMEZONE_INVALID: &str = "This timezone is not known.";
 pub const PERSONALITY_INVALID: &str = "This response style is not known.";
 pub const SIGNAL_HOME_UNKNOWN: &str = "This Signal server is not available.";
 pub const UNSAFE_DATA: &str = "The host returned data that this app could not safely use.";
-pub const NOT_READY: &str = "OpenBot Code is not ready.";
+pub const NOT_READY: &str = "CodeBot is not ready.";
 pub const ENV_NAME_INVALID: &str =
     "{name} is not a valid variable name. Use letters, digits and _, and do not start with a digit.";
-pub const ENV_NAME_RESERVED: &str = "OpenBot Code sets {name} for this provider. Remove this variable.";
+pub const ENV_NAME_RESERVED: &str = "CodeBot sets {name} for this provider. Remove this variable.";
 pub const ENV_NAME_DUPLICATE: &str = "{name} is in the list more than one time.";
 pub const ENV_VALUE_TOO_LONG: &str = "The value of {name} is too long.";
 pub const ENV_TOO_MANY: &str = "A provider can have at most {limit} variables.";

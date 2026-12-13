@@ -123,17 +123,17 @@ mac:
   darkModeSupport: true
   extendInfo:
     CFBundleDisplayName: OpenBot Code
-    NSMicrophoneUsageDescription: OpenBot Code uses the microphone to transcribe voice prompts locally on this Mac.
-    NSLocationUsageDescription: OpenBot Code shares the location of this Mac with a page in the OpenBot Code browser only when you allow it.
-    NSLocationWhenInUseUsageDescription: OpenBot Code shares the location of this Mac with a page in the OpenBot Code browser only when you allow it.
-    NSScreenCaptureUsageDescription: OpenBot Code captures the screen so an agent can see the app windows you ask it to control.
-    NSAudioCaptureUsageDescription: OpenBot Code sends the sound of this computer to the people that you let use remote desktop.
-    NSAppleEventsUsageDescription: OpenBot Code sends Automation events so an agent can control the apps you ask it to control.
-    NSCalendarsFullAccessUsageDescription: OpenBot Code lets the commands that an agent runs read and change your calendar events.
-    NSCalendarsWriteOnlyAccessUsageDescription: OpenBot Code lets the commands that an agent runs add events to your calendars.
-    NSCalendarsUsageDescription: OpenBot Code lets the commands that an agent runs use your calendars.
-    NSRemindersFullAccessUsageDescription: OpenBot Code lets the commands that an agent runs read and change your reminders.
-    NSRemindersUsageDescription: OpenBot Code lets the commands that an agent runs use your reminders.
+    NSMicrophoneUsageDescription: CodeBot uses the microphone to transcribe voice prompts locally on this Mac.
+    NSLocationUsageDescription: CodeBot shares the location of this Mac with a page in the CodeBot browser only when you allow it.
+    NSLocationWhenInUseUsageDescription: CodeBot shares the location of this Mac with a page in the CodeBot browser only when you allow it.
+    NSScreenCaptureUsageDescription: CodeBot captures the screen so an agent can see the app windows you ask it to control.
+    NSAudioCaptureUsageDescription: CodeBot sends the sound of this computer to the people that you let use remote desktop.
+    NSAppleEventsUsageDescription: CodeBot sends Automation events so an agent can control the apps you ask it to control.
+    NSCalendarsFullAccessUsageDescription: CodeBot lets the commands that an agent runs read and change your calendar events.
+    NSCalendarsWriteOnlyAccessUsageDescription: CodeBot lets the commands that an agent runs add events to your calendars.
+    NSCalendarsUsageDescription: CodeBot lets the commands that an agent runs use your calendars.
+    NSRemindersFullAccessUsageDescription: CodeBot lets the commands that an agent runs read and change your reminders.
+    NSRemindersUsageDescription: CodeBot lets the commands that an agent runs use your reminders.
   target:
     - dmg
     - zip

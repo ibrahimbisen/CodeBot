@@ -1,7 +1,7 @@
 //! The English texts (`sourceText(key)`, packages/i18n/src/messages/en) that the handlers of this module send. A test
 //! compares each one with the catalog.
 pub const AGENT_NOT_FOUND: &str = "Agent not found.";
-pub const NOT_READY: &str = "OpenBot Code is not ready.";
+pub const NOT_READY: &str = "CodeBot is not ready.";
 pub const WORKING_STYLE_INVALID: &str = "The working style must be a text of at most 8,000 characters.";
 pub const AGENT_SETTINGS_UNSUPPORTED: &str = "Agent settings are not supported by this connection.";
 pub const AGENT_SETTINGS_LOCAL_ONLY: &str = "Agent settings can only be changed on the computer that runs the agent.";
@@ -15,7 +15,7 @@ pub const AGENT_GONE: &str = "This agent no longer exists.";
 pub const INSTRUCTIONS_TOO_LARGE: &str =
     "The instructions file is too large to open here. Shorten it in a text editor.";
 pub const INSTRUCTIONS_OUTSIDE: &str =
-    "The instructions file links to a place outside the agent's workspace, so OpenBot Code does not open it.";
+    "The instructions file links to a place outside the agent's workspace, so CodeBot does not open it.";
 pub const INSTRUCTIONS_CHANGED: &str =
     "The agent changed the instructions file. Your last change was not saved. Make it again.";
 pub const INSTRUCTIONS_READ_FAILED: &str = "Could not read the instructions file.";

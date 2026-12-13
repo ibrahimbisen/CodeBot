@@ -361,7 +361,7 @@
         }
       },
       "error": {
-        "message": "OpenBot Code cannot use this folder. Choose a different folder.",
+        "message": "CodeBot cannot use this folder. Choose a different folder.",
         "reference": null
       },
       "events": [],
@@ -378,7 +378,7 @@
         }
       },
       "error": {
-        "message": "OpenBot Code cannot use this folder. Choose a different folder.",
+        "message": "CodeBot cannot use this folder. Choose a different folder.",
         "reference": null
       },
       "events": [],
@@ -395,7 +395,7 @@
         }
       },
       "error": {
-        "message": "OpenBot Code cannot use this folder. Choose a different folder.",
+        "message": "CodeBot cannot use this folder. Choose a different folder.",
         "reference": null
       },
       "events": [],

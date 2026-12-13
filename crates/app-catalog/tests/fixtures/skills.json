@@ -1951,7 +1951,7 @@
     {
       "channel": "service:readGithub",
       "payload": "https://github.com/octo/missing",
-      "error": "OpenBot Code cannot open octo/missing. The repository is private, or it does not exist.",
+      "error": "CodeBot cannot open octo/missing. The repository is private, or it does not exist.",
       "reference": null,
       "log": [["github", "https://api.github.com/repos/octo/missing/commits/HEAD"]]
     },
@@ -1965,7 +1965,7 @@
     {
       "channel": "service:readGithub",
       "payload": "github.com/octo/limited",
-      "error": "GitHub limits how often OpenBot Code can read it without an account. Try again in one hour.",
+      "error": "GitHub limits how often CodeBot can read it without an account. Try again in one hour.",
       "reference": null,
       "log": [["github", "https://api.github.com/repos/octo/limited/commits/HEAD"]]
     },

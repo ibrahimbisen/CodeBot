@@ -13,9 +13,9 @@ pub struct ServiceError {
 }
 
 /// `error.app.notReady`.
-pub const TEXT_NOT_READY: &str = "OpenBot Code is not ready.";
+pub const TEXT_NOT_READY: &str = "CodeBot is not ready.";
 /// `error.auth.signInFirst`.
-pub const TEXT_SIGN_IN_FIRST: &str = "Sign in to OpenBot Code first.";
+pub const TEXT_SIGN_IN_FIRST: &str = "Sign in to CodeBot first.";
 /// `error.remote.serverNotFound`.
 pub const TEXT_SERVER_NOT_FOUND: &str = "Remote server not found.";
 /// `error.team.agentSettingsUnsupported`.

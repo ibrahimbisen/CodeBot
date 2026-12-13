@@ -296,7 +296,7 @@
           "payload": "srv-old",
           "outcome": {
             "error": {
-              "message": "Update OpenBot Code on the host to check remote desktop setup.",
+              "message": "Update CodeBot on the host to check remote desktop setup.",
               "reference": null
             }
           },
@@ -516,7 +516,7 @@
           },
           "outcome": {
             "error": {
-              "message": "Update OpenBot Code on the host to test remote desktop setup.",
+              "message": "Update CodeBot on the host to test remote desktop setup.",
               "reference": null
             }
           },

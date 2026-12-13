@@ -16,7 +16,7 @@
   "outcome": {
     "result": {
       "results": [
-        { "error": "OpenBot Code gives every agent its own codebot-data skill. Give this skill a different name." }
+        { "error": "CodeBot gives every agent its own codebot-data skill. Give this skill a different name." }
       ],
       "tree": {}
     }

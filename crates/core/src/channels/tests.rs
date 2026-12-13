@@ -239,7 +239,7 @@ fn the_app_cipher_has_the_names_and_texts_of_the_electron_app() {
         read("../../src/main/secret-storage-cipher.ts")
             .contains(&format!("export const SECRET_STORAGE_KEY_FILE = \"{SECRET_STORAGE_KEY_FILE}\";"))
     );
-    assert!(read("../../src/main/index.ts").contains(&format!("app.setName(\"{APP_NAME}\")")));
+    assert!(read("../../src/main/index.ts").contains(&format!("app.setName(\"{KEY_STORE_APP_NAME}\")")));
 }
 
 #[tokio::test]

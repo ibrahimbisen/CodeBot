@@ -715,7 +715,7 @@
    }
   ],
   "ok": false,
-  "message": "The sign-in could not reach the provider's server. Check the network connection and the DNS settings of the computer that runs OpenBot Code, then try again.",
+  "message": "The sign-in could not reach the provider's server. Check the network connection and the DNS settings of the computer that runs CodeBot, then try again.",
   "opened": [],
   "urls": [],
   "platform": "darwin"
@@ -811,7 +811,7 @@
    }
   ],
   "ok": false,
-  "message": "The sign-in could not reach the provider's server. Check the network connection and the DNS settings of the computer that runs OpenBot Code, then try again.",
+  "message": "The sign-in could not reach the provider's server. Check the network connection and the DNS settings of the computer that runs CodeBot, then try again.",
   "opened": [],
   "urls": [],
   "platform": "darwin"
@@ -2520,7 +2520,7 @@
    }
   ],
   "ok": false,
-  "message": "The provider did not start, so the sign-in could not begin. Try again, or restart OpenBot Code.",
+  "message": "The provider did not start, so the sign-in could not begin. Try again, or restart CodeBot.",
   "opened": [],
   "urls": [],
   "platform": "darwin"

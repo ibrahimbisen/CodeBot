@@ -6,7 +6,7 @@ import type { CloudSyncRecord } from "../cloud-sync-store";
 import { DAV_NAMESPACE, type DavEntry, OWNCLOUD_NAMESPACE, parseMultistatus } from "./dav-multistatus";
 import { type LiveFile, type LiveFileHead, type LivePagesDav, LivePagesError } from "./live-page-types";
 
-const CLIENT_NAME = "OpenBot Code";
+const CLIENT_NAME = "CodeBot";
 const HEAD_TIMEOUT_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const REFUSED_RETRY_MS = 5 * 60_000;

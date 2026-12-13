@@ -2,7 +2,7 @@ import { defineMessages } from "../../../message";
 
 export const messages = defineMessages("error.cloudSync", {
   "error.cloudSync.addressInvalid": "Enter a valid https address of the Cloud Sync server.",
-  "error.cloudSync.unreachable": "OpenBot Code cannot reach the Cloud Sync server.",
+  "error.cloudSync.unreachable": "CodeBot cannot reach the Cloud Sync server.",
   "error.cloudSync.unexpectedAnswer": "The Cloud Sync server sent an unexpected answer.",
   "error.cloudSync.signInExpired": "The Cloud Sync sign-in expired. Sign in again.",
   "error.cloudSync.signInRefused": "The Cloud Sync server refused the sign-in.",

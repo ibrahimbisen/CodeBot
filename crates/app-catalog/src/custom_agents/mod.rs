@@ -36,10 +36,10 @@ pub const CUSTOM_AGENTS_CAPABILITY: &str = "custom-agents-v1";
 
 pub mod text {
     /// `error.provider.customAgentsUnavailable`.
-    pub const UNAVAILABLE: &str = "This server cannot change its custom agents. Update OpenBot Code on it.";
+    pub const UNAVAILABLE: &str = "This server cannot change its custom agents. Update CodeBot on it.";
     /// `error.provider.customAgentNotFound` with `{command}`.
     pub fn not_found(command: &str) -> String {
-        format!("OpenBot Code cannot find {command}. Enter the full path of the command.")
+        format!("CodeBot cannot find {command}. Enter the full path of the command.")
     }
 }
 

@@ -7,8 +7,8 @@ export const messages = defineMessages("advanced", {
   "advanced.section.description":
     "Each switch shows or hides a feature on {server}. A feature that is off has no buttons, no settings and no agent tools. Your data stays.",
   "advanced.adminOnly": "Only an owner or an admin of this server can change these switches.",
-  "advanced.loadFailed": "OpenBot Code could not read the switches of this server.",
-  "advanced.saveFailed": "OpenBot Code could not save the switch.",
+  "advanced.loadFailed": "CodeBot could not read the switches of this server.",
+  "advanced.saveFailed": "CodeBot could not save the switch.",
   "advanced.routines.title": "Routines",
   "advanced.routines.description":
     "Scheduled tasks and webhooks. Adds Schedule to the left bar and Routines to the agent settings.",
@@ -29,5 +29,5 @@ export const messages = defineMessages("advanced", {
   "advanced.browser.title": "Browser",
   "advanced.browser.titleServer": "Browser on {server}",
   "advanced.browser.description":
-    "The browser inside OpenBot Code, also in Settings > General > Browser. When it is off, its open tabs close to free memory, agents cannot open new ones, and links open in your normal browser. Sign-ins stay.",
+    "The browser inside CodeBot, also in Settings > General > Browser. When it is off, its open tabs close to free memory, agents cannot open new ones, and links open in your normal browser. Sign-ins stay.",
 });

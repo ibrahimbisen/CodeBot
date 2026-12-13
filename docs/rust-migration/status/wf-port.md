@@ -50,7 +50,7 @@ Handoff rewritten 2026-12-10 (session 2, new Mac, `/Users/ibrahimbisen/OBC-Finis
 
 ## Open requests
 
-- RT-WIRE3: `projects:create` answers "OpenBot Code is not ready." until two things happen:
+- RT-WIRE3: `projects:create` answers "CodeBot is not ready." until two things happen:
   - the core installs the agent host (`install_agents`, RP-016);
   - the host overrides `create_project_agent`, `routine_run_turns` and `turn_answer`, and publishes `"event"` on
     `agent_events`.

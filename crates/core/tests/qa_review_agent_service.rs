@@ -32,7 +32,7 @@ impl Client {
 /// RP-016: the app core installs no agent service. `AppServices::install_agents` is called only by tests
 /// (`crates/agent-host/src/service.rs` documents that "the core installs the host", but no core code does). So every
 /// TAURI row that uses `services.agents()` gets the not-ready defaults: `list_agents` is `[]`, and every change
-/// (`create_project_agent`, `create_agent_profile`, `update_agent`, ...) fails with "OpenBot Code is not ready.".
+/// (`create_project_agent`, `create_agent_profile`, `update_agent`, ...) fails with "CodeBot is not ready.".
 /// Electron: `projects:create-agent` makes the agent and gives the project detail with it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "RP-016"]

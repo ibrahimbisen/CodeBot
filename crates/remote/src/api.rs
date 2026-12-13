@@ -47,7 +47,7 @@ pub enum ApiError {
     NoPin,
     #[error("Moonlight pairing did not complete.")]
     PairingIncomplete,
-    #[error("Moonlight Web is not an OpenBot Code embedded build.")]
+    #[error("Moonlight Web is not an CodeBot embedded build.")]
     NotEmbedded,
     #[error("io: {0}")]
     Io(String),

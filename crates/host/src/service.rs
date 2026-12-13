@@ -827,7 +827,7 @@ impl HostService {
             return Ok(());
         }
         if !self.configured() {
-            self.configure("OpenBot Code", None, true).await?;
+            self.configure("CodeBot", None, true).await?;
             return Ok(());
         }
         let user = self.signed_in_user().await?;

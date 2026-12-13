@@ -9,7 +9,7 @@ use std::fmt;
 pub const BASELINE_SCHEMA_VERSION: i64 = 8;
 pub const PROJECT_SCHEMA_VERSION_TABLE: &str = "cb_schema_migrations";
 /// English text of `error.backend.databaseIntegrity`.
-pub const INTEGRITY_MESSAGE: &str = "OpenBot Code database failed its integrity check.";
+pub const INTEGRITY_MESSAGE: &str = "CodeBot database failed its integrity check.";
 
 #[derive(Debug)]
 pub enum DbError {

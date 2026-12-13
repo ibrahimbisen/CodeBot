@@ -62,7 +62,7 @@ a decision here fills a gap in the PRD or selects one of several possible design
   sent. A test proves that the functions make no network request and no file write.
 
 - **D18. Visible name.** The owner decided on 2026-11-26 that the visible product name is
-  "OpenBot Code" (app name, window title, menus, about screen, installer names, i18n text). Internal
+  "CodeBot" (app name, window title, menus, about screen, installer names, i18n text). Internal
   identifiers stay `codebot`: package names, app ID `app.codebot.desktop`, scheme, code names and
   data folders. The display rename is one pass after the work packages merge, so build agents keep
   writing "CodeBot" until then. `check:branding` must then allow the exact visible name and still
@@ -159,7 +159,7 @@ a place in the list above.
   screen then shows the projects of the active server. No credits or buy-credits rows (D7).
 
 - **D22. Releases and updates through GitHub.** The owner decided on 2026-11-27 that the code lives in
-  `https://github.com/ibrahimbisen/Open-Bot-Code-` (public). Each push to `main` makes a new version: a
+  `https://github.com/ibrahimbisen/CodeBot` (public). Each push to `main` makes a new version: a
   GitHub Actions workflow sets the version, builds the macOS, Windows and Linux apps, attaches them to a
   draft GitHub Release, and publishes the release when all three builds pass (the same pattern as the
   owner's ApplyMaxxing release workflow). The desktop apps check the latest GitHub Release of that repo

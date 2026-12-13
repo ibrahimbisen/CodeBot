@@ -1,6 +1,6 @@
 pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ("error.provider.acpNoAnswer", "{provider} ended the turn with no answer. Send the message again, or start a new chat."),
-    ("error.agent.turnStalled", "{provider} stopped responding, so OpenBot Code ended this turn. Send the message again, or choose another model."),
+    ("error.agent.turnStalled", "{provider} stopped responding, so CodeBot ended this turn. Send the message again, or choose another model."),
     ("error.provider.claudeTurnActive", "Wait for the active Claude turn before refreshing its context."),
     ("error.provider.usageLimitReached", "The account reached its usage limit."),
     ("status.provider.retryUnreachable", "{provider} cannot connect to its server. Retry {attempt} of {maxAttempts}."),
@@ -22,7 +22,7 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ("status.provider.claudeFastModeUnavailable", "Claude answered at the standard speed. Claude Code could not use fast mode for this turn."),
     ("status.agent.claudeWriteOutside", "Write {path}, outside the agent's workspace, the shared folder and the temporary folders."),
     ("error.lock.commandAsk", "The OS sandbox is not available for this agent, so this command needs your approval."),
-    ("error.lock.containerMissing", "Strict with a container needs Docker or Podman, which OpenBot Code did not find. Install one of them, or choose Normal in the project settings."),
+    ("error.lock.containerMissing", "Strict with a container needs Docker or Podman, which CodeBot did not find. Install one of them, or choose Normal in the project settings."),
     ("error.lock.claudeStrictNoSandbox", "Strict needs the Claude sandbox, which Claude cannot start on this computer: {reason}. Choose Normal or Open in the project settings, or choose another provider."),
     ("error.lock.containerFailed", "The container for this project did not start: {reason}. Choose Normal in the project settings, or fix the container tool."),
     ("error.workflow.modelImageType", "A model step can read only PNG, JPEG, GIF and WebP pictures. Connect a picture of one of these types."),

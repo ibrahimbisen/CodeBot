@@ -388,7 +388,7 @@ const CONNECTING_STATUS: AgentStatus = {
   message: null,
   fullAccess: true,
 };
-const WEB_APP_INFO: AppInfo = { name: "OpenBot Code", version: "web", platform: "darwin", variant: "production" };
+const WEB_APP_INFO: AppInfo = { name: "CodeBot", version: "web", platform: "darwin", variant: "production" };
 const PHONE_QUERY = "(max-width: 720px)";
 const QUEUE_EDIT_ACCOUNT_KEY = "codebot.web.queue-edit-account";
 const SEARCH_ROUTINE_REQUESTS = 4;
@@ -2845,7 +2845,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
               server={
                 <ServerMenu
                   rail
-                  serverName={workspace.state.host?.name ?? "OpenBot Code"}
+                  serverName={workspace.state.host?.name ?? "CodeBot"}
                   servers={shownServers()}
                   hiddenServers={hiddenServers()}
                   view={layout.serverView()}
@@ -3153,7 +3153,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                           !pausedAgentIds().has(agent.id) && (workspace.state.reads[agent.id]?.unreadCount ?? 0) > 0,
                       ) || channels.hasUnread()
                     }
-                    serverName={workspace.state.host?.name ?? "OpenBot Code"}
+                    serverName={workspace.state.host?.name ?? "CodeBot"}
                     serverUpdate={(() => {
                       const id = server()?.id;
                       const badge = id ? serverUpdateBadge(id) : null;

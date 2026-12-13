@@ -31,7 +31,7 @@ pub fn desktop_entry(app_image: &str, icon: &str, owns_window: bool) -> String {
     let mut lines = vec![
         "[Desktop Entry]".to_owned(),
         "Type=Application".to_owned(),
-        "Name=OpenBot Code".to_owned(),
+        "Name=CodeBot".to_owned(),
         "Comment=A local-first multi-agent desktop workspace.".to_owned(),
         format!("Exec={} %U", quote_executable(app_image)),
         format!("Icon={icon}"),
@@ -310,15 +310,15 @@ mod tests {
     fn the_entry_is_that_of_electron() {
         assert_eq!(
             desktop_entry("/home/a/Apps/CodeBot \"x\" $y.AppImage", "/home/a/.local/share/icons/codebot.png", true),
-            "[Desktop Entry]\nType=Application\nName=OpenBot Code\nComment=A local-first multi-agent desktop workspace.\nExec=\"/home/a/Apps/CodeBot \\\"x\\\" \\$y.AppImage\" %U\nIcon=/home/a/.local/share/icons/codebot.png\nTerminal=false\nCategories=Development;\nStartupWMClass=codebot\nMimeType=x-scheme-handler/codebot;\n"
+            "[Desktop Entry]\nType=Application\nName=CodeBot\nComment=A local-first multi-agent desktop workspace.\nExec=\"/home/a/Apps/CodeBot \\\"x\\\" \\$y.AppImage\" %U\nIcon=/home/a/.local/share/icons/codebot.png\nTerminal=false\nCategories=Development;\nStartupWMClass=codebot\nMimeType=x-scheme-handler/codebot;\n"
         );
         assert_eq!(
             desktop_entry("/a.AppImage", "i", false),
-            "[Desktop Entry]\nType=Application\nName=OpenBot Code\nComment=A local-first multi-agent desktop workspace.\nExec=\"/a.AppImage\" %U\nIcon=i\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/codebot;\n"
+            "[Desktop Entry]\nType=Application\nName=CodeBot\nComment=A local-first multi-agent desktop workspace.\nExec=\"/a.AppImage\" %U\nIcon=i\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/codebot;\n"
         );
         let source = std::fs::read_to_string(format!("{}/../../src/main/linux-desktop-entry.ts", env!("CARGO_MANIFEST_DIR"))).unwrap();
         for line in [
-            "\"Name=OpenBot Code\",",
+            "\"Name=CodeBot\",",
             "\"Comment=A local-first multi-agent desktop workspace.\",",
             "\"MimeType=x-scheme-handler/codebot;\",",
             "...(ownsWindow ? [\"Categories=Development;\", `StartupWMClass=${WM_CLASS}`] : [\"NoDisplay=true\"]),",

@@ -1,9 +1,9 @@
 import { type MockServer, sendJson, sendText, startMock } from "./http";
 
-export const PAGE_TITLE = "Open Bot Code E2E page";
+export const PAGE_TITLE = "CodeBot E2E page";
 export const PAGE_MARKER = "e2e-marker-7f3a";
 export const FETCH_MARKER = "e2e-fetch-91c2";
-export const LATER_TITLE = "Open Bot Code E2E title set later";
+export const LATER_TITLE = "CodeBot E2E title set later";
 
 export interface WebMock extends MockServer {
   requests: string[];
@@ -29,7 +29,7 @@ const PAGE = `<!doctype html>
 
 const TITLE_LATER = `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Open Bot Code E2E title first</title></head>
+<head><meta charset="utf-8"><title>CodeBot E2E title first</title></head>
 <body>
 <p>The title changes in 1.5 s.</p>
 <script>setTimeout(() => { document.title = ${JSON.stringify(LATER_TITLE)}; }, 1500);</script>

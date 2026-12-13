@@ -503,7 +503,7 @@ fn reason(status: u16) -> &'static str {
 /// `callbackPage(locale, message)`.
 fn callback_page(locale: &str, message: &str) -> String {
     format!(
-        "<!doctype html><html lang=\"{locale}\"><head><meta charset=\"utf-8\"><title>OpenBot Code</title></head><body style=\"font-family:system-ui;padding:2rem\"><p>{message}</p></body></html>"
+        "<!doctype html><html lang=\"{locale}\"><head><meta charset=\"utf-8\"><title>CodeBot</title></head><body style=\"font-family:system-ui;padding:2rem\"><p>{message}</p></body></html>"
     )
 }
 

@@ -125,7 +125,7 @@ fn custom_agents_no_secure_storage_and_read_only_files() {
     let loaded = call("services:agents.load", json!({ "path": path, "storage": not_ready })).unwrap();
     assert_eq!(loaded["readOnly"], true);
     let error = call("services:agents.remove", json!({ "path": path, "storage": not_ready, "state": state_of(&loaded), "id": "custom-c" })).unwrap_err();
-    assert_eq!(error.1, "The saved custom agents were written by a newer version of OpenBot Code, or the file cannot be read. Update OpenBot Code to change them.");
+    assert_eq!(error.1, "The saved custom agents were written by a newer version of CodeBot, or the file cannot be read. Update CodeBot to change them.");
     // `1.0` is the version 1 for JSON.parse.
     std::fs::write(&path, r#"{"version":1.0,"agents":[]}"#).unwrap();
     assert_eq!(call("services:agents.load", json!({ "path": path, "storage": not_ready })).unwrap()["readOnly"], false);

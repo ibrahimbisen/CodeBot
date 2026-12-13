@@ -9,7 +9,7 @@ pub const KEY_PROVIDER_LOW_CREDIT: &str = "The {provider} account of the saved A
 pub const MODEL_SERVICE_REFUSED: &str =
     "The model service refused the request. Select a different model, or check your access to this model at the service.";
 pub const MODEL_SERVICE_REFUSED_REASON: &str = "The model service refused the request: {reason}. Select a different model, or check your access to this model at the service.";
-pub const CONTEXT_TOO_SMALL: &str = "This chat does not fit in the model's context window. In Ollama or LM Studio, load the model with a larger context length, and enter the same window in its OpenBot Code provider settings. Or choose a larger model.";
+pub const CONTEXT_TOO_SMALL: &str = "This chat does not fit in the model's context window. In Ollama or LM Studio, load the model with a larger context length, and enter the same window in its CodeBot provider settings. Or choose a larger model.";
 pub const PI_STOPPED: &str = "Pi is not running. Connect Pi and try again.";
 pub const PI_SESSION_MISSING: &str = "The Pi session file is not available on this computer.";
 pub const PI_RESUME_CANCELLED: &str = "Pi cancelled the session resume. Try again.";
@@ -24,7 +24,7 @@ pub const MODEL_IMAGE_UNSUPPORTED: &str =
     "The model of this step cannot read pictures. Choose a model that can, or remove the picture connection.";
 pub const STEER_TURN_CHANGED: &str = "The active turn changed before this message could be steered.";
 pub const TURN_STALLED: &str =
-    "{provider} stopped responding, so OpenBot Code ended this turn. Send the message again, or choose another model.";
+    "{provider} stopped responding, so CodeBot ended this turn. Send the message again, or choose another model.";
 pub const CONFIRM_CONTINUE: &str = "Continue";
 pub const CONFIRM_CANCEL: &str = "Cancel";
 

@@ -29,7 +29,7 @@
    "params": {
     "threadId": "s-2",
     "turnId": "897e5c61-2276-4da5-8851-3c37c97738a8",
-    "message": "fake stopped responding, so OpenBot Code ended this turn. Send the message again, or choose another model.",
+    "message": "fake stopped responding, so CodeBot ended this turn. Send the message again, or choose another model.",
     "causeCode": "stalled"
    }
   },

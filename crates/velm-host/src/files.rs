@@ -1,6 +1,6 @@
 //! The host's own small files in the Velm data folder (next to velmd's `boards/` and `blobs/`):
 //!
-//! - `velm-host.lock`: an OS lock held while this app supervises a velmd for the folder, so a second Open Bot Code
+//! - `velm-host.lock`: an OS lock held while this app supervises a velmd for the folder, so a second CodeBot
 //!   (another profile pointed at the same folder) cannot start a second writer. velmd holds its own lock as well
 //!   (`boards/velmd.lock`, exit 75 when taken).
 //! - `velm-host.json`: `{"lastPort": P}`. The next start asks for the same port first, so the server URL stays the

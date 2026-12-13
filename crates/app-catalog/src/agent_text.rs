@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn texts_follow_the_catalog_rules() {
-        assert_eq!(text("error.app.notReady"), "OpenBot Code is not ready.");
+        assert_eq!(text("error.app.notReady"), "CodeBot is not ready.");
         assert_eq!(
             source_text("error.team.leftoverBelowFloor", &[("floor", "20")]),
             "Less than 20% is left. Jobs start only above this floor."

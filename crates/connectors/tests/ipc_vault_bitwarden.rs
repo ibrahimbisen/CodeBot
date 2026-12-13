@@ -142,7 +142,7 @@ async fn effects_that_are_not_ready_fail_with_the_app_text() {
     let mut registry = Registry::new();
     codebot_connectors::register(&mut registry, &connectors);
     let mut client = Client::start(registry);
-    assert_eq!(client.call("vault:import-csv", Value::Null).await.message(), "OpenBot Code is not ready.");
+    assert_eq!(client.call("vault:import-csv", Value::Null).await.message(), "CodeBot is not ready.");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

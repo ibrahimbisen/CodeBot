@@ -24,8 +24,8 @@ export const messages = defineMessages("notification", {
   "notification.leftover.resetLater": "on {day}",
   "notification.usageLimit.title": "{provider} account reached its limit",
   "notification.usageLimit.body": {
-    one: "{count} agent waits. OpenBot Code will try again later.",
-    other: "{count} agents wait. OpenBot Code will try again later.",
+    one: "{count} agent waits. CodeBot will try again later.",
+    other: "{count} agents wait. CodeBot will try again later.",
   },
   "notification.usageLimit.bodyResets": {
     one: "{count} agent waits. Resets {reset}.",
@@ -36,7 +36,7 @@ export const messages = defineMessages("notification", {
   "notification.machineAlert.cpu": "{server}: CPU {percent} busy",
   "notification.machineAlert.body": "It passed the alert level of {level}. See Server settings > Storage.",
   "notification.test": "Notifications are working.",
-  "notification.welcome": "OpenBot Code will tell you here when an agent needs you.",
+  "notification.welcome": "CodeBot will tell you here when an agent needs you.",
   "notification.toast.region": "Notifications",
   "notification.toast.close": "Close notification",
 });

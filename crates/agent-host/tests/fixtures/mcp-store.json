@@ -4885,7 +4885,7 @@
       "index": 100,
       "error": {
         "name": "Error",
-        "message": "OpenBot Code keeps up to 100 MCP servers."
+        "message": "CodeBot keeps up to 100 MCP servers."
       }
     },
     {

@@ -59,7 +59,7 @@ const DISPLAY_WATCH_MS: u64 = 1000;
 const WAKE_GAP: Duration = Duration::from_secs(5);
 /// `error.app.notReady`: the core has no agent service method for the action yet (`agents.rs`), as in Electron before
 /// its services have started.
-pub const TEXT_NOT_READY: &str = "OpenBot Code is not ready.";
+pub const TEXT_NOT_READY: &str = "CodeBot is not ready.";
 
 /// The channels of the overlay windows: the Electron channels, and three of the shell (`shell:overlays-*`) for the
 /// renderer shim and the test run.
