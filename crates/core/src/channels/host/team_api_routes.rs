@@ -455,6 +455,13 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         .run(move |host| async move { service::page(&host, &read.channel_id, read.before_sequence) })
                         .await
                 }
+                "extent" => {
+                    let channel_id = payload["channelId"].as_str().unwrap_or_default().to_string();
+                    let before = payload["before"].as_i64().unwrap_or_default();
+                    self.host
+                        .run(move |host| async move { store::store(&host).older_extent(&channel_id, before) })
+                        .await
+                }
                 "command" => {
                     let input = apply::parse_command(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
                     self.host.run(move |host| async move { apply::command(&host, input, person).await }).await

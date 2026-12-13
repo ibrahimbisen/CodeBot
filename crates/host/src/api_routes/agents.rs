@@ -101,8 +101,9 @@ pub trait TeamAgentApi: Send + Sync {
         caller: &'a Caller,
     ) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
     /// The channel service for `caller`: `list` (the member's channels), `get` (a stored channel, or null), `read`
-    /// (`{ channelId, beforeSequence? }`: a page), `command` (a channel command as the member) and `image` (the
-    /// picture file `{ path, mimeType, version }` of a channel, or null).
+    /// (`{ channelId, beforeSequence? }`: a page of 100 messages), `extent` (`{ channelId, before }`:
+    /// `olderExtent`), `command` (a channel command as the member) and `image` (the picture file
+    /// `{ path, mimeType, version }` of a channel, or null).
     fn channels<'a>(
         &'a self,
         op: &'a str,

@@ -1,5 +1,7 @@
 //! The channel routes of `route-channels.ts`: the list, the page, the commands (as the member), delete, the channel
-//! picture (`channel-picture-v1`), and the channel memories and routines. A member sees a channel when one of its
+//! picture (`channel-picture-v1`), and the channel memories and routines. A page fits in one WebRTC frame (fewer
+//! messages, only the page's tasks, then cut texts), and a peer gets the first 2,000 units of the instructions (a save
+//! of those cut instructions keeps the stored ones). A member sees a channel when one of its
 //! agents is visible to them (or it has no agents); an owner or admin sees every channel.
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -16,7 +18,14 @@ use super::{RouteAnswer, RouteRequest, ServiceFailure};
 use crate::texts::text;
 
 /// The capabilities these routes serve.
-pub const CAPABILITIES: &[&str] = &["channel-chats-v1", "channel-delete-v1", "channel-picture-v1", "channel-task-cancel-v1"];
+pub const CAPABILITIES: &[&str] = &[
+    "channel-chats-v1",
+    "channel-delete-v1",
+    "channel-picture-v1",
+    "channel-task-cancel-v1",
+    "channel-task-waits-v1",
+    "channel-page-tasks-v1",
+];
 
 const CHATS_CAPABILITY: &str = "channel-chats-v1";
 const DELETE_CAPABILITY: &str = "channel-delete-v1";
@@ -152,18 +161,22 @@ pub async fn route_channels(
     }
     if list {
         let listed = channels.op("list", Value::Null).await?;
-        let shown: Vec<Value> =
-            listed.as_array().into_iter().flatten().filter(|channel| sees_channel(channel, channel_hidden)).cloned().collect();
+        let shown: Vec<Value> = listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|channel| sees_channel(channel, channel_hidden))
+            .map(|channel| peer_channel(channel.clone()))
+            .collect();
         return Ok(Some(RouteAnswer::Json(200, Value::Array(shown))));
     }
     if read {
         let body = request.body()?;
         let channel_id = string_field(&body, "channelId", false, 128)?;
         channels.require_visible(&channel_id, channel_hidden).await?;
-        let mut page = channels.op("read", Value::Object(body)).await?;
-        if let Some(messages) = page.get_mut("messages").and_then(Value::as_array_mut) {
-            messages.retain(|item| !hidden_author(item, &view.hidden));
-        }
+        let newest = body.get("beforeSequence").is_none_or(Value::is_null);
+        let page = channels.op("read", Value::Object(body)).await?;
+        let page = sized_page(request, &channels, &channel_id, page, newest, &view.hidden, channel_hidden).await?;
         return Ok(Some(RouteAnswer::Json(200, page)));
     }
     if remove {
@@ -218,10 +231,11 @@ pub async fn route_channels(
         }
         if let Some(stored) = &stored {
             keep_hidden_members(&mut body, stored, &view.hidden);
+            keep_long_instructions(&mut body, stored);
         }
     }
     let changed = channels.op("command", Value::Object(body)).await?;
-    Ok(Some(RouteAnswer::Json(200, changed)))
+    Ok(Some(RouteAnswer::Json(200, peer_channel(changed))))
 }
 
 /// `keepHiddenMembers(input, channels, hiddenAgentIds)`: a save keeps the members and the lead that the member cannot
@@ -352,7 +366,7 @@ async fn route_image(
         }
         "DELETE" => {
             let changed = channels.agents.call("agent:channels:set-image", json!({ "channelId": id, "image": null }));
-            Ok(RouteAnswer::Json(200, changed.await.map_err(http)?))
+            Ok(RouteAnswer::Json(200, peer_channel(changed.await.map_err(http)?)))
         }
         _ => {
             let mime_type = request
@@ -374,7 +388,227 @@ async fn route_image(
                 ServiceFailure::Input(_) => HttpError::new(400, text("error.team.logoInvalid")),
                 other => http(other),
             })?;
-            Ok(RouteAnswer::Json(200, changed))
+            Ok(RouteAnswer::Json(200, peer_channel(changed)))
         }
     }
+}
+
+/// `INPUT_LIMITS.agentDescription`: what a peer's channel form keeps of the instructions.
+const INSTRUCTIONS_LIMIT: usize = 2_000;
+
+/// `peerInstructions(text)`: the first 2,000 UTF-16 units (a cut surrogate pair is dropped).
+fn peer_instructions(text: &str) -> String {
+    super::js_slice(text, INSTRUCTIONS_LIMIT)
+}
+
+/// `peerChannel(channel)`: the channel with the instructions a peer's form can hold.
+fn peer_channel(mut channel: Value) -> Value {
+    let cut = channel.get("instructions").and_then(Value::as_str).map(|text| (text.to_string(), peer_instructions(text)));
+    if let Some((text, cut)) = cut
+        && cut != text
+    {
+        channel["instructions"] = Value::String(cut);
+    }
+    channel
+}
+
+/// `keepLongInstructions(input, channels)`: a save whose instructions are the cut ones of the stored channel keeps the
+/// stored instructions.
+fn keep_long_instructions(body: &mut Map<String, Value>, stored: &Value) {
+    let Some(stored) = stored.get("instructions").and_then(Value::as_str) else { return };
+    if stored.encode_utf16().count() <= INSTRUCTIONS_LIMIT {
+        return;
+    }
+    let Some(draft) = body.get_mut("draft").and_then(Value::as_object_mut) else { return };
+    if draft.get("instructions").and_then(Value::as_str) == Some(peer_instructions(stored).as_str()) {
+        draft.insert("instructions".into(), Value::String(stored.to_string()));
+    }
+}
+
+/// `CHANNEL_TASK_WAITS_CAPABILITY`, `SETTING_LINK_MARKERS_CAPABILITY`, `CHANNEL_PAGE_TASKS_CAPABILITY` (the seen
+/// dependencies of `channel-seen-subtasks-v1` are removed by the route codec for an older peer).
+const TASK_WAITS: &str = "channel-task-waits-v1";
+const SETTING_LINKS: &str = "setting-link-markers-v1";
+const PAGE_TASKS: &str = "channel-page-tasks-v1";
+/// `SETTING_LINK_ITEM_TYPE_PREFIX`.
+const SETTING_LINK_PREFIX: &str = "setting-link:";
+
+/// `settingLinkEvent(message) !== null`.
+fn setting_link(message: &Value) -> bool {
+    let field = |name: &str| message.get(name).and_then(Value::as_str);
+    field("author") == Some("system")
+        && field("source") == Some("system")
+        && field("status") == Some("completed")
+        && field("itemType").is_some_and(|kind| kind.len() > SETTING_LINK_PREFIX.len() && kind.starts_with(SETTING_LINK_PREFIX))
+}
+
+/// `channelPageTasks(tasks, messages)`: the tasks of open runs and the tasks of the page's messages.
+fn page_tasks(tasks: &[Value], messages: &[Value]) -> Vec<Value> {
+    let finished = |task: &Value| matches!(task.get("state").and_then(Value::as_str), Some("completed" | "cancelled"));
+    let open_runs: HashSet<&str> =
+        tasks.iter().filter(|task| !finished(task)).filter_map(|task| task.get("rootTaskId").and_then(Value::as_str)).collect();
+    let task_ids: HashSet<&str> = messages.iter().filter_map(|item| item.get("taskId").and_then(Value::as_str)).collect();
+    let message_ids: HashSet<&str> = messages.iter().filter_map(|item| item.get("id").and_then(Value::as_str)).collect();
+    tasks
+        .iter()
+        .filter(|task| {
+            let id = task.get("id").and_then(Value::as_str).unwrap_or_default();
+            let request = task.get("requestMessageId").and_then(Value::as_str).unwrap_or_default();
+            task.get("rootTaskId").and_then(Value::as_str).is_some_and(|root| open_runs.contains(root))
+                || task_ids.contains(id)
+                || message_ids.contains(request)
+        })
+        .cloned()
+        .collect()
+}
+
+fn json_bytes(value: &Value) -> usize {
+    codebot_team::js::stringify(value).len()
+}
+
+/// The page of `routeChannels` read: the newest messages that fit in one WebRTC frame (100, then 50, ...), only the
+/// tasks of the page when that is needed, the visible waits, and the message texts cut when one message is too large.
+async fn sized_page(
+    request: &RouteRequest<'_>,
+    channels: &Channels<'_>,
+    channel_id: &str,
+    mut newest: Value,
+    newest_page: bool,
+    hidden: &HashSet<String>,
+    channel_hidden: &HashSet<String>,
+) -> Result<Value, HttpError> {
+    let budget = super::threads::BODY_BUDGET;
+    let fields = newest.as_object_mut().map(std::mem::take).unwrap_or_default();
+    let mut base_fields = fields.clone();
+    for key in ["olderCount", "oldestAt", "waits"] {
+        base_fields.remove(key);
+    }
+    let messages: Vec<Value> = fields.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let tasks: Vec<Value> = fields.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
+    let had_older = !fields.get("olderCursor").is_none_or(Value::is_null);
+    let waits = if request.has(TASK_WAITS) && newest_page {
+        visible_waits(channels, fields.get("waits").and_then(Value::as_array).cloned().unwrap_or_default(), hidden, channel_hidden)
+            .await?
+    } else {
+        Vec::new()
+    };
+    let setting_links = request.has(SETTING_LINKS);
+    let page_tasks_only = request.has(PAGE_TASKS);
+    let with_waits = |mut page: Map<String, Value>| {
+        let task_ids: HashSet<&str> = page
+            .get("tasks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|task| task.get("id").and_then(Value::as_str))
+            .collect();
+        let kept: Vec<Value> = waits
+            .iter()
+            .filter(|wait| wait.get("taskId").and_then(Value::as_str).is_some_and(|id| task_ids.contains(id)))
+            .cloned()
+            .collect();
+        if !kept.is_empty() {
+            page.insert("waits".into(), Value::Array(kept));
+        }
+        Value::Object(page)
+    };
+    let mut limit = 100usize;
+    loop {
+        let start = messages.len().saturating_sub(limit);
+        let window = &messages[start..];
+        let has_older = had_older || messages.len() > limit;
+        let older_cursor = if has_older { window.first().and_then(|item| item.get("sequence")).cloned() } else { None };
+        let shown: Vec<Value> = window
+            .iter()
+            .filter(|item| {
+                !hidden_author(item, hidden)
+                    && (setting_links || !item.get("message").is_some_and(setting_link))
+            })
+            .cloned()
+            .collect();
+        let mut base = base_fields.clone();
+        let base_tasks = if page_tasks_only { page_tasks(&tasks, &shown) } else { tasks.clone() };
+        base.insert("tasks".into(), Value::Array(base_tasks.clone()));
+        base.insert("olderCursor".into(), older_cursor.clone().unwrap_or(Value::Null));
+        if let Some(channel) = base.get("channel").cloned() {
+            base.insert("channel".into(), peer_channel(channel));
+        }
+        base.insert("messages".into(), Value::Array(shown.clone()));
+        let mut extent: Option<Value> = None;
+        let mut sized = async |value: Value| -> Result<(Value, usize), HttpError> {
+            let mut page = value;
+            if let Some(cursor) = older_cursor.as_ref().and_then(Value::as_i64) {
+                if extent.is_none() {
+                    extent = Some(channels.op("extent", json!({ "channelId": channel_id, "before": cursor })).await?);
+                }
+                if let (Some(page), Some(Value::Object(extent))) = (page.as_object_mut(), extent.as_ref()) {
+                    for (key, value) in extent {
+                        page.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            let bytes = json_bytes(&page);
+            Ok((page, bytes))
+        };
+        let mut body = with_waits(base.clone());
+        let mut bytes = json_bytes(&body);
+        if bytes <= budget {
+            (body, bytes) = sized(body).await?;
+        }
+        if bytes > budget {
+            let mut trimmed = base.clone();
+            trimmed.insert("tasks".into(), Value::Array(page_tasks(&base_tasks, &shown)));
+            body = with_waits(trimmed);
+            bytes = json_bytes(&body);
+            if bytes <= budget || limit == 1 {
+                (body, bytes) = sized(body).await?;
+            }
+        }
+        if bytes <= budget {
+            return Ok(body);
+        }
+        if limit == 1 {
+            let excess = bytes - budget;
+            if let Some(items) = body.get_mut("messages").and_then(Value::as_array_mut) {
+                let texts: Vec<String> = items
+                    .iter()
+                    .map(|item| item.pointer("/message/text").and_then(Value::as_str).unwrap_or_default().to_string())
+                    .collect();
+                let cut = super::message_cut::text_cut(&texts, excess);
+                for (item, text) in items.iter_mut().zip(texts) {
+                    if let Some(new_text) = cut(&text)
+                        && let Some(message) = item.get_mut("message").and_then(Value::as_object_mut)
+                    {
+                        message.insert("text".into(), Value::String(new_text));
+                    }
+                }
+            }
+            return Ok(body);
+        }
+        limit /= 2;
+    }
+}
+
+/// `visibleWaits(channels, waits, hiddenAgentIds, channelHiddenAgentIds)`.
+async fn visible_waits(
+    channels: &Channels<'_>,
+    waits: Vec<Value>,
+    hidden: &HashSet<String>,
+    channel_hidden: &HashSet<String>,
+) -> Result<Vec<Value>, HttpError> {
+    let mut kept = Vec::new();
+    for wait in waits {
+        if wait.get("agentId").and_then(Value::as_str).is_some_and(|id| hidden.contains(id)) {
+            continue;
+        }
+        if wait.get("reason").and_then(Value::as_str) == Some("agent-busy") && !channel_hidden.is_empty() {
+            let other = wait.get("channelId").and_then(Value::as_str).unwrap_or_default().to_string();
+            let visible = channels.stored(&other).await?.is_none_or(|channel| sees_channel(&channel, channel_hidden));
+            if !visible {
+                continue;
+            }
+        }
+        kept.push(wait);
+    }
+    Ok(kept)
 }

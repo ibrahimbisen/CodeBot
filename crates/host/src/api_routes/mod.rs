@@ -27,6 +27,7 @@ pub mod hidden_view;
 pub mod host_identity;
 pub mod host_settings;
 pub mod member_prefs;
+pub mod message_cut;
 pub mod projects;
 pub mod threads;
 pub mod vault;
