@@ -121,6 +121,10 @@ pub trait SettingsPorts: Send + Sync {
     async fn release(&self, hold: Self::Hold);
     /// `yield* drain.taskFor(agentId)?.pipe(Effect.ignore)`.
     async fn wait_drain(&self, agent_id: &str);
+    /// `exclusive(run)`: the chain of the custom endpoints, held until the guard drops.
+    async fn endpoints_exclusive(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        None
+    }
     /// `store.list().find((candidate) => candidate.id === agentId)`.
     fn agent(&self, agent_id: &str) -> Option<Value>;
     /// `busy(agentId)` (`#runsTurn`).
@@ -208,7 +212,7 @@ fn fits(option: &Value, value: &Value) -> bool {
 /// `#withHold(agentId, operation)`: the settings hold of the drain scheduler around the work, which waits for the
 /// agent's drain, starts the agent's client when no turn uses it, and runs the operation; at most
 /// [`HOLD_LIMIT`], then `error.provider.sessionSettingsTimedOut` (the work is dropped, as TS interrupts it).
-/// TS runs the operation in `#endpoints.runExclusive`; the Rust endpoints have no exclusive lock yet (RT-WIRE3).
+/// The operation runs in `#endpoints.runExclusive`.
 async fn with_hold<P, F>(ports: &P, agent_id: &str, operation: F) -> AgentResult<Value>
 where
     P: SettingsPorts + ?Sized,
@@ -221,6 +225,7 @@ where
         if !ports.busy(agent_id) && !ports.provider_context_busy(&agent).await? {
             ports.ensure_agent_client(&agent).await?;
         }
+        let _endpoints = ports.endpoints_exclusive().await;
         operation.await
     };
     let result = match tokio::time::timeout(HOLD_LIMIT, held).await {
@@ -381,6 +386,10 @@ impl SettingsPorts for HostPorts {
         if let Some(wait) = crate::engine_routes::drain::task_for(&self.0) {
             wait.await;
         }
+    }
+
+    async fn endpoints_exclusive(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        Some(self.0.endpoints_exclusive().await)
     }
 
     fn agent(&self, agent_id: &str) -> Option<Value> {

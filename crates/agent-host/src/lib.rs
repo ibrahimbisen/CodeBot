@@ -33,6 +33,7 @@ pub mod client_reader;
 pub mod compaction;
 pub mod contracts;
 pub mod conversation;
+pub mod custom_endpoints;
 pub mod deltas;
 pub mod delivery;
 pub mod delivery_ports;

@@ -202,14 +202,14 @@ async fn remove_settled(
     Ok(())
 }
 
-/// `#settleWork(agentId)`: the drain requests sent so far end, then the model moves settle (`endpoints.runExclusive`,
-/// RT-WIRE3: no endpoint lock yet), within 30 s.
+/// `#settleWork(agentId)`: the drain requests sent so far end, then the model moves settle (`endpoints.runExclusive`),
+/// within 30 s.
 async fn settle_work(host: &Arc<AgentHost>) -> Result<(), RemovalFailure> {
     let settle = async {
         if let Some(drained) = crate::engine_routes::drain::task_for(host) {
             drained.await;
         }
-        seam("endpoints.runExclusive");
+        drop(host.endpoints_exclusive().await);
     };
     tokio::time::timeout(WORK_SETTLE_WAIT, settle).await.map_err(|_| AgentError::text("error.agent.stopBeforeDelete").into())
 }

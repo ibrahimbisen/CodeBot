@@ -196,7 +196,7 @@ pub struct AgentHost {
     start_requested: std::sync::atomic::AtomicBool,
     /// The chain of `CustomEndpoints` (`#endpoints.runExclusive`): a custom endpoint change and the switch that turns
     /// a provider off run one at a time.
-    endpoints: tokio::sync::Mutex<()>,
+    endpoints: crate::custom_endpoints::CustomEndpoints,
 }
 
 /// `#mcp.redact`: a text with the MCP gateway's secret values hidden.
@@ -282,7 +282,7 @@ impl AgentHost {
             initialization: tokio::sync::Mutex::new(false),
             delivery: crate::delivery::Delivery::default(),
             start_requested: std::sync::atomic::AtomicBool::new(false),
-            endpoints: tokio::sync::Mutex::new(()),
+            endpoints: crate::custom_endpoints::CustomEndpoints::default(),
         });
         host.providers.attach_host(&host);
         host.providers.set_accounts_folder(&host.config.user_data);
@@ -665,8 +665,13 @@ impl AgentHost {
     }
 
     /// `#endpoints.runExclusive(...)`: holds the chain of the custom endpoints until the guard drops.
-    pub(crate) async fn endpoints_exclusive(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.endpoints.lock().await
+    pub(crate) async fn endpoints_exclusive(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.endpoints.exclusive().await
+    }
+
+    /// `#endpoints`: the custom endpoints ([`crate::custom_endpoints`]).
+    pub fn endpoints(&self) -> &crate::custom_endpoints::CustomEndpoints {
+        &self.endpoints
     }
 
     /// Keeps the event sink of a renderer call: the host sends its events there (the core has one client).

@@ -587,9 +587,9 @@ fn seam(host: &AgentHost, name: &'static str) {
     }
 }
 
-/// `#endpoints.runExclusive(work)` (RT-WIRE3, the endpoints part): the work runs without the endpoint lock.
+/// `#endpoints.runExclusive(work)`.
 async fn run_exclusive<T>(host: &Arc<AgentHost>, work: impl std::future::Future<Output = T>) -> T {
-    seam(host, "endpoints.runExclusive");
+    let _endpoints = host.endpoints_exclusive().await;
     work.await
 }
 

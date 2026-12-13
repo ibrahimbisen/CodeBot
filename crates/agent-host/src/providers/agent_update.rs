@@ -426,7 +426,7 @@ pub fn append_model_switch_marker(host: &Arc<AgentHost>, agent: &Agent, reason: 
 
 /// `#modelForAccount(choice, accountId)`: the model to use on another account when the account does not list the
 /// agent's model.
-fn model_for_account(host: &AgentHost, agent: &Agent, account_id: Option<&str>) -> Option<(String, String)> {
+pub(crate) fn model_for_account(host: &AgentHost, agent: &Agent, account_id: Option<&str>) -> Option<(String, String)> {
     let provider = provider_of(agent);
     let model = text_of(agent, "model").unwrap_or_default();
     let lists = |models: &[Value]| {

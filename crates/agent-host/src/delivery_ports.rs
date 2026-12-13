@@ -10,8 +10,6 @@
 //!   `host.ports().answer("drain", name, ..)`: a later answer replaces this one.
 //!
 //! Not yet the same as TypeScript:
-//! - `servesModel`: no custom endpoint is released in this process (the endpoints part is not in Rust yet), so every
-//!   model is served.
 //! - Tags: a browser tab tag reads as a closed tab (no browser part in the host yet).
 //! - `pendingSkillSuggestionNote` (`skill-suggestion.ts`) is not ported: no skill suggestion note.
 use crate::host::AgentHost;
@@ -55,7 +53,13 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
     ports.answer(scope, "sessionSettings.sessionSettingsOverrides", |request| {
         Ok(session_settings_overrides(request.arg(0)))
     });
-    ports.answer(scope, "hooks.servesModel", |_| Ok(json!(true)));
+    let weak = Arc::downgrade(host);
+    ports.answer(scope, "hooks.servesModel", move |request| {
+        let host = weak.upgrade().ok_or(STOPPED)?;
+        let model = request.arg(0).as_str().unwrap_or_default();
+        let provider = request.arg(1).as_str().unwrap_or_default();
+        Ok(json!(host.endpoints().serves_client(&host, model, provider, request.arg(2).as_u64())))
+    });
     let weak = Arc::downgrade(host);
     ports.answer(scope, "hooks.fromChrome", move |request| {
         let host = weak.upgrade().ok_or(STOPPED)?;

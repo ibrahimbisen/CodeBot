@@ -311,9 +311,13 @@ pub async fn connect_provider_account_key(host: &AgentHost, provider: &str, acco
     .await
 }
 
+/// `removeProviderAccount(provider, accountId)`: in `endpoints.runExclusive`, the agents and the queued runtimes on the
+/// account move to the default account first.
 pub async fn remove_provider_account(host: &AgentHost, provider: &str, account_id: &str) -> AgentResult<Value> {
     let (provider, account_id) = (provider.to_string(), account_id.to_string());
+    let _endpoints = host.endpoints_exclusive().await;
     on_agent_thread(host, move |host| async move {
+        move_agents_off_account(&host, &provider, &account_id).await?;
         let runtime = Arc::clone(host.providers());
         runtime.remove_provider_account(&provider, &account_id).await?;
         let limits = host.usage_limits();
@@ -373,4 +377,56 @@ pub async fn cancel_provider_account_host_sign_in(host: &AgentHost, provider: &s
         Ok(())
     })
     .await
+}
+
+fn on_account(choice: &Value, provider: &str, account_id: &str) -> bool {
+    choice.get("provider").and_then(Value::as_str).unwrap_or("codex") == provider
+        && choice.get("providerAccountId").and_then(Value::as_str) == Some(account_id)
+}
+
+async fn move_agents_off_account(host: &Arc<AgentHost>, provider: &str, account_id: &str) -> AgentResult<()> {
+    let store = host.store()?;
+    let agents: Vec<crate::store::Agent> =
+        store.list().into_iter().filter(|agent| on_account(&Value::Object(agent.clone()), provider, account_id)).collect();
+    let busy = agents.iter().any(|agent| {
+        let id = crate::store::agent::id(agent);
+        crate::conversation::runs_turn(host, id).unwrap_or(false) || host.mailbox().with(|mailbox| mailbox.has_unfinished_delivery(id))
+    });
+    if busy {
+        return Err(AgentError::text("error.provider.accountInUse"));
+    }
+    for agent in agents {
+        let mut choice = agent.clone();
+        choice.insert("provider".into(), Value::String(provider.to_owned()));
+        let mut input = serde_json::Map::new();
+        input.insert("agentId".into(), Value::String(crate::store::agent::id(&agent).to_owned()));
+        input.insert("providerAccountId".into(), Value::Null);
+        if let Some((model, effort)) = super::agent_update::model_for_account(host, &choice, None) {
+            input.insert("model".into(), Value::String(model));
+            input.insert("reasoningEffort".into(), Value::String(effort));
+        }
+        Box::pin(super::agent_update::apply_agent_update(host, input, None, None, false)).await?;
+    }
+    let queued: Vec<crate::store::Agent> = store
+        .list()
+        .into_iter()
+        .filter(|agent| agent.get("pendingRuntime").is_some_and(|pending| on_account(pending, provider, account_id)))
+        .collect();
+    for agent in &queued {
+        let Some(Value::Object(pending)) = agent.get("pendingRuntime") else { continue };
+        let mut runtime = pending.clone();
+        runtime.remove("providerAccountId");
+        if let Some((model, effort)) = super::agent_update::model_for_account(host, pending, None) {
+            runtime.insert("model".into(), Value::String(model));
+            runtime.insert("reasoningEffort".into(), Value::String(effort));
+        }
+        let mut input = serde_json::Map::new();
+        input.insert("agentId".into(), Value::String(crate::store::agent::id(agent).to_owned()));
+        input.insert("pendingRuntime".into(), Value::Object(runtime));
+        store.update_agent(&input, None)?;
+    }
+    if !queued.is_empty() {
+        crate::lifecycle::emit_agents_changed(host)?;
+    }
+    Ok(())
 }

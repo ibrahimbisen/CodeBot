@@ -4,6 +4,7 @@ use super::runtime::provider_for_agent;
 use crate::host::{AgentHost, ReportedError};
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 const PARTIAL_LIST_AT_START: [&str; 4] = ["grok", "opencode", "mistral", "acp"];
@@ -150,43 +151,101 @@ fn agent_models(host: &AgentHost, provider: &str, agent: &Value, models: &[Value
     Some(listed)
 }
 
+fn provider_models(host: &AgentHost, provider: &str) -> Vec<Value> {
+    crate::status::list_models(host)
+        .into_iter()
+        .filter(|model| model.get("provider").and_then(Value::as_str) == Some(provider))
+        .collect()
+}
+
+fn agents_off_list(host: &AgentHost, provider: &str, models: &[Value], agent_ids: Option<&HashSet<String>>) -> Vec<Value> {
+    let Ok(store) = host.store() else { return Vec::new() };
+    store
+        .list()
+        .into_iter()
+        .map(Value::Object)
+        .filter(|agent| {
+            let id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+            if provider_for_agent(agent) != provider || agent_ids.is_some_and(|ids| !ids.contains(id)) {
+                return false;
+            }
+            let model_id = agent.get("model").and_then(Value::as_str).unwrap_or_default();
+            agent_models(host, provider, agent, models).is_some_and(|listed| !listed.iter().any(|model| id_of(model) == model_id))
+                && !host.endpoints().has_pending_move(host, agent)
+        })
+        .collect()
+}
+
+/// `moveAccountAgentsOffUnlistedModels(provider, accountId)`: holds the chain of the custom endpoints.
 pub async fn move_account_agents_off_unlisted_models(host: &Arc<AgentHost>, provider: &str, account_id: &str) {
     if PARTIAL_LIST_AT_START.contains(&provider) {
         return;
     }
+    let _chain = host.endpoints().exclusive().await;
     let Ok(store) = host.store() else { return };
-    let agents: Vec<Value> = store
+    let ids: HashSet<String> = store
         .list()
         .into_iter()
         .map(Value::Object)
         .filter(|agent| {
             provider_for_agent(agent) == provider && agent.get("providerAccountId").and_then(Value::as_str) == Some(account_id)
         })
+        .filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_owned))
         .collect();
-    if agents.is_empty() {
+    if !ids.is_empty() {
+        move_agents_off_unlisted_models(host, provider, Some(&ids)).await;
+    }
+}
+
+/// `moveAgentsOffModelsUnlistedTwice(provider)`: the caller holds the chain.
+pub async fn move_agents_off_models_unlisted_twice(host: &Arc<AgentHost>, provider: &str) {
+    let models = provider_models(host, provider);
+    if models.is_empty() {
         return;
     }
-    let models: Vec<Value> = crate::status::list_models(host)
-        .into_iter()
-        .filter(|model| model.get("provider").and_then(Value::as_str) == Some(provider))
+    let unlisted: HashMap<String, String> = agents_off_list(host, provider, &models, None)
+        .iter()
+        .map(|agent| {
+            let text = |key: &str| agent.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+            (text("id"), text("model"))
+        })
         .collect();
+    let twice = host.endpoints().unlisted_twice(host, provider, &unlisted);
+    if !twice.is_empty() {
+        move_agents_off_unlisted_models(host, provider, Some(&twice)).await;
+    }
+}
+
+/// `moveAgentsOffUnlistedModels(provider, agentIds)`: the caller holds the chain.
+pub async fn move_agents_off_unlisted_models(host: &Arc<AgentHost>, provider: &str, agent_ids: Option<&HashSet<String>>) {
+    let models = provider_models(host, provider);
     let Some(provider_fallback) = new_agent_model(provider, &models).or(models.first()).cloned() else { return };
-    for agent in agents {
+    for agent in agents_off_list(host, provider, &models, agent_ids) {
         let model_id = agent.get("model").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let Some(listed) = agent_models(host, provider, &agent, &models) else { continue };
-        if listed.iter().any(|model| id_of(model) == model_id) {
-            continue;
-        }
-        move_agent(host, provider, &agent, &model_id, &listed, &provider_fallback).await;
+        let listed = agent_models(host, provider, &agent, &models).unwrap_or_else(|| models.clone());
+        Box::pin(move_agent(host, provider, &agent, &model_id, &listed, &provider_fallback)).await;
     }
 }
 
 async fn move_agent(host: &Arc<AgentHost>, provider: &str, agent: &Value, model_id: &str, listed: &[Value], provider_fallback: &Value) {
     let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let variant = effort_variant(listed, model_id);
-    let family = if variant.is_some() { None } else { newest_of_family(listed, model_id) };
-    let nearest = variant.as_ref().map(|(model, _)| *model).or(family);
-    let backup = if nearest.is_some() {
+    let acp = provider == "acp";
+    let variant = if acp { None } else { effort_variant(listed, model_id) };
+    let family = if acp || variant.is_some() { None } else { newest_of_family(listed, model_id) };
+    let nearest = variant.as_ref().map(|(model, _)| *model).or(family).or_else(|| {
+        if !acp {
+            return None;
+        }
+        let own = super::model_choice::custom_agent_id_of_model(model_id)?;
+        listed.iter().find(|model| {
+            super::model_choice::custom_agent_id_of_model(id_of(model)) == Some(own)
+                && id_of(model).split_once('/').map(|(_, rest)| rest) != Some("default")
+        })
+    });
+    if acp && nearest.is_none() {
+        return;
+    }
+    let backup = if nearest.is_some() || acp {
         None
     } else {
         ready_backup(host, agent, &backup_order(agent))

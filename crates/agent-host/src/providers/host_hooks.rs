@@ -11,9 +11,9 @@
 //! Not in the host yet (each step logs nothing and is skipped; the owners are in `status/agent-prov.md`):
 //! `channels.recover()` and `#channelRoutines.reconcileAll()` (AGENT-TASKS, REV-BD), `#boot.backfillProviderHistory()`
 //! and `compactThreadEvents()` (AGENT-ENGINES), `#queue.wakeAfterEditHold` (AGENT-MAILBOX),
-//! `#warmGenerations.ownerStopped` (RT-WIRE3), `#profileClients.usesProvider`
-//! (none: no profile client in the host), and the custom endpoint hooks
-//! (`captureConfigRevision`, `endpointsPending`, `onModelsRelisted`, `onProviderActivated`: no custom endpoint store).
+//! `#warmGenerations.ownerStopped` (RT-WIRE3) and `#profileClients.usesProvider`
+//! (none: no profile client in the host). The custom endpoint hooks (`captureConfigRevision`, `endpointsPending`,
+//! `onModelsRelisted`, `onProviderActivated`) are [`crate::custom_endpoints`].
 //!
 //! Owner: AGENT-PROV.
 use super::client::ClientHandle;
@@ -243,6 +243,32 @@ impl ProviderHooks for HostProviderHooks {
         host.spawn(move |host| async move {
             crate::providers::unlisted_models::move_account_agents_off_unlisted_models(&host, &provider, &account_id).await;
         });
+    }
+
+    fn capture_config_revision(&self) -> u64 {
+        self.host().map_or(0, |host| host.endpoints().committed_revision())
+    }
+
+    fn endpoints_pending(&self, harness: &str) -> Option<bool> {
+        let host = self.host()?;
+        Some(host.endpoints().pending(&host, harness))
+    }
+
+    fn on_models_relisted(&self, provider: &str, config_revision: u64) {
+        let Some(host) = self.host() else { return };
+        if super::drivers::is_custom_provider_harness(provider) {
+            host.endpoints().clear_released(&host, provider, config_revision);
+        }
+    }
+
+    fn on_provider_activated(&self, provider: &str, config_revision: u64) -> BoxFuture<Result<(), String>> {
+        if let Some(host) = self.host() {
+            let provider = provider.to_owned();
+            host.spawn(move |host| async move {
+                crate::custom_endpoints::provider_activated(&host, &provider, config_revision).await;
+            });
+        }
+        Box::pin(std::future::ready(Ok(())))
     }
 
     fn on_providers_unready(&self) {

@@ -12,7 +12,6 @@
 //! steered message reads the same sources as a started one. Not the same as TypeScript:
 //! - The routine ports (`routines.*`) have no answer in the host yet (REV-BD): a routine delivery reads as one with no
 //!   run (`null`, `[]`, `false`).
-//! - `endpoints.servesClient` answers true (no custom endpoint is released in the host, as for the delivery start).
 //!
 //! Owner: AGENT-ROWS-2.
 use crate::error::{AgentError, AgentResult};
@@ -215,7 +214,7 @@ impl SteerPorts for HostQueuePorts<'_> {
     }
 
     fn endpoints_available(&mut self) -> Value {
-        Value::Array(self.host.providers().list_models())
+        Value::Array(crate::status::list_models(self.host))
     }
 
     fn agent_steers_turns(&mut self, runtime: &Value, models: &Value) -> bool {

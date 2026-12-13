@@ -303,6 +303,13 @@ answers or live events.
   project change and the app-wide provider on/off switch run one at a time, as in the Electron app. A provider turns
   off while it holds the lock of the custom endpoints, so it does not turn off while a custom endpoint is saved,
   changed or removed (`#endpoints.runExclusive`).
+- The custom endpoints (`crates/agent-host/src/custom_endpoints.rs`, `custom-endpoints.ts`): an endpoint change
+  holds back the models of the endpoint until its harness lists them again. A change that removes models moves the
+  agents on them to another model of the endpoint, else to a model of the harness or of Codex; a removed endpoint
+  moves its agents the same way, and a removed custom agent moves its agents to a built-in model. An agent that
+  works blocks a move to another provider. An endpoint that moves to the other harness takes its agents with it when
+  that harness starts. Agent create, update and removal, the usage-limit and next-turn model moves, the session
+  settings, the account removal and the model moves after a provider start wait for the same lock.
 
 The provider sign-in on the host (`provider-host-sign-in-v1`) also works for Pi (Terminal opens with `pi` on the Mac,
 for `/login`), Muse (the device code of `muse serve`; also through the relay and the sign-in codes) and the custom

@@ -68,10 +68,9 @@ pub fn get_status(host: &AgentHost) -> Value {
     host.providers().status()
 }
 
-/// `listModels()`: `endpoints.available()`. With no saved custom endpoint and no released custom provider (the
-/// endpoints part, RT-WIRE3, is not in the host yet) that is the provider runtime's list.
+/// `listModels()`: `endpoints.available()`.
 pub fn list_models(host: &AgentHost) -> Vec<Value> {
-    host.providers().list_models()
+    crate::custom_endpoints::available(host)
 }
 
 /// JavaScript truthiness of a JSON value (`undefined` is `None`).

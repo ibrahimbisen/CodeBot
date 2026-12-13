@@ -6,9 +6,8 @@
 //! (AGENT-PROV's [`crate::providers::model_choice::new_agent_model_update`]), and a failure removes the agent again
 //! ([`removal::delete_agent_data`]).
 //!
-//! Seams: `#prepareAgentWorkspace` (the app's `managedSkills`, `skillCreator` and `dataSkill` `syncAgent`, CATALOG;
-//! TS's default is to do nothing) and `endpoints.runExclusive` (RT-WIRE3's endpoints part, as in
-//! `lifecycle/service.rs`). The `operationId` retry of `createAgent` (a mailbox receipt per `agentCreateKey`) is only
+//! The model is assigned in `endpoints.runExclusive`. Seam: `#prepareAgentWorkspace` (the app's `managedSkills`,
+//! `skillCreator` and `dataSkill` `syncAgent`, CATALOG; TS's default is to do nothing). The `operationId` retry of `createAgent` (a mailbox receipt per `agentCreateKey`) is only
 //! reached from the team API, which sends `operationId`; the renderer's `parseCreateAgent` never keeps it.
 //!
 //! Owner: AGENT-STORE.
@@ -104,8 +103,9 @@ pub async fn create_agent(
     let mut agent = host.store()?.create_agent(&new_agent_input(input), profile_operation_id).await?;
     let result: AgentResult<Agent> = async {
         prepare_agent_workspace(&agent);
-        seam("endpoints.runExclusive");
+        let endpoints = host.endpoints_exclusive().await;
         agent = assign_new_agent_model(host, agent.clone(), input, true, false)?;
+        drop(endpoints);
         if let Some(configure) = configure {
             agent = configure(agent.clone()).await?;
         }
@@ -131,7 +131,9 @@ pub async fn create_agent(
 /// failure the agent is removed again; a failed removal is the error then.
 pub async fn create_agent_profile(host: &Arc<AgentHost>, input: &Map<String, Value>) -> AgentResult<Agent> {
     let mut agent = host.store()?.create_agent(&new_agent_input(input), None).await?;
+    let endpoints = host.endpoints_exclusive().await;
     let result = finish_profile(host, &mut agent, input);
+    drop(endpoints);
     let Err(failure) = result else { return result };
     removal::delete_agent_data(host, &agent).await?;
     Err(failure)
@@ -146,6 +148,7 @@ pub async fn create_project_agent(host: &Arc<AgentHost>, input: &Map<String, Val
     fields.insert("description".into(), Value::String(String::new()));
     fields.insert("avatarHue".into(), Value::Null);
     let mut agent = host.store()?.create_agent(&new_agent_input(&fields), None).await?;
+    let endpoints = host.endpoints_exclusive().await;
     let result: AgentResult<Agent> = (|| {
         prepare_agent_workspace(&agent);
         agent = assign_new_agent_model(host, agent.clone(), &fields, false, true)?;
@@ -157,6 +160,7 @@ pub async fn create_project_agent(host: &Arc<AgentHost>, input: &Map<String, Val
         host.store()?.ensure_thread_id(&agent_id)?;
         Ok(host.store()?.get(&agent_id).unwrap_or_else(|| agent.clone()))
     })();
+    drop(endpoints);
     if result.is_err() {
         let _ = removal::delete_agent_data(host, &agent).await;
     }
@@ -167,7 +171,6 @@ pub async fn create_project_agent(host: &Arc<AgentHost>, input: &Map<String, Val
 /// The steps of `createAgentProfile` after the store made the agent; `agent` is the latest form of it.
 fn finish_profile(host: &Arc<AgentHost>, agent: &mut Agent, input: &Map<String, Value>) -> AgentResult<Agent> {
     prepare_agent_workspace(agent);
-    seam("endpoints.runExclusive");
     let start_on_runnable = input.get("startOnRunnableProvider").and_then(Value::as_bool).unwrap_or(false);
     *agent = assign_new_agent_model(host, agent.clone(), input, false, start_on_runnable)?;
     if let Some(title) = input.get("title").and_then(Value::as_str).filter(|title| !title.is_empty()) {

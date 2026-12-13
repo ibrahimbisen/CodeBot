@@ -425,35 +425,70 @@ impl AgentService for AgentHost {
 
     async fn save_custom_provider(
         &self,
-        _provider_id: &str,
-        _harness: &str,
+        provider_id: &str,
+        harness: &str,
         persist: codebot_app_services::Persist,
     ) -> Result<Value, ServiceError> {
-        // `CustomEndpoints.save`: the write holds the chain (the model release is not ported yet).
         let _endpoints = self.endpoints_exclusive().await;
-        persist.await
+        let (provider_id, harness) = (provider_id.to_owned(), harness.to_owned());
+        on_agent_thread(self, move |host| async move {
+            Ok(crate::custom_endpoints::save(&host, &provider_id, &harness, persist).await)
+        })
+        .await?
     }
 
     async fn update_custom_provider(
         &self,
-        _provider_id: &str,
-        _harness: &str,
-        _removed_model_ids: Vec<String>,
+        provider_id: &str,
+        harness: &str,
+        removed_model_ids: Vec<String>,
         persist: codebot_app_services::Persist,
     ) -> Result<Value, ServiceError> {
-        // `CustomEndpoints.update`: the write holds the chain (the model moves are not ported yet).
         let _endpoints = self.endpoints_exclusive().await;
-        persist.await
+        let (provider_id, harness) = (provider_id.to_owned(), harness.to_owned());
+        on_agent_thread(self, move |host| async move {
+            Ok(crate::custom_endpoints::update(&host, &provider_id, &harness, &removed_model_ids, persist).await)
+        })
+        .await?
     }
 
     async fn remove_custom_provider(
         &self,
-        _provider_id: &str,
+        provider_id: &str,
         persist: codebot_app_services::Persist,
     ) -> Result<Value, ServiceError> {
-        // `CustomEndpoints.remove`: the write holds the chain.
         let _endpoints = self.endpoints_exclusive().await;
-        persist.await
+        let provider_id = provider_id.to_owned();
+        on_agent_thread(self, move |host| async move {
+            Ok(crate::custom_endpoints::remove(&host, &provider_id, persist).await)
+        })
+        .await?
+    }
+
+    async fn save_custom_agent(&self, persist: codebot_app_services::Persist) -> Result<Value, ServiceError> {
+        let _endpoints = self.endpoints_exclusive().await;
+        on_agent_thread(self, move |host| async move { Ok(crate::custom_endpoints::save_custom_agent(&host, persist).await) })
+            .await?
+    }
+
+    async fn remove_custom_agent(
+        &self,
+        custom_agent_id: &str,
+        persist: codebot_app_services::Persist,
+    ) -> Result<Value, ServiceError> {
+        let _endpoints = self.endpoints_exclusive().await;
+        let custom_agent_id = custom_agent_id.to_owned();
+        on_agent_thread(self, move |host| async move {
+            Ok(crate::custom_endpoints::remove_custom_agent(&host, &custom_agent_id, persist).await)
+        })
+        .await?
+    }
+
+    async fn start_harness_for_moved_agents(&self, harness: &str) -> Result<(), ServiceError> {
+        if let Some(host) = self.arc() {
+            crate::custom_endpoints::start_harness_for_moved_agents(&host, harness);
+        }
+        Ok(())
     }
 
     async fn sign_out_provider(&self, provider: &str) -> Result<Value, ServiceError> {

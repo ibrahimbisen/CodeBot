@@ -123,15 +123,15 @@ pub async fn update_agent(
     .await
 }
 
-/// `AgentService.updateAgent(input, initiatingAgentId, queueWhileBusy)` on the agent thread. `endpoints.runExclusive`
-/// is RT-WIRE3's endpoints part; until it lands, the update runs without the endpoint lock (as the drain's model moves
-/// do, `engine_routes::limits`).
+/// `AgentService.updateAgent(input, initiatingAgentId, queueWhileBusy)` on the agent thread, in
+/// `endpoints.runExclusive`.
 pub async fn update(
     host: &Arc<AgentHost>,
     input: Map<String, Value>,
     initiating_agent_id: Option<&str>,
     queue_while_busy: bool,
 ) -> AgentResult<crate::store::Agent> {
+    let _endpoints = host.endpoints_exclusive().await;
     let agent_id = input.get("agentId").and_then(Value::as_str).unwrap_or_default().to_string();
     let before = host.store()?.get(&agent_id);
     let input = crate::providers::agent_update::with_account_model(host, input)?;
