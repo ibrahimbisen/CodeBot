@@ -170,6 +170,8 @@ export const messages = defineMessages("error.agent", {
     "Local scripts ran this agent's routines {limit} times in the last hour. Try again later.",
   "error.agent.workspaceOnlyMacOnly":
     "Workspace only is available for this provider on macOS only. Choose Full access in the agent settings.",
+  "error.agent.workspaceOnlyNotConfined":
+    "Workspace only cannot be enforced for this provider in this version of the app. Choose Full access in the agent settings, or use Claude or Codex.",
   "error.agent.lowMemoryServer":
     "This server is low on memory. Your message waits in the queue and starts when memory is free.",
   "error.agent.workspaceOnlyToolMissing":

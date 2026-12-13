@@ -1138,11 +1138,31 @@ impl ProviderRuntime {
     /// `requireReadyClientForAgent(agent)`.
     pub fn require_ready_client_for_agent(&self, agent: &Value) -> Result<SharedClient, ProviderError> {
         let provider = provider_for_agent(agent);
+        self.refuse_unconfined_workspace_only(agent, &provider)?;
         let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
         if !self.has_account_client(agent_id) && self.agent_account(agent).is_none() {
             return self.require_ready_client(&provider);
         }
         self.client_for_agent(agent).ok_or_else(|| ProviderError::Other(with_provider("error.provider.noAgentProcess", &provider)))
+    }
+
+    /// Rust only (fail closed): the old app ran a Workspace only agent of a confined-process provider (Pi, Muse,
+    /// Grok, Kimi, Cursor, Antigravity, custom agents, ...) in its own confined process (`#ownProcessFor`,
+    /// `process-confinement.ts`). The Rust runtime has no confined process yet, so such an agent does not start:
+    /// the shared process would let it write outside its workspace.
+    fn refuse_unconfined_workspace_only(&self, agent: &Value, provider: &str) -> Result<(), ProviderError> {
+        if !crate::status::needs_confined_process(provider) || crate::status::can_confine_processes() {
+            return Ok(());
+        }
+        let host = self.host.read().unwrap_or_else(PoisonError::into_inner).upgrade();
+        let enforced = match host {
+            Some(host) => crate::engine_routes::workspace::lock_enforced(&host, agent),
+            None => super::failover::lock_enforced(agent),
+        };
+        if enforced {
+            return Err(ProviderError::Other(text("error.agent.workspaceOnlyNotConfined")));
+        }
+        Ok(())
     }
 
     /// `agentClientCurrent(agent)`.

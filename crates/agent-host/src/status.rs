@@ -375,8 +375,16 @@ pub fn fit_runtime_snapshot(mut snapshot: Value) -> Value {
     snapshot
 }
 
-/// `canConfineProcesses()`: macOS, or Linux with a working bubblewrap (`findBubblewrap`).
+/// `canConfineProcesses()`. Rust only: the Rust runtime has no confined provider process yet (no port of
+/// `process-confinement.ts`), so no computer can confine one. Workspace only is then unavailable for the
+/// confined-process providers (fail closed). [`platform_can_confine_processes`] keeps the old platform check for
+/// the port.
 pub fn can_confine_processes() -> bool {
+    false
+}
+
+/// The old `canConfineProcesses()`: macOS, or Linux with a working bubblewrap (`findBubblewrap`).
+pub fn platform_can_confine_processes() -> bool {
     if cfg!(target_os = "macos") {
         return true;
     }

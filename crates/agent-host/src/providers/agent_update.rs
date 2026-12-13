@@ -576,7 +576,8 @@ fn validate(
         && let Some(provider) = confined_provider.as_deref()
         && super::failover::workspace_only_unavailable(provider)
     {
-        return Err(AgentError::new(text("error.agent.workspaceOnlyMacOnly")));
+        let key = if crate::status::platform_can_confine_processes() { "error.agent.workspaceOnlyNotConfined" } else { "error.agent.workspaceOnlyMacOnly" };
+        return Err(AgentError::new(text(key)));
     }
     if let (Some(provider), Some(previous)) = (requested_provider.as_deref(), previous.as_ref())
         && !provider.is_empty()
