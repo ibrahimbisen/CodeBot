@@ -185,6 +185,38 @@ impl ProviderContext for AppProviderContext {
     fn agent_environment(&self) -> Vec<(String, String)> {
         crate::channels::vault::connectors(&self.0).agent_environment(None, GitConfigForm::Parameters)
     }
+
+    fn api_key(&self, provider: &str) -> Option<String> {
+        let admin = crate::channels::provider_admin::provider_admin(&self.0);
+        admin.credentials().get(provider).ok().flatten().filter(|key| !key.is_empty())
+    }
+
+    fn custom_providers(&self, harness: &str) -> Vec<Value> {
+        let admin = crate::channels::provider_admin::provider_admin(&self.0);
+        admin.custom_providers().configs().into_iter().filter(|config| config["harness"].as_str() == Some(harness)).collect()
+    }
+
+    fn custom_providers_on(&self, harness: &str) -> usize {
+        self.custom_providers(harness).len()
+    }
+
+    fn custom_agent_configs(&self) -> Vec<Value> {
+        let agents = crate::channels::custom_agents::custom_agents(&self.0).store();
+        let configs = agents.lock().unwrap_or_else(std::sync::PoisonError::into_inner).configs();
+        configs
+    }
+
+    fn saved_custom_agents(&self) -> usize {
+        self.custom_agent_configs().len()
+    }
+
+    fn resolve_agent_command(&self, command: &str) -> Result<Option<String>, String> {
+        codebot_app_catalog::custom_agents::command::resolve_agent_command(command).map_err(|error| error.to_string())
+    }
+
+    fn agent_launch_path(&self) -> Option<String> {
+        codebot_app_catalog::custom_agents::command::agent_launch_path()
+    }
 }
 
 /// The folder of the user's Claude Code setup: `CLAUDE_CONFIG_DIR`, else `~/.claude`.

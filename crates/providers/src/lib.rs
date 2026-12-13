@@ -30,6 +30,7 @@ pub mod kimi;
 pub mod models;
 pub mod opencode_server;
 pub mod opencode_usage;
+pub mod pi;
 pub mod pipe;
 pub mod process;
 pub mod releases;

@@ -41,7 +41,7 @@ fancy-regex = "0.14"
 codebot-mcp = { path = "../mcp" }
 # `#[async_trait] impl AgentService for AgentHost` (the trait of codebot-app-services).
 async-trait = "0.1"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v7"] }
 libc = "0.2"
 # `Date.parse` of the local start time that `ps` gives (AGENT-ATTN: background processes).
 jiff = "1.1"

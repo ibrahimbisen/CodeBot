@@ -570,6 +570,8 @@ enum SignInKind {
     Browser,
     CliCommand,
     AcpAuthenticate,
+    Terminal,
+    MuseDevice,
     External,
 }
 
@@ -578,6 +580,8 @@ fn sign_in_kind(provider: &str) -> SignInKind {
         "codex" => SignInKind::Browser,
         "claude" | "grok" | "kimi" => SignInKind::CliCommand,
         "antigravity" | "cursor" => SignInKind::AcpAuthenticate,
+        "pi" => SignInKind::Terminal,
+        "muse" => SignInKind::MuseDevice,
         _ => SignInKind::External,
     }
 }
@@ -586,12 +590,14 @@ fn sign_in_kind(provider: &str) -> SignInKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CodeSignIn {
     CodexDevice,
+    MuseDevice,
     Cli { flow: CodeFlow, piped: bool, close_input: bool },
 }
 
 fn code_sign_in(provider: &str) -> Option<CodeSignIn> {
     match provider {
         "codex" => Some(CodeSignIn::CodexDevice),
+        "muse" => Some(CodeSignIn::MuseDevice),
         "claude" => Some(CodeSignIn::Cli { flow: CodeFlow::Paste, piped: false, close_input: false }),
         "grok" | "kimi" => Some(CodeSignIn::Cli { flow: CodeFlow::Device, piped: false, close_input: false }),
         "antigravity" => Some(CodeSignIn::Cli { flow: CodeFlow::Paste, piped: true, close_input: false }),
@@ -796,6 +802,29 @@ impl ProviderRuntime {
                 .await?;
                 Ok(self.status())
             }
+            SignInKind::Terminal => {
+                self.cancel_cli_login(provider, None).await;
+                let io = self.io.clone();
+                self.start_cli_login(provider, move |cli| Box::pin(async move { start_terminal_login(&io, &cli).await })).await?;
+                Ok(self.status())
+            }
+            SignInKind::MuseDevice => {
+                let started = self.start_provider_code(provider, CodeSignIn::MuseDevice).await?;
+                if started.get("kind").and_then(Value::as_str) != Some("code") {
+                    return Ok(self.status());
+                }
+                let url = started
+                    .get("verificationUrlComplete")
+                    .and_then(Value::as_str)
+                    .or_else(|| started.get("verificationUrl").and_then(Value::as_str))
+                    .unwrap_or_default()
+                    .to_string();
+                if let Err(message) = open(url).await {
+                    self.cancel_cli_login(provider, None).await;
+                    return Err(ProviderError::Other(message));
+                }
+                Ok(self.status())
+            }
             SignInKind::External => self.reprobe_provider(provider, false).await,
         }
     }
@@ -864,6 +893,11 @@ impl ProviderRuntime {
                 self.cancel_codex_login(None, None).await;
                 self.start_codex_device().await
             }
+            CodeSignIn::MuseDevice => {
+                self.cancel_cli_login(provider, None).await;
+                self.start_cli_login(provider, move |cli| Box::pin(async move { start_muse_device_login(&cli).await })).await?;
+                self.code_prompt(provider).await
+            }
             CodeSignIn::Cli { flow, piped, close_input } => {
                 self.cancel_cli_login(provider, None).await;
                 if flow == CodeFlow::Paste && !piped && !cfg!(target_os = "linux") {
@@ -929,7 +963,7 @@ impl ProviderRuntime {
             Box::pin(async move {
                 match code {
                     CodeSignIn::CodexDevice => runtime.cancel_codex_login(None, None).await,
-                    CodeSignIn::Cli { .. } => runtime.cancel_cli_login(&target, None).await,
+                    CodeSignIn::Cli { .. } | CodeSignIn::MuseDevice => runtime.cancel_cli_login(&target, None).await,
                 }
                 Ok(runtime.status())
             })
@@ -1453,6 +1487,106 @@ impl ProviderRuntime {
 }
 
 // ---------------------------------------------------------------- the sign-in commands
+
+const OPEN_TERMINAL: &str = r#"on run argv
+  tell application "Terminal"
+    activate
+    set loginTab to do script (item 1 of argv)
+    return tty of loginTab
+  end tell
+end run"#;
+const WAIT_TERMINAL: &str = r#"on run argv
+  tell application "Terminal"
+    repeat
+      set foundBusy to false
+      repeat with candidateWindow in windows
+        repeat with candidateTab in tabs of candidateWindow
+          if tty of candidateTab is item 1 of argv then
+            if busy of candidateTab then set foundBusy to true
+          end if
+        end repeat
+      end repeat
+      if not foundBusy then return
+      delay 0.2
+    end repeat
+  end tell
+end run"#;
+const CLOSE_TERMINAL: &str = r#"on run argv
+  tell application "Terminal"
+    repeat with candidateWindow in windows
+      repeat with candidateTab in tabs of candidateWindow
+        if tty of candidateTab is item 1 of argv then
+          close candidateTab
+          return
+        end if
+      end repeat
+    end repeat
+  end tell
+end run"#;
+
+fn successful_exit(child: Arc<LoginChild>, timeout: Duration) -> BoxFuture<Result<(), ProviderError>> {
+    Box::pin(async move {
+        match tokio::time::timeout(timeout, child.wait()).await {
+            Ok(Some(0)) => Ok(()),
+            Ok(Some(code)) => Err(ProviderError::Other(format!("Provider login stopped with code {code}."))),
+            Ok(None) => Err(ProviderError::Other("Provider login stopped with a signal.".into())),
+            Err(_) => {
+                child.stop().await;
+                Err(ProviderError::Other("Provider login timed out.".into()))
+            }
+        }
+    })
+}
+
+async fn start_terminal_login(io: &tokio::runtime::Handle, cli: &CliInfo) -> Result<CliProcess, ProviderError> {
+    let failed = || ProviderError::Other(text("error.provider.terminalLoginFailed"));
+    if !cfg!(target_os = "macos") {
+        let env = login_env(cli, &[]);
+        let spawned = spawn_login(io, "xterm", &["-e".to_string(), cli.executable.clone()], &env).map_err(|_| failed())?;
+        let child = spawned.child;
+        return Ok(CliProcess { child: Some(Arc::clone(&child)), folders: Vec::new(), done: successful_exit(child, CLI_LOGIN_TIMEOUT), paste: None, prompt: None });
+    }
+    let command = format!("'{}'", cli.executable.replace('\'', "'\\''"));
+    let opened = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::process::Command::new("/usr/bin/osascript").args(["-e", OPEN_TERMINAL, &command]).output(),
+    )
+    .await
+    .map_err(|_| failed())?
+    .map_err(|_| failed())?;
+    let tty = String::from_utf8_lossy(&opened.stdout).trim().to_string();
+    if !regex(r"^/dev/ttys\d+$").is_match(&tty) {
+        return Err(failed());
+    }
+    let spawned = spawn_login(io, "/usr/bin/osascript", &["-e".to_string(), WAIT_TERMINAL.to_string(), tty.clone()], &[]).map_err(|_| failed())?;
+    let child = spawned.child;
+    let watched = Arc::clone(&child);
+    io.spawn(async move {
+        watched.wait().await;
+        let close = tokio::process::Command::new("/usr/bin/osascript").args(["-e", CLOSE_TERMINAL, &tty]).output();
+        let _ = tokio::time::timeout(Duration::from_secs(10), close).await;
+    });
+    Ok(CliProcess { child: Some(Arc::clone(&child)), folders: Vec::new(), done: successful_exit(child, CLI_LOGIN_TIMEOUT), paste: None, prompt: None })
+}
+
+async fn start_muse_device_login(cli: &CliInfo) -> Result<CliProcess, ProviderError> {
+    let login = super::super::muse_client::start_device_login(cli, CLI_LOGIN_TIMEOUT).await.map_err(ProviderError::Other)?;
+    let prompt = CodePrompt::Device { user_code: login.user_code, verification_url: login.verification_url, verification_url_complete: None };
+    let (_sender, receiver) = watch::channel(Some(Ok(Some(prompt))));
+    let cancel = Arc::clone(&login.cancel);
+    let finished = login.done;
+    let done: BoxFuture<Result<(), ProviderError>> = Box::pin(async move {
+        struct CancelOnDrop(Arc<dyn Fn() + Send + Sync>);
+        impl Drop for CancelOnDrop {
+            fn drop(&mut self) {
+                (self.0)();
+            }
+        }
+        let _guard = CancelOnDrop(cancel);
+        finished.await.map_err(ProviderError::Other)
+    });
+    Ok(CliProcess { child: None, folders: Vec::new(), done, paste: None, prompt: Some(receiver) })
+}
 
 /// `spawnCliSignIn(cli, command, region, browser)`: the provider's own sign-in command (`claude auth login`,
 /// `grok login`, `kimi login`). With `capture`, the page that the CLI opens goes to `open`.

@@ -186,9 +186,14 @@ fn extension_models() -> MutexGuard<'static, HashSet<String>> {
 }
 
 /// A list of keys in insertion order, as a JS `Map`.
-#[derive(Default)]
 struct Ordered<T> {
     entries: Vec<(String, T)>,
+}
+
+impl<T> Default for Ordered<T> {
+    fn default() -> Self {
+        Self { entries: Vec::new() }
+    }
 }
 
 impl<T> Ordered<T> {
@@ -358,7 +363,7 @@ fn truthy_text(value: Option<&str>) -> Option<&str> {
 }
 
 /// `providerModelValue(model)`: a `b64:` model id is base64url text.
-fn provider_model_value(model: &str) -> String {
+pub fn provider_model_value(model: &str) -> String {
     let Some(encoded) = model.strip_prefix("b64:") else { return model.to_string() };
     let mut clean: String =
         encoded.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/')).collect();
@@ -376,7 +381,7 @@ fn provider_model_value(model: &str) -> String {
 }
 
 /// `encodedModelId(prefix, value)`.
-fn encoded_model_id(prefix: &str, value: &str) -> String {
+pub fn encoded_model_id(prefix: &str, value: &str) -> String {
     let plain = format!("{prefix}{value}");
     if crate::models::is_agent_model(&plain) && !value.starts_with("b64:") {
         return plain;
@@ -1845,7 +1850,7 @@ impl PiClient {
     }
 
     /// `#openSelfStartedTurn(thread)`: Pi started a turn without a prompt (a queued message, an extension).
-    fn open_self_started_turn(&self, thread: &Arc<PiThread>, state: &mut ThreadState) -> (u64, String) {
+    fn open_self_started_turn(&self, _thread: &Arc<PiThread>, state: &mut ThreadState) -> (u64, String) {
         let id = uuid::Uuid::new_v4().to_string();
         let seq = self.open_turn(state, id.clone(), true);
         (seq, id)

@@ -100,7 +100,7 @@ struct State {
 }
 
 struct Shared {
-    provider: String,
+    _provider: String,
     redact: Redact,
     state: Mutex<State>,
     signals: Mutex<Option<mpsc::UnboundedSender<Inbound>>>,
@@ -208,7 +208,7 @@ impl PiRpc {
         let (signals, receiver) = mpsc::unbounded_channel();
         let rpc = PiRpc {
             shared: Arc::new(Shared {
-                provider: provider.to_string(),
+                _provider: provider.to_string(),
                 redact,
                 state: Mutex::new(State {
                     started: false,
@@ -607,14 +607,16 @@ impl PiRpc {
         #[cfg(not(windows))]
         {
             drop(writer);
-            let wait_closed = closed.wait_for(|closed| *closed);
+            let wait_closed = async {
+                let _ = closed.wait_for(|closed| *closed).await;
+            };
             tokio::pin!(wait_closed);
             let started = tokio::time::Instant::now();
             let mut termed = false;
             loop {
                 let next = if termed { started + STOP_KILL_AFTER } else { started + STOP_TERM_AFTER };
                 tokio::select! {
-                    _ = &mut wait_closed => break,
+                    () = &mut wait_closed => break,
                     () = tokio::time::sleep_until(next) => {
                         #[cfg(unix)]
                         if let Some(pid) = pid {

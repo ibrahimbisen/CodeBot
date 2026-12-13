@@ -27,6 +27,9 @@ pub mod drivers;
 pub mod agent_update;
 pub mod failover;
 pub mod mcp_bridge;
+pub mod muse_client;
+pub mod pi_client;
+pub mod custom_agents_client;
 pub mod host_hooks;
 pub mod model_choice;
 pub mod ports;
@@ -169,6 +172,18 @@ pub trait ProviderContext: Send + Sync {
     fn saved_custom_agents(&self) -> usize {
         0
     }
+    fn custom_providers(&self, _harness: &str) -> Vec<Value> {
+        Vec::new()
+    }
+    fn custom_agent_configs(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    fn resolve_agent_command(&self, _command: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn agent_launch_path(&self) -> Option<String> {
+        None
+    }
     /// `redactMcp(text)`: hides the secrets of the MCP servers.
     fn redact_mcp(&self, text: &str) -> String {
         text.to_string()
@@ -297,6 +312,11 @@ impl ClientFactory for DriverFactory {
             "claude" if claude_client::selected() => {
                 Ok(Arc::new(claude_client::ClaudeRuntimeClient::create(cli, request_timeout, context)))
             }
+            "pi" | "inception" | "deepseek" | "openrouter" => {
+                Ok(Arc::new(pi_client::PiRuntimeClient::create(provider, cli, request_timeout, context)))
+            }
+            "muse" => Ok(Arc::new(muse_client::MuseRuntimeClient::create(cli, request_timeout, context))),
+            "acp" => Ok(Arc::new(custom_agents_client::CustomAgentsClient::create(request_timeout, context))),
             other => acp_client::create(other, cli, request_timeout, context).ok_or_else(|| {
                 crate::texts::text_with(
                     "error.provider.nativeNotStarted",

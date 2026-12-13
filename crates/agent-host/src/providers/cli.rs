@@ -591,6 +591,15 @@ pub async fn resolve_cli(
     if provider == "hermes" {
         return hermes::resolve_hermes_cli(system_candidates).await;
     }
+    if provider == "acp" {
+        return Ok(CliInfo {
+            executable: String::new(),
+            version: String::new(),
+            source: CliSource::System,
+            launch_path: None,
+            incomplete: false,
+        });
+    }
     let Some(rules) = rules(provider) else {
         return Err(CliError::new(
             text_with("error.provider.nativeMissing", &[("provider", Param::Text(super::drivers::provider_name(provider)))]),
