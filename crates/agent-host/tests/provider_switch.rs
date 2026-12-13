@@ -378,6 +378,43 @@ fn logged(log: &Path) -> Vec<String> {
     std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect()
 }
 
+/// With the accounts folder set (as in the app), the status of an available provider is read without a deadlock: the
+/// account rows read the runtime state, so they must not run while `status()` holds it (0.80.161 hung at startup).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_of_an_available_provider_reads_with_the_accounts_folder_set() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let Some(cursor) = fake_cli(folder.path(), "cursor-agent") else { return };
+    let lookup = Lookup { paths: HashMap::from([("cursor".to_string(), cursor.to_string_lossy().into_owned())]) };
+    let environment = vec![("FAKE_MODELS".to_string(), "composer-2".to_string())];
+    let world = open(folder.path(), Factory::default(), lookup, environment);
+    let host = Arc::clone(&world.host);
+    host.providers().set_accounts_folder(&folder.path().join("userData"));
+    let started = tokio::time::timeout(std::time::Duration::from_secs(30), start_provider(&host, "cursor")).await;
+    assert!(started.is_ok(), "the provider starts without a deadlock");
+    flush(&host).await;
+    let providers = Arc::clone(&host);
+    let status = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || providers.providers().status()),
+    )
+    .await
+    .expect("status() answers without a deadlock")
+    .expect("the status read runs");
+    let row = status["providers"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == json!("cursor")).cloned())
+        .expect("a Cursor row");
+    assert_eq!(row["state"], json!("available"), "Cursor is ready: {row}");
+    host.run(|host| async move {
+        for client in host.providers().dispose() {
+            client.client.stop().await;
+        }
+    })
+    .await
+    .expect("the agent thread runs");
+}
+
 /// Cursor started as `cursor-agent acp`: the provider is ready, lists the CLI's models, and a turn answers.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -796,11 +796,15 @@ impl ProviderRuntime {
         let state = self.state();
         let mut status = state.status.clone();
         let Some(Value::Array(rows)) = status.get("providers").cloned() else { return Value::Object(status) };
+        let mut available: HashSet<String> = HashSet::new();
         let rows: Vec<Value> = rows
             .into_iter()
             .map(|row| {
                 let Value::Object(row) = row else { return row };
                 let id = row.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                if !state.off.contains(&id) && st::row_state(&row) == Some("available") {
+                    available.insert(id.clone());
+                }
                 if state.off.contains(&id) {
                     return json!({ "id": id, "state": "not-started", "version": null, "message": null, "off": true });
                 }
@@ -851,9 +855,20 @@ impl ProviderRuntime {
                 if state.setting_off.contains(&id) {
                     next.insert("off".into(), json!(true));
                 }
-                if st::row_state(&row) == Some("available")
+                Value::Object(next)
+            })
+            .collect();
+        // The account parts read the state again (`account_rows`, `account_pool_value`): the state lock is a std
+        // mutex, so they run after it is released, else the status read deadlocks once a provider is available.
+        drop(state);
+        let rows: Vec<Value> = rows
+            .into_iter()
+            .map(|row| {
+                let Value::Object(mut next) = row else { return row };
+                let id = next.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                if available.contains(&id)
                     && id != "acp"
-                    && let Some(accounts) = self.account_rows(&id, row.get("email").cloned().unwrap_or(Value::Null))
+                    && let Some(accounts) = self.account_rows(&id, next.get("email").cloned().unwrap_or(Value::Null))
                 {
                     next.insert("accounts".into(), Value::Array(accounts));
                     if id == "codex"
