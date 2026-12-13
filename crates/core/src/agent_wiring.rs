@@ -186,6 +186,7 @@ impl ProviderContext for AppProviderContext {
         crate::channels::vault::connectors(&self.0).agent_environment(None, GitConfigForm::Parameters)
     }
 
+    /// `credentials.apiKey(provider)`: `providerCredentials.get(provider)`.
     fn api_key(&self, provider: &str) -> Option<String> {
         let admin = crate::channels::provider_admin::provider_admin(&self.0);
         admin.credentials().get(provider).ok().flatten().filter(|key| !key.is_empty())
@@ -216,6 +217,18 @@ impl ProviderContext for AppProviderContext {
 
     fn agent_launch_path(&self) -> Option<String> {
         codebot_app_catalog::custom_agents::command::agent_launch_path()
+    }
+
+    /// `credentials.accountKeys.get(provider, accountId)`.
+    fn account_key(&self, provider: &str, account_id: &str) -> Option<String> {
+        let admin = crate::channels::provider_admin::provider_admin(&self.0);
+        admin.credentials().account_key(provider, account_id).ok().flatten().filter(|key| !key.is_empty())
+    }
+
+    /// `credentials.accountKeys.set(provider, accountId, key)`.
+    fn set_account_key(&self, provider: &str, account_id: &str, key: Option<&str>) -> Result<(), String> {
+        let admin = crate::channels::provider_admin::provider_admin(&self.0);
+        admin.credentials().set_account_key(provider, account_id, key).map_err(|failure| failure.message)
     }
 }
 

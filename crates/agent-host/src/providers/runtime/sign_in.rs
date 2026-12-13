@@ -610,9 +610,11 @@ fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
     values.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
 }
 
-fn gemini_home() -> PathBuf {
+/// `antigravityGeminiHome({ ...process.env, ...accountEnvironment })`: an added account has its own `GEMINI_HOME`.
+pub(super) fn gemini_home_in(account: &[(String, String)]) -> PathBuf {
     let home = std::env::home_dir().unwrap_or_default();
-    super::super::antigravity::gemini_home(std::env::var("GEMINI_HOME").ok().as_deref(), &home)
+    let own = account.iter().rev().find(|(name, _)| name == "GEMINI_HOME").map(|(_, value)| value.clone());
+    super::super::antigravity::gemini_home(own.or_else(|| std::env::var("GEMINI_HOME").ok()).as_deref(), &home)
 }
 
 /// `kimiLoginEnv(base, cli, region)`.
@@ -797,7 +799,7 @@ impl ProviderRuntime {
                 let owner = provider.to_string();
                 let page = (provider == "antigravity").then_some(open);
                 self.start_cli_login(provider, move |cli| {
-                    Box::pin(async move { start_acp_authentication(&io, &owner, &cli, fresh, page, false).await })
+                    Box::pin(async move { start_acp_authentication(&io, &owner, &cli, fresh, page, false, &[]).await })
                 })
                 .await?;
                 Ok(self.status())
@@ -1677,23 +1679,25 @@ fn merge_output(
 
 /// `startAcpAuthentication(...)`: the ACP `authenticate` dialogue (Antigravity `oauth-personal`, Cursor
 /// `cursor_login`). With `page`, the Google page that the agent opens goes to it (`googleSignInByCodeBot`).
-async fn start_acp_authentication(
+pub(super) async fn start_acp_authentication(
     io: &tokio::runtime::Handle,
     provider: &str,
     cli: &CliInfo,
     logout: bool,
     page: Option<OpenPage>,
     _delegated: bool,
+    account: &[(String, String)],
 ) -> Result<CliProcess, ProviderError> {
     let (argv, mut env, method) = match provider {
         "antigravity" => (
-            super::super::antigravity::argv(&gemini_home()),
+            super::super::antigravity::argv(&gemini_home_in(account)),
             pairs(&super::super::antigravity::PROCESS_ENV),
             "oauth-personal",
         ),
         "cursor" => (vec!["acp".to_string()], Vec::new(), "cursor_login"),
         other => return Err(ProviderError::Other(with_provider("error.provider.noCodeSignIn", other))),
     };
+    env.extend(account.iter().cloned());
     let mut folders = Vec::new();
     let mut opener: Option<PathBuf> = None;
     if page.is_some() {
@@ -1853,7 +1857,7 @@ pub(super) async fn start_cli_code_login(
             (kimi_login_args(cli, &env, true, "global").await?, env, true)
         }
         "antigravity" => {
-            let mut argv = super::super::antigravity::argv(&gemini_home());
+            let mut argv = super::super::antigravity::argv(&gemini_home_in(account));
             argv.push("--login".into());
             (argv, pairs(&super::super::antigravity::PROCESS_ENV), false)
         }

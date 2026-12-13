@@ -1,6 +1,8 @@
 use super::sign_in::{self as si, CliProcess, CodeFlow, LoginChild, OpenPage, PasteInput};
 use super::*;
 use crate::providers::account_store::{AccountPool, AccountStore, DEFAULT_ACCOUNT, MAX_PROVIDER_ACCOUNTS, StoredAccount};
+use crate::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID;
+use crate::providers::person_accounts::owned_by_person;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -14,23 +16,159 @@ struct HomeSupport {
     home_variable: &'static str,
     code_flow: Option<CodeFlow>,
     sign_out: Option<&'static [&'static str]>,
+    /// `supports(cli)`: the lowest CLI version that takes an account folder.
+    min_version: Option<&'static [u64]>,
+    /// `usageLeavesSession`: reading the usage needs a running agent process (none is started for it).
+    usage_leaves_session: bool,
+    /// The sign-in is the ACP `authenticate` dialogue (Antigravity), not a CLI command.
+    acp_sign_in: bool,
 }
 
-fn home_support(provider: &str) -> Option<HomeSupport> {
+/// `ProviderKeyAccountSupport`: each account is an API key (Cursor).
+#[derive(Clone, Copy)]
+struct KeySupport {
+    /// `supports(cli)`: `cli.version >= min_version` (text order, as TS).
+    min_version: &'static str,
+}
+
+#[derive(Clone, Copy)]
+enum Support {
+    Home(HomeSupport),
+    Key(KeySupport),
+}
+
+fn support(provider: &str) -> Option<Support> {
+    let home = |home_variable, code_flow, sign_out| HomeSupport {
+        home_variable,
+        code_flow,
+        sign_out,
+        min_version: None,
+        usage_leaves_session: false,
+        acp_sign_in: false,
+    };
     match provider {
-        "codex" => Some(HomeSupport { home_variable: "CODEX_HOME", code_flow: Some(CodeFlow::Device), sign_out: Some(&["logout"]) }),
-        "claude" => Some(HomeSupport {
-            home_variable: "CLAUDE_CONFIG_DIR",
-            code_flow: Some(CodeFlow::Paste),
-            sign_out: Some(&["auth", "logout"]),
-        }),
-        "grok" => Some(HomeSupport { home_variable: "GROK_HOME", code_flow: Some(CodeFlow::Device), sign_out: None }),
+        "codex" => Some(Support::Home(home("CODEX_HOME", Some(CodeFlow::Device), Some(&["logout"])))),
+        "claude" => Some(Support::Home(home("CLAUDE_CONFIG_DIR", Some(CodeFlow::Paste), Some(&["auth", "logout"])))),
+        "grok" => Some(Support::Home(home("GROK_HOME", Some(CodeFlow::Device), None))),
+        "antigravity" => Some(Support::Home(HomeSupport {
+            min_version: Some(&[1, 5, 3]),
+            usage_leaves_session: true,
+            acp_sign_in: true,
+            ..home("GEMINI_HOME", Some(CodeFlow::Paste), None)
+        })),
+        "cursor" => Some(Support::Key(KeySupport { min_version: CURSOR_KEY_ACCOUNTS_MIN_VERSION })),
         _ => None,
     }
 }
 
+fn home_support(provider: &str) -> Option<HomeSupport> {
+    match support(provider)? {
+        Support::Home(home) => Some(home),
+        Support::Key(_) => None,
+    }
+}
+
+fn key_support(provider: &str) -> Option<KeySupport> {
+    match support(provider)? {
+        Support::Key(key) => Some(key),
+        Support::Home(_) => None,
+    }
+}
+
+/// `CURSOR_KEY_ACCOUNTS_MIN_VERSION`.
+const CURSOR_KEY_ACCOUNTS_MIN_VERSION: &str = "2026.10.01";
+/// `CURSOR_API_ENDPOINT` and `EXCHANGE_API_KEY_PATH`.
+const CURSOR_API_ENDPOINT: &str = "https://api2.cursor.sh";
+const CURSOR_KEY_CHECK_PATH: &str = "/auth/exchange_user_api_key";
+const CURSOR_KEY_CHECK_TIMEOUT: Duration = Duration::from_millis(10_000);
+
+/// `isMinimumVersion(version, minimum)`.
+fn is_minimum_version(version: &str, minimum: &[u64]) -> bool {
+    let parts: Vec<Option<u64>> = version.split('.').map(|part| part.parse().ok()).collect();
+    for (index, required) in minimum.iter().enumerate() {
+        let Some(Some(part)) = parts.get(index) else { return false };
+        if part > required {
+            return true;
+        }
+        if part < required {
+            return false;
+        }
+    }
+    true
+}
+
+/// `support.supports(cli)`.
+fn supports_cli(provider: &str, cli: Option<&CliInfo>) -> bool {
+    match support(provider) {
+        None => false,
+        Some(Support::Home(HomeSupport { min_version: None, .. })) => true,
+        Some(Support::Home(HomeSupport { min_version: Some(minimum), .. })) => {
+            cli.is_some_and(|cli| is_minimum_version(&cli.version, minimum))
+        }
+        Some(Support::Key(key)) => cli.is_some_and(|cli| cli.version.as_str() >= key.min_version),
+    }
+}
+
+/// `isKeyAccount(account)`: the Claude API key account, or an account of a key provider.
+fn is_key_account(account: &StoredAccount) -> bool {
+    (account.provider == "claude" && account.id == CLAUDE_API_KEY_ACCOUNT_ID) || key_support(&account.provider).is_some()
+}
+
+/// `signedOutMessage(provider)`.
+fn signed_out_message(provider: &str) -> String {
+    if key_support(provider).is_some() {
+        with_provider("error.provider.accountKeySignedOut", provider)
+    } else {
+        with_provider("error.provider.accountSignedOut", provider)
+    }
+}
+
+/// `ownApiKeyNotice(account)`: Claude Code bills an API key, not the plan.
+fn own_api_key_notice(account: &Map<String, Value>) -> Option<String> {
+    (account.get("type").and_then(Value::as_str) == Some("claude-api-key")).then(|| text("status.provider.claudeOwnApiKey"))
+}
+
+/// `checkCursorApiKey(key)`: `Ok(true)` accepted, `Ok(false)` refused, `Err` no answer.
+async fn check_cursor_key(key: &str) -> Result<bool, String> {
+    let endpoint = std::env::var("CURSOR_API_ENDPOINT")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| CURSOR_API_ENDPOINT.to_owned());
+    let mut request = codebot_mcp::fetch::FetchRequest {
+        url: format!("{}{CURSOR_KEY_CHECK_PATH}", endpoint.trim_end_matches('/')),
+        method: "POST".to_owned(),
+        body: Some(b"{}".to_vec()),
+        ..Default::default()
+    };
+    request.set_header("Authorization", &format!("Bearer {key}"));
+    request.set_header("Content-Type", "application/json");
+    let fetch = codebot_mcp::fetch::global();
+    let answer = tokio::time::timeout(CURSOR_KEY_CHECK_TIMEOUT, fetch.fetch(request)).await;
+    let mut response = match answer {
+        Ok(Ok(response)) => response,
+        Ok(Err(failure)) => return Err(failure.message),
+        Err(_) => return Err("The Cursor key check timed out.".to_owned()),
+    };
+    response.cancel_body();
+    match response.status {
+        200..=299 => Ok(true),
+        401 | 403 => Ok(false),
+        status => Err(format!("Cursor key check returned HTTP {status}.")),
+    }
+}
+
+/// `keyEnvironment(key)` of the Cursor driver.
+fn key_environment(key: &str) -> Vec<(String, String)> {
+    vec![
+        ("CURSOR_API_KEY".into(), key.to_owned()),
+        ("CURSOR_AUTH_TOKEN".into(), String::new()),
+        ("AGENT_CLI_CREDENTIAL_STORE".into(), "memory".into()),
+    ]
+}
+
 pub fn provider_has_accounts(provider: &str) -> bool {
-    home_support(provider).is_some()
+    support(provider).is_some()
 }
 
 #[derive(Clone, Default)]
@@ -70,6 +208,8 @@ pub(super) struct Accounts {
     generations: Mutex<HashMap<String, u64>>,
     checking: Mutex<HashSet<String>>,
     usage: Mutex<HashMap<String, (Value, Instant)>>,
+    /// `#models`: the models that each added account listed at its last check.
+    models: Mutex<HashMap<String, Vec<Value>>>,
     usage_reads: Mutex<HashSet<String>>,
     clients: Mutex<HashMap<String, AccountClient>>,
     host_sign_ins: Mutex<HashMap<String, String>>,
@@ -101,6 +241,12 @@ impl ProviderContext for AccountContext {
     }
     fn account_environment(&self) -> Vec<(String, String)> {
         self.env.clone()
+    }
+    fn account_key(&self, provider: &str, account_id: &str) -> Option<String> {
+        self.inner.account_key(provider, account_id)
+    }
+    fn set_account_key(&self, provider: &str, account_id: &str, key: Option<&str>) -> Result<(), String> {
+        self.inner.set_account_key(provider, account_id, key)
     }
     fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_user_setup()
@@ -193,6 +339,7 @@ impl Accounts {
         lock(&self.states).remove(account_id);
         lock(&self.code_results).remove(account_id);
         lock(&self.usage).remove(account_id);
+        lock(&self.models).remove(account_id);
     }
 }
 
@@ -205,47 +352,193 @@ impl ProviderRuntime {
         self.accounts.store.get().cloned()
     }
 
+    /// `#support(provider)`: the provider has accounts, and its CLI is new enough for them.
     fn accounts_supported(&self, provider: &str) -> bool {
-        home_support(provider).is_some() && self.account_store().is_some()
+        self.account_store().is_some() && supports_cli(provider, self.state().cli.get(provider))
     }
 
+    /// `account(provider, accountId)`: the static support (`ProviderAccounts.support`), without the CLI check.
     pub(super) fn stored_account(&self, provider: &str, account_id: Option<&str>) -> Option<StoredAccount> {
         let account_id = account_id.filter(|account| !account.is_empty() && *account != DEFAULT_ACCOUNT)?;
-        if !self.accounts_supported(provider) {
+        if support(provider).is_none() {
             return None;
         }
         self.account_store()?.get(provider, account_id)
     }
 
+    /// `environment(account)`: the account's own CLI folder (and the saved Claude key for the Claude API key
+    /// account), or the key variables of a key account.
     fn account_environment(&self, account: &StoredAccount) -> Result<Vec<(String, String)>, ProviderError> {
-        let support = home_support(&account.provider).ok_or_else(|| named("error.provider.accountsUnsupported", &account.provider))?;
-        let store = self.account_store().ok_or_else(|| named("error.provider.accountsUnsupported", &account.provider))?;
-        let home = store.home(account).map_err(failure)?;
-        Ok(vec![(support.home_variable.to_string(), home.display().to_string())])
+        let unsupported = || named("error.provider.accountsUnsupported", &account.provider);
+        match support(&account.provider).ok_or_else(unsupported)? {
+            Support::Key(_) => {
+                let key = self.context().account_key(&account.provider, &account.id).unwrap_or_default();
+                Ok(key_environment(&key))
+            }
+            Support::Home(home_support) => {
+                let store = self.account_store().ok_or_else(unsupported)?;
+                let home = store.home(account).map_err(failure)?;
+                let mut env = vec![(home_support.home_variable.to_string(), home.display().to_string())];
+                if account.provider == "claude"
+                    && account.id == CLAUDE_API_KEY_ACCOUNT_ID
+                    && let Some(key) = self.context().api_key("claude")
+                {
+                    env.push(("ANTHROPIC_API_KEY".into(), key));
+                }
+                Ok(env)
+            }
+        }
     }
 
+    /// `liveVoiceAccount()`: the chosen account of live voice, when it still exists.
+    pub fn live_voice_account(&self) -> Option<String> {
+        if !self.accounts_supported("codex") {
+            return None;
+        }
+        let chosen = self.account_store()?.live_voice_account()?;
+        if chosen == DEFAULT_ACCOUNT {
+            return Some(chosen);
+        }
+        self.stored_account("codex", Some(&chosen)).map(|account| account.id)
+    }
+
+    /// `#liveVoiceAccountId(agent)`: the chosen account (unless it is the own sign-in while a plan account replaces a
+    /// key), else the Codex agent's own account, else the plan account.
+    pub fn live_voice_account_id(&self, agent: Option<&Value>) -> Option<String> {
+        let agent_account = agent
+            .filter(|agent| agent.get("provider").and_then(Value::as_str) == Some("codex"))
+            .and_then(|agent| agent.get("providerAccountId").and_then(Value::as_str))
+            .map(str::to_owned);
+        let own_account = agent_account.clone().filter(|account| account != DEFAULT_ACCOUNT);
+        let plan_account = self.codex_plan_account_in_place_of_key();
+        let chosen = self.live_voice_account();
+        let usable = if plan_account.is_some() && chosen.as_deref() == Some(DEFAULT_ACCOUNT) { None } else { chosen };
+        usable.or(own_account).or(plan_account).or(agent_account)
+    }
+
+    /// `codexPlanAccountInPlaceOfKey()`: the first connected plan account while the own Codex sign-in is an API key.
+    pub fn codex_plan_account_in_place_of_key(&self) -> Option<String> {
+        let own_key = self.state().accounts.get("codex").and_then(|account| account.get("type")).and_then(Value::as_str)
+            == Some("apiKey");
+        if !own_key {
+            return None;
+        }
+        self.plan_accounts("codex").into_iter().next()
+    }
+
+    /// `planAccounts(provider)`: the connected accounts that are not key accounts.
+    pub fn plan_accounts(&self, provider: &str) -> Vec<String> {
+        let Some(store) = self.account_store().filter(|_| self.accounts_supported(provider)) else { return Vec::new() };
+        let states = lock(&self.accounts.states);
+        store
+            .list(Some(provider))
+            .into_iter()
+            .filter(|account| !is_key_account(account) && states.get(&account.id).is_some_and(|known| known.state == "connected"))
+            .map(|account| account.id)
+            .collect()
+    }
+
+    /// `personRows()`: the accounts that members of this computer own.
+    pub fn person_rows(&self) -> Vec<Value> {
+        let Some(store) = self.account_store() else { return Vec::new() };
+        let states = lock(&self.accounts.states);
+        store
+            .list(None)
+            .into_iter()
+            .filter(|account| owned_by_person(&account.id))
+            .map(|account| {
+                let state = states.get(&account.id).map(|known| known.state).filter(|state| !state.is_empty());
+                json!({ "provider": account.provider, "id": account.id, "label": account.label, "state": state.unwrap_or("checking") })
+            })
+            .collect()
+    }
+
+    /// `models(provider, accountId)` / `listedModels`: the models that an added account listed (`None`: not listed
+    /// yet; an empty list for no added account).
+    pub fn listed_account_models(&self, provider: &str, account_id: Option<&str>) -> Option<Vec<Value>> {
+        let Some(account) = self.stored_account(provider, account_id) else { return Some(Vec::new()) };
+        lock(&self.accounts.models).get(&account.id).cloned()
+    }
+
+    /// `#ensureKeyAccount(provider)`: the Claude API key account while a Claude key is saved.
+    fn ensure_key_account(&self, provider: &str) -> Option<StoredAccount> {
+        if provider != "claude" || self.context().api_key(provider).is_none() {
+            return None;
+        }
+        let store = self.account_store()?;
+        match store.ensure(provider, CLAUDE_API_KEY_ACCOUNT_ID) {
+            Ok(Some(account)) => Some(account),
+            Ok(None) => {
+                tracing::warn!(provider, "No room for the account of a saved key.");
+                None
+            }
+            Err(message) => {
+                tracing::warn!(provider, message = shorten(&self.redact_mcp(&message)).as_str(), "Could not add the account of a saved key.");
+                None
+            }
+        }
+    }
+
+    /// `keyChanged(provider)`: the saved key changed, so its account is checked again.
+    pub async fn account_key_changed(&self, provider: &str) {
+        if !self.accounts_supported(provider) {
+            return;
+        }
+        let Some(account) = self.ensure_key_account(provider) else { return };
+        self.interrupt_account(&account.id).await;
+        lock(&self.accounts.usage).remove(&account.id);
+        self.start_account_check(account);
+        self.touch_status();
+    }
+
+    /// `rows(provider, defaultEmail, defaultMessage)`, with the account models that the catalog does not list
+    /// (`#extraModels`). The key account is hidden while the own sign-in uses the key; the accounts of the members are
+    /// not shown.
     pub(super) fn account_rows(&self, provider: &str, default_email: Value) -> Option<Vec<Value>> {
         if !self.accounts_supported(provider) {
             return None;
         }
         let store = self.account_store()?;
+        let default_message = self.state().accounts.get(provider).and_then(own_api_key_notice);
+        let uses_key = self.own_sign_in_uses_key(provider);
+        let catalog: HashSet<String> = self
+            .state()
+            .catalog
+            .list()
+            .into_iter()
+            .filter(|model| model.get("provider").and_then(Value::as_str) == Some(provider))
+            .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect();
         let states = lock(&self.accounts.states);
+        let models = lock(&self.accounts.models);
         let mut rows = vec![json!({
             "id": DEFAULT_ACCOUNT,
             "label": store.default_label(provider),
             "email": default_email,
             "state": "connected",
-            "message": null,
+            "message": default_message,
         })];
         for account in store.list(Some(provider)) {
+            if (is_key_account(&account) && uses_key) || owned_by_person(&account.id) {
+                continue;
+            }
             let known = states.get(&account.id);
-            rows.push(json!({
+            let mut row = json!({
                 "id": account.id,
                 "label": account.label,
                 "email": known.and_then(|known| known.email.clone()),
                 "state": known.map(|known| known.state).filter(|state| !state.is_empty()).unwrap_or("checking"),
                 "message": known.and_then(|known| known.message.clone()),
-            }));
+            });
+            if let Some(listed) = models.get(&account.id) {
+                let extra: Vec<Value> = listed
+                    .iter()
+                    .filter(|model| !model.get("id").and_then(Value::as_str).is_some_and(|id| catalog.contains(id)))
+                    .cloned()
+                    .collect();
+                row["models"] = Value::Array(extra);
+            }
+            rows.push(row);
         }
         Some(rows)
     }
@@ -382,6 +675,9 @@ impl ProviderRuntime {
 
     async fn discard_added(&self, account: &StoredAccount) {
         self.run_account_sign_out(account).await;
+        if key_support(&account.provider).is_some() {
+            let _ = self.context().set_account_key(&account.provider, &account.id, None);
+        }
         if let Some(store) = self.account_store()
             && let Err(message) = store.remove(account)
         {
@@ -472,8 +768,15 @@ impl ProviderRuntime {
     ) -> Result<(String, watch::Receiver<Option<Option<String>>>), ProviderError> {
         self.require_provider_on(provider)?;
         self.require_accounts(provider)?;
+        if key_support(provider).is_some() {
+            return Err(named("error.provider.accountNeedsKey", provider));
+        }
         let cli = self.require_account_cli(provider)?;
         let (account, added) = self.new_or_stored(provider, account_id)?;
+        if !added && is_key_account(&account) {
+            return Err(named("error.provider.accountUsesKey", provider));
+        }
+        let acp = home_support(provider).is_some_and(|support| support.acp_sign_in);
         if let Err(error) = self.prepare_account_sign_in(&account, added, false).await {
             if added {
                 self.discard_added(&account).await;
@@ -481,8 +784,14 @@ impl ProviderRuntime {
             return Err(error);
         }
         let env = self.account_environment(&account)?;
-        let capture = on_host || provider == "claude";
-        let spawned = si::spawn_cli_sign_in(&self.io, provider, &cli, "global", capture.then_some(open), &env).await;
+        let spawned = if acp {
+            // `startAcpAuthentication(...)` with the account's folder; an account that signs in again signs out first.
+            let page = (provider == "antigravity").then_some(open);
+            si::start_acp_authentication(&self.io, provider, &cli, !added, page, false, &env).await
+        } else {
+            let capture = on_host || provider == "claude";
+            si::spawn_cli_sign_in(&self.io, provider, &cli, "global", capture.then_some(open), &env).await
+        };
         let process = match spawned {
             Ok(process) => process,
             Err(error) => {
@@ -497,6 +806,47 @@ impl ProviderRuntime {
         };
         let ended = self.track_sign_in(&account, added, false, process);
         Ok((account.id, ended))
+    }
+
+    /// `connectKey(provider, accountId, key)`: adds a key account (or gives an account a new key) and checks it. A
+    /// refused key removes the added account, or puts the old key back.
+    pub async fn connect_provider_account_key(&self, provider: &str, account_id: Option<&str>, key: &str) -> Result<String, ProviderError> {
+        self.require_provider_on(provider)?;
+        if key_support(provider).is_none() || !self.accounts_supported(provider) {
+            return Err(named("error.provider.accountsUnsupported", provider));
+        }
+        self.require_account_cli(provider)?;
+        let (account, added) = self.new_or_stored(provider, account_id)?;
+        codebot_runtime::redaction::register_secret_value(key, false);
+        let previous = if added { None } else { self.context().account_key(provider, &account.id) };
+        if !added {
+            if self.account_busy(&account.id) {
+                return Err(named("error.provider.cliBusyReconnect", provider));
+            }
+            self.interrupt_account(&account.id).await;
+            self.stop_account_clients(&account.id).await;
+        }
+        if let Err(message) = self.context().set_account_key(provider, &account.id, Some(key)) {
+            if added {
+                self.discard_added(&account).await;
+            }
+            return Err(failure(message));
+        }
+        lock(&self.accounts.usage).remove(&account.id);
+        self.accounts.set_state(&account.id, "connecting", None);
+        self.touch_status();
+        if let Err(error) = self.check_account(&account, true).await {
+            tracing::warn!(provider, added, "A provider account did not accept its key.");
+            let message = self.account_message(provider, &error);
+            if added {
+                self.discard_added(&account).await;
+            } else {
+                let _ = self.context().set_account_key(provider, &account.id, previous.as_deref());
+                self.start_account_check(account);
+            }
+            return Err(ProviderError::Other(message));
+        }
+        Ok(account.id)
     }
 
     pub async fn connect_provider_account_now(
@@ -551,12 +901,20 @@ impl ProviderRuntime {
     pub async fn start_provider_account_code_login(&self, provider: &str, account_id: Option<&str>) -> Result<Value, ProviderError> {
         self.require_provider_on(provider)?;
         self.require_accounts(provider)?;
+        if key_support(provider).is_some() {
+            return Err(named("error.provider.accountNeedsKey", provider));
+        }
         let cli = self.require_account_cli(provider)?;
         let flow = home_support(provider).and_then(|support| support.code_flow).ok_or_else(|| named("error.provider.noCodeSignIn", provider))?;
-        if flow == CodeFlow::Paste && !cfg!(target_os = "linux") {
+        // Antigravity reads the pasted code from a pipe, so it does not need a terminal (Linux only).
+        let piped = home_support(provider).is_some_and(|support| support.acp_sign_in);
+        if flow == CodeFlow::Paste && !piped && !cfg!(target_os = "linux") {
             return Err(failure(text("error.provider.codeLoginUnsupported")));
         }
         let (account, added) = self.new_or_stored(provider, account_id)?;
+        if !added && is_key_account(&account) {
+            return Err(named("error.provider.accountUsesKey", provider));
+        }
         if let Err(error) = self.prepare_account_sign_in(&account, added, true).await {
             if added {
                 self.discard_added(&account).await;
@@ -564,7 +922,7 @@ impl ProviderRuntime {
             return Err(error);
         }
         let env = self.account_environment(&account)?;
-        let started = si::start_cli_code_login(&self.io, provider, &cli, flow, false, false, &env).await;
+        let started = si::start_cli_code_login(&self.io, provider, &cli, flow, piped, false, &env).await;
         let mut process = match started {
             Ok(process) => process,
             Err(error) => {
@@ -690,10 +1048,11 @@ impl ProviderRuntime {
 
     pub fn set_live_voice_account(&self, account_id: Option<&str>) -> Result<(), ProviderError> {
         let store = self.require_accounts("codex")?;
-        if let Some(account_id) = account_id.filter(|account| *account != DEFAULT_ACCOUNT)
-            && store.get("codex", account_id).is_none()
-        {
-            return Err(named("error.provider.accountNotFound", "codex"));
+        if let Some(account_id) = account_id.filter(|account| *account != DEFAULT_ACCOUNT) {
+            let account = store.get("codex", account_id).ok_or_else(|| named("error.provider.accountNotFound", "codex"))?;
+            if is_key_account(&account) {
+                return Err(named("error.provider.accountUsesKey", "codex"));
+            }
         }
         store.set_live_voice_account(account_id).map_err(failure)?;
         self.touch_status();
@@ -711,12 +1070,20 @@ impl ProviderRuntime {
         self.run_account_sign_out(&account).await;
         let store = self.account_store().ok_or_else(|| named("error.provider.accountsUnsupported", provider))?;
         store.remove(&account).map_err(failure)?;
+        if key_support(provider).is_some()
+            && let Err(message) = self.context().set_account_key(provider, account_id, None)
+        {
+            tracing::warn!(provider, message = shorten(&self.redact_mcp(&message)).as_str(), "Could not remove the key of a removed account.");
+        }
         self.accounts.forget(account_id);
         self.touch_status();
         Ok(())
     }
 
     async fn run_account_sign_out(&self, account: &StoredAccount) {
+        if is_key_account(account) {
+            return;
+        }
         let Some(argv) = home_support(&account.provider).and_then(|support| support.sign_out) else { return };
         let Some(cli) = self.state().cli.get(&account.provider).cloned() else { return };
         let Ok(mut env) = self.account_environment(account) else { return };
@@ -745,6 +1112,16 @@ impl ProviderRuntime {
             self.accounts.set_state(&account.id, "checking", None);
             self.touch_status();
         }
+        if key_support(provider).is_some() {
+            let Some(key) = self.context().account_key(provider, &account.id) else {
+                return Err(ProviderError::SignIn(signed_out_message(provider)));
+            };
+            match check_cursor_key(&key).await {
+                Ok(true) => {}
+                Ok(false) => return Err(named("error.provider.accountKeyRefused", provider)),
+                Err(_) => return Err(named("error.provider.accountKeyUnreachable", provider)),
+            }
+        }
         let wait = self.long_start_wait(provider);
         let (client, signed_in) = self.authenticate_account_client(account, &cli, Some(wait)).await?;
         let email = signed_in.get("email").and_then(Value::as_str).map(str::to_string);
@@ -754,19 +1131,28 @@ impl ProviderRuntime {
             lock(&self.accounts.usage).remove(&account.id);
             return Err(named("error.provider.accountAlreadyAdded", provider));
         }
-        if drivers::reports_usage(provider)
+        if !is_key_account(account)
+            && drivers::reports_usage(provider)
             && let Some(limit) = read_client_limit(&client, provider).await
         {
             self.keep_account_usage(account, limit);
         }
+        let listed = catalog::read(&client, self.request_timeout, None)
+            .await
+            .ok()
+            .map(|read| read.models.iter().map(|model| serde_json::to_value(model).unwrap_or(Value::Null)).collect::<Vec<_>>());
         client.client.stop().await;
+        if let Some(listed) = listed {
+            lock(&self.accounts.models).insert(account.id.clone(), listed);
+        }
+        let message = own_api_key_notice(&signed_in);
         {
             let mut states = lock(&self.accounts.states);
             let entry = states.entry(account.id.clone()).or_default();
             entry.state = "connected";
             entry.email = email;
             entry.organization = organization;
-            entry.message = None;
+            entry.message = message;
             entry.checked_at = Some(Instant::now());
         }
         tracing::info!(provider, account_id = account.id.as_str(), "A provider account is connected.");
@@ -813,7 +1199,7 @@ impl ProviderRuntime {
             if let Err(error) = result {
                 let signed_out = matches!(error, ProviderError::SignIn(_));
                 let message = if signed_out {
-                    with_provider("error.provider.accountSignedOut", &account.provider)
+                    signed_out_message(&account.provider)
                 } else {
                     runtime.account_message(&account.provider, &error)
                 };
@@ -828,6 +1214,7 @@ impl ProviderRuntime {
             return;
         }
         let Some(store) = self.account_store() else { return };
+        self.ensure_key_account(provider);
         for account in store.list(Some(provider)) {
             if lock(&self.accounts.sign_ins).contains_key(&account.id) || lock(&self.accounts.checking).contains(&account.id) {
                 continue;
@@ -847,7 +1234,7 @@ impl ProviderRuntime {
         if lock(&self.accounts.sign_ins).contains_key(&account.id) {
             return None;
         }
-        let message = with_provider("error.provider.accountSignedOut", &account.provider);
+        let message = signed_out_message(&account.provider);
         self.accounts.set_state(&account.id, "signed-out", Some(message.clone()));
         self.touch_status();
         Some(message)
@@ -859,14 +1246,22 @@ impl ProviderRuntime {
 
     pub(super) async fn account_usage_limits(&self, only: Option<&str>) -> Vec<Value> {
         let mut limits = Vec::new();
-        for provider in ["codex", "claude", "grok"] {
+        for provider in ["codex", "claude", "grok", "antigravity"] {
             if only.is_some_and(|only| only != provider) || !self.accounts_supported(provider) || !drivers::reports_usage(provider) {
                 continue;
             }
             for account_id in self.connected_accounts(provider) {
                 let Some(account) = self.stored_account(provider, Some(&account_id)) else { continue };
-                if let Some(limit) = self.read_account_usage(&account).await {
-                    limits.push(limit);
+                if is_key_account(&account) {
+                    continue;
+                }
+                match self.read_account_usage(&account).await {
+                    Some(limit) => limits.push(limit),
+                    // `usageLeavesSession`: no reading yet is a failed reading, so the pool does not count on it.
+                    None if home_support(provider).is_some_and(|support| support.usage_leaves_session) => {
+                        limits.push(json!({ "id": provider, "accountId": account.id, "primary": null, "secondary": null, "readFailed": true }));
+                    }
+                    None => {}
                 }
             }
         }
@@ -887,8 +1282,10 @@ impl ProviderRuntime {
             .values()
             .find(|client| client.account_id == account.id)
             .map(|client| Arc::clone(&client.client));
+        let leaves_session = home_support(&account.provider).is_some_and(|support| support.usage_leaves_session);
         let read = match running {
             Some(client) => read_client_limit(&client, &account.provider).await,
+            None if leaves_session => None,
             None => match self.state().cli.get(&account.provider).cloned() {
                 Some(cli) => match self.authenticate_account_client(account, &cli, None).await {
                     Ok((client, _)) => {

@@ -461,10 +461,10 @@ impl AgentService for AgentHost {
     async fn connect_provider_account_key(
         &self,
         provider: &str,
-        _account_id: Option<&str>,
-        _key: &str,
+        account_id: Option<&str>,
+        key: &str,
     ) -> Result<Value, ServiceError> {
-        Err(ServiceError::new(crate::providers::runtime::with_provider("error.provider.accountsUnsupported", provider)))
+        Ok(crate::providers::service::connect_provider_account_key(self, provider, account_id, key).await?)
     }
 
     async fn sign_in_provider_account_on_host(

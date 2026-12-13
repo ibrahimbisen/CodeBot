@@ -833,6 +833,11 @@ impl ProviderRuntime {
                     && let Some(accounts) = self.account_rows(&id, row.get("email").cloned().unwrap_or(Value::Null))
                 {
                     next.insert("accounts".into(), Value::Array(accounts));
+                    if id == "codex"
+                        && let Some(live_voice) = self.live_voice_account()
+                    {
+                        next.insert("liveVoiceAccount".into(), json!(live_voice));
+                    }
                     if let Some(pool) = self.account_pool_value(&id) {
                         next.insert("accountPool".into(), pool);
                     }
@@ -943,10 +948,13 @@ impl ProviderRuntime {
             .collect()
     }
 
-    /// `accountModels(provider, accountId)`: the models of an added account (`ProviderAccounts.models`). No account
-    /// is in the Rust runtime yet, so none.
-    pub fn account_models(&self, _provider: &str, _account_id: Option<&str>) -> Vec<Value> {
-        Vec::new()
+    /// `accountModels(provider, accountId)`: the models that an added account listed at its last check
+    /// (`ProviderAccounts.models`).
+    pub fn account_models(&self, provider: &str, account_id: Option<&str>) -> Vec<Value> {
+        if self.state().off.contains(provider) {
+            return Vec::new();
+        }
+        self.listed_account_models(provider, account_id).unwrap_or_default()
     }
 
     /// `accountPool(provider)`: the account pool of a provider. The accounts (`ProviderAccounts`) are not in the Rust
@@ -3703,6 +3711,8 @@ impl ProviderRuntime {
 
     /// `providerKeyChanged(provider)`: the CLI starts again with the saved key.
     pub async fn provider_key_changed(&self, provider: &str) -> Value {
+        // `ProviderAccounts.keyChanged(provider)`: the account of the saved key is checked again.
+        self.account_key_changed(provider).await;
         match self.change_provider_credential(provider, Box::pin(async { Ok(()) })).await {
             Ok(status) => status,
             Err(_) => self.status(),

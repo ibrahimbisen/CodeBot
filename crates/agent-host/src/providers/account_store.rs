@@ -171,17 +171,32 @@ impl AccountStore {
         if provider == "acp" {
             return Err("Custom agents do not have provider accounts.".into());
         }
-        self.add(provider, &new_account_id())
+        self.add(provider, &new_account_id(), true)
     }
 
-    fn add(&self, provider: &str, account_id: &str) -> Result<Option<StoredAccount>, String> {
+    /// `ensure(provider, accountId)`: the account with this id (the Claude API key account), added when missing.
+    pub fn ensure(&self, provider: &str, account_id: &str) -> Result<Option<StoredAccount>, String> {
+        match self.get(provider, account_id) {
+            Some(account) => Ok(Some(account)),
+            None => self.add(provider, account_id, false),
+        }
+    }
+
+    /// `#add(provider, accountId, claim)`: a new account of a person (the pending owner) counts only against the
+    /// person's own accounts.
+    fn add(&self, provider: &str, account_id: &str, claim: bool) -> Result<Option<StoredAccount>, String> {
         let root = self.root.clone();
-        self.change(|file| {
+        let owner = if claim { super::person_accounts::pending_owner(provider) } else { None };
+        let added = self.change(|file| {
             if let Some(existing) = file.accounts.iter().find(|account| account.id == account_id && account.provider == provider) {
                 return Ok(Some(existing.clone()));
             }
-            let held = file.accounts.iter().filter(|account| account.provider == provider).count();
-            if held + 1 >= MAX_PROVIDER_ACCOUNTS {
+            let held = file
+                .accounts
+                .iter()
+                .filter(|account| account.provider == provider && super::person_accounts::owner_of(&account.id) == owner)
+                .count();
+            if (if owner.is_none() { held + 1 } else { held }) >= MAX_PROVIDER_ACCOUNTS {
                 return Ok(None);
             }
             let account = StoredAccount { id: account_id.to_string(), provider: provider.to_string(), label: None };
@@ -189,7 +204,11 @@ impl AccountStore {
             create_private_folder(&root.join(&account.id), false)?;
             file.accounts.push(account.clone());
             Ok(Some(account))
-        })
+        })?;
+        if let (Some(owner), Some(account)) = (&owner, &added) {
+            super::person_accounts::claim_new(provider, &account.id, owner);
+        }
+        Ok(added)
     }
 
     pub fn rename(&self, provider: &str, account_id: &str, label: Option<&str>) -> Result<(), String> {

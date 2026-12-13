@@ -109,9 +109,7 @@ pub async fn clear_provider_credential(host: &AgentHost, provider: &str, clear: 
             .await?
         };
         if busy_check {
-            // `removeProviderAccount(provider, CLAUDE_API_KEY_ACCOUNT_ID)`: the accounts are not in the Rust runtime
-            // yet, so no such account exists and this does not run.
-            return Err(AgentError::text("error.app.notReady"));
+            remove_provider_account(host, provider, CLAUDE_API_KEY_ACCOUNT_ID).await?;
         }
     }
     change_provider_credential(host, provider, clear).await
@@ -123,9 +121,9 @@ async fn claude_key_changed(host: &Arc<AgentHost>) -> AgentResult<Value> {
     let status = if runtime.has_provider_key("claude") {
         runtime.provider_key_changed("claude").await
     } else if runtime.has_provider_account("claude", CLAUDE_API_KEY_ACCOUNT_ID) {
-        // `removeProviderAccount("claude", CLAUDE_API_KEY_ACCOUNT_ID)`: no added account exists in the Rust runtime
-        // yet, so this branch does not run.
-        return Err(AgentError::text("error.app.notReady"));
+        // `removeProviderAccount("claude", CLAUDE_API_KEY_ACCOUNT_ID)` (already on the agent thread).
+        runtime.remove_provider_account("claude", CLAUDE_API_KEY_ACCOUNT_ID).await?;
+        runtime.status()
     } else {
         runtime.status()
     };
@@ -288,6 +286,20 @@ pub async fn rename_provider_account(host: &AgentHost, provider: &str, account_i
     on_agent_thread(host, move |host| async move {
         let runtime = host.providers();
         runtime.rename_provider_account(&provider, &account_id, label.as_deref())?;
+        Ok(runtime.status())
+    })
+    .await
+}
+
+/// `connectProviderAccountKey(provider, accountId, key)`.
+pub async fn connect_provider_account_key(host: &AgentHost, provider: &str, account_id: Option<&str>, key: &str) -> AgentResult<Value> {
+    let (provider, account_id, key) = (provider.to_string(), account_id.map(str::to_string), key.to_string());
+    on_agent_thread(host, move |host| async move {
+        let runtime = Arc::clone(host.providers());
+        let account_id = runtime.connect_provider_account_key(&provider, account_id.as_deref(), &key).await?;
+        let limits = host.usage_limits();
+        limits.account_reset(&provider, Some(&account_id));
+        limits.credential_changed(&provider, Some(&account_id));
         Ok(runtime.status())
     })
     .await

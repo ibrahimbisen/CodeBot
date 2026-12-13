@@ -32,6 +32,7 @@ pub mod pi_client;
 pub mod custom_agents_client;
 pub mod host_hooks;
 pub mod model_choice;
+pub mod person_accounts;
 pub mod ports;
 pub mod runtime;
 pub mod service;
@@ -154,6 +155,14 @@ pub trait ProviderContext: Send + Sync {
     }
     fn account_environment(&self) -> Vec<(String, String)> {
         Vec::new()
+    }
+    /// `credentials.accountKeys.get(provider, accountId)`: the API key of a key account (Cursor).
+    fn account_key(&self, _provider: &str, _account_id: &str) -> Option<String> {
+        None
+    }
+    /// `credentials.accountKeys.set(provider, accountId, key)`: `None` removes the key.
+    fn set_account_key(&self, _provider: &str, _account_id: &str, _key: Option<&str>) -> Result<(), String> {
+        Err("This part of the app is not ready yet.".to_owned())
     }
     /// `context.claudeUserSetup`: the "Use my Claude Code setup" switch. The client calls it at each turn, so a change
     /// applies to the next turn. Off until the app answers (the default of the setting).

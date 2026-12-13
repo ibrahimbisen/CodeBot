@@ -252,15 +252,17 @@ answers or live events.
 - Provider accounts (`provider-accounts-v1`, `provider-account-pool-v1`, `provider-account-code-v1`,
   `provider-many-accounts-v1`, admins only): the list, the usage, the sign-in on the host (its page in a private tab),
   the code sign-in, rename, remove, the account of an agent and the pool. Each added account has its own CLI home
-  (`<userData>/provider-accounts/<account id>`, in `CODEX_HOME`, `CLAUDE_CONFIG_DIR` or `GROK_HOME`), and the accounts
-  are kept in `codebot-provider-accounts-v1.json` (the file of the Electron app). Codex, Claude Code and Grok have
-  accounts. An agent on an added account runs its own CLI process. In a pool, an agent at a usage limit moves to the
-  account with room (the one whose longest window resets first).
+  (`<userData>/provider-accounts/<account id>`, in `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME` or `GEMINI_HOME`),
+  and the accounts are kept in `codebot-provider-accounts-v1.json` (the file of the Electron app). Codex, Claude Code,
+  Grok and Antigravity (CLI 1.5.3 or later) have accounts. A Cursor account (CLI 2026.10.01 or later) is an API key:
+  the key is checked at Cursor and kept in the saved credentials. A saved Claude API key has its own account. An agent
+  on an added account runs its own CLI process. In a pool, an agent at a usage limit moves to the account with room
+  (the one whose longest window resets first). Each added account keeps the models that it listed at its last check.
 
 The Mac does not serve yet (the capability is not listed, so the clients hide the feature): the account models
-(`provider-account-models-v1`), the API key accounts (`provider-account-keys-v1`, Cursor), the live voice account
-(`live-voice-account-v1`), and the accounts of Antigravity. The Mac's agent service also has no sign-in for the
-providers that it does not run (pi, Muse and the terminal providers).
+(`provider-account-models-v1`), the API key accounts (`provider-account-keys-v1`) and the live voice account
+(`live-voice-account-v1`) in the Team API. The app on the Mac itself has them. The Mac's agent service also has no
+sign-in for the providers that it does not run (pi, Muse and the terminal providers).
 
 ### The Mac as a client
 

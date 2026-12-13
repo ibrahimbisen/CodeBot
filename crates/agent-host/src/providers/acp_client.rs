@@ -181,16 +181,21 @@ pub fn facade_spec(
         // The `antigravity` driver: `acpClient(cli, timeout, { provider: "antigravity", flavor:
         // ANTIGRAVITY_ACP_FLAVOR, argv: antigravityArgv(env), env: ANTIGRAVITY_ENV, ...antigravityKeyOptions(...) })`.
         "antigravity" => {
+            // An added account (`context.accountEnvironment`) brings its own `GEMINI_HOME` and never the saved key.
+            let account = context.account_environment();
+            let account_home = account.iter().find(|(name, _)| name == "GEMINI_HOME").map(|(_, value)| value.clone());
             let home = std::env::home_dir().unwrap_or_default();
-            let gemini_home = antigravity::gemini_home(std::env::var("GEMINI_HOME").ok().as_deref(), &home);
+            let gemini_home =
+                antigravity::gemini_home(account_home.or_else(|| std::env::var("GEMINI_HOME").ok()).as_deref(), &home);
             let app_data = gemini_home.join(antigravity::APP_DATA_DIR);
             let variables = context.provider_environment("antigravity");
-            let key = antigravity::saved_key(context.api_key("antigravity"), &variables);
+            let key = if account.is_empty() { antigravity::saved_key(context.api_key("antigravity"), &variables) } else { None };
             // `extraEnv`: the old token is imported, then the agent environment, the saved key, the user's variables.
             antigravity::import_token(&app_data);
             let mut env = cli::cli_path_environment(cli);
             env.extend(antigravity::PROCESS_ENV.iter().map(|(name, value)| (name.to_string(), value.to_string())));
             env.extend(context.agent_environment());
+            env.extend(account);
             if let Some(key) = &key {
                 env.push(("GEMINI_API_KEY".into(), key.clone()));
             }
@@ -224,6 +229,8 @@ pub fn facade_spec(
         "cursor" => {
             let mut env = cli::cli_path_environment(cli);
             env.extend(context.agent_environment());
+            // A key account (`keyEnvironment(key)`): the account's key in place of the own sign-in.
+            env.extend(context.account_environment());
             Some(FacadeSpec {
                 provider: "cursor".into(),
                 label: "cursor".into(),
