@@ -32,6 +32,7 @@ pub mod host_settings;
 pub mod member_prefs;
 pub mod message_cut;
 pub mod projects;
+pub mod providers;
 pub mod threads;
 pub mod vault;
 pub mod workflows;
@@ -164,6 +165,7 @@ pub struct RouteServices {
     storage: OnceLock<Arc<dyn admin_tools::TeamStorage>>,
     browser: OnceLock<Arc<crate::browser_view::BrowserViewGateway>>,
     folders: OnceLock<Arc<dyn folders::TeamFolders>>,
+    providers: OnceLock<Arc<dyn providers::TeamProviders>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
 }
 
@@ -226,6 +228,11 @@ impl RouteServices {
     /// The live view gateway (`options.browserView`), when the app has a browser.
     pub fn browser_view(&self) -> Option<&Arc<crate::browser_view::BrowserViewGateway>> {
         self.browser.get()
+    }
+
+    /// `admin.providers`.
+    pub fn set_providers(&self, providers: Arc<dyn providers::TeamProviders>) {
+        let _ = self.providers.set(providers);
     }
 
     /// `admin.folders` and `admin.channelFolders`.
@@ -305,6 +312,9 @@ impl RouteServices {
             if app.has("explorer:roots") {
                 served.insert(projects::EXPLORER_CAPABILITY.to_string());
             }
+        }
+        if self.providers.get().is_some() {
+            served.extend(providers::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
         if self.folders.get().is_some() {
             served.insert(folders::AGENT_FOLDERS_CAPABILITY.to_string());
@@ -386,6 +396,9 @@ impl RouteServices {
             workflows: self.workflows.get(),
         };
         if let Some(answer) = admin_tools::route_storage(request, app, view, storage_views).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = providers::route_providers(request, self.providers.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = folders::route_agent_folders(request, self.folders.get(), view).await? {

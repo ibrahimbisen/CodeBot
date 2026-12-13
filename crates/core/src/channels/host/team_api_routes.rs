@@ -47,6 +47,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     }
     routes.set_app(Arc::new(AppCalls { context: context.clone(), projects }));
     routes.set_storage(crate::channels::storage::team_storage(context));
+    routes.set_providers(Arc::new(Providers(crate::channels::provider_admin::provider_admin(context))));
     routes.set_library_folders(crate::channels::storage::team_library_folders(context));
     routes.set_folders(Arc::new(Folders {
         agents: crate::channels::agent_folders::agent_folders(context),
@@ -872,5 +873,179 @@ impl codebot_host::api_routes::folders::TeamFolders for Folders {
 
     fn has_channel<'a>(&'a self, channel_id: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async move { self.channels.require_channel(channel_id).await.is_ok() })
+    }
+}
+
+/// `admin.providers` of the host: the provider administration of the app.
+struct Providers(Arc<codebot_provider_admin::admin::ProviderAdmin>);
+
+static PROVIDER_LISTS: codebot_host::api_routes::providers::ProviderLists = codebot_host::api_routes::providers::ProviderLists {
+    agent: &codebot_provider_admin::providers::AGENT_PROVIDERS,
+    managed: &codebot_provider_admin::providers::MANAGED_RUNTIME_PROVIDERS,
+    tool_runtimes: &codebot_provider_admin::providers::MANAGED_TOOL_RUNTIMES,
+    key_only: &codebot_provider_admin::providers::KEY_ONLY_PROVIDERS,
+    installers: &codebot_provider_admin::providers::INSTALLER_PROVIDERS,
+};
+
+/// A failure of the provider service: 409 with its redacted text (`redactText(error.message)`).
+fn provider_conflict(failure: impl Into<codebot_provider_admin::failure::Failure>) -> ServiceFailure {
+    ServiceFailure::Conflict(codebot_provider_admin::secrets::redact(&failure.into().message))
+}
+
+fn provider_input(failure: codebot_provider_admin::failure::Failure) -> ServiceFailure {
+    ServiceFailure::Input(failure.message)
+}
+
+impl Providers {
+    fn credential_change(
+        &self,
+        work: impl FnOnce() -> codebot_provider_admin::failure::Result<()> + Send + 'static,
+    ) -> codebot_app_services::agents::CredentialChange {
+        Box::pin(async move { codebot_provider_admin::archive::blocking(work).await.map_err(Into::into) })
+    }
+}
+
+impl codebot_host::api_routes::providers::TeamProviders for Providers {
+    fn lists(&self) -> &codebot_host::api_routes::providers::ProviderLists {
+        &PROVIDER_LISTS
+    }
+
+    fn no_code_sign_in(&self, provider: &str) -> String {
+        let name = codebot_provider_admin::providers::display_name(provider).to_string();
+        codebot_provider_admin::texts::text_with("error.provider.noCodeSignIn", &[("provider", name)])
+    }
+
+    fn pasted_code(&self, code: &str) -> Result<String, String> {
+        let code = codebot_provider_admin::handlers::normalize_pasted_code(code).map_err(|failure| failure.message)?;
+        codebot_provider_admin::secrets::register(&code);
+        Ok(code)
+    }
+
+    fn parse_api_key(&self, body: &serde_json::Map<String, Value>) -> Result<(String, String), String> {
+        codebot_provider_admin::handlers::parse_api_key(&Value::Object(body.clone())).map_err(|failure| failure.message)
+    }
+
+    fn start_code_login<'a>(&'a self, provider: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            self.0.ready().await;
+            self.0.services().agents().start_provider_code_login(provider, false).await.map_err(provider_conflict)
+        })
+    }
+
+    fn submit_code_login<'a>(&'a self, provider: &'a str, code: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+        Box::pin(async move {
+            self.0.ready().await;
+            self.0.services().agents().submit_provider_code_login(provider, code).await.map(|_| ()).map_err(provider_conflict)
+        })
+    }
+
+    fn cancel_code_login<'a>(&'a self, provider: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+        Box::pin(async move {
+            self.0.ready().await;
+            self.0.services().agents().cancel_provider_code_login(provider).await.map(|_| ()).map_err(provider_conflict)
+        })
+    }
+
+    fn api_key_status<'a>(&'a self, provider: &'a str) -> BoxFuture<'a, Result<String, ServiceFailure>> {
+        Box::pin(async move {
+            self.0.ready().await;
+            if provider == "codex" {
+                let status = self.0.services().agents().get_status().await.map_err(provider_conflict)?;
+                let in_use = status
+                    .get("providers")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .find(|candidate| candidate.get("id").and_then(Value::as_str) == Some("codex"))
+                    .and_then(|codex| codex.get("apiKeyInUse"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                return Ok(if in_use { "saved" } else { "missing" }.to_string());
+            }
+            self.0.credentials().status(provider).map(|status| status.as_str().to_string()).map_err(provider_conflict)
+        })
+    }
+
+    fn set_api_key<'a>(&'a self, provider: &'a str, key: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+        Box::pin(async move {
+            self.0.ready().await;
+            let agents = self.0.services().agents();
+            if provider == "codex" {
+                codebot_provider_admin::secrets::register(key);
+                return agents.sign_in_codex_with_api_key(key).await.map(|_| ()).map_err(provider_conflict);
+            }
+            let store = Arc::clone(self.0.credentials());
+            let (target, secret) = (provider.to_string(), key.to_string());
+            let save = self.credential_change(move || store.set(&target, &secret));
+            let pi_pending = self.0.runtimes().start_key_provider_cli(provider).await.map_err(provider_conflict)?;
+            if pi_pending {
+                return save.await.map_err(provider_conflict);
+            }
+            agents.change_provider_credential(provider, save).await.map(|_| ()).map_err(provider_conflict)
+        })
+    }
+
+    fn clear_api_key<'a>(&'a self, provider: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+        Box::pin(async move {
+            self.0.ready().await;
+            let store = Arc::clone(self.0.credentials());
+            let target = provider.to_string();
+            let clear = self.credential_change(move || store.clear(&target));
+            self.0.services().agents().clear_provider_credential(provider, clear).await.map(|_| ()).map_err(provider_conflict)
+        })
+    }
+
+    fn runtimes<'a>(
+        &'a self,
+        action: codebot_host::api_routes::providers::RuntimeAction,
+        provider: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        use codebot_host::api_routes::providers::RuntimeAction;
+        Box::pin(async move {
+            self.0.ready().await;
+            let runtimes = self.0.runtimes();
+            let provider = provider.unwrap_or_default();
+            match action {
+                RuntimeAction::Status => Ok(runtimes.get_status()),
+                RuntimeAction::Download => runtimes.download(provider).await.map_err(provider_conflict),
+                RuntimeAction::Cancel => runtimes.cancel(provider).await.map_err(provider_conflict),
+                RuntimeAction::Check => runtimes.check_for_updates().await.map_err(provider_conflict),
+            }
+        })
+    }
+
+    fn custom_list(&self) -> Value {
+        self.0.custom_provider_changes().list()
+    }
+
+    fn custom_save(&self, body: Value) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let input = codebot_provider_admin::custom::parse_save(&body).map_err(provider_input)?;
+            self.0.ready().await;
+            self.0.custom_provider_changes().save(input).await.map_err(provider_conflict)
+        })
+    }
+
+    fn custom_update(&self, body: Value, choice: bool) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let mut input = codebot_provider_admin::custom::parse_update(&body).map_err(provider_input)?;
+            self.0.ready().await;
+            let changes = self.0.custom_provider_changes();
+            if !choice {
+                return changes.peer_update(input).await.map_err(provider_conflict);
+            }
+            let Some(harness) = input.harness.take() else {
+                return Err(ServiceFailure::Conflict("Unknown harness.".to_string()));
+            };
+            changes.peer_harness_update(input, harness).await.map_err(provider_conflict)
+        })
+    }
+
+    fn custom_remove(&self, body: Value) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let id = codebot_provider_admin::custom::parse_delete(&body).map_err(provider_input)?;
+            self.0.ready().await;
+            self.0.custom_provider_changes().remove(id).await.map_err(provider_conflict)
+        })
     }
 }
