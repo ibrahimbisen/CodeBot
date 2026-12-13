@@ -408,6 +408,52 @@ impl HostService {
         self.emit_changed();
     }
 
+    /// `onSignalRecoveryFailure(error, reason)` of the WebRTC gateway: the host is in error.
+    pub fn signal_recovery_failed(&self, message: &str, reason: &str) {
+        tracing::warn!("Host phase {:?} -> error: Signal {reason}.", self.state().status.phase);
+        self.set_status(StatusPatch {
+            phase: Some(HostPhase::Error),
+            api_online: Some(false),
+            message: Some(Some(message.to_string())),
+            ..StatusPatch::default()
+        });
+    }
+
+    /// `onSignalLost(lost)` of the WebRTC gateway: the status text while the Signal connection is lost.
+    pub fn signal_lost(&self, lost: bool) {
+        if self.state().status.phase != HostPhase::Online {
+            return;
+        }
+        let lost_message = text("status.host.signalLost");
+        if lost {
+            self.set_status(StatusPatch { message: Some(Some(lost_message)), ..StatusPatch::default() });
+        } else if self.state().status.message.as_deref() == Some(lost_message.as_str()) {
+            self.set_status(StatusPatch { message: Some(Some(text("status.host.ready"))), ..StatusPatch::default() });
+        }
+    }
+
+    /// `#learnConnectedMember(membershipId, role)`: a member that connected over WebRTC and that the team file does
+    /// not know yet (or knows with another role) is read from the account directory.
+    pub async fn learn_connected_member(&self, membership_id: &str) {
+        let Some(identity) = self.identity() else { return };
+        if !self.uses_account_directory() {
+            return;
+        }
+        if self.store.lock().member(membership_id).is_some() {
+            return;
+        }
+        let _writes = self.member_writes.lock().await;
+        let result = async {
+            let members = self.list_remote_members(&identity.server_id).await?;
+            self.sync_remote_directory(&identity.server_id, &members, None).await
+        }
+        .await;
+        match result {
+            Ok(()) => self.ports.api.refresh_presence(),
+            Err(error) => tracing::warn!(error = %error.message, "A connected member could not be read."),
+        }
+    }
+
     fn reset_status(&self, identity: Option<&TeamIdentity>) {
         self.state().status = initial_host_status(identity, self.options.unattended);
         self.emit_changed();

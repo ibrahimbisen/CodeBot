@@ -206,6 +206,12 @@ pub trait CentralAuth: Send + Sync {
         Err(ServiceError::new(TEXT_HOST_CREDENTIAL_UNAVAILABLE))
     }
 
+    /// `verifyRemoteSessionTicket(ticket)`: the claims of a remote session ticket that the account service signed
+    /// (`VerifiedRemoteSessionTicket`). The host's WebRTC gateway checks each client with it. Not ready: refused.
+    async fn verify_remote_session_ticket(&self, ticket: &str) -> Result<Value, ServiceError> {
+        Err(ServiceError::not_ready())
+    }
+
     /// `registerWebhookRoute(hostId, routeId)`: the route of a webhook on the signal service, with the host's machine
     /// token (no token: `error.auth.hostCredentialUnavailable`). A route that another host holds fails with the
     /// `AuthApiError` code `webhook_route_conflict` (reference `http/<status>/webhook_route_conflict`).

@@ -25,6 +25,8 @@ codebot-servers = { path = "../servers" }
 codebot-db = { path = "../db" }
 # The event inputs (`host-events-inputs.ts`), the webhook signatures (`webhook-security.ts`), schedules, `Date.parse`.
 codebot-workflows = { path = "../workflows" }
+# The WebRTC host gateway of the phone and desktop clients (`team-webrtc-host-gateway.ts`).
+codebot-team-webrtc = { path = "../team-webrtc" }
 futures-util = "0.3"
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }

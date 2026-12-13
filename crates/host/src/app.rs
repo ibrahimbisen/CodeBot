@@ -94,10 +94,17 @@ impl HostApp {
             options.app_version.clone(),
             Some(on_presence),
         ));
+        // The WebRTC gateway of the phones and desktop clients, over the shell's bridge (none in a local server child or
+        // a process without the hidden page).
+        let gateway = if options.local_server_child {
+            None
+        } else {
+            crate::webrtc::AppGateway::of_app(user_data, &services, &store, options.app_version.as_deref())
+        };
         let ports = HostPorts {
             screen,
             api: Arc::clone(&api) as Arc<dyn crate::ports::TeamApi>,
-            webrtc: None,
+            webrtc: gateway.clone().map(|gateway| gateway as Arc<dyn crate::ports::WebRtcGateway>),
             browser,
             locked: Some(locked),
             members: Arc::new(NoMemberStores),
@@ -111,6 +118,9 @@ impl HostApp {
             on_status,
         });
         api.attach(&service);
+        if let Some(gateway) = &gateway {
+            gateway.attach(&service);
+        }
         // `redeemCentralTicket: (ticket, serverId) => centralAuth.redeemTeamAuthTicket(ticket, serverId)`.
         let account = services.clone();
         api.set_redeem_central_ticket(Arc::new(move |ticket, server_id| {

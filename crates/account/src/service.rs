@@ -109,6 +109,10 @@ impl AccountService for CentralAuth {
         CentralAuth::issue_remote_host_ticket(self, host_id, home.as_ref()).await.map_err(service_error)
     }
 
+    async fn verify_remote_session_ticket(&self, ticket: &str) -> Result<Value, ServiceError> {
+        CentralAuth::verify_remote_session_ticket(self, ticket).await.map_err(service_error)
+    }
+
     async fn register_webhook_route(&self, host_id: &str, route_id: &str) -> Result<(), ServiceError> {
         CentralAuth::register_webhook_route(self, host_id, route_id).await.map_err(service_error)
     }

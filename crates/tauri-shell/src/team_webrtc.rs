@@ -60,8 +60,10 @@ pub fn install(app: &AppHandle) {
     app.manage(TeamWebRtc { page: Mutex::new(Page::default()), bridge: Mutex::new(None) });
     if codebot_team_webrtc::enabled() {
         let host: Arc<dyn PageHost> = Arc::new(TauriPageHost { app: app.clone() });
-        *state(app).bridge.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            Some(Bridge::new(host, ice_transport_policy()));
+        let made = Bridge::new(host, ice_transport_policy());
+        // The host's WebRTC gateway (the core's `HostApp`) uses this bridge.
+        codebot_team_webrtc::set_app_bridge(made.clone());
+        *state(app).bridge.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(made);
     }
 }
 

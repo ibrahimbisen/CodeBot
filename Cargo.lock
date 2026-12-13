@@ -1225,6 +1225,7 @@ dependencies = [
  "codebot-db",
  "codebot-servers",
  "codebot-team",
+ "codebot-team-webrtc",
  "codebot-workflows",
  "futures-util",
  "icu_collator",
