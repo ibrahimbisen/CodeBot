@@ -756,7 +756,12 @@ impl Inner {
                     Ok(())
                 }
                 Effect::RevokeRemoteScreenMember { member_id } => self.screen.revoke_member(member_id).await,
-                Effect::RevokeRemoteScreenSession { session_id } => self.screen.revoke_team_session(session_id).await,
+                Effect::RevokeRemoteScreenSession { session_id } => {
+                    if let Some(push) = self.routes.push() {
+                        push.remove(&session_id);
+                    }
+                    self.screen.revoke_team_session(session_id).await
+                }
                 Effect::ReleaseBrowserControlMember { member_id } => {
                     self.browser.release_user_control_held_by(ControlHolder::Member(member_id));
                     Ok(())

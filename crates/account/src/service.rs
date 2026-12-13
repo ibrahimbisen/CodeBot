@@ -121,6 +121,10 @@ impl AccountService for CentralAuth {
         CentralAuth::revoke_webhook_route(self, host_id, route_id).await.map_err(service_error)
     }
 
+    async fn send_push_notification(&self, host_id: &str, request: Value) -> Result<String, ServiceError> {
+        CentralAuth::send_push_notification(self, host_id, &request).await.map(str::to_string).map_err(service_error)
+    }
+
     async fn issue_webhook_route(&self, host_id: &str) -> Result<String, ServiceError> {
         CentralAuth::issue_webhook_route(self, host_id).await.map_err(service_error)
     }

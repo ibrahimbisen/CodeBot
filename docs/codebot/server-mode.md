@@ -171,13 +171,22 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   go to the admins and to each member for the member's own projects.
 - Skills and MCP servers. Skills are for admins only. With `mcp-member-access-v1` a member sees the MCP
   servers that the MCP access gives them, and changes only the servers they added
-  (`codebot-mcp-server-owners-v1.json`, the file of the Electron app) or manage.
+  (`codebot-mcp-server-owners-v1.json`, the file of the Electron app) or manage. Admins edit the MCP
+  access (`mcp-access-v1`) and the MCP sign-in apps (`mcp-sign-in-app-v1`).
+- Push notifications to phones (`push-notifications-v1`, `push-notifications-android-v1`,
+  `push-notification-threads-v1`). The host seals each notification with the phone's key and sends it
+  through the account service (`/v2/remote/hosts/<host id>/notification` and `/android-notification`), with
+  the host's machine token. The Mac needs no APNs or FCM keys; the account service has them. The phones are
+  kept in `codebot-push-notifications-v1.json`.
 - Storage (`storage-v1`, `storage-disk-v1`, `storage-user-files-v1`, `storage-channel-v1`). A member sees
   the storage of visible agents, the files of visible channels, and the workflow tags of the workflows they
   see.
 - Providers administration (`providers-v1` to `providers-v8`, `custom-provider-harness-v1`,
   `custom-provider-edit-v1`, `custom-provider-harness-choice-v1`): sign-in codes, API keys, provider
-  runtimes and custom providers, for admins.
+  runtimes and custom providers, for admins. Also sign-out, usage resets, provider on/off, the host
+  provider environment and instances, and the detection settings and scans
+  (`provider-sign-out-v1`, `provider-usage-reset-v1`, `provider-use-v1`, `provider-environment-v1`,
+  `provider-instances-v1`, `provider-detection-v1`).
 - Folders: the agent folders (`agent-folders-v1`) and channel folders (`channel-folders-v1`) for admins,
   and the Library folders (`library-folders-v1`) of the agents and workflows each member sees.
 - Workflows, the vault, the host settings (time zone, personality, turn limits, Signal home) and the host
@@ -201,10 +210,10 @@ the member as sender, reads are per member, and the agent access levels (Server 
 are checked. A member does not see an agent with access "none", or a channel with only such agents, in
 answers or live events.
 
-The Mac does not serve yet (the capability is not listed, so the clients hide the feature): push
-notifications and Live Activities, the provider accounts, host sign-in, usage resets and
-sign-out (`route-provider-accounts.ts` and the other `route-provider-*.ts`), the MCP access editor
-(`mcp-access-v1`) and the MCP sign-in routes.
+The Mac does not serve yet (the capability is not listed, so the clients hide the feature): Live
+Activities, the workflow and computer activity push options, the provider accounts and host sign-in
+(`provider-accounts-*`, `provider-host-sign-in-v1`), the default provider, and the MCP sign-in routes
+(`mcp-sign-in-v1`). The sign-in routes need private browser tabs, which the Mac browser does not have yet.
 
 ### The Mac as a client
 

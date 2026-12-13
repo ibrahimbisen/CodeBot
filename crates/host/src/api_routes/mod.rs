@@ -33,6 +33,7 @@ pub mod member_prefs;
 pub mod message_cut;
 pub mod projects;
 pub mod provider_settings;
+pub mod push;
 pub mod providers;
 pub mod threads;
 pub mod vault;
@@ -131,6 +132,10 @@ impl<'a> RouteRequest<'a> {
         self.capabilities.contains(capability)
     }
 
+    pub fn capabilities(&self) -> &HashSet<String> {
+        &self.capabilities
+    }
+
     /// A request header (any case).
     pub fn header(&self, name: &str) -> Option<&str> {
         self.request.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
@@ -168,6 +173,7 @@ pub struct RouteServices {
     folders: OnceLock<Arc<dyn folders::TeamFolders>>,
     providers: OnceLock<Arc<dyn providers::TeamProviders>>,
     provider_settings: OnceLock<Arc<dyn provider_settings::TeamProviderSettings>>,
+    push: OnceLock<Arc<dyn push::TeamPush>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
 }
@@ -231,6 +237,14 @@ impl RouteServices {
     /// The live view gateway (`options.browserView`), when the app has a browser.
     pub fn browser_view(&self) -> Option<&Arc<crate::browser_view::BrowserViewGateway>> {
         self.browser.get()
+    }
+
+    pub fn set_push(&self, push: Arc<dyn push::TeamPush>) {
+        let _ = self.push.set(push);
+    }
+
+    pub fn push(&self) -> Option<&Arc<dyn push::TeamPush>> {
+        self.push.get()
     }
 
     /// `admin.providers`.
@@ -342,6 +356,9 @@ impl RouteServices {
         if self.provider_settings.get().is_some() {
             served.extend(provider_settings::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
+        if self.push.get().is_some() {
+            served.extend(push::CAPABILITIES.iter().map(|name| (*name).to_string()));
+        }
         if self.folders.get().is_some() {
             served.insert(folders::AGENT_FOLDERS_CAPABILITY.to_string());
             served.insert(folders::CHANNEL_FOLDERS_CAPABILITY.to_string());
@@ -437,6 +454,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = provider_settings::route_provider_settings(request, self.provider_settings.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = push::route_push(request, self.push.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = folders::route_agent_folders(request, self.folders.get(), view).await? {

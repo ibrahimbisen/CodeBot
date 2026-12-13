@@ -49,6 +49,8 @@ jiff = "1.1"
 icu_collator = "2.4"
 # `sha256File` of the attachment files, streamed (AGENT-MAILBOX).
 sha2 = "0.10"
+hmac = "0.12"
+getrandom = "0.3"
 # The `CancellationToken` of a running tool call (the net routers of codebot-runtime take it) (AGENT-TOOLS).
 tokio-util = "0.7"
 # Joins and selects of tool calls (AGENT-TOOLS); `futures` itself is not in the lock file.

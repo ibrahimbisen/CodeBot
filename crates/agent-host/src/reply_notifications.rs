@@ -606,7 +606,7 @@ async fn turn_answer(services: &AppServices, server_id: &str, agent_id: &str, tu
 }
 
 /// `latestTurnAnswer(messages, turnId)?.text`.
-fn latest_turn_answer(messages: &[Value], turn_id: &str) -> Option<String> {
+pub(crate) fn latest_turn_answer(messages: &[Value], turn_id: &str) -> Option<String> {
     messages.iter().rev().find_map(|message| {
         let field = |name: &str| message.get(name).and_then(Value::as_str);
         let text = field("text").unwrap_or_default();

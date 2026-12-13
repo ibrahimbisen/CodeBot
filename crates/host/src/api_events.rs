@@ -212,6 +212,9 @@ impl Inner {
             sender: sender.clone(),
         });
         // `#sendRuntimeSnapshot`: a client that has `agent-runtime-snapshots` from the start gets one now.
+        if let (Some(session_id), Some(push)) = (session_id.as_deref(), self.routes.push()) {
+            push.reconnected(session_id);
+        }
         self.send_runtime_snapshot(id);
         self.publish_presence();
         while let Some(message) = incoming.recv().await {
@@ -236,6 +239,9 @@ impl Inner {
         if let Some(session_id) = session_id
             && !session_elsewhere
         {
+            if let Some(push) = self.routes.push() {
+                push.disconnected(&session_id);
+            }
             self.browser.release_user_control_held_by(ControlHolder::Session(session_id));
         }
         if let Some(recipient) = removed.and_then(|client| client.direct_typing_recipient)

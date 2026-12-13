@@ -224,6 +224,10 @@ pub trait CentralAuth: Send + Sync {
         Err(ServiceError::new(TEXT_HOST_CREDENTIAL_UNAVAILABLE))
     }
 
+    async fn send_push_notification(&self, host_id: &str, request: Value) -> Result<String, ServiceError> {
+        Err(ServiceError::new(TEXT_HOST_CREDENTIAL_UNAVAILABLE))
+    }
+
     // The routes of the relay socket (`signal-ingress.ts`, `messaging-service.ts`; caller MSG3), each with the host's
     // machine token (no token: `error.auth.hostCredentialUnavailable`).
 

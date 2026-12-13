@@ -17,6 +17,9 @@ use codebot_host::api_routes::app_calls::{TeamAppCalls, TeamMemberPrefs};
 use codebot_host::api_routes::{RouteServices, ServiceFailure};
 use std::collections::HashSet;
 use codebot_host::ports::BoxFuture;
+use codebot_host::api_routes::push::{PushViewer, TeamPush};
+use codebot_agent_host::push_notifications::{PushNotifications, PushPorts, Sent, Viewer};
+use codebot_agent_host::reply_notifications::content::Levels;
 use serde_json::{Value, json};
 
 use crate::channels::Context;
@@ -72,6 +75,120 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         levels: crate::channels::servers::notification_levels(context),
         host: crate::channels::agent::host(context),
     }));
+    let agents = super::team_routes::AppAgents {
+        services: context.services.clone(),
+        access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
+        store: store.clone(),
+    };
+    let push = push_notifications(context);
+    *push.ports.agents.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(agents));
+    routes.set_push(Arc::new(PushRoutes(Arc::clone(&push.service))));
+}
+
+struct SharedPush {
+    service: Arc<PushNotifications>,
+    ports: Arc<AppPushPorts>,
+}
+
+fn push_notifications(context: &Context) -> Arc<SharedPush> {
+    context.shared(|context| {
+        let ports = Arc::new(AppPushPorts {
+            services: context.services.clone(),
+            levels: crate::channels::servers::notification_levels(context),
+            agents: std::sync::RwLock::new(None),
+        });
+        let host = crate::channels::agent::host(context);
+        let service = PushNotifications::new(&host, tokio::runtime::Handle::current(), ports.clone(), &context.user_data);
+        service.start();
+        SharedPush { service, ports }
+    })
+}
+
+struct AppPushPorts {
+    services: AppServices,
+    levels: Arc<codebot_servers::levels::AgentNotificationLevelStore>,
+    agents: std::sync::RwLock<Option<Arc<super::team_routes::AppAgents>>>,
+}
+
+impl AppPushPorts {
+    fn agents(&self) -> Option<Arc<super::team_routes::AppAgents>> {
+        self.agents.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn member(&self) -> impl Fn(&str) -> Option<codebot_team::store::MemberSummary> + '_ {
+        move |member_id| self.agents().and_then(|agents| agents.store.lock().member(member_id))
+    }
+}
+
+impl PushPorts for AppPushPorts {
+    fn member_active(&self, member_id: &str) -> bool {
+        self.member()(member_id).is_some_and(|member| !member.disabled)
+    }
+
+    fn agent_hidden(&self, member_id: &str, agent_id: &str) -> bool {
+        use codebot_host::api_routes::agent_view::TeamAgents;
+        let Some(agents) = self.agents() else { return false };
+        let Some(member) = agents.store.lock().member(member_id) else { return true };
+        if codebot_team::auth::can_administer_server(Some(member.role)) || !agents.has_access() {
+            return false;
+        }
+        agents.level(member_id, "member", agent_id) == "none"
+    }
+
+    fn member_levels(&self, member_id: &str) -> (Option<String>, Levels) {
+        let owner = self.agents().and_then(|agents| agents.store.lock().owner_member_id());
+        let mut key = member_id;
+        if owner.as_deref() == Some(member_id)
+            && self.levels.server_level(member_id).is_none()
+            && self.levels.levels(member_id).is_empty()
+        {
+            key = codebot_servers::levels::OWNER_NOTIFICATION_KEY;
+        }
+        (self.levels.server_level(key), self.levels.levels(key).into_iter().collect())
+    }
+
+    fn at_host_computer(&self, _member_id: &str, _event: Option<&Value>) -> bool {
+        false
+    }
+
+    fn send(&self, request: Value) -> Sent<'_> {
+        Box::pin(async move {
+            let host_id = self.agents().and_then(|agents| agents.store.lock().identity()).map(|identity| identity.server_id);
+            let Some(host_id) = host_id else {
+                return Err(codebot_host::texts::text("error.auth.hostCredentialUnavailable"));
+            };
+            match self.services.account().send_push_notification(&host_id, request).await {
+                Ok(outcome) if outcome == "gone" => Ok("gone"),
+                Ok(_) => Ok("sent"),
+                Err(error) => Err(error.to_string()),
+            }
+        })
+    }
+}
+
+struct PushRoutes(Arc<PushNotifications>);
+
+impl TeamPush for PushRoutes {
+    fn register(&self, session_id: &str, viewer: PushViewer, android: bool, value: &Value) -> bool {
+        let viewer = Viewer { member_id: viewer.member_id, protocol: viewer.protocol, capabilities: viewer.capabilities };
+        self.0.register(session_id, viewer, android, value).is_ok()
+    }
+
+    fn remove(&self, session_id: &str) {
+        self.0.remove(session_id);
+    }
+
+    fn set_thread_replies(&self, session_id: &str, replies: bool) {
+        self.0.set_thread_replies(session_id, replies);
+    }
+
+    fn disconnected(&self, session_id: &str) {
+        self.0.disconnected(session_id);
+    }
+
+    fn reconnected(&self, session_id: &str) {
+        self.0.reconnected(session_id);
+    }
 }
 
 /// The app's channels for the Team API routes (`codebot_host::api_routes::app_calls`): the channel handlers of the
