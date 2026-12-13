@@ -5,9 +5,8 @@
 //! - Skills: owners and admins only, the agent of the request must be visible.
 //! - MCP servers: owners and admins manage every server. With the MCP server owners (`mcp-member-access-v1`) a member
 //!   sees the servers that the MCP access gives them, and changes only the servers they added or manage.
-//! - Storage: a member reads the usage of the agents they can see; deleting a file and clearing a category need an
-//!   owner or admin. A member does not see the workflow of a file (the Rust host does not filter the workflows by
-//!   member yet), and a channel scope needs a visible channel.
+//! - Storage: a member reads the usage of the agents they can see, with the workflow tags of the workflows they see,
+//!   and the files of the channels they can see; deleting a file and clearing a category need an owner or admin.
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -304,39 +303,70 @@ pub async fn route_mcp(
     }
 }
 
+/// `STORAGE_CHANNEL_CAPABILITY`.
+pub const STORAGE_CHANNEL_CAPABILITY: &str = "storage-channel-v1";
+/// `STORAGE_USER_FILES_CAPABILITY`.
+pub const STORAGE_USER_FILES_CAPABILITY: &str = "storage-user-files-v1";
+
+/// A test of one stored file row (`visibleFile` of `storage.usage(input, visibleFile)`).
+pub type FileFilter = Arc<dyn Fn(&Value) -> bool + Send + Sync>;
+
+/// `options.storage.usage(input, visibleFile)`: the usage of a scope, with only the file rows that pass the filter
+/// (before the Library files go first and the list is cut).
+pub trait TeamStorage: Send + Sync {
+    fn usage<'a>(&'a self, input: Value, visible: Option<FileFilter>) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+}
+
 /// `agentVisibility(hiddenAgentIds, livingAgentIds)`: `None` when every agent is visible.
-fn agent_visible<'a>(
-    hidden: &'a HashSet<String>,
-    living: Option<&'a HashSet<String>>,
-) -> Option<impl Fn(Option<&str>) -> bool + 'a> {
+fn agent_visibility(hidden: &HashSet<String>, living: Option<&HashSet<String>>) -> Option<Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>> {
     if hidden.is_empty() && living.is_none() {
         return None;
     }
-    Some(move |agent_id: Option<&str>| {
-        agent_id.is_some_and(|id| !hidden.contains(id) && living.is_none_or(|living| living.contains(id)))
-    })
+    let (hidden, living) = (hidden.clone(), living.cloned());
+    Some(Arc::new(move |agent_id: Option<&str>| {
+        agent_id.is_some_and(|id| !hidden.contains(id) && living.as_ref().is_none_or(|living| living.contains(id)))
+    }))
 }
 
-/// `visibleStorage(usage, hiddenAgentIds, livingAgentIds, workflowIds)` with no workflow shown to a member.
-fn visible_storage(mut usage: Value, hidden: &HashSet<String>, living: Option<&HashSet<String>>) -> Value {
-    let Some(visible) = agent_visible(hidden, living) else { return usage };
-    let agent_of = |row: &Value| row.get("agentId").and_then(Value::as_str).map(str::to_string);
+fn agent_of(row: &Value) -> Option<&str> {
+    row.get("agentId").and_then(Value::as_str)
+}
+
+/// `visibleFile(file, agentVisible, shownWorkflows)`: the row, the row without its workflow tag, or nothing.
+fn visible_file(file: &Value, agent_visible: bool, shown: &HashSet<String>) -> Option<Value> {
+    let workflow = file.get("workflow").filter(|workflow| !workflow.is_null());
+    let shown_workflow = workflow.and_then(|workflow| workflow.get("id")).and_then(Value::as_str).is_some_and(|id| shown.contains(id));
+    if workflow.is_some() && shown_workflow && (agent_of(file).is_none() || agent_visible) {
+        return Some(file.clone());
+    }
+    if !agent_visible {
+        return None;
+    }
+    let mut untagged = file.clone();
+    if let Some(fields) = untagged.as_object_mut() {
+        fields.remove("workflow");
+    }
+    Some(untagged)
+}
+
+/// `visibleStorage(usage, hiddenAgentIds, livingAgentIds, workflowIds)`.
+fn visible_storage(
+    mut usage: Value,
+    agent_visible: Option<&Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>>,
+    shown: &HashSet<String>,
+) -> Value {
+    let tagged = usage.get("files").and_then(Value::as_array).is_some_and(|files| files.iter().any(|file| file.get("workflow").is_some()));
+    if agent_visible.is_none() && !tagged {
+        return usage;
+    }
+    let visible = |agent_id: Option<&str>| agent_visible.is_none_or(|test| test(agent_id));
     for list in ["agents", "conversations"] {
         if let Some(rows) = usage.get_mut(list).and_then(Value::as_array_mut) {
-            rows.retain(|row| visible(agent_of(row).as_deref()));
+            rows.retain(|row| visible(agent_of(row)));
         }
     }
     if let Some(files) = usage.get_mut("files").and_then(Value::as_array_mut) {
-        let kept: Vec<Value> = files
-            .drain(..)
-            .filter(|file| visible(agent_of(file).as_deref()))
-            .map(|mut file| {
-                if let Some(fields) = file.as_object_mut() {
-                    fields.remove("workflow");
-                }
-                file
-            })
-            .collect();
+        let kept: Vec<Value> = files.iter().filter_map(|file| visible_file(file, visible(agent_of(file)), shown)).collect();
         *files = kept;
     }
     usage
@@ -353,23 +383,107 @@ fn storage_failure(failure: ServiceFailure) -> HttpError {
     }
 }
 
-/// `routeStorage` (`storage-v1`, `storage-disk-v1`).
+/// What the storage routes read besides the storage: the visible channels and their messages, and the workflows the
+/// member sees.
+pub struct StorageViews<'a> {
+    pub storage: Option<&'a Arc<dyn TeamStorage>>,
+    pub agents: Option<&'a Arc<dyn super::agents::TeamAgentApi>>,
+    pub workflows: Option<&'a Arc<dyn super::workflows::TeamWorkflows>>,
+}
+
+impl StorageViews<'_> {
+    /// `visibleWorkflowIds(context, workflows, agents, hiddenAgentIds)`.
+    async fn workflow_ids(&self, request: &RouteRequest<'_>, view: &AgentView) -> Result<HashSet<String>, HttpError> {
+        let Some(workflows) = self.workflows else { return Ok(HashSet::new()) };
+        let visibility = super::workflows::Visibility { workflows: workflows.as_ref(), view, protocol: request.protocol };
+        Ok(visibility
+            .listed()
+            .await?
+            .into_iter()
+            .filter(|(_, shown)| *shown)
+            .filter_map(|(item, _)| item.pointer("/summary/id").and_then(Value::as_str).map(str::to_string))
+            .collect())
+    }
+}
+
+/// `routeStorage` (`storage-v1`, `storage-disk-v1`, `storage-user-files-v1`, `storage-channel-v1`).
 pub async fn route_storage(
     request: &RouteRequest<'_>,
     app: Option<&Arc<dyn TeamAppCalls>>,
     view: &AgentView,
-    channel_visible: impl AsyncFnOnce(&str) -> Result<(), HttpError>,
+    views: StorageViews<'_>,
 ) -> Result<Option<RouteAnswer>, HttpError> {
     if request.method != "POST" {
         return Ok(None);
     }
     let path = request.path;
-    if path == "/v1/storage/disk" {
-        let Some(app) = app.filter(|app| app.has("storage:get-disk") && request.has(STORAGE_DISK_CAPABILITY)) else {
-            return Err(HttpError::new(400, text("error.team.storageUnsupported")));
+    let unsupported = || HttpError::new(400, text("error.team.storageUnsupported"));
+    let admin = can_administer_server(Some(request.member.role));
+    if path == "/v1/storage/channel-files" {
+        let (Some(storage), Some(agents)) = (views.storage, views.agents) else { return Err(unsupported()) };
+        if !request.has(STORAGE_CHANNEL_CAPABILITY) {
+            return Err(unsupported());
+        }
+        let body = request.body()?;
+        let Some(channel_id) = body.get("channelId").and_then(Value::as_str).map(str::to_string) else {
+            return Err(unsupported());
+        };
+        let mut input = json!({ "scope": "channel", "channelId": channel_id });
+        if let Some(force) = body.get("force") {
+            input["force"] = force.clone();
+        }
+        if !admin {
+            super::channels::require_visible_channel(request, Some(agents), view, &channel_id).await?;
+        }
+        let usage = storage.usage(input, None).await.map_err(storage_failure)?;
+        let hidden = &view.hidden;
+        let hidden_messages: HashSet<String> = if hidden.is_empty() {
+            HashSet::new()
+        } else {
+            let caller = super::agents::Caller::of(request.member);
+            let messages = agents.channels("message-authors", json!(channel_id), &caller).await.map_err(http)?;
+            messages
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|message| {
+                    message.pointer("/author/kind").and_then(Value::as_str) == Some("agent")
+                        && message.pointer("/author/id").and_then(Value::as_str).is_some_and(|id| hidden.contains(id))
+                })
+                .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect()
+        };
+        let files: Vec<Value> = usage
+            .get("files")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|file| {
+                !file.get("messageId").and_then(Value::as_str).is_some_and(|id| hidden_messages.contains(id))
+                    && !agent_of(file).is_some_and(|id| hidden.contains(id))
+            })
+            .cloned()
+            .collect();
+        let answer = json!({
+            "channelId": channel_id,
+            "scannedAt": usage.get("scannedAt").cloned().unwrap_or(Value::Null),
+            "files": files,
+            "truncated": usage.get("truncated").cloned().unwrap_or(Value::Bool(false)),
+        });
+        return Ok(Some(RouteAnswer::Json(200, answer)));
+    }
+    if path == "/v1/storage/disk" || path == "/v1/storage/user-files" {
+        let capability = if path == "/v1/storage/disk" { STORAGE_DISK_CAPABILITY } else { STORAGE_USER_FILES_CAPABILITY };
+        let Some(app) = app.filter(|app| app.has("storage:get-disk") && request.has(capability)) else {
+            return Err(unsupported());
         };
         request.body()?;
-        let disk = app.call("storage:get-disk", Value::Null).await.map_err(http)?;
+        let mut disk = app.call("storage:get-disk", Value::Null).await.map_err(http)?;
+        if capability == STORAGE_USER_FILES_CAPABILITY
+            && let Some(fields) = disk.as_object_mut()
+        {
+            fields.insert("userBytes".into(), Value::Null);
+        }
         return Ok(Some(RouteAnswer::Json(200, disk)));
     }
     let channel = match path {
@@ -379,7 +493,7 @@ pub async fn route_storage(
         _ => return Ok(None),
     };
     let Some(app) = app.filter(|app| app.has(channel) && request.has(STORAGE_CAPABILITY)) else {
-        return Err(HttpError::new(400, text("error.team.storageUnsupported")));
+        return Err(unsupported());
     };
     if channel != "storage:get-usage" {
         require_admin(request)?;
@@ -387,15 +501,23 @@ pub async fn route_storage(
     let body = request.body()?;
     if channel == "storage:get-usage" {
         hidden_body_agent(&body, view)?;
-        let admin = can_administer_server(Some(request.member.role));
         if !admin && let Some(channel_id) = body.get("channelId").and_then(Value::as_str) {
-            channel_visible(channel_id).await?;
+            super::channels::require_visible_channel(request, views.agents, view, channel_id).await?;
         }
-        let usage = app.call(channel, Value::Object(body)).await.map_err(storage_failure)?;
         let living = (!admin).then_some(&view.listed);
-        return Ok(Some(RouteAnswer::Json(200, visible_storage(usage, &view.hidden, living))));
+        let agent_visible = agent_visibility(&view.hidden, living);
+        let shown = Arc::new(views.workflow_ids(request, view).await?);
+        let filter: Option<FileFilter> = agent_visible.clone().map(|test| {
+            let shown = Arc::clone(&shown);
+            Arc::new(move |file: &Value| visible_file(file, test(agent_of(file)), &shown).is_some()) as FileFilter
+        });
+        let usage = match views.storage {
+            Some(storage) => storage.usage(Value::Object(body), filter).await,
+            None => app.call(channel, Value::Object(body)).await,
+        }
+        .map_err(storage_failure)?;
+        return Ok(Some(RouteAnswer::Json(200, visible_storage(usage, agent_visible.as_ref(), &shown))));
     }
-    let payload = Value::Object(body);
-    app.call(channel, payload).await.map_err(storage_failure)?;
+    app.call(channel, Value::Object(body)).await.map_err(storage_failure)?;
     Ok(Some(RouteAnswer::Json(200, json!({}))))
 }

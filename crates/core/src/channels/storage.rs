@@ -93,6 +93,31 @@ fn storage(context: &Context) -> Arc<Storage> {
     })
 }
 
+/// The storage of the Team API routes (`options.storage.usage(input, visibleFile)`).
+pub fn team_storage(context: &Context) -> Arc<dyn codebot_host::api_routes::admin_tools::TeamStorage> {
+    Arc::new(TeamStorage(storage(context)))
+}
+
+struct TeamStorage(Arc<Storage>);
+
+impl codebot_host::api_routes::admin_tools::TeamStorage for TeamStorage {
+    fn usage<'a>(
+        &'a self,
+        input: Value,
+        visible: Option<codebot_host::api_routes::admin_tools::FileFilter>,
+    ) -> codebot_host::ports::BoxFuture<'a, Result<Value, codebot_host::api_routes::ServiceFailure>> {
+        use codebot_host::api_routes::ServiceFailure;
+        Box::pin(async move {
+            let input = parse::parse_get_usage(&input).map_err(ServiceFailure::Input)?;
+            let usage = match visible {
+                Some(visible) => self.0.usage.usage_visible(&input, visible.as_ref()).await,
+                None => self.0.usage.usage(&input).await,
+            };
+            usage.map_err(|failure| ServiceFailure::Failed(RpcError::from(failure).message))
+        })
+    }
+}
+
 /// `STORAGE_CAPABILITY`, `STORAGE_ROUTES`.
 const CAPABILITY: &str = "storage-v1";
 const USAGE_ROUTE: &str = "/v1/storage/usage";

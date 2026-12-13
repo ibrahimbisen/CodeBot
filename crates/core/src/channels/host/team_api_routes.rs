@@ -46,6 +46,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         }));
     }
     routes.set_app(Arc::new(AppCalls { context: context.clone(), projects }));
+    routes.set_storage(crate::channels::storage::team_storage(context));
     routes.set_mcp_owners(Arc::new(McpOwners {
         owners: mcp_server_owners(context),
         access: crate::channels::mcp_servers::mcp_access_store(context),
@@ -473,6 +474,24 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         .map_err(|error| ServiceFailure::Input(error.message))?;
                     self.host
                         .run(move |host| async move { service::page(&host, &read.channel_id, read.before_sequence) })
+                        .await
+                }
+                "message-authors" => {
+                    let channel_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host
+                        .run(move |host| async move {
+                            let channels = store::store(&host);
+                            if !channels.exists(&channel_id)? {
+                                return Ok(Value::Array(Vec::new()));
+                            }
+                            let messages = channels.messages(&channel_id, None, None)?;
+                            Ok(Value::Array(
+                                messages
+                                    .iter()
+                                    .map(|message| json!({ "id": message.get("id"), "author": message.get("author") }))
+                                    .collect(),
+                            ))
+                        })
                         .await
                 }
                 "extent" => {

@@ -146,6 +146,7 @@ pub struct RouteServices {
     member_prefs: OnceLock<Arc<dyn app_calls::TeamMemberPrefs>>,
     events: OnceLock<app_calls::TeamEvents>,
     mcp_owners: OnceLock<Arc<dyn admin_tools::TeamMcpOwners>>,
+    storage: OnceLock<Arc<dyn admin_tools::TeamStorage>>,
 }
 
 impl RouteServices {
@@ -192,6 +193,11 @@ impl RouteServices {
     /// `options.mcpServerOwners` with `options.mcpAccess`.
     pub fn set_mcp_owners(&self, owners: Arc<dyn admin_tools::TeamMcpOwners>) {
         let _ = self.mcp_owners.set(owners);
+    }
+
+    /// `options.storage.usage` with a file filter.
+    pub fn set_storage(&self, storage: Arc<dyn admin_tools::TeamStorage>) {
+        let _ = self.storage.set(storage);
     }
 
     /// Where the route groups send their events (the server's event sockets).
@@ -253,6 +259,10 @@ impl RouteServices {
             if app.has("storage:get-usage") {
                 served.insert(admin_tools::STORAGE_CAPABILITY.to_string());
                 served.insert(admin_tools::STORAGE_DISK_CAPABILITY.to_string());
+                served.insert(admin_tools::STORAGE_USER_FILES_CAPABILITY.to_string());
+                if self.storage.get().is_some() && self.chat_agents.get().is_some() {
+                    served.insert(admin_tools::STORAGE_CHANNEL_CAPABILITY.to_string());
+                }
             }
             if app.has("explorer:roots") {
                 served.insert(projects::EXPLORER_CAPABILITY.to_string());
@@ -318,8 +328,12 @@ impl RouteServices {
         if let Some(answer) = admin_tools::route_mcp(request, app, self.mcp_owners.get()).await? {
             return Ok(Some(answer));
         }
-        let channel_visible = async |channel_id: &str| channels::require_visible_channel(request, self.chat_agents.get(), view, channel_id).await;
-        if let Some(answer) = admin_tools::route_storage(request, app, view, channel_visible).await? {
+        let storage_views = admin_tools::StorageViews {
+            storage: self.storage.get(),
+            agents: self.chat_agents.get(),
+            workflows: self.workflows.get(),
+        };
+        if let Some(answer) = admin_tools::route_storage(request, app, view, storage_views).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = admin_tools::route_skills(request, app, view).await? {

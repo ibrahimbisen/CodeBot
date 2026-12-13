@@ -639,6 +639,16 @@ impl Service {
         Ok(usage)
     }
 
+    /// `usage(input, visibleFile)`: only the file rows that pass the filter, the Library files first.
+    pub async fn usage_visible(&self, input: &UsageInput, visible: &(dyn Fn(&Value) -> bool + Send + Sync)) -> Result<Value, Failure> {
+        let scan = self.cached_scan(input).await?;
+        let library = (self.library_files)();
+        let files: Vec<Value> = scan.files.iter().filter(|file| visible(file)).cloned().collect();
+        let mut usage = scan.usage.clone();
+        usage["files"] = Value::Array(library_files_first(&files, &library));
+        Ok(usage)
+    }
+
     /// `hostFiles()`: `(scannedAt, every file of the host)`.
     pub async fn host_files(&self) -> Result<(String, Vec<Value>), Failure> {
         let scan = self.cached_scan(&UsageInput { scope: "host".into(), agent_id: None, conversation_id: None, channel_id: None, force: None }).await?;
