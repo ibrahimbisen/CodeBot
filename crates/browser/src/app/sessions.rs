@@ -250,7 +250,10 @@ impl super::BrowserApp {
             loop {
                 match frames.recv().await {
                     Ok(f) => match me.upgrade() {
-                        Some(app) => app.pane.frame(&f),
+                        Some(app) => {
+                            app.pane.frame(&f);
+                            app.remote.frame(&f);
+                        }
                         None => break,
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,

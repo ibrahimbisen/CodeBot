@@ -1600,6 +1600,7 @@ dependencies = [
  "codebot-catalog",
  "codebot-core",
  "codebot-db",
+ "codebot-host",
  "codebot-local-server",
  "codebot-messaging",
  "codebot-migrate",

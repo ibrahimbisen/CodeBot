@@ -102,18 +102,36 @@ pub enum SocketMessage {
 
 enum Outgoing {
     Text(String),
+    /// A binary frame and its size (counted in [`SocketSender::buffered`] until it is written).
+    Binary(Vec<u8>),
     Ping,
     Close(u16, String),
 }
 
 /// What the server writes to an open socket (cheap to clone; a send after the close is dropped).
 #[derive(Clone)]
-pub struct SocketSender(mpsc::UnboundedSender<Outgoing>);
+pub struct SocketSender(mpsc::UnboundedSender<Outgoing>, Arc<std::sync::atomic::AtomicUsize>);
 
 impl SocketSender {
     /// `client.send(text)`. False when the socket is closed.
     pub fn send_text(&self, text: String) -> bool {
         self.0.send(Outgoing::Text(text)).is_ok()
+    }
+
+    /// `client.send(bytes, { binary: true })`. False when the socket is closed.
+    pub fn send_binary(&self, bytes: Vec<u8>) -> bool {
+        let size = bytes.len();
+        self.1.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
+        if self.0.send(Outgoing::Binary(bytes)).is_err() {
+            self.1.fetch_sub(size, std::sync::atomic::Ordering::SeqCst);
+            return false;
+        }
+        true
+    }
+
+    /// `client.bufferedAmount` for binary frames: the bytes queued and not yet written.
+    pub fn buffered(&self) -> usize {
+        self.1.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// `client.ping()` (the heartbeat).
@@ -311,7 +329,8 @@ where
 {
     let (incoming_tx, incoming) = mpsc::unbounded_channel();
     let (outgoing_tx, mut outgoing) = mpsc::unbounded_channel();
-    on_open(EventSocket { incoming, sender: SocketSender(outgoing_tx) });
+    let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    on_open(EventSocket { incoming, sender: SocketSender(outgoing_tx, Arc::clone(&queued)) });
     let (mut sink, mut stream) = socket.split();
     loop {
         tokio::select! {
@@ -334,6 +353,14 @@ where
             command = outgoing.recv() => match command {
                 Some(Outgoing::Text(text)) => {
                     if sink.send(Message::text(text)).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Outgoing::Binary(bytes)) => {
+                    let size = bytes.len();
+                    let sent = sink.send(Message::binary(bytes)).await;
+                    queued.fetch_sub(size, std::sync::atomic::Ordering::SeqCst);
+                    if sent.is_err() {
                         break;
                     }
                 }

@@ -22,6 +22,7 @@ pub mod admin_tools;
 pub mod agent_view;
 pub mod agents;
 pub mod app_calls;
+pub mod browser;
 pub mod channels;
 pub mod hidden_view;
 pub mod markers;
@@ -93,6 +94,8 @@ pub struct RouteRequest<'a> {
     pub member: &'a MemberSummary,
     pub protocol: i64,
     capabilities: HashSet<String>,
+    /// The team session of the request (`context.sessionId`).
+    session_id: Option<&'a str>,
 }
 
 impl<'a> RouteRequest<'a> {
@@ -106,7 +109,18 @@ impl<'a> RouteRequest<'a> {
         let lookup = header_lookup(&request.headers);
         let protocol = support::request_protocol(&lookup);
         let capabilities = support::request_capabilities(&lookup).into_iter().collect();
-        Self { front, request, method: request.method.as_str(), path, query, member, protocol, capabilities }
+        Self { front, request, method: request.method.as_str(), path, query, member, protocol, capabilities, session_id: None }
+    }
+
+    /// The request with its team session (`context.sessionId`).
+    pub fn with_session(mut self, session_id: Option<&'a str>) -> Self {
+        self.session_id = session_id;
+        self
+    }
+
+    /// `context.sessionId`.
+    pub fn session_id(&self) -> Option<&str> {
+        self.session_id
     }
 
     /// `capabilities.has(name)`: what the peer said it supports.
@@ -147,6 +161,7 @@ pub struct RouteServices {
     events: OnceLock<app_calls::TeamEvents>,
     mcp_owners: OnceLock<Arc<dyn admin_tools::TeamMcpOwners>>,
     storage: OnceLock<Arc<dyn admin_tools::TeamStorage>>,
+    browser: OnceLock<Arc<crate::browser_view::BrowserViewGateway>>,
 }
 
 impl RouteServices {
@@ -198,6 +213,16 @@ impl RouteServices {
     /// `options.storage.usage` with a file filter.
     pub fn set_storage(&self, storage: Arc<dyn admin_tools::TeamStorage>) {
         let _ = self.storage.set(storage);
+    }
+
+    /// `options.browser` and `options.browserView`: the browser routes and the live view sessions.
+    pub fn set_browser(&self, browser: Arc<dyn browser::TeamBrowser>) {
+        let _ = self.browser.set(crate::browser_view::BrowserViewGateway::new(browser));
+    }
+
+    /// The live view gateway (`options.browserView`), when the app has a browser.
+    pub fn browser_view(&self) -> Option<&Arc<crate::browser_view::BrowserViewGateway>> {
+        self.browser.get()
     }
 
     /// Where the route groups send their events (the server's event sockets).
@@ -275,6 +300,9 @@ impl RouteServices {
         if let Some(workflows) = self.workflows.get() {
             served.extend(workflows::capabilities(workflows.as_ref(), false).into_iter().map(str::to_string));
         }
+        if self.browser.get().is_some() {
+            served.extend(browser::CAPABILITIES.iter().map(|name| (*name).to_string()));
+        }
         served
     }
 
@@ -286,8 +314,9 @@ impl RouteServices {
         path: &str,
         query: &[(String, String)],
         member: &MemberSummary,
+        session_id: Option<&str>,
     ) -> Result<Option<RouteAnswer>, HttpError> {
-        let request = RouteRequest::new(front, request, path, query, member);
+        let request = RouteRequest::new(front, request, path, query, member).with_session(session_id);
         let view = agent_view::AgentView::new(&request, self.agents.get()).await;
         require_visible_target(&request, &view)?;
         let answer = self.route_groups(&request, &view).await?;
@@ -317,6 +346,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = host_settings::route_host_settings(request, self.host_settings.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = browser::route_browser(request, self.browser.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = channels::route_channels(request, self.chat_agents.get(), view).await? {

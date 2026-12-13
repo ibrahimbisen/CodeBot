@@ -5,6 +5,7 @@
 //! -> host `viewport` with the display scale factor and a screencast box that matches. One host call at a time.
 use super::inputs::{LiveViewDrop, MAX_DROPPED_FILES, VIEW_MAX_CLIPBOARD_TEXT, ViewInput};
 use super::text::{AppError, AppResult, random_uuid};
+use super::remote::RemoteViews;
 use super::sessions::Hosts;
 use crate::host::PaneFrame;
 use crate::screencast::Frame;
@@ -150,6 +151,8 @@ struct PaneState {
 pub struct Pane {
     me: Weak<Pane>,
     hosts: Arc<Hosts>,
+    /// The Team API peers' views, which share the tab's screencast.
+    remote: Arc<RemoteViews>,
     hooks: Arc<dyn PaneHooks>,
     state: Mutex<PaneState>,
     chain: tokio::sync::Mutex<()>,
@@ -159,6 +162,11 @@ pub struct Pane {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The host's pane input (JSON) of a view input; `frame` = the size of the frame the person saw.
+pub(crate) fn pane_input_value(input: &ViewInput, frame: Option<(u32, u32)>) -> Option<Value> {
+    pane_input_for(input, frame).map(|input| input.value())
 }
 
 /// `paneInputFor`: a view input to the host's pane input; `frame` = the size of the frame the person saw.
@@ -212,12 +220,27 @@ fn same_geometry(a: Option<Geometry>, b: Option<Geometry>) -> bool {
 }
 
 impl Pane {
-    pub(crate) fn new(hosts: Arc<Hosts>, hooks: Arc<dyn PaneHooks>, rt: tokio::runtime::Handle) -> Arc<Pane> {
-        Arc::new_cyclic(|me| Pane { me: me.clone(), hosts, hooks, state: Mutex::default(), chain: tokio::sync::Mutex::new(()), rt })
+    pub(crate) fn new(hosts: Arc<Hosts>, remote: Arc<RemoteViews>, hooks: Arc<dyn PaneHooks>, rt: tokio::runtime::Handle) -> Arc<Pane> {
+        Arc::new_cyclic(|me| Pane { me: me.clone(), hosts, remote, hooks, state: Mutex::default(), chain: tokio::sync::Mutex::new(()), rt })
     }
 
+    /// A host call. The tab's screencast is shared with the remote views: the pane does not stop one that a view reads,
+    /// and starts its own (its box) over a view's.
     async fn call(&self, method: &str, params: Value) -> AppResult<Value> {
+        let shared = matches!(method, "screencastStart" | "screencastStop")
+            && params["tabId"].as_str().is_some_and(|tab| self.remote.watches(tab));
+        if shared && method == "screencastStop" {
+            return Ok(json!({"ok": true}));
+        }
+        if shared {
+            let _ = self.hosts.handle("screencastStop", json!({"tabId": params["tabId"]})).await;
+        }
         self.hosts.handle(method, params).await.map_err(AppError::from)
+    }
+
+    /// The host tab whose screencast the pane runs now.
+    pub(crate) fn running_host_tab(&self) -> Option<String> {
+        lock(&self.state).view.as_ref().filter(|v| v.running).map(|v| v.host_tab_id.clone())
     }
 
     /// The pane is wanted by a window (it may not run yet).

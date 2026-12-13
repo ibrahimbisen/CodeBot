@@ -171,6 +171,12 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   storage of visible agents.
 - Workflows, the vault, the host settings (time zone, personality, turn limits, Signal home) and the host
   name.
+- The browser (`browser-control`, `browser-navigation`, `browser-view`, `browser-view-frame-point`,
+  `browser-view-clipboard`, `browser-view-dialog-v1`): the tab list, open, activate, back and forward, load,
+  reload, close and preview, and the live view of a tab (frames, pointer, keys, paste, copy, page dialogs) over
+  the WebRTC desktop channel or a direct socket. A member does not see the tabs of agents with access "none".
+  Not served yet: user control, teach, page state, permissions, HTTP sign-in, and the cursor, context menu,
+  page copy and phone-sized viewport of the live view.
 
 Each request runs as its team member: a message, a reaction, a prompt answer and a channel command have
 the member as sender, reads are per member, and the agent access levels (Server Settings > Agent access)
@@ -178,7 +184,7 @@ are checked. A member does not see an agent with access "none", or a channel wit
 answers or live events.
 
 The Mac does not serve yet (the capability is not listed, so the clients hide the feature): push
-notifications and Live Activities, the browser, remote screen, providers administration, MCP access for
+notifications and Live Activities, remote screen, providers administration, MCP access for
 members (`mcp-member-access-v1`), the storage of channels and user files, and the agent, channel and
 library folders of a member.
 

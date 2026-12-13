@@ -25,6 +25,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use crate::features::window_state::{self, Rect, Screen};
 use crate::shell;
 
+mod team;
+
 /// The request channels of the groups `browser` (without Picture in Picture) and `browserInput`.
 pub const CHANNELS: &[&str] = &[
     "browser:open",
@@ -115,6 +117,8 @@ struct Shared {
     frames: Mutex<HashMap<String, Channel<InvokeResponseBody>>>,
     /// The window of the Picture in Picture target (`setPictureInPictureWindow`): the detached window or the overlays'.
     picture_in_picture: Mutex<Option<String>>,
+    /// The Team API's `browser-changed` (the peers of this computer's server).
+    team: std::sync::OnceLock<codebot_core::channels::host::BrowserChanged>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -149,6 +153,9 @@ fn window_zoom(app: &AppHandle, label: &str) -> f64 {
 
 impl AppShell for Side {
     fn display_state(&self, state: Value) {
+        if let Some(changed) = self.0.team.get() {
+            changed(&state);
+        }
         let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
     }
 
@@ -674,13 +681,25 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
     let mut config = AppConfig::new(user_data);
     config.downloads_root = Some(codebot_core::agent_groups::codebot_root().join("Downloads"));
     let browser = Arc::new(Browser {
-        shared: Arc::new(Shared { app: app.clone(), frames: Mutex::default(), picture_in_picture: Mutex::default() }),
+        shared: Arc::new(Shared {
+            app: app.clone(),
+            frames: Mutex::default(),
+            picture_in_picture: Mutex::default(),
+            team: std::sync::OnceLock::new(),
+        }),
         config,
         service: tokio::sync::OnceCell::new(),
         detached: Mutex::default(),
         watched: Mutex::default(),
     });
     app.manage(browser.clone());
+    // `options.browser` and `options.browserView` of the Team API: the server's peers see and use this browser.
+    if let Some(core) = app.try_state::<Arc<crate::core::Core>>()
+        && let Some(context) = core.context()
+    {
+        let changed = codebot_core::channels::host::install_team_browser(context, Arc::new(team::TeamPort(browser.clone())));
+        let _ = browser.shared.team.set(changed);
+    }
     tauri::async_runtime::spawn(async move {
         browser.service().await;
     });

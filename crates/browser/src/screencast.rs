@@ -45,6 +45,13 @@ pub struct Frame {
     pub height: u32,
 }
 
+/// The JPEG bytes (a live view frame shared with the Team API's views without a copy).
+impl AsRef<[u8]> for Frame {
+    fn as_ref(&self) -> &[u8] {
+        &self.jpeg
+    }
+}
+
 pub struct Screencast {
     tab: Tab,
     token: CancellationToken,

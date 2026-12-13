@@ -59,6 +59,8 @@ codebot-messaging = { path = "../messaging" }
 codebot-velm-host = { path = "../velm-host" }
 # The agents' browser of the `browser` channels (src/browser.rs).
 codebot-browser = { path = "../browser" }
+# The Team API port of that browser (`browser/team.rs`: `TeamBrowser` of the host's browser routes and live view).
+codebot-host = { path = "../host" }
 # The first-run migration from the Electron app (src/migration.rs; off unless CODEBOT_TAURI_MIGRATE=1).
 codebot-migrate = { path = "../migrate" }
 # The hidden page of the team WebRTC transport (src/team_webrtc.rs; off unless CODEBOT_RUST_TEAM_WEBRTC=1).

@@ -9,6 +9,7 @@
 //! `Page.frameStoppedLoading`, `Page.getNavigationHistory`), as the Electron view reports them for its own pages.
 pub mod inputs;
 pub mod pane;
+pub mod remote;
 pub mod sessions;
 pub mod state;
 pub mod text;
@@ -326,6 +327,8 @@ pub struct BrowserApp {
     proxy_failures: Mutex<HashMap<String, (String, Option<String>)>>,
     shell: Arc<dyn AppShell>,
     pane: Arc<Pane>,
+    /// The live views of Team API peers (`remote`).
+    remote: Arc<remote::RemoteViews>,
     config: AppConfig,
     state: Mutex<State>,
     persist_lock: tokio::sync::Mutex<()>,
@@ -404,7 +407,8 @@ impl BrowserApp {
         let write_path = config.user_data.join(BROWSER_STATE_FILE);
         let rt = tokio::runtime::Handle::current();
         let app = Arc::new_cyclic(|me: &Weak<BrowserApp>| {
-            let pane = Pane::new(hosts.clone(), Arc::new(Hooks { app: me.clone(), shell: shell.clone() }), rt.clone());
+            let remote = Arc::new(remote::RemoteViews::default());
+            let pane = Pane::new(hosts.clone(), remote.clone(), Arc::new(Hooks { app: me.clone(), shell: shell.clone() }), rt.clone());
             BrowserApp {
                 me: me.clone(),
                 hosts: hosts.clone(),
@@ -413,6 +417,7 @@ impl BrowserApp {
                 proxy_failures: Mutex::default(),
                 shell: shell.clone(),
                 pane,
+                remote,
                 config,
                 state: Mutex::new(State {
                     tabs: vec![],
@@ -453,7 +458,10 @@ impl BrowserApp {
             loop {
                 match frames.recv().await {
                     Ok(f) => match me.upgrade() {
-                        Some(app) => app.pane.frame(&f),
+                        Some(app) => {
+                            app.pane.frame(&f);
+                            app.remote.frame(&f);
+                        }
                         None => break,
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
@@ -1646,15 +1654,22 @@ impl BrowserApp {
                 }
             }
             "dialog.opened" => {
-                self.pane.dialog_opened(&host_id, payload["type"].as_str().unwrap_or(""), payload["message"].as_str().unwrap_or("")).await;
+                let (kind, message) = (payload["type"].as_str().unwrap_or(""), payload["message"].as_str().unwrap_or(""));
+                self.pane.dialog_opened(&host_id, kind, message).await;
+                self.remote_dialog_opened(&host_id, kind, message).await;
             }
-            "dialog.closed" => self.pane.dialog_closed(&host_id),
+            "dialog.closed" => {
+                self.pane.dialog_closed(&host_id);
+                self.remote.dialog_closed(&host_id);
+            }
             "tab.crashed" => {
                 self.pane.tab_gone(&host_id, true);
+                self.remote.tab_gone(&host_id, true);
                 self.page_crashed(&host_id).await;
             }
             "tab.closed" => {
                 self.pane.tab_gone(&host_id, false);
+                self.remote.tab_gone(&host_id, false);
                 let found = lock(&self.state).by_host(&host_id).map(|t| t.id.clone());
                 if let Some(id) = found {
                     if let Some(t) = lock(&self.state).tab_mut(&id) {
@@ -1695,8 +1710,9 @@ impl BrowserApp {
             let reopen = s.crashes.len() <= 3;
             let controlled = s.user_control.clone();
             let in_lost = |t: &AppTab| Self::tab_session(t).map(|x| crate::profiles::browser_tab_partition(&x)).as_deref() == partition;
+            let mut lost = Vec::new();
             for t in s.tabs.iter_mut().filter(|t| t.host_id.is_some() && in_lost(t)) {
-                t.host_id = None;
+                lost.extend(t.host_id.take());
                 if let Some(w) = t.watcher.take() {
                     w.abort();
                 }
@@ -1707,8 +1723,12 @@ impl BrowserApp {
                     t.pending_restore = true;
                 }
             }
-            reopen
+            (reopen, lost)
         };
+        let (reopen, lost) = reopen;
+        for host_id in lost {
+            self.remote.tab_gone(&host_id, true);
+        }
         if !reopen {
             self.shell.log("browser", BROWSER_PAGE_CRASH_KEPT);
         } else {
@@ -1776,6 +1796,7 @@ impl BrowserApp {
     /// The app quits: the pane stops, the tabs are saved as they are and the browser ends.
     pub async fn shutdown(&self) {
         self.pane.stop(None).await;
+        self.remote.end_all("The host stopped.");
         let _ = self.persist().await;
         lock(&self.state).destroying = true;
         for t in lock(&self.state).tabs.iter_mut() {

@@ -76,6 +76,26 @@ pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
     Arc::clone(&shared.0)
 }
 
+/// Called with each display state of the app's browser (`{ tabs, activeTabId }`).
+pub type BrowserChanged = Arc<dyn Fn(&serde_json::Value) + Send + Sync>;
+
+/// The app's browser for the Team API peers (`options.browser` and `options.browserView` of the TS host), installed by
+/// the shell, which owns the browser: the browser routes and the live view answer, and their capabilities are
+/// advertised. The returned function sends a display state change to the peers (`browser-changed`).
+pub fn install_team_browser(
+    context: &Context,
+    browser: Arc<dyn codebot_host::api_routes::browser::TeamBrowser>,
+) -> BrowserChanged {
+    let app = app_host(context);
+    app.team_api().install_routes(|routes| routes.set_browser(browser));
+    let api = Arc::downgrade(app.team_api());
+    Arc::new(move |display| {
+        if let Some(api) = api.upgrade() {
+            api.browser_changed(display);
+        }
+    })
+}
+
 fn register(registry: &mut Registry, context: &Context) {
     let app = app_host(context);
     for channel in GROUP.requests {

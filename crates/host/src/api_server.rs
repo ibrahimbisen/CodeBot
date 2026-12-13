@@ -200,6 +200,12 @@ impl LoopbackTeamApi {
         self.inner.refresh_front_config();
     }
 
+    /// `browser.on("changed")`: the display state (`{ tabs, activeTabId }`) goes to each event socket as
+    /// `browser-changed`, without the tabs of agents hidden from its member (`#peerView`).
+    pub fn browser_changed(&self, display: &Value) {
+        self.inner.publish_browser_changed(display);
+    }
+
     /// The team store of the server.
     pub fn store(&self) -> SharedTeamStore {
         self.inner.store.clone()
@@ -303,6 +309,50 @@ impl Inner {
             .filter(|member| !member.disabled && codebot_team::auth::can_administer_server(Some(member.role)))
             .map(|member| member.id)
             .collect()
+    }
+
+    /// `browser-changed` to every event socket, as its member sees the tabs; the live views of tabs that a member no
+    /// longer sees end (`#endClosedAgentTabs`).
+    fn publish_browser_changed(&self, display: &Value) {
+        let owners: std::collections::HashMap<String, String> = display
+            .get("tabs")
+            .and_then(Value::as_array)
+            .map(|tabs| {
+                tabs.iter()
+                    .filter_map(|tab| {
+                        Some((tab.get("id")?.as_str()?.to_string(), tab.get("ownerAgentId")?.as_str()?.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let members: std::collections::HashMap<String, MemberSummary> = {
+            let store = self.store.lock();
+            store.list_members().unwrap_or_default().into_iter().map(|member| (member.id.clone(), member)).collect()
+        };
+        let hidden_for = |member_id: &str| -> Option<HashSet<String>> {
+            let member = members.get(member_id)?;
+            let blocked = self.routes.blocked_for(member)?;
+            Some(owners.iter().filter(|(_, owner)| blocked(owner)).map(|(tab, _)| tab.clone()).collect())
+        };
+        if let Some(gateway) = self.routes.browser_view() {
+            gateway.close_refused(|member_id, tab_id| {
+                members.get(member_id).is_none_or(|member| member.disabled)
+                    || hidden_for(member_id).is_some_and(|hidden| hidden.contains(tab_id))
+            });
+        }
+        let views: std::cell::RefCell<std::collections::HashMap<String, Value>> = std::cell::RefCell::default();
+        self.events.send_each(|capabilities, member_id| {
+            let event = views
+                .borrow_mut()
+                .entry(member_id.to_string())
+                .or_insert_with(|| {
+                    let hidden = hidden_for(member_id).unwrap_or_default();
+                    let visible = crate::api_routes::browser::visible_display(display, &|id| hidden.contains(id));
+                    json!({ "type": "browser-changed", "tabs": visible["tabs"], "activeTabId": visible["activeTabId"] })
+                })
+                .clone();
+            encode_for(&event, capabilities)
+        });
     }
 
     /// `#publishDirectTyping(sender, recipient, typing)`.
@@ -436,6 +486,9 @@ impl TeamApi for LoopbackTeamApi {
                 heartbeat.abort();
             }
             self.inner.events.close_all();
+            if let Some(gateway) = self.inner.routes.browser_view() {
+                gateway.stop();
+            }
             if let Some(running) = running {
                 running.stop().await;
             }
@@ -603,6 +656,15 @@ impl Inner {
         if self.app_version.is_some() && path == EVENTS_ROUTE && !offers(WEBSOCKET_PROTOCOL) {
             return HttpResponse::refused_upgrade(426);
         }
+        // `browserView.handlesUpgrade(url)`: the live view stream authenticates with its session.
+        if let Some(session_id) = crate::browser_view::stream_session_id(&path) {
+            let Some(gateway) = self.routes.browser_view() else { return HttpResponse::refused_upgrade(401) };
+            let query = split_target(&request.target).map(|(_, query)| query).unwrap_or_default();
+            let store = self.store.clone();
+            return gateway.upgrade(session_id, &query, &request.headers, |token| {
+                store.lock().authenticate(token).map(|member| member.id)
+            });
+        }
         let token = protocols.iter().find_map(|value| value.strip_prefix("codebot-token.")).unwrap_or_default();
         let member = if token.len() <= 512 { self.store.lock().authenticate(token) } else { None };
         if member.is_none() {
@@ -689,7 +751,12 @@ impl Inner {
                     self.browser.release_user_control_held_by(ControlHolder::Session(session_id));
                     Ok(())
                 }
-                Effect::RevokeBrowserViewSession { session_id } => self.browser.revoke_view_session(session_id).await,
+                Effect::RevokeBrowserViewSession { session_id } => {
+                    if let Some(gateway) = self.routes.browser_view() {
+                        gateway.revoke_team_session(&session_id);
+                    }
+                    self.browser.revoke_view_session(session_id).await
+                }
                 Effect::SessionRevoked { session_id } => match self.host() {
                     Some(host) => host.revoke_web_rtc_session(&session_id).await,
                     None => Ok(()),
@@ -779,7 +846,7 @@ impl Inner {
         if let Some(answer) = self.direct_routes(request, &path, &query, protocol, &member.id)? {
             return Ok(answer);
         }
-        if let Some(answer) = self.routes.route(&self.front, request, &path, &query, member).await? {
+        if let Some(answer) = self.routes.route(&self.front, request, &path, &query, member, Some(session.session_id.as_str())).await? {
             return Ok(answer.into());
         }
         Err(HttpError::new(404, text("error.team.routeNotFound")))

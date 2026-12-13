@@ -1,0 +1,137 @@
+//! The app's browser for the Team API peers (`options.browser` and `options.browserView` of the TS host): the port
+//! [`TeamBrowser`] of `codebot_host` over the browser service of this app. Each call runs as its own task on the app's
+//! runtime, as the renderer's browser calls do (see [`super::call`]).
+use std::sync::Arc;
+
+use codebot_browser::app::BrowserApp;
+use codebot_browser::app::inputs::{self, NavigateInput, OpenInput};
+use codebot_browser::app::remote::RemoteViewEvent;
+use codebot_browser::app::text::AppError;
+use codebot_host::api_routes::ServiceFailure;
+use codebot_host::api_routes::browser::{StartedView, TabAction, TeamBrowser, ViewEvent};
+use codebot_host::ports::BoxFuture;
+use serde_json::Value;
+use tokio::sync::mpsc;
+
+use super::Browser;
+
+pub(super) struct TeamPort(pub(super) Arc<Browser>);
+
+fn failed(error: AppError) -> ServiceFailure {
+    ServiceFailure::Failed(codebot_runtime::redaction::redact_text(&error.message))
+}
+
+impl TeamPort {
+    /// Runs `work` with the browser service in a task of the app's runtime.
+    fn run<T, F, Fut>(&self, work: F) -> BoxFuture<'_, Result<T, ServiceFailure>>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<BrowserApp>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, AppError>> + Send + 'static,
+    {
+        let browser = Arc::clone(&self.0);
+        Box::pin(async move {
+            let task = tauri::async_runtime::spawn(async move { work(browser.service().await).await });
+            match task.await {
+                Ok(answer) => answer.map_err(failed),
+                Err(error) => Err(ServiceFailure::Failed(error.to_string())),
+            }
+        })
+    }
+
+    fn read(&self, read: fn(&BrowserApp) -> Value) -> BoxFuture<'_, Value> {
+        let answer = self.run(move |service| async move { Ok(read(&service)) });
+        Box::pin(async move { answer.await.unwrap_or(Value::Null) })
+    }
+}
+
+impl TeamBrowser for TeamPort {
+    fn list_tabs(&self) -> BoxFuture<'_, Value> {
+        self.read(BrowserApp::list_tabs)
+    }
+
+    fn display_state(&self) -> BoxFuture<'_, Value> {
+        self.read(BrowserApp::display_state)
+    }
+
+    fn control_state(&self) -> BoxFuture<'_, Value> {
+        self.read(BrowserApp::control_state)
+    }
+
+    fn open(
+        &self,
+        url: String,
+        owner_thread_id: Option<String>,
+        owner_agent_id: Option<String>,
+        focus: bool,
+    ) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        self.run(move |service| async move {
+            service.open(OpenInput { url, owner_thread_id, owner_agent_id, focus }).await
+        })
+    }
+
+    fn tab_action(&self, tab_id: String, action: TabAction) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        self.run(move |service| async move {
+            let done = |_: ()| Value::Null;
+            match action {
+                TabAction::Activate => service.activate(&tab_id).await.map(done),
+                TabAction::Back => service.navigate(NavigateInput::Direction { tab_id, back: true }).await.map(done),
+                TabAction::Forward => service.navigate(NavigateInput::Direction { tab_id, back: false }).await.map(done),
+                TabAction::Load(url) => service.navigate(NavigateInput::Url { tab_id, url }).await.map(done),
+                TabAction::Reload => service.reload(&tab_id).await.map(done),
+                TabAction::Close => service.close(&tab_id).await.map(done),
+                TabAction::Preview => service.capture_preview(&tab_id).await,
+            }
+        })
+    }
+
+    fn start_view(&self, tab_id: String) -> BoxFuture<'_, Result<StartedView, ServiceFailure>> {
+        self.run(move |service| async move {
+            let view = service.start_remote_view(&tab_id, None).await?;
+            let (tx, rx) = mpsc::unbounded_channel();
+            let mut events = view.events;
+            tauri::async_runtime::spawn(async move {
+                while let Some(event) = events.recv().await {
+                    let event = match event {
+                        RemoteViewEvent::Frame(frame) => {
+                            let (width, height) = (frame.width, frame.height);
+                            ViewEvent::Frame { width, height, image: frame }
+                        }
+                        RemoteViewEvent::Dialog(dialog) => ViewEvent::Dialog(dialog),
+                        RemoteViewEvent::Ended(reason) => ViewEvent::Ended(reason),
+                    };
+                    if tx.send(event).is_err() {
+                        break;
+                    }
+                }
+            });
+            Ok((view.id, rx))
+        })
+    }
+
+    fn stop_view(&self, view_id: u64) -> BoxFuture<'_, ()> {
+        let stopped = self.run(move |service| async move {
+            service.stop_remote_view(view_id).await;
+            Ok(())
+        });
+        Box::pin(async move {
+            let _ = stopped.await;
+        })
+    }
+
+    fn check_view_input(&self, input: &Value) -> bool {
+        inputs::decode_view_input(input).is_ok()
+    }
+
+    fn view_input(&self, view_id: u64, input: Value, frame: Option<(u32, u32)>) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move { service.remote_view_input(view_id, &input, frame).await })
+    }
+
+    fn view_copy(&self, view_id: u64, max: usize) -> BoxFuture<'_, Result<Option<String>, ServiceFailure>> {
+        self.run(move |service| async move { service.remote_view_copy(view_id, max).await })
+    }
+
+    fn view_dialog(&self, view_id: u64, dialog_id: String, accept: bool) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move { service.remote_view_dialog(view_id, &dialog_id, accept).await })
+    }
+}
