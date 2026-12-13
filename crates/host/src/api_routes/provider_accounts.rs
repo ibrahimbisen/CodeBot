@@ -26,7 +26,7 @@ pub const CAPABILITIES: [&str; 6] = [
     PROVIDER_ACCOUNT_KEYS_CAPABILITY,
 ];
 
-const MESSAGE_LIMIT: usize = 2_000;
+pub(crate) const MESSAGE_LIMIT: usize = 2_000;
 const LABEL_LIMIT: usize = 60;
 const PROVIDER_LIMIT: usize = 64;
 const FROZEN_ACCOUNTS_LIMIT: usize = 10;
@@ -85,7 +85,7 @@ fn invalid(field: &str) -> HttpError {
     HttpError::new(400, format!("{field} is invalid."))
 }
 
-fn limited(text: &str, limit: usize) -> String {
+pub(crate) fn limited(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
@@ -93,7 +93,7 @@ fn text_field<'b>(body: &'b Map<String, Value>, key: &str) -> Option<&'b str> {
     body.get(key).and_then(Value::as_str)
 }
 
-fn optional_account(body: &Map<String, Value>) -> Result<Option<String>, HttpError> {
+pub(crate) fn optional_account(body: &Map<String, Value>) -> Result<Option<String>, HttpError> {
     match body.get("accountId") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(account)) if is_account_id(account) => Ok(Some(account.clone())),
@@ -135,7 +135,7 @@ async fn status_of(accounts: &Arc<dyn TeamProviderAccounts>) -> Result<Value, Ht
     accounts.status().await.map_err(ServiceFailure::into_http)
 }
 
-async fn require_room(
+pub(crate) async fn require_room(
     request: &RouteRequest<'_>,
     accounts: &Arc<dyn TeamProviderAccounts>,
     provider: &str,

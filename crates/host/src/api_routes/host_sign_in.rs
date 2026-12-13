@@ -47,6 +47,9 @@ pub trait TeamHostSignIns: Send + Sync {
 struct Entry {
     run: u64,
     tab_id: Option<String>,
+    /// The page of a relayed sign-in (mode `relay`): a member opens it on their own device.
+    page_url: Option<String>,
+    relay: bool,
     result: Option<Value>,
     task: Option<tokio::task::AbortHandle>,
 }
@@ -85,9 +88,40 @@ impl HostSignInPages {
         browser: Option<Arc<dyn TeamBrowser>>,
         run: impl FnOnce(Option<OpenPage>) -> BoxFuture<'static, Value>,
     ) {
+        self.start_mode(key, browser, false, run);
+    }
+
+    /// `start(key, run, resultOf, "relay")`: the page does not open on the host; it is kept for the relay
+    /// ([`Self::page_url`]), and the member opens it on their own device.
+    pub fn start_relay(
+        self: &Arc<Self>,
+        key: String,
+        browser: Option<Arc<dyn TeamBrowser>>,
+        run: impl FnOnce(OpenPage) -> BoxFuture<'static, Value>,
+    ) {
+        self.start_mode(key, browser, true, move |open| run(open.expect("a relay has a page opener")));
+    }
+
+    /// `pageUrl(key)`: the page of a relayed sign-in that still runs.
+    pub fn page_url(&self, key: &str) -> Option<String> {
+        self.entries().get(key).filter(|entry| entry.relay && entry.result.is_none()).and_then(|entry| entry.page_url.clone())
+    }
+
+    /// The result of the sign-in of `key`: `None` when no sign-in of `key` is known, `Some(None)` while it runs.
+    pub fn result_of(&self, key: &str) -> Option<Option<Value>> {
+        self.entries().get(key).map(|entry| entry.result.clone())
+    }
+
+    fn start_mode(
+        self: &Arc<Self>,
+        key: String,
+        browser: Option<Arc<dyn TeamBrowser>>,
+        relay: bool,
+        run: impl FnOnce(Option<OpenPage>) -> BoxFuture<'static, Value>,
+    ) {
         let run_id = self.next.fetch_add(1, Ordering::Relaxed);
-        if let Some(old) = self.entries().insert(key.clone(), Entry { run: run_id, tab_id: None, result: None, task: None })
-        {
+        let entry = Entry { run: run_id, tab_id: None, page_url: None, relay, result: None, task: None };
+        if let Some(old) = self.entries().insert(key.clone(), entry) {
             if let Some(task) = old.task {
                 task.abort();
             }
@@ -95,7 +129,11 @@ impl HostSignInPages {
                 close_tab(browser, tab_id);
             }
         }
-        let open = browser.as_ref().map(|browser| self.opener(key.clone(), run_id, Arc::clone(browser)));
+        let open = if relay {
+            Some(self.relay_opener(key.clone(), run_id))
+        } else {
+            browser.as_ref().map(|browser| self.opener(key.clone(), run_id, Arc::clone(browser)))
+        };
         let work = run(open);
         let pages = Arc::clone(self);
         let finish_key = key.clone();
@@ -133,6 +171,19 @@ impl HostSignInPages {
                 }
                 Ok(())
             })
+        })
+    }
+
+    /// `#show(key, signIn, url)` of a relay: the page is kept, not opened.
+    fn relay_opener(self: &Arc<Self>, key: String, run_id: u64) -> OpenPage {
+        let pages: Weak<Self> = Arc::downgrade(self);
+        Arc::new(move |url: String| {
+            if let Some(pages) = pages.upgrade()
+                && let Some(entry) = pages.entries().get_mut(&key).filter(|entry| entry.run == run_id && entry.result.is_none())
+            {
+                entry.page_url = Some(url);
+            }
+            Box::pin(async { Ok(()) })
         })
     }
 

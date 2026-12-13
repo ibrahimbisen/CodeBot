@@ -536,6 +536,16 @@ impl AgentService for AgentHost {
         Ok(crate::providers::service::provider_globally_on(self, provider).await?)
     }
 
+    async fn set_project_providers_on(&self, providers: Vec<String>) -> Result<(), ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move {
+            if host.providers().set_project_providers_on(&providers).await? {
+                crate::providers::project_use::providers_changed();
+            }
+            Ok(())
+        })
+        .await?)
+    }
+
     async fn person_account_rows(&self) -> Result<Vec<Value>, ServiceError> {
         Ok(crate::people::person_account_rows(self))
     }

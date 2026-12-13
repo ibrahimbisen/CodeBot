@@ -8,6 +8,7 @@ use super::{Context, Group};
 use codebot_bridge::server::Registry;
 use codebot_workflow_app::{PickFuture, WorkflowApp, WorkflowAppConfig};
 use codebot_workspace_app::ports::{FolderPicker, ProjectContexts};
+use codebot_agent_host::providers::project_use::{ProjectProviderUseSource, set_project_provider_use_source, set_project_providers_changed};
 use std::sync::Arc;
 
 pub const GROUP: Group = Group {
@@ -105,6 +106,13 @@ fn register(registry: &mut Registry, context: &Context) {
     let contexts = context.shared(|_| ProjectContexts::default());
     let source = app.project_contexts();
     contexts.set(Arc::new(move |agent_id: &str| source.agent_project_context(agent_id)));
+    set_project_provider_use_source(Some(Arc::new(ProjectProviderUse(app.project_contexts()))));
+    // `projectProvidersChanged: () => providerRuntimes.providerUseChanged()`.
+    let admin = super::provider_admin::provider_admin(context);
+    set_project_providers_changed(Some(Arc::new(move || {
+        let admin = Arc::clone(&admin);
+        tokio::spawn(async move { admin.provider_use_changed().await });
+    })));
     codebot_workflow_app::register(registry, &app);
     // Electron starts the project service with the app (`projects.start()`), before the window asks for the list.
     let starting = Arc::clone(&app);
@@ -139,5 +147,29 @@ fn register(registry: &mut Registry, context: &Context) {
     context.on_shutdown(TEARDOWN_ORDER, "the projects", move || async move {
         app.stop();
         contexts.clear();
+        set_project_provider_use_source(None);
+        set_project_providers_changed(None);
     });
+}
+
+/// `setProjectProviderUseSource` and `setChatRuntimeSource` of the project service: the agent service reads the
+/// projects' provider rules (the turn start, the account pool, the providers in use) and the runtime of a project chat.
+struct ProjectProviderUse(codebot_workflow_app::ProjectContexts);
+
+impl ProjectProviderUseSource for ProjectProviderUse {
+    fn block(&self, agent_id: &str, provider: &str, account_id: Option<&str>, globally_on: bool) -> Option<String> {
+        self.0.provider_block(agent_id, provider, account_id, globally_on)
+    }
+
+    fn forces_on(&self, agent_id: &str, provider: &str) -> bool {
+        self.0.forces_on(agent_id, provider)
+    }
+
+    fn account_on(&self, agent_id: &str, provider: &str, account_id: &str) -> bool {
+        self.0.account_on(agent_id, provider, Some(account_id))
+    }
+
+    fn chat_runtime(&self, agent_id: &str, task_id: &str) -> serde_json::Value {
+        self.0.chat_runtime(agent_id, task_id)
+    }
 }

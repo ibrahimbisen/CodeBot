@@ -78,6 +78,13 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     }));
     routes.set_host_sign_ins(Arc::new(HostSignIns(context.services.clone())));
     routes.set_provider_accounts(Arc::new(HostProviderAccounts(context.services.clone(), crate::channels::agent::host(context))));
+    routes.sign_in_relay().set_replay(Arc::new(RelayReplay));
+    let relay = Arc::clone(routes.sign_in_relay());
+    context.on_shutdown(RELAY_TEARDOWN_ORDER, "The sign-in relay", move || async move { relay.close() });
+    routes.set_host_borrow(Arc::new(HostBorrowRoutes {
+        borrow: crate::channels::host_borrow::service(context),
+        machine: context.shared(|context| MachineLoad(codebot_os::machine::MachineSampler::new(context.user_data.clone()))),
+    }));
     let agents = super::team_routes::AppAgents {
         services: context.services.clone(),
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
@@ -1694,5 +1701,118 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         let services = self.0.clone();
         let account_id = account_id.map(str::to_owned);
         Box::pin(async move { services.agents().set_live_voice_account(account_id.as_deref()).await.map(drop).map_err(account_failure) })
+    }
+}
+
+/// `TEARDOWN_ORDER.signInRelay` (before the sharing rule of this computer).
+const RELAY_TEARDOWN_ORDER: f64 = 26.5;
+
+/// `replaySignInCallback` and `loopbackCallback` of the sign-in relay host.
+struct RelayReplay;
+
+impl codebot_host::api_routes::sign_in_relay::RelayReplay for RelayReplay {
+    fn loopback_callback(&self, page_url: &str) -> Option<(u16, String, Option<String>)> {
+        codebot_provider_admin::relay_replay::loopback_callback(page_url)
+    }
+
+    fn replay(&self, query: String, page_url: String) -> BoxFuture<'static, bool> {
+        Box::pin(async move { codebot_provider_admin::relay_replay::replay_sign_in_callback(&query, &page_url).await })
+    }
+}
+
+/// The machine sampler of the machine load route (its own CPU deltas, as `options.machine`).
+struct MachineLoad(codebot_os::machine::MachineSampler);
+
+/// `options.hostBorrow` and `options.machine`: the sharing rule of this computer (`HostBorrowService`).
+struct HostBorrowRoutes {
+    borrow: Arc<codebot_servers::host_borrow::HostBorrowService>,
+    machine: Arc<MachineLoad>,
+}
+
+/// The catch of `run(...)`: 409 with the redacted text of the error.
+fn borrow_failure(failure: codebot_servers::error::Failure) -> ServiceFailure {
+    ServiceFailure::Conflict(codebot_provider_admin::secrets::redact(&failure.message()))
+}
+
+fn borrow_member(member: &codebot_host::api_routes::host_borrow::BorrowMember<'_>) -> codebot_servers::host_borrow::Member {
+    codebot_servers::host_borrow::Member::new(member.id, member.role)
+}
+
+impl codebot_host::api_routes::host_borrow::TeamHostBorrow for HostBorrowRoutes {
+    fn status(
+        &self,
+        member: &codebot_host::api_routes::host_borrow::BorrowMember<'_>,
+    ) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let (borrow, member) = (Arc::clone(&self.borrow), borrow_member(member));
+        Box::pin(async move { borrow.status(&member).await.map_err(borrow_failure) })
+    }
+
+    fn set_pool(
+        &self,
+        member: &codebot_host::api_routes::host_borrow::BorrowMember<'_>,
+        body: Value,
+    ) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let (borrow, member) = (Arc::clone(&self.borrow), borrow_member(member));
+        Box::pin(async move {
+            let input = codebot_servers::host_borrow::contract::parse_pool_input(&body).map_err(ServiceFailure::Input)?;
+            if codebot_provider_admin::handlers::parse_provider_id(&json!(input.provider)).is_err() {
+                return Err(ServiceFailure::Input("Unknown provider.".to_owned()));
+            }
+            borrow.set_pool(&member, &input).await.map_err(borrow_failure)
+        })
+    }
+
+    fn begin_sign_in(&self, member_id: &str, provider: &str) {
+        self.borrow.begin_sign_in(member_id, provider);
+    }
+
+    fn end_sign_in(&self, member_id: &str) {
+        self.borrow.end_sign_in(member_id);
+    }
+
+    fn remove_account(
+        &self,
+        member: &codebot_host::api_routes::host_borrow::BorrowMember<'_>,
+        body: Value,
+    ) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let (borrow, member) = (Arc::clone(&self.borrow), borrow_member(member));
+        Box::pin(async move {
+            let input = codebot_servers::host_borrow::contract::parse_account_input(&body).map_err(ServiceFailure::Input)?;
+            if codebot_provider_admin::handlers::parse_provider_id(&json!(input.provider)).is_err() {
+                return Err(ServiceFailure::Input("Unknown provider.".to_owned()));
+            }
+            borrow.remove_account(&member, &input.provider, &input.account_id).await.map_err(borrow_failure)
+        })
+    }
+
+    fn overview(&self) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let borrow = Arc::clone(&self.borrow);
+        Box::pin(async move { borrow.overview().await.map_err(borrow_failure) })
+    }
+
+    fn set_settings(&self, body: Value) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let borrow = Arc::clone(&self.borrow);
+        Box::pin(async move {
+            let settings = codebot_servers::host_borrow::contract::decode_settings(&body).map_err(ServiceFailure::Input)?;
+            borrow.set_settings(settings).await.map_err(borrow_failure)
+        })
+    }
+
+    fn stop_all(&self) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let borrow = Arc::clone(&self.borrow);
+        Box::pin(async move { borrow.stop_all().await.map_err(borrow_failure) })
+    }
+
+    fn is_borrowable_for(&self, member_id: &str) -> BoxFuture<'static, bool> {
+        let (borrow, member_id) = (Arc::clone(&self.borrow), member_id.to_owned());
+        Box::pin(async move { borrow.is_borrowable_for(&member_id).await })
+    }
+
+    fn machine_load(&self) -> BoxFuture<'static, Value> {
+        let machine = Arc::clone(&self.machine);
+        Box::pin(async move {
+            let metrics = machine.0.read().await;
+            serde_json::to_value(codebot_os::machine::load_reading(&metrics)).unwrap_or(Value::Null)
+        })
     }
 }

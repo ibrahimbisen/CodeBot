@@ -11,8 +11,8 @@
 //! Not in the host yet (each step logs nothing and is skipped; the owners are in `status/agent-prov.md`):
 //! `channels.recover()` and `#channelRoutines.reconcileAll()` (AGENT-TASKS, REV-BD), `#boot.backfillProviderHistory()`
 //! and `compactThreadEvents()` (AGENT-ENGINES), `#queue.wakeAfterEditHold` (AGENT-MAILBOX),
-//! `#warmGenerations.ownerStopped` (RT-WIRE3), `#profileClients.usesProvider` and `projectProviderUse().forcesOn`
-//! (none: no profile client and no project provider use in the host), and the custom endpoint hooks
+//! `#warmGenerations.ownerStopped` (RT-WIRE3), `#profileClients.usesProvider`
+//! (none: no profile client in the host), and the custom endpoint hooks
 //! (`captureConfigRevision`, `endpointsPending`, `onModelsRelisted`, `onProviderActivated`: no custom endpoint store).
 //!
 //! Owner: AGENT-PROV.
@@ -200,7 +200,11 @@ impl ProviderHooks for HostProviderHooks {
     }
 
     fn is_provider_assigned(&self, provider: &str) -> bool {
-        self.host().is_some_and(|host| agents(&host).iter().any(|agent| provider_of(agent) == provider))
+        self.host().is_some_and(|host| {
+            agents(&host).iter().any(|agent| {
+                provider_of(agent) == provider && !super::project_use::forces_on(&id_of(agent), provider)
+            })
+        })
     }
 
     fn shared_root(&self) -> PathBuf {

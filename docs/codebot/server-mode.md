@@ -272,10 +272,25 @@ answers or live events.
   member may fall back; its turns wait while the rule does not allow work (`borrow-wait`). A member's own pool and
   its rule choose among the member's accounts, and the host's rule among the host's accounts. Every 30 seconds an
   agent of a member moves to a connected account of that member. "Stop all" stops the turns of the members' agents.
+- The Team API routes of the sharing rule (`host-borrow-v1`): a member reads the rule and its state, sets the pool
+  of the member's own accounts, signs in an own account and removes it; an owner or admin reads the overview, changes
+  the rule and stops the members' turns. The machine load (`machine-load-v1`) answers an owner or admin, and a member
+  while the rule lends this computer to the member (`crates/host/src/api_routes/host_borrow.rs`).
+- The sign-in relay of the provider accounts (`provider-account-relay-v2`, and `-v1` for Codex and Claude): the
+  sign-in runs on the Mac in the account's own CLI home, but its page opens on the device of the person (computer or
+  phone). The client catches the answer of the page on its own loopback address and sends it back; the Mac gives it
+  to the CLI's loopback listener (`crates/host/src/api_routes/sign_in_relay.rs`,
+  `crates/provider-admin/src/relay_replay.rs`). A flow belongs to the member that started it and ends after 10 minutes.
+  A member's sign-in (`/v1/host/borrow/accounts/sign-in`) uses this relay, and the new account is the member's. The
+  flow routes (status, complete, cancel) need `sign-in-relay-v1` from the client; the Mac does not advertise
+  `sign-in-relay-v1` itself, because it does not serve the MCP, provider and link starts of that relay.
+- The provider rules of a project (`project-provider-use-v1`, Project settings > Providers): a project turns a
+  provider on or off for its agents and leaves accounts out. A turn of an agent whose project turns its provider or
+  its account off is refused; the account pool of the agent picks only the accounts that its project allows; a
+  provider that a project turns on starts also while it is off in the app settings, and a project agent does not keep
+  a provider in use when the project forces it on. The runtime chosen for a project chat applies to its turns.
 
-The Mac does not serve yet: the Team API routes of the sharing rule (`host-borrow-v1`, `machine-load-v1`) and the
-sign-in relay (`provider-account-relay-v2`), so a member cannot add an own account on a Mac host yet. The Mac's agent
-service also has no sign-in for the providers that it does not run (pi, Muse and the terminal providers).
+The Mac's agent service has no sign-in for the providers that it does not run (pi, Muse and the terminal providers).
 
 ### The Mac as a client
 

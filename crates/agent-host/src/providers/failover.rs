@@ -245,6 +245,7 @@ fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>, ag
         .pool_readings(provider, personal)
         .into_iter()
         .filter(|(account, _)| crate::providers::person_accounts::account_allowed(agent, Some(account)))
+        .filter(|(account, _)| agent.is_none_or(|agent| crate::providers::project_use::account_on(agent, provider, account)))
         .filter(|(account, _)| {
             let Some(model) = model else { return true };
             let mut choice = json!({ "provider": provider, "model": model });

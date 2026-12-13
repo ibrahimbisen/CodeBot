@@ -35,6 +35,7 @@ pub mod custom_agents_client;
 pub mod host_hooks;
 pub mod model_choice;
 pub mod person_accounts;
+pub mod project_use;
 pub mod unlisted_models;
 pub mod ports;
 pub mod runtime;

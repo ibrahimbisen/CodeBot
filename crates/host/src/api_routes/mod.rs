@@ -26,6 +26,7 @@ pub mod browser;
 pub mod channels;
 pub mod folders;
 pub mod hidden_view;
+pub mod host_borrow;
 pub mod markers;
 pub mod host_identity;
 pub mod host_settings;
@@ -37,6 +38,7 @@ pub mod provider_accounts;
 pub mod provider_settings;
 pub mod push;
 pub mod providers;
+pub mod sign_in_relay;
 pub mod threads;
 pub mod vault;
 pub mod workflows;
@@ -185,6 +187,8 @@ pub struct RouteServices {
     provider_sign_in_pages: Arc<host_sign_in::HostSignInPages>,
     provider_accounts: OnceLock<Arc<dyn provider_accounts::TeamProviderAccounts>>,
     provider_account_pages: Arc<host_sign_in::HostSignInPages>,
+    host_borrow: OnceLock<Arc<dyn host_borrow::TeamHostBorrow>>,
+    sign_in_relay: Arc<sign_in_relay::SignInRelayHost>,
 }
 
 impl RouteServices {
@@ -245,7 +249,18 @@ impl RouteServices {
     }
 
     pub fn set_provider_accounts(&self, accounts: Arc<dyn provider_accounts::TeamProviderAccounts>) {
+        self.sign_in_relay.set_pages(Arc::clone(&self.provider_account_pages));
         let _ = self.provider_accounts.set(accounts);
+    }
+
+    /// `options.hostBorrow` and `options.machine` of the sharing rule routes (`host-borrow-v1`, `machine-load-v1`).
+    pub fn set_host_borrow(&self, borrow: Arc<dyn host_borrow::TeamHostBorrow>) {
+        let _ = self.host_borrow.set(borrow);
+    }
+
+    /// The sign-in relay of the provider accounts (`options.signInRelay`); it serves once the app gives its replay.
+    pub fn sign_in_relay(&self) -> &Arc<sign_in_relay::SignInRelayHost> {
+        &self.sign_in_relay
     }
 
     /// The browser of the host for the sign-in pages.
@@ -255,6 +270,7 @@ impl RouteServices {
 
     /// `options.browser` and `options.browserView`: the browser routes and the live view sessions.
     pub fn set_browser(&self, browser: Arc<dyn browser::TeamBrowser>) {
+        self.sign_in_relay.set_browser(Arc::clone(&browser));
         let _ = self.browser.set(crate::browser_view::BrowserViewGateway::new(browser));
     }
 
@@ -406,6 +422,14 @@ impl RouteServices {
                 served.insert(provider_accounts::LIVE_VOICE_ACCOUNT_CAPABILITY.to_string());
             }
         }
+        if self.provider_accounts.get().is_some() && self.sign_in_relay.served() {
+            served.insert(sign_in_relay::PROVIDER_ACCOUNT_RELAY_V2_CAPABILITY.to_string());
+            served.insert(sign_in_relay::PROVIDER_ACCOUNT_RELAY_CAPABILITY.to_string());
+        }
+        if self.host_borrow.get().is_some() {
+            served.insert(host_borrow::HOST_BORROW_CAPABILITY.to_string());
+            served.insert(host_borrow::MACHINE_LOAD_CAPABILITY.to_string());
+        }
         if self.push.get().is_some() {
             served.extend(push::CAPABILITIES.iter().map(|name| (*name).to_string()));
             if self.workflows.get().is_some() {
@@ -519,6 +543,20 @@ impl RouteServices {
         if let Some(answer) =
             provider_accounts::route_provider_accounts(request, accounts, self.sign_in_browser(), account_pages).await?
         {
+            return Ok(Some(answer));
+        }
+        let relay = &self.sign_in_relay;
+        if let Some(answer) =
+            sign_in_relay::route_sign_in_relay(request, relay, accounts, self.mcp_owners.get().is_some()).await?
+        {
+            return Ok(Some(answer));
+        }
+        let borrow = self.host_borrow.get();
+        let sign_in = host_borrow::BorrowSignIn { relay: Some(relay).filter(|relay| relay.served()), accounts };
+        if let Some(answer) = host_borrow::route_host_borrow(request, borrow, sign_in).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = host_borrow::route_machine_load(request, borrow).await? {
             return Ok(Some(answer));
         }
         let storage_views = admin_tools::StorageViews {

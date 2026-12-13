@@ -15,6 +15,7 @@ pub mod manager;
 pub mod providers;
 pub mod reasoning;
 pub mod relay;
+pub mod relay_replay;
 pub mod releases;
 pub mod remote;
 pub mod remote_status;

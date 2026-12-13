@@ -5,8 +5,8 @@
 //! - `sessionSettings.sessionSettingsOverrides` (`session-settings.ts`);
 //! - `deliveryContent.deliveryPromptInput` (`delivery-content.ts`): the pieces that need the app (display references,
 //!   tags, redaction, history) are made here, the text is [`codebot_runtime::delivery::delivery_prompt_input`];
-//! - the module sources that other parts set in TypeScript, with their defaults: `projectContext.chatRuntimeOverride` and `projectProviderUse.block` (no project: `setChatRuntimeSource`,
-//!   `setProjectProviderUseSource`). The owner of such a source answers the port itself with
+//! - the module sources that other parts set in TypeScript: `projectContext.chatRuntimeOverride` and
+//!   `projectProviderUse.block` (`providers::project_use`, set by the projects). The owner of such a source answers the port itself with
 //!   `host.ports().answer("drain", name, ..)`: a later answer replaces this one.
 //!
 //! Not yet the same as TypeScript:
@@ -39,9 +39,19 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         let account = request.arg(2).as_str();
         Ok(crate::providers::person_accounts::account_block(agent_id, provider, account).map_or(Value::Null, Value::String))
     });
-    // No project source: no chat runtime override and no project provider rule.
-    ports.answer(scope, "projectContext.chatRuntimeOverride", |_| Ok(Value::Null));
-    ports.answer(scope, "projectProviderUse.block", |_| Ok(Value::Null));
+    // The projects' source (`setChatRuntimeSource`, `setProjectProviderUseSource`); without it, no chat runtime
+    // override and no project provider rule.
+    ports.answer(scope, "projectContext.chatRuntimeOverride", |request| {
+        Ok(crate::providers::project_use::chat_runtime(request.str_arg(0)?, request.arg(1).as_str().unwrap_or_default()))
+    });
+    let weak = Arc::downgrade(host);
+    ports.answer(scope, "projectProviderUse.block", move |request| {
+        let agent_id = request.str_arg(0)?;
+        let provider = request.arg(1).as_str().unwrap_or_default();
+        let account = request.arg(2).as_str();
+        let globally_on = || weak.upgrade().is_some_and(|host| host.providers().provider_setting_on(provider));
+        Ok(crate::providers::project_use::block(agent_id, provider, account, globally_on).map_or(Value::Null, Value::String))
+    });
     ports.answer(scope, "sessionSettings.sessionSettingsOverrides", |request| {
         Ok(session_settings_overrides(request.arg(0)))
     });
