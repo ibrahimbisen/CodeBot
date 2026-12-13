@@ -423,7 +423,7 @@ fn project_owners() -> &'static std::sync::Mutex<std::collections::HashMap<Strin
 }
 
 /// Keeps the owners of `projects` (a full project list) for the project events.
-fn remember_owners(projects: &[Value]) {
+pub fn remember_owners(projects: &[Value]) {
     let mut owners = project_owners().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     owners.clear();
     for project in projects {

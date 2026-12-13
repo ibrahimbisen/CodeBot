@@ -305,11 +305,11 @@ pub async fn route_threads(
             RouteAnswer::Json(200, json!({}))
         }
         "/v1/agent-threads/reads" => {
-            RouteAnswer::Json(200, json!({ "reads": call_as("agent:tasks:reads", json!(agent_id)).await? }))
+            RouteAnswer::Json(200, json!({ "reads": call_as("agent:tasks:reads", json!({ "agentId": agent_id, "exclusions": super::markers::exclusions(request) })).await? }))
         }
         "/v1/agent-threads/read" => {
             let through = string_field(&body, "throughMessageId", false, 128)?;
-            let input = json!({ "agentId": agent_id, "taskId": task_id()?, "throughMessageId": through });
+            let input = json!({ "agentId": agent_id, "taskId": task_id()?, "throughMessageId": through, "exclusions": super::markers::exclusions(request) });
             RouteAnswer::Json(200, call_as("agent:tasks:mark-read", input).await?)
         }
         "/v1/agent-threads/start-with-files" | "/v1/agent-threads/send-with-files" | "/v1/agent-threads/send-reply" => {

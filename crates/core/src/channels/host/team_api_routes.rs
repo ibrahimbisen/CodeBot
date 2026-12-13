@@ -45,6 +45,14 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
             codebot_host::api_routes::projects::send_project_event(&events, name, &payload);
         }));
     }
+    let listing = Arc::clone(&projects);
+    tokio::spawn(async move {
+        match listing.answer_as("projects:list", &Value::Null, None, None).await {
+            Ok(Value::Array(projects)) => codebot_host::api_routes::projects::remember_owners(&projects),
+            Ok(_) => {}
+            Err(failure) => tracing::warn!(message = %failure.message, "the project owners did not load"),
+        }
+    });
     routes.set_app(Arc::new(AppCalls { context: context.clone(), projects }));
     routes.set_storage(crate::channels::storage::team_storage(context));
     routes.set_providers(Arc::new(Providers(crate::channels::provider_admin::provider_admin(context))));
@@ -70,6 +78,10 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
 pub struct AppCalls {
     context: Context,
     projects: Arc<codebot_workflow_app::WorkflowApp>,
+}
+
+fn exclusions_of(payload: &Value) -> Value {
+    payload.get("exclusions").filter(|value| value.is_object()).cloned().unwrap_or_else(|| json!({}))
 }
 
 fn rpc_failure(error: codebot_bridge::protocol::RpcError) -> ServiceFailure {
@@ -319,17 +331,20 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     };
                 }
                 "agent:list-conversation-reads" => {
-                    self.host.run(move |host| async move { reads::list_reads(&host, &member_id, &json!({})) }).await
+                    let exclusions = exclusions_of(&payload);
+                    self.host.run(move |host| async move { reads::list_reads(&host, &member_id, &exclusions) }).await
                 }
                 "agent:mark-conversation-read" => {
+                    let exclusions = exclusions_of(&payload);
                     let (agent_id, through) = input(reads::parse_mark_conversation_read(&payload))?;
                     self.host
                         .run(move |host| async move {
-                            reads::mark_read(&host, &agent_id, &member_id, through.as_deref(), &json!({}))
+                            reads::mark_read(&host, &agent_id, &member_id, through.as_deref(), &exclusions)
                         })
                         .await
                 }
                 "agent:mark-conversation-unread" => {
+                    let exclusions = exclusions_of(&payload);
                     let agent_id = payload["agentId"].as_str().unwrap_or_default().to_string();
                     let from = match payload.get("fromMessageId") {
                         Some(_) => Some(input(reads::parse_mark_conversation_unread(&payload))?.1),
@@ -337,7 +352,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     };
                     self.host
                         .run(move |host| async move {
-                            reads::mark_unread(&host, &agent_id, &member_id, from.as_deref(), &json!({}))
+                            reads::mark_unread(&host, &agent_id, &member_id, from.as_deref(), &exclusions)
                         })
                         .await
                 }
@@ -415,19 +430,21 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         .await
                 }
                 "agent:tasks:reads" => {
-                    let agent_id = payload.as_str().unwrap_or_default().to_string();
+                    let exclusions = exclusions_of(&payload);
+                    let agent_id = payload.as_str().or_else(|| payload["agentId"].as_str()).unwrap_or_default().to_string();
                     self.host
                         .run(move |host| async move {
-                            codebot_agent_host::threads::service::list_task_reads(&host, &agent_id, &member_id, &json!({}))
+                            codebot_agent_host::threads::service::list_task_reads(&host, &agent_id, &member_id, &exclusions)
                         })
                         .await
                 }
                 "agent:tasks:mark-read" => {
                     use codebot_agent_host::threads::{inputs, service};
+                    let exclusions = exclusions_of(&payload);
                     let (task, through) = input(inputs::mark_read(&payload))?;
                     self.host
                         .run(move |host| async move {
-                            service::mark_task_read(&host, &task.agent_id, &task.task_id, &through, &member_id, &json!({}))
+                            service::mark_task_read(&host, &task.agent_id, &task.task_id, &through, &member_id, &exclusions)
                         })
                         .await
                 }

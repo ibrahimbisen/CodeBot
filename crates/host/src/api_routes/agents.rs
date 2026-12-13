@@ -258,7 +258,7 @@ pub async fn route_agents(
             return Ok(Some(RouteAnswer::Json(200, call("agent:list-models", Value::Null).await?)));
         }
         ("GET", "/v1/agents/conversation-reads") => {
-            return Ok(Some(RouteAnswer::Json(200, call_as("agent:list-conversation-reads", Value::Null).await?)));
+            return Ok(Some(RouteAnswer::Json(200, call_as("agent:list-conversation-reads", json!({ "exclusions": super::markers::exclusions(request) })).await?)));
         }
         ("GET", "/v1/sidebar-layout") => {
             return Ok(Some(RouteAnswer::Json(200, call("agent:get-sidebar-layout", Value::Null).await?)));
@@ -442,7 +442,7 @@ pub async fn route_agents(
             let body = request.body()?;
             require_listed(view, &agent_id)?;
             let through = body.get("throughMessageId").cloned().unwrap_or(Value::Null);
-            let input = json!({ "agentId": agent_id, "throughMessageId": through });
+            let input = json!({ "agentId": agent_id, "throughMessageId": through, "exclusions": super::markers::exclusions(request) });
             RouteAnswer::Json(200, call_as("agent:mark-conversation-read", input).await?)
         }
         ("POST", "conversation/unread") => {
@@ -451,6 +451,7 @@ pub async fn route_agents(
             let mut input = Map::new();
             input.insert("agentId".into(), json!(agent_id));
             copy(&mut input, &body, "fromMessageId");
+            input.insert("exclusions".into(), super::markers::exclusions(request));
             RouteAnswer::Json(200, call_as("agent:mark-conversation-unread", Value::Object(input)).await?)
         }
         ("POST", "messages") => {
