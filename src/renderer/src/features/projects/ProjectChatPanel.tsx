@@ -10,6 +10,7 @@ import { taskApproval } from "@codebot/team-client/agent-tasks";
 import { Folder, IconButton, NativeSelect, Spinner, X } from "@codebot/ui";
 import { findModelOption } from "@codebot/ui/components/provider-accounts";
 import type { AgentMessage } from "@codebot/ui/data";
+import { SideQuestionPanel } from "@codebot/ui/features/conversation/SideQuestionPanel";
 import { AgentThreadView } from "@codebot/ui/features/conversation/threads/AgentThreadView";
 import { useText } from "@codebot/ui/text";
 import type { DockviewPanelApi } from "dockview-core";
@@ -34,12 +35,14 @@ import { useTurnTrace } from "../conversation/turn-trace";
 import { agentToConfirm, confirmMessageModels, withOpusRuntime } from "../model-confirm/model-confirm-state";
 import { serverSupportsCapability } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
+import { sideQuestionCommandEntry, withSideQuestionCommand } from "../slash-commands/side-question-command";
 import { createSlashCommandsFor } from "../slash-commands/slash-commands-source";
 import { ProjectModelPicker } from "./ProjectModelPicker";
 import { previewOfAttachment, previewOfFile } from "./project-agent-content";
 import type { ChatPanelParams } from "./project-dock-panels";
 import { ProjectRuntimeNotice } from "./project-provider-use";
 import { FALLBACK_RUNTIME, runtimeOfProfile } from "./project-runtime";
+import { createProjectSideQuestion } from "./project-side-question";
 import { projectSlots } from "./project-slots";
 import { useProjects } from "./projects-context";
 
@@ -522,6 +525,20 @@ function ThreadSurface(props: {
     taskId: props.task?.id,
     serverId: servers.activeServer()?.id ?? LOCAL_SERVER_ID,
   }));
+  const { t } = useText();
+  const sideQuestion = createProjectSideQuestion({
+    agentId: () => props.agentId,
+    taskId: () => props.task?.id,
+    server: () => servers.activeServer(),
+  });
+  const slashCommands = () => {
+    const commands = slash.commands();
+    if (commands === undefined || !sideQuestion.available()) return commands;
+    return withSideQuestionCommand(
+      commands,
+      sideQuestionCommandEntry({ description: t("slash.btw.description"), argumentHint: t("slash.btw.argumentHint") }),
+    );
+  };
   const compactContext = () => {
     const task = props.task;
     const server = servers.activeServer();
@@ -550,69 +567,89 @@ function ThreadSurface(props: {
   return (
     <Show when={profile()}>
       {(agent) => (
-        <div class="project-thread">
-          <AgentThreadView
-            task={props.task}
-            limit={tasks.snapshot(props.agentId)?.limit ?? 1}
-            agent={agent()}
-            agents={agents.agentList()}
-            messages={props.messages}
-            slashCommands={slash.commands()}
-            onSlashScreen={slash.openScreen}
-            onNewChat={props.onNewChat}
-            onCompactContext={compactContext()}
-            draft={props.draft}
-            onDraftChange={props.onDraftChange}
-            onSend={props.onSend}
-            onStop={props.onStop}
-            onOpenLink={(url) => void appPort().openUrl(url)}
-            onPreview={(attachment) =>
-              projects
-                .dock()
-                ?.openContent(
-                  previewOfAttachment(
-                    props.projectId,
-                    { agentId: props.agentId, chatId: props.task?.id ?? null },
-                    attachment,
-                  ),
-                )
-            }
-            onOpenFile={(kind, agentId, path) =>
-              projects
-                .dock()
-                ?.openContent(
-                  previewOfFile(
-                    props.projectId,
-                    { agentId: props.agentId, chatId: props.task?.id ?? null },
-                    { kind, agentId, path },
-                  ),
-                )
-            }
-            onAttachmentAction={() => undefined}
-            approval={props.approval}
-            onRespondApproval={props.onRespondApproval}
-            waitsForAnswer={props.waitsForAnswer}
-            attention={props.attention}
-            stepsAbove={turnSteps.stepsAbove}
-            factsAbove={turnSteps.factsAbove}
-            loadDetailsAbove={(messageId) =>
-              stepDetailsLoader({
-                agentId: props.agentId,
-                turnId: turnSteps.turnIdAbove(messageId),
-                server: servers.activeServer(),
-                hosted: false,
-              })
-            }
-            traceAbove={turnTrace}
-            activeSteps={turnSteps.activeSteps()}
-            stepsOpenByDefault={showAgentSteps()}
-            compactMessageActions={compactMessageActions()}
-            bubbleStyle={bubbleStyle()}
-            onCopyMessage={(message) => {
-              void navigator.clipboard.writeText(message.body).catch(() => actionToast.error(message.body));
-            }}
-          />
-        </div>
+        <>
+          <div class="project-thread">
+            <AgentThreadView
+              task={props.task}
+              limit={tasks.snapshot(props.agentId)?.limit ?? 1}
+              agent={agent()}
+              agents={agents.agentList()}
+              messages={props.messages}
+              slashCommands={slashCommands()}
+              onSlashScreen={slash.openScreen}
+              onNewChat={props.onNewChat}
+              onSideQuestionCommand={sideQuestion.available() ? sideQuestion.command : undefined}
+              onCompactContext={compactContext()}
+              draft={props.draft}
+              onDraftChange={props.onDraftChange}
+              onSend={props.onSend}
+              onStop={props.onStop}
+              onOpenLink={(url) => void appPort().openUrl(url)}
+              onPreview={(attachment) =>
+                projects
+                  .dock()
+                  ?.openContent(
+                    previewOfAttachment(
+                      props.projectId,
+                      { agentId: props.agentId, chatId: props.task?.id ?? null },
+                      attachment,
+                    ),
+                  )
+              }
+              onOpenFile={(kind, agentId, path) =>
+                projects
+                  .dock()
+                  ?.openContent(
+                    previewOfFile(
+                      props.projectId,
+                      { agentId: props.agentId, chatId: props.task?.id ?? null },
+                      { kind, agentId, path },
+                    ),
+                  )
+              }
+              onAttachmentAction={() => undefined}
+              approval={props.approval}
+              onRespondApproval={props.onRespondApproval}
+              waitsForAnswer={props.waitsForAnswer}
+              attention={props.attention}
+              stepsAbove={turnSteps.stepsAbove}
+              factsAbove={turnSteps.factsAbove}
+              loadDetailsAbove={(messageId) =>
+                stepDetailsLoader({
+                  agentId: props.agentId,
+                  turnId: turnSteps.turnIdAbove(messageId),
+                  server: servers.activeServer(),
+                  hosted: false,
+                })
+              }
+              traceAbove={turnTrace}
+              activeSteps={turnSteps.activeSteps()}
+              stepsOpenByDefault={showAgentSteps()}
+              compactMessageActions={compactMessageActions()}
+              bubbleStyle={bubbleStyle()}
+              onCopyMessage={(message) => {
+                void navigator.clipboard.writeText(message.body).catch(() => actionToast.error(message.body));
+              }}
+            />
+          </div>
+          <Show when={sideQuestion.available() && sideQuestion.state().open}>
+            <aside class="project-panel-question">
+              <SideQuestionPanel
+                agent={agent()}
+                bubbleStyle={bubbleStyle()}
+                agents={agents.agentList()}
+                exchanges={sideQuestion.state().exchanges}
+                error={sideQuestion.state().error}
+                draft={sideQuestion.state().draft}
+                focusRequest={sideQuestion.state().focusRequest}
+                onDraftChange={sideQuestion.setDraft}
+                onAsk={sideQuestion.ask}
+                onClosePanel={sideQuestion.close}
+                onOpenLink={(url) => void appPort().openUrl(url)}
+              />
+            </aside>
+          </Show>
+        </>
       )}
     </Show>
   );

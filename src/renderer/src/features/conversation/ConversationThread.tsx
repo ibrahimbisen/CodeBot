@@ -18,6 +18,7 @@ import { useCompactMessageActions } from "../../compact-message-actions-preferen
 import { usePlatform } from "../../platform";
 import { deviceQuoteShortcut, deviceSendShortcut } from "../../send-shortcut-preference";
 import { remoteAgentError } from "../agents/agent-error-text";
+import { sideQuestionCommandEntry, withSideQuestionCommand } from "../slash-commands/side-question-command";
 import { createSlashCommandsFor } from "../slash-commands/slash-commands-source";
 import { useThreadVisualReplyCard } from "./ChatVisualReply";
 import { ConversationBrowserLocation } from "./ConversationBrowserLocation";
@@ -63,6 +64,7 @@ export function ConversationThread() {
     threadVoice,
     sideQuestionAvailable,
     openSideQuestion,
+    askSideQuestionNow,
     threadSearch,
     threadSearchOpen,
     threadSearchQuery,
@@ -217,6 +219,16 @@ export function ConversationThread() {
     const taskId = props.threads?.open?.id;
     return agentId && taskId ? { agentId, taskId, serverId: props.server?.id ?? LOCAL_SERVER_ID } : undefined;
   });
+  const slashCommands = () => {
+    const commands = slash.commands();
+    if (commands === undefined || !sideQuestionAvailable()) return commands;
+    return withSideQuestionCommand(
+      commands,
+      sideQuestionCommandEntry({ description: t("slash.btw.description"), argumentHint: t("slash.btw.argumentHint") }),
+    );
+  };
+  const sideQuestionCommand = (threads: ConversationThreads) =>
+    sideQuestionAvailable() && !threadQueue.editOf(threads.open?.id) ? askSideQuestionNow : undefined;
   const mcpSignInCard = useThreadMcpSignInCard(
     (body) => props.threads?.onSend(body, [], null) ?? Promise.resolve(false),
   );
@@ -269,7 +281,7 @@ export function ConversationThread() {
             messages={shownMessages()}
             skills={installedSkills()}
             skillsLoadFailed={installedSkillsLoadFailed()}
-            slashCommands={slash.commands()}
+            slashCommands={slashCommands()}
             onSlashScreen={slash.openScreen}
             mcpServers={mcpServers()}
             browserTabs={taggableBrowserTabs()}
@@ -317,6 +329,7 @@ export function ConversationThread() {
             context={contextUsageView(current().threads.contextState)}
             onCompactContext={current().threads.onCompactContext}
             onNewChat={current().threads.header.canStartNew ? current().threads.header.onNew : undefined}
+            onSideQuestionCommand={sideQuestionCommand(current().threads)}
             waitsForAnswer={props.prompt !== undefined || props.browserTakeover !== undefined}
             attention={attention()}
             messageCard={(message, quote) =>

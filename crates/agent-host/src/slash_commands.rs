@@ -394,8 +394,13 @@ fn entry(provider: &str, row: &Row, attributed: Attribution, custom: bool) -> Va
     })
 }
 
+/// `/btw` is the app's side question (BTW): the composer asks it, so the provider's own `/btw` (which does not
+/// run outside its terminal) never shows in the list and never goes to the provider.
+const APP_SIDE_QUESTION_COMMAND: &str = "btw";
+
 fn visible(row: &Row) -> bool {
     !row.name.starts_with(HIDDEN_PREFIX)
+        && !row.name.eq_ignore_ascii_case(APP_SIDE_QUESTION_COMMAND)
 }
 
 /// `withHostCommands(provider, entries)`: `/resume` of the app for a provider whose saved chats the app lists.

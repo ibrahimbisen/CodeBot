@@ -151,6 +151,8 @@ function shownInThread(message: AgentMessage): boolean {
 const NEW_CHAT_COMMANDS: ReadonlySet<string> = new Set(["/clear", "/new", "/reset"]);
 /** The command that compacts the chat's context in the app. */
 const COMPACT_COMMAND = "/compact";
+/** `/btw <question>`: the app asks the side question (BTW) instead of sending the text to the agent. */
+const SIDE_QUESTION_COMMAND = /^\/btw(?:\s+([\s\S]*))?$/iu;
 
 export function agentThreadHoldText(task: AgentTask, limit: number, t: TextValue["t"]): string | null {
   if (task.state !== "queued" || task.hold === null) return null;
@@ -239,6 +241,8 @@ export interface AgentThreadViewProps {
   onCompactContext?: (() => Promise<void>) | undefined;
   /** Runs `/clear`, `/new` and `/reset` as an app action (a new chat) instead of sending them to the agent. */
   onNewChat?: (() => void) | undefined;
+  /** Runs `/btw <question>` as the app's side question (BTW). An empty question opens the BTW panel. */
+  onSideQuestionCommand?: ((question: string) => void) | undefined;
   waitsForAnswer?: boolean | undefined;
   attention?: JSX.Element | undefined;
   olderMessages?: AgentThreadOlderMessages | undefined;
@@ -486,6 +490,13 @@ export function AgentThreadView(props: AgentThreadViewProps) {
     if (newChat && NEW_CHAT_COMMANDS.has(command)) {
       props.onDraftChange("");
       newChat();
+      return;
+    }
+    const sideQuestion = props.onSideQuestionCommand;
+    const sideQuestionMatch = (props.draftAttachments ?? []).length === 0 ? SIDE_QUESTION_COMMAND.exec(text) : null;
+    if (sideQuestion && sideQuestionMatch) {
+      props.onDraftChange("");
+      sideQuestion((sideQuestionMatch[1] ?? "").trim());
       return;
     }
     const compact = props.task ? props.onCompactContext : undefined;

@@ -1466,3 +1466,17 @@
 .project-status-sharing .project-status-entry.ui-button {
   flex: 1 1 auto;
 }
+
+.project-panel-body > .project-panel-question {
+  display: flex;
+  width: clamp(240px, 40%, 380px);
+  min-height: 0;
+  flex: 0 0 auto;
+  flex-direction: column;
+  border-inline-start: 1px solid var(--codebot-border);
+}
+
+.project-panel-question > .side-question-panel {
+  min-height: 0;
+  flex: 1 1 auto;
+}
