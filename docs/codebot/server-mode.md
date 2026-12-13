@@ -138,3 +138,46 @@ projects for members is not part of W17.
   localhost).
 - Nextcloud storage as the project folder, and the container lock inside the Docker install.
 - The desktop apps on macOS and Linux, and the mobile app.
+
+## The Mac app (Rust/Tauri)
+
+Since 2026-12-11 the Mac app is the Rust/Tauri app. The Linux engine of the home server and the Windows
+app are still the Electron app. The server parts of the Mac app are in `crates/host` (the host and its Team
+API), `crates/team-webrtc` (the WebRTC peer of the host), `crates/servers` (joined servers) and
+`crates/account` (the account service client).
+
+### The Mac as a server
+
+The Mac answers phones and other computers over WebRTC (Signal and TURN of the home stack). The Team API
+of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
+
+- The base protocol: compatibility, identity, members, invitations, sessions, presence, sign-in with
+  an account ticket, the `/v1/events` socket, and direct messages.
+- Agents and chats: the agent list, status, usage and models, the sidebar layout, conversations and
+  pages, reads, messages, reactions, stop, the queue (read), prompt, approval and takeover answers,
+  pending approvals and prompts, attachments, and message search.
+- Agent administration: create, duplicate, delete, update, the agent picture, memories
+  (`agent-memories-v1`) and routines.
+- Channels (`channel-chats-v1`, `channel-delete-v1`, `channel-picture-v1`, `channel-task-cancel-v1`) with
+  the channel memories and routines.
+- Workflows, the vault, the host settings (time zone, personality, turn limits, Signal home) and the host
+  name.
+
+Each request runs as its team member: a message, a reaction, a prompt answer and a channel command have
+the member as sender, reads are per member, and the agent access levels (Server Settings > Agent access)
+are checked. A member does not see an agent with access "none", or a channel with only such agents, in
+answers or live events.
+
+The Mac does not serve yet (the capability is not listed, so the clients hide the feature): push
+notifications and Live Activities, the browser, remote screen, projects, the file explorer, MCP,
+providers administration, skills, storage, the per-member stores (notification levels, sidebar pins,
+folders), queue edits, threads and tasks.
+
+### The Mac as a client
+
+The Mac joins a server with an invitation link over HTTP(S) only. It cannot yet join a server through
+the account service: that path needs the WebRTC client transport (`team-webrtc-client-transport.ts`),
+which is not ported (`docs/rust-migration/status/gaps.md`, "REMOTE-RTC"). A server of the account
+shows "WebRTC is not available" (`error.remote.webRtcUnavailable`). Because the home server engine has no
+public Team API port, the Mac cannot open the home server engine today. Use the Windows or Linux app, or
+the phone, for that until the transport is ported.

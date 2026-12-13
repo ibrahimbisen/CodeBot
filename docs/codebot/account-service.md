@@ -265,5 +265,16 @@ All tests start the real service and a mock provider. They write `.codebot-build
 
 - Not tested against a real Nextcloud.
 - Push relays for iPhone and Android (APNs and FCM) and the Slack, Discord, Telegram and GitHub connectors need
-  secrets that only the upstream project has. Their routes are not served.
+  secrets that only the upstream project has. Their routes are not served. The Mac app (Rust) also has no push
+  sender for its phones, so phones get no notifications while the app is in the background.
+- TURN over TLS (TCP 5349) in the home stack needs a certificate for the TURN name in `remote/turn-tls/`
+  (see [remote-desktop-setup.md](remote-desktop-setup.md), 2B), or `TURN_TLS_DISABLED=true`.
+
+## The Mac app (Rust)
+
+The Mac app signs in with the same routes as the Electron app: `/v1/auth/oidc/start` and
+`/v1/auth/oidc/exchange` with a loopback redirect (`http://127.0.0.1:<port>/company-sign-in`), then `/v1/me`.
+Mobile Connect uses `/v1/mobile-auth/ticket` and `/v1/mobile-auth/link`, and the host registers with
+`/v2/remote/hosts/register`. The service needs no change for the Mac app. What the Mac serves as a host
+and what it cannot join yet is in [server-mode.md](server-mode.md#the-mac-app-rusttauri).
 - Transfer of host ownership works by email and is not served.
