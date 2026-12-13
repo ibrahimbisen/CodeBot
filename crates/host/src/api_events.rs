@@ -261,10 +261,12 @@ impl Inner {
         tokio::spawn(async move {
             let Some(snapshot) = inner.routes.runtime_snapshot().await else { return };
             let event = json!({ "type": "runtime-snapshot", "snapshot": snapshot });
+            let member = inner.events.lock().iter().find(|client| client.id == id).map(|client| client.member_id.clone());
+            let Some(visible) = member.and_then(|member| inner.member_view(&event, &member)) else { return };
             for client in inner.events.lock().iter() {
                 if client.id == id
                     && client.sender.is_open()
-                    && let Some(payload) = encode_for(&event, &client.capabilities)
+                    && let Some(payload) = encode_for(&visible, &client.capabilities)
                 {
                     client.sender.send_text(payload);
                 }
@@ -280,6 +282,15 @@ impl Inner {
         }
         let conversation =
             matches!(kind, "conversation" | "agent-task-conversation" | "agent-task-conversation-delta");
+        let views: std::collections::HashMap<String, Option<Value>> = self
+            .events
+            .online_members()
+            .into_iter()
+            .map(|member| {
+                let view = self.member_view(event, &member);
+                (member, view)
+            })
+            .collect();
         for client in self.events.lock().iter() {
             if !client.sender.is_open() || member_id.is_some_and(|member| member != client.member_id) {
                 continue;
@@ -294,10 +305,20 @@ impl Inner {
             if kind == "runtime-snapshot" && !snapshots {
                 continue;
             }
-            if let Some(payload) = encode_for(event, &client.capabilities) {
+            let Some(Some(visible)) = views.get(&client.member_id) else { continue };
+            if let Some(payload) = encode_for(visible, &client.capabilities) {
                 client.sender.send_text(payload);
             }
         }
+    }
+
+    /// `#peerView(event, capabilities, blocked)`: the event without the agents that the member cannot see; `None` when
+    /// nothing of it stays.
+    fn member_view(&self, event: &Value, member_id: &str) -> Option<Value> {
+        let member = self.store.lock().member(member_id)?;
+        let Some(blocked) = self.routes.blocked_for(&member) else { return Some(event.clone()) };
+        let visible = crate::api_routes::hidden_view::hidden_agent_view(event, &blocked, 9);
+        (!visible.is_null()).then_some(visible)
     }
 
     /// The `message` listener: one client event. `Err` closes the socket (the `catch` of TS).

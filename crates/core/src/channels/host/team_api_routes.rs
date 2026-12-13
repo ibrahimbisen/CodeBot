@@ -66,6 +66,115 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
         })
     }
 
+    fn call_as<'a>(
+        &'a self,
+        channel: &'a str,
+        payload: Value,
+        caller: &'a codebot_host::api_routes::agents::Caller,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            use codebot_agent_host::{attention, conversation, delivery, lifecycle, reads};
+            let member_id = caller.id.clone();
+            let sender = caller.sender.clone();
+            let owner = caller.owner();
+            let privileged = caller.privileged();
+            fn input<T>(result: codebot_agent_host::error::AgentResult<T>) -> Result<T, ServiceFailure> {
+                result.map_err(|error| ServiceFailure::Input(error.message))
+            }
+            let answer = match channel {
+                "agent:send-message" => {
+                    let mut payload = payload;
+                    let timezone = payload
+                        .as_object_mut()
+                        .and_then(|fields| fields.remove("timezone"))
+                        .and_then(|value| value.as_str().map(str::to_string));
+                    let parsed = input(delivery::parse_send_message(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::startup::ready(&host).await;
+                            delivery::send_message(&host, parsed, sender, timezone, false).await
+                        })
+                        .await
+                }
+                "agent:read-conversation" => {
+                    let agent_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host.run(move |host| async move { conversation::read_for(&host, &agent_id, &member_id) }).await
+                }
+                "agent:read-conversation-page" => {
+                    let page = input(reads::parse_read_conversation_page(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            reads::read_page_for(&host, &page.agent_id, &member_id, &page.anchor, page.limit, &json!({}))
+                        })
+                        .await
+                }
+                "agent:list-conversation-reads" => {
+                    self.host.run(move |host| async move { reads::list_reads(&host, &member_id, &json!({})) }).await
+                }
+                "agent:mark-conversation-read" => {
+                    let (agent_id, through) = input(reads::parse_mark_conversation_read(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            reads::mark_read(&host, &agent_id, &member_id, through.as_deref(), &json!({}))
+                        })
+                        .await
+                }
+                "agent:mark-conversation-unread" => {
+                    let agent_id = payload["agentId"].as_str().unwrap_or_default().to_string();
+                    let from = match payload.get("fromMessageId") {
+                        Some(_) => Some(input(reads::parse_mark_conversation_unread(&payload))?.1),
+                        None => None,
+                    };
+                    self.host
+                        .run(move |host| async move {
+                            reads::mark_unread(&host, &agent_id, &member_id, from.as_deref(), &json!({}))
+                        })
+                        .await
+                }
+                "agent:set-message-reaction" => {
+                    let parsed = input(lifecycle::reaction::parse(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::startup::ready(&host).await;
+                            lifecycle::reaction::set_message_reaction(&host, &parsed, sender).await.map(|()| Value::Null)
+                        })
+                        .await
+                }
+                "agent:respond-to-prompt" => {
+                    let parsed = input(attention::parse_prompt_response(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            attention::respond_to_prompt_as(&host, &parsed, sender, privileged).map(|()| Value::Null)
+                        })
+                        .await
+                }
+                "agent:respond-to-approval" => {
+                    let parsed = input(attention::parse_approval_response(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            attention::respond_to_approval_as(&host, &parsed, owner).map(|()| Value::Null)
+                        })
+                        .await
+                }
+                _ => return self.call(channel, payload).await,
+            };
+            match answer {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) | Err(error) => Err(ServiceFailure::Failed(error.message)),
+            }
+        })
+    }
+
+    fn agent_for_request(&self, request_id: Value) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            self.host
+                .run(move |host| async move { codebot_agent_host::attention::agent_id_for_request(&host, &request_id) })
+                .await
+                .ok()
+                .flatten()
+        })
+    }
+
     fn prepare_attachment(
         &self,
         name: String,

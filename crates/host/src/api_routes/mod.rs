@@ -20,6 +20,7 @@ use crate::texts::{is_fixed_source_text, text};
 
 pub mod agent_view;
 pub mod agents;
+pub mod hidden_view;
 pub mod host_identity;
 pub mod host_settings;
 pub mod vault;
@@ -194,33 +195,87 @@ impl RouteServices {
         member: &MemberSummary,
     ) -> Result<Option<RouteAnswer>, HttpError> {
         let request = RouteRequest::new(front, request, path, query, member);
-        if let Some(answer) = vault::route_vault(&request, self.vault.get()).await? {
+        let view = agent_view::AgentView::new(&request, self.agents.get()).await;
+        require_visible_target(&request, &view)?;
+        let answer = self.route_groups(&request, &view).await?;
+        Ok(answer.map(|answer| match answer {
+            RouteAnswer::Json(status, value) if status < 400 && !view.hidden.is_empty() => {
+                let hidden = |id: &str| view.hidden.contains(id);
+                RouteAnswer::Json(status, hidden_view::hidden_agent_view(&value, &hidden, request.protocol))
+            }
+            other => other,
+        }))
+    }
+
+    /// The groups in the order of `#handle`, for one request and its agent view.
+    async fn route_groups(
+        &self,
+        request: &RouteRequest<'_>,
+        view: &agent_view::AgentView,
+    ) -> Result<Option<RouteAnswer>, HttpError> {
+        let path = request.path;
+        if let Some(answer) = vault::route_vault(request, self.vault.get()).await? {
             return Ok(Some(answer));
         }
-        if let Some(answer) = vault::route_vault_import(&request, self.vault.get()).await? {
+        if let Some(answer) = vault::route_vault_import(request, self.vault.get()).await? {
             return Ok(Some(answer));
         }
-        if let Some(answer) = host_identity::route_host_identity(&request, self.host_identity.get()).await? {
+        if let Some(answer) = host_identity::route_host_identity(request, self.host_identity.get()).await? {
             return Ok(Some(answer));
         }
-        if let Some(answer) = host_settings::route_host_settings(&request, self.host_settings.get()).await? {
+        if let Some(answer) = host_settings::route_host_settings(request, self.host_settings.get()).await? {
             return Ok(Some(answer));
         }
-        if let Some(answer) = agents::route_agents(&request, self.chat_agents.get()).await? {
+        if let Some(answer) = agents::route_agents(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
         if path.starts_with("/v1/workflow") {
-            let view = agent_view::AgentView::new(&request, self.agents.get()).await;
             let workflows = self.workflows.get();
-            if let Some(answer) = workflows::route_workflows(&request, workflows, &view, false).await? {
+            if let Some(answer) = workflows::route_workflows(request, workflows, view, false).await? {
                 return Ok(Some(answer));
             }
-            if let Some(answer) = workflows::route_workflow_folders(&request, workflows, &view).await? {
+            if let Some(answer) = workflows::route_workflow_folders(request, workflows, view).await? {
                 return Ok(Some(answer));
             }
         }
         Ok(None)
     }
+
+    /// The agents that `member` cannot see (`#blockedAgentIds`), as a test for the event filter.
+    pub fn blocked_for(&self, member: &MemberSummary) -> Option<impl Fn(&str) -> bool + '_> {
+        let port = self.agents.get()?;
+        if !port.has_access() || codebot_team::auth::can_administer_server(Some(member.role)) {
+            return None;
+        }
+        let member_id = member.id.clone();
+        let role = match member.role {
+            codebot_team::auth::TeamRole::Owner => "owner",
+            codebot_team::auth::TeamRole::Admin => "admin",
+            _ => "member",
+        };
+        Some(move |agent_id: &str| port.level(&member_id, role, agent_id) == "none")
+    }
+}
+
+/// The check of `#handle` before the routes: an agent of the path (`/v1/agents/<id>`) or of the query (`agentId`,
+/// `botId`) that the member cannot see answers 404.
+fn require_visible_target(request: &RouteRequest<'_>, view: &agent_view::AgentView) -> Result<(), HttpError> {
+    let path_agent = request
+        .path
+        .strip_prefix("/v1/agents/")
+        .and_then(|rest| rest.split('/').next())
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| codebot_team::host::path_identifier(raw, "agentId"))
+        .transpose()?;
+    let query_agents = request
+        .query
+        .iter()
+        .filter(|(key, _)| key == "agentId" || key == "botId")
+        .map(|(_, value)| value.clone());
+    if path_agent.into_iter().chain(query_agents).any(|id| view.hidden.contains(&id)) {
+        return Err(HttpError::new(404, text("error.team.agentNotFound")));
+    }
+    Ok(())
 }
 
 /// `text.slice(0, limit)` in UTF-16 units (a surrogate pair cut in half is dropped, where JS keeps the lone half).

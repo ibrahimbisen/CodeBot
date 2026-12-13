@@ -530,6 +530,30 @@ pub async fn respond_to_prompt(host: &Arc<AgentHost>, input: &PromptResponse) ->
         .map_err(|failure| failure_error(&failure))
 }
 
+/// `service.respondToPrompt(parsed, { sender?, privileged })` of a Team API member (`route-agents.ts`).
+pub fn respond_to_prompt_as(
+    host: &Arc<AgentHost>,
+    input: &PromptResponse,
+    sender: Option<Value>,
+    privileged: bool,
+) -> AgentResult<()> {
+    let responder = PromptResponder { sender, privileged, automatic: false };
+    step(host, |registry, ports| registry.respond_to_prompt(ports, &input.request_id, &input.answers, Some(&responder)))?
+        .map_err(|failure| failure_error(&failure))
+}
+
+/// `service.respondToApproval(parsed, { owner })` of a Team API member (`route-agents.ts`).
+pub fn respond_to_approval_as(host: &Arc<AgentHost>, input: &ApprovalResponse, owner: bool) -> AgentResult<()> {
+    let responder = codebot_runtime::attention_approvals::Responder { owner, phone: None };
+    step(host, |registry, ports| registry.respond_to_approval(ports, &input.request_id, &input.decision, Some(&responder)))?
+        .map_err(|failure| failure_error(&failure))
+}
+
+/// `service.agentIdForRequest(requestId)`.
+pub fn agent_id_for_request(host: &Arc<AgentHost>, request_id: &Value) -> Option<String> {
+    step(host, |registry, _| registry.agent_id_for_request(request_id)).ok().flatten()
+}
+
 /// `service.respondToApproval(parsed)` of the local handler (no responder).
 pub fn respond_to_approval(host: &Arc<AgentHost>, input: &ApprovalResponse) -> AgentResult<()> {
     step(host, |registry, ports| registry.respond_to_approval(ports, &input.request_id, &input.decision, None))?

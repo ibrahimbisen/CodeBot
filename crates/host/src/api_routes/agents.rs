@@ -7,15 +7,17 @@
 //! reads, sending a message (with uploaded attachments), reactions, stop, failure acknowledgement, the queue, prompt
 //! and approval answers (also the phone feedback approval), pending approvals and prompts, and message search.
 //!
-//! Known differences from TS (the owner's phone is the first client): the message sender and the reads are the host
-//! owner's (`conversationSender`), not the member's; agent access levels are not checked (every member may chat);
-//! peer-hidden providers are not filtered; attachment previews and avatars are not served.
+//! The sender of a message, a reaction and a prompt answer, and the read state, are those of the member of the
+//! request (`memberSender(member)`, `member.id`). The agent access levels are checked as in TS
+//! (`requireAgentLevel`, `requireListedAgent`, `requireRequestAgent`).
+use codebot_team::auth::{TeamRole, can_administer_server};
 use codebot_team::error::HttpError;
 use codebot_team::host::{path_identifier, string_field};
 use codebot_team::server::HttpResponse;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
+use super::agent_view::AgentView;
 use super::{RouteAnswer, RouteRequest, ServiceFailure};
 use crate::ports::BoxFuture;
 use crate::texts::text;
@@ -37,10 +39,57 @@ const MIME_TYPE_LIMIT: usize = 255;
 /// `ATTACHMENT_LIMITS.fileBytes`.
 const ATTACHMENT_BYTES_LIMIT: usize = 100 * 1024 * 1024;
 
+/// The member of a request, as the agent service needs it.
+#[derive(Debug, Clone)]
+pub struct Caller {
+    pub id: String,
+    /// `memberSender(member)`.
+    pub sender: Option<Value>,
+    pub role: TeamRole,
+}
+
+impl Caller {
+    pub fn of(member: &codebot_team::store::MemberSummary) -> Self {
+        Self { id: member.id.clone(), sender: member_sender(member), role: member.role }
+    }
+
+    pub fn owner(&self) -> bool {
+        matches!(self.role, TeamRole::Owner)
+    }
+
+    pub fn privileged(&self) -> bool {
+        !matches!(self.role, TeamRole::Member)
+    }
+}
+
+/// `memberSender(member)`: `conversationMessageSender(member.id, member.name?.trim() || member.email || member.username)`.
+pub fn member_sender(member: &codebot_team::store::MemberSummary) -> Option<Value> {
+    let name = member
+        .name
+        .as_deref()
+        .map(codebot_team::js::js_trim)
+        .filter(|name| !name.is_empty())
+        .or(member.email.as_deref().filter(|email| !email.is_empty()))
+        .unwrap_or(&member.username);
+    if member.id.is_empty() || member.id.encode_utf16().count() > 128 {
+        return None;
+    }
+    Some(json!({ "id": member.id, "name": super::js_slice(name, 120) }))
+}
+
 /// The app's agent service for the Team API.
 pub trait TeamAgentApi: Send + Sync {
     /// Runs the local agent channel `channel` (`agent:*`) with the IPC `payload`.
     fn call<'a>(&'a self, channel: &'a str, payload: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    /// Runs `channel` for `caller`: the channels that have a sender or a reader use the member's.
+    fn call_as<'a>(
+        &'a self,
+        channel: &'a str,
+        payload: Value,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    /// `agents.agentIdForRequest(requestId)`.
+    fn agent_for_request(&self, request_id: Value) -> BoxFuture<'_, Option<String>>;
     /// `prepareImportedAttachments([], [{ name, mimeType, bytes }])`: the draft.
     fn prepare_attachment(&self, name: String, mime_type: String, bytes: Vec<u8>)
     -> BoxFuture<'_, Result<Value, ServiceFailure>>;
@@ -97,15 +146,74 @@ fn http(failure: ServiceFailure) -> HttpError {
     failure.into_http()
 }
 
+const OWN_ACTIONS: &[&str] = &["conversation/read", "conversation/unread"];
+const CHAT_ACTIONS: &[&str] = &[
+    "messages",
+    "reactions",
+    "interrupt",
+    "failures/acknowledge",
+    "queue/edit",
+    "queue/cancel",
+    "queue/steer",
+    "queue/update",
+    "queue/reorder",
+];
+
+/// `agentWriteLevel(action)`.
+pub fn agent_write_level(action: &str) -> &'static str {
+    if OWN_ACTIONS.contains(&action) {
+        "view"
+    } else if CHAT_ACTIONS.contains(&action) {
+        "chat"
+    } else {
+        "manage"
+    }
+}
+
+/// `requireListedAgent(agents, agentId)`.
+pub fn require_listed(view: &AgentView, agent_id: &str) -> Result<(), HttpError> {
+    if view.listed.contains(agent_id) {
+        Ok(())
+    } else {
+        Err(HttpError::new(404, text("error.team.agentNotFound")))
+    }
+}
+
+/// `requireVisible(id)`.
+fn require_visible(view: &AgentView, id: Option<&str>) -> Result<(), HttpError> {
+    match id {
+        Some(id) if view.hidden.contains(id) => Err(HttpError::new(404, text("error.team.agentNotFound"))),
+        _ => Ok(()),
+    }
+}
+
+/// `requireRequestAgent(agents.agentIdForRequest(requestId))`.
+async fn require_request_agent(
+    agents: &Arc<dyn TeamAgentApi>,
+    view: &AgentView,
+    request_id: &Value,
+) -> Result<(), HttpError> {
+    let Some(agent_id) = agents.agent_for_request(request_id.clone()).await else { return Ok(()) };
+    if view.level(&agent_id) == "none" {
+        return Err(HttpError::new(404, text("error.team.agentNotFound")));
+    }
+    view.require_level(&agent_id, "chat")
+}
+
 /// The agent routes; `None` when no route matches.
 pub async fn route_agents(
     request: &RouteRequest<'_>,
     agents: Option<&Arc<dyn TeamAgentApi>>,
+    view: &AgentView,
 ) -> Result<Option<RouteAnswer>, HttpError> {
     let Some(agents) = agents else { return Ok(None) };
     let method = request.method;
     let path = request.path;
+    let caller = Caller::of(request.member);
+    let caller = &caller;
     let call = |channel: &'static str, payload: Value| async move { agents.call(channel, payload).await.map_err(http) };
+    let call_as =
+        |channel: &'static str, payload: Value| async move { agents.call_as(channel, payload, caller).await.map_err(http) };
 
     // Collection routes.
     match (method, path) {
@@ -125,13 +233,15 @@ pub async fn route_agents(
             return Ok(Some(RouteAnswer::Json(200, call("agent:list-models", Value::Null).await?)));
         }
         ("GET", "/v1/agents/conversation-reads") => {
-            return Ok(Some(RouteAnswer::Json(200, call("agent:list-conversation-reads", Value::Null).await?)));
+            return Ok(Some(RouteAnswer::Json(200, call_as("agent:list-conversation-reads", Value::Null).await?)));
         }
         ("GET", "/v1/sidebar-layout") => {
             return Ok(Some(RouteAnswer::Json(200, call("agent:get-sidebar-layout", Value::Null).await?)));
         }
         ("POST", "/v1/sidebar-layout/actions") => {
             let body = request.body()?;
+            require_visible(view, body.get("agentId").and_then(Value::as_str))?;
+            require_visible(view, body.get("beforeAgentId").and_then(Value::as_str))?;
             return Ok(Some(RouteAnswer::Json(200, call("agent:mutate-sidebar-layout", Value::Object(body)).await?)));
         }
         ("GET", "/v1/messages/search") => {
@@ -150,11 +260,10 @@ pub async fn route_agents(
         }
         ("POST", "/v1/prompts/respond") => {
             let body = request.body()?;
-            let input = json!({
-                "requestId": request_id(body.get("requestId"))?,
-                "answers": body.get("answers").cloned().unwrap_or(Value::Null),
-            });
-            call("agent:respond-to-prompt", input).await?;
+            let id = request_id(body.get("requestId"))?;
+            require_request_agent(agents, view, &id).await?;
+            let input = json!({ "requestId": id, "answers": body.get("answers").cloned().unwrap_or(Value::Null) });
+            call_as("agent:respond-to-prompt", input).await?;
             return Ok(Some(RouteAnswer::Empty(204)));
         }
         ("POST", "/v1/approvals/respond") => {
@@ -163,8 +272,10 @@ pub async fn route_agents(
                 Some(decision @ ("accept" | "decline")) => decision.to_string(),
                 _ => return Err(HttpError::new(400, "approval decision is invalid.")),
             };
-            let input = json!({ "requestId": request_id(body.get("requestId"))?, "decision": decision });
-            call("agent:respond-to-approval", input).await?;
+            let id = request_id(body.get("requestId"))?;
+            require_request_agent(agents, view, &id).await?;
+            let input = json!({ "requestId": id, "decision": decision });
+            call_as("agent:respond-to-approval", input).await?;
             return Ok(Some(RouteAnswer::Empty(204)));
         }
         ("POST", "/v1/browser-takeovers/respond") => {
@@ -173,7 +284,9 @@ pub async fn route_agents(
                 Some(decision @ ("complete" | "cancel")) => decision.to_string(),
                 _ => return Err(HttpError::new(400, "browser takeover decision is invalid.")),
             };
-            let input = json!({ "requestId": request_id(body.get("requestId"))?, "decision": decision });
+            let id = request_id(body.get("requestId"))?;
+            require_request_agent(agents, view, &id).await?;
+            let input = json!({ "requestId": id, "decision": decision });
             call("agent:respond-to-browser-takeover", input).await?;
             return Ok(Some(RouteAnswer::Empty(204)));
         }
@@ -183,6 +296,11 @@ pub async fn route_agents(
             }
             let body = request.body()?;
             let agent_id = string_field(&body, "agentId", false, 128)?;
+            if view.hidden.contains(&agent_id) {
+                return Err(HttpError::new(404, text("error.team.agentNotFound")));
+            }
+            require_listed(view, &agent_id)?;
+            view.require_level(&agent_id, "chat")?;
             let input = json!({ "agentId": agent_id, "requestId": request_id(body.get("requestId"))? });
             let approval = call("agent:read-pending-approval", input).await?;
             if approval.is_null() {
@@ -195,7 +313,20 @@ pub async fn route_agents(
                 return Err(HttpError::new(400, text("error.team.pendingPromptsUnsupported")));
             }
             let prompts = call("agent:list-pending-prompts", Value::Null).await?;
-            return Ok(Some(RouteAnswer::Json(200, json!({ "prompts": prompts }))));
+            let shown: Vec<Value> = prompts
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|prompt| {
+                    prompt.get("agentId").and_then(Value::as_str).is_some_and(|agent_id| {
+                        view.listed.contains(agent_id)
+                            && !view.hidden.contains(agent_id)
+                            && super::agent_view::rank(&view.level(agent_id)) > 0
+                    })
+                })
+                .cloned()
+                .collect();
+            return Ok(Some(RouteAnswer::Json(200, json!({ "prompts": shown }))));
         }
         ("POST", "/v1/agent-approvals/send-phone-feedback") => {
             if !request.has("phone-feedback-v1") {
@@ -234,24 +365,43 @@ pub async fn route_agents(
         return Ok(None);
     }
     let agent_id = path_identifier(raw_id, "agentId")?;
+    let known = matches!(
+        (method, action),
+        ("GET", "conversation" | "conversation-page" | "queue" | "usage")
+            | ("POST", "conversation/read" | "conversation/unread" | "messages" | "reactions" | "interrupt")
+            | ("POST", "failures/acknowledge")
+            | ("PATCH", "")
+    );
+    if !known {
+        return Ok(None);
+    }
+    if method != "GET" {
+        view.require_level(&agent_id, agent_write_level(action))?;
+    }
     let answer = match (method, action) {
-        ("GET", "conversation") => RouteAnswer::Json(200, call("agent:read-conversation", json!(agent_id)).await?),
+        ("GET", "conversation") => {
+            require_listed(view, &agent_id)?;
+            RouteAnswer::Json(200, call_as("agent:read-conversation", json!(agent_id)).await?)
+        }
         ("GET", "conversation-page") => {
+            require_listed(view, &agent_id)?;
             let input = json!({ "agentId": agent_id, "anchor": page_anchor(request)?, "limit": page_limit(request)? });
-            RouteAnswer::Json(200, call("agent:read-conversation-page", input).await?)
+            RouteAnswer::Json(200, call_as("agent:read-conversation-page", input).await?)
         }
         ("POST", "conversation/read") => {
             let body = request.body()?;
+            require_listed(view, &agent_id)?;
             let through = body.get("throughMessageId").cloned().unwrap_or(Value::Null);
             let input = json!({ "agentId": agent_id, "throughMessageId": through });
-            RouteAnswer::Json(200, call("agent:mark-conversation-read", input).await?)
+            RouteAnswer::Json(200, call_as("agent:mark-conversation-read", input).await?)
         }
         ("POST", "conversation/unread") => {
             let body = request.body()?;
+            require_listed(view, &agent_id)?;
             let mut input = Map::new();
             input.insert("agentId".into(), json!(agent_id));
             copy(&mut input, &body, "fromMessageId");
-            RouteAnswer::Json(200, call("agent:mark-conversation-unread", Value::Object(input)).await?)
+            RouteAnswer::Json(200, call_as("agent:mark-conversation-unread", Value::Object(input)).await?)
         }
         ("POST", "messages") => {
             let body = request.body()?;
@@ -266,7 +416,8 @@ pub async fn route_agents(
             input.insert("replyToMessageId".into(), body.get("replyToMessageId").cloned().unwrap_or(Value::Null));
             copy(&mut input, &body, "clientMessageId");
             copy(&mut input, &body, "taskId");
-            RouteAnswer::Json(202, call("agent:send-message", Value::Object(input)).await?)
+            copy(&mut input, &body, "timezone");
+            RouteAnswer::Json(202, call_as("agent:send-message", Value::Object(input)).await?)
         }
         ("POST", "reactions") => {
             let body = request.body()?;
@@ -274,7 +425,8 @@ pub async fn route_agents(
             input.insert("agentId".into(), json!(agent_id));
             input.insert("messageId".into(), json!(string_field(&body, "messageId", false, 128)?));
             input.insert("emoji".into(), body.get("emoji").cloned().unwrap_or(Value::Null));
-            call("agent:set-message-reaction", Value::Object(input)).await?;
+            require_listed(view, &agent_id)?;
+            call_as("agent:set-message-reaction", Value::Object(input)).await?;
             RouteAnswer::Empty(204)
         }
         ("POST", "interrupt") => {
@@ -293,6 +445,11 @@ pub async fn route_agents(
         ("GET", "usage") => RouteAnswer::Json(200, call("agent:get-usage", json!(agent_id)).await?),
         ("PATCH", "") => {
             let mut body = request.body()?;
+            if body.get("access").and_then(Value::as_str) == Some("full")
+                && !can_administer_server(Some(request.member.role))
+            {
+                return Err(HttpError::new(403, text("error.host.borrowMemberFullAccess")));
+            }
             body.insert("agentId".into(), json!(agent_id));
             RouteAnswer::Json(200, call("agent:update", Value::Object(body)).await?)
         }
