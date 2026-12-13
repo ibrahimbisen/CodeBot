@@ -110,6 +110,20 @@ export TMPDIR="$WORK"
 export PATH="$HOME/.cargo/bin:$HOME/.bun/bin:$HOME/.nvm/versions/node/v24.22.2/bin:$CARGO_HOME/bin:$PATH"
 export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO_ROOT/rust-toolchain.toml")"
 [ -n "$RUSTUP_TOOLCHAIN" ] || die "No channel in rust-toolchain.toml."
+# Xcode 27.2's linker writes broken binaries ("mis-aligned LINKEDIT string pool"), so use the Command Line Tools
+# by default. MAC_LOCAL_USE_XCODE=1 keeps the caller's DEVELOPER_DIR / xcode-select. System xcode-select is untouched.
+if [ "${MAC_LOCAL_USE_XCODE:-0}" != 1 ] && [ -d /Library/Developer/CommandLineTools ]; then
+  export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+fi
+TOOLCHAIN="$(xcrun --find ld 2>/dev/null || echo unknown) ($(xcrun ld -v 2>&1 | head -n1 || true))"
+echo "Toolchain: DEVELOPER_DIR=${DEVELOPER_DIR:-<xcode-select>} linker=$TOOLCHAIN"
+# Clear the cargo cache when it was built by another toolchain.
+mkdir -p "$TARGET"
+if [ "$(cat "$TARGET/.toolchain" 2>/dev/null || true)" != "$TOOLCHAIN" ]; then
+  echo "Toolchain changed: clearing $TARGET"
+  rm -rf "$TARGET/app" "$TARGET/velm"
+  printf '%s\n' "$TOOLCHAIN" > "$TARGET/.toolchain"
+fi
 NICE=(nice -n 10)
 
 # ---- step timing ------------------------------------------------------------------------------------------------
