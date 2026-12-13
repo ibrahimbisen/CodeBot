@@ -215,7 +215,7 @@ impl ClaudeAgentClient {
     }
 
     /// `#probeOptionsEffect`: the options of a query that only asks questions (no thread, nothing saved).
-    fn probe_options(&self) -> (J, Vec<(String, String)>) {
+    pub(super) fn probe_options(&self) -> (J, Vec<(String, String)>) {
         let inner = &self.inner;
         let host = &inner.host;
         let user_setup = host.user_setup();

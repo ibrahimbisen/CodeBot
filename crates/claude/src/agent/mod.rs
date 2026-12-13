@@ -1,4 +1,5 @@
 mod codebot_tools;
+mod lock_gate;
 mod probe;
 mod processes;
 mod stored_sign_in;
@@ -354,6 +355,8 @@ pub(crate) struct Runtime {
     pub stream_thinking_blocks: Vec<(i64, String)>,
     pub slash_commands: ClaudeSessionCommands,
     pub host_plugins: HostPlugins,
+    /// The folder lock of the thread (`lockPlan.context`), `None` without a lock.
+    pub lock_gate: Option<Arc<lock_gate::LockGate>>,
 }
 
 pub(crate) struct State {
@@ -645,7 +648,7 @@ impl ClaudeAgentClient {
         turn::resolve_server_request(&self.inner, id, Err((code, message.to_string())));
     }
 
-    async fn thread_plan(&self, thread_id: &str, config: &ThreadConfig, resume: bool) -> ThreadPlan {
+    async fn thread_plan(&self, thread_id: &str, config: &ThreadConfig, resume: bool, lock: Option<&lock_gate::LockPlan>) -> ThreadPlan {
         let inner = &self.inner;
         let host = &inner.host;
         let (applied_effort, ultracode, on_api_key, sdk_model) = {
@@ -812,11 +815,26 @@ impl ClaudeAgentClient {
         if !flag_settings.is_empty() {
             entries.push(("settings", j(Value::Object(flag_settings))));
         }
-        // Workspace only (and a folder lock, whose own plan is not ported): Claude's OS sandbox for its commands, with
-        // writes only in the agent's folders and the temporary folders (`claudeWorkspaceSandbox`), and only managed
-        // hooks (`CLAUDE_WORKSPACE_MANAGED_SETTINGS`).
-        if (config.workspace_only || config.folder_lock.is_some()) && !config.profile_generation {
-            entries.push(("sandbox", j(options::workspace_sandbox(&config.additional_directories, &config.excluded_folders))));
+        // Workspace only: Claude's OS sandbox for its commands, with writes only in the agent's folders and the
+        // temporary folders (`claudeWorkspaceSandbox`), or the sandbox of the folder lock (`claudeLockSandbox`, none
+        // when the commands ask the user), the PreToolUse hooks of the workspace or of the lock, and only managed hooks
+        // (`CLAUDE_WORKSPACE_MANAGED_SETTINGS`).
+        let sandbox = match lock {
+            Some(plan) => plan.sandbox.clone(),
+            None if config.workspace_only && !config.profile_generation => {
+                Some(options::workspace_sandbox(&config.additional_directories, &config.excluded_folders))
+            }
+            None => None,
+        };
+        if let Some(sandbox) = sandbox {
+            entries.push(("sandbox", j(sandbox)));
+        }
+        if config.workspace_only && !config.profile_generation {
+            let hook = match lock {
+                Some(_) => json!({ "PreToolUse": [{ "hookCallbackIds": [lock_gate::LOCK_HOOK] }] }),
+                None => json!({ "PreToolUse": [{ "matcher": "Write|Edit|MultiEdit|NotebookEdit", "hookCallbackIds": [lock_gate::WORKSPACE_HOOK] }] }),
+            };
+            entries.push(("hooks", j(hook)));
             entries.push(("managedSettings", j(json!({ "allowManagedHooksOnly": true }))));
         }
         entries.push(("mcpServers", J::Obj(inline_servers)));
@@ -921,7 +939,8 @@ impl ClaudeAgentClient {
     }
 
     async fn start_thread(&self, thread_id: &str, config: ThreadConfig, resume: bool) -> Result<(), ClaudeFailure> {
-        let plan = self.thread_plan(thread_id, &config, resume).await;
+        let lock = self.lock_plan(&config).await?;
+        let plan = self.thread_plan(thread_id, &config, resume, lock.as_ref()).await;
         let spawn = spawn_plan::plan(&plan.options, &plan.process_env).map_err(other)?;
         if !self.running() {
             return Err(other("Claude Agent SDK is not running."));
@@ -971,6 +990,7 @@ impl ClaudeAgentClient {
                 stream_thinking_blocks: Vec::new(),
                 slash_commands: ClaudeSessionCommands::default(),
                 host_plugins: plan.host_plugins,
+                lock_gate: lock.map(|plan| plan.gate),
                 config,
             };
             state.released.remove(thread_id);

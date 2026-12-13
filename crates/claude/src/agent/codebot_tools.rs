@@ -248,6 +248,19 @@ pub(crate) async fn handle(
     Ok(server(name, tools, handler).handle(message).await)
 }
 
+/// A server request of the thread to the app (an approval), which the CLI's control request `control_id` waits for.
+/// The request is cancelled when the CLI stops waiting ([`cancel`]).
+pub(crate) async fn ask_app(inner: &Arc<Inner>, control_id: &str, method: &str, params: Value) -> Answer {
+    let id = new_uuid();
+    let (sender, receiver) = oneshot::channel();
+    lock(&inner.server_requests.waiting).insert(id.clone(), sender);
+    lock(&inner.server_requests.by_control).insert(control_id.to_string(), id.clone());
+    let _ = inner.emitter.0.send(AgentEvent::Request { id, method: method.to_string(), params });
+    let answer = receiver.await;
+    lock(&inner.server_requests.by_control).remove(control_id);
+    answer.unwrap_or_else(|_| Err((-32000, "The request stopped before the app answered.".into())))
+}
+
 /// The app answered an `item/tool/call`.
 pub(crate) fn resolve(inner: &Inner, id: &str, answer: Answer) {
     if let Some(sender) = lock(&inner.server_requests.waiting).remove(id) {

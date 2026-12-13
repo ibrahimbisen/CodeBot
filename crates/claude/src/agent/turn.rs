@@ -1520,36 +1520,71 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
     let state = inner.lock();
     let Some(rt) = state.threads.get(thread_id).filter(|rt| rt.serial == serial) else { return };
     let query = rt.query.clone();
-    let profile_generation = rt.config.profile_generation;
-    let workspace = (rt.config.workspace_only || rt.config.folder_lock.is_some()).then(|| {
-        (rt.config.cwd.clone(), rt.config.additional_directories.clone(), rt.config.excluded_folders.clone())
-    });
+    let config = rt.config.clone();
+    let gate = rt.lock_gate.clone();
+    let turn_id = rt.active_turn.as_ref().map(|turn| turn.id.clone());
     drop(state);
     let request = &call.request;
     let answer = match call.subtype.as_str() {
         "can_use_tool" => {
             let tool_use_id = request.get("tool_use_id").cloned().unwrap_or(Value::Null);
-            let tool = s(request, "tool_name").unwrap_or("");
+            let tool = s(request, "tool_name").unwrap_or("").to_string();
             let input = request.get("input").cloned().unwrap_or(Value::Null);
-            // Workspace only: a write in an excluded folder or outside the agent's folders is refused (TS asks the user
-            // for the second one; the Rust host has no write approval yet).
-            let refused = workspace.as_ref().and_then(|(cwd, roots, excluded)| {
-                if let Some(path) = super::options::write_in_excluded(tool, &input, cwd, excluded) {
-                    return Some(format!("Workspace only: the user excluded the folder that holds {path}. Do not write there."));
+            let allow = json!({"behavior": "allow", "updatedInput": input, "toolUseID": tool_use_id});
+            let refuse = |message: String| json!({"behavior": "deny", "message": message, "toolUseID": tool_use_id});
+            let item_id = tool_use_id.as_str().map(str::to_string).unwrap_or_else(super::new_uuid);
+            let turn = turn_id.clone().unwrap_or_else(super::new_uuid);
+            let mut approval: Option<(&str, Value, &str)> = None;
+            if config.profile_generation {
+                query.respond(&call.request_id, Ok(refuse("Profile generation has no tools.".into())));
+                return;
+            }
+            if gate.as_ref().is_some_and(|gate| gate.shell == super::lock_gate::Shell::Ask) && super::lock_gate::is_shell_tool(&tool) {
+                let command = input.get("command").and_then(Value::as_str).map_or(Value::Null, |command| json!(command));
+                approval = Some((
+                    "item/commandExecution/requestApproval",
+                    json!({"threadId": thread_id, "turnId": turn, "itemId": item_id, "command": command, "reason": source_text("error.lock.commandAsk", &[])}),
+                    "The user did not allow this command.",
+                ));
+            } else if config.workspace_only {
+                if let Some(path) = super::options::write_in_excluded(&tool, &input, &config.cwd, &config.excluded_folders) {
+                    query.respond(&call.request_id, Ok(refuse(super::lock_gate::excluded_write_message(&path))));
+                    return;
                 }
-                super::options::write_outside_roots(tool, &input, cwd, roots).map(|path| {
-                    format!("Workspace only: {path} is outside the agent's workspace, the shared folder, the folders the user gave it and the temporary folders.")
-                })
+                if let Some(path) = super::options::write_outside_roots(&tool, &input, &config.cwd, &config.additional_directories) {
+                    approval = Some((
+                        "item/fileChange/requestApproval",
+                        json!({"threadId": thread_id, "turnId": turn, "itemId": item_id, "reason": source_text("status.agent.claudeWriteOutside", &[("path", path)])}),
+                        "The user did not allow this write outside the workspace.",
+                    ));
+                }
+            }
+            let Some((method, params, refused)) = approval else {
+                query.respond(&call.request_id, Ok(allow));
+                return;
+            };
+            let refused = refuse(refused.to_string());
+            let inner = inner.clone();
+            let thread_id = thread_id.to_string();
+            let request_id = call.request_id.clone();
+            let method = method.to_string();
+            tokio::spawn(async move {
+                person_requests(&inner, &thread_id, turn_id.as_deref(), 1);
+                let answer = super::codebot_tools::ask_app(&inner, &request_id, &method, params).await;
+                person_requests(&inner, &thread_id, turn_id.as_deref(), -1);
+                let accepted = answer.as_ref().is_ok_and(|result| result.get("decision").and_then(Value::as_str) == Some("accept"));
+                query.respond(&request_id, Ok(if accepted { allow } else { refused }));
             });
-            if profile_generation {
-                Ok(json!({"behavior": "deny", "message": "Profile generation has no tools.", "toolUseID": tool_use_id}))
-            } else if let Some(message) = refused {
-                Ok(json!({"behavior": "deny", "message": message, "toolUseID": tool_use_id}))
-            } else {
-                Ok(json!({"behavior": "allow", "updatedInput": request.get("input").cloned().unwrap_or(Value::Null), "toolUseID": tool_use_id}))
+            return;
+        }
+        "hook_callback" => {
+            let input = request.get("input").cloned().unwrap_or(Value::Null);
+            match (s(request, "callback_id").unwrap_or(""), &gate) {
+                (super::lock_gate::LOCK_HOOK, Some(gate)) => Ok(gate.hook(&input)),
+                (super::lock_gate::WORKSPACE_HOOK, _) => Ok(super::lock_gate::workspace_hook(&config, &input)),
+                (other, _) => Err(format!("No hook callback found for ID: {}", if other.is_empty() { "undefined" } else { other })),
             }
         }
-        "hook_callback" => Err(format!("No hook callback found for ID: {}", s(request, "callback_id").unwrap_or("undefined"))),
         "elicitation" => Ok(json!({"action": "decline"})),
         "mcp_message" => {
             let config = inner.lock().threads.get(thread_id).map(|rt| rt.config.clone());
@@ -1568,6 +1603,16 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
         other => Err(format!("Unsupported control request subtype: {other}")),
     };
     query.respond(&call.request_id, answer);
+}
+
+/// `#awaitPerson`: the active turn waits for the user while an approval is open.
+fn person_requests(inner: &Inner, thread_id: &str, turn_id: Option<&str>, change: i64) {
+    let mut state = inner.lock();
+    let Some(turn) = state.threads.get_mut(thread_id).and_then(|rt| rt.active_turn.as_mut()) else { return };
+    if Some(turn.id.as_str()) != turn_id {
+        return;
+    }
+    turn.person_requests = if change < 0 { turn.person_requests.saturating_sub(1) } else { turn.person_requests + 1 };
 }
 
 fn cancel_control(inner: &Inner, id: &str) {
