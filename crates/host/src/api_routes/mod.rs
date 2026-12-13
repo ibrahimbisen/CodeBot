@@ -102,6 +102,11 @@ impl<'a> RouteRequest<'a> {
         self.capabilities.contains(capability)
     }
 
+    /// A request header (any case).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.request.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
+    }
+
     /// The raw body (an upload); `None` when it was larger than the server reads.
     pub fn raw_body(&self) -> Option<&[u8]> {
         self.request.body.as_deref()
@@ -156,6 +161,13 @@ impl RouteServices {
     /// `options.agents`: the chat routes of the agents (conversation, messages, answers, attachments).
     pub fn set_chat_agents(&self, agents: Arc<dyn agents::TeamAgentApi>) {
         let _ = self.chat_agents.set(agents);
+    }
+
+    /// `context.claimAgents(agentIds)`: the member gets `manage` on the new agents.
+    pub fn claim_agents(&self, member_id: &str, agent_ids: &[String]) {
+        if let Some(port) = self.agents.get() {
+            port.claim(member_id, agent_ids);
+        }
     }
 
     /// `agents.getRuntimeSnapshot()` for the event sockets (none without the agent service).
@@ -226,7 +238,7 @@ impl RouteServices {
         if let Some(answer) = host_settings::route_host_settings(request, self.host_settings.get()).await? {
             return Ok(Some(answer));
         }
-        if let Some(answer) = agents::route_agents(request, self.chat_agents.get(), view).await? {
+        if let Some(answer) = agents::route_agents(request, self.chat_agents.get(), view, self).await? {
             return Ok(Some(answer));
         }
         if path.starts_with("/v1/workflow") {

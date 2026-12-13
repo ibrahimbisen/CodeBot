@@ -53,6 +53,7 @@ pub(super) struct AppHost(pub(super) Arc<HostApp>);
 /// status as `host:event` to every app window (`forwardHostStatus`), and stopped at the shutdown.
 /// The services of the Team API route groups (owner SRV3).
 pub mod team_api_routes;
+mod team_routes;
 
 pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
     let shared = context.shared(|context| {
@@ -66,7 +67,8 @@ pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
         let app = HostApp::with_options(&context.user_data, context.services.clone(), Some(on_status), options);
         app.bind();
         // The services of the Team API route groups (`options.vault`, `options.admin`, ...).
-        app.team_api().install_routes(|routes| team_api_routes::install(context, routes));
+        let store = app.team_api().store();
+        app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store));
         let stopping = Arc::clone(&app);
         context.on_shutdown(TEARDOWN_ORDER, "host", move || async move { stopping.shutdown().await });
         AppHost(app)

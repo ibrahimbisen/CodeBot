@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { source } from "../../../packages/i18n/src/messages/en/source";
 
 export const PREFIXES = [
+  "error.agent.",
   "error.app.",
   "error.auth.",
   "error.backend.",

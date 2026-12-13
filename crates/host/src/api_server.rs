@@ -194,6 +194,11 @@ impl LoopbackTeamApi {
         self.inner.refresh_front_config();
     }
 
+    /// The team store of the server.
+    pub fn store(&self) -> SharedTeamStore {
+        self.inner.store.clone()
+    }
+
     /// `#servedCapabilities`: what the server advertises now (the chat store and the installed route groups).
     pub fn served_capabilities(&self) -> HashSet<String> {
         served_capabilities(self.inner.chat.get().is_some(), &self.inner.routes)

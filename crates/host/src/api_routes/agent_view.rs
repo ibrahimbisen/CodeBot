@@ -39,6 +39,8 @@ pub trait TeamAgents: Send + Sync {
     fn has_access(&self) -> bool;
     /// `agentAccessLevel(access.levels(serverId), member, agentId)`.
     fn level(&self, member_id: &str, role: &str, agent_id: &str) -> String;
+    /// `agentAccess.claimAgents(serverId, agentIds, memberId)`: a failure is logged, as in TS.
+    fn claim(&self, _member_id: &str, _agent_ids: &[String]) {}
 }
 
 /// `FROZEN_PROVIDERS` of `provider-visibility.ts`: the providers a peer of an older protocol knows.

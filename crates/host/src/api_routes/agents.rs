@@ -7,6 +7,10 @@
 //! reads, sending a message (with uploaded attachments), reactions, stop, failure acknowledgement, the queue, prompt
 //! and approval answers (also the phone feedback approval), pending approvals and prompts, and message search.
 //!
+//! Also served: agent creation (`POST /v1/agents`, the creator gets `manage`, a member's agent gets workspace access),
+//! duplicate, delete (owner or admin), the agent picture (`PUT|DELETE|GET /v1/agents/<id>/avatar`), the memories
+//! (`route-agent-memories.ts`, with the `agent-memories-v1` pages) and the routines (`route-agent-routines.ts`).
+//!
 //! The sender of a message, a reaction and a prompt answer, and the read state, are those of the member of the
 //! request (`memberSender(member)`, `member.id`). The agent access levels are checked as in TS
 //! (`requireAgentLevel`, `requireListedAgent`, `requireRequestAgent`).
@@ -95,6 +99,8 @@ pub trait TeamAgentApi: Send + Sync {
     -> BoxFuture<'_, Result<Value, ServiceFailure>>;
     /// `discardDraftAttachment(id)`.
     fn discard_attachment(&self, id: String) -> BoxFuture<'_, Result<(), ServiceFailure>>;
+    /// `agents.resolveAvatar(agentId)`: `{ path, mimeType, version }` of the uploaded picture.
+    fn resolve_avatar(&self, agent_id: String) -> BoxFuture<'_, Option<Value>>;
     /// `mailbox.resolveAttachment(id)`: `{ path, mimeType, name }`.
     fn resolve_attachment(&self, id: String) -> BoxFuture<'_, Result<Option<Value>, ServiceFailure>>;
     /// `respondToApproval({ requestId, decision: "accept" }, { owner, phone })` (phone feedback).
@@ -205,6 +211,7 @@ pub async fn route_agents(
     request: &RouteRequest<'_>,
     agents: Option<&Arc<dyn TeamAgentApi>>,
     view: &AgentView,
+    routes: &super::RouteServices,
 ) -> Result<Option<RouteAnswer>, HttpError> {
     let Some(agents) = agents else { return Ok(None) };
     let method = request.method;
@@ -341,6 +348,21 @@ pub async fn route_agents(
             return Ok(Some(RouteAnswer::Empty(204)));
         }
         ("POST", "/v1/attachments") => return upload(request, agents).await.map(Some),
+        ("POST", "/v1/agents") => {
+            let body = request.body()?;
+            let welcome = request.has("agent-welcome-v1");
+            let input = json!({ "input": Value::Object(body), "welcome": welcome });
+            let agent = call_as("agent:create", input).await?;
+            if let Some(agent_id) = agent.get("id").and_then(Value::as_str) {
+                routes.claim_agents(&caller.id, &[agent_id.to_string()]);
+            }
+            return Ok(Some(RouteAnswer::Json(201, agent)));
+        }
+        ("POST", MEMORIES_PAGE_ROUTE | MEMORY_SELECTION_PAGE_ROUTE | MEMORY_INCLUSION_ROUTE)
+            if request.has(MEMORIES_CAPABILITY) =>
+        {
+            return memory_page(request, agents, view).await.map(Some);
+        }
         _ => {}
     }
 
@@ -369,14 +391,21 @@ pub async fn route_agents(
         (method, action),
         ("GET", "conversation" | "conversation-page" | "queue" | "usage")
             | ("POST", "conversation/read" | "conversation/unread" | "messages" | "reactions" | "interrupt")
-            | ("POST", "failures/acknowledge")
-            | ("PATCH", "")
-    );
+            | ("POST", "failures/acknowledge" | "duplicate")
+            | ("PATCH" | "DELETE", "")
+            | ("GET" | "PUT" | "DELETE", "avatar")
+            | ("GET" | "POST" | "DELETE", "memories")
+            | ("GET" | "POST", "routines")
+    ) || memory_target(method, action).is_some()
+        || routine_target(method, action).is_some();
     if !known {
         return Ok(None);
     }
-    if method != "GET" {
+    if method != "GET" && !(method == "DELETE" && action.is_empty()) {
         view.require_level(&agent_id, agent_write_level(action))?;
+    }
+    if let Some(answer) = agent_admin(request, agents, routes, caller, &agent_id, action).await? {
+        return Ok(Some(answer));
     }
     let answer = match (method, action) {
         ("GET", "conversation") => {
@@ -511,4 +540,290 @@ async fn download(agents: &Arc<dyn TeamAgentApi>, id: String) -> Result<RouteAns
         ("content-disposition".to_string(), format!("attachment; filename*=UTF-8''{encoded}")),
     ];
     Ok(RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None }))
+}
+
+/// `AGENT_MEMORIES_CAPABILITY` and its routes.
+const MEMORIES_CAPABILITY: &str = "agent-memories-v1";
+const MEMORIES_PAGE_ROUTE: &str = "/v1/agent-memories/page";
+const MEMORY_SELECTION_PAGE_ROUTE: &str = "/v1/agent-memories/selection";
+const MEMORY_INCLUSION_ROUTE: &str = "/v1/agent-memories/inclusion";
+/// `AGENT_MEMORIES_PAGE_SIZE`.
+const MEMORIES_PAGE_SIZE: usize = 256;
+/// `INPUT_LIMITS.agentMemoryText`.
+const MEMORY_TEXT_LIMIT: usize = 500;
+/// `AVATAR_IMAGE_LIMITS.storedBytes`.
+const AVATAR_BYTES_LIMIT: usize = 512 * 1024;
+/// `AVATAR_MIME_TYPES`.
+const AVATAR_MIME_TYPES: &[&str] = &["image/png", "image/jpeg", "image/webp"];
+
+/// `memories/<memoryId>` with PATCH or DELETE.
+fn memory_target<'a>(method: &str, action: &'a str) -> Option<&'a str> {
+    let id = action.strip_prefix("memories/").filter(|id| !id.is_empty() && !id.contains('/'))?;
+    matches!(method, "PATCH" | "DELETE").then_some(id)
+}
+
+/// `^routines/([^/]+)(?:/(test|runs))?$` with its method.
+fn routine_target<'a>(method: &str, action: &'a str) -> Option<(&'a str, &'a str)> {
+    let rest = action.strip_prefix("routines/")?;
+    let (id, tail) = rest.split_once('/').unwrap_or((rest, ""));
+    if id.is_empty() {
+        return None;
+    }
+    match (method, tail) {
+        ("PATCH" | "DELETE", "") | ("POST", "test") | ("GET", "runs") => Some((id, tail)),
+        _ => None,
+    }
+}
+
+/// `releasedMemory(memory)`: the memory without `site`.
+fn released_memory(mut memory: Value) -> Value {
+    if let Some(fields) = memory.as_object_mut() {
+        fields.remove("site");
+    }
+    memory
+}
+
+/// `isReleasedRoutineSchedule(routine.trigger.schedule)`: every schedule but a one-time one.
+fn is_released_routine(routine: &Value) -> bool {
+    routine.pointer("/trigger/schedule/kind").and_then(Value::as_str) != Some("once")
+}
+
+/// `requireReleasedSchedule(input.schedule)`.
+fn require_released_schedule(body: &Map<String, Value>) -> Result<(), HttpError> {
+    match body.get("schedule") {
+        Some(schedule) if schedule.get("kind").and_then(Value::as_str) == Some("once") => {
+            Err(HttpError::new(400, text("error.backend.routineScheduleInvalid")))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The refusals of `deleteAgent` that answer 409 (`DELETE_REFUSALS`).
+fn delete_refusal(failure: ServiceFailure) -> HttpError {
+    let refusals = ["error.agent.stopBeforeDelete", "error.agent.deletionBusy", "error.agent.deleteWhenFolderFree"];
+    match &failure {
+        ServiceFailure::Failed(message) if refusals.iter().any(|key| text(key) == *message) => {
+            HttpError::new(409, message.clone())
+        }
+        _ => http(failure),
+    }
+}
+
+/// The agent administration of `route-agents.ts` (duplicate, delete, picture), `route-agent-memories.ts` and
+/// `route-agent-routines.ts`; `None` for the chat actions.
+async fn agent_admin(
+    request: &RouteRequest<'_>,
+    agents: &Arc<dyn TeamAgentApi>,
+    routes: &super::RouteServices,
+    caller: &Caller,
+    agent_id: &str,
+    action: &str,
+) -> Result<Option<RouteAnswer>, HttpError> {
+    let method = request.method;
+    let call = |channel: &'static str, payload: Value| async move { agents.call(channel, payload).await.map_err(http) };
+    let answer = match (method, action) {
+        ("POST", "duplicate") => {
+            request.body()?;
+            let duplicated = call("agent:duplicate", json!(agent_id)).await?;
+            if let Some(copy_id) = duplicated.pointer("/agent/id").and_then(Value::as_str) {
+                routes.claim_agents(&caller.id, &[copy_id.to_string()]);
+            }
+            RouteAnswer::Json(201, duplicated)
+        }
+        ("DELETE", "") => {
+            if !can_administer_server(Some(request.member.role)) {
+                return Err(HttpError::new(403, text("error.team.membersCannotDeleteAgents")));
+            }
+            agents.call("agent:delete", json!(agent_id)).await.map_err(delete_refusal)?;
+            RouteAnswer::Empty(204)
+        }
+        ("PUT", "avatar") => {
+            let mime_type = request
+                .header("content-type")
+                .and_then(|value| value.split(';').next())
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string();
+            if !AVATAR_MIME_TYPES.contains(&mime_type.as_str()) {
+                return Err(HttpError::new(415, text("error.team.avatarType")));
+            }
+            let Some(bytes) = request.raw_body().filter(|bytes| bytes.len() <= AVATAR_BYTES_LIMIT) else {
+                return Err(HttpError::new(413, text("error.remote.fileTooLarge")));
+            };
+            use base64::Engine;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let input = json!({ "agentId": agent_id, "image": { "mimeType": mime_type, "bytes": { "$bytes": encoded } } });
+            RouteAnswer::Json(200, call("agent:set-avatar", input).await?)
+        }
+        ("DELETE", "avatar") => {
+            RouteAnswer::Json(200, call("agent:set-avatar", json!({ "agentId": agent_id, "image": null })).await?)
+        }
+        ("GET", "avatar") => {
+            let avatar = agents.resolve_avatar(agent_id.to_string()).await;
+            let wanted = query(request, "v");
+            let Some(avatar) = avatar.filter(|avatar| avatar.get("version").and_then(Value::as_str) == wanted) else {
+                return Err(HttpError::new(404, text("error.team.avatarNotFound")));
+            };
+            let path = avatar.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
+            let bytes =
+                tokio::fs::read(&path).await.map_err(|_| HttpError::new(404, text("error.team.avatarNotFound")))?;
+            let mime_type = avatar.get("mimeType").and_then(Value::as_str).unwrap_or("image/png").to_string();
+            let headers = vec![
+                ("content-type".to_string(), mime_type),
+                ("content-length".to_string(), bytes.len().to_string()),
+                ("cache-control".to_string(), "private, max-age=31536000, immutable".to_string()),
+                ("x-content-type-options".to_string(), "nosniff".to_string()),
+            ];
+            RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None })
+        }
+        ("GET", "memories") => {
+            let memories = call("agent:list-memories", json!(agent_id)).await?;
+            let list = memories.as_array().cloned().unwrap_or_default().into_iter().map(released_memory).collect();
+            RouteAnswer::Json(200, Value::Array(list))
+        }
+        ("POST", "memories") => {
+            let body = request.body()?;
+            let memory_text = string_field(&body, "text", false, MEMORY_TEXT_LIMIT)?;
+            let memory = call("agent:create-memory", json!({ "agentId": agent_id, "text": memory_text })).await?;
+            RouteAnswer::Json(201, released_memory(memory))
+        }
+        ("DELETE", "memories") => {
+            call("agent:clear-memories", json!(agent_id)).await?;
+            RouteAnswer::Empty(204)
+        }
+        ("GET", "routines") => {
+            let routines = call("agent:list-routines", json!(agent_id)).await?;
+            let list = routines.as_array().cloned().unwrap_or_default().into_iter().filter(is_released_routine).collect();
+            RouteAnswer::Json(200, Value::Array(list))
+        }
+        ("POST", "routines") => {
+            let mut body = request.body()?;
+            body.insert("agentId".into(), json!(agent_id));
+            require_released_schedule(&body)?;
+            RouteAnswer::Json(201, call("agent:create-routine", Value::Object(body)).await?)
+        }
+        _ => {
+            if let Some(memory_id) = memory_target(method, action) {
+                let memory_id = path_identifier(memory_id, "memoryId")?;
+                if method == "PATCH" {
+                    let body = request.body()?;
+                    let memory_text = string_field(&body, "text", false, MEMORY_TEXT_LIMIT)?;
+                    let input = json!({ "agentId": agent_id, "memoryId": memory_id, "text": memory_text });
+                    return Ok(Some(RouteAnswer::Json(200, released_memory(call("agent:update-memory", input).await?))));
+                }
+                call("agent:delete-memory", json!({ "agentId": agent_id, "memoryId": memory_id })).await?;
+                return Ok(Some(RouteAnswer::Empty(204)));
+            }
+            let Some((routine_id, tail)) = routine_target(method, action) else { return Ok(None) };
+            let routine_id = path_identifier(routine_id, "routineId")?;
+            match (method, tail) {
+                ("PATCH", "") => {
+                    let mut body = request.body()?;
+                    let routines = call("agent:list-routines", json!(agent_id)).await?;
+                    let unreleased = routines.as_array().into_iter().flatten().any(|routine| {
+                        routine.get("id").and_then(Value::as_str) == Some(routine_id.as_str()) && !is_released_routine(routine)
+                    });
+                    if unreleased {
+                        return Err(HttpError::new(404, text("error.backend.routineGone")));
+                    }
+                    body.insert("agentId".into(), json!(agent_id));
+                    body.insert("routineId".into(), json!(routine_id));
+                    require_released_schedule(&body)?;
+                    RouteAnswer::Json(200, call("agent:update-routine", Value::Object(body)).await?)
+                }
+                ("DELETE", "") => {
+                    call("agent:delete-routine", json!({ "agentId": agent_id, "routineId": routine_id })).await?;
+                    RouteAnswer::Empty(204)
+                }
+                ("POST", "test") => RouteAnswer::Json(
+                    201,
+                    call("agent:test-routine", json!({ "agentId": agent_id, "routineId": routine_id })).await?,
+                ),
+                _ => {
+                    let limit = match query(request, "limit") {
+                        None => json!(50),
+                        Some(raw) => raw.parse::<f64>().map_or(Value::Null, |limit| json!(limit)),
+                    };
+                    let input = json!({ "agentId": agent_id, "routineId": routine_id, "limit": limit });
+                    RouteAnswer::Json(200, call("agent:list-routine-runs", input).await?)
+                }
+            }
+        }
+    };
+    Ok(Some(answer))
+}
+
+/// `routeAgentMemoryPage`: the memories, the selections and the inclusion change of one agent, by pages.
+async fn memory_page(
+    request: &RouteRequest<'_>,
+    agents: &Arc<dyn TeamAgentApi>,
+    view: &AgentView,
+) -> Result<RouteAnswer, HttpError> {
+    let body = request.body()?;
+    let agent_id = string_field(&body, "agentId", false, 128)?;
+    if view.hidden.contains(&agent_id) || !view.listed.contains(&agent_id) {
+        return Err(HttpError::new(404, text("error.team.agentNotFound")));
+    }
+    let call = |channel: &'static str, payload: Value| async move { agents.call(channel, payload).await.map_err(http) };
+    if request.path == MEMORY_INCLUSION_ROUTE {
+        view.require_level(&agent_id, "manage")?;
+        agents
+            .call("agent:set-memory-inclusion", Value::Object(body))
+            .await
+            .map_err(|failure| match failure {
+                ServiceFailure::Input(message) | ServiceFailure::Failed(message) => HttpError::new(400, message),
+            })?;
+        return Ok(RouteAnswer::Json(200, json!({})));
+    }
+    let after = match body.get("after") {
+        Some(Value::Null) | None => None,
+        Some(_) => Some(string_field(&body, "after", false, 128)?),
+    };
+    let after_ok = |id: &str| after.as_deref().is_none_or(|after| id > after);
+    if request.path == MEMORY_SELECTION_PAGE_ROUTE {
+        let state = call("agent:get-memory-selection", json!(agent_id)).await?;
+        let mut remaining: Vec<Value> = state
+            .get("selections")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.get("memoryId").and_then(Value::as_str).is_some_and(after_ok))
+            .cloned()
+            .collect();
+        remaining.sort_by(|left, right| {
+            left.get("memoryId").and_then(Value::as_str).cmp(&right.get("memoryId").and_then(Value::as_str))
+        });
+        let selections: Vec<Value> = remaining.iter().take(MEMORIES_PAGE_SIZE).cloned().collect();
+        let next = if remaining.len() > selections.len() {
+            selections.last().and_then(|entry| entry.get("memoryId")).cloned().unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        return Ok(RouteAnswer::Json(
+            200,
+            json!({
+                "agentId": agent_id,
+                "selections": selections,
+                "usedBytes": state.get("usedBytes").cloned().unwrap_or(Value::Null),
+                "budgetBytes": state.get("budgetBytes").cloned().unwrap_or(Value::Null),
+                "nextCursor": next,
+            }),
+        ));
+    }
+    let memories = call("agent:list-memories", json!(agent_id)).await?;
+    let mut remaining: Vec<Value> = memories
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|memory| memory.get("id").and_then(Value::as_str).is_some_and(after_ok))
+        .cloned()
+        .collect();
+    remaining.sort_by(|left, right| left.get("id").and_then(Value::as_str).cmp(&right.get("id").and_then(Value::as_str)));
+    let page: Vec<Value> = remaining.iter().take(MEMORIES_PAGE_SIZE).cloned().map(released_memory).collect();
+    let next = if remaining.len() > page.len() {
+        page.last().and_then(|memory| memory.get("id")).cloned().unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    Ok(RouteAnswer::Json(200, json!({ "memories": page, "nextCursor": next })))
 }

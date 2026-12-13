@@ -90,6 +90,16 @@ impl TeamAgents for AppAgents {
             None => "manage".to_string(),
         }
     }
+
+    fn claim(&self, member_id: &str, agent_ids: &[String]) {
+        let Some(server_id) = self.server_id() else { return };
+        if agent_ids.is_empty() {
+            return;
+        }
+        if self.access.claim_agents(&server_id, agent_ids, member_id).is_err() {
+            tracing::warn!("The owner of the new agent did not save.");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::channels::Context;
 
 /// Installs the route services of the app on the host's Team API (`options.vault`, ...).
-pub fn install(context: &Context, routes: &RouteServices) {
+pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::store::SharedTeamStore) {
     routes.set_vault(Arc::new(VaultRoutes(Arc::clone(crate::channels::vault::connectors(context).vault()))));
     let voice_model = context.local_server_child.is_some();
     routes.set_host_settings(Arc::new(HostSettingsRoutes { admin: crate::channels::host_admin::host_admin(context), voice_model }));
@@ -29,7 +29,12 @@ pub fn install(context: &Context, routes: &RouteServices) {
     let host = crate::channels::agent::host(context);
     let mut registry = codebot_bridge::server::Registry::new();
     codebot_agent_host::register_agent(&mut registry, &host);
+    crate::channels::agent_memories::register_agent_data(&mut registry, context, crate::channels::agent_memories::GROUP.requests);
+    crate::channels::agent_routines::register_routines(&mut registry, context, crate::channels::agent_routines::GROUP.requests);
     routes.set_chat_agents(Arc::new(AgentRoutes { host, registry }));
+    let access = Arc::clone(crate::channels::host_admin::host_admin(context).access());
+    routes.set_agents(Arc::new(super::team_routes::AppAgents { services: context.services.clone(), access, store }));
+    routes.set_workflows(Arc::new(super::team_routes::AppWorkflows(crate::channels::workflows::shared(context))));
 }
 
 /// `options.agents` for the chat routes: the app's agent channels, called in the process with the local scope.
@@ -140,6 +145,31 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:create" => {
+                    let welcome = payload.get("welcome").and_then(Value::as_bool).unwrap_or(false);
+                    let parsed = input(lifecycle::inputs::parse_create_agent(&payload["input"]))?;
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::startup::ready(&host).await;
+                            let workspace_only = !privileged;
+                            let configured = Arc::clone(&host);
+                            let configure: lifecycle::create::Configure<'_> = Box::new(move |agent| {
+                                lifecycle::create::configure_step(async move {
+                                    if !workspace_only {
+                                        return Ok(agent);
+                                    }
+                                    let mut change = serde_json::Map::new();
+                                    change.insert("agentId".into(), Value::String(codebot_agent_host::store::agent::id(&agent).to_string()));
+                                    change.insert("access".into(), Value::String("workspace".into()));
+                                    lifecycle::service::update(&configured, change, None, false).await
+                                })
+                            });
+                            lifecycle::create::create_agent(&host, &parsed, Some(configure), None, sender, welcome)
+                                .await
+                                .map(Value::Object)
+                        })
+                        .await
+                }
                 "agent:respond-to-prompt" => {
                     let parsed = input(attention::parse_prompt_response(&payload))?;
                     self.host
@@ -173,6 +203,10 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 .ok()
                 .flatten()
         })
+    }
+
+    fn resolve_avatar(&self, agent_id: String) -> BoxFuture<'_, Option<Value>> {
+        Box::pin(async move { codebot_agent_host::lifecycle::service::resolve_avatar(&self.host, &agent_id).await })
     }
 
     fn prepare_attachment(
