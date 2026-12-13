@@ -13,9 +13,12 @@
 //! choice between its TS runtime and the Rust host) is not read: the Tauri app has only this runtime, and it answers
 //! as Electron's default path does: the message is the English source text of its key (`renderRustState`).
 //!
-//! Known differences: Electron resolves the driver again at each check while it has none (`resolveExecutable`); here
-//! the driver is resolved once, when the supervisor is made. The Linux `foregroundInput` and the agent display
-//! environment are not set (Electron's Linux display checks are not ported).
+//! As in Electron, the driver is resolved again at each check while there is none (`resolveExecutable`), so "Try
+//! again" in the settings finds a driver that came later. A packaged Mac build carries it in
+//! `Contents/Resources/cua-driver/darwin/<arch>/` (`scripts/release/mac-local.sh`, `tauri.cua-driver.mac.conf.json`).
+//!
+//! Known differences: the Linux `foregroundInput` and the agent display environment are not set (Electron's Linux
+//! display checks are not ported).
 //!
 //! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
@@ -281,6 +284,7 @@ fn app_options(context: &Context) -> Options {
     let endpoint = cua::resolve_endpoint(platform, &user_data, &temporary, variable("XDG_RUNTIME_DIR").as_deref())
         .unwrap_or_else(|_| cua::Endpoint::UnixSocket { directory: temporary.clone() });
     let host_bundle_id = if context.packaged { PACKAGED_BUNDLE_IDENTIFIER } else { DEVELOPMENT_BUNDLE_IDENTIFIER };
+    let resolve_input = input.clone();
     let mut options = Options::new(
         cua::resolve_driver(&input),
         endpoint,
@@ -288,6 +292,7 @@ fn app_options(context: &Context) -> Options {
         cua::is_supported_target(platform, node_architecture()),
         host_bundle_id,
     );
+    options.resolve_executable = Some(Arc::new(move || cua::resolve_driver(&resolve_input)));
     options.command_alias = cua::command_alias(platform, context.packaged, variable("APPIMAGE").as_deref(), &user_data);
     options
 }

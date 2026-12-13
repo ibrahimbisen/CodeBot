@@ -25,6 +25,9 @@ pub const COMPUTER_USE_MCP_SERVER_NAME: &str = "computer_use";
 #[derive(Clone)]
 pub struct Options {
     pub executable: Option<PathBuf>,
+    /// `resolveExecutable`: finds the driver again at each check while there is none (a driver installed later, and
+    /// "Try again" in the settings). `None` keeps `executable` as it is.
+    pub resolve_executable: Option<Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>>,
     pub command_alias: Option<PathBuf>,
     pub endpoint: Endpoint,
     pub supported: bool,
@@ -48,6 +51,7 @@ impl Options {
     pub fn new(executable: Option<PathBuf>, endpoint: Endpoint, platform: &str, supported: bool, host_bundle_id: &str) -> Self {
         Self {
             executable,
+            resolve_executable: None,
             command_alias: None,
             endpoint,
             supported,
@@ -490,6 +494,12 @@ impl Supervisor {
 
     async fn check(&self) -> ComputerUseState {
         let o = &self.inner.opts;
+        if self.data().executable.is_none()
+            && let Some(resolve) = o.resolve_executable.as_ref()
+            && let Some(found) = resolve()
+        {
+            self.data().executable = Some(found);
+        }
         let has_driver = self.data().executable.is_some();
         if !o.supported || !has_driver {
             return self.publish(initial_state(&o.platform, o.supported, has_driver)).await;

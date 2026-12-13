@@ -205,6 +205,10 @@ else
     "${NICE[@]}" bun scripts/prepare-voice.ts --runtime-only
     bun crates/tauri-shell/tools/stage-voice-runtime.ts
     bun crates/tauri-shell/tools/verify-voice-runtime.ts .codebot-build/tauri-resources/voice/runtime
+    # The Computer Use driver (pinned in native-runtime.lock.json, checked by hash). The Electron build shipped it in
+    # Resources/cua-driver; without it the settings say "This build ... carries no Computer Use driver".
+    bun scripts/install-cua-driver.ts darwin arm64
+    test -x build/cua-driver/darwin/arm64/cua-driver || die "The Computer Use driver was not installed."
   )
 
   step "Stage Velm, page of the shell"
@@ -225,7 +229,7 @@ else
     # Signed only: never set the Apple notarization variables.
     unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
     jq -n --arg key "$(tr -d '\n' < "$PUBKEY_FILE")" '{plugins: {updater: {pubkey: $key}}}' > "$WORK/updater-key.json"
-    configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$WORK/updater-key.json" --config tauri.velm.conf.json)
+    configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$WORK/updater-key.json" --config tauri.velm.conf.json --config tauri.cua-driver.mac.conf.json)
     if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
     # The secrets are read here and exist only in the environment of this one command.
     TAURI_SIGNING_PRIVATE_KEY="$(cat "$KEY_FILE")" \
@@ -288,6 +292,11 @@ else
   rmdir "$mnt" 2>/dev/null || true
   [ -x "$APP/Contents/MacOS/velmd" ] && ok "velmd present" || bad "velmd missing in Contents/MacOS"
   [ -f "$APP/Contents/Resources/icon.icns" ] && ok "icon.icns present" || bad "icon.icns missing"
+  cua="$APP/Contents/Resources/cua-driver/darwin/arm64/cua-driver"
+  [ -x "$cua" ] && ok "Computer Use driver present" || bad "Computer Use driver missing in Contents/Resources/cua-driver"
+  # It must keep the Cua AI signature (its own entitlements and hardened runtime), as in the Electron build.
+  codesign -dvv "$cua" 2>&1 | grep -q "TeamIdentifier=YCK386LBJ7" && ok "Computer Use driver keeps the Cua signature" \
+    || bad "Computer Use driver was re-signed or is unsigned"
   plist="$APP/Contents/Info.plist"
   v1="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
   v2="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
