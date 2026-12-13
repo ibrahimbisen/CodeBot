@@ -56,6 +56,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     routes.set_app(Arc::new(AppCalls { context: context.clone(), projects }));
     routes.set_storage(crate::channels::storage::team_storage(context));
     routes.set_providers(Arc::new(Providers(crate::channels::provider_admin::provider_admin(context))));
+    routes.set_provider_settings(Arc::new(ProviderSettings(context.clone())));
     routes.set_library_folders(crate::channels::storage::team_library_folders(context));
     routes.set_folders(Arc::new(Folders {
         agents: crate::channels::agent_folders::agent_folders(context),
@@ -92,27 +93,29 @@ fn rpc_failure(error: codebot_bridge::protocol::RpcError) -> ServiceFailure {
     }
 }
 
+async fn call_local(context: &Context, channel: &str, payload: Value) -> Result<Value, ServiceFailure> {
+    let Some(registry) = crate::agent_wiring::app_registry(context) else {
+        return Err(ServiceFailure::Failed(format!("The app does not answer {channel} yet.")));
+    };
+    let (events, mut received) = codebot_bridge::server::EventSink::channel(64);
+    let windows = context.clone();
+    tokio::spawn(async move {
+        while let Some(outgoing) = received.recv().await {
+            if let codebot_bridge::protocol::Outgoing::Event { event, payload } = outgoing {
+                windows.emit(&event, payload);
+            }
+        }
+    });
+    let mut params = json!({ "serverId": "local" });
+    if !payload.is_null() {
+        params["payload"] = payload;
+    }
+    registry.call_in_process(channel, params, events).await.map_err(rpc_failure)
+}
+
 impl TeamAppCalls for AppCalls {
     fn call<'a>(&'a self, channel: &'a str, payload: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
-        Box::pin(async move {
-            let Some(registry) = crate::agent_wiring::app_registry(&self.context) else {
-                return Err(ServiceFailure::Failed(format!("The app does not answer {channel} yet.")));
-            };
-            let (events, mut received) = codebot_bridge::server::EventSink::channel(64);
-            let windows = self.context.clone();
-            tokio::spawn(async move {
-                while let Some(outgoing) = received.recv().await {
-                    if let codebot_bridge::protocol::Outgoing::Event { event, payload } = outgoing {
-                        windows.emit(&event, payload);
-                    }
-                }
-            });
-            let mut params = json!({ "serverId": "local" });
-            if !payload.is_null() {
-                params["payload"] = payload;
-            }
-            registry.call_in_process(channel, params, events).await.map_err(rpc_failure)
-        })
+        Box::pin(call_local(&self.context, channel, payload))
     }
 
     fn has(&self, channel: &str) -> bool {
@@ -1063,6 +1066,105 @@ impl codebot_host::api_routes::providers::TeamProviders for Providers {
             let id = codebot_provider_admin::custom::parse_delete(&body).map_err(provider_input)?;
             self.0.ready().await;
             self.0.custom_provider_changes().remove(id).await.map_err(provider_conflict)
+        })
+    }
+}
+
+struct ProviderSettings(Context);
+
+fn provider_failed(error: codebot_app_services::ServiceError) -> ServiceFailure {
+    ServiceFailure::Failed(error.message)
+}
+
+fn environment_variables(body: &Value) -> Value {
+    let variables: Vec<Value> = body
+        .get("variables")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let name = item.get("name")?.as_str()?;
+            let sensitive = item.get("sensitive")?.as_bool()?;
+            let value = item.get("value").and_then(Value::as_str).map_or(Value::Null, |text| json!(text));
+            Some(json!({ "name": name, "value": value, "sensitive": sensitive }))
+        })
+        .collect();
+    Value::Array(variables)
+}
+
+fn as_conflict(failure: ServiceFailure) -> ServiceFailure {
+    match failure {
+        ServiceFailure::Failed(message) => ServiceFailure::Conflict(codebot_provider_admin::secrets::redact(&message)),
+        other => other,
+    }
+}
+
+impl codebot_host::api_routes::provider_settings::TeamProviderSettings for ProviderSettings {
+    fn run(
+        &self,
+        op: codebot_host::api_routes::provider_settings::ProviderOp,
+        body: Value,
+    ) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        use codebot_host::api_routes::provider_settings::ProviderOp;
+        use codebot_provider_admin::handlers::{is_provider_account_id, parse_provider_id, parse_provider_use};
+        Box::pin(async move {
+            let context = &self.0;
+            let agents = context.services.agents();
+            let provider = |value: &Value| parse_provider_id(value).map_err(|failure| ServiceFailure::Failed(failure.message));
+            let instance = || ServiceFailure::Input("Invalid provider instance.".to_string());
+            let environment_provider = |value: &Value| {
+                codebot_host_admin::providers::parse_environment_provider(value)
+                    .map_err(|_| ServiceFailure::Input("A provider is required.".to_string()))
+            };
+            match op {
+                ProviderOp::SignOut => agents.sign_out_provider(&provider(&body)?).await.map_err(provider_failed),
+                ProviderOp::UsageResets => agents.provider_usage_resets(&provider(&body)?).await.map_err(provider_failed),
+                ProviderOp::ResetUsage => {
+                    let id = provider(body.get("provider").unwrap_or(&Value::Null))?;
+                    let account = body.get("accountId").filter(|account| is_provider_account_id(account));
+                    let Some(account) = account.and_then(Value::as_str) else {
+                        return Err(ServiceFailure::Input("accountId is invalid.".to_string()));
+                    };
+                    agents.reset_provider_usage(&id, account).await.map_err(provider_failed)
+                }
+                ProviderOp::Status => agents.get_status().await.map_err(provider_failed),
+                ProviderOp::SetOn => {
+                    let input = parse_provider_use(&body).map_err(|failure| ServiceFailure::Input(failure.message))?;
+                    let id = input["provider"].as_str().unwrap_or_default();
+                    agents
+                        .set_provider_on(id, input["on"] == json!(true))
+                        .await
+                        .map_err(|error| ServiceFailure::Conflict(codebot_provider_admin::secrets::redact(&error.message)))
+                }
+                ProviderOp::Environment => {
+                    let id = environment_provider(body.get("provider").unwrap_or(&Value::Null))?;
+                    call_local(context, "host-admin:get-provider-environment", json!(id)).await
+                }
+                ProviderOp::SetEnvironment => {
+                    let id = environment_provider(body.get("provider").unwrap_or(&Value::Null))?;
+                    let update = json!({ "provider": id, "variables": environment_variables(&body) });
+                    call_local(context, "host-admin:set-provider-environment", update).await
+                }
+                ProviderOp::Instance => {
+                    let (id, account) = codebot_host_admin::providers::parse_instance_ref(&body).map_err(|_| instance())?;
+                    call_local(context, "host-admin:get-provider-instance", json!({ "provider": id, "accountId": account })).await
+                }
+                ProviderOp::SetInstance => {
+                    codebot_host_admin::providers::parse_instance_update(&body).map_err(|_| instance())?;
+                    call_local(context, "host-admin:set-provider-instance", body).await
+                }
+                ProviderOp::DetectionSettings => call_local(context, "provider-detection:get-settings", Value::Null).await,
+                ProviderOp::SetDetectionSettings => {
+                    crate::channels::provider_detection::parse_settings(&body).map_err(ServiceFailure::Input)?;
+                    call_local(context, "provider-detection:set-settings", body).await.map_err(as_conflict)
+                }
+                ProviderOp::ScanModelServers => call_local(context, "provider-detection:scan-model-servers", Value::Null).await,
+                ProviderOp::ScanAgents => call_local(context, "provider-detection:scan-agents", Value::Null).await,
+                ProviderOp::DiscoverModels => {
+                    crate::channels::provider_detection::scan::parse_discover(&body).map_err(ServiceFailure::Input)?;
+                    call_local(context, "provider-detection:discover-models", body).await.map_err(as_conflict)
+                }
+            }
         })
     }
 }
