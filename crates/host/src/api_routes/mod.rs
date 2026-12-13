@@ -300,6 +300,12 @@ impl RouteServices {
                 if self.mcp_owners.get().is_some() {
                     served.insert(admin_tools::MCP_MEMBER_ACCESS_CAPABILITY.to_string());
                 }
+                if app.has("servers:mcp:get-access") {
+                    served.insert(admin_tools::MCP_ACCESS_CAPABILITY.to_string());
+                }
+                if app.has("servers:mcp:sign-in-app") {
+                    served.insert(admin_tools::MCP_SIGN_IN_APP_CAPABILITY.to_string());
+                }
             }
             if app.has("storage:get-usage") {
                 served.insert(admin_tools::STORAGE_CAPABILITY.to_string());
@@ -388,6 +394,12 @@ impl RouteServices {
         let events = self.events.get();
         let app = self.app.get();
         if let Some(answer) = admin_tools::route_mcp(request, app, self.mcp_owners.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = admin_tools::route_mcp_access(request, app, self.mcp_owners.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = admin_tools::route_mcp_sign_in_app(request, app, self.mcp_owners.get()).await? {
             return Ok(Some(answer));
         }
         let storage_views = admin_tools::StorageViews {

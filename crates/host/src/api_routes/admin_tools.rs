@@ -181,6 +181,29 @@ impl McpAccess<'_> {
     }
 }
 
+impl McpAccess<'_> {
+    fn require_own_address(&self, servers: &[Value], url: &str) -> Result<(), HttpError> {
+        let key = self.owners.sign_in_key(url);
+        for server in servers {
+            if let Some(address) = http_url(server)
+                && self.owners.sign_in_key(address) == key
+            {
+                self.require_own(server_field(server, "id").unwrap_or_default())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn require_own_sign_in(&self, servers: &[Value], mcp_server_id: &str) -> Result<(), HttpError> {
+        self.require_own(mcp_server_id)?;
+        let row = servers.iter().find(|server| server_field(server, "id") == Some(mcp_server_id));
+        if let Some(url) = row.and_then(http_url) {
+            self.require_own_address(servers, url)?;
+        }
+        Ok(())
+    }
+}
+
 /// `requireMcpAccess(member, capabilities, owners)`.
 fn require_mcp_access<'a>(
     request: &'a RouteRequest<'_>,
@@ -301,6 +324,93 @@ pub async fn route_mcp(
         "servers:mcp:set-enabled" => Ok(Some(RouteAnswer::Json(200, visible_servers(access.as_ref(), rows(&answer))))),
         _ => Ok(Some(RouteAnswer::Json(200, answer))),
     }
+}
+
+pub const MCP_ACCESS_CAPABILITY: &str = "mcp-access-v1";
+pub const MCP_SIGN_IN_APP_CAPABILITY: &str = "mcp-sign-in-app-v1";
+const INVALID_ACCESS_CHANGE: &str = "Invalid MCP access change.";
+
+fn server_ids(servers: &[Value]) -> Vec<String> {
+    servers.iter().filter_map(|server| server_field(server, "id").map(str::to_string)).collect()
+}
+
+fn member_access_snapshot(snapshot: Value, ids: &[String], access: Option<&McpAccess<'_>>) -> Value {
+    let Some(access) = access else { return snapshot };
+    let mut mine = Map::new();
+    for id in ids {
+        let level = access.level(id);
+        if level != "none" {
+            mine.insert(id.clone(), Value::String(level));
+        }
+    }
+    json!({ "revision": snapshot.get("revision").cloned().unwrap_or(json!(0)), "mine": mine })
+}
+
+pub async fn route_mcp_access(
+    request: &RouteRequest<'_>,
+    app: Option<&Arc<dyn TeamAppCalls>>,
+    owners: Option<&Arc<dyn TeamMcpOwners>>,
+) -> Result<Option<RouteAnswer>, HttpError> {
+    let path = request.path;
+    if request.method != "POST" || (path != "/v1/mcp-access" && path != "/v1/mcp-access/set") {
+        return Ok(None);
+    }
+    let Some(app) = app.filter(|app| {
+        app.has("servers:mcp:get-access") && request.has(MCP_CAPABILITY) && request.has(MCP_ACCESS_CAPABILITY)
+    }) else {
+        return Err(HttpError::new(400, text("error.team.mcpUnsupported")));
+    };
+    let access = require_mcp_access(request, owners)?;
+    let body = request.body()?;
+    let ids = server_ids(&rows(&app.call("servers:mcp:list", Value::Null).await.map_err(http)?));
+    if path == "/v1/mcp-access" {
+        let snapshot = app.call("servers:mcp:get-access", Value::Null).await.map_err(ServiceFailure::into_http_unhandled)?;
+        return Ok(Some(RouteAnswer::Json(200, member_access_snapshot(snapshot, &ids, access.as_ref()))));
+    }
+    require_admin(request)?;
+    let saved = app.call("servers:mcp:set-access", Value::Object(body)).await.map_err(|failure| match failure {
+        ServiceFailure::Input(_) => HttpError::new(400, INVALID_ACCESS_CHANGE.to_string()),
+        ServiceFailure::Failed(message) | ServiceFailure::Conflict(message) if message == INVALID_ACCESS_CHANGE => {
+            HttpError::new(400, message)
+        }
+        ServiceFailure::Failed(message) | ServiceFailure::Conflict(message)
+            if message == text("error.team.mcpAccessStale") =>
+        {
+            HttpError::new(409, message)
+        }
+        other => other.into_http_unhandled(),
+    })?;
+    Ok(Some(RouteAnswer::Json(200, member_access_snapshot(saved, &ids, access.as_ref()))))
+}
+
+pub async fn route_mcp_sign_in_app(
+    request: &RouteRequest<'_>,
+    app: Option<&Arc<dyn TeamAppCalls>>,
+    owners: Option<&Arc<dyn TeamMcpOwners>>,
+) -> Result<Option<RouteAnswer>, HttpError> {
+    let channel = match request.path {
+        "/v1/admin/mcp-servers/sign-in-app" => "servers:mcp:sign-in-app",
+        "/v1/admin/mcp-servers/sign-in-app/save" => "servers:mcp:save-sign-in-app",
+        "/v1/admin/mcp-servers/sign-in-app/remove" => "servers:mcp:remove-sign-in-app",
+        _ => return Ok(None),
+    };
+    if request.method != "POST" {
+        return Ok(None);
+    }
+    let Some(app) = app.filter(|app| app.has(channel) && request.has(MCP_SIGN_IN_APP_CAPABILITY)) else {
+        return Err(HttpError::new(400, text("error.team.mcpUnsupported")));
+    };
+    let access = require_mcp_access(request, owners)?;
+    let body = request.body()?;
+    if channel != "servers:mcp:sign-in-app"
+        && let Some(access) = &access
+    {
+        let servers = rows(&app.call("servers:mcp:list", Value::Null).await.map_err(http)?);
+        let id = body.get("mcpServerId").and_then(Value::as_str).unwrap_or_default();
+        access.require_own_sign_in(&servers, id)?;
+    }
+    let answer = app.call(channel, Value::Object(body)).await.map_err(ServiceFailure::into_http_unhandled)?;
+    Ok(Some(RouteAnswer::Json(200, answer)))
 }
 
 /// `STORAGE_CHANNEL_CAPABILITY`.
