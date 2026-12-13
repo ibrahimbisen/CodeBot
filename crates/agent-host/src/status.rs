@@ -375,12 +375,24 @@ pub fn fit_runtime_snapshot(mut snapshot: Value) -> Value {
     snapshot
 }
 
-/// `canConfineProcesses()`. Rust only: the Rust runtime has no confined provider process yet (no port of
-/// `process-confinement.ts`), so no computer can confine one. Workspace only is then unavailable for the
-/// confined-process providers (fail closed). [`platform_can_confine_processes`] keeps the old platform check for
-/// the port.
+/// The confined-process providers whose Rust clients start a confined process ([`crate::providers::confinement`]).
+/// OpenCode, Cline, Hermes, Devin, Copilot and Mistral have no Rust client yet.
+const CONFINEMENT_PORTED: [&str; 10] = ["pi", "inception", "deepseek", "openrouter", "muse", "kimi", "grok", "cursor", "antigravity", "acp"];
+
+/// `canConfineProcesses()`: macOS with `sandbox-exec`, or Linux with a working bubblewrap.
 pub fn can_confine_processes() -> bool {
-    false
+    crate::providers::confinement::can_confine()
+}
+
+/// Rust only: this computer can confine a process of `provider`, and the provider's Rust client starts one. A
+/// Workspace only agent of another confined-process provider does not start (fail closed).
+pub fn can_confine_provider(provider: &str) -> bool {
+    CONFINEMENT_PORTED.contains(&provider) && can_confine_processes()
+}
+
+/// `workspaceOnlyUnavailable(provider)`.
+pub fn workspace_only_unavailable(provider: &str) -> bool {
+    needs_confined_process(provider) && !can_confine_provider(provider)
 }
 
 /// The old `canConfineProcesses()`: macOS, or Linux with a working bubblewrap (`findBubblewrap`).
@@ -406,13 +418,13 @@ pub fn platform_can_confine_processes() -> bool {
     })
 }
 
-/// `withWorkspaceOnlyLimit(models, limited)`.
-pub fn with_workspace_only_limit(models: Vec<Value>, limited: bool) -> Vec<Value> {
+/// `withWorkspaceOnlyLimit(models, limited)`, with the limit of each provider.
+pub fn with_workspace_only_limit(models: Vec<Value>, unavailable: &dyn Fn(&str) -> bool) -> Vec<Value> {
     models
         .into_iter()
         .map(|mut model| {
             let provider = model.get("provider").and_then(Value::as_str).unwrap_or_default();
-            let unavailable = limited && CONFINED_PROCESS_PROVIDERS.contains(&provider);
+            let unavailable = unavailable(provider);
             if let Value::Object(record) = &mut model {
                 if unavailable {
                     record.insert("workspaceOnlyUnavailable".into(), Value::Bool(true));
@@ -450,7 +462,7 @@ pub async fn list_models_for_window(host: &Arc<AgentHost>) -> Vec<Value> {
     log_rejected_models(&models);
     let visibility = host.providers().model_visibility();
     let picked = visibility.picker(models).await;
-    with_workspace_only_limit(visibility.named(picked), !can_confine_processes())
+    with_workspace_only_limit(visibility.named(picked), &workspace_only_unavailable)
 }
 
 type ChannelWork = fn(Arc<AgentHost>) -> Pin<Box<dyn Future<Output = AgentResult<Value>>>>;
@@ -501,14 +513,14 @@ mod tests {
             json!({ "provider": "codex", "id": "d" }),
         ];
         assert_eq!(
-            with_workspace_only_limit(models.clone(), true),
+            with_workspace_only_limit(models.clone(), &needs_confined_process),
             vec![
                 json!({ "provider": "opencode", "id": "m", "workspaceOnlyUnavailable": true }),
                 json!({ "provider": "codex", "id": "c", "workspaceOnlyUnavailable": false }),
                 json!({ "provider": "codex", "id": "d" }),
             ]
         );
-        assert_eq!(with_workspace_only_limit(models, false)[0], json!({ "provider": "opencode", "id": "m" }));
+        assert_eq!(with_workspace_only_limit(models, &|_| false)[0], json!({ "provider": "opencode", "id": "m" }));
     }
 
     #[test]

@@ -791,6 +791,8 @@ async fn a_facade_agent_calls_the_apps_tools_through_the_mcp_bridge() {
         profile_generation: false,
         antigravity: None,
         tool_gate: codebot_agent_host::tools::default_gate(),
+        confine: None,
+        own_mcp_server_names: None,
     });
     client.start().expect("the fake agent starts");
     let mut events = client.take_events().expect("the event stream");
@@ -867,6 +869,8 @@ async fn a_grok_agent_authenticates_starts_a_thread_and_answers_a_turn() {
         profile_generation: false,
         antigravity: None,
         tool_gate: codebot_agent_host::tools::default_gate(),
+        confine: None,
+        own_mcp_server_names: None,
     });
     client.start().expect("the fake agent starts");
     let mut events = client.take_events().expect("the event stream");

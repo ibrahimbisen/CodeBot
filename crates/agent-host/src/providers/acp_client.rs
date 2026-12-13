@@ -16,13 +16,18 @@
 //! The user's MCP servers of each thread go to the facade as `codebotMcpServers` (relayed over HTTP for the flavors
 //! that need it), and the finished turns go to the app's history store (`codebot/historyTurn`).
 //!
-//! Not here (no Rust part yet; see `docs/rust-migration/status/agent-prov.md`): the flavors' own MCP server names
-//! (`ownMcpServerNames`), `servesModel`, the image fitter, confinement and the private temp folder, `redactValues`.
+//! A Workspace only agent's own process starts confined (`confine`, [`super::confinement`]), and the MCP servers that a
+//! flavor loads itself keep their names (`ownMcpServerNames`).
+//!
+//! Not here (no Rust part yet; see `docs/rust-migration/status/agent-prov.md`): `servesModel`, the image fitter, the
+//! private temp folder, `redactValues`.
 //!
 //! Owner: AGENT-PROV.
 use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::mcp_bridge::{ActiveTurn, BridgeCall, BridgeSession, CallSignal, McpBridge, ToolCaller, ToolNamespace};
+use super::confinement::{Env, ProcessConfinement, StatePaths, confine_spawn_target};
 use super::{McpServerSource, ProviderContext, ProviderHistory, antigravity, cli};
+use codebot_providers::process::{Platform, SpawnTarget, cli_spawn_target};
 use codebot_mcp::stdio_relay::{RelayTimings, StdioMcpLaunch, StdioMcpRelay};
 use crate::texts::{Param, text, text_with};
 use async_trait::async_trait;
@@ -74,6 +79,27 @@ pub struct FacadeSpec {
     pub antigravity: Option<AntigravityOptions>,
     /// `toolGate()` when the client was made: the channel and catalog tools of the bridge.
     pub tool_gate: Gate,
+    /// `confine`: the confined spawn of a Workspace only agent's own process.
+    pub confine: Option<Confine>,
+    /// `flavor.ownMcpServerNames(cwd, argv)`: the MCP servers that the agent loads from its own settings.
+    pub own_mcp_server_names: Option<fn(&str, &[String]) -> Vec<String>>,
+}
+
+/// The `confine(target)` option of the ACP client: the target of the agent process in its confinement.
+#[derive(Clone)]
+pub struct Confine(pub Arc<dyn Fn(SpawnTarget) -> Result<SpawnTarget, String> + Send + Sync>);
+
+impl std::fmt::Debug for Confine {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Confine")
+    }
+}
+
+impl Confine {
+    /// `confineSpawnTarget(target, confinement, statePaths())`, with the state paths read at each start.
+    pub fn new(confinement: ProcessConfinement, state: impl Fn() -> StatePaths + Send + Sync + 'static) -> Self {
+        Self(Arc::new(move |target| confine_spawn_target(target, &confinement, &state())))
+    }
 }
 
 /// `extras.kimi` of the TS facade client: how the Kimi account readers run.
@@ -101,6 +127,19 @@ pub fn facade_spec(
     request_timeout: Duration,
     context: &dyn ProviderContext,
 ) -> Option<FacadeSpec> {
+    facade_spec_for(provider, cli, request_timeout, context, false)
+}
+
+/// The facade spec of `createClient` (`profile` false, with the agent's confinement) or of `createProfileClient`
+/// (`profile` true: no agent environment, no confinement, the tool-less argv of Grok).
+fn facade_spec_for(
+    provider: &str,
+    cli: &cli::CliInfo,
+    request_timeout: Duration,
+    context: &dyn ProviderContext,
+    profile: bool,
+) -> Option<FacadeSpec> {
+    let confinement = if profile { None } else { context.confinement() };
     match provider {
         // The `kimi` driver: `acpClient(cli, timeout, { provider: "kimi", flavor: KIMI_ACP_FLAVOR, argv: ["acp"],
         // env: KIMI_ENV, extraEnv: kimiProcessEnv(cli, agentEnvironment), signInMessage, ... }, { kimi })`. The flavor
@@ -108,7 +147,7 @@ pub fn facade_spec(
         // the Kimi extras).
         "kimi" => {
             let python = codebot_providers::kimi::is_python_kimi_cli(&cli.version);
-            let agent_environment = context.agent_environment();
+            let agent_environment = if profile { Vec::new() } else { context.agent_environment() };
             let mut env = cli::cli_path_environment(cli);
             env.extend(KIMI_ENV.iter().map(|(name, value)| (name.to_string(), value.to_string())));
             // `kimiProcessEnv(cli, agentEnvironment)`: the saved region of the Python CLI, then the agent environment.
@@ -136,35 +175,42 @@ pub fn facade_spec(
                 allow_no_models: false,
                 no_models_when_signed_out: false,
                 sign_in_message: text("error.provider.kimiSignIn"),
+                confine: confinement.map(|confinement| {
+                    let seen = agent_environment.clone();
+                    Confine::new(confinement, move || {
+                        let env = Env(&seen);
+                        if python { super::confinement::kimi_state_paths(&env) } else { super::confinement::kimi_code_state_paths(&env) }
+                    })
+                }),
                 kimi: Some(KimiReaders { python, sign_in_check: python, agent_environment }),
                 authenticate: None,
                 profile_generation: false,
                 antigravity: None,
                 tool_gate: context.tool_gate(),
+                own_mcp_server_names: None,
             })
         }
         // The `grok` driver (`GrokAgentClient`): `grok --no-auto-update --permission-mode default agent stdio`.
         "grok" => {
-            let agent_environment = context.agent_environment();
+            let mut agent_environment = if profile { Vec::new() } else { context.agent_environment() };
+            agent_environment.extend(context.account_environment());
             let mut env = cli::cli_path_environment(cli);
             env.push(("GROK_OAUTH2_REFERRER".into(), "codebot".into()));
             env.extend(grok_extra_env(&agent_environment));
             env.extend(agent_environment.iter().cloned());
-            env.extend(context.account_environment());
+            let mode: &[&str] = if profile {
+                &["--tools=", "--deny", "*", "--no-subagents", "--disable-web-search"]
+            } else {
+                &["--permission-mode", "default"]
+            };
+            let args: Vec<String> =
+                ["--no-auto-update"].iter().chain(mode).chain(&["agent", "stdio"]).map(|arg| arg.to_string()).collect();
             Some(FacadeSpec {
                 provider: "grok".into(),
                 label: "Grok".into(),
                 flavor: "grok".into(),
                 executable: cli.executable.clone(),
-                args: [
-                    "--no-auto-update",
-                    "--permission-mode",
-                    "default",
-                    "agent",
-                    "stdio",
-                ]
-                .map(String::from)
-                .to_vec(),
+                args,
                 env,
                 discovery_cwd: std::env::current_dir()
                     .map(|dir| dir.to_string_lossy().into_owned())
@@ -179,6 +225,11 @@ pub fn facade_spec(
                 profile_generation: false,
                 antigravity: None,
                 tool_gate: context.tool_gate(),
+                confine: confinement.map(|confinement| {
+                    let seen = agent_environment.clone();
+                    Confine::new(confinement, move || super::confinement::grok_state_paths(&Env(&seen)))
+                }),
+                own_mcp_server_names: None,
             })
         }
         // The `antigravity` driver: `acpClient(cli, timeout, { provider: "antigravity", flavor:
@@ -197,7 +248,10 @@ pub fn facade_spec(
             antigravity::import_token(&app_data);
             let mut env = cli::cli_path_environment(cli);
             env.extend(antigravity::PROCESS_ENV.iter().map(|(name, value)| (name.to_string(), value.to_string())));
-            env.extend(context.agent_environment());
+            if !profile {
+                env.extend(context.agent_environment());
+            }
+            let account_state = account.clone();
             env.extend(account);
             if let Some(key) = &key {
                 env.push(("GEMINI_API_KEY".into(), key.clone()));
@@ -224,14 +278,31 @@ pub fn facade_spec(
                 profile_generation: false,
                 antigravity: Some(AntigravityOptions { email, uses_key: key.is_some() }),
                 tool_gate: context.tool_gate(),
+                confine: confinement.map(|confinement| {
+                    Confine::new(confinement, move || {
+                        let state = super::confinement::antigravity_state_paths(&Env(&account_state));
+                        if !account_state.is_empty() {
+                            for folder in &state.writable {
+                                let _ = std::fs::create_dir_all(folder);
+                            }
+                        }
+                        state
+                    })
+                }),
+                own_mcp_server_names: Some(antigravity::own_mcp_server_names),
             })
         }
         // The `cursor` driver: `acpClient(cli, timeout, { provider: "cursor", flavor: CURSOR_ACP_FLAVOR, argv: ["acp"],
         // env: {}, extraEnv: agentEnvironment, signInMessage, ... })`. Not ported yet: the usage reader
-        // (`readCursorUsage`) and the confined spawn.
+        // (`readCursorUsage`).
         "cursor" => {
             let mut env = cli::cli_path_environment(cli);
-            env.extend(context.agent_environment());
+            if !profile {
+                env.extend(context.agent_environment());
+            }
+            if confinement.is_some() {
+                env.extend(super::confinement::cursor_confined_env());
+            }
             // A key account (`keyEnvironment(key)`): the account's key in place of the own sign-in.
             env.extend(context.account_environment());
             Some(FacadeSpec {
@@ -252,6 +323,9 @@ pub fn facade_spec(
                 profile_generation: false,
                 antigravity: None,
                 tool_gate: context.tool_gate(),
+                confine: confinement
+                    .map(|confinement| Confine::new(confinement, || super::confinement::cursor_state_paths(&Env(&[])))),
+                own_mcp_server_names: None,
             })
         }
         _ => None,
@@ -542,11 +616,15 @@ impl AcpFacadeRuntimeClient {
         let agent_id = params.get("codebotAgentId").and_then(Value::as_str).map(str::to_string);
         let computer_use = params.get("computerUse") != Some(&Value::Bool(false));
         let usable = source.usable(agent_id, computer_use).await.map_err(ClientFailure::Other)?;
-        // The processes are not confined, so the "unconfined" flavors relay too.
-        let relays_stdio = !flavor_flag(self.flavor, "relayStdioMcpServers").is_null();
+        let relays_stdio = match flavor_flag(self.flavor, "relayStdioMcpServers") {
+            Value::Bool(true) => true,
+            Value::String(when) => when == "unconfined" && self.spec.confine.is_none(),
+            _ => false,
+        };
+        let own = self.spec.own_mcp_server_names.map(|names| names(cwd, &self.spec.args)).unwrap_or_default();
         let limit = flavor_value(self.flavor, "mcpServerLimit").as_u64().map(|limit| (limit as usize).saturating_sub(bridge_count));
         let form = codebot_providers::acp_mcp::McpForm { grok_names: self.flavor == Flavor::Grok, relays_stdio, limit };
-        let handoff = codebot_providers::acp_mcp::acp_mcp_servers(&usable, &[], &form);
+        let handoff = codebot_providers::acp_mcp::acp_mcp_servers(&usable, &own, &form);
         source.report_drops(&self.spec.provider, &Value::Array(handoff.dropped));
         if !relays_stdio {
             return Ok((handoff.servers, Vec::new()));
@@ -984,13 +1062,22 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         };
         *lock(&self.requests_out) = Some(out.clone());
         let spec = &self.spec;
+        let (executable, args, prepared) = match &spec.confine {
+            Some(confine) => {
+                let target =
+                    cli_spawn_target(&spec.executable, &spec.args, Platform::current(), std::env::var("ComSpec").ok().as_deref());
+                let confined = (confine.0)(target)?;
+                (confined.command, confined.args, Some(confined.windows_verbatim))
+            }
+            None => (spec.executable.clone(), spec.args.clone(), None),
+        };
         let config = AcpConfig {
-            executable: spec.executable.clone(),
-            args: spec.args.clone(),
+            executable,
+            args,
             extra_env: spec.env.clone(),
             label: spec.label.clone(),
             request_timeout: spec.request_timeout,
-            prepared: None,
+            prepared,
         };
         let (client, client_events) = AcpClient::new(config);
         let (facade, facade_events) = AcpFacade::with_options(client.clone(), client_events, self.flavor, self.options());
@@ -1200,7 +1287,7 @@ pub fn create_profile(
     request_timeout: Duration,
     context: &dyn ProviderContext,
 ) -> Option<Arc<dyn RuntimeClient>> {
-    facade_spec(provider, cli, request_timeout, context).map(|mut spec| {
+    facade_spec_for(provider, cli, request_timeout, context, true).map(|mut spec| {
         spec.profile_generation = true;
         Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>
     })

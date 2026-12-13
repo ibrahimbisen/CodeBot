@@ -3,8 +3,8 @@
 //! of `readAntigravityEmail` (`antigravity-usage.ts`). The ACP session itself runs on the Rust facade with the
 //! `antigravity` flavor ([`codebot_providers::acp_flavor::Flavor::Antigravity`]); see `acp_client::facade_spec`.
 //!
-//! Not here: added accounts (`accountEnvironment`), the quota read (`readRateLimits`), the verification link read, the
-//! private temp folder and confinement, and key redaction in the CLI output.
+//! Not here: the quota read (`readRateLimits`), the verification link read, the private temp folder, and key redaction
+//! in the CLI output.
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
@@ -26,6 +26,27 @@ pub fn gemini_home(var: Option<&str>, home: &Path) -> PathBuf {
         Some(value) => PathBuf::from(value),
         None => home.join(".gemini"),
     }
+}
+
+/// `GEMINI_DIR_FLAG`.
+const GEMINI_DIR_FLAG: &str = "--gemini-dir=";
+
+/// `antigravityOwnMcpServerNames(cwd, argv)`: the MCP servers of the Gemini home and of the workspace that the agent
+/// loads itself, so that the app's servers do not take their names.
+pub fn own_mcp_server_names(cwd: &str, argv: &[String]) -> Vec<String> {
+    let home = argv.iter().find_map(|arg| arg.strip_prefix(GEMINI_DIR_FLAG)).filter(|home| !home.is_empty());
+    let mut files: Vec<PathBuf> = home.map(|home| Path::new(home).join("config").join("mcp_config.json")).into_iter().collect();
+    files.push(Path::new(cwd).join(".agents").join("mcp_config.json"));
+    files
+        .iter()
+        .flat_map(|file| {
+            let servers = fs::read_to_string(file)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|value| value.get("mcpServers").and_then(Value::as_object).map(|servers| servers.keys().cloned().collect::<Vec<_>>()));
+            servers.unwrap_or_default()
+        })
+        .collect()
 }
 
 /// `antigravityArgv(env)`.

@@ -1081,13 +1081,13 @@ impl ProviderRuntime {
         Some(client.shared())
     }
 
-    /// `clientForAgent(agent)`: the shared client of the agent's provider.
+    /// `clientForAgent(agent)`: the agent's own process, or the shared client of the agent's provider.
     pub fn client_for_agent(&self, agent: &Value) -> Option<SharedClient> {
         let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
         if let Some(client) = self.account_client_of(agent_id) {
             return Some(client.shared());
         }
-        if self.agent_account(agent).is_some() {
+        if self.own_process_for(agent).is_some() {
             return None;
         }
         self.client_for(&provider_for_agent(agent))
@@ -1095,11 +1095,15 @@ impl ProviderRuntime {
 
     /// `historyClientForAgent(agent)`.
     pub fn history_client_for_agent(&self, agent: &Value) -> Option<SharedClient> {
-        if self.agent_account(agent).is_none() {
+        let Some(account) = self.agent_account(agent) else {
             return self.client_for(&provider_for_agent(agent));
-        }
+        };
         let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
-        if self.account_client_matches(agent).is_some() { self.account_client_of(agent_id).map(|client| client.shared()) } else { None }
+        if self.own_client_account(agent_id).as_deref() == Some(account.id.as_str()) {
+            self.account_client_of(agent_id).map(|client| client.shared())
+        } else {
+            None
+        }
     }
 
     /// `lastCompactionMode(agent)`.
@@ -1112,8 +1116,7 @@ impl ProviderRuntime {
         self.has_account_client(agent_id)
     }
 
-    /// `stopAgentProcess(agentId)`: stops the agent's own (confined) provider process after its start. The runtime
-    /// starts no confined process yet ([`ProviderRuntime::runs_on_own_process`]), so there is none to stop.
+    /// `stopAgentProcess(agentId)`: stops the agent's own (account or confined) provider process.
     pub async fn stop_agent_process(&self, agent_id: &str) -> Result<(), ProviderError> {
         self.stop_agent_account_client(agent_id).await;
         Ok(())
@@ -1144,37 +1147,33 @@ impl ProviderRuntime {
         let provider = provider_for_agent(agent);
         self.refuse_unconfined_workspace_only(agent, &provider)?;
         let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
-        if !self.has_account_client(agent_id) && self.agent_account(agent).is_none() {
+        if !self.has_account_client(agent_id) && self.own_process_for(agent).is_none() {
             return self.require_ready_client(&provider);
         }
         self.client_for_agent(agent).ok_or_else(|| ProviderError::Other(with_provider("error.provider.noAgentProcess", &provider)))
     }
 
-    /// Rust only (fail closed): the old app ran a Workspace only agent of a confined-process provider (Pi, Muse,
-    /// Grok, Kimi, Cursor, Antigravity, custom agents, ...) in its own confined process (`#ownProcessFor`,
-    /// `process-confinement.ts`). The Rust runtime has no confined process yet, so such an agent does not start:
-    /// the shared process would let it write outside its workspace.
+    /// Rust only (fail closed): a Workspace only agent of a confined-process provider whose process this computer or
+    /// this version cannot confine ([`crate::status::can_confine_provider`]) does not start: the shared process would
+    /// let it write outside its workspace.
     fn refuse_unconfined_workspace_only(&self, agent: &Value, provider: &str) -> Result<(), ProviderError> {
-        if !crate::status::needs_confined_process(provider) || crate::status::can_confine_processes() {
+        if !crate::status::needs_confined_process(provider) || crate::status::can_confine_provider(provider) {
             return Ok(());
         }
-        let host = self.host.read().unwrap_or_else(PoisonError::into_inner).upgrade();
-        let enforced = match host {
-            Some(host) => crate::engine_routes::workspace::lock_enforced(&host, agent),
-            None => super::failover::lock_enforced(agent),
-        };
-        if enforced {
-            return Err(ProviderError::Other(text("error.agent.workspaceOnlyNotConfined")));
+        if self.agent_lock_enforced(agent) {
+            let key = if crate::status::platform_can_confine_processes() {
+                "error.agent.workspaceOnlyNotConfined"
+            } else {
+                "error.agent.workspaceOnlyMacOnly"
+            };
+            return Err(ProviderError::Other(text(key)));
         }
         Ok(())
     }
 
     /// `agentClientCurrent(agent)`.
     pub fn agent_client_current(&self, agent: &Value) -> bool {
-        self.account_client_matches(agent).unwrap_or_else(|| {
-            let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
-            !self.has_account_client(agent_id)
-        })
+        self.own_client_matches(agent).unwrap_or(true)
     }
 
     /// `agentClientRunning(agent)`.
@@ -1182,10 +1181,10 @@ impl ProviderRuntime {
         if !self.state().has_client(&provider_for_agent(agent)) {
             return false;
         }
-        if self.agent_account(agent).is_none() {
+        if self.own_process_for(agent).is_none() {
             return true;
         }
-        self.account_client_matches(agent) == Some(true)
+        self.own_client_matches(agent) == Some(true)
     }
 
     /// `runningAgentClient(agent)`.
@@ -1193,7 +1192,7 @@ impl ProviderRuntime {
         if !self.agent_client_running(agent) {
             return None;
         }
-        if self.agent_account(agent).is_some() {
+        if self.own_process_for(agent).is_some() {
             let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
             return self.account_client_of(agent_id).map(|client| client.shared());
         }
@@ -1222,9 +1221,10 @@ impl ProviderRuntime {
             self.release_client(&provider, &shared).await;
         }
         self.ensure_provider(&provider).await?;
-        if let Some(account) = self.agent_account(agent) {
+        self.refuse_unconfined_workspace_only(agent, &provider)?;
+        if let Some(own) = self.own_process_for(agent) {
             self.require_provider_on(&provider)?;
-            return self.ensure_account_client(agent, account).await;
+            return self.ensure_own_client(agent, own).await;
         }
         if self.has_account_client(&agent_id) {
             self.stop_agent_account_client(&agent_id).await;

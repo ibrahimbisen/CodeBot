@@ -6,6 +6,8 @@ use crate::providers::person_accounts::owned_by_person;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+mod own_process;
+
 const ACCOUNT_CHECK_TTL: Duration = Duration::from_millis(5 * 60_000);
 const SIGN_OUT_TIMEOUT: Duration = Duration::from_millis(30_000);
 const ACCOUNT_USAGE_TTL: Duration = Duration::from_millis(4 * 60_000);
@@ -1336,17 +1338,6 @@ impl ProviderRuntime {
         }
     }
 
-    fn account_client_key(&self, provider: &str, account_id: &str) -> String {
-        let state = self.state();
-        let cli = state.cli.get(provider);
-        format!(
-            "{}|{}|{}|{account_id}",
-            cli.map(|cli| cli.executable.as_str()).unwrap_or_default(),
-            cli.map(|cli| cli.version.as_str()).unwrap_or_default(),
-            state.activations.get(provider).copied().unwrap_or(0)
-        )
-    }
-
     pub(super) fn agent_account(&self, agent: &Value) -> Option<StoredAccount> {
         let provider = provider_for_agent(agent);
         self.stored_account(&provider, agent_account_id(agent).as_deref())
@@ -1359,17 +1350,6 @@ impl ProviderRuntime {
         Some(Arc::clone(&client.client))
     }
 
-    pub(super) fn account_client_matches(&self, agent: &Value) -> Option<bool> {
-        let agent_id = agent_id_of(agent);
-        let (account_id, key) = {
-            let clients = lock(&self.accounts.clients);
-            let current = clients.get(&agent_id)?;
-            (current.account_id.clone(), current.key.clone())
-        };
-        let account = self.agent_account(agent)?;
-        Some(account.id == account_id && key == self.account_client_key(&account.provider, &account.id))
-    }
-
     pub(super) fn has_account_client(&self, agent_id: &str) -> bool {
         lock(&self.accounts.clients).contains_key(agent_id)
     }
@@ -1379,40 +1359,6 @@ impl ProviderRuntime {
         if let Some(removed) = removed {
             self.stop_account_client(removed).await;
         }
-    }
-
-    pub(super) async fn ensure_account_client(&self, agent: &Value, account: StoredAccount) -> Result<SharedClient, ProviderError> {
-        let _starting = self.accounts.starts.lock().await;
-        let agent_id = agent_id_of(agent);
-        let provider = account.provider.clone();
-        let key = self.account_client_key(&provider, &account.id);
-        let current = lock(&self.accounts.clients).get(&agent_id).map(|current| (current.key.clone(), Arc::clone(&current.client)));
-        if let Some((current_key, client)) = current {
-            if current_key == key && !self.must_replace(&client).await {
-                return Ok(self.account_client_of(&agent_id).map(|client| client.shared()).unwrap_or_else(|| client.shared()));
-            }
-            self.stop_agent_account_client(&agent_id).await;
-        }
-        let cli = self.state().cli.get(&provider).cloned().ok_or_else(|| named("error.provider.cliNotReady", &provider))?;
-        let disposals = self.state().disposals;
-        let wait = self.long_start_wait(&provider);
-        let (client, _) = self.authenticate_account_client(&account, &cli, Some(wait)).await.map_err(|error| match error {
-            ProviderError::SignIn(message) if message == self.no_account_message(&provider) => {
-                ProviderError::SignIn(self.found_signed_out(&account).unwrap_or(message))
-            }
-            other => other,
-        })?;
-        if self.disposed(disposals) || self.hooks().is_stopping() {
-            client.client.stop().await;
-            return Err(named("error.provider.stoppedBeforeAgentProcess", &provider));
-        }
-        lock(&self.accounts.clients).insert(
-            agent_id.clone(),
-            AccountClient { account_id: account.id.clone(), key, client: Arc::clone(&client), last_used: Instant::now() },
-        );
-        self.state().compaction_modes.insert(provider.clone(), compaction_mode(&client));
-        tracing::info!(provider = provider.as_str(), agent_id = agent_id.as_str(), "Started an agent's own provider process.");
-        Ok(client.shared())
     }
 
     pub(super) fn account_client_exited(&self, client: &Arc<ClientHandle>, error: &ProviderError) -> bool {

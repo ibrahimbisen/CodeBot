@@ -122,7 +122,7 @@ pub fn is_haiku_model(model: &str) -> bool {
 
 /// `workspaceOnlyUnavailable(provider)`: the provider needs a confined process and this computer cannot confine one.
 pub fn workspace_only_unavailable(provider: &str) -> bool {
-    crate::status::needs_confined_process(provider) && !crate::status::can_confine_processes()
+    crate::status::workspace_only_unavailable(provider)
 }
 
 /// `lockEnforced(agent)`: with no project for the agent, its own workspace access.

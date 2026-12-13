@@ -103,18 +103,22 @@ impl MspConnection {
         env: Vec<(String, String)>,
         capabilities: Value,
         timeout: Duration,
+        confinement: Option<&super::confinement::ProcessConfinement>,
     ) -> Result<Self, ClientFailure> {
         if cfg!(windows) {
             return Err(failure("error.provider.museNativeWindows"));
         }
-        let spec = SpawnSpec {
-            executable: cli.executable.clone(),
-            args: args.iter().map(|arg| (*arg).to_string()).collect(),
-            env,
-            cwd: None,
-            label: "Muse".into(),
-            prepared: None,
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        let (executable, args, prepared) = match confinement {
+            Some(confinement) => {
+                let target = codebot_providers::process::SpawnTarget { command: cli.executable.clone(), args, windows_verbatim: false };
+                let paths = super::confinement::prepare_muse(&super::confinement::Env(&[]));
+                let confined = super::confinement::confine_spawn_target(target, confinement, &paths).map_err(ClientFailure::Other)?;
+                (confined.command, confined.args, Some(confined.windows_verbatim))
+            }
+            None => (cli.executable.clone(), args, None),
         };
+        let spec = SpawnSpec { executable, args, env, cwd: None, label: "Muse".into(), prepared };
         let spawned = spawn_provider(&spec).map_err(|error| ClientFailure::Other(error.to_string()))?;
         let process = Arc::new(spawned.process);
         let (peer, incoming) = RpcPeer::jsonrpc2("Muse", spawned.stdout, spawned.stdin);
@@ -160,6 +164,7 @@ pub async fn read_account(cli: &cli::CliInfo, api_key: Option<String>, extra: Ve
             env,
             json!({ "experimentalApi": true }),
             ACCOUNT_READ_TIMEOUT,
+            None,
         )
         .await?;
         let state = connection.request("account/read", json!({}), ACCOUNT_READ_TIMEOUT).await;
@@ -195,6 +200,7 @@ pub async fn start_device_login(cli: &cli::CliInfo, timeout: Duration) -> Result
         env,
         json!({ "experimentalApi": true }),
         DEFAULT_TIMEOUT,
+        None,
     )
     .await
     .map_err(|failure| failure.message())?;
@@ -299,6 +305,7 @@ struct Shared {
     request_timeout: Duration,
     api_key: Option<String>,
     extra_env: Vec<(String, String)>,
+    confinement: Option<super::confinement::ProcessConfinement>,
     out: Mutex<Option<mpsc::UnboundedSender<RuntimeEvent>>>,
     pending: Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>,
     options: Mutex<HashMap<String, RequestOptions>>,
@@ -421,6 +428,7 @@ impl Host {
             env,
             json!({ "requestedCapabilities": ["sessionMcp"] }),
             shared.request_timeout,
+            shared.confinement.as_ref(),
         )
         .await?;
         if shared.stopping.load(Ordering::SeqCst) {
@@ -1336,6 +1344,7 @@ impl MuseRuntimeClient {
             request_timeout,
             api_key: context.api_key("muse"),
             extra_env,
+            confinement: context.confinement(),
             out: Mutex::new(Some(sender)),
             pending: Mutex::default(),
             options: Mutex::default(),

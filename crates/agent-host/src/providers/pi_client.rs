@@ -4,8 +4,10 @@ use super::{McpServerSource, ProviderContext, ProviderHistory, cli, drivers};
 use async_trait::async_trait;
 use codebot_providers::pi::{
     PiActiveTurn, PiBridge, PiClient, PiEvent, PiFailure, PiHistory, PiKeyProvider, PiMcpHandoff, PiMcpServers,
-    PiMcpSession, PiOptions, PiSignal, PiToolCaller,
+    PiMcpSession, PiOptions, PiRelay, PiSignal, PiStdioRelay, PiToolCaller,
 };
+use codebot_mcp::stdio_relay::{RelayTimings, StdioMcpLaunch, StdioMcpRelay};
+use codebot_providers::process::SpawnTarget;
 use codebot_runtime::agent_client::{Capabilities, ClientMembers, ContextCompaction};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -76,6 +78,42 @@ impl PiBridge for BridgeAdapter {
 /// `piCacheEnvironment(context)`: the long cache when the prompt cache setting is one hour.
 const PI_CACHE_ENVIRONMENT: (&str, &str) = ("PI_CACHE_RETENTION", "long");
 
+/// `startStdioMcpRelay`: a confined Pi reaches the user's stdio MCP servers through a relay that runs outside the
+/// confinement.
+struct StdioRelay;
+
+impl PiStdioRelay for StdioRelay {
+    fn start(
+        &self,
+        command: String,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        cwd: String,
+    ) -> codebot_providers::pi::BoxFuture<'static, Result<PiRelay, String>> {
+        Box::pin(async move {
+            let launch = StdioMcpLaunch { command, args, windows_verbatim: false, env, cwd, on_start_abandoned: None };
+            let relay = Arc::new(StdioMcpRelay::start(launch, RelayTimings::default()).await?);
+            let (url, token) = (relay.url.clone(), relay.token.clone());
+            let close = Arc::new(move || {
+                let relay = Arc::clone(&relay);
+                Box::pin(async move { relay.close().await }) as codebot_providers::pi::BoxFuture<'static, ()>
+            });
+            Ok(PiRelay { url, token, close })
+        })
+    }
+}
+
+/// The `confine` of `piClient`: the target of the Pi process in the agent's confinement.
+fn pi_confine(confinement: super::confinement::ProcessConfinement) -> Arc<dyn Fn(SpawnTarget) -> SpawnTarget + Send + Sync> {
+    Arc::new(move |target| {
+        let paths = super::confinement::prepare_pi(&super::confinement::Env(&[]));
+        super::confinement::confine_spawn_target(target, &confinement, &paths).unwrap_or_else(|message| {
+            tracing::error!(message = message.as_str(), "Pi cannot start in its confinement.");
+            SpawnTarget { command: "/usr/bin/false".into(), args: Vec::new(), windows_verbatim: false }
+        })
+    })
+}
+
 /// The history store of the provider as Pi's port (`options.history`).
 struct HistoryAdapter(Arc<dyn ProviderHistory>);
 
@@ -143,6 +181,10 @@ impl PiRuntimeClient {
             history: context.history(provider).map(|history| Arc::new(HistoryAdapter(history)) as Arc<dyn PiHistory>),
             ..PiOptions::default()
         };
+        if let Some(confinement) = context.confinement() {
+            options.confine = Some(pi_confine(confinement));
+            options.stdio_relay = Some(Arc::new(StdioRelay));
+        }
         if drivers::is_key_only_provider(provider) {
             let key = context.api_key(provider);
             options.key_provider = Some(PiKeyProvider { id: provider.to_string(), api_key: Arc::new(move || key.clone()) });

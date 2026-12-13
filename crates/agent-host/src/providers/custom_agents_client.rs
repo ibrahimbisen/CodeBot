@@ -96,6 +96,8 @@ struct Inner {
     history: Option<Arc<dyn ProviderHistory>>,
     /// The profile client (`createProfileClient`): the agents run with `profileGeneration`.
     profile_generation: bool,
+    /// The confinement of a Workspace only agent's own process (`customAgentStatePaths`).
+    confinement: Option<super::confinement::ProcessConfinement>,
 }
 
 /// The history store of one agent process: the agent's session ids become the app's thread ids.
@@ -242,6 +244,8 @@ impl CustomAgentsClient {
         let inner = Arc::try_unwrap(client.inner).ok().map(|mut inner| {
             inner.profile_generation = true;
             inner.mcp = None;
+            inner.agent_environment = Vec::new();
+            inner.confinement = None;
             Arc::new(inner)
         });
         Self { inner: inner.expect("a new client has one owner"), events: client.events }
@@ -265,6 +269,7 @@ impl CustomAgentsClient {
                 mcp: context.mcp_servers(),
                 history: context.history("acp"),
                 profile_generation: false,
+                confinement: context.confinement(),
             }),
             events: Mutex::new(Some(events)),
         }
@@ -355,6 +360,11 @@ impl Inner {
             profile_generation: self.profile_generation,
             antigravity: None,
             tool_gate: self.tool_gate.clone(),
+            confine: self
+                .confinement
+                .clone()
+                .map(|confinement| super::acp_client::Confine::new(confinement, super::confinement::custom_agent_state_paths)),
+            own_mcp_server_names: None,
         }
     }
 
