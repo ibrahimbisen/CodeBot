@@ -58,6 +58,7 @@ mod team_webrtc;
 mod test_compat;
 mod test_input;
 mod test_render;
+mod title_bar;
 mod update;
 mod velm;
 mod velm_save;
@@ -566,7 +567,8 @@ fn main() {
             color_pick::shell_pick_color,
             migration::migration_renderer_backdrop,
             migration::migration_renderer_seeded,
-            browser::browser_frames
+            browser::browser_frames,
+            title_bar::shell_title_double_click
         ])))
         .build(context)
         .expect("error while building the Tauri shell");

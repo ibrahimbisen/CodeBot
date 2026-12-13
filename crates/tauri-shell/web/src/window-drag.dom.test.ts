@@ -32,13 +32,13 @@ describe("window drag in the Tauri shell", () => {
     expect(invoke).toHaveBeenCalledWith("plugin:window|start_dragging", { label: null });
   });
 
-  it("maximizes on a double click", () => {
+  it("asks the shell on a double click (the macOS title bar setting)", () => {
     const invoke = install();
     const bar = document.createElement("div");
     bar.setAttribute("data-tauri-drag-region", "");
     document.body.append(bar);
     press(bar, 2);
-    expect(invoke).toHaveBeenCalledWith("plugin:window|toggle_maximize", { label: null });
+    expect(invoke).toHaveBeenCalledWith("shell_title_double_click", {});
   });
 
   it("does not drag from a button inside the bar", () => {
@@ -64,6 +64,23 @@ describe("window drag in the Tauri shell", () => {
     expect(invoke).not.toHaveBeenCalled();
     press(bar);
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("drags from an empty child box of a drag bar that resets the region to initial", () => {
+    const invoke = install();
+    const bar = document.createElement("header");
+    bar.style.setProperty("--codebot-app-region", "drag");
+    const group = document.createElement("div");
+    group.style.setProperty("--codebot-app-region", "initial");
+    const tab = document.createElement("div");
+    tab.setAttribute("role", "tab");
+    group.append(tab);
+    bar.append(group);
+    document.body.append(bar);
+    press(tab);
+    expect(invoke).not.toHaveBeenCalled();
+    press(group);
+    expect(invoke).toHaveBeenCalledWith("plugin:window|start_dragging", { label: null });
   });
 
   it("ignores other mouse buttons and prevented events", () => {
