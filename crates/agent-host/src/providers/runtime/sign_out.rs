@@ -1,6 +1,7 @@
 //! `signOutProvider(provider)` of `src/backend/agent/provider-runtime.ts` with `ProviderAccounts.signOutDefault`: the
 //! provider's own sign-out command (`driver.signOut`, `homeSupport(provider).signOut`) on the app's CLI, then the
-//! signed-out client stops (`#endSignedOutClient`). Muse: `muse logout`; Antigravity: the ACP sign-out.
+//! signed-out client stops (`#endSignedOutClient`). Muse: `muse logout`; Antigravity and Copilot: the ACP sign-out;
+//! Mistral: the ACP `_auth/signOut`; Devin: `devin auth logout`.
 use super::sign_in as si;
 use super::*;
 
@@ -26,7 +27,8 @@ fn sign_out_command(provider: &str, cli: &CliInfo) -> Option<SignOutCommand> {
         "cursor" => SignOutCommand::Cli { argv: &["logout"], env: Vec::new() },
         "kimi" => SignOutCommand::Cli { argv: &["logout"], env: variable("KIMI_CLI_NO_AUTO_UPDATE", "1") },
         "muse" => SignOutCommand::Cli { argv: &["logout"], env: variable("MUSE_NO_AUTO_UPDATE", "1") },
-        "antigravity" => SignOutCommand::Acp,
+        "antigravity" | "copilot" | "mistral" => SignOutCommand::Acp,
+        "devin" => SignOutCommand::Cli { argv: &["auth", "logout"], env: Vec::new() },
         _ => return None,
     })
 }

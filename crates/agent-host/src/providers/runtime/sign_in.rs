@@ -578,8 +578,8 @@ enum SignInKind {
 fn sign_in_kind(provider: &str) -> SignInKind {
     match provider {
         "codex" => SignInKind::Browser,
-        "claude" | "grok" | "kimi" => SignInKind::CliCommand,
-        "antigravity" | "cursor" => SignInKind::AcpAuthenticate,
+        "claude" | "grok" | "kimi" | "copilot" | "hermes" => SignInKind::CliCommand,
+        "antigravity" | "cursor" | "cline" | "devin" | "mistral" => SignInKind::AcpAuthenticate,
         "pi" => SignInKind::Terminal,
         "muse" => SignInKind::MuseDevice,
         _ => SignInKind::External,
@@ -592,6 +592,8 @@ enum CodeSignIn {
     CodexDevice,
     MuseDevice,
     Cli { flow: CodeFlow, piped: bool, close_input: bool },
+    /// `kind: "acp-delegated"`: the agent gives a sign-in link that the app shows (Mistral).
+    AcpDelegated,
 }
 
 fn code_sign_in(provider: &str) -> Option<CodeSignIn> {
@@ -602,9 +604,15 @@ fn code_sign_in(provider: &str) -> Option<CodeSignIn> {
         "grok" | "kimi" => Some(CodeSignIn::Cli { flow: CodeFlow::Device, piped: false, close_input: false }),
         "antigravity" => Some(CodeSignIn::Cli { flow: CodeFlow::Paste, piped: true, close_input: false }),
         "cursor" => Some(CodeSignIn::Cli { flow: CodeFlow::Link, piped: false, close_input: false }),
+        "cline" => Some(CodeSignIn::Cli { flow: CodeFlow::Device, piped: false, close_input: false }),
+        "copilot" | "hermes" => Some(CodeSignIn::Cli { flow: CodeFlow::Device, piped: false, close_input: true }),
+        "mistral" => Some(CodeSignIn::AcpDelegated),
         _ => None,
     }
 }
+
+/// `HERMES_NOUS_SIGN_IN`: the Nous Portal sign-in of Hermes.
+const HERMES_NOUS_SIGN_IN: [&str; 5] = ["auth", "add", "nous", "--type", "oauth"];
 
 fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
     values.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
@@ -913,6 +921,16 @@ impl ProviderRuntime {
                 .await?;
                 self.code_prompt(provider).await
             }
+            CodeSignIn::AcpDelegated => {
+                self.cancel_cli_login(provider, None).await;
+                let io = self.io.clone();
+                let owner = provider.to_string();
+                self.start_cli_login(provider, move |cli| {
+                    Box::pin(async move { start_acp_authentication(&io, &owner, &cli, false, None, true, &[]).await })
+                })
+                .await?;
+                self.code_prompt(provider).await
+            }
         }
     }
 
@@ -965,7 +983,9 @@ impl ProviderRuntime {
             Box::pin(async move {
                 match code {
                     CodeSignIn::CodexDevice => runtime.cancel_codex_login(None, None).await,
-                    CodeSignIn::Cli { .. } | CodeSignIn::MuseDevice => runtime.cancel_cli_login(&target, None).await,
+                    CodeSignIn::Cli { .. } | CodeSignIn::MuseDevice | CodeSignIn::AcpDelegated => {
+                        runtime.cancel_cli_login(&target, None).await
+                    }
                 }
                 Ok(runtime.status())
             })
@@ -1618,6 +1638,8 @@ pub(super) async fn spawn_cli_sign_in(
                 false,
             ),
             "codex" if !account.is_empty() => (vec!["login".into()], Vec::new(), None, false),
+            "copilot" => (vec!["login".into()], pairs(&[("COPILOT_AUTO_UPDATE", "false")]), None, false),
+            "hermes" => (HERMES_NOUS_SIGN_IN.iter().map(|argument| argument.to_string()).collect(), Vec::new(), None, false),
             "kimi" => {
                 let env = kimi_login_env(false, cli, region);
                 (kimi_login_args(cli, &env, false, region).await?, env, None, true)
@@ -1709,9 +1731,13 @@ async fn start_acp_dialogue(
     logout: bool,
     logout_only: bool,
     page: Option<OpenPage>,
-    _delegated: bool,
+    delegated: bool,
     account: &[(String, String)],
 ) -> Result<CliProcess, ProviderError> {
+    let acp_driver = |method: &'static str| {
+        let (argv, env) = super::super::acp_drivers::launch(provider).unwrap_or_default();
+        (argv, env, method)
+    };
     let (argv, mut env, method) = match provider {
         "antigravity" => (
             super::super::antigravity::argv(&gemini_home_in(account)),
@@ -1719,9 +1745,16 @@ async fn start_acp_dialogue(
             "oauth-personal",
         ),
         "cursor" => (vec!["acp".to_string()], Vec::new(), "cursor_login"),
+        "cline" => acp_driver("cline"),
+        "devin" => acp_driver("devin-browser"),
+        "copilot" => acp_driver(""),
+        "mistral" if delegated => acp_driver("browser-auth-delegated"),
+        "mistral" => acp_driver("browser-auth"),
         other => return Err(ProviderError::Other(with_provider("error.provider.noCodeSignIn", other))),
     };
     env.extend(account.iter().cloned());
+    let (link_tx, link) = watch::channel::<Option<Result<Option<CodePrompt>, String>>>(None);
+    let link = delegated.then_some(link);
     let mut folders = Vec::new();
     let mut opener: Option<PathBuf> = None;
     if page.is_some() {
@@ -1755,8 +1788,8 @@ async fn start_acp_dialogue(
         method_id: if logout_only { String::new() } else { method.to_string() },
         logout,
         logout_only,
-        sign_out_method: None,
-        delegated: false,
+        sign_out_method: (provider == "mistral").then(|| "_auth/signOut".to_string()),
+        delegated,
         open_sign_in_page: page.as_ref().map(|_| SignInPageSite::Google),
         platform,
     };
@@ -1792,7 +1825,10 @@ async fn start_acp_dialogue(
                         }
                     }
                     AcpAction::OpenPage(url) => pages.push(url),
-                    AcpAction::LoggedOut | AcpAction::SignInUrl(_) => {}
+                    AcpAction::SignInUrl(url) => {
+                        link_tx.send_replace(Some(Ok(Some(CodePrompt::Link { verification_url: url }))));
+                    }
+                    AcpAction::LoggedOut => {}
                 }
             }
         };
@@ -1852,7 +1888,7 @@ async fn start_acp_dialogue(
             Err(message) => Err(ProviderError::SignIn(message)),
         }
     });
-    Ok(CliProcess { child: Some(child), folders, done, paste: None, prompt: None })
+    Ok(CliProcess { child: Some(child), folders, done, paste: None, prompt: link })
 }
 
 /// `startCliCodeLogin(...)` (and the ACP-free code sign-ins of the drivers): the CLI shows a device code, a link, or
@@ -1886,6 +1922,17 @@ pub(super) async fn start_cli_code_login(
             (argv, pairs(&super::super::antigravity::PROCESS_ENV), false)
         }
         "cursor" => (vec!["login".into()], pairs(&[("NO_OPEN_BROWSER", "1")]), false),
+        "cline" => (
+            vec!["auth".into(), "-p".into(), "cline".into()],
+            pairs(&[("CLINE_SESSION_BACKEND_MODE", "local"), ("CLINE_NO_AUTO_UPDATE", "1")]),
+            false,
+        ),
+        "copilot" => (vec!["login".into(), "--device-code".into()], pairs(&[("COPILOT_AUTO_UPDATE", "false")]), false),
+        "hermes" => {
+            let mut argv: Vec<String> = HERMES_NOUS_SIGN_IN.iter().map(|argument| argument.to_string()).collect();
+            argv.push("--no-browser".into());
+            (argv, Vec::new(), false)
+        }
         "codex" if !account.is_empty() => (vec!["login".into(), "--device-auth".into()], Vec::new(), false),
         other => return Err(ProviderError::Other(with_provider("error.provider.noCodeSignIn", other))),
     };

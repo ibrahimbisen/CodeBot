@@ -130,6 +130,12 @@ pub struct FacadeOptions {
     pub opencode: Option<crate::opencode_usage::OpenCodeAccount>,
     /// `profileGeneration`: a client for tool-less profile turns; it cancels every permission request.
     pub profile_generation: bool,
+    /// `additionalModels` (Cline): models that the agent serves but does not list, added after the listed ones.
+    pub additional_models: Option<crate::cline_models::ClineModels>,
+    /// `encodesModelIds` (Cline): the model ids go to the app in the `encodedModelId` form.
+    pub encodes_model_ids: bool,
+    /// `requireHermesProvider`: an agent whose only sign-in methods have this id is signed out.
+    pub signed_out_when_only_method: Option<String>,
 }
 
 impl Default for FacadeOptions {
@@ -162,6 +168,9 @@ impl Default for FacadeOptions {
             kimi: None,
             opencode: None,
             profile_generation: false,
+            additional_models: None,
+            encodes_model_ids: false,
+            signed_out_when_only_method: None,
         }
     }
 }
@@ -261,6 +270,8 @@ struct Thread {
     abandoned_turn: bool,
     open_prompts: usize,
     turn_serial: u64,
+    /// `unlistedOverrides`: the config values that an unlisted model changed, to set back for a listed model.
+    unlisted_overrides: Vec<(String, Value)>,
 }
 
 /// A thread released while idle (`IdleThreadPool` snapshot): enough to open the session again.
@@ -857,6 +868,14 @@ impl AcpFacade {
     }
 
     async fn sign_in_and_discover(&self, init: &Value) -> Result<(), ClientError> {
+        if let Some(only) = &self.inner.options.signed_out_when_only_method
+            && init.get("authMethods").and_then(Value::as_array).is_some_and(|methods| {
+                !methods.is_empty() && methods.iter().all(|m| m.get("id").and_then(Value::as_str) == Some(only.as_str()))
+            })
+        {
+            *self.inner.signed_in.lock().unwrap() = false;
+            return Ok(());
+        }
         if let Some(method) = &self.inner.options.authenticate
             && init
                 .get("authMethods")
@@ -982,8 +1001,20 @@ impl AcpFacade {
     pub async fn discover_models(&self) -> Result<Vec<AcpModel>, ClientError> {
         let timeout = self.inner.options.discovery_timeout;
         let work = self.discover_inner(timeout);
-        match tokio::time::timeout(timeout, work).await {
-            Ok(result) => result,
+        let additional = async {
+            match &self.inner.options.additional_models {
+                Some(models) => models.read().await,
+                None => Vec::new(),
+            }
+        };
+        match tokio::time::timeout(timeout, async { tokio::join!(work, additional) }).await {
+            Ok((Ok(listed), additional)) if !listed.is_empty() => {
+                let mut models = listed;
+                let known: HashSet<String> = models.iter().map(|model| model.id.clone()).collect();
+                models.extend(additional.into_iter().map(|entry| entry.model).filter(|model| !known.contains(&model.id)));
+                Ok(models)
+            }
+            Ok((result, _)) => result,
             Err(_) => Err(message_error(format!(
                 "{} did not list its models within {} s. The computer may be busy.",
                 self.inner.label,
@@ -1283,8 +1314,13 @@ impl AcpFacade {
             .models()
             .iter()
             .map(|model| {
+                let id = if self.inner.options.encodes_model_ids {
+                    crate::cline_models::encoded_model_id(&model.id)
+                } else {
+                    model.id.clone()
+                };
                 let mut entry = json!({
-                    "model": model.id,
+                    "model": id,
                     "displayName": model.name,
                     "description": model.description,
                     "defaultReasoningEffort": model.default_reasoning_effort,
@@ -1373,6 +1409,7 @@ impl AcpFacade {
             abandoned_turn: false,
             open_prompts: 0,
             turn_serial: 0,
+            unlisted_overrides: Vec::new(),
         }))
     }
 
@@ -2036,7 +2073,11 @@ impl AcpFacade {
                 opencode.set_api_key(key.as_str().map(str::to_string));
             }
         }
-        let text_of = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_string);
+        let encodes = self.inner.options.encodes_model_ids;
+        let text_of = |key: &str| {
+            let value = params.get(key).and_then(Value::as_str).map(str::to_string);
+            if encodes && key == "model" { value.map(|model| crate::cline_models::provider_model_value(&model)) } else { value }
+        };
         let required = |key: &str| text_of(key).ok_or_else(|| message_error(format!("{method} needs {key}.")));
         let open = || -> Result<OpenParams, ClientError> {
             let strings = |key: &str| -> Vec<String> {

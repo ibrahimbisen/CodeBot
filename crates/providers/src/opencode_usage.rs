@@ -259,6 +259,21 @@ pub fn has_opencode_provider_key(provider: &str, env: &Env, home: &str) -> bool 
     .is_ok_and(|row| row.is_some())
 }
 
+/// `hasWebSearchAnswer(env, home)`: OpenCode saved the answer of its web search question. `None`: unreadable.
+pub fn has_opencode_web_search_answer(env: &Env, home: &str) -> Option<bool> {
+    let Some(path) = opencode_database_path(env, home).filter(|path| path.exists()) else { return Some(false) };
+    read_database(&path, |database| {
+        let table = database
+            .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kv'", [], |_| Ok(()))
+            .optional()?;
+        if table.is_none() {
+            return Ok(false);
+        }
+        Ok(database.query_row("SELECT 1 FROM kv WHERE key = ?", ["websearch:provider"], |_| Ok(())).optional()?.is_some())
+    })
+    .ok()
+}
+
 /// `readOpenCodeRefusalStatus(sessionId, env)`: the HTTP status of a `provider.auth` error in the session's last
 /// message.
 pub fn read_opencode_refusal_status(session_id: &str, env: &Env, home: &str) -> Option<f64> {

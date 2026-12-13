@@ -455,6 +455,22 @@ fn sign_in_files(provider: &str) -> Vec<String> {
                 });
             vec![home.join("auth.json").display().to_string()]
         }
+        "devin" => {
+            let data = std::path::PathBuf::from(super::confinement::devin_data_directory(&super::confinement::Env(&[])));
+            vec![data.join("credentials.toml").display().to_string()]
+        }
+        "copilot" => {
+            let home = std::path::PathBuf::from(super::confinement::copilot_home(&super::confinement::Env(&[])));
+            vec![home.join("config.json").display().to_string()]
+        }
+        "mistral" => {
+            let home = std::path::PathBuf::from(super::confinement::mistral_home(&super::confinement::Env(&[])));
+            [".env", "config.toml"].iter().map(|name| home.join(name).display().to_string()).collect()
+        }
+        "hermes" => {
+            let home = std::path::PathBuf::from(super::confinement::hermes_home(&super::confinement::Env(&[])));
+            ["auth.json", ".env", "config.yaml"].iter().map(|name| home.join(name).display().to_string()).collect()
+        }
         _ => Vec::new(),
     }
 }

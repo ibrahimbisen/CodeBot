@@ -417,6 +417,288 @@ pub fn prepare_muse(env: &Env<'_>) -> StatePaths {
     paths
 }
 
+fn opencode_confined_cache() -> String {
+    join(&tmpdir(), "codebot-confined-cache")
+}
+
+/// `openCodeDataDirectory(env)`.
+pub fn opencode_data_directory(env: &Env<'_>) -> String {
+    join(&env.var("XDG_DATA_HOME").unwrap_or_else(|| join(&join(&home(), ".local"), "share")), "opencode")
+}
+
+/// `openCodeStatePaths(env)`.
+pub fn opencode_state_paths(env: &Env<'_>) -> StatePaths {
+    StatePaths {
+        writable: vec![
+            opencode_data_directory(env),
+            join(&env.var("XDG_STATE_HOME").unwrap_or_else(|| join(&join(&home(), ".local"), "state")), "opencode"),
+            opencode_confined_cache(),
+        ],
+        ..StatePaths::default()
+    }
+}
+
+/// `OPENCODE_CONFINED_ENV`.
+pub fn opencode_confined_env() -> Vec<(String, String)> {
+    let cache = opencode_confined_cache();
+    let npm = join(&cache, "npm-cache");
+    vec![("XDG_CACHE_HOME".into(), cache), ("npm_config_cache".into(), npm.clone()), ("NPM_CONFIG_CACHE".into(), npm)]
+}
+
+/// `clineStatePaths(env)`.
+pub fn cline_state_paths(env: &Env<'_>) -> StatePaths {
+    let cline = env.var("CLINE_DIR").unwrap_or_else(|| join(&home(), ".cline"));
+    let data = env.var("CLINE_DATA_DIR").unwrap_or_else(|| join(&cline, "data"));
+    let db = env.var("CLINE_DB_DATA_DIR").unwrap_or_else(|| join(&data, "db"));
+    let connectors = env.var("CLINE_CONNECTOR_DATA_DIR").unwrap_or_else(|| join(&data, "connectors"));
+    let databases = [
+        env.var("CLINE_CONNECTORS_DB_PATH").unwrap_or_else(|| join(&db, "connectors.db")),
+        env.var("CLINE_CRON_DB_PATH").unwrap_or_else(|| join(&db, "cron.db")),
+        env.var("CLINE_TASKS_DB_PATH").unwrap_or_else(|| join(&db, "tasks.db")),
+    ];
+    let settings = join(&data, "settings");
+    let mut protected = vec![
+        env.var("CLINE_GLOBAL_SETTINGS_PATH").unwrap_or_else(|| join(&settings, "global-settings.json")),
+        env.var("CLINE_MCP_SETTINGS_PATH").unwrap_or_else(|| join(&settings, "cline_mcp_settings.json")),
+        connectors.clone(),
+        env.var("CLINE_CONNECTOR_SETTINGS_PATH").unwrap_or_else(|| join(&connectors, "settings.json")),
+    ];
+    for file in databases {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            protected.push(format!("{file}{suffix}"));
+        }
+    }
+    StatePaths {
+        writable: unique(vec![data.clone(), db, env.var("CLINE_SESSION_DATA_DIR").unwrap_or_else(|| join(&data, "sessions"))]),
+        protected: unique(protected),
+        ..StatePaths::default()
+    }
+}
+
+fn hermes_configured_home(env: &Env<'_>) -> String {
+    match env.var("HERMES_HOME") {
+        Some(configured) if configured == "~" => home(),
+        Some(configured) if configured.starts_with("~/") => join(&home(), &configured[2..]),
+        Some(configured) => configured,
+        None if cfg!(windows) => {
+            join(&env.var("LOCALAPPDATA").unwrap_or_else(|| join(&join(&home(), "AppData"), "Local")), "hermes")
+        }
+        None => join(&home(), ".hermes"),
+    }
+}
+
+fn is_hermes_profile(path: &str) -> bool {
+    Path::new(path).parent().and_then(Path::file_name).is_some_and(|name| name == "profiles")
+}
+
+fn hermes_active_profile(root: &str) -> String {
+    let Ok(text) = std::fs::read_to_string(Path::new(root).join("active_profile")) else { return root.to_string() };
+    let name = text.trim_start_matches('\u{feff}').trim().to_lowercase();
+    let valid = !name.is_empty()
+        && name.len() <= 64
+        && name.chars().next().is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    if name == "default" || !valid {
+        return root.to_string();
+    }
+    let profile = join(&join(root, "profiles"), &name);
+    if Path::new(&profile).exists() { profile } else { root.to_string() }
+}
+
+/// `hermesHome(env)`: the configured home, or its active profile.
+pub fn hermes_home(env: &Env<'_>) -> String {
+    let root = hermes_configured_home(env);
+    if is_hermes_profile(&root) { root } else { hermes_active_profile(&root) }
+}
+
+fn hermes_install_states(env: &Env<'_>) -> String {
+    let configured = hermes_configured_home(env);
+    let base = if is_hermes_profile(&configured) {
+        Path::new(&configured)
+            .parent()
+            .and_then(Path::parent)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or(configured)
+    } else {
+        configured
+    };
+    join(&base, "installs")
+}
+
+/// `hermesStatePaths(env)`.
+pub fn hermes_state_paths(env: &Env<'_>) -> StatePaths {
+    let root = hermes_home(env);
+    StatePaths {
+        writable: vec![root.clone()],
+        protected: in_each(
+            &root,
+            &[
+                "hermes-agent",
+                "hermes-setup",
+                "config.yaml",
+                ".env",
+                "SOUL.md",
+                "skills",
+                "skill-bundles",
+                "hooks",
+                "cron",
+                "scripts",
+                "plugins",
+                "desktop-plugins",
+                "relay-plugins.toml",
+                "profiles",
+                "active_profile",
+                "pairing",
+                "platforms",
+                "installs",
+                "bootstrap-cache",
+                "tools",
+            ],
+        ),
+        lock_files_in: vec![hermes_install_states(env)],
+        ..StatePaths::default()
+    }
+}
+
+/// `confineHermesTarget`: the Hermes home exists before the confined start.
+pub fn prepare_hermes(env: &Env<'_>) -> StatePaths {
+    make_private_folder(Path::new(&hermes_home(env)));
+    hermes_state_paths(env)
+}
+
+/// `mistralHomeDirectory(env)`.
+pub fn mistral_home(env: &Env<'_>) -> String {
+    env.var("VIBE_HOME").unwrap_or_else(|| join(&home(), ".vibe"))
+}
+
+fn write_new_private_file(path: &Path, content: &str) {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    if let Ok(mut file) = options.open(path) {
+        use std::io::Write;
+        let _ = file.write_all(content.as_bytes());
+    }
+}
+
+/// `mistralStatePaths(env)`, with `makeMistralTrustedFolders`.
+pub fn mistral_state_paths(env: &Env<'_>) -> StatePaths {
+    let vibe = mistral_home(env);
+    make_private_folder(Path::new(&vibe));
+    write_new_private_file(&Path::new(&vibe).join("trusted_folders.toml"), "trusted = []\nuntrusted = []\n");
+    StatePaths {
+        writable: vec![vibe.clone()],
+        writable_contents: keychain_lock_files(),
+        protected: in_each(
+            &vibe,
+            &[
+                "config.toml",
+                ".env",
+                "trusted_folders.toml",
+                "hooks.toml",
+                "AGENTS.md",
+                "tools",
+                "skills",
+                "skills.toml",
+                "skills-registry-cache",
+                "agents",
+                "prompts",
+                "plugins",
+                "projects.toml",
+                "local_projects.toml",
+                "managed_config_cache.json",
+                "model_catalog_cache.json",
+                "connector_bootstrap_cache.json",
+            ],
+        ),
+        ..StatePaths::default()
+    }
+}
+
+/// `devinDataDirectory(env)`.
+pub fn devin_data_directory(env: &Env<'_>) -> String {
+    join(&env.var("XDG_DATA_HOME").unwrap_or_else(|| join(&join(&home(), ".local"), "share")), "devin")
+}
+
+/// `devinStatePaths(env)`.
+pub fn devin_state_paths(env: &Env<'_>) -> StatePaths {
+    let data = devin_data_directory(env);
+    StatePaths {
+        writable: vec![
+            join(&data, "cli"),
+            join(&data, "mcp"),
+            join(&env.var("XDG_CACHE_HOME").unwrap_or_else(|| join(&home(), ".cache")), "devin"),
+            join(&join(&home(), ".devin"), "plans"),
+        ],
+        protected: vec![join(&join(&data, "cli"), "plugins")],
+        ..StatePaths::default()
+    }
+}
+
+/// `copilotHomeDirectory(env)`.
+pub fn copilot_home(env: &Env<'_>) -> String {
+    env.var("COPILOT_HOME").unwrap_or_else(|| join(&home(), ".copilot"))
+}
+
+fn copilot_confined_cache() -> String {
+    join(&tmpdir(), "codebot-confined-copilot-cache")
+}
+
+/// `COPILOT_CONFINED_ENV`.
+pub fn copilot_confined_env() -> Vec<(String, String)> {
+    let cache = copilot_confined_cache();
+    vec![("COPILOT_PKG_CACHE_HOME".into(), join(&cache, "pkg")), ("COPILOT_CACHE_HOME".into(), cache)]
+}
+
+/// `copilotStatePaths(env)`, with `makeCopilotConfig`.
+pub fn copilot_state_paths(env: &Env<'_>) -> StatePaths {
+    let copilot = copilot_home(env);
+    make_private_folder(Path::new(&copilot));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+    let first_launch = serde_json::json!({ "firstLaunchAt": codebot_runtime::turn_lifecycle::util::iso(now) });
+    let content = format!("{}\n", serde_json::to_string_pretty(&first_launch).unwrap_or_else(|_| "{}".into()));
+    write_new_private_file(&Path::new(&copilot).join("config.json"), &content);
+    StatePaths {
+        writable: vec![copilot.clone(), copilot_confined_cache()],
+        writable_contents: keychain_lock_files(),
+        protected: in_each(
+            &copilot,
+            &[
+                "config.json",
+                "config",
+                "settings.json",
+                "mcp-config.json",
+                "lsp-config.json",
+                "permissions-config.json",
+                "mcp-oauth-config",
+                "mcp-oauth-config.json",
+                "copilot-instructions.md",
+                "instructions",
+                "hooks",
+                "skills",
+                "agents",
+                "plugins",
+                "installed-plugins",
+                "extensions",
+                "pkg",
+            ],
+        ),
+        ..StatePaths::default()
+    }
+}
+
+/// `confineWithState`: the writable folders exist before the confined start.
+pub fn with_state_folders(paths: StatePaths) -> StatePaths {
+    for folder in &paths.writable {
+        make_private_folder(Path::new(folder));
+    }
+    paths
+}
+
 /// `customAgentStatePaths()`.
 pub fn custom_agent_state_paths() -> StatePaths {
     StatePaths::default()

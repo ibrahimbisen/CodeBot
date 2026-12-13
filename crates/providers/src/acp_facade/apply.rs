@@ -1,7 +1,7 @@
 //! Config writes of the ACP facade: the model and effort of a thread (`AcpConfiguration.applyConfig`),
 //! the session settings of a turn, and `setSessionSetting`. Ported from `src/backend/acp-configuration.ts`
 //! and `#applyTurnSettings` / `readSessionSettings` / `setSessionSetting` of `src/backend/acp-client.ts`.
-//! Not ported: `unlisted` models (extra config the app adds for models it lists itself).
+//! `unlisted` models (`additionalModels`) set their own session config before the model.
 //! Conformance: `tests/acp_session.rs` scenarios `settings-*` against the TS client's wire.
 
 use super::*;
@@ -145,6 +145,20 @@ impl AcpFacade {
                 }
                 continue;
             }
+            let unlisted = if category == "model" {
+                self.inner.options.additional_models.as_ref().and_then(|models| models.unlisted(value))
+            } else {
+                None
+            };
+            if category == "model" && unlisted.is_none() {
+                let overrides = std::mem::take(&mut thread.lock().unwrap().unlisted_overrides);
+                for (config_id, original) in overrides {
+                    let response = self
+                        .timed("session/set_config_option", json!({"sessionId": session, "configId": config_id, "value": original}))
+                        .await?;
+                    thread.lock().unwrap().config_options = crate::acp_config::answer_config_options(&response);
+                }
+            }
             let config_options = thread.lock().unwrap().config_options.clone();
             let options: Vec<&Value> = config_options
                 .iter()
@@ -159,6 +173,7 @@ impl AcpFacade {
             let option = (category == "model")
                 .then(|| options.iter().copied().find(|candidate| select_values_pub(candidate).contains(&value)))
                 .flatten()
+                .or_else(|| unlisted.as_ref().and_then(|_| options.iter().copied().find(|candidate| str_of(candidate, "id") == Some("model"))))
                 .or_else(|| options.first().copied());
             let model_config_id = (category == "model").then(|| flavor_value(self.inner.flavor, "modelConfigId")).and_then(|v| v.as_str().map(str::to_string));
             if let Some(config_id_default) = model_config_id {
@@ -197,7 +212,14 @@ impl AcpFacade {
             let option_current = option.get("currentValue").cloned();
             let values: Vec<String> = select_values_pub(option).into_iter().map(str::to_string).collect();
             let wanted = if category == "thought_level" { effort_wire_value(&values, value) } else { Some(value.to_string()) };
-            let selected = wanted.filter(|w| values.contains(w));
+            let listed = wanted.as_ref().is_some_and(|w| values.contains(w));
+            let selected = if listed {
+                wanted
+            } else if unlisted.is_some() && option_id == "model" {
+                Some(value.to_string())
+            } else {
+                None
+            };
             let Some(selected) = selected else {
                 if category == "model"
                     && require_model
@@ -213,6 +235,7 @@ impl AcpFacade {
             };
             let sets_on_change = flavor_flag(self.inner.flavor, "setsConfigOnlyOnChange") == json!(true);
             if sets_on_change
+                && listed
                 && option_current.as_ref().and_then(Value::as_str) == Some(selected.as_str())
                 && !thread.lock().unwrap().unconfirmed.contains(&option_id)
             {
@@ -220,6 +243,23 @@ impl AcpFacade {
                     thread.lock().unwrap().current_model = Some(selected);
                 }
                 continue;
+            }
+            for (config_id, config_value) in if listed { Vec::new() } else { unlisted.clone().unwrap_or_default() } {
+                let required = thread.lock().unwrap().config_options.iter().find(|candidate| str_of(candidate, "id") == Some(config_id.as_str())).cloned();
+                let Some(required) = required.filter(|required| str_of(required, "type") == Some("select")) else { continue };
+                if str_of(&required, "currentValue") == Some(config_value.as_str()) {
+                    continue;
+                }
+                {
+                    let mut guard = thread.lock().unwrap();
+                    if !guard.unlisted_overrides.iter().any(|(known, _)| *known == config_id) {
+                        guard.unlisted_overrides.push((config_id.clone(), required.get("currentValue").cloned().unwrap_or(Value::Null)));
+                    }
+                }
+                let response = self
+                    .timed("session/set_config_option", json!({"sessionId": session, "configId": config_id, "value": config_value}))
+                    .await?;
+                thread.lock().unwrap().config_options = crate::acp_config::answer_config_options(&response);
             }
             let process_wide = category == "model" && flavor_flag(self.inner.flavor, "processWideModel") == json!(true);
             if process_wide {

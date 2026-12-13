@@ -375,8 +375,10 @@ pub fn fit_runtime_snapshot(mut snapshot: Value) -> Value {
 }
 
 /// The confined-process providers whose Rust clients start a confined process ([`crate::providers::confinement`]).
-/// OpenCode, Cline, Hermes, Devin, Copilot and Mistral have no Rust client yet.
-const CONFINEMENT_PORTED: [&str; 10] = ["pi", "inception", "deepseek", "openrouter", "muse", "kimi", "grok", "cursor", "antigravity", "acp"];
+const CONFINEMENT_PORTED: [&str; 16] = [
+    "pi", "inception", "deepseek", "openrouter", "muse", "kimi", "grok", "cursor", "antigravity", "acp", "opencode", "cline",
+    "hermes", "devin", "copilot", "mistral",
+];
 
 /// `canConfineProcesses()`: macOS with `sandbox-exec`, or Linux with a working bubblewrap.
 pub fn can_confine_processes() -> bool {

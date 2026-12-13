@@ -17,6 +17,7 @@
 //! Owner: AGENT-PROV.
 pub mod account_store;
 pub mod acp_client;
+pub mod acp_drivers;
 pub mod antigravity;
 pub mod catalog;
 pub mod claude_client;
@@ -260,6 +261,10 @@ pub trait ProviderContext: Send + Sync {
     fn provider_state_directory(&self) -> Option<std::path::PathBuf> {
         None
     }
+    /// `context.servesModel`: `endpoints.serves(modelId, "opencode")`, false for a model of a held-back endpoint.
+    fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
+        None
+    }
 }
 
 /// The context of an agent's own confined process: the context of the shared process (or of the agent's account)
@@ -359,6 +364,9 @@ impl ProviderContext for ConfinedContext {
     }
     fn provider_state_directory(&self) -> Option<std::path::PathBuf> {
         self.inner.provider_state_directory()
+    }
+    fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
+        self.inner.serves_model()
     }
 }
 
@@ -519,7 +527,7 @@ impl ClientFactory for DriverFactory {
             }
             "muse" => Err(crate::texts::text("error.provider.museProfileUnsupported")),
             "acp" => Ok(Arc::new(custom_agents_client::CustomAgentsClient::create_profile(request_timeout, context))),
-            "kimi" | "grok" | "cursor" | "antigravity" => acp_client::create_profile(provider, cli, request_timeout, context)
+            "kimi" | "grok" | "cursor" | "antigravity" | "opencode" | "cline" | "hermes" | "devin" | "copilot" | "mistral" => acp_client::create_profile(provider, cli, request_timeout, context)
                 .ok_or_else(|| {
                     crate::texts::text_with(
                         "error.provider.nativeNotStarted",

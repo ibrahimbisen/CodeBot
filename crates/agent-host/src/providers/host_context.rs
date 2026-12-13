@@ -146,4 +146,12 @@ impl ProviderContext for HostContext {
             None => self.inner.provider_state_directory(),
         }
     }
+    /// `(modelId) => endpoints.serves(modelId, "opencode")`.
+    fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
+        if self.host.upgrade().is_none() {
+            return self.inner.serves_model();
+        }
+        let host = self.host.clone();
+        Some(Arc::new(move |model: &str| host.upgrade().is_none_or(|host| host.endpoints().serves(model, "opencode"))))
+    }
 }

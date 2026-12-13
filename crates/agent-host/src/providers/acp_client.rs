@@ -83,6 +83,38 @@ pub struct FacadeSpec {
     pub confine: Option<Confine>,
     /// `flavor.ownMcpServerNames(cwd, argv)`: the MCP servers that the agent loads from its own settings.
     pub own_mcp_server_names: Option<fn(&str, &[String]) -> Vec<String>>,
+    /// The options of OpenCode, Cline and Hermes ([`super::acp_drivers`]).
+    pub extras: SpecExtras,
+}
+
+/// The driver options that only some ACP providers use.
+#[derive(Debug, Clone, Default)]
+pub struct SpecExtras {
+    /// `additionalModels` and `encodesModelIds` (Cline).
+    pub additional_models: Option<codebot_providers::cline_models::ClineModels>,
+    pub encodes_model_ids: bool,
+    /// `requireHermesProvider`.
+    pub signed_out_when_only_method: Option<String>,
+    /// `flavor.lostTurns`: the agent's CLI drops a lost session (`hermes sessions discard`).
+    pub lost_turns: bool,
+    /// The built-in OpenCode provider.
+    pub opencode: Option<OpenCodeExtras>,
+}
+
+/// The OpenCode readers and the custom endpoints of the OpenCode harness.
+#[derive(Clone)]
+pub struct OpenCodeExtras {
+    pub agent_environment: Vec<(String, String)>,
+    pub api_key: Option<String>,
+    pub endpoints: Vec<Value>,
+    /// `servesModel`: false for a model of a held-back custom endpoint.
+    pub serves_model: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
+}
+
+impl std::fmt::Debug for OpenCodeExtras {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("OpenCodeExtras").field("endpoints", &self.endpoints.len()).finish_non_exhaustive()
+    }
 }
 
 /// The `confine(target)` option of the ACP client: the target of the agent process in its confinement, and the
@@ -199,6 +231,7 @@ fn facade_spec_for(
                 antigravity: None,
                 tool_gate: context.tool_gate(),
                 own_mcp_server_names: None,
+                extras: SpecExtras::default(),
             })
         }
         // The `grok` driver (`GrokAgentClient`): `grok --no-auto-update --permission-mode default agent stdio`.
@@ -241,6 +274,7 @@ fn facade_spec_for(
                     Confine::new(confinement, move || super::confinement::grok_state_paths(&Env(&seen)))
                 }),
                 own_mcp_server_names: None,
+                extras: SpecExtras::default(),
             })
         }
         // The `antigravity` driver: `acpClient(cli, timeout, { provider: "antigravity", flavor:
@@ -301,6 +335,7 @@ fn facade_spec_for(
                     })
                 }),
                 own_mcp_server_names: Some(antigravity::own_mcp_server_names),
+                extras: SpecExtras::default(),
             })
         }
         // The `cursor` driver: `acpClient(cli, timeout, { provider: "cursor", flavor: CURSOR_ACP_FLAVOR, argv: ["acp"],
@@ -337,9 +372,10 @@ fn facade_spec_for(
                 confine: confinement
                     .map(|confinement| Confine::new(confinement, || super::confinement::cursor_state_paths(&Env(&[])))),
                 own_mcp_server_names: None,
+                extras: SpecExtras::default(),
             })
         }
-        _ => None,
+        other => super::acp_drivers::spec(other, cli, request_timeout, context, profile, confinement),
     }
 }
 
@@ -499,6 +535,8 @@ pub struct AcpFacadeRuntimeClient {
     relays: Mutex<HashMap<String, Vec<Arc<StdioMcpRelay>>>>,
     /// The threads that keep no history (`persistSession: false`).
     no_history: Arc<Mutex<HashSet<String>>>,
+    /// The model of each thread (OpenCode's `servesModel` check).
+    thread_models: Mutex<HashMap<String, String>>,
 }
 
 /// The tool calls of the agent that wait for the app's answer, and the options of each request.
@@ -607,6 +645,7 @@ impl AcpFacadeRuntimeClient {
             history: None,
             relays: Mutex::default(),
             no_history: Arc::default(),
+            thread_models: Mutex::default(),
         }
     }
 
@@ -903,6 +942,15 @@ impl AcpFacadeRuntimeClient {
             }),
             profile_generation: spec.profile_generation,
             label: spec.label.clone(),
+            additional_models: spec.extras.additional_models.clone(),
+            encodes_model_ids: spec.extras.encodes_model_ids,
+            signed_out_when_only_method: spec.extras.signed_out_when_only_method.clone(),
+            opencode: spec.extras.opencode.as_ref().map(|opencode| {
+                codebot_providers::opencode_usage::OpenCodeAccount::new(
+                    opencode.agent_environment.iter().cloned().collect(),
+                    opencode.api_key.clone(),
+                )
+            }),
             ..FacadeOptions::default()
         }
     }
@@ -920,6 +968,49 @@ impl AcpFacadeRuntimeClient {
             Value::Null => json!({ "codebotAgentEnvironment": environment }),
             other => other,
         }
+    }
+
+    /// OpenCode: the model of each thread, the refusal of a model of a held-back custom endpoint (`servesModel`,
+    /// `#requireServedModel`) and the custom endpoint of the turn's model (`customEndpoint`, `codebotOpenCode`).
+    fn with_opencode_turn(&self, method: &str, params: Value) -> Result<Value, ClientFailure> {
+        let Some(opencode) = &self.spec.extras.opencode else { return Ok(params) };
+        let thread = params.get("threadId").and_then(Value::as_str).map(str::to_string);
+        let given = params.get("model").and_then(Value::as_str).filter(|model| !model.is_empty()).map(str::to_string);
+        if matches!(method, "thread/start" | "thread/resume" | "turn/start")
+            && let (Some(thread), Some(model)) = (&thread, &given)
+        {
+            lock(&self.thread_models).insert(thread.clone(), model.clone());
+        }
+        if method != "turn/start" {
+            return Ok(params);
+        }
+        let model = given.or_else(|| thread.and_then(|thread| lock(&self.thread_models).get(&thread).cloned()));
+        let Some(model) = model else { return Ok(params) };
+        if opencode.serves_model.as_ref().is_some_and(|serves| !serves(&model)) {
+            return Err(ClientFailure::Other(text("error.agent.endpointRemoved")));
+        }
+        let Some((name, credentials)) = codebot_providers::opencode_config::custom_endpoint_of_model(&model, &opencode.endpoints) else {
+            return Ok(params);
+        };
+        let mut params = params;
+        if let Value::Object(record) = &mut params {
+            record.insert(
+                "codebotOpenCode".into(),
+                json!({ "model": model, "endpoint": { "name": name, "hasCredentials": credentials } }),
+            );
+        }
+        Ok(params)
+    }
+
+    /// `modelName: openCodeModelName(id, name, endpoints)`.
+    fn with_opencode_names(&self, mut result: Value) -> Value {
+        let Some(opencode) = &self.spec.extras.opencode else { return result };
+        for entry in result.get_mut("data").and_then(Value::as_array_mut).into_iter().flatten() {
+            let id = entry.get("model").and_then(Value::as_str).unwrap_or_default().to_string();
+            let name = entry.get("displayName").and_then(Value::as_str).unwrap_or_default().to_string();
+            entry["displayName"] = json!(codebot_providers::opencode_config::opencode_model_name(&id, &name, &opencode.endpoints));
+        }
+        result
     }
 
     /// `#readCapabilities`: image input and reopening are known after `initialize`.
@@ -1082,6 +1173,21 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
             }
             None => (spec.executable.clone(), spec.args.clone(), None),
         };
+        let lost_turns_command = if spec.extras.lost_turns {
+            let arguments = codebot_providers::acp_flavor::hermes_discard_args(codebot_providers::acp_facade::SESSION_ID_ARGUMENT);
+            let target = cli_spawn_target(&spec.executable, &arguments, Platform::current(), std::env::var("ComSpec").ok().as_deref());
+            let target = match &spec.confine {
+                Some(confine) => (confine.0)(target)?,
+                None => target,
+            };
+            Some(codebot_providers::acp_facade::RunCommand {
+                executable: target.command,
+                args: target.args,
+                windows_verbatim: target.windows_verbatim,
+            })
+        } else {
+            None
+        };
         let config = AcpConfig {
             executable,
             args,
@@ -1091,7 +1197,9 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
             prepared,
         };
         let (client, client_events) = AcpClient::with_cause_line(config, spec.confine.as_ref().and_then(|confine| confine.1));
-        let (facade, facade_events) = AcpFacade::with_options(client.clone(), client_events, self.flavor, self.options());
+        let mut options = self.options();
+        options.lost_turns_command = lost_turns_command;
+        let (facade, facade_events) = AcpFacade::with_options(client.clone(), client_events, self.flavor, options);
         self.stopping.store(false, Ordering::SeqCst);
         self.running.store(true, Ordering::SeqCst);
         let sink = HistorySink { history: self.history.clone(), no_history: Arc::clone(&self.no_history) };
@@ -1110,6 +1218,7 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         let Some(facade) = self.facade() else {
             return Err(ClientFailure::Other("No such provider client.".into()));
         };
+        let params = self.with_opencode_turn(method, params)?;
         let turn_thread =
             if method == "turn/start" { params.get("threadId").and_then(Value::as_str).map(str::to_string) } else { None };
         let prepared = if matches!(method, "thread/start" | "thread/resume" | "codebot/historyFragments") {
@@ -1139,7 +1248,7 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         if matches!(method, "initialize" | "model/list") {
             self.read_capabilities(&facade).await;
         }
-        Ok(result)
+        Ok(if method == "model/list" { self.with_opencode_names(result) } else { result })
     }
 
     /// ACP agents get their notifications from the facade (the cancel of `turn/interrupt`).
@@ -1379,7 +1488,7 @@ mod tests {
             vec![("PATH".to_string(), "/opt/bin".to_string()), ("KIMI_CLI_NO_AUTO_UPDATE".to_string(), "1".to_string())]
         );
         assert_eq!(spec.kimi, Some(KimiReaders { python: false, sign_in_check: false, agent_environment: Vec::new() }));
-        for other in ["acp", "claude", "opencode", "pi", "muse"] {
+        for other in ["acp", "claude", "pi", "muse"] {
             assert!(facade_spec(other, &cli, Duration::from_secs(30), &Context).is_none(), "{other}");
         }
         let grok = facade_spec("grok", &cli, Duration::from_secs(30), &Context).expect("grok has a facade");

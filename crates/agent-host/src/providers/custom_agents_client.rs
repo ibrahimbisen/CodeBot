@@ -419,6 +419,7 @@ impl Inner {
                         .with_cause_line(is_denied_write_line)
                 }),
             own_mcp_server_names: None,
+            extras: super::acp_client::SpecExtras::default(),
         }
     }
 
