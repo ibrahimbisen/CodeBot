@@ -541,6 +541,9 @@ pub struct ProviderRuntime {
     long_start_timeout: Duration,
     /// `#providerActivation` (a semaphore of one).
     activation: tokio::sync::Mutex<()>,
+    /// `#providerUseChanges` of `AgentService` (a semaphore of one): the app-wide provider on/off switch and the
+    /// project provider changes run one at a time.
+    use_changes: tokio::sync::Mutex<()>,
     sign_in_waits: super::sign_in_waits::SignInWaits,
     development_defaults: bool,
     /// The service state of the failover (`#poolReads`, `#poolReading`, `#haikuSkipped` of `AgentService`).
@@ -630,6 +633,7 @@ impl ProviderRuntime {
             request_timeout: options.request_timeout,
             long_start_timeout: options.long_start_timeout,
             activation: tokio::sync::Mutex::new(()),
+            use_changes: tokio::sync::Mutex::new(()),
             sign_in_waits: super::sign_in_waits::SignInWaits::default(),
             development_defaults: options.development_defaults,
             failover: Mutex::new(super::failover::FailoverState::default()),
@@ -3835,6 +3839,7 @@ impl ProviderRuntime {
         if provider == "acp" {
             return Err(ProviderError::Other("Invalid built-in provider.".into()));
         }
+        let _change = self.use_changes.lock().await;
         let kept_by_project = {
             let state = self.state();
             if on == !state.setting_off.contains(provider) {
@@ -3897,6 +3902,7 @@ impl ProviderRuntime {
 
     /// `setProjectProvidersOn(providers)`: true when a provider started or stopped.
     pub async fn set_project_providers_on(&self, providers: &[String]) -> Result<bool, ProviderError> {
+        let _change = self.use_changes.lock().await;
         let next: Vec<String> = {
             let mut next: Vec<String> = Vec::new();
             for provider in providers.iter().filter(|provider| *provider != "acp") {

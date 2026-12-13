@@ -245,6 +245,11 @@ impl RouteServices {
     /// `options.providerHostSignIns` and the page opener of `options.mcpHostSignIns`: the sign-ins that a peer starts
     /// on the host, with their page in a private tab.
     pub fn set_host_sign_ins(&self, sign_ins: Arc<dyn host_sign_in::TeamHostSignIns>) {
+        self.sign_in_relay.set_host_sign_ins(
+            Arc::clone(&sign_ins),
+            Arc::clone(&self.provider_sign_in_pages),
+            Arc::clone(&self.mcp_sign_ins),
+        );
         let _ = self.host_sign_ins.set(sign_ins);
     }
 
@@ -261,6 +266,14 @@ impl RouteServices {
     /// The sign-in relay of the provider accounts (`options.signInRelay`); it serves once the app gives its replay.
     pub fn sign_in_relay(&self) -> &Arc<sign_in_relay::SignInRelayHost> {
         &self.sign_in_relay
+    }
+
+    fn relay_ports(&self) -> sign_in_relay::RelayRoutePorts<'_> {
+        sign_in_relay::RelayRoutePorts {
+            accounts: self.provider_accounts.get(),
+            app: self.app.get(),
+            owners: self.mcp_owners.get(),
+        }
     }
 
     /// The browser of the host for the sign-in pages.
@@ -426,6 +439,9 @@ impl RouteServices {
             served.insert(sign_in_relay::PROVIDER_ACCOUNT_RELAY_V2_CAPABILITY.to_string());
             served.insert(sign_in_relay::PROVIDER_ACCOUNT_RELAY_CAPABILITY.to_string());
         }
+        if self.relay_ports().serves_all(&self.sign_in_relay) {
+            served.insert(sign_in_relay::SIGN_IN_RELAY_CAPABILITY.to_string());
+        }
         if self.host_borrow.get().is_some() {
             served.insert(host_borrow::HOST_BORROW_CAPABILITY.to_string());
             served.insert(host_borrow::MACHINE_LOAD_CAPABILITY.to_string());
@@ -547,7 +563,7 @@ impl RouteServices {
         }
         let relay = &self.sign_in_relay;
         if let Some(answer) =
-            sign_in_relay::route_sign_in_relay(request, relay, accounts, self.mcp_owners.get().is_some()).await?
+            sign_in_relay::route_sign_in_relay(request, relay, self.relay_ports()).await?
         {
             return Ok(Some(answer));
         }

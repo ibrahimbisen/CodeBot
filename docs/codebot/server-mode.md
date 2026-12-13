@@ -281,16 +281,24 @@ answers or live events.
   phone). The client catches the answer of the page on its own loopback address and sends it back; the Mac gives it
   to the CLI's loopback listener (`crates/host/src/api_routes/sign_in_relay.rs`,
   `crates/provider-admin/src/relay_replay.rs`). A flow belongs to the member that started it and ends after 10 minutes.
-  A member's sign-in (`/v1/host/borrow/accounts/sign-in`) uses this relay, and the new account is the member's. The
-  flow routes (status, complete, cancel) need `sign-in-relay-v1` from the client; the Mac does not advertise
-  `sign-in-relay-v1` itself, because it does not serve the MCP, provider and link starts of that relay.
+  A member's sign-in (`/v1/host/borrow/accounts/sign-in`) uses this relay, and the new account is the member's.
+- The sign-in relay (`sign-in-relay-v1`): the same relay for the MCP sign-ins (owners, admins, and members that manage
+  the server), the provider sign-ins (Codex, Claude Code, Antigravity and Muse, admins only) and the sign-in links that
+  an agent printed in its chat in the last hour (admins only), with the flow routes (status, complete, cancel). The
+  answer of an MCP page goes to the MCP gateway (code or refusal); the other answers go to the CLI's loopback
+  listener. The Mac advertises `sign-in-relay-v1` when it has the host sign-ins, the browser and the app channels
+  for the MCP list and the message search. Not served: the deep link start (`sign-in-relay-deep-link-v1`) and the
+  Devin relay (`provider-sign-in-relay-v2`).
 - The provider rules of a project (`project-provider-use-v1`, Project settings > Providers): a project turns a
   provider on or off for its agents and leaves accounts out. A turn of an agent whose project turns its provider or
   its account off is refused; the account pool of the agent picks only the accounts that its project allows; a
   provider that a project turns on starts also while it is off in the app settings, and a project agent does not keep
-  a provider in use when the project forces it on. The runtime chosen for a project chat applies to its turns.
+  a provider in use when the project forces it on. The runtime chosen for a project chat applies to its turns. A
+  project change and the app-wide provider on/off switch run one at a time, as in the Electron app.
 
-The Mac's agent service has no sign-in for the providers that it does not run (pi, Muse and the terminal providers).
+The provider sign-in on the host (`provider-host-sign-in-v1`) also works for Pi (Terminal opens with `pi` on the Mac,
+for `/login`), Muse (the device code of `muse serve`; also through the relay and the sign-in codes) and the custom
+agents (`acp`, a new check of the agents), as in the Electron app.
 
 ### The Mac as a client
 

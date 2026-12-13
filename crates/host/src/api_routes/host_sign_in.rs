@@ -42,6 +42,12 @@ pub trait TeamHostSignIns: Send + Sync {
     fn cancel_provider_sign_in(&self, provider: &str) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     /// `signInMcpServer(input, openPage)`: the `McpTestResult` (`{ toolCount, error }`).
     fn mcp_sign_in(&self, input: Value, open: OpenPage) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
+    /// `cancelMcpSignIn({ url })`.
+    fn cancel_mcp_sign_in(&self, url: &str) -> BoxFuture<'static, ()>;
+    /// `receiveMcpGrant(state, code)`: the code of a relayed MCP sign-in page; `code` is registered as a secret first.
+    fn mcp_grant(&self, state: &str, code: &str) -> BoxFuture<'static, bool>;
+    /// `receiveMcpRefusal(state)`.
+    fn mcp_refusal(&self, state: &str) -> BoxFuture<'static, bool>;
 }
 
 struct Entry {

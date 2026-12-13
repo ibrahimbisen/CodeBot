@@ -366,6 +366,11 @@ pub fn receive_mcp_authorization_code(host: &AgentHost, input: &Value) -> bool {
     gateway(host).receive_authorization_code(input_text(input, "state"), input_text(input, "code"))
 }
 
+/// `refuseAuthorization(state)` of a relayed sign-in whose page answered with an error.
+pub fn refuse_mcp_authorization(host: &AgentHost, input: &Value) -> bool {
+    gateway(host).refuse_authorization(input_text(input, "state"))
+}
+
 /// `#mcp.redact(text)`: the process redaction with the MCP values of the agents' servers masked.
 pub fn redact(host: &AgentHost, text: &str) -> String {
     gateway(host).redact(text)

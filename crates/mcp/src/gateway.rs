@@ -727,6 +727,10 @@ impl McpGateway {
         self.inner.options.oauth.as_ref().is_some_and(|oauth| oauth.receive_authorization_code(state, code))
     }
 
+    pub fn refuse_authorization(&self, state: &str) -> bool {
+        self.inner.options.oauth.as_ref().is_some_and(|oauth| oauth.refuse_authorization(state))
+    }
+
     fn http_row(&self, mcp_server_id: &str) -> Result<Option<McpServerConfig>, Failure> {
         Ok(self.list()?.into_iter().find(|row| row.id == mcp_server_id && row.transport == "http"))
     }

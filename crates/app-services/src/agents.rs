@@ -558,6 +558,11 @@ pub trait AgentService: Send + Sync {
         Ok(false)
     }
 
+    /// `refuseAuthorization(state)` of the MCP sign-in whose relayed page answered with an error.
+    async fn refuse_mcp_authorization(&self, input: Value) -> Result<bool, ServiceError> {
+        Ok(false)
+    }
+
     /// `mcpSignInApp(input: McpSignInAppInput): McpSignInAppState`.
     async fn mcp_sign_in_app(&self, input: Value) -> Result<Value, ServiceError> {
         not_ready()

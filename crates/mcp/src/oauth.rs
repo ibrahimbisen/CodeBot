@@ -1078,6 +1078,12 @@ impl McpOAuth {
         attempt.deliver(Grant::Code(code.to_owned()))
     }
 
+    /// `refuseAuthorization(state)`: the page of a relayed sign-in answered with an error.
+    pub fn refuse_authorization(&self, state: &str) -> bool {
+        let Some(attempt) = self.attempts.by_state(state) else { return false };
+        attempt.deliver(Grant::Refused)
+    }
+
     /// The access and refresh tokens that are stored (for the redaction of the server texts).
     pub fn stored_secrets(&self, url: &str) -> Vec<String> {
         let Some(record) = mcp_oauth_account_key(url).and_then(|key| self.store.read(&key)) else { return Vec::new() };

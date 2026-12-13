@@ -300,6 +300,10 @@ impl AgentService for AgentHost {
         Ok(crate::service_parts::mcp::receive_mcp_authorization_code(self, &input))
     }
 
+    async fn refuse_mcp_authorization(&self, input: Value) -> Result<bool, ServiceError> {
+        Ok(crate::service_parts::mcp::refuse_mcp_authorization(self, &input))
+    }
+
     // ---------- tasks (AGENT-TASKS, `crate::threads::service`) ----------
 
     async fn list_tasks(&self, agent_id: &str) -> Result<Value, ServiceError> {

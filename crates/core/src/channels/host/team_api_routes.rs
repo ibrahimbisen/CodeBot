@@ -1558,6 +1558,29 @@ impl codebot_host::api_routes::host_sign_in::TeamHostSignIns for HostSignIns {
                 .map_err(|error| ServiceFailure::Failed(codebot_provider_admin::secrets::redact(&error.message)))
         })
     }
+
+    fn cancel_mcp_sign_in(&self, url: &str) -> BoxFuture<'static, ()> {
+        let services = self.0.clone();
+        let input = json!({ "url": url });
+        Box::pin(async move {
+            if services.agents().cancel_mcp_sign_in(input).await.is_err() {
+                tracing::warn!("A relayed MCP sign-in did not stop.");
+            }
+        })
+    }
+
+    fn mcp_grant(&self, state: &str, code: &str) -> BoxFuture<'static, bool> {
+        codebot_provider_admin::secrets::register(code);
+        let services = self.0.clone();
+        let input = json!({ "state": state, "code": code });
+        Box::pin(async move { services.agents().receive_mcp_authorization_code(input).await.unwrap_or(false) })
+    }
+
+    fn mcp_refusal(&self, state: &str) -> BoxFuture<'static, bool> {
+        let services = self.0.clone();
+        let input = json!({ "state": state });
+        Box::pin(async move { services.agents().refuse_mcp_authorization(input).await.unwrap_or(false) })
+    }
 }
 
 struct HostProviderAccounts(AppServices, Arc<codebot_agent_host::host::AgentHost>);

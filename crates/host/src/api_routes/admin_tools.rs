@@ -123,7 +123,7 @@ pub trait TeamMcpOwners: Send + Sync {
 }
 
 /// `McpMemberAccess`: the member and the owners, or `None` for an owner or admin.
-struct McpAccess<'a> {
+pub(crate) struct McpAccess<'a> {
     member_id: &'a str,
     owners: &'a dyn TeamMcpOwners,
 }
@@ -182,7 +182,7 @@ impl McpAccess<'_> {
 }
 
 impl McpAccess<'_> {
-    fn require_own_address(&self, servers: &[Value], url: &str) -> Result<(), HttpError> {
+    pub(crate) fn require_own_address(&self, servers: &[Value], url: &str) -> Result<(), HttpError> {
         let key = self.owners.sign_in_key(url);
         for server in servers {
             if let Some(address) = http_url(server)
@@ -205,7 +205,7 @@ impl McpAccess<'_> {
 }
 
 /// `requireMcpAccess(member, capabilities, owners)`.
-fn require_mcp_access<'a>(
+pub(crate) fn require_mcp_access<'a>(
     request: &'a RouteRequest<'_>,
     owners: Option<&'a Arc<dyn TeamMcpOwners>>,
 ) -> Result<Option<McpAccess<'a>>, HttpError> {
