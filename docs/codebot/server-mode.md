@@ -192,11 +192,18 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
 - Workflows, the vault, the host settings (time zone, personality, turn limits, Signal home) and the host
   name.
 - The browser (`browser-control`, `browser-navigation`, `browser-view`, `browser-view-frame-point`,
-  `browser-view-clipboard`, `browser-view-dialog-v1`): the tab list, open, activate, back and forward, load,
-  reload, close and preview, and the live view of a tab (frames, pointer, keys, paste, copy, page dialogs) over
-  the WebRTC desktop channel or a direct socket. A member does not see the tabs of agents with access "none".
-  Not served yet: user control, teach, page state, permissions, HTTP sign-in, and the cursor, context menu,
-  page copy and phone-sized viewport of the live view.
+  `browser-view-clipboard`, `browser-view-dialog-v1`, `browser-view-cursor`, `browser-view-context-menu`,
+  `browser-view-page-copy-v1`, `browser-view-viewport`, `browser-view-frame-size`, `browser-user-control`,
+  `browser-teach-v1`, `browser-page-state`, `browser-permissions`, `browser-http-sign-in`, `browser-sign-in`,
+  `browser-sign-in-storage-v1`): the tab list, open, activate, back and forward, load, reload, stop, close,
+  preview and the panel's visibility; user control and teach; the location requests, HTTP sign-in prompts and the
+  import of a sign-in (cookies and local storage); and the live view of a tab (frames, pointer, keys, paste, copy,
+  page dialogs, the cursor, the context menu of a right click, the person's copies in the page, a phone-sized
+  page and the frame size) over the WebRTC desktop channel or a direct socket. A live view socket takes a paste
+  of 100 000 characters (more than the 256 KB limit of the event socket). The peers get `browser-changed`,
+  `browser-control-changed`, `browser-user-control-changed`, `browser-page-state-changed`,
+  `browser-permissions-changed` and `browser-http-sign-in-changed`. A member does not see the tabs of agents
+  with access "none".
 - The remote screen (`remote-desktop`, `remote-desktop-setup`): the server Mac's screen and its control. The Mac
   does not bundle Sunshine and Moonlight, so the host serves its own viewer page on the same routes: JPEG frames
   of a ScreenCaptureKit stream (up to 30 each second, VideoToolbox hardware JPEG, ImageIO when it cannot; one

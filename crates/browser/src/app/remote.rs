@@ -7,6 +7,7 @@
 //! stop a screencast that a remote view still reads ([`RemoteViews::watches`]), and a remote view does not stop one
 //! that the pane shows.
 use super::inputs::{VIEW_MAX_CLIPBOARD_TEXT, ViewInput, decode_view_input};
+use super::text::js_len;
 use super::pane::pane_input_value;
 use super::text::{AppError, AppResult};
 use super::{BrowserApp, lock};
@@ -16,6 +17,98 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
+
+/// `PAGE_COPY_SCRIPT` of `browser-cdp.ts`: resolves with the text of the person's next copy in the page.
+const PAGE_COPY_SCRIPT: &str = r#"(() => {
+  const key = Symbol.for("codebot.pageCopy");
+  let state = globalThis[key];
+  if (!state) {
+    state = { waits: [] };
+    Object.defineProperty(globalThis, key, { value: state });
+    const active = () => navigator.userActivation?.isActive === true;
+    const report = (text) => {
+      if (typeof text !== "string" || text.length === 0 || text.length > 100000) return;
+      const waits = state.waits;
+      state.waits = [];
+      for (const wake of waits) wake(text);
+    };
+    const proto = globalThis.Clipboard?.prototype;
+    const writeText = proto?.writeText;
+    if (writeText) proto.writeText = { writeText(text) { if (active()) report(String(text)); return writeText.apply(this, arguments); } }.writeText;
+    const write = proto?.write;
+    if (write) proto.write = { write(items) {
+      if (active()) Promise.resolve().then(async () => {
+        for (const item of items) if (item.types.includes("text/plain")) return report(await (await item.getType("text/plain")).text());
+      }).catch(() => {});
+      return write.apply(this, arguments);
+    } }.write;
+    addEventListener("copy", (event) => {
+      if (!event.isTrusted || !active()) return;
+      const selection = String(getSelection() ?? "");
+      const data = event.clipboardData;
+      let set = null;
+      if (data) {
+        const setData = data.setData;
+        data.setData = function (type, value) {
+          const kind = String(type).toLowerCase();
+          if (kind === "text" || kind === "text/plain") set = String(value);
+          return setData.apply(this, arguments);
+        };
+      }
+      setTimeout(() => report(event.defaultPrevented ? set : selection));
+    }, true);
+  }
+  return new Promise((resolve) => { state.waits.push(resolve); });
+})()"#;
+
+/// What is under a point of the page: its link, its image, a selection, an editable field.
+const MENU_SCRIPT: &str = r#"(x, y) => {
+  const element = document.elementFromPoint(x, y);
+  const closest = (selector) => (element && element.closest ? element.closest(selector) : null);
+  const link = closest("a[href]");
+  const image = closest("img");
+  const field = closest("textarea, input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]):not([type=image]):not([type=range]):not([type=color])");
+  const editable = Boolean(field) || Boolean(element && element.isContentEditable);
+  return { link: link ? String(link.href) : "", image: image ? String(image.currentSrc || image.src) : "", selection: String(getSelection() ?? "").trim().length > 0, editable };
+}"#;
+
+/// `BROWSER_VIEW_CONTEXT_MENU_URL_MAX_LENGTH`.
+const MENU_URL_LIMIT: usize = 2_048;
+
+/// `browserContextMenuItems` and `viewContextMenu`: the items of the menu, with the link and the image address.
+fn context_menu(found: &Value) -> Value {
+    let address = |name: &str| found[name].as_str().filter(|url| !url.is_empty() && js_len(url) <= MENU_URL_LIMIT).map(str::to_string);
+    let (link, image) = (address("link"), address("image"));
+    let selection = found["selection"] == json!(true);
+    let editable = found["editable"] == json!(true);
+    let mut items = Vec::new();
+    if link.is_some() {
+        items.push("copy-link");
+    }
+    if image.is_some() {
+        items.push("copy-image-address");
+    }
+    if selection || editable {
+        if selection && editable {
+            items.push("cut");
+        }
+        if selection {
+            items.push("copy");
+        }
+        if editable {
+            items.push("paste");
+        }
+        items.push("select-all");
+    }
+    let mut menu = json!({ "items": items });
+    if let Some(link) = link {
+        menu["link"] = json!(link);
+    }
+    if let Some(image) = image {
+        menu["image"] = json!(image);
+    }
+    menu
+}
 
 /// The largest frame box of a remote view (the host's default screencast size).
 const DEFAULT_BOX: (u32, u32) = (1_280, 800);
@@ -29,6 +122,19 @@ pub enum RemoteViewEvent {
     Dialog(Option<Value>),
     /// The view ended (the tab closed or crashed, the browser stopped).
     Ended(String),
+    /// The CSS cursor under the pointer of the view changed (only for a view that asked for it).
+    Cursor(String),
+}
+
+/// What a remote view asks for.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RemoteViewOptions {
+    /// The largest frame the peer wants (the host's default box without it).
+    pub frame_box: Option<(u32, u32)>,
+    /// The page size the peer wants (a phone-sized viewport); the page gets its old size back when the view ends.
+    pub viewport: Option<(u32, u32)>,
+    /// The peer shows the page's cursor.
+    pub cursor: bool,
 }
 
 /// A started remote view: its id and its events.
@@ -41,6 +147,15 @@ struct Watch {
     tab_id: String,
     host_tab_id: String,
     tx: mpsc::UnboundedSender<RemoteViewEvent>,
+    cursor: bool,
+}
+
+/// The page sizes that remote views of one tab asked for (TS `ViewerViewports`): the newest one applies; the page
+/// gets `base` back when the last one ends.
+#[derive(Default)]
+struct HeldViewports {
+    held: Vec<(u64, u32, u32)>,
+    base: Option<Value>,
 }
 
 #[derive(Default)]
@@ -56,6 +171,7 @@ struct State {
     /// The open dialog of each host tab, as the remote views see it.
     dialogs: HashMap<String, Dialog>,
     dialog_seq: u64,
+    viewports: HashMap<String, HeldViewports>,
 }
 
 /// The remote views of the app's tabs.
@@ -76,6 +192,17 @@ impl RemoteViews {
         for watch in s.views.values().filter(|w| w.host_tab_id == f.tab_id) {
             let _ = watch.tx.send(RemoteViewEvent::Frame(f.frame.clone()));
         }
+    }
+
+    /// `cursor` of the host: to the views of the tab that asked for the cursor.
+    pub(crate) fn cursor(&self, host_tab_id: &str, cursor: &str) {
+        for watch in lock(&self.state).views.values().filter(|w| w.host_tab_id == host_tab_id && w.cursor) {
+            let _ = watch.tx.send(RemoteViewEvent::Cursor(cursor.to_string()));
+        }
+    }
+
+    fn wants_cursor(&self, host_tab_id: &str) -> bool {
+        lock(&self.state).views.values().any(|w| w.host_tab_id == host_tab_id && w.cursor)
     }
 
     /// The host tab of a view and its app tab.
@@ -144,7 +271,7 @@ fn already_running(error: &AppError) -> bool {
 impl BrowserApp {
     /// `startView(tabId, ...)` for a Team API peer: the tab's frames, dialogs and end go to the view's events.
     /// `frame_box`: the largest frame the peer wants (the host's default box without it).
-    pub async fn start_remote_view(&self, tab_id: &str, frame_box: Option<(u32, u32)>) -> AppResult<RemoteView> {
+    pub async fn start_remote_view(&self, tab_id: &str, options: RemoteViewOptions) -> AppResult<RemoteView> {
         if lock(&self.state).tab(tab_id).is_none() {
             return Err(AppError::text("error.backend.browserTabNotFound", &[]));
         }
@@ -160,10 +287,20 @@ impl BrowserApp {
             let mut s = lock(&self.remote.state);
             s.next += 1;
             let id = s.next;
-            s.views.insert(id, Watch { tab_id: tab_id.to_string(), host_tab_id: host_id.clone(), tx });
+            let watch = Watch { tab_id: tab_id.to_string(), host_tab_id: host_id.clone(), tx, cursor: options.cursor };
+            s.views.insert(id, watch);
             id
         };
-        let (width, height) = frame_box.unwrap_or(DEFAULT_BOX);
+        if options.cursor {
+            let _ = self.host_call("cursorWatch", json!({"tabId": host_id, "enabled": true})).await;
+        }
+        if let Some((width, height)) = options.viewport
+            && let Err(error) = self.push_viewport(&host_id, id, width, height).await
+        {
+            self.stop_remote_view(id).await;
+            return Err(error);
+        }
+        let (width, height) = options.frame_box.unwrap_or(DEFAULT_BOX);
         let params = json!({
             "tabId": host_id,
             "quality": 70,
@@ -174,16 +311,67 @@ impl BrowserApp {
             Ok(_) => {}
             Err(error) if already_running(&error) => {}
             Err(error) => {
-                lock(&self.remote.state).views.remove(&id);
+                self.stop_remote_view(id).await;
                 return Err(error);
             }
         }
         Ok(RemoteView { id, events })
     }
 
+    /// The page of the tab gets the view's size (the first view keeps the size the page had).
+    async fn push_viewport(&self, host_tab_id: &str, view_id: u64, width: u32, height: u32) -> AppResult<()> {
+        let first = lock(&self.remote.state).viewports.get(host_tab_id).is_none_or(|held| held.held.is_empty());
+        let base = if first { Some(self.host_call("viewportGet", json!({"tabId": host_tab_id})).await.unwrap_or(Value::Null)) } else { None };
+        {
+            let mut s = lock(&self.remote.state);
+            let held = s.viewports.entry(host_tab_id.to_string()).or_default();
+            if let Some(base) = base {
+                held.base = Some(base);
+            }
+            held.held.push((view_id, width, height));
+        }
+        self.host_call("viewport", json!({"tabId": host_tab_id, "width": width, "height": height, "scale": 1})).await.map(|_| ())
+    }
+
+    /// The view's size ends: the newest other view's size applies, else the page's old size.
+    async fn release_viewport(&self, host_tab_id: &str, view_id: u64) {
+        let next = {
+            let mut s = lock(&self.remote.state);
+            let Some(held) = s.viewports.get_mut(host_tab_id) else { return };
+            let before = held.held.len();
+            held.held.retain(|(id, _, _)| *id != view_id);
+            if held.held.len() == before {
+                return;
+            }
+            match held.held.last() {
+                Some((_, width, height)) => Ok((*width, *height)),
+                None => {
+                    let base = held.base.take();
+                    s.viewports.remove(host_tab_id);
+                    Err(base)
+                }
+            }
+        };
+        let _ = match next {
+            Ok((width, height)) => {
+                self.host_call("viewport", json!({"tabId": host_tab_id, "width": width, "height": height, "scale": 1})).await
+            }
+            Err(Some(base)) if base["width"].is_u64() && base["height"].is_u64() => {
+                let scale = base["scale"].as_f64().unwrap_or(1.0);
+                self.host_call("viewport", json!({"tabId": host_tab_id, "width": base["width"], "height": base["height"], "scale": scale}))
+                    .await
+            }
+            Err(_) => self.host_call("viewportClear", json!({"tabId": host_tab_id})).await,
+        };
+    }
+
     /// The view ended (its socket closed or the host revoked it): the screencast stops when nobody reads it.
     pub async fn stop_remote_view(&self, view_id: u64) {
         let Some(watch) = lock(&self.remote.state).views.remove(&view_id) else { return };
+        self.release_viewport(&watch.host_tab_id, view_id).await;
+        if watch.cursor && !self.remote.wants_cursor(&watch.host_tab_id) {
+            let _ = self.host_call("cursorWatch", json!({"tabId": watch.host_tab_id, "enabled": false})).await;
+        }
         if self.remote.watches(&watch.host_tab_id) || self.pane.running_host_tab().as_deref() == Some(watch.host_tab_id.as_str()) {
             return;
         }
@@ -213,6 +401,31 @@ impl BrowserApp {
         let max = max.min(VIEW_MAX_CLIPBOARD_TEXT);
         let value = self.host_call("selectionText", json!({"tabId": host_tab_id, "max": max})).await?;
         Ok(value["text"].as_str().map(str::to_string))
+    }
+
+    /// The view runs still.
+    pub fn remote_view_open(&self, view_id: u64) -> bool {
+        self.remote.target(view_id).is_some()
+    }
+
+    /// Waits (at most 20 s) for the person's next copy in the page of the view (`onPageCopy`): its text, `None` when no
+    /// copy came.
+    pub async fn remote_view_page_copy(&self, view_id: u64) -> AppResult<Option<String>> {
+        let Some((_, host_tab_id)) = self.remote.target(view_id) else { return Err(AppError::new("The view ended.")) };
+        let expression = format!("Promise.race([{PAGE_COPY_SCRIPT}, new Promise((resolve) => setTimeout(() => resolve(null), 20000))])");
+        let value = self
+            .host_call("evaluate", json!({"tabId": host_tab_id, "expression": expression, "awaitPromise": true, "timeoutMs": 25_000}))
+            .await?;
+        Ok(value["value"].as_str().filter(|text| !text.is_empty() && text.chars().count() <= VIEW_MAX_CLIPBOARD_TEXT).map(str::to_string))
+    }
+
+    /// The context menu of a right click at `fraction` of the frame the peer saw (`BrowserViewContextMenu`).
+    pub async fn remote_view_context_menu(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32)) -> AppResult<Value> {
+        let Some((_, host_tab_id)) = self.remote.target(view_id) else { return Err(AppError::new("The view ended.")) };
+        let (x, y) = (fraction.0 * f64::from(frame.0), fraction.1 * f64::from(frame.1));
+        let expression = format!("({MENU_SCRIPT})({x}, {y})");
+        let value = self.host_call("evaluate", json!({"tabId": host_tab_id, "expression": expression, "timeoutMs": 3_000})).await?;
+        Ok(context_menu(&value["value"]))
     }
 
     /// `answerViewDialog`: the answer of the open dialog `dialog_id`, once.

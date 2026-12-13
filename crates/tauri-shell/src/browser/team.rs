@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use codebot_browser::app::BrowserApp;
 use codebot_browser::app::inputs::{self, NavigateInput, OpenInput};
-use codebot_browser::app::remote::RemoteViewEvent;
+use codebot_browser::app::remote::{RemoteViewEvent, RemoteViewOptions};
 use codebot_browser::app::text::AppError;
 use codebot_host::api_routes::ServiceFailure;
-use codebot_host::api_routes::browser::{StartedView, TabAction, TeamBrowser, ViewEvent};
+use codebot_host::api_routes::browser::{StartedView, TabAction, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::ports::BoxFuture;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -85,10 +85,29 @@ impl TeamBrowser for TeamPort {
         })
     }
 
-    fn start_view(&self, tab_id: String) -> BoxFuture<'_, Result<StartedView, ServiceFailure>> {
+    fn start_view(&self, tab_id: String, options: ViewOptions) -> BoxFuture<'_, Result<StartedView, ServiceFailure>> {
         self.run(move |service| async move {
-            let view = service.start_remote_view(&tab_id, None).await?;
+            let asked = RemoteViewOptions { frame_box: options.frame_box, viewport: options.viewport, cursor: options.cursor };
+            let view = service.start_remote_view(&tab_id, asked).await?;
             let (tx, rx) = mpsc::unbounded_channel();
+            if options.page_copy {
+                let copies = tx.clone();
+                let service = Arc::clone(&service);
+                let view_id = view.id;
+                tauri::async_runtime::spawn(async move {
+                    while !copies.is_closed() && service.remote_view_open(view_id) {
+                        match service.remote_view_page_copy(view_id).await {
+                            Ok(Some(text)) => {
+                                if copies.send(ViewEvent::PageCopied(text)).is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+                            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+                        }
+                    }
+                });
+            }
             let mut events = view.events;
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = events.recv().await {
@@ -99,6 +118,7 @@ impl TeamBrowser for TeamPort {
                         }
                         RemoteViewEvent::Dialog(dialog) => ViewEvent::Dialog(dialog),
                         RemoteViewEvent::Ended(reason) => ViewEvent::Ended(reason),
+                        RemoteViewEvent::Cursor(cursor) => ViewEvent::Cursor(cursor),
                     };
                     if tx.send(event).is_err() {
                         break;
@@ -129,6 +149,69 @@ impl TeamBrowser for TeamPort {
 
     fn view_copy(&self, view_id: u64, max: usize) -> BoxFuture<'_, Result<Option<String>, ServiceFailure>> {
         self.run(move |service| async move { service.remote_view_copy(view_id, max).await })
+    }
+
+    fn view_context_menu(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32)) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        self.run(move |service| async move { service.remote_view_context_menu(view_id, fraction, frame).await })
+    }
+
+    fn take_user_control(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move { service.take_control(&tab_id).await })
+    }
+
+    fn release_user_control(&self, tab_id: String) -> BoxFuture<'_, ()> {
+        let released = self.run(move |service| async move {
+            service.release_control(&tab_id).await;
+            Ok(())
+        });
+        Box::pin(async move {
+            let _ = released.await;
+        })
+    }
+
+    fn start_teach(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move { service.start_teach(&tab_id).await })
+    }
+
+    fn stop_teach(&self, tab_id: String, save: bool) -> BoxFuture<'_, Value> {
+        let stopped = self.run(move |service| async move { Ok(service.stop_teach(&tab_id, save).await) });
+        Box::pin(async move { stopped.await.unwrap_or_else(|_| Value::Array(Vec::new())) })
+    }
+
+    fn stop_loading(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move { service.stop(&tab_id).await })
+    }
+
+    fn answer_permission(&self, answer: Value) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        let decoded = inputs::decode_permission_answer(&answer);
+        Box::pin(async move {
+            let answer = decoded.map_err(|error| ServiceFailure::Input(error.message))?;
+            self.run(move |service| async move { service.answer_permission(answer).await }).await
+        })
+    }
+
+    fn answer_http_sign_in(&self, answer: Value) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        let decoded = inputs::parse_http_sign_in_answer(&answer);
+        Box::pin(async move {
+            let answer = decoded.map_err(|error| ServiceFailure::Input(error.message))?;
+            self.run(move |service| async move { service.answer_http_sign_in(answer).await }).await
+        })
+    }
+
+    fn import_sign_in(&self, tab_id: String, cookies: Vec<Value>, storage: Option<Value>) -> BoxFuture<'_, Result<(u64, u64), ServiceFailure>> {
+        self.run(move |service| async move { service.import_sign_in(&tab_id, &cookies, storage.as_ref()).await })
+    }
+
+    fn set_visible(&self, request: Value) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        let decoded = inputs::parse_visibility(&request);
+        Box::pin(async move {
+            let visibility = decoded.map_err(|error| ServiceFailure::Input(error.message))?;
+            self.run(move |service| async move {
+                service.set_visible(visibility).await;
+                Ok(())
+            })
+            .await
+        })
     }
 
     fn view_dialog(&self, view_id: u64, dialog_id: String, accept: bool) -> BoxFuture<'_, Result<(), ServiceFailure>> {

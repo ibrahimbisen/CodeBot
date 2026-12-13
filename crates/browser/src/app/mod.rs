@@ -1392,6 +1392,56 @@ impl BrowserApp {
         self.host_call("locationAnswer", p).await.map(|_| ())
     }
 
+    /// `importSignIn(tabId, cookies, storage)`: the cookies that fit the page's host and the local storage of its
+    /// origin go into the tab; the page reloads when something was set. `(cookies, storage)` set.
+    pub async fn import_sign_in(&self, tab_id: &str, cookies: &[Value], storage: Option<&Value>) -> AppResult<(u64, u64)> {
+        self.require_tab(tab_id).await?;
+        let Some(host_id) = lock(&self.state).tab(tab_id).and_then(|t| t.host_id.clone()) else { return Ok((0, 0)) };
+        let address = self.host_call("url", json!({"tabId": host_id})).await.ok().and_then(|v| v["url"].as_str().map(str::to_string));
+        let Some(page) = address.and_then(|a| url::Url::parse(&a).ok()).filter(|u| matches!(u.scheme(), "http" | "https")) else {
+            return Ok((0, 0));
+        };
+        let host = page.host_str().unwrap_or_default().to_string();
+        let fitting: Vec<Value> =
+            cookies.iter().filter(|c| sign_in_cookie_fits_host(c["domain"].as_str().unwrap_or_default(), &host)).cloned().collect();
+        let set = if fitting.is_empty() {
+            0
+        } else {
+            self.host_call("signInCookies", json!({"tabId": host_id, "cookies": fitting}))
+                .await
+                .ok()
+                .and_then(|v| v["set"].as_u64())
+                .unwrap_or(0)
+        };
+        let origin = page.origin().ascii_serialization();
+        let stored = match storage {
+            Some(storage)
+                if storage["origin"].as_str() == Some(origin.as_str())
+                    && storage["entries"].as_array().is_some_and(|entries| !entries.is_empty()) =>
+            {
+                let entries: Vec<Value> = storage["entries"]
+                    .as_array()
+                    .map(|entries| entries.iter().map(|e| json!([e["name"], e["value"]])).collect())
+                    .unwrap_or_default();
+                let script = format!(
+                    "((origin, entries) => {{ if (location.origin !== origin) return 0; let set = 0; for (const [name, value] of entries) {{ try {{ localStorage.setItem(name, value); set += 1; }} catch {{}} }} return set; }})({}, {})",
+                    json!(origin),
+                    Value::Array(entries)
+                );
+                self.host_call("evaluate", json!({"tabId": host_id, "expression": script, "timeoutMs": 5_000}))
+                    .await
+                    .ok()
+                    .and_then(|v| v["value"].as_u64())
+                    .unwrap_or(0)
+            }
+            _ => 0,
+        };
+        if set > 0 || stored > 0 {
+            let _ = self.reload(tab_id).await;
+        }
+        Ok((set, stored))
+    }
+
     /// `answerHttpSignIn`.
     pub async fn answer_http_sign_in(&self, input: HttpSignInInput) -> AppResult<()> {
         let tab_id = match &input {
@@ -1658,6 +1708,9 @@ impl BrowserApp {
                 self.pane.dialog_opened(&host_id, kind, message).await;
                 self.remote_dialog_opened(&host_id, kind, message).await;
             }
+            "cursor" => {
+                self.remote.cursor(&host_id, payload["cursor"].as_str().unwrap_or("default"));
+            }
             "dialog.closed" => {
                 self.pane.dialog_closed(&host_id);
                 self.remote.dialog_closed(&host_id);
@@ -1818,6 +1871,17 @@ fn page_step(host: String, path: String, title: String) -> Value {
     if title.is_empty() { json!({"kind": "page", "host": host, "path": path}) } else { json!({"kind": "page", "host": host, "path": path, "title": title}) }
 }
 
+/// `browserSignInCookieFitsHost(cookieDomain, host)`.
+pub fn sign_in_cookie_fits_host(cookie_domain: &str, host: &str) -> bool {
+    let domain = cookie_domain.strip_prefix('.').unwrap_or(cookie_domain).to_ascii_lowercase();
+    let page = host.to_ascii_lowercase();
+    let label = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    if !domain.split('.').all(label) || page.is_empty() {
+        return false;
+    }
+    domain == page || (domain.contains('.') && page.ends_with(&format!(".{domain}"))) || domain.ends_with(&format!(".{page}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1856,3 +1920,4 @@ mod tests {
         assert_eq!(page_step("a".into(), "/".into(), "T".into())["title"], json!("T"));
     }
 }
+

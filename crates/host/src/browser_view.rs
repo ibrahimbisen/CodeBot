@@ -8,8 +8,11 @@
 //!
 //! Frame flow as in TS: with `frameAck=1` at most [`MAX_FRAMES_IN_FLIGHT`] frames wait for their `ack`, the newest
 //! frame waits (at most [`HELD_FRAME_DEADLINE`]); a socket with more than [`MAX_BUFFERED_FRAME_BYTES`] queued skips
-//! frames. Pointer moves are merged while other input waits. Not served (not advertised): the cursor, the context menu,
-//! the page copy, the viewport and the frame size of the peer.
+//! frames. Pointer moves are merged while other input waits. A peer may ask (stream URL) for the cursor (`cursor=1`),
+//! the context menu of a right click (`menu=1`), the text the person copies in the page (`pageCopy=1`, within
+//! [`PAGE_COPY_AFTER_INPUT`] of the person's input), a page size (`viewport=<w>x<h>`) and a frame size
+//! (`frame=<w>x<h>`). The socket takes messages up to [`MAX_INPUT_MESSAGE_BYTES`] (a paste of 100 000 characters),
+//! more than the 256 KB of the event socket.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,7 +23,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use crate::api_routes::browser::{TeamBrowser, ViewEvent};
+use crate::api_routes::browser::{TeamBrowser, ViewEvent, ViewOptions};
 use crate::api_routes::ServiceFailure;
 use crate::texts::text;
 
@@ -42,6 +45,36 @@ const MAX_SIGNAL_BYTES: usize = 1024 * 1024;
 const FRAME_MAGIC: [u8; 4] = [0x4f, 0x42, 0x56, 0x31];
 const FRAME_HEADER_BYTES: usize = 12;
 const STREAM_PREFIX: &str = "/v1/browser/view/sessions/";
+/// `BROWSER_VIEW_PAGE_COPY_AFTER_INPUT_MS`.
+const PAGE_COPY_AFTER_INPUT: Duration = Duration::from_millis(5_000);
+/// `BROWSER_VIEW_CURSORS`.
+const CURSORS: [&str; 22] = [
+    "default", "pointer", "text", "vertical-text", "crosshair", "cell", "wait", "progress", "help", "move", "grab",
+    "grabbing", "not-allowed", "zoom-in", "zoom-out", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "col-resize",
+    "row-resize", "none",
+];
+
+/// `browserViewClientViewport`: `<w>x<h>` within `BROWSER_VIEW_VIEWPORT_LIMITS`.
+fn viewport_query(value: &str) -> Option<(u32, u32)> {
+    let (width, height) = value.split_once('x')?;
+    let digits = |text: &str| (3..=4).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+    if !digits(width) || !digits(height) {
+        return None;
+    }
+    let (width, height): (u32, u32) = (width.parse().ok()?, height.parse().ok()?);
+    ((320..=2_560).contains(&width) && (240..=2_560).contains(&height)).then_some((width, height))
+}
+
+/// `browserViewClientFrameSize`: `<w>x<h>`, each 1 to 9999.
+fn frame_query(value: &str) -> Option<(u32, u32)> {
+    let (width, height) = value.split_once('x')?;
+    let number = |text: &str| -> Option<u32> {
+        (!text.is_empty() && text.len() <= 4 && text.bytes().all(|b| b.is_ascii_digit()) && !text.starts_with('0'))
+            .then(|| text.parse().ok())
+            .flatten()
+    };
+    Some((number(width)?, number(height)?))
+}
 
 /// `browserViewStreamPath(sessionId)`.
 pub fn stream_path(session_id: &str) -> String {
@@ -98,6 +131,8 @@ struct Session {
 struct Wants {
     acks: bool,
     dialog: bool,
+    menu: bool,
+    view: ViewOptions,
 }
 
 /// `BrowserViewGateway`.
@@ -221,13 +256,21 @@ impl BrowserViewGateway {
             return HttpResponse::refused_upgrade(401);
         }
         let flag = |name: &str| query.iter().find(|(key, _)| key == name).is_some_and(|(_, value)| value == "1");
-        let wants = Wants { acks: flag("frameAck"), dialog: flag("dialog") };
+        let value = |name: &str| query.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
+        let view = ViewOptions {
+            frame_box: value("frame").and_then(frame_query),
+            viewport: value("viewport").and_then(viewport_query),
+            cursor: flag("cursor"),
+            page_copy: flag("pageCopy"),
+        };
+        let wants = Wants { acks: flag("frameAck"), dialog: flag("dialog"), menu: flag("menu"), view };
         // `ws` picks the first protocol the client offered.
         let protocol = protocols.into_iter().find(|value| !value.is_empty());
         let gateway = Arc::clone(self);
         let session_id = session_id.to_string();
-        HttpResponse::accept_socket(
+        HttpResponse::accept_socket_up_to(
             protocol,
+            MAX_INPUT_MESSAGE_BYTES,
             Arc::new(move |socket| {
                 let gateway = Arc::clone(&gateway);
                 let session_id = session_id.clone();
@@ -251,7 +294,7 @@ impl BrowserViewGateway {
             }
             session.tab_id.clone()
         };
-        let view = match self.port.start_view(tab_id).await {
+        let view = match self.port.start_view(tab_id, wants.view).await {
             Ok(view) => view,
             Err(error) => {
                 let message = match error {
@@ -286,6 +329,8 @@ enum Job {
     Input { value: Value, frame: Option<(u32, u32)>, moving: bool },
     Copy,
     Dialog { id: String, accept: bool },
+    /// The context menu of a right click at `fraction` of `frame`.
+    Menu { fraction: (f64, f64), frame: (u32, u32) },
 }
 
 /// One stream socket and the view it shows.
@@ -303,6 +348,8 @@ struct Connection {
     held_until: Option<Instant>,
     dialog: Option<String>,
     jobs: Option<mpsc::UnboundedSender<Job>>,
+    /// The person's last key or click (`lastActionAt`).
+    last_action: Option<Instant>,
 }
 
 impl Connection {
@@ -320,6 +367,7 @@ impl Connection {
             held_until: None,
             dialog: None,
             jobs: None,
+            last_action: None,
         }
     }
 
@@ -352,6 +400,18 @@ impl Connection {
                         }
                     }
                     Some(ViewEvent::Dialog(dialog)) => self.on_dialog(dialog),
+                    Some(ViewEvent::Cursor(cursor)) => {
+                        if self.wants.view.cursor {
+                            let known = CURSORS.iter().find(|name| **name == cursor).copied().unwrap_or("default");
+                            self.send_json(&json!({ "type": "cursor", "cursor": known }));
+                        }
+                    }
+                    Some(ViewEvent::PageCopied(text)) => {
+                        let recent = self.last_action.is_some_and(|at| at.elapsed() <= PAGE_COPY_AFTER_INPUT);
+                        if self.wants.view.page_copy && recent && !text.is_empty() && text.encode_utf16().count() <= MAX_CLIPBOARD_TEXT {
+                            self.send_json(&json!({ "type": "pageCopied", "text": text }));
+                        }
+                    }
                     Some(ViewEvent::Ended(reason)) => {
                         self.sender.close(1000, &close_reason(&reason));
                         break true;
@@ -532,6 +592,12 @@ impl Connection {
             }
             return true;
         }
+        let action = value.get("action").and_then(Value::as_str);
+        let user_action = matches!(kind.as_deref(), Some("key" | "ime"))
+            || (kind.as_deref() == Some("pointer") && matches!(action, Some("down" | "up")));
+        if user_action {
+            self.last_action = Some(Instant::now());
+        }
         if kind.as_deref() == Some("copy") {
             self.job(Job::Copy);
             return true;
@@ -548,7 +614,17 @@ impl Connection {
                 self.sizes = self.sizes.split_off(&sequence);
             }
             let moving = value.get("action").and_then(Value::as_str) == Some("move");
+            let menu = self.wants.menu
+                && action == Some("down")
+                && value.get("button").and_then(Value::as_str) == Some("right");
+            let fraction = (
+                value.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+                value.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+            );
             self.job(Job::Input { value, frame: Some(frame), moving });
+            if menu {
+                self.job(Job::Menu { fraction, frame });
+            }
             return true;
         }
         self.job(Job::Input { value, frame: None, moving: false });
@@ -599,6 +675,14 @@ async fn run_job(port: &Arc<dyn TeamBrowser>, view_id: u64, job: Job, sender: &S
         }
         Job::Dialog { id, accept } => {
             let _ = port.view_dialog(view_id, id, accept).await;
+        }
+        Job::Menu { fraction, frame } => {
+            if let Ok(Value::Object(mut menu)) = port.view_context_menu(view_id, fraction, frame).await
+                && sender.is_open()
+            {
+                menu.insert("type".into(), Value::String("context-menu".into()));
+                sender.send_text(Value::Object(menu).to_string());
+            }
         }
     }
 }

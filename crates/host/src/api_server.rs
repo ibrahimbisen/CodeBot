@@ -121,6 +121,10 @@ struct Inner {
     redeem: OnceLock<RedeemTicket>,
     /// `#eventClients`: the open `/v1/events` sockets.
     events: EventClients,
+    /// The last browser state events sent (`browser-control-changed`, `browser-user-control-changed`, ...).
+    browser_events: Mutex<std::collections::HashMap<&'static str, Value>>,
+    /// The owner agent of each tab, from the last display state.
+    browser_owners: Mutex<std::collections::HashMap<String, String>>,
     /// The services of the route groups (`options.vault`, ...).
     routes: RouteServices,
 }
@@ -155,6 +159,8 @@ impl LoopbackTeamApi {
                 on_direct: OnceLock::new(),
                 redeem: OnceLock::new(),
                 events: EventClients::default(),
+                browser_events: Mutex::default(),
+                browser_owners: Mutex::default(),
                 routes: RouteServices::default(),
             }),
             server: tokio::sync::Mutex::new(None),
@@ -204,6 +210,16 @@ impl LoopbackTeamApi {
     /// `browser-changed`, without the tabs of agents hidden from its member (`#peerView`).
     pub fn browser_changed(&self, display: &Value) {
         self.inner.publish_browser_changed(display);
+        if let (Some(gateway), Ok(runtime)) = (self.inner.routes.browser_view(), tokio::runtime::Handle::try_current()) {
+            let port = Arc::clone(gateway.port());
+            let inner = Arc::downgrade(&self.inner);
+            runtime.spawn(async move {
+                let state = port.control_state().await;
+                if let Some(inner) = inner.upgrade() {
+                    inner.publish_browser_control(&state);
+                }
+            });
+        }
     }
 
     /// The team store of the server.
@@ -352,6 +368,96 @@ impl Inner {
                 })
                 .clone();
             encode_for(&event, capabilities)
+        });
+        *self.browser_owners.lock().unwrap_or_else(PoisonError::into_inner) = owners.clone();
+        self.publish_browser_tab_states(display, &owners);
+    }
+
+    /// The members' hidden tabs of a set of tab owners (`None`: the member sees every tab).
+    fn hidden_tabs_for(&self, owners: &std::collections::HashMap<String, String>) -> impl Fn(&str) -> HashSet<String> + '_ {
+        let members: std::collections::HashMap<String, MemberSummary> = {
+            let store = self.store.lock();
+            store.list_members().unwrap_or_default().into_iter().map(|member| (member.id.clone(), member)).collect()
+        };
+        let owners = owners.clone();
+        move |member_id: &str| -> HashSet<String> {
+            let Some(member) = members.get(member_id) else { return owners.keys().cloned().collect() };
+            let Some(blocked) = self.routes.blocked_for(member) else { return HashSet::new() };
+            owners.iter().filter(|(_, owner)| blocked(owner)).map(|(tab, _)| tab.clone()).collect()
+        }
+    }
+
+    /// Sends a browser state event when it changed: to each socket whose client has `capability`, as its member sees
+    /// the tabs (`#eventFor`).
+    fn publish_browser_state(
+        &self,
+        kind: &'static str,
+        capability: &str,
+        state: Value,
+        owners: &std::collections::HashMap<String, String>,
+        visible: &dyn Fn(&Value, &dyn Fn(&str) -> bool) -> Value,
+    ) {
+        {
+            let mut last = self.browser_events.lock().unwrap_or_else(PoisonError::into_inner);
+            if last.get(kind) == Some(&state) {
+                return;
+            }
+            last.insert(kind, state.clone());
+        }
+        let hidden_for = self.hidden_tabs_for(owners);
+        self.events.send_each(|capabilities, member_id| {
+            if !capability.is_empty() && !capabilities.contains(capability) {
+                return None;
+            }
+            let hidden = hidden_for(member_id);
+            let shown = visible(&state, &|id| hidden.contains(id));
+            encode_for(&shown, capabilities)
+        });
+    }
+
+    /// The state events of the browser's tabs: user control, page state, permissions, HTTP sign-in.
+    fn publish_browser_tab_states(&self, display: &Value, owners: &std::collections::HashMap<String, String>) {
+        use crate::api_routes::browser as routes;
+        let tabs = display.get("tabs").cloned().unwrap_or(Value::Array(Vec::new()));
+        let all = |_: &str| false;
+        let events: [(&'static str, &str, &str, fn(&Value, &dyn Fn(&str) -> bool) -> Vec<Value>); 4] = [
+            ("browser-user-control-changed", routes::USER_CONTROL, "tabIds", routes::user_control_ids),
+            ("browser-page-state-changed", routes::PAGE_STATE, "tabs", routes::page_states),
+            ("browser-permissions-changed", routes::PERMISSIONS, "requests", routes::permission_requests),
+            ("browser-http-sign-in-changed", routes::HTTP_SIGN_IN, "tabs", routes::http_sign_in_prompts),
+        ];
+        for (kind, capability, field, list) in events {
+            let mut state = json!({ "type": kind });
+            state[field] = Value::Array(list(&tabs, &all));
+            let tabs = tabs.clone();
+            self.publish_browser_state(kind, capability, state, owners, &move |_, hidden| {
+                let mut shown = json!({ "type": kind });
+                shown[field] = Value::Array(list(&tabs, hidden));
+                shown
+            });
+        }
+    }
+
+    /// `browser-control-changed`: the agents' browser sessions, without the hidden tabs (`visibleControlState`).
+    fn publish_browser_control(&self, state: &Value) {
+        let owners = self.browser_owners.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let event = json!({ "type": "browser-control-changed", "state": state });
+        self.publish_browser_state("browser-control-changed", "browser-control", event, &owners, &|event, hidden| {
+            let sessions: Vec<Value> = event["state"]["sessions"]
+                .as_array()
+                .map(|sessions| {
+                    sessions
+                        .iter()
+                        .filter(|session| !session.get("tabId").and_then(Value::as_str).is_some_and(hidden))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut state = event["state"].clone();
+            if state.is_object() {
+                state["sessions"] = Value::Array(sessions);
+            }
+            json!({ "type": "browser-control-changed", "state": state })
         });
     }
 
