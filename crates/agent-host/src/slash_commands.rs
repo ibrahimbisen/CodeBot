@@ -403,6 +403,14 @@ fn visible(row: &Row) -> bool {
         && !row.name.eq_ignore_ascii_case(APP_SIDE_QUESTION_COMMAND)
 }
 
+/// `/plan` of a Claude chat is the app's plan mode: the composer turns it on or off (`/plan <text>` also sends the
+/// text), so Claude's own `/plan` (which does not run outside its terminal) never shows in the list.
+const APP_PLAN_COMMAND: &str = "plan";
+
+fn claude_visible(row: &Row) -> bool {
+    visible(row) && !row.name.eq_ignore_ascii_case(APP_PLAN_COMMAND)
+}
+
 /// `withHostCommands(provider, entries)`: `/resume` of the app for a provider whose saved chats the app lists.
 fn with_host_commands(provider: &str, mut entries: Vec<Value>) -> Vec<Value> {
     if !provider_lists_sessions(provider) || entries.iter().any(|entry| entry["screen"] == "resume")
@@ -429,7 +437,7 @@ fn claude_session_entries(live: &Live) -> Vec<Value> {
     let entries = live
         .commands
         .iter()
-        .filter(|row| visible(row))
+        .filter(|row| claude_visible(row))
         .map(|row| {
             let attributed = attribution(row, &live.plugins, live.host_plugins);
             let custom = attributed.source != "builtin";
@@ -484,7 +492,7 @@ fn custom_row(command: &CustomCommand, naming: CustomNaming) -> Row {
 fn claude_saved_entries(saved: &[Row], listing: &CustomListing) -> Vec<Value> {
     let builtin: Vec<Value> = saved
         .iter()
-        .filter(|row| visible(row))
+        .filter(|row| claude_visible(row))
         .map(|row| {
             entry(
                 "claude",

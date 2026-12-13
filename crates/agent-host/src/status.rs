@@ -7,9 +7,8 @@
 //!
 //! Sources of the snapshot that other owners keep: the agents (`listAgents`, AGENT-STORE), the conversations
 //! (`host.conversation()`), the mailbox work (AGENT-MAILBOX), the turns (`host.turns()`), the attention (AGENT-ATTN).
-//! The usage limits come from `host.usage_limits()` (RT-WIRE3). The compaction displays are not in the host yet
-//! (RT-WIRE3): until they are, the snapshot has what TypeScript has with no compaction display (empty lists). The
-//! mailbox work comes from `host.mailbox()` (AGENT-MAILBOX).
+//! The usage limits come from `host.usage_limits()` (RT-WIRE3). The context displays come from `host.compaction()`
+//! (RT-WIRE3). The mailbox work comes from `host.mailbox()` (AGENT-MAILBOX).
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::request::scoped_payload;
@@ -204,9 +203,17 @@ pub fn runtime_snapshot(host: &Arc<AgentHost>) -> AgentResult<Value> {
     snapshot.insert("subagentTurns".into(), Value::Array(host.turns().subagent_turns(&id_set)));
     snapshot.insert("backgroundWork".into(), Value::Array(host.turns().background_work(host, &id_set)));
     snapshot.insert("backgroundProcesses".into(), Value::Array(host.turns().background_processes(&id_set)));
-    // `compaction.snapshot()` and `threadSnapshot(...)`: no compaction display in the host yet.
-    snapshot.insert("contextStates".into(), json!([]));
-    snapshot.insert("threadContextStates".into(), json!([]));
+    // `compaction.snapshot()` and `compaction.threadSnapshot(tasks.openExecutionThreads())`.
+    snapshot.insert("contextStates".into(), Value::Array(host.compaction().snapshot(host)));
+    let open_threads: Vec<(String, String)> = crate::threads::tasks::open_execution_threads(host)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| {
+            let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
+            Some((text("id")?, text("threadId")?))
+        })
+        .collect();
+    snapshot.insert("threadContextStates".into(), Value::Array(host.compaction().thread_snapshot(host, &open_threads)));
     Ok(fit_runtime_snapshot(Value::Object(snapshot)))
 }
 

@@ -28,7 +28,7 @@ import {
 } from "@codebot/contracts/team-protocol/current";
 import { sourceText } from "@codebot/i18n/source";
 import { spentUsageWindow } from "@codebot/team-client/plan-limits";
-import { Button, CopyButton, Input, ListChecks, toast } from "@codebot/ui";
+import { Button, CopyButton, Input, toast, X } from "@codebot/ui";
 import { AwaitingReplies } from "@codebot/ui/features/conversation/AwaitingReplies";
 import { ComposerAddMenu } from "@codebot/ui/features/conversation/ComposerAddMenu";
 import { ComposerAttachmentRow } from "@codebot/ui/features/conversation/ComposerAttachmentRow";
@@ -62,6 +62,7 @@ import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "..
 import { readableAgentError } from "../agents/agent-error-text";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
 import { createAgentGoal, goalCommand, goalCommandEntry, withGoalCommand } from "../slash-commands/goal-command";
+import { planCommandEntry, planCommandText, withPlanCommand } from "../slash-commands/plan-command";
 import {
   sideQuestionCommandEntry,
   sideQuestionCommandText,
@@ -232,9 +233,15 @@ export function ConversationComposer() {
           goalCommandEntry({ description: t("slash.goal.description"), argumentHint: t("slash.goal.argumentHint") }),
         )
       : commands;
-    if (!sideQuestionShown()) return withGoal;
+    const withPlan = planChat()
+      ? withPlanCommand(
+          withGoal,
+          planCommandEntry({ description: t("slash.plan.description"), argumentHint: t("slash.plan.argumentHint") }),
+        )
+      : withGoal;
+    if (!sideQuestionShown()) return withPlan;
     return withSideQuestionCommand(
-      withGoal,
+      withPlan,
       sideQuestionCommandEntry({ description: t("slash.btw.description"), argumentHint: t("slash.btw.argumentHint") }),
     );
   });
@@ -377,9 +384,31 @@ export function ConversationComposer() {
     updateTeamTyping(text);
     setComposerFocusRequest((value) => value + 1);
   };
+  // `/plan` turns plan mode on or off for this chat; `/plan <text>` turns it on and sends the text.
+  const runPlanCommand = (text: string): boolean => {
+    const chat = planChat();
+    if (!chat || editingDeliveryId()) return false;
+    const message = planCommandText(text);
+    if (message === null) return false;
+    if (message === "") {
+      if (currentDraft().attachments.length > 0) return false;
+      const on = !planOn();
+      setPlanMode(chat.serverId, chat.agentId, on);
+      updateCurrentDraft({ text: "" });
+      toast.success(t(on ? "claudeCode.planMode.turnedOn" : "claudeCode.planMode.turnedOff"));
+      return true;
+    }
+    setPlanMode(chat.serverId, chat.agentId, true);
+    recordPrompt(promptScope(), text);
+    promptHistory.reset();
+    updateCurrentDraft({ text: message });
+    submitComposer();
+    return true;
+  };
   const submitOrStartNewChat = () => {
     const draft = currentDraft();
     if (runGoalCommand(draft.text)) return;
+    if (runPlanCommand(draft.text)) return;
     const sideQuestionText = sideQuestionCommand();
     if (sideQuestionText !== null) {
       updateCurrentDraft({ text: "" });
@@ -1128,19 +1157,19 @@ export function ConversationComposer() {
               newChat={newChatMenuItem()}
             />
             <div class="composer-primary-actions">
-              <Show when={planChat()}>
+              <Show when={planOn() ? planChat() : undefined}>
                 {(chat) => (
                   <Button
-                    variant={planOn() ? "default" : "ghost"}
+                    variant="secondary"
                     size="sm"
                     type="button"
-                    class="composer-plan-button"
-                    aria-pressed={planOn() ? "true" : "false"}
-                    title={t(planOn() ? "claudeCode.planMode.on" : "claudeCode.planMode.off")}
-                    onClick={() => setPlanMode(chat().serverId, chat().agentId, !planOn())}
+                    class="composer-plan-chip"
+                    title={t("claudeCode.planMode.on")}
+                    aria-label={t("claudeCode.planMode.turnOff")}
+                    onClick={() => setPlanMode(chat().serverId, chat().agentId, false)}
                   >
-                    <ListChecks aria-hidden="true" />
                     {t("claudeCode.planMode.label")}
+                    <X aria-hidden="true" />
                   </Button>
                 )}
               </Show>
