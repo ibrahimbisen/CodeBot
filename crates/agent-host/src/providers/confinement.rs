@@ -289,7 +289,7 @@ pub fn custom_agent_state_paths() -> StatePaths {
     StatePaths::default()
 }
 
-fn make_private_folder(path: &Path) {
+pub fn make_private_folder(path: &Path) {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

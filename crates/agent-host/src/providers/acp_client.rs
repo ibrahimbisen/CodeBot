@@ -179,7 +179,12 @@ fn facade_spec_for(
                     let seen = agent_environment.clone();
                     Confine::new(confinement, move || {
                         let env = Env(&seen);
-                        if python { super::confinement::kimi_state_paths(&env) } else { super::confinement::kimi_code_state_paths(&env) }
+                        let state =
+                            if python { super::confinement::kimi_state_paths(&env) } else { super::confinement::kimi_code_state_paths(&env) };
+                        for folder in &state.writable {
+                            super::confinement::make_private_folder(std::path::Path::new(folder));
+                        }
+                        state
                     })
                 }),
                 kimi: Some(KimiReaders { python, sign_in_check: python, agent_environment }),
@@ -283,7 +288,7 @@ fn facade_spec_for(
                         let state = super::confinement::antigravity_state_paths(&Env(&account_state));
                         if !account_state.is_empty() {
                             for folder in &state.writable {
-                                let _ = std::fs::create_dir_all(folder);
+                                super::confinement::make_private_folder(std::path::Path::new(folder));
                             }
                         }
                         state
