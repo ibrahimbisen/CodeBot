@@ -40,6 +40,7 @@ import {
   decodeChannelSummaries,
   decodeClaudeChromeSetting,
   decodeClaudeCompactWindowSetting,
+  decodeClaudeMcpServers,
   decodeClaudeUserSetupSetting,
   decodeCompanySignInScimToken,
   decodeCompanySignInSettings,
@@ -129,6 +130,7 @@ import {
   decodeAccountUsageFromMain,
   decodeAgent,
   decodeAgentAnalyticsFromMain,
+  decodeAgentGoal,
   decodeAgentHostSettingsFromMain,
   decodeAgentModels,
   decodeAgentNotificationLevelsFromMain,
@@ -138,6 +140,7 @@ import {
   decodeAgents,
   decodeAutomationRunCommand,
   decodeDuplicateAgentResultFromMain,
+  decodeGitTextDraft,
   decodeHiddenAgentsFromMain,
   decodeHostAnalyticsFromMain,
   decodeHostDefaultProviderFromMain,
@@ -272,6 +275,11 @@ import {
   decodeBrowserDockPresentation,
   decodeBrowserDockShown,
 } from "./browser-dock-decoding";
+import {
+  decodeClaudePluginCommandResult,
+  decodeClaudePluginsState,
+  decodeClaudeSettingsOverview,
+} from "./claude-settings-decoding";
 import { clipboardFiles } from "./clipboard-files";
 import {
   decodeComputerUseHighlightPlacement,
@@ -316,6 +324,14 @@ import {
   decodeCrmSettings,
 } from "./crm-decoding";
 import {
+  decodeDevServer,
+  decodeDevServerList,
+  decodeDevServerLogs,
+  decodeDevServerOutput,
+  decodeDevServersChanged,
+  decodeProjectScripts,
+} from "./dev-server-decoding";
+import {
   decodeDynamicIslandAction,
   decodeDynamicIslandGeometry,
   decodeDynamicIslandPreference,
@@ -323,10 +339,14 @@ import {
 } from "./dynamic-island-decoding";
 import {
   decodeExplorerChange,
+  decodeExplorerCheckpointList,
+  decodeExplorerCheckpointRestore,
   decodeExplorerDirectory,
   decodeExplorerEntry,
   decodeExplorerEntryOrNull,
   decodeExplorerFile,
+  decodeExplorerGitActionPlan,
+  decodeExplorerGitActionResult,
   decodeExplorerGitCommitFiles,
   decodeExplorerGitDiff,
   decodeExplorerGitLog,
@@ -438,6 +458,7 @@ import {
   decodeTeamPresenceSnapshot,
   decodeTeamSessions,
 } from "./team-decoding";
+import { decodeTerminalData, decodeTerminalExit, decodeTerminalSession } from "./terminal-decoding";
 import { decodeVaultCodes, decodeVaultImportResult, decodeVaultSecret, decodeVaultState } from "./vault-decoding";
 import {
   decodeVelmBoardSummaries,
@@ -726,6 +747,7 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   generateProfile: decodeAgentProfileDraft,
   saveProfile: decodeSaveAgentProfileResult,
   askSideQuestion: decodeSideQuestionAnswer,
+  draftGitText: decodeGitTextDraft,
   saveSkillSuggestion: decodeSaveSkillSuggestionResult,
   createAgent: decodeAgent,
   duplicateAgent: decodeDuplicateAgentResultFromMain,
@@ -770,6 +792,11 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   acknowledgeFailedTurn: decodeVoid,
   cancelQueuedMessage: decodeVoid,
   steerQueuedMessage: decodeVoid,
+  getGoal: decodeAgentGoal,
+  setGoal: decodeAgentGoal,
+  updateGoal: decodeAgentGoal,
+  stopGoal: decodeAgentGoal,
+  clearGoal: decodeVoid,
   editQueuedMessage: decodeQueue,
   updateQueuedMessage: decodeVoid,
   reorderQueue: decodeVoid,
@@ -1588,6 +1615,9 @@ const codebotApi: CodeBotDesktopApi = {
       mcpSignInApp: decodeMcpSignInAppState,
       saveMcpSignInApp: decodeMcpSignInAppState,
       removeMcpSignInApp: decodeMcpSignInAppState,
+      listClaudeMcpServers: decodeClaudeMcpServers,
+      setClaudeMcpServerEnabled: decodeClaudeMcpServers,
+      importClaudeMcpServer: decodeMcpServerConfigs,
     }),
     ...bridgeGroup(IPC_ENDPOINTS.agentAdmin, {
       getAgentAdminSettings: decodeAgentAdminSettings,
@@ -1877,6 +1907,10 @@ const codebotApi: CodeBotDesktopApi = {
     gitLog: decodeExplorerGitLog,
     gitCommitFiles: decodeExplorerGitCommitFiles,
     gitDiff: decodeExplorerGitDiff,
+    listCheckpoints: decodeExplorerCheckpointList,
+    restoreCheckpoint: decodeExplorerCheckpointRestore,
+    gitActionPlan: decodeExplorerGitActionPlan,
+    gitActionRun: decodeExplorerGitActionResult,
   }),
   replies: bridgeGroup(IPC_ENDPOINTS.replies, {
     getRule: decodeReplyRuleFromMain,
@@ -1898,6 +1932,41 @@ const codebotApi: CodeBotDesktopApi = {
     changed: decodeVelmStatus,
     openRequested: decodeVelmPendingOpen,
     flushRequested: decodeVelmFlushRequest,
+  }),
+  terminal: bridgeGroup(IPC_ENDPOINTS.terminal, {
+    open: decodeTerminalSession,
+    write: decodeVoid,
+    resize: decodeVoid,
+    kill: decodeVoid,
+    reset: decodeVoid,
+    data: decodeTerminalData,
+    exit: decodeTerminalExit,
+  }),
+  devServers: bridgeGroup(IPC_ENDPOINTS.devServers, {
+    list: decodeDevServerList,
+    start: decodeDevServer,
+    stop: decodeDevServer,
+    restart: decodeDevServer,
+    remove: decodeVoid,
+    logs: decodeDevServerLogs,
+    stopFolder: decodeVoid,
+    changed: decodeDevServersChanged,
+    output: decodeDevServerOutput,
+  }),
+  projectScripts: bridgeGroup(IPC_ENDPOINTS.projectScripts, {
+    get: decodeProjectScripts,
+    save: decodeProjectScripts,
+  }),
+  claudeSettings: bridgeGroup(IPC_ENDPOINTS.claudeSettings, {
+    get: decodeClaudeSettingsOverview,
+    plugins: decodeClaudePluginsState,
+    saveHook: decodeVoid,
+    removeHook: decodeVoid,
+    setValue: decodeVoid,
+    setPluginEnabled: decodeVoid,
+    pluginCommand: decodeClaudePluginCommandResult,
+    saveFile: decodeVoid,
+    deleteFile: decodeVoid,
   }),
   hostBorrow: bridgeGroup(IPC_ENDPOINTS.hostBorrow, {
     getStatus: decodeHostBorrowStatusFromMain,

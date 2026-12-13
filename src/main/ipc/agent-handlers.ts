@@ -21,19 +21,23 @@ import {
   isAgentModelOption,
   LOCAL_SERVER_ID,
   parseAgentAnalyticsInput,
+  parseAgentGoalInput,
   parseAskSideQuestion,
   parseChannelCommand,
   parseChannelRead,
+  parseDraftGitText,
   parseGenerateAgentProfile,
   parseHostAnalyticsInput,
   parseLocalBrowserSecretResponse,
   parseResetAgentSessionSetting,
   parseSaveAgentProfile,
   parseSaveSkillSuggestion,
+  parseSetAgentGoal,
   parseSetAgentHiddenInput,
   parseSetAgentNotificationLevelInput,
   parseSetAgentSessionSetting,
   parseSetSidebarPinsInput,
+  parseUpdateAgentGoal,
   remoteBrowserSecretResponse,
   type SetSidebarPinsInput,
   type SidebarLayoutAction,
@@ -305,6 +309,10 @@ const modelLogger = createCodeBotLogger("provider-models");
 const colorLogger = createCodeBotLogger("agent-colors");
 const createOperationId = retryOperationIds(randomUUID);
 const accountLogger = createCodeBotLogger("provider-accounts");
+
+function goalsUnsupported(): never {
+  throw new Error(sourceText("error.agent.goalsUnsupported"));
+}
 
 function taskRemoteUnsupported(): never {
   throw new Error(sourceText("error.backend.threadRemoteUnsupported"));
@@ -831,6 +839,12 @@ export function agentIpcHandlers({
               timeoutMs: 150_000,
             }),
           );
+        },
+      }),
+      draftGitText: scopedHandler(parseDraftGitText, {
+        local: (input) => runCauseEffect(service.draftGitText(input)),
+        remote: () => {
+          throw new Error(sourceText("error.explorer.gitActionRemote"));
         },
       }),
       saveSkillSuggestion: scopedHandler(parseSaveSkillSuggestion, {
@@ -1515,6 +1529,11 @@ export function agentIpcHandlers({
             }),
           ),
       }),
+      getGoal: scopedHandler(parseAgentGoalInput, { local: () => null, remote: () => null }),
+      setGoal: scopedHandler(parseSetAgentGoal, { local: goalsUnsupported, remote: goalsUnsupported }),
+      updateGoal: scopedHandler(parseUpdateAgentGoal, { local: goalsUnsupported, remote: goalsUnsupported }),
+      stopGoal: scopedHandler(parseAgentGoalInput, { local: () => null, remote: () => null }),
+      clearGoal: scopedHandler(parseAgentGoalInput, { local: () => undefined, remote: () => undefined }),
       steerQueuedMessage: scopedHandler(parseSteerQueuedMessage, {
         local: (parsed) => runCauseEffect(service.steerQueuedMessage(parsed)),
         remote: (parsed, serverId) =>

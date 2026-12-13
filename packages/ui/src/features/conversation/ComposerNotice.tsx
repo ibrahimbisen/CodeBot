@@ -252,3 +252,75 @@ export function ComposerUsageLimitNotice(props: {
     />
   );
 }
+
+export interface ComposerGoal {
+  text: string;
+  status: "active" | "met" | "stopped";
+  maxTurns: number;
+  turnsUsed: number;
+  stopReason:
+    | "blocked"
+    | "question"
+    | "approval"
+    | "failed"
+    | "interrupted"
+    | "usage-limit"
+    | "user-message"
+    | "user-stop"
+    | "max-turns"
+    | "send-failed"
+    | null;
+  detail: string | null;
+}
+
+export function ComposerGoalNotice(props: {
+  goal: ComposerGoal;
+  onStop: () => void;
+  onResume: () => void;
+  onClear: () => void;
+}) {
+  const { t } = useText();
+  const title = () => {
+    if (props.goal.status === "active") {
+      return t("chat.goal.title.active", { used: props.goal.turnsUsed, max: props.goal.maxTurns });
+    }
+    if (props.goal.status === "met") return t("chat.goal.title.met");
+    const why = reason();
+    return why ? `${t("chat.goal.title.stopped")} · ${why}` : t("chat.goal.title.stopped");
+  };
+  const reason = () => {
+    const goal = props.goal;
+    if (goal.status !== "stopped" || goal.stopReason === null) return null;
+    if (goal.stopReason === "blocked") {
+      return goal.detail
+        ? t("chat.goal.reason.blocked", { detail: goal.detail })
+        : t("chat.goal.reason.blockedNoDetail");
+    }
+    if (goal.stopReason === "max-turns") return t("chat.goal.reason.max-turns", { max: goal.maxTurns });
+    return t(`chat.goal.reason.${goal.stopReason}`);
+  };
+  return (
+    <ComposerNotice
+      tone={props.goal.status === "stopped" ? "warning" : "info"}
+      title={title()}
+      body={props.goal.text}
+      onDismiss={props.onClear}
+      action={
+        <Show
+          when={props.goal.status === "active"}
+          fallback={
+            <Show when={props.goal.status === "stopped"}>
+              <Button variant="outline" size="sm" type="button" onClick={() => props.onResume()}>
+                {t("chat.goal.resume")}
+              </Button>
+            </Show>
+          }
+        >
+          <Button variant="outline" size="sm" type="button" onClick={() => props.onStop()}>
+            {t("chat.goal.stop")}
+          </Button>
+        </Show>
+      }
+    />
+  );
+}

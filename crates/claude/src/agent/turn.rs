@@ -1526,6 +1526,19 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
     drop(state);
     let request = &call.request;
     let answer = match call.subtype.as_str() {
+        "can_use_tool" if !config.profile_generation && s(request, "tool_name") == Some("ExitPlanMode") => {
+            let inner = inner.clone();
+            let thread_id = thread_id.to_string();
+            let request_id = call.request_id.clone();
+            let request = request.clone();
+            tokio::spawn(async move {
+                person_requests(&inner, &thread_id, turn_id.as_deref(), 1);
+                let answer = plan_approval(&inner, &thread_id, &request_id, &request, &query).await;
+                person_requests(&inner, &thread_id, turn_id.as_deref(), -1);
+                query.respond(&request_id, Ok(answer));
+            });
+            return;
+        }
         "can_use_tool" => {
             let tool_use_id = request.get("tool_use_id").cloned().unwrap_or(Value::Null);
             let tool = s(request, "tool_name").unwrap_or("").to_string();
@@ -1613,6 +1626,52 @@ fn person_requests(inner: &Inner, thread_id: &str, turn_id: Option<&str>, change
         return;
     }
     turn.person_requests = if change < 0 { turn.person_requests.saturating_sub(1) } else { turn.person_requests + 1 };
+}
+
+async fn plan_approval(inner: &Arc<Inner>, thread_id: &str, control_id: &str, request: &Value, query: &Arc<super::query::Query>) -> Value {
+    use codebot_runtime::attention_prompts::{plan_approval_question, plan_approve, plan_stop};
+    let tool_use_id = request.get("tool_use_id").cloned().unwrap_or(Value::Null);
+    let input = request.get("input").cloned().unwrap_or(Value::Null);
+    let mut question = plan_approval_question(input.get("plan").unwrap_or(&Value::Null));
+    if let Some(object) = question.as_object_mut() {
+        object.insert("id".into(), json!("plan"));
+        object.insert("isSecret".into(), json!(false));
+    }
+    let answer = super::codebot_tools::ask_user(inner, thread_id, control_id, json!([question])).await;
+    let chosen = answer
+        .as_ref()
+        .and_then(|answer| answer.get("answers"))
+        .and_then(|answers| answers.get("plan"))
+        .and_then(|plan| plan.get("answers"))
+        .and_then(Value::as_array)
+        .and_then(|list| list.iter().filter_map(Value::as_str).map(str::trim).find(|text| !text.is_empty()))
+        .map(str::to_string);
+    let set_mode = |mode: &str| {
+        if let Some(rt) = inner.lock().threads.get_mut(thread_id) {
+            rt.permission_mode = mode.to_string();
+        }
+    };
+    match chosen {
+        Some(choice) if choice == plan_approve() => {
+            set_mode("default");
+            json!({"behavior": "allow", "updatedInput": input, "toolUseID": tool_use_id})
+        }
+        Some(choice) if choice == plan_stop() => {
+            let _ = query.control(json!({"subtype": "set_permission_mode", "mode": "default"}), Duration::from_secs(30)).await;
+            set_mode("default");
+            json!({"behavior": "deny", "message": "The user stopped planning. Do not build the plan. Wait for the user's next message.", "interrupt": true, "toolUseID": tool_use_id})
+        }
+        Some(feedback) => json!({
+            "behavior": "deny",
+            "message": format!("The user did not approve the plan and asks for changes: {feedback}\nStay in plan mode, change the plan, and call ExitPlanMode again."),
+            "toolUseID": tool_use_id,
+        }),
+        None => json!({
+            "behavior": "deny",
+            "message": "The user did not answer the plan approval. Do not edit files yet. Show the plan to the user and wait for their reply.",
+            "toolUseID": tool_use_id,
+        }),
+    }
 }
 
 fn cancel_control(inner: &Inner, id: &str) {

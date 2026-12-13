@@ -9,6 +9,7 @@ import { McpSignInPageDialog, McpSignInRelayDialog } from "@codebot/ui/features/
 import { PluginUninstallDialog } from "@codebot/ui/features/settings/PluginUninstallDialog";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, Show, untrack } from "solid-js";
+import { ClaudeMcpServers } from "../servers/ClaudeMcpServers";
 import { McpServerControls } from "../servers/McpServerControls";
 import { McpServerForm } from "../servers/McpServerForm";
 import {
@@ -31,6 +32,7 @@ export function MarketplaceModal(props: MarketplaceModalProps) {
   const controller = createMarketplaceController(props, (tools) => ({
     form: (form) => <McpServerForm tools={tools} id={form.id} onClose={form.onClose} />,
     controls: (controls) => <McpServerControls tools={tools} id={controls.id} />,
+    claude: () => <Show when={tools.claude}>{(claude) => <ClaudeMcpServers tools={claude()} />}</Show>,
   }));
   const skillConfirmTitle = (confirm: PendingSkillConfirm) =>
     t(confirm.kind === "replace" ? "skill.confirm.replaceTitle" : "skill.confirm.removeTitle");

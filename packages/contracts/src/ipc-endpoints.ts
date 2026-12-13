@@ -54,6 +54,8 @@ import type {
   BrowseAgentFoldersInput,
   ChooseAgentFolderInput,
 } from "./ipc-agent-folders";
+import type { DraftGitTextInput, GitTextDraft } from "./ipc-agent-git-text";
+import type { AgentGoal, AgentGoalInput, SetAgentGoalInput, UpdateAgentGoalInput } from "./ipc-agent-goals";
 import type { AvatarColor, ClientAgentModelOption } from "./ipc-agent-identity";
 import type {
   AgentImportPreview,
@@ -284,6 +286,19 @@ import type {
 } from "./ipc-chat-channels";
 import type { ClaudeChromeSetting } from "./ipc-claude-chrome";
 import type { ClaudeCompactWindowSetting } from "./ipc-claude-compact-window";
+import type {
+  ClaudeDeleteFileInput,
+  ClaudePluginCommandInput,
+  ClaudePluginCommandResult,
+  ClaudePluginsState,
+  ClaudeRemoveHookInput,
+  ClaudeSaveFileInput,
+  ClaudeSaveHookInput,
+  ClaudeSetPluginEnabledInput,
+  ClaudeSettingsOverview,
+  ClaudeSettingsProject,
+  ClaudeSetValueInput,
+} from "./ipc-claude-settings";
 import type { ClaudeUserSetupSetting } from "./ipc-claude-user-setup";
 import type { CloudSyncConnectInput, CloudSyncStatus } from "./ipc-cloud-sync";
 import type {
@@ -340,6 +355,19 @@ import type {
   UpdateCustomProviderInput,
 } from "./ipc-custom-providers";
 import type {
+  DevServer,
+  DevServerFolder,
+  DevServerLogs,
+  DevServerLogsInput,
+  DevServerOutput,
+  DevServerRef,
+  DevServersChanged,
+  ProjectScripts,
+  ProjectScriptsFolder,
+  SaveProjectScriptsInput,
+  StartDevServerInput,
+} from "./ipc-dev-servers";
+import type {
   BrowserTakeoverPage,
   DynamicIslandAction,
   DynamicIslandGeometry,
@@ -370,6 +398,10 @@ import type {
   ExplorerDirectory,
   ExplorerEntry,
   ExplorerFile,
+  ExplorerGitActionInput,
+  ExplorerGitActionPlan,
+  ExplorerGitActionResult,
+  ExplorerGitActionRunInput,
   ExplorerGitCommitFiles,
   ExplorerGitCommitInput,
   ExplorerGitDiff,
@@ -387,6 +419,11 @@ import type {
   ExplorerWriteInput,
   ExplorerWriteResult,
 } from "./ipc-explorer";
+import type {
+  ExplorerCheckpointList,
+  ExplorerCheckpointRestoreInput,
+  ExplorerCheckpointRestoreResult,
+} from "./ipc-explorer-checkpoints";
 import type {
   ExternalLinkBrowser,
   ExternalLinkBrowsers,
@@ -465,7 +502,9 @@ import type {
 import type { McpAccessSnapshot, SetMcpAccessInput } from "./ipc-mcp-access";
 import type {
   CancelMcpSignInInput,
+  ClaudeMcpServer,
   CompleteMcpSignInRelayInput,
+  ImportClaudeMcpServerInput,
   McpServerConfig,
   McpSignInAppInput,
   McpSignInAppState,
@@ -475,6 +514,7 @@ import type {
   RemoveMcpServerInput,
   SaveMcpServerInput,
   SaveMcpSignInAppInput,
+  SetClaudeMcpServerEnabledInput,
   SetMcpServerEnabledInput,
   SignOutMcpServerInput,
   TestMcpServerInput,
@@ -714,6 +754,15 @@ import type {
   UpdateHostIdentityInput,
   UpdateTeamMemberInput,
 } from "./ipc-team-host";
+import type {
+  OpenTerminalInput,
+  ResizeTerminalInput,
+  TerminalData,
+  TerminalExit,
+  TerminalSession,
+  TerminalSessionRef,
+  WriteTerminalInput,
+} from "./ipc-terminal";
 import type { VaultImportResult, VaultSaveInput, VaultSecretRequest, VaultState, VaultTwoStepCodes } from "./ipc-vault";
 import type {
   VelmBoardRef,
@@ -1693,6 +1742,7 @@ export const IPC_ENDPOINTS = {
     generateProfile: scopedRequest<GenerateAgentProfileInput, AgentProfileDraft>()("agent:generate-profile"),
     saveProfile: scopedRequest<SaveAgentProfileInput, SaveAgentProfileResult>()("agent:save-profile"),
     askSideQuestion: scopedRequest<AskSideQuestionInput, string>()("agent:ask-side-question"),
+    draftGitText: scopedRequest<DraftGitTextInput, GitTextDraft>()("agent:draft-git-text"),
     saveSkillSuggestion: scopedRequest<SaveSkillSuggestionInput, SaveSkillSuggestionResult>()(
       "agent:save-skill-suggestion",
     ),
@@ -1751,6 +1801,11 @@ export const IPC_ENDPOINTS = {
     acknowledgeFailedTurn: scopedRequest<AcknowledgeFailedTurnInput, void>()("agent:acknowledge-failed-turn"),
     cancelQueuedMessage: scopedRequest<CancelQueuedMessageInput, void>()("agent:cancel-queued-message"),
     steerQueuedMessage: scopedRequest<SteerQueuedMessageInput, void>()("agent:steer-queued-message"),
+    getGoal: scopedRequest<AgentGoalInput, AgentGoal | null>()("agent:goal:get"),
+    setGoal: scopedRequest<SetAgentGoalInput, AgentGoal | null>()("agent:goal:set"),
+    updateGoal: scopedRequest<UpdateAgentGoalInput, AgentGoal | null>()("agent:goal:update"),
+    stopGoal: scopedRequest<AgentGoalInput, AgentGoal | null>()("agent:goal:stop"),
+    clearGoal: scopedRequest<AgentGoalInput, void>()("agent:goal:clear"),
     editQueuedMessage: scopedRequest<EditQueuedMessageInput, QueueSnapshot>()("agent:edit-queued-message"),
     updateQueuedMessage: scopedRequest<UpdateQueuedMessageInput, void>()("agent:update-queued-message"),
     reorderQueue: scopedRequest<ReorderQueueInput, void>()("agent:reorder-queue"),
@@ -2139,6 +2194,13 @@ export const IPC_ENDPOINTS = {
     ),
     getMcpAccess: scopedQuery<McpAccessSnapshot, "required">()("servers:mcp:get-access"),
     setMcpAccess: scopedRequest<SetMcpAccessInput, McpAccessSnapshot, "required">()("servers:mcp:set-access"),
+    listClaudeMcpServers: scopedQuery<ClaudeMcpServer[], "required">()("servers:mcp:claude-list"),
+    setClaudeMcpServerEnabled: scopedRequest<SetClaudeMcpServerEnabledInput, ClaudeMcpServer[], "required">()(
+      "servers:mcp:claude-set-enabled",
+    ),
+    importClaudeMcpServer: scopedRequest<ImportClaudeMcpServerInput, McpServerConfig[], "required">()(
+      "servers:mcp:claude-import",
+    ),
   },
   storage: {
     getUsage: scopedRequest<GetStorageUsageInput, StorageUsage | null, "required">()("storage:get-usage"),
@@ -2256,6 +2318,16 @@ export const IPC_ENDPOINTS = {
       "explorer:git-commit-files",
     ),
     gitDiff: scopedRequest<ExplorerGitDiffInput, ExplorerGitDiff, "required">()("explorer:git-diff"),
+    listCheckpoints: scopedRequest<ExplorerScope, ExplorerCheckpointList, "required">()("explorer:checkpoints"),
+    restoreCheckpoint: scopedRequest<ExplorerCheckpointRestoreInput, ExplorerCheckpointRestoreResult, "required">()(
+      "explorer:checkpoint-restore",
+    ),
+    gitActionPlan: scopedRequest<ExplorerGitActionInput, ExplorerGitActionPlan, "required">()(
+      "explorer:git-action-plan",
+    ),
+    gitActionRun: scopedRequest<ExplorerGitActionRunInput, ExplorerGitActionResult, "required">()(
+      "explorer:git-action-run",
+    ),
   },
   replies: {
     getRule: scopedQuery<ReplyRuleSettings>()("replies:get-rule"),
@@ -2277,6 +2349,41 @@ export const IPC_ENDPOINTS = {
     changed: event<VelmStatus>()("velm:changed"),
     openRequested: event<VelmPendingOpen>()("velm:open-requested"),
     flushRequested: event<VelmFlushRequest>()("velm:flush-requested"),
+  },
+  terminal: {
+    open: request<OpenTerminalInput, TerminalSession>()("terminal:open"),
+    write: request<WriteTerminalInput, void>()("terminal:write"),
+    resize: request<ResizeTerminalInput, void>()("terminal:resize"),
+    kill: request<TerminalSessionRef, void>()("terminal:kill"),
+    reset: request<undefined, void>()("terminal:reset"),
+    data: event<TerminalData>()("terminal:data"),
+    exit: event<TerminalExit>()("terminal:exit"),
+  },
+  devServers: {
+    list: request<DevServerFolder, DevServer[]>()("dev-servers:list"),
+    start: request<StartDevServerInput, DevServer>()("dev-servers:start"),
+    stop: request<DevServerRef, DevServer>()("dev-servers:stop"),
+    restart: request<DevServerRef, DevServer>()("dev-servers:restart"),
+    remove: request<DevServerRef, void>()("dev-servers:remove"),
+    logs: request<DevServerLogsInput, DevServerLogs>()("dev-servers:logs"),
+    stopFolder: request<DevServerFolder, void>()("dev-servers:stop-folder"),
+    changed: event<DevServersChanged>()("dev-servers:changed"),
+    output: event<DevServerOutput>()("dev-servers:output"),
+  },
+  projectScripts: {
+    get: request<ProjectScriptsFolder, ProjectScripts>()("project-scripts:get"),
+    save: request<SaveProjectScriptsInput, ProjectScripts>()("project-scripts:save"),
+  },
+  claudeSettings: {
+    get: request<ClaudeSettingsProject, ClaudeSettingsOverview>()("claude-settings:get"),
+    plugins: request<ClaudeSettingsProject, ClaudePluginsState>()("claude-settings:plugins"),
+    saveHook: request<ClaudeSaveHookInput, void>()("claude-settings:save-hook"),
+    removeHook: request<ClaudeRemoveHookInput, void>()("claude-settings:remove-hook"),
+    setValue: request<ClaudeSetValueInput, void>()("claude-settings:set-value"),
+    setPluginEnabled: request<ClaudeSetPluginEnabledInput, void>()("claude-settings:set-plugin-enabled"),
+    pluginCommand: request<ClaudePluginCommandInput, ClaudePluginCommandResult>()("claude-settings:plugin-command"),
+    saveFile: request<ClaudeSaveFileInput, void>()("claude-settings:save-file"),
+    deleteFile: request<ClaudeDeleteFileInput, void>()("claude-settings:delete-file"),
   },
   hostBorrow: {
     getStatus: scopedQuery<HostBorrowStatus, "required">()("host-borrow:get-status"),
@@ -2362,6 +2469,10 @@ export const IPC_GROUP_PATHS = {
   explorer: "explorer",
   replies: "replies",
   velm: "velm",
+  terminal: "terminal",
+  devServers: "devServers",
+  projectScripts: "projectScripts",
+  claudeSettings: "claudeSettings",
   hostBorrow: "hostBorrow",
 } as const satisfies { readonly [Group in keyof IpcEndpoints]: string | null };
 

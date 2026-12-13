@@ -40,12 +40,16 @@ pub mod custom_endpoints;
 pub mod deltas;
 pub mod delivery;
 pub mod delivery_ports;
+pub mod claude_settings;
+pub mod dev_servers;
+pub mod plan_mode;
 pub mod engine_routes;
 pub mod engines;
 pub mod error;
 pub mod file_history;
 pub mod files;
 pub mod home_skills;
+pub mod goals;
 pub mod host;
 pub mod identity;
 pub mod idle_sessions;
@@ -64,6 +68,7 @@ pub mod ports;
 pub mod profile;
 pub mod live_activity;
 pub mod push_notifications;
+pub mod project_scripts;
 pub mod providers;
 pub mod reads;
 pub mod channel_routines;
@@ -113,6 +118,7 @@ const AGENT_MODULES: &[&[&str]] = &[
     session_settings::METHODS,
     channel_compact::METHODS,
     queue_steer::METHODS,
+    goals::METHODS,
 ];
 
 /// Every app channel that the host answers.
@@ -210,6 +216,7 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     mailbox::install(host);
     mailbox::ports::register_ports(host, turns::SCOPE);
     mailbox::sync::register_ports(host, turns::SCOPE);
+    goals::install(host);
     // Last: the turn engine starts after every part has set its hooks and its `turns` ports.
     turns::install(host);
 }
@@ -240,6 +247,7 @@ pub fn register_agent(registry: &mut Registry, host: &Arc<AgentHost>) {
     session_settings::register(registry, host);
     channel_compact::register(registry, host);
     queue_steer::register(registry, host);
+    goals::register(registry, host);
 }
 
 /// Registers the channels of [`background_process_methods`] (the core's `backgroundProcesses` group).

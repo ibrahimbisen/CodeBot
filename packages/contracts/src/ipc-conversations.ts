@@ -155,6 +155,7 @@ export interface SendMessageInput {
   clientMessageId?: string;
   taskId?: string;
   voiceRecordingDraftId?: string;
+  planMode?: boolean;
 }
 
 export interface DeleteConversationMessageInput {

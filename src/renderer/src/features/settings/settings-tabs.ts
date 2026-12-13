@@ -16,6 +16,7 @@ import {
   Shapes,
   SlidersHorizontal,
   Smartphone,
+  SquareTerminal,
   UserRound,
 } from "@codebot/ui";
 import { SHORTCUT_COMMANDS, SHORTCUT_TITLES } from "@codebot/ui/features/settings/keyboard-shortcuts";
@@ -36,6 +37,7 @@ export type SettingsTab =
   | "mobile-connect"
   | "updates"
   | "advanced-features"
+  | "claude-code"
   | "velm";
 
 type SettingsRow = {
@@ -144,6 +146,18 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     descriptionKey: "settings.tab.keyboard.description",
     icon: Keyboard,
     rows: SHORTCUT_COMMANDS.map((command) => ({ titleKey: SHORTCUT_TITLES[command] })),
+  },
+  {
+    value: "claude-code",
+    titleKey: "claudeCode.tab.title",
+    descriptionKey: "claudeCode.tab.description",
+    icon: SquareTerminal,
+    rows: [
+      { titleKey: "claudeCode.section.hooks" },
+      { titleKey: "claudeCode.section.plugins" },
+      { titleKey: "claudeCode.section.agents" },
+      { titleKey: "claudeCode.section.outputStyles" },
+    ],
   },
   {
     value: "velm",
@@ -296,6 +310,7 @@ export function settingsTabShown(
   },
 ): boolean {
   if (tab === "velm") return window.velm === true;
+  if (tab === "claude-code") return !window.chatWindow;
   if (tab === "computer-use") return window.advanced?.computerUse === true;
   if (tab === "dynamic-island") return dynamicIslandSettingsShown(window.platform, window.chatWindow);
   if (tab === "agent-dock") return window.platform !== undefined && !window.chatWindow;

@@ -12,6 +12,7 @@ type WorkspaceShortcutCommand = Extract<
   | "splitPanel"
   | "closePanel"
   | "openCommandMenu"
+  | "toggleTerminal"
 >;
 
 export type WorkspaceShortcutActions = Partial<Record<WorkspaceShortcutCommand, () => boolean>>;
@@ -25,6 +26,7 @@ const WORKSPACE_SHORTCUT_COMMANDS: readonly WorkspaceShortcutCommand[] = [
   "splitPanel",
   "closePanel",
   "openCommandMenu",
+  "toggleTerminal",
 ];
 
 export function insideOverlay(target: EventTarget | null): boolean {

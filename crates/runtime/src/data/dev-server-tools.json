@@ -1,0 +1,118 @@
+{
+ "catalog": [
+  {
+   "namespace": "codebot",
+   "tool": "dev_server_start",
+   "name": "codebot.dev_server_start",
+   "description": "Start a dev server or another long-running command, such as npm run dev, bun dev, vite or a watcher, in the background. It keeps running after your turn, and the user sees it, its ports and its output in the Dev servers panel. Use it instead of a shell command that blocks or ends with &. Give command, or script with the id or name of a project script. folder defaults to your working folder. Returns id, status, ports and the first output; it waits up to waitSeconds (default 15, max 60) for a port.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string"
+     },
+     "script": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "folder": {
+      "type": "string"
+     },
+     "waitSeconds": {
+      "type": "integer"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "codebot",
+   "tool": "dev_server_list",
+   "name": "codebot.dev_server_list",
+   "description": "List the dev servers: id, name, command, folder, status (starting, running, exited, failed, stopped) and the TCP ports they listen on. Open http://localhost:<port> to check a page. all true lists the servers of every folder, not only of your working folder.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "all": {
+      "type": "boolean"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "namespace": "codebot",
+   "tool": "dev_server_logs",
+   "name": "codebot.dev_server_logs",
+   "description": "Read the recent output of a dev server (stdout and stderr), by id or name.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "maxBytes": {
+      "type": "integer"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "namespace": "codebot",
+   "tool": "dev_server_stop",
+   "name": "codebot.dev_server_stop",
+   "description": "Stop a dev server and its child processes, by id or name.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "namespace": "codebot",
+   "tool": "dev_server_restart",
+   "name": "codebot.dev_server_restart",
+   "description": "Restart a dev server with the same command and folder, by id or name.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "namespace": "codebot",
+   "tool": "project_scripts",
+   "name": "codebot.project_scripts",
+   "description": "List the named scripts of the project (for example Setup, Dev, Test, Build) from .codebot/actions.json in your working folder, with their commands. Start a script with runAs server with codebot.dev_server_start and script; run the others in your shell.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "folder": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   }
+  }
+ ]
+}

@@ -129,6 +129,13 @@ pub trait ProviderHooks: Send + Sync {
     }
 }
 
+pub type ClaudeUserMcpSource =
+    Arc<dyn Fn() -> BoxFuture<Option<codebot_claude::user_mcp::UserMcpChoice>> + Send + Sync>;
+
+pub fn no_user_mcp() -> ClaudeUserMcpSource {
+    Arc::new(|| done(None))
+}
+
 /// The hooks of a service with nothing in it.
 pub struct IdleHooks;
 
@@ -175,6 +182,9 @@ pub trait ProviderContext: Send + Sync {
     /// applies to the next turn. Off until the app answers (the default of the setting).
     fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         Arc::new(|| false)
+    }
+    fn claude_user_mcp(&self) -> ClaudeUserMcpSource {
+        no_user_mcp()
     }
     /// `context.claudeChrome`: the "Claude in Chrome" switch, called at each thread start.
     fn claude_chrome(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {

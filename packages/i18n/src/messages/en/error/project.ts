@@ -35,4 +35,7 @@ export const messages = defineMessages("error.project", {
   "error.project.providerUseInvalid": "These project provider settings are not valid. Open the project settings again.",
   "error.project.memberOpenAccess":
     "Only an owner or admin can give a project access to files outside its folders on this computer.",
+  "error.project.terminalUnavailable": "Terminals are not available in this version of the app.",
+  "error.project.devServersUnavailable":
+    "Dev servers and project scripts are not available in this version of the app.",
 });

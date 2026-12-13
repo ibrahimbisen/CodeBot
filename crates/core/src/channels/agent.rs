@@ -41,6 +41,7 @@ pub const GROUP: Group = Group {
         "agent:save-profile", // RT-WIRE3-B
         "agent:generate-profile", // AGENT-MODEL
         "agent:ask-side-question", // AGENT-MODEL
+        "agent:draft-git-text",
         "agent:create", // GAPS2
         "agent:save-skill-suggestion", // GAPS2
         "host:get-analytics", // GAPS2
@@ -62,6 +63,11 @@ pub const GROUP: Group = Group {
         "agent:session-settings:set", // RT-WIRE3-B
         "agent:session-settings:reset", // RT-WIRE3-B
         "agent:steer-queued-message", // LAST2 (queue_steer)
+        "agent:goal:get",
+        "agent:goal:set",
+        "agent:goal:update",
+        "agent:goal:stop",
+        "agent:goal:clear",
         // conversation and delivery (RT-WIRE3)
         "agent:read-conversation",
         "agent:send-message",

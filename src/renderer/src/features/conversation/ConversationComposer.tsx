@@ -2,6 +2,7 @@ import { type AgentProviderId, agentSteersTurns, isKnownAgentProvider } from "@c
 import { supportedAttachmentExtensions } from "@codebot/contracts/attachment-files";
 import {
   type AccountUsageLimit,
+  AGENT_GOAL_LIMITS,
   type AgentWait,
   CUSTOM_PROVIDER_DEFAULT_INPUTS,
   CUSTOM_PROVIDER_INPUT_KINDS,
@@ -27,13 +28,14 @@ import {
 } from "@codebot/contracts/team-protocol/current";
 import { sourceText } from "@codebot/i18n/source";
 import { spentUsageWindow } from "@codebot/team-client/plan-limits";
-import { Button, CopyButton, Input, toast } from "@codebot/ui";
+import { Button, CopyButton, Input, ListChecks, toast } from "@codebot/ui";
 import { AwaitingReplies } from "@codebot/ui/features/conversation/AwaitingReplies";
 import { ComposerAddMenu } from "@codebot/ui/features/conversation/ComposerAddMenu";
 import { ComposerAttachmentRow } from "@codebot/ui/features/conversation/ComposerAttachmentRow";
 import { ComposerEditor } from "@codebot/ui/features/conversation/ComposerEditor";
 import { ComposerErrorBanner } from "@codebot/ui/features/conversation/ComposerErrorBanner";
 import {
+  ComposerGoalNotice,
   ComposerNotice,
   ComposerSignInNotice,
   ComposerUpdateNotice,
@@ -59,6 +61,7 @@ import { reportErrorBanner, reportNotification } from "../../error-reports";
 import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "../../send-shortcut-preference";
 import { readableAgentError } from "../agents/agent-error-text";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
+import { createAgentGoal, goalCommand, goalCommandEntry, withGoalCommand } from "../slash-commands/goal-command";
 import {
   sideQuestionCommandEntry,
   sideQuestionCommandText,
@@ -73,6 +76,14 @@ import { createComposerResize } from "./composer-resize";
 import { useConversationController } from "./conversation-controller-context";
 import { composerDraftKey } from "./conversation-keys";
 import { useConversationViewScope } from "./conversation-scope";
+import { planModeOn, setPlanMode } from "./plan-mode-store";
+import {
+  createPromptHistoryBrowser,
+  popPromptStash,
+  promptStash,
+  pushPromptStash,
+  recordPrompt,
+} from "./prompt-history";
 import { conversationOwnerId, currentConversationTarget } from "./stores/composer-store";
 
 const NEW_CHAT_COMMANDS: ReadonlySet<string> = new Set(["/clear", "/new", "/reset"]);
@@ -184,6 +195,17 @@ export function ConversationComposer() {
     const agentId = props.agent?.id;
     return agentId && !channel ? { agentId, serverId: props.server?.id ?? LOCAL_SERVER_ID } : undefined;
   });
+  const planChat = () => {
+    const agentId = props.agent?.id;
+    const serverId = props.server?.id ?? LOCAL_SERVER_ID;
+    return agentId && !channel && props.agent?.provider === "claude" && serverId === LOCAL_SERVER_ID
+      ? { agentId, serverId }
+      : undefined;
+  };
+  const planOn = () => {
+    const chat = planChat();
+    return chat ? planModeOn(chat.serverId, chat.agentId) : false;
+  };
   const [skillPickerRequest, setSkillPickerRequest] = createSignal(0);
   const pickSkill = () => (channel ? undefined : () => setSkillPickerRequest((current) => current + 1));
   const teachTask = () => (channel || !canTeachBrowserTask() ? undefined : () => void openBrowserTeach());
@@ -197,14 +219,71 @@ export function ConversationComposer() {
       openSideQuestion(text);
     };
   };
+  const agentGoal = createAgentGoal(() => {
+    const agentId = props.agent?.id;
+    return agentId && !channel ? { agentId, serverId: props.server?.id ?? LOCAL_SERVER_ID } : undefined;
+  });
   const slashCommands = createMemo(() => {
     const commands = slash.commands();
-    if (commands === undefined || !sideQuestionShown()) return commands;
+    if (commands === undefined) return commands;
+    const withGoal = agentGoal.available()
+      ? withGoalCommand(
+          commands,
+          goalCommandEntry({ description: t("slash.goal.description"), argumentHint: t("slash.goal.argumentHint") }),
+        )
+      : commands;
+    if (!sideQuestionShown()) return withGoal;
     return withSideQuestionCommand(
-      commands,
+      withGoal,
       sideQuestionCommandEntry({ description: t("slash.btw.description"), argumentHint: t("slash.btw.argumentHint") }),
     );
   });
+  const goalAction = (work: Promise<void>, failure: string, restore?: string) => {
+    work.catch((error) => {
+      if (restore !== undefined) updateCurrentDraft({ text: restore });
+      toast.error(errorMessage(error, failure));
+    });
+  };
+  const runGoalCommand = (text: string): boolean => {
+    const draft = currentDraft();
+    if (!agentGoal.available() || editingDeliveryId() || draft.attachments.length > 0) return false;
+    const command = goalCommand(text);
+    if (!command) return false;
+    updateCurrentDraft({ text: "" });
+    const current = agentGoal.goal();
+    switch (command.kind) {
+      case "set":
+        goalAction(agentGoal.set(command.text), t("chat.goal.setFailed"), draft.text);
+        break;
+      case "stop":
+        goalAction(agentGoal.stop(), t("chat.goal.stopFailed"));
+        break;
+      case "clear":
+        goalAction(agentGoal.clear(), t("chat.goal.clearFailed"));
+        break;
+      case "max":
+        if (command.turns === null) {
+          updateCurrentDraft({ text: draft.text });
+          toast.error(t("chat.goal.maxTurnsInvalid", { max: AGENT_GOAL_LIMITS.maxTurns }));
+          break;
+        }
+        if (!current) {
+          toast(t("chat.goal.none"));
+          break;
+        }
+        goalAction(
+          agentGoal.update(command.turns).then(() => {
+            toast(t("chat.goal.maxTurnsSet", { max: command.turns ?? 0 }));
+          }),
+          t("chat.goal.setFailed"),
+        );
+        break;
+      case "show":
+        if (!current) toast(t("chat.goal.none"));
+        break;
+    }
+    return true;
+  };
   const sideQuestionCommand = () => {
     const draft = currentDraft();
     if (!sideQuestionShown() || editingDeliveryId() || draft.attachments.length > 0) return null;
@@ -275,8 +354,32 @@ export function ConversationComposer() {
       : undefined;
   const newChat = () =>
     props.agent && props.onClearAgentContext ? { agent: props.agent, start: props.onClearAgentContext } : undefined;
+  const promptScope = () => currentChatConversationKey() ?? "";
+  const promptHistory = createPromptHistoryBrowser(promptScope);
+  // Mod+S: a draft with text goes to the stash and the box clears; an empty box takes the newest stashed draft back.
+  const stashDraft = (value: string): string | undefined => {
+    if (value.trim()) {
+      if (!pushPromptStash(value)) return undefined;
+      promptHistory.reset();
+      toast.success(t("composer.stash.saved", { shortcut: props.platform === "darwin" ? "⌘S" : "Ctrl+S" }));
+      return "";
+    }
+    return popPromptStash();
+  };
+  // The stash button: take the newest stashed draft back. A draft with text in the box goes to the stash first.
+  const restoreStashedDraft = () => {
+    const text = popPromptStash();
+    if (text === undefined) return;
+    const current = currentDraft().text;
+    if (current.trim()) pushPromptStash(current);
+    promptHistory.reset();
+    updateCurrentDraft({ text });
+    updateTeamTyping(text);
+    setComposerFocusRequest((value) => value + 1);
+  };
   const submitOrStartNewChat = () => {
     const draft = currentDraft();
+    if (runGoalCommand(draft.text)) return;
     const sideQuestionText = sideQuestionCommand();
     if (sideQuestionText !== null) {
       updateCurrentDraft({ text: "" });
@@ -306,6 +409,8 @@ export function ConversationComposer() {
       draft.attachments.length > 0 ||
       !NEW_CHAT_COMMANDS.has(draft.text.trim().toLowerCase())
     ) {
+      recordPrompt(promptScope(), draft.text);
+      promptHistory.reset();
       submitComposer();
       return;
     }
@@ -650,6 +755,16 @@ export function ConversationComposer() {
           )}
         </Show>
         <div class="composer-stack">
+          <ComposerStackCard when={agentGoal.goal()}>
+            {(goal) => (
+              <ComposerGoalNotice
+                goal={goal()}
+                onStop={() => goalAction(agentGoal.stop(), t("chat.goal.stopFailed"))}
+                onResume={() => goalAction(agentGoal.set(goal().text, goal().maxTurns), t("chat.goal.setFailed"))}
+                onClear={() => goalAction(agentGoal.clear(), t("chat.goal.clearFailed"))}
+              />
+            )}
+          </ComposerStackCard>
           <ComposerStackCard when={awaitingVisible() && awaitingReplies()}>
             {(items) => (
               <AwaitingReplies
@@ -962,6 +1077,8 @@ export function ConversationComposer() {
                 updateTeamTyping(text);
               }}
               onSubmit={submitOrStartNewChat}
+              onHistory={editingDeliveryId() ? undefined : promptHistory.navigate}
+              onStash={editingDeliveryId() ? undefined : stashDraft}
               onSteer={steerOnTab()}
               onSteerQueued={steers() ? steerHold.steerNext() : sendNextQueuedNow()}
               sendShortcut={deviceSendShortcut(props.platform)}
@@ -1011,6 +1128,34 @@ export function ConversationComposer() {
               newChat={newChatMenuItem()}
             />
             <div class="composer-primary-actions">
+              <Show when={planChat()}>
+                {(chat) => (
+                  <Button
+                    variant={planOn() ? "default" : "ghost"}
+                    size="sm"
+                    type="button"
+                    class="composer-plan-button"
+                    aria-pressed={planOn() ? "true" : "false"}
+                    title={t(planOn() ? "claudeCode.planMode.on" : "claudeCode.planMode.off")}
+                    onClick={() => setPlanMode(chat().serverId, chat().agentId, !planOn())}
+                  >
+                    <ListChecks aria-hidden="true" />
+                    {t("claudeCode.planMode.label")}
+                  </Button>
+                )}
+              </Show>
+              <Show when={promptStash().length > 0 && !editingDeliveryId()}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  class="composer-stash-button"
+                  title={t("composer.stash.restoreHint")}
+                  onClick={restoreStashedDraft}
+                >
+                  {t("composer.stash.restore", { count: promptStash().length })}
+                </Button>
+              </Show>
               <Show when={contextUsageView(context())}>
                 {(usage) => (
                   <ContextUsageMeter newChat={newChat()} compact={props.onCompactAgentContext} usage={usage()} />

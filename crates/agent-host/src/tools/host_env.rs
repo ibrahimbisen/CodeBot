@@ -231,6 +231,15 @@ impl ToolEnv for HostEnv {
         Ok(store.list().into_iter().map(Value::Object).collect())
     }
 
+    fn agent_working_folder(&self, agent_id: &str) -> Res<Option<String>> {
+        let agents = self.store_list()?;
+        let Some(agent) = agents.iter().find(|agent| agent.get("id").and_then(Value::as_str) == Some(agent_id)) else {
+            return Ok(None);
+        };
+        let folder = crate::engine_routes::workspace::agent_working_directory(&self.host, agent);
+        Ok(folder.as_str().filter(|folder| !folder.is_empty()).map(str::to_string))
+    }
+
     fn surface_approval(&self, _client: &dyn ToolClient, request: &ToolRequest, kind: &str) -> Res<()> {
         crate::attention::surface_approval(&self.host, self.shared_client()?, &request.server_request(), kind).map_err(thrown)
     }

@@ -18,6 +18,7 @@ import {
   type HostDefaultProvider,
   type HostProviderAccounts,
   isAccountUsage,
+  isAgentGoalOrNull,
   isAgentHostSettings,
   isAgentMemory,
   isAgentMemorySelectionState,
@@ -29,6 +30,7 @@ import {
   isAgentStatus,
   isClientAgentModelOption,
   isClientAgentSummary,
+  isGitTextDraft,
   isHiddenAgentsSnapshot,
   isProviderAccountId,
   isProviderAccountPool,
@@ -249,3 +251,5 @@ export function decodeAgentNotificationLevelsFromMain(value: unknown): AgentNoti
   if (!isAgentNotificationLevelsSnapshot(value)) throw new Error("Invalid agent notification levels response.");
   return value;
 }
+export const decodeGitTextDraft = guardedDecoder(isGitTextDraft, "git text draft");
+export const decodeAgentGoal = guardedDecoder(isAgentGoalOrNull, "agent goal");

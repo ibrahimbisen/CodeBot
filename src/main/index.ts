@@ -85,12 +85,14 @@ import { browserIpcHandlers } from "./ipc/browser-handlers";
 import { channelFolderIpcHandlers } from "./ipc/channel-folder-handlers";
 import { channelMemoryIpcHandlers } from "./ipc/channel-memory-handlers";
 import { channelRoutineIpcHandlers } from "./ipc/channel-routine-handlers";
+import { claudeSettingsIpcHandlers } from "./ipc/claude-settings-handlers";
 import { cloudSyncIpcHandlers } from "./ipc/cloud-sync-handlers";
 import { computerUseIpcHandlers } from "./ipc/computer-use-handlers";
 import { crmIpcHandlers } from "./ipc/crm-handlers";
 import { customAgentIpcHandlers } from "./ipc/custom-agent-handlers";
 import { customProviderIpcHandlers } from "./ipc/custom-provider-handlers";
 import { registerIpcGroups } from "./ipc/define-ipc-group";
+import { devServerIpcHandlers } from "./ipc/dev-server-handlers";
 import { dynamicIslandIpcHandlers } from "./ipc/dynamic-island-handlers";
 import { eventsIpcHandlers } from "./ipc/events-handlers";
 import { explorerIpcHandlers } from "./ipc/explorer-handlers";
@@ -128,6 +130,7 @@ import { skillIpcHandlers } from "./ipc/skill-handlers";
 import { slashCommandIpcHandlers } from "./ipc/slash-command-handlers";
 import { storageIpcHandlers } from "./ipc/storage-handlers";
 import { teamIpcHandlers } from "./ipc/team-handlers";
+import { terminalIpcHandlers } from "./ipc/terminal-handlers";
 import { updateIpcHandlers } from "./ipc/update-handlers";
 import { vaultIpcHandlers } from "./ipc/vault-handlers";
 import { velmIpcHandlers } from "./ipc/velm-handlers";
@@ -929,6 +932,9 @@ function registerIpcHandlers({
         permissionHelp: computerUsePermissionHelp,
       }),
       ...macAutomationIpcHandlers({ platform: process.platform }),
+      ...terminalIpcHandlers(),
+      ...devServerIpcHandlers(),
+      ...claudeSettingsIpcHandlers(),
       ...backgroundProcessIpcHandlers({
         platform: process.platform,
         agents: () => service.listAgents(),

@@ -38,6 +38,8 @@ struct Host {
     chrome: Arc<dyn Fn() -> bool + Send + Sync>,
     /// `context.mcpServers` with `reportMcpDrops`.
     mcp: Option<Arc<dyn McpServerSource>>,
+    /// The choice of the MCP servers of the user's Claude Code setup.
+    user_mcp: super::ClaudeUserMcpSource,
 }
 
 /// `CLAUDE_MCP_USER_AGENT`.
@@ -45,6 +47,9 @@ const CLAUDE_MCP_USER_AGENT: &str = "claude-code-mcp-client";
 
 #[async_trait]
 impl ClaudeHost for Host {
+    async fn user_mcp(&self) -> Option<codebot_claude::user_mcp::UserMcpChoice> {
+        (self.user_mcp)().await
+    }
     fn user_setup(&self) -> bool {
         (self.user_setup)()
     }
@@ -119,7 +124,7 @@ impl ClaudeRuntimeClient {
         api_key: Option<String>,
     ) -> Self {
         let environment: EnvironmentSource = Arc::new(move || environment.clone());
-        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), None)
+        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), None, super::no_user_mcp())
     }
 
     pub fn with_switches(
@@ -130,8 +135,9 @@ impl ClaudeRuntimeClient {
         user_setup: Arc<dyn Fn() -> bool + Send + Sync>,
         chrome: Arc<dyn Fn() -> bool + Send + Sync>,
         mcp: Option<Arc<dyn McpServerSource>>,
+        user_mcp: super::ClaudeUserMcpSource,
     ) -> Self {
-        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome, mcp });
+        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome, mcp, user_mcp });
         let source = match cli.source {
             cli::CliSource::System => CliSource::System,
             cli::CliSource::Managed => CliSource::Managed,
@@ -157,6 +163,7 @@ impl ClaudeRuntimeClient {
             context.claude_user_setup(),
             context.claude_chrome(),
             context.mcp_servers(),
+            context.claude_user_mcp(),
         )
     }
 }
@@ -201,7 +208,16 @@ impl RuntimeClient for ClaudeRuntimeClient {
         Ok(())
     }
 
-    async fn request(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value, ClientFailure> {
+    async fn request(&self, method: &str, mut params: Value, timeout: Option<Duration>) -> Result<Value, ClientFailure> {
+        if method == "turn/start" {
+            let plan = params
+                .get("clientUserMessageId")
+                .and_then(Value::as_str)
+                .is_some_and(crate::plan_mode::requested);
+            if let Some(object) = params.as_object_mut() {
+                object.insert("permissionMode".into(), Value::from(if plan { "plan" } else { "default" }));
+            }
+        }
         self.client.request(method, params, timeout).await.map_err(failure)
     }
 
@@ -337,6 +353,7 @@ mod tests {
             user_setup: context.claude_user_setup(),
             chrome: context.claude_chrome(),
             mcp: None,
+            user_mcp: crate::providers::no_user_mcp(),
         };
         assert!(!host.user_setup());
         flag.store(true, Ordering::SeqCst);

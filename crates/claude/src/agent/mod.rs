@@ -130,6 +130,9 @@ pub trait ClaudeHost: Send + Sync {
     async fn user_mcp_servers(&self, _agent_id: Option<String>, _computer_use: bool) -> Vec<(String, Value)> {
         Vec::new()
     }
+    async fn user_mcp(&self) -> Option<crate::user_mcp::UserMcpChoice> {
+        None
+    }
 }
 
 /// `writeClaudeMcpConfig`: the user's MCP servers of a thread in a private file (`--mcp-config`), so their secrets are
@@ -334,6 +337,7 @@ pub(crate) struct Runtime {
     pub applied_ultracode: bool,
     pub workflow_tools: bool,
     pub applied_fast_mode: Option<bool>,
+    pub permission_mode: String,
     pub fast_mode_disabled_reason: Option<String>,
     pub query: Arc<Query>,
     pub active_turn: Option<ActiveTurn>,
@@ -427,6 +431,22 @@ impl Inner {
             env_set(&mut env, "DISABLE_AUTOUPDATER", "1");
         }
         env
+    }
+
+    fn config_directory_variable(&self) -> Option<String> {
+        self.host
+            .agent_environment()
+            .and_then(|env| env_get(&env, "CLAUDE_CONFIG_DIR").map(str::to_string))
+            .or_else(|| env_get(&self.host.process_environment(), "CLAUDE_CONFIG_DIR").map(str::to_string))
+            .filter(|dir| !dir.is_empty())
+    }
+
+    /// The enabled MCP servers of the user's Claude Code setup for the thread's folder, except the names in `taken`.
+    async fn claude_setup_mcp_servers(&self, config: &ThreadConfig, taken: &[String]) -> Vec<(String, Value)> {
+        let Some(choice) = self.host.user_mcp().await else { return Vec::new() };
+        let locations = crate::user_mcp::Locations::new(&self.host.os_home(), self.config_directory_variable().as_deref());
+        let found = crate::user_mcp::for_folder(&locations, &config.cwd);
+        crate::user_mcp::launch_servers(&found, &choice, taken).into_iter().collect()
     }
 
     fn config_directory(&self) -> PathBuf {
@@ -763,6 +783,15 @@ impl ClaudeAgentClient {
             env.insert("NODE_OPTIONS".into(), json!(node_options));
             flag_settings.insert("env".into(), Value::Object(env));
         }
+        let sdk_servers = if handoff {
+            let mut servers = host.sdk_mcp_servers(thread_id, config.channel_tools);
+            if servers.is_empty() {
+                servers = codebot_tools::manifests(config);
+            }
+            servers
+        } else {
+            Vec::new()
+        };
         let mut extra_args: Vec<(String, J)> = Vec::new();
         let mut set_arg = |name: &str, value: J| match extra_args.iter_mut().find(|(key, _)| key == name) {
             Some(slot) => slot.1 = value,
@@ -776,11 +805,17 @@ impl ClaudeAgentClient {
         }
         // `claudeMcpServers(usableMcpServers(...))`: the user's MCP servers, in a private file when it can be written
         // (`writeClaudeMcpConfig`), else on the command line.
-        let user_servers = if handoff {
+        // Then the enabled servers of the user's Claude Code setup whose names are not taken, in the same file.
+        let mut user_servers = if handoff {
             host.user_mcp_servers(config.agent_id.clone(), config.computer_use).await
         } else {
             Vec::new()
         };
+        if handoff {
+            let taken: Vec<String> = sdk_servers.iter().chain(user_servers.iter()).map(|(name, _)| name.clone()).collect();
+            let setup_servers = inner.claude_setup_mcp_servers(config, &taken).await;
+            user_servers.extend(setup_servers);
+        }
         let mut inline_servers: Vec<(String, J)> = Vec::new();
         if !user_servers.is_empty() {
             match write_mcp_config(thread_id, &user_servers) {
@@ -897,10 +932,7 @@ impl ClaudeAgentClient {
         }
         entries.push(("env", J::Obj(env.iter().map(|(k, v)| (k.clone(), J::Str(v.clone()))).collect())));
         if handoff {
-            let mut servers = host.sdk_mcp_servers(thread_id, config.channel_tools);
-            if servers.is_empty() {
-                servers = codebot_tools::manifests(config);
-            }
+            let servers = sdk_servers;
             if !servers.is_empty() {
                 entries.push(("sdkMcpServers", J::Arr(servers.iter().map(|(name, _)| J::Str(name.clone())).collect())));
                 entries.push(("sdkMcpServerManifests", J::Obj(servers.iter().map(|(name, m)| (name.clone(), j(m.clone()))).collect())));
@@ -1007,6 +1039,7 @@ impl ClaudeAgentClient {
                 applied_ultracode: plan.ultracode,
                 workflow_tools: plan.ultracode,
                 applied_fast_mode: None,
+                permission_mode: "default".into(),
                 fast_mode_disabled_reason: None,
                 query: query.clone(),
                 active_turn: None,
@@ -1052,7 +1085,7 @@ impl ClaudeAgentClient {
 
     async fn open_turn(&self, thread_id: &str, params: &Value) -> Result<Value, ClaudeFailure> {
         let inner = &self.inner;
-        let (query, model_change, effort_change, fast_change) = {
+        let (query, model_change, effort_change, fast_change, permission_change) = {
             let mut state = inner.lock();
             let sdk_model = options::str_param(params, "model").map(|model| Inner::sdk_model(&state, model));
             let selected_effort = {
@@ -1090,12 +1123,16 @@ impl ClaudeAgentClient {
                 .filter(|p| p.contains_key("serviceTier"))
                 .map(|p| p.get("serviceTier") == Some(&json!(CLAUDE_FAST_SERVICE_TIER)))
                 .filter(|fast| Some(*fast) != runtime.applied_fast_mode);
+            let permission_change = options::str_param(params, "permissionMode")
+                .filter(|mode| matches!(*mode, "plan" | "default"))
+                .filter(|mode| *mode != runtime.permission_mode)
+                .map(str::to_string);
             let query = runtime.query.clone();
             let model_change = if model_changed { requested_model.map(|m| (m.to_string(), sdk_model.unwrap_or_default())) } else { None };
             if let Some(runtime) = state.threads.get_mut(thread_id) {
                 runtime.context_request += 1;
             }
-            (query, model_change, effort_change, fast_change)
+            (query, model_change, effort_change, fast_change, permission_change)
         };
         if let Some((model, sdk_model)) = model_change {
             query
@@ -1125,6 +1162,12 @@ impl ClaudeAgentClient {
             query.control(json!({"subtype": "apply_flag_settings", "settings": {"fastMode": fast}}), Duration::from_secs(60)).await.map_err(other)?;
             if let Some(runtime) = inner.lock().threads.get_mut(thread_id) {
                 runtime.applied_fast_mode = Some(fast);
+            }
+        }
+        if let Some(mode) = permission_change {
+            query.control(json!({"subtype": "set_permission_mode", "mode": mode}), Duration::from_secs(60)).await.map_err(other)?;
+            if let Some(runtime) = inner.lock().threads.get_mut(thread_id) {
+                runtime.permission_mode = mode;
             }
         }
         let mut state = inner.lock();

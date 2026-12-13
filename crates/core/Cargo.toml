@@ -15,6 +15,7 @@ codebot-bridge = { path = "../bridge" }
 codebot-app-services = { path = "../app-services" }
 # The agent service of the app (`channels::agent`, `channels::background_processes`; owner RT-WIRE3).
 codebot-agent-host = { path = "../agent-host" }
+codebot-claude = { path = "../claude" }
 # The CRM, skills and custom agent channels (`channels::crm`, `skills`, `custom_agents`; owner CATALOG), and the agent
 # marketplace, templates and import (owner CATALOG-B).
 codebot-app-catalog = { path = "../app-catalog" }

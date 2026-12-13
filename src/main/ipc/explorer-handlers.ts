@@ -12,7 +12,10 @@ import {
   isExplorerGitStatus,
   isExplorerRoots,
   isExplorerWriteResult,
+  parseExplorerCheckpointRestoreInput,
   parseExplorerCreateInput,
+  parseExplorerGitActionInput,
+  parseExplorerGitActionRunInput,
   parseExplorerGitCommitInput,
   parseExplorerGitDiffInput,
   parseExplorerGitLogInput,
@@ -93,6 +96,10 @@ export function explorerIpcHandlers({
 
   function unsupportedRemote(): never {
     throw new Error(sourceText("error.explorer.clientUnsupported"));
+  }
+
+  function unsupportedGitAction(): never {
+    throw new Error(sourceText("error.explorer.gitActionRemote"));
   }
 
   function subscriber(contents: WebContents): string {
@@ -182,6 +189,22 @@ export function explorerIpcHandlers({
       gitDiff: scopedHandler(parseExplorerGitDiffInput, {
         local: (input) => explorer.git.diff(input),
         remote: (input, serverId) => remote(serverId, "gitDiff", decodeGitDiff, input),
+      }),
+      listCheckpoints: scopedHandler(parseExplorerScopeInput, {
+        local: (scope) => explorer.checkpoints.list(scope),
+        remote: unsupportedRemote,
+      }),
+      restoreCheckpoint: scopedHandler(parseExplorerCheckpointRestoreInput, {
+        local: (input) => explorer.checkpoints.restore(input),
+        remote: unsupportedRemote,
+      }),
+      gitActionPlan: scopedHandler(parseExplorerGitActionInput, {
+        local: (input) => explorer.git.actionPlan(input),
+        remote: unsupportedGitAction,
+      }),
+      gitActionRun: scopedHandler(parseExplorerGitActionRunInput, {
+        local: (input) => explorer.git.actionRun(input),
+        remote: unsupportedGitAction,
       }),
     },
   };

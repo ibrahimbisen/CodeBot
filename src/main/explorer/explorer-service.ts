@@ -6,6 +6,7 @@ import {
   explorerScopeKey,
   LOCAL_SERVER_ID,
 } from "@codebot/contracts/ipc";
+import { createExplorerCheckpoints } from "./explorer-checkpoints";
 import { createExplorerFiles } from "./explorer-files";
 import { createExplorerGit } from "./explorer-git";
 import { resolveRoots } from "./explorer-paths";
@@ -26,6 +27,7 @@ export function createExplorerService({ folders, trash, reveal, gitSearchPath, w
   return {
     files: createExplorerFiles({ roots, trash, reveal, fileUrl: explorerFileUrl }),
     git: createExplorerGit({ roots, ...(gitSearchPath ? { searchPath: gitSearchPath } : {}) }),
+    checkpoints: createExplorerCheckpoints({ folders, ...(gitSearchPath ? { searchPath: gitSearchPath } : {}) }),
     fileResponse: createExplorerProtocol(roots),
     async watch(subscriber: string, input: ExplorerWatchInput, notify: (change: ExplorerChange) => void) {
       const { scope } = input;

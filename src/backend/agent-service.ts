@@ -73,8 +73,10 @@ import type {
   DeleteRoutineInput,
   DeleteSharedTableInput,
   DraftAttachment,
+  DraftGitTextInput,
   DuplicateAgentResult,
   GenerateAgentProfileInput,
+  GitTextDraft,
   HiddenAgentsSnapshot,
   HostAnalyticsInput,
   ListArchivedAgentTasksInput,
@@ -244,6 +246,7 @@ import { DuplicationGate, toAgentDuplicationFailed } from "./agent/duplication-g
 import type { FailureContext, FailureSignal } from "./agent/failure-signal";
 import { FeedbackWithdrawal } from "./agent/feedback-withdrawal";
 import { type FinishCheckInput, FinishCheckResult, finishCheckPrompt } from "./agent/finish-check";
+import { decodeGitText, gitTextPrompt } from "./agent/git-text";
 import { ImageGenRuntime } from "./agent/image-gen-runtime";
 import {
   decodeGeneratedImage,
@@ -3147,6 +3150,40 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         );
     },
     Effect.mapError((failure) => new AgentLifecycleFailed({ operation: "ask side question", cause: failure.cause })),
+  ).bind(this);
+
+  readonly draftGitText = Effect.fn("AgentService.draftGitText")(
+    function* (this: AgentService, input: DraftGitTextInput) {
+      const failed = (message: string) => new ProfileGenerationFailed({ cause: new Error(message) });
+      const agent = this.listAgents().find((candidate) => candidate.id === input.agentId);
+      if (!agent) return yield* failed(sourceText("error.agent.gone"));
+      if (this.#stopping) return yield* failed(sourceText("error.backend.shuttingDown"));
+      if (this.#profileClients.busy()) return yield* failed(sourceText("error.agent.gitTextBusy"));
+      yield* this.#providers.ensureProvider(agent.provider);
+      const model = backgroundModel(agent, this.#agentModels(agent));
+      if (!model) return yield* failed(sourceText("error.provider.noModel"));
+      const client = this.#providers.createProfileClient(agent.provider, agent.providerAccountId);
+      const answer = yield* this.#profileClients
+        .run(client, (cancelled) =>
+          generateTextWithoutTools(client, withBackgroundEffort(model), gitTextPrompt(input), cancelled),
+        )
+        .pipe(
+          Effect.mapError((failure) =>
+            failed(
+              failure instanceof GenerationUsageLimitError
+                ? sourceText("error.provider.usageLimitReached")
+                : sourceText("error.agent.gitTextFailed"),
+            ),
+          ),
+        );
+      const draft: GitTextDraft | null = yield* Effect.try({
+        try: () => decodeGitText(extractJsonObject(answer), input),
+        catch: () => failed(sourceText("error.agent.gitTextFailed")),
+      });
+      if (draft === null) return yield* failed(sourceText("error.agent.gitTextFailed"));
+      return draft;
+    },
+    Effect.mapError((failure) => new AgentLifecycleFailed({ operation: "draft git text", cause: failure.cause })),
   ).bind(this);
 
   readonly #checkFinish = Effect.fn("AgentService.checkFinish")(

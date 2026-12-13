@@ -25,6 +25,7 @@ export const SHORTCUT_COMMANDS = [
   "splitPanel",
   "closePanel",
   "openCommandMenu",
+  "toggleTerminal",
 ] as const;
 
 export type ShortcutCommand = (typeof SHORTCUT_COMMANDS)[number];
@@ -78,6 +79,7 @@ const DEFAULTS: Record<ShortcutCommand, ShortcutDefaults> = {
   splitPanel: both("KeyD", { primary: true, shift: true }),
   closePanel: both("KeyX", { primary: true, shift: true }),
   openCommandMenu: both("KeyP", { primary: true, shift: true }),
+  toggleTerminal: both("Backquote", { ctrl: true }),
 };
 
 export const SHORTCUT_TITLES: Record<ShortcutCommand, AppTextKey> = {
@@ -97,6 +99,7 @@ export const SHORTCUT_TITLES: Record<ShortcutCommand, AppTextKey> = {
   splitPanel: "shortcut.command.splitPanel",
   closePanel: "shortcut.command.closePanel",
   openCommandMenu: "shortcut.command.openCommandMenu",
+  toggleTerminal: "shortcut.command.toggleTerminal",
 };
 
 export type FixedShortcut = "openSettings" | "steerQueued" | "stopAllAgents" | "switchServer" | "zoom";

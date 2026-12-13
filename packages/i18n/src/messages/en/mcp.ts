@@ -149,6 +149,23 @@ export const messages = defineMessages("mcp", {
     "OpenBot Code cannot get the sign-in from the browser by itself. When you finish, copy the address that the browser shows and paste it here.",
   "mcp.signIn.relayAddress": "Browser address",
   "mcp.signIn.relaySend": "Send",
+  "mcp.claude.title": "From Claude Code",
+  "mcp.claude.description":
+    "MCP servers from your own Claude Code setup. Claude chats use the servers that are on. Secret values stay hidden.",
+  "mcp.claude.empty": "Your Claude Code setup has no MCP servers.",
+  "mcp.claude.loadFailed": "The MCP servers of your Claude Code setup could not be read.",
+  "mcp.claude.scope.user": "User",
+  "mcp.claude.scope.local": "Local",
+  "mcp.claude.scope.project": "Project",
+  "mcp.claude.scope.plugin": "Plugin",
+  "mcp.claude.toggle": "Use {name} in Claude chats",
+  "mcp.claude.appWins": "The app has a server with this name. Claude chats use the app server.",
+  "mcp.claude.shadowed": "Another Claude Code scope has a server with this name. Claude chats use that server.",
+  "mcp.claude.notApproved": "Not approved in Claude Code for this project. It stays off until you turn it on.",
+  "mcp.claude.import": "Import into the app",
+  "mcp.claude.importDisabled": "This server has secret values. Add it by hand to keep them in the app.",
+  "mcp.claude.imported": "{name} is now an app MCP server.",
+  "mcp.claude.secret": "{key}: hidden",
   "mcp.panel.callbackUrlRelayed":
     "The sign-in page opens in your browser, and OpenBot Code on your computer sends the sign-in to {host}. Add this exact URL to the allowed redirect URLs of the app.",
 });

@@ -261,6 +261,28 @@ pub(crate) async fn ask_app(inner: &Arc<Inner>, control_id: &str, method: &str, 
     answer.unwrap_or_else(|_| Err((-32000, "The request stopped before the app answered.".into())))
 }
 
+pub(crate) async fn ask_user(inner: &Arc<Inner>, thread_id: &str, control_id: &str, questions: Value) -> Option<Value> {
+    let id = new_uuid();
+    let (sender, receiver) = oneshot::channel();
+    let turn_id = {
+        let state = inner.lock();
+        state.threads.get(thread_id).and_then(|rt| rt.active_turn.as_ref()).map(|turn| turn.id.clone())
+    }
+    .unwrap_or_else(new_uuid);
+    lock(&inner.server_requests.waiting).insert(id.clone(), sender);
+    lock(&inner.server_requests.by_control).insert(control_id.to_string(), id.clone());
+    let params = json!({
+        "threadId": thread_id,
+        "turnId": turn_id,
+        "itemId": new_uuid(),
+        "questions": questions,
+    });
+    let _ = inner.emitter.0.send(AgentEvent::Request { id, method: "item/tool/requestUserInput".into(), params });
+    let answer = receiver.await;
+    lock(&inner.server_requests.by_control).remove(control_id);
+    answer.ok().and_then(Result::ok)
+}
+
 /// The app answered an `item/tool/call`.
 pub(crate) fn resolve(inner: &Inner, id: &str, answer: Answer) {
     if let Some(sender) = lock(&inner.server_requests.waiting).remove(id) {

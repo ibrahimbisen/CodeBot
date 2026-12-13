@@ -17,7 +17,7 @@ use crate::desktop::{Desktop, SystemDesktop};
 use crate::error::{Error, Result, text};
 use crate::file_map::FileMapRefresher;
 use crate::files::{CreateInput, Files, ListInput, PathInput, RenameInput, Scope, WriteInput};
-use crate::git::{CommitInput, DiffInput, Git, LogInput, SlowRefs, StatusInput};
+use crate::git::{ActionInput, CommitInput, DiffInput, Git, LogInput, RunInput, SlowRefs, StatusInput};
 use crate::local_server::{RestartTracker, RunningServer, SpawnSpec, find_free_port, port_is_open};
 use crate::paths::{Root, resolve_roots};
 use crate::watch::{Notification, Watchers};
@@ -135,6 +135,13 @@ fn subscriber(params: &Value) -> Result<String> {
     }
 }
 
+fn local_only(params: &Value) -> Result<()> {
+    match params.get("serverId").and_then(Value::as_str) {
+        None | Some(LOCAL_SERVER_ID) => Ok(()),
+        Some(_) => Err(Error::Other("This server does not support commit and push from the app yet.".into())),
+    }
+}
+
 fn out<T: serde::Serialize>(value: T) -> Result<Value> {
     serde_json::to_value(value).map_err(|e| Error::Other(e.to_string()))
 }
@@ -240,6 +247,29 @@ impl Workspace {
         Git::new(self.git_command.clone(), search_path, self.slow_refs.clone())
     }
 
+    fn checkpoints(&self, params: &Value) -> crate::checkpoints::Checkpoints {
+        let search_path = match self.config_folders {
+            Some(_) => None,
+            None => params.get("searchPath").and_then(Value::as_str).map(str::to_owned),
+        };
+        crate::checkpoints::Checkpoints::new(self.git_command.clone(), search_path)
+    }
+
+    /// Saves a file checkpoint of the agent's project folder at a turn start (`turn-start`) or end (`turn-end`), with
+    /// the core's own folders. `Ok(None)`: no folder source, or the folder is not in a Git repository.
+    pub async fn capture_checkpoint(
+        &self,
+        agent_id: String,
+        kind: &'static str,
+        turn_id: Option<String>,
+        thread_id: Option<String>,
+    ) -> Result<Option<crate::checkpoints::Checkpoint>> {
+        let Some(source) = &self.config_folders else { return Ok(None) };
+        let Some(folder) = source(&agent_id).and_then(|folders| folders.into_iter().next()) else { return Ok(None) };
+        let checkpoints = crate::checkpoints::Checkpoints::new(self.git_command.clone(), None);
+        blocking(move || checkpoints.capture(Some(&folder), &agent_id, kind, turn_id.as_deref(), thread_id.as_deref())).await
+    }
+
     pub async fn call(self: &Arc<Self>, call: Call) -> Result<Value> {
         let params = call.params;
         match call.method.as_str() {
@@ -317,6 +347,38 @@ impl Workspace {
                 let input: Scoped<DiffInput> = payload(&params)?;
                 let roots = self.roots_of(&params, &input.scope.agent_id).await?;
                 out(self.git(&params).diff(&roots, &input.rest).await?)
+            }
+            "explorer:checkpoints" => {
+                let scope: Scope = payload(&params)?;
+                let folder = self.folders_for(&params, &scope.agent_id)?.into_iter().next();
+                let checkpoints = self.checkpoints(&params);
+                out(blocking(move || checkpoints.list(folder.as_deref(), &scope.agent_id)).await?)
+            }
+            "explorer:checkpoint-restore" => {
+                #[derive(Deserialize)]
+                struct Restore {
+                    scope: Scope,
+                    id: String,
+                }
+                let input: Restore = payload(&params)?;
+                if !crate::checkpoints::is_checkpoint_id(&input.id) {
+                    return Err(Error::InvalidParams("Invalid explorer checkpoint input.".into()));
+                }
+                let folder = self.folders_for(&params, &input.scope.agent_id)?.into_iter().next();
+                let checkpoints = self.checkpoints(&params);
+                out(blocking(move || checkpoints.restore(folder.as_deref(), &input.scope.agent_id, &input.id)).await?)
+            }
+            "explorer:git-action-plan" => {
+                local_only(&params)?;
+                let input: Scoped<ActionInput> = payload(&params)?;
+                let roots = self.roots_of(&params, &input.scope.agent_id).await?;
+                out(self.git(&params).action_plan(&roots, &input.rest).await?)
+            }
+            "explorer:git-action-run" => {
+                local_only(&params)?;
+                let input: Scoped<RunInput> = payload(&params)?;
+                let roots = self.roots_of(&params, &input.scope.agent_id).await?;
+                out(self.git(&params).action_run(&roots, &input.rest).await?)
             }
             "workspace:file-map.refresh" => {
                 #[derive(Deserialize)]
@@ -440,7 +502,7 @@ impl Workspace {
 
 /// Registers every `explorer:*` and `workspace:*` endpoint of this crate.
 pub fn register(registry: &mut Registry, workspace: Arc<Workspace>) {
-    const METHODS: [&str; 29] = [
+    const METHODS: [&str; 33] = [
         "explorer:roots",
         "explorer:list",
         "explorer:stat",
@@ -456,6 +518,10 @@ pub fn register(registry: &mut Registry, workspace: Arc<Workspace>) {
         "explorer:git-log",
         "explorer:git-commit-files",
         "explorer:git-diff",
+        "explorer:checkpoints",
+        "explorer:checkpoint-restore",
+        "explorer:git-action-plan",
+        "explorer:git-action-run",
         "workspace:explorer.release",
         "workspace:file-map.refresh",
         "workspace:file-map.build",

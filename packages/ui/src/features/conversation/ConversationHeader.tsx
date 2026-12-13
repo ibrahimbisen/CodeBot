@@ -1,4 +1,4 @@
-import { Badge, Button, Clock3, Lock } from "@codebot/ui";
+import { Badge, Button, Clock3, IconButton, Lock, SquareTerminal } from "@codebot/ui";
 import { ProviderModelPicker } from "@codebot/ui/components/ProviderModelPicker";
 import type { AgentProfile } from "@codebot/ui/data";
 import { AgentAvatar } from "@codebot/ui/features/agents/AgentAvatar";
@@ -23,6 +23,7 @@ export interface ConversationHeaderProps {
   onOpenChat?: (() => void) | undefined;
   remoteControl?: ConversationHeaderRemoteControl | undefined;
   pinnedMessages?: PinnedMessagesProps | undefined;
+  terminal?: ConversationHeaderTerminal | undefined;
   threads?: JSX.Element | undefined;
   titleSelected?: boolean | undefined;
   subagents?: number | undefined;
@@ -33,6 +34,11 @@ export interface ConversationHeaderProps {
 export interface ConversationHeaderPendingModel {
   running: string;
   next: string;
+}
+
+export interface ConversationHeaderTerminal {
+  open: boolean;
+  onToggle: () => void;
 }
 
 export interface ConversationHeaderRemoteControl {
@@ -205,6 +211,19 @@ export function ConversationHeader(props: ConversationHeaderProps) {
                 <span class="remote-desktop-button-dot" aria-hidden="true" />
               </Show>
             </Button>
+          )}
+        </Show>
+        <Show when={props.terminal}>
+          {(terminal) => (
+            <IconButton
+              label={t("panel.terminal.toggle")}
+              variant="ghost"
+              class="header-panel-toggle"
+              aria-pressed={terminal().open ? "true" : "false"}
+              onClick={() => terminal().onToggle()}
+            >
+              <SquareTerminal />
+            </IconButton>
           )}
         </Show>
         <Show when={props.pinnedMessages}>{(pins) => <PinnedMessages {...pins()} />}</Show>

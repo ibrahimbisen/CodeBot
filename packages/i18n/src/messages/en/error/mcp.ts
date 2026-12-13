@@ -11,6 +11,7 @@ export const messages = defineMessages("error.mcp", {
   "error.mcp.signInFileUnreadable": "The MCP sign-in file is unreadable.",
   "error.mcp.signInFileTooLarge": "The MCP sign-in file is too large.",
   "error.mcp.unsupported": "MCP servers are not supported by this server.",
+  "error.mcp.claudeSetupLocalOnly": "Only the computer that runs Claude Code can read its MCP servers.",
   "error.mcp.signInOnHost": "Sign-in to an MCP server works only in OpenBot Code on the host computer.",
   "error.mcp.signInPageOnServer":
     "This sign-in page opens only on the server. Ask an owner or admin of the server to sign in.",

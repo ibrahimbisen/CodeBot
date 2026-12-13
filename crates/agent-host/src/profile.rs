@@ -14,13 +14,15 @@ use std::sync::Arc;
 
 pub mod clients;
 pub mod generation;
+pub mod git_text;
 pub mod service;
 pub mod side_question;
 
 pub const GENERATE_PROFILE: &str = "agent:generate-profile";
 pub const ASK_SIDE_QUESTION: &str = "agent:ask-side-question";
+pub const DRAFT_GIT_TEXT: &str = "agent:draft-git-text";
 
-pub const METHODS: &[&str] = &[GENERATE_PROFILE, ASK_SIDE_QUESTION];
+pub const METHODS: &[&str] = &[GENERATE_PROFILE, ASK_SIDE_QUESTION, DRAFT_GIT_TEXT];
 
 type Work<T> = fn(Arc<AgentHost>, T) -> Pin<Box<dyn Future<Output = AgentResult<Value>>>>;
 
@@ -50,5 +52,8 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
     });
     channel(registry, host, ASK_SIDE_QUESTION, service::parse_question, |host, input| {
         Box::pin(async move { service::ask_side_question(&host, &input).await })
+    });
+    channel(registry, host, DRAFT_GIT_TEXT, git_text::parse, |host, input| {
+        Box::pin(async move { git_text::draft(&host, &input).await })
     });
 }

@@ -302,6 +302,7 @@ impl Services {
         // `sharedTables` (`channels::agent_memories::agent_data` opens `codebot.db` at the start, as before).
         let teardown = channels::Teardown::default();
         let background = Background { workspace, routines, messaging, whatsapp, egress, velm, app, services, teardown };
+        save_turn_checkpoints(&background);
         // The renderer's app channels of the groups (`channels`, one module per contract group), for an app without a
         // TypeScript main process.
         if let (Some(folder), Some(preferences)) = (prefs_folder, background.app.clone()) {
@@ -400,4 +401,41 @@ fn register_os(registry: &mut Registry) {
             }
         });
     }
+}
+
+/// The kind of file checkpoint that an agent event starts: `turn-start` at `turn-started`, `turn-end` at a
+/// `turn-completed` that does not continue (`captureTurnCheckpoint` of `explorer-checkpoints.ts`).
+fn turn_checkpoint_kind(event: &Value) -> Option<&'static str> {
+    match event.get("type").and_then(Value::as_str) {
+        Some("turn-started") => Some("turn-start"),
+        Some("turn-completed") if event.get("continues").and_then(Value::as_bool) != Some(true) => Some("turn-end"),
+        _ => None,
+    }
+}
+
+/// Saves a file checkpoint of the agent's project folder at each turn start and end. Only a core with its own folder
+/// source saves them (the app without a TypeScript main process); the Electron main process saves its own.
+fn save_turn_checkpoints(background: &Background) {
+    let workspace = Arc::clone(&background.workspace);
+    let runtime = tokio::runtime::Handle::current();
+    background
+        .services
+        .agent_events()
+        .subscribe(move |name, args| {
+            if name != "event" {
+                return;
+            }
+            let event = args.get(0).unwrap_or(&Value::Null);
+            let Some(kind) = turn_checkpoint_kind(event) else { return };
+            let Some(agent_id) = event.get("agentId").and_then(Value::as_str).map(str::to_owned) else { return };
+            let text = |key: &str| event.get(key).and_then(Value::as_str).map(str::to_owned);
+            let (turn_id, thread_id) = (text("turnId"), text("threadId"));
+            let workspace = Arc::clone(&workspace);
+            runtime.spawn(async move {
+                if let Err(error) = workspace.capture_checkpoint(agent_id, kind, turn_id, thread_id).await {
+                    tracing::warn!(error = %codebot_bridge::protocol::RpcError::from(error).message, "A file checkpoint was not saved.");
+                }
+            });
+        })
+        .keep();
 }

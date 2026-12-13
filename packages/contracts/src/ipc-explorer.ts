@@ -627,3 +627,150 @@ export function isExplorerGitDiff(value: unknown): value is ExplorerGitDiff {
     isBoolean(value.tooLarge)
   );
 }
+
+export const EXPLORER_GIT_ACTION_LIMITS = {
+  diff: 32_000,
+  message: 20_000,
+  title: 500,
+  body: 20_000,
+  branch: 200,
+  url: 2_000,
+  error: 2_000,
+} as const;
+
+export const EXPLORER_GIT_HOOKS = ["pre-commit", "commit-msg", "pre-push", "post-commit"] as const;
+export type ExplorerGitHook = (typeof EXPLORER_GIT_HOOKS)[number];
+
+export const EXPLORER_GH_STATES = ["ready", "signed-out", "missing"] as const;
+export type ExplorerGhState = (typeof EXPLORER_GH_STATES)[number];
+
+export interface ExplorerGitActionInput extends ExplorerGitInput {
+  paths: string[] | null;
+}
+
+function pathsOf(value: unknown): string[] | null {
+  const paths = isDynamicRecord(value) ? value.paths : undefined;
+  if (paths === null) return null;
+  if (
+    !Array.isArray(paths) ||
+    paths.length === 0 ||
+    paths.length > EXPLORER_LIMITS.gitFiles ||
+    !paths.every((path) => isPath(path))
+  )
+    throw new Error("Invalid explorer git action paths.");
+  return [...paths];
+}
+
+export function parseExplorerGitActionInput(value: unknown): ExplorerGitActionInput {
+  return { ...gitInputOf(value), paths: pathsOf(value) };
+}
+
+export interface ExplorerGitPullRequestInput {
+  title: string;
+  body: string;
+}
+
+export interface ExplorerGitActionRunInput extends ExplorerGitActionInput {
+  message: string;
+  branch: string | null;
+  push: boolean;
+  pushToDefault: boolean;
+  pullRequest: ExplorerGitPullRequestInput | null;
+}
+
+function isFilledText(value: unknown, limit: number): value is string {
+  return isBoundedString(value, limit) && value.trim().length > 0;
+}
+
+function pullRequestOf(value: unknown): ExplorerGitPullRequestInput | null {
+  if (value === null || value === undefined) return null;
+  if (
+    !isDynamicRecord(value) ||
+    !isFilledText(value.title, EXPLORER_GIT_ACTION_LIMITS.title) ||
+    !isBoundedString(value.body, EXPLORER_GIT_ACTION_LIMITS.body)
+  )
+    throw new Error("Invalid explorer git pull request.");
+  return { title: value.title, body: value.body };
+}
+
+export function parseExplorerGitActionRunInput(value: unknown): ExplorerGitActionRunInput {
+  if (
+    !isDynamicRecord(value) ||
+    !isFilledText(value.message, EXPLORER_GIT_ACTION_LIMITS.message) ||
+    !(value.branch === null || isFilledText(value.branch, EXPLORER_GIT_ACTION_LIMITS.branch)) ||
+    !isBoolean(value.push) ||
+    !isBoolean(value.pushToDefault)
+  )
+    throw new Error("Invalid explorer git action.");
+  const pullRequest = pullRequestOf(value.pullRequest);
+  if (pullRequest !== null && !value.push) throw new Error("Invalid explorer git action.");
+  return {
+    ...parseExplorerGitActionInput(value),
+    message: value.message,
+    branch: value.branch,
+    push: value.push,
+    pushToDefault: value.pushToDefault,
+    pullRequest,
+  };
+}
+
+export interface ExplorerGitActionPlan {
+  state: ExplorerGitState;
+  repository: string | null;
+  branch: string | null;
+  defaultBranch: string | null;
+  upstream: string | null;
+  remote: string | null;
+  webUrl: string | null;
+  hooks: ExplorerGitHook[];
+  gh: ExplorerGhState;
+  diff: string;
+}
+
+function isGitTextOrNull(value: unknown): value is string | null {
+  return value === null || isGitText(value);
+}
+
+function isUrlOrNull(value: unknown): value is string | null {
+  return value === null || (isBoundedString(value, EXPLORER_GIT_ACTION_LIMITS.url) && value.startsWith("https://"));
+}
+
+export function isExplorerGitActionPlan(value: unknown): value is ExplorerGitActionPlan {
+  return (
+    isDynamicRecord(value) &&
+    isOneOf(EXPLORER_GIT_STATES, value.state) &&
+    (value.repository === null || isPath(value.repository)) &&
+    isGitTextOrNull(value.branch) &&
+    isGitTextOrNull(value.defaultBranch) &&
+    isGitTextOrNull(value.upstream) &&
+    isGitTextOrNull(value.remote) &&
+    isUrlOrNull(value.webUrl) &&
+    Array.isArray(value.hooks) &&
+    value.hooks.every((hook) => isOneOf(EXPLORER_GIT_HOOKS, hook)) &&
+    isOneOf(EXPLORER_GH_STATES, value.gh) &&
+    isBoundedString(value.diff, EXPLORER_GIT_ACTION_LIMITS.diff * 2)
+  );
+}
+
+export interface ExplorerGitActionResult {
+  commit: string;
+  branch: string | null;
+  pushed: boolean;
+  upstreamSet: boolean;
+  pullRequestUrl: string | null;
+  compareUrl: string | null;
+  pullRequestError: string | null;
+}
+
+export function isExplorerGitActionResult(value: unknown): value is ExplorerGitActionResult {
+  return (
+    isDynamicRecord(value) &&
+    (value.commit === "" || isExplorerGitHash(value.commit)) &&
+    isGitTextOrNull(value.branch) &&
+    isBoolean(value.pushed) &&
+    isBoolean(value.upstreamSet) &&
+    isUrlOrNull(value.pullRequestUrl) &&
+    isUrlOrNull(value.compareUrl) &&
+    (value.pullRequestError === null || isBoundedString(value.pullRequestError, EXPLORER_GIT_ACTION_LIMITS.error))
+  );
+}

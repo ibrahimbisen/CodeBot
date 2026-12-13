@@ -35,4 +35,7 @@ export const messages = defineMessages("slash", {
   "slash.resume.openFailed": "The chat did not open.",
   "slash.btw.argumentHint": "<question>",
   "slash.btw.description": "Ask a side question. The answer shows in the side panel and stays out of the chat.",
+  "slash.goal.argumentHint": "<what done looks like> | stop | clear | max <turns>",
+  "slash.goal.description":
+    "Set a goal for this chat. The agent keeps working, turn after turn, until the goal is met or it needs you.",
 });

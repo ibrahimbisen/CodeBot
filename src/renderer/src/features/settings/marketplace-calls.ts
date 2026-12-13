@@ -28,6 +28,9 @@ export interface MarketplaceCalls {
     | "testMcpServer"
   >;
   mcpAccess?: MarketplaceMcpAccessCalls | undefined;
+  claudeMcp?:
+    | Pick<SkillsPort["agent"], "importClaudeMcpServer" | "listClaudeMcpServers" | "setClaudeMcpServerEnabled">
+    | undefined;
   addAgent: (input: InstallMarketplaceAgentInput, serverId: string | undefined) => Promise<AddedAgent>;
   openUrl: (url: string) => Promise<void>;
   signInRelay?: MarketplaceSignInRelay | undefined;
@@ -56,6 +59,7 @@ export function desktopMarketplaceCalls(): MarketplaceCalls {
     agents: port.marketplaceAgents,
     agentSkills: agentSkillCalls,
     mcp: port.agent,
+    claudeMcp: port.agent,
     mcpAccess: {
       get: (serverId) => port.agent.getMcpAccess(serverId),
       set: (input, serverId) => port.agent.setMcpAccess(input, serverId),

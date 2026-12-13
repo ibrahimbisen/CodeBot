@@ -14,6 +14,10 @@ import type {
   ExplorerDirectory,
   ExplorerEntry,
   ExplorerFile,
+  ExplorerGitActionInput,
+  ExplorerGitActionPlan,
+  ExplorerGitActionResult,
+  ExplorerGitActionRunInput,
   ExplorerGitCommitFiles,
   ExplorerGitCommitInput,
   ExplorerGitDiff,
@@ -72,6 +76,7 @@ function explorerParams(
 export type WorkspaceRpcSource = WorkspaceRpc | (() => WorkspaceRpc | undefined);
 
 const METHOD_NOT_FOUND = -32601;
+const GIT_ACTION_TIMEOUT_MS = 25 * 60_000;
 
 function mayFallBack(error: unknown): boolean {
   if (error instanceof RustBridgeUnavailableError) return true;
@@ -110,10 +115,19 @@ export function withRustExplorer(
     fallback: () => Promise<Result> | Result,
     payload: unknown = input,
   ) => viaRust((rpc) => rpc.request<Result>(method, explorerParams(payload, input.scope, deps)), fallback);
-  const git = <Result>(method: string, input: { scope: ExplorerScope }, fallback: () => Promise<Result> | Result) =>
+  const git = <Result>(
+    method: string,
+    input: { scope: ExplorerScope },
+    fallback: () => Promise<Result> | Result,
+    timeoutMs?: number,
+  ) =>
     viaRust(
       async (rpc) =>
-        rpc.request<Result>(method, explorerParams(input, input.scope, deps, await deps.gitSearchPath?.())),
+        rpc.request<Result>(
+          method,
+          explorerParams(input, input.scope, deps, await deps.gitSearchPath?.()),
+          timeoutMs === undefined ? {} : { timeoutMs },
+        ),
       fallback,
     );
   // subscriber -> stop function of its event listener; agentId -> subscribers whose watch runs in Rust.
@@ -161,6 +175,20 @@ export function withRustExplorer(
         git<ExplorerGitCommitFiles>("explorer:git-commit-files", input, () => base.git.commitFiles(input)),
       diff: (input: ExplorerGitDiffInput) =>
         git<ExplorerGitDiff>("explorer:git-diff", input, () => base.git.diff(input)),
+      actionPlan: (input: ExplorerGitActionInput) =>
+        git<ExplorerGitActionPlan>(
+          "explorer:git-action-plan",
+          input,
+          () => base.git.actionPlan(input),
+          GIT_ACTION_TIMEOUT_MS,
+        ),
+      actionRun: (input: ExplorerGitActionRunInput) =>
+        git<ExplorerGitActionResult>(
+          "explorer:git-action-run",
+          input,
+          () => base.git.actionRun(input),
+          GIT_ACTION_TIMEOUT_MS,
+        ),
     },
     async watch(subscriber: string, input: ExplorerWatchInput, notify: (change: ExplorerChange) => void) {
       subscribers.get(subscriber)?.();

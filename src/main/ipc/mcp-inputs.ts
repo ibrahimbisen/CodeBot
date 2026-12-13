@@ -2,12 +2,14 @@ import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import type {
   CancelMcpSignInInput,
   CompleteMcpSignInRelayInput,
+  ImportClaudeMcpServerInput,
   McpKeyValue,
   McpServerConfig,
   McpSignInAppInput,
   RemoveMcpServerInput,
   SaveMcpServerInput,
   SaveMcpSignInAppInput,
+  SetClaudeMcpServerEnabledInput,
   SetMcpServerEnabledInput,
   TestMcpServerInput,
 } from "@codebot/contracts/ipc";
@@ -57,6 +59,20 @@ export function parseSaveMcpSignInApp(value: unknown): SaveMcpSignInAppInput {
         ? null
         : boundedText(value.clientSecret, "Client secret", INPUT_LIMITS.mcpClientSecret),
     scope: boundedText(value.scope, "Scope", INPUT_LIMITS.mcpScope),
+  };
+}
+
+export function parseSetClaudeMcpServerEnabled(value: unknown): SetClaudeMcpServerEnabledInput {
+  if (!isObject(value)) throw new Error("A Claude Code MCP server is required.");
+  if (!isBoolean(value.enabled)) throw new Error("The enabled state must be a boolean.");
+  return { key: boundedText(value.key, "Claude Code MCP server", INPUT_LIMITS.path), enabled: value.enabled };
+}
+
+export function parseImportClaudeMcpServer(value: unknown): ImportClaudeMcpServerInput {
+  if (!isObject(value)) throw new Error("A Claude Code MCP server is required.");
+  return {
+    key: boundedText(value.key, "Claude Code MCP server", INPUT_LIMITS.path),
+    id: boundedText(value.id, "MCP server", INPUT_LIMITS.identifier),
   };
 }
 

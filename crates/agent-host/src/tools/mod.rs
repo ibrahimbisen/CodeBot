@@ -59,6 +59,7 @@ pub mod call;
 pub mod catalog;
 pub mod client;
 pub mod codebot;
+pub mod dev_server_tools;
 pub mod dispatch;
 pub mod engine;
 pub mod env;

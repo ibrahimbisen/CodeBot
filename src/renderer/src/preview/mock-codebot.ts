@@ -73,6 +73,7 @@ import {
   type ChannelFolderList,
   type ClaudeChromeSetting,
   type ClaudeCompactWindowSetting,
+  type ClaudeMcpServer,
   type ClaudeUserSetupSetting,
   type ClientAgentModelOption,
   type ClientAgentSummary,
@@ -252,8 +253,10 @@ import { createMockAuth, type MockAuthOptions } from "./mock-auth";
 import { createMockBitwardenConnector } from "./mock-bitwarden-connector";
 import { createMockBrowser, type MockBrowserOptions } from "./mock-browser";
 import { createMockChannels, type MockChannelSeed } from "./mock-channels";
+import { createMockClaudeSettings } from "./mock-claude-settings";
 import { createMockCloudSync } from "./mock-cloud-sync";
 import { type MockCrmSeed, mockCrm } from "./mock-crm";
+import { createMockDevServers } from "./mock-dev-servers";
 import { createMockEvents } from "./mock-events";
 import { createMockExplorer } from "./mock-explorer";
 import { createMockGitHubConnector } from "./mock-github-connector";
@@ -283,6 +286,7 @@ import { createMockSlashCommands } from "./mock-slash-commands";
 import { createMockStorage } from "./mock-storage";
 import { clone, type Listener, type MockRuntime, matchesQuery } from "./mock-support";
 import { createMockTeam, type MockTeamOptions } from "./mock-team";
+import { createMockTerminal } from "./mock-terminal";
 import { createMockVault } from "./mock-vault";
 import { createMockVelm } from "./mock-velm";
 import { createMockVoice, type MockVoiceOptions } from "./mock-voice";
@@ -681,6 +685,42 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     return value;
   }
   let mcpServers = clone(STORY_MCP_SERVERS);
+  let claudeMcpServers: ClaudeMcpServer[] = [
+    {
+      key: "user:docs",
+      name: "docs",
+      scope: "user",
+      project: null,
+      plugin: null,
+      transport: "http",
+      target: "https://docs.example/mcp",
+      argCount: 0,
+      env: [],
+      headers: [{ key: "Authorization", value: "••••" }],
+      enabled: true,
+      approved: true,
+      appServerWins: false,
+      shadowed: false,
+      importable: false,
+    },
+    {
+      key: "user:files",
+      name: "files",
+      scope: "user",
+      project: null,
+      plugin: null,
+      transport: "stdio",
+      target: "files-mcp",
+      argCount: 0,
+      env: [],
+      headers: [],
+      enabled: true,
+      approved: true,
+      appServerWins: false,
+      shadowed: false,
+      importable: true,
+    },
+  ];
   let mcpAccess: Record<string, McpServerAccess> = {};
   let mcpAccessRevision = 0;
   const mcpAccessSnapshot = (): McpAccessSnapshot => ({
@@ -2609,6 +2649,32 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         mcpServers = mcpServers.map((server) => (server.id === mcpServerId ? { ...server, enabled } : server));
         return clone(mcpServers);
       },
+      listClaudeMcpServers: async () => clone(claudeMcpServers),
+      setClaudeMcpServerEnabled: async ({ key, enabled }) => {
+        claudeMcpServers = claudeMcpServers.map((server) => (server.key === key ? { ...server, enabled } : server));
+        return clone(claudeMcpServers);
+      },
+      importClaudeMcpServer: async ({ key, id }) => {
+        const server = claudeMcpServers.find((candidate) => candidate.key === key);
+        if (!server?.importable) throw new Error("This server cannot be imported.");
+        mcpServers = [
+          ...mcpServers,
+          {
+            id,
+            name: server.name,
+            transport: server.transport === "stdio" ? "stdio" : "http",
+            enabled: true,
+            command: server.transport === "stdio" ? server.target : "",
+            args: [],
+            env: [],
+            envPassthrough: [],
+            workingDirectory: "",
+            url: server.transport === "stdio" ? "" : server.target,
+            headers: [],
+          },
+        ];
+        return clone(mcpServers);
+      },
       testMcpServer: async ({ config }) => {
         await new Promise((resolve) => schedule(() => resolve(null), 400));
         const command = config.command.split(" ")[0] ?? "";
@@ -2687,6 +2753,25 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         sectionId: input.draft?.sectionId ?? null,
       }),
       askSideQuestion: async (input) => `You asked: ${input.question}`,
+      getGoal: async () => null,
+      setGoal: async (input) => ({
+        agentId: input.agentId,
+        text: input.text,
+        status: "active",
+        maxTurns: input.maxTurns ?? 20,
+        turnsUsed: 0,
+        stopReason: null,
+        detail: null,
+      }),
+      updateGoal: async () => null,
+      stopGoal: async () => null,
+      clearGoal: async () => undefined,
+      draftGitText: async (input) => ({
+        message: "Update the cart total",
+        branch: input.branch ? "fix/cart-total" : null,
+        title: input.pullRequest ? "Update the cart total" : null,
+        body: input.pullRequest ? "- Update the cart total." : null,
+      }),
       saveSkillSuggestion: async () => ({ saved: false }),
       saveProfile: async (input) => {
         const agent = input.agentId
@@ -4031,6 +4116,9 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     replies: createMockReplies(options.turnStepDetails).api,
     hostBorrow: createMockHostBorrow(),
     velm: createMockVelm(),
+    terminal: createMockTerminal(),
+    ...createMockDevServers(),
+    ...createMockClaudeSettings(),
   };
 
   return {

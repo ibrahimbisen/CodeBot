@@ -23,12 +23,14 @@ import type {
 } from "@codebot/contracts/ipc";
 import {
   assignedSkillCount,
+  createMcpServerId,
   DEFAULT_MCP_SERVER_ACCESS,
   githubSkillDetail,
   isGithubSkillId,
   isOtherGithubCommit,
   isRemovableSkill,
   isSkillEnabled,
+  LOCAL_SERVER_ID,
   mcpConfigErrors,
 } from "@codebot/contracts/ipc";
 import { createMarketplaceShareUrl, type MarketplaceListingLink } from "@codebot/contracts/marketplace-links";
@@ -1258,6 +1260,19 @@ export function createMarketplaceController(
     },
     signInRequest: mcpSignInRequest,
     endSignInRequest: () => props.onMcpSignInRequestHandled?.(),
+    get claude() {
+      const claude = calls().claudeMcp;
+      if (!claude || props.pluginServerId !== LOCAL_SERVER_ID) return undefined;
+      return {
+        list: () => claude.listClaudeMcpServers(LOCAL_SERVER_ID),
+        setEnabled: (key: string, enabled: boolean) =>
+          claude.setClaudeMcpServerEnabled({ key, enabled }, LOCAL_SERVER_ID),
+        importServer: async (key: string) => {
+          await claude.importClaudeMcpServer({ key, id: createMcpServerId() }, LOCAL_SERVER_ID);
+          await readServers(LOCAL_SERVER_ID);
+        },
+      };
+    },
   };
 
   const mcpSignIn: McpServerSignIn = {

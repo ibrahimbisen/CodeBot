@@ -1,9 +1,13 @@
 import {
   isExplorerChange,
+  isExplorerCheckpointList,
+  isExplorerCheckpointRestoreResult,
   isExplorerDirectory,
   isExplorerEntry,
   isExplorerEntryOrNull,
   isExplorerFile,
+  isExplorerGitActionPlan,
+  isExplorerGitActionResult,
   isExplorerGitCommitFiles,
   isExplorerGitDiff,
   isExplorerGitLog,
@@ -24,3 +28,10 @@ export const decodeExplorerGitStatus = guardedDecoder(isExplorerGitStatus, "expl
 export const decodeExplorerGitLog = guardedDecoder(isExplorerGitLog, "explorer git log");
 export const decodeExplorerGitCommitFiles = guardedDecoder(isExplorerGitCommitFiles, "explorer git commit files");
 export const decodeExplorerGitDiff = guardedDecoder(isExplorerGitDiff, "explorer git diff");
+export const decodeExplorerCheckpointList = guardedDecoder(isExplorerCheckpointList, "explorer checkpoint list");
+export const decodeExplorerCheckpointRestore = guardedDecoder(
+  isExplorerCheckpointRestoreResult,
+  "explorer checkpoint restore",
+);
+export const decodeExplorerGitActionPlan = guardedDecoder(isExplorerGitActionPlan, "explorer git action plan");
+export const decodeExplorerGitActionResult = guardedDecoder(isExplorerGitActionResult, "explorer git action result");
