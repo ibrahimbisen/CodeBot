@@ -25,6 +25,94 @@ pub fn install(context: &Context, routes: &RouteServices) {
     let voice_model = context.local_server_child.is_some();
     routes.set_host_settings(Arc::new(HostSettingsRoutes { admin: crate::channels::host_admin::host_admin(context), voice_model }));
     routes.set_host_identity(Arc::new(HostIdentityRoutes(context.services.clone())));
+    // A local server child serves its own agents too; the phone routes need the app's agent host.
+    let host = crate::channels::agent::host(context);
+    let mut registry = codebot_bridge::server::Registry::new();
+    codebot_agent_host::register_agent(&mut registry, &host);
+    routes.set_chat_agents(Arc::new(AgentRoutes { host, registry }));
+}
+
+/// `options.agents` for the chat routes: the app's agent channels, called in the process with the local scope.
+pub struct AgentRoutes {
+    host: Arc<codebot_agent_host::AgentHost>,
+    registry: codebot_bridge::server::Registry,
+}
+
+fn agent_failure(error: codebot_bridge::protocol::RpcError) -> ServiceFailure {
+    if error.code == codebot_bridge::protocol::code::INVALID_PARAMS {
+        ServiceFailure::Input(error.message)
+    } else {
+        ServiceFailure::Failed(error.message)
+    }
+}
+
+fn service_failure(error: codebot_app_services::ServiceError) -> ServiceFailure {
+    ServiceFailure::Failed(error.message)
+}
+
+impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
+    fn call<'a>(&'a self, channel: &'a str, payload: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            // The renderer's event sink stays the host's sink (`remember` keeps the sink of each call).
+            let events = match self.host.event_sink() {
+                Some(sink) => sink,
+                None => codebot_bridge::server::EventSink::channel(1).0,
+            };
+            let mut params = json!({ "serverId": "local" });
+            if !payload.is_null() {
+                params["payload"] = payload;
+            }
+            self.registry.call_in_process(channel, params, events).await.map_err(agent_failure)
+        })
+    }
+
+    fn prepare_attachment(
+        &self,
+        name: String,
+        mime_type: String,
+        bytes: Vec<u8>,
+    ) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            use base64::Engine;
+            let data = json!({
+                "name": name,
+                "mimeType": mime_type,
+                "bytes": { "$bytes": base64::engine::general_purpose::STANDARD.encode(&bytes) },
+            });
+            let agents: &dyn codebot_app_services::AgentService = self.host.as_ref();
+            let mut drafts = agents.prepare_imported_attachments(Vec::new(), vec![data]).await.map_err(service_failure)?;
+            if drafts.is_empty() {
+                return Err(ServiceFailure::Failed("The attachment was not prepared.".into()));
+            }
+            Ok(drafts.remove(0))
+        })
+    }
+
+    fn discard_attachment(&self, id: String) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        Box::pin(async move {
+            let agents: &dyn codebot_app_services::AgentService = self.host.as_ref();
+            agents.discard_draft_attachment(&id).await.map_err(service_failure)
+        })
+    }
+
+    fn resolve_attachment(&self, id: String) -> BoxFuture<'_, Result<Option<Value>, ServiceFailure>> {
+        Box::pin(async move {
+            let agents: &dyn codebot_app_services::AgentService = self.host.as_ref();
+            agents.resolve_attachment(&id).await.map_err(service_failure)
+        })
+    }
+
+    fn accept_with_phone(
+        &self,
+        request_id: Value,
+        owner: bool,
+        phone: Value,
+    ) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        Box::pin(async move {
+            codebot_agent_host::attention::accept_with_phone(&self.host, &request_id, owner, phone)
+                .map_err(|error| ServiceFailure::Failed(error.message))
+        })
+    }
 }
 
 /// `options.vault` (`VaultService`).

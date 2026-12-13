@@ -138,6 +138,19 @@ impl HostApp {
                 }
             })
         }));
+        // `agents.on("event", ...)`: the events of the agent service go to the Team API's event sockets.
+        let listening = Arc::downgrade(&api);
+        services
+            .agent_events()
+            .subscribe(move |name, args| {
+                if name != "event" {
+                    return;
+                }
+                let Some(api) = listening.upgrade() else { return };
+                let Some(event) = args.get(0) else { return };
+                api.agent_event(event, args.get(1).and_then(Value::as_str));
+            })
+            .keep();
         if let Some(db) = options.db {
             // `onDirectMessage` / `onDirectTyping`: the core sends them as `servers:*` of the local server.
             let events = services.clone();

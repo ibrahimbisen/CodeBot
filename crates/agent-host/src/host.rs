@@ -635,6 +635,12 @@ impl AgentHost {
         self.config.db.with_db(work).ok_or_else(|| AgentError::new("The database is not open."))
     }
 
+    /// The event sink of the renderer (the last call's), for a call made inside the process (the Team API), so that
+    /// call keeps the renderer's sink.
+    pub fn event_sink(&self) -> Option<EventSink> {
+        lock(&self.events).clone()
+    }
+
     /// Keeps the event sink of a renderer call: the host sends its events there (the core has one client).
     pub fn remember(&self, call: &Call) {
         *lock(&self.events) = Some(call.events.clone());

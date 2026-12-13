@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 use crate::texts::{is_fixed_source_text, text};
 
 pub mod agent_view;
+pub mod agents;
 pub mod host_identity;
 pub mod host_settings;
 pub mod vault;
@@ -100,6 +101,11 @@ impl<'a> RouteRequest<'a> {
         self.capabilities.contains(capability)
     }
 
+    /// The raw body (an upload); `None` when it was larger than the server reads.
+    pub fn raw_body(&self) -> Option<&[u8]> {
+        self.request.body.as_deref()
+    }
+
     /// `readJson(request)`.
     pub fn body(&self) -> Result<Map<String, Value>, HttpError> {
         self.front
@@ -117,6 +123,7 @@ pub struct RouteServices {
     host_identity: OnceLock<Arc<dyn host_identity::TeamApiHostIdentity>>,
     agents: OnceLock<Arc<dyn agent_view::TeamAgents>>,
     workflows: OnceLock<Arc<dyn workflows::TeamWorkflows>>,
+    chat_agents: OnceLock<Arc<dyn agents::TeamAgentApi>>,
 }
 
 impl RouteServices {
@@ -145,6 +152,17 @@ impl RouteServices {
         let _ = self.workflows.set(workflows);
     }
 
+    /// `options.agents`: the chat routes of the agents (conversation, messages, answers, attachments).
+    pub fn set_chat_agents(&self, agents: Arc<dyn agents::TeamAgentApi>) {
+        let _ = self.chat_agents.set(agents);
+    }
+
+    /// `agents.getRuntimeSnapshot()` for the event sockets (none without the agent service).
+    pub async fn runtime_snapshot(&self) -> Option<Value> {
+        let agents = self.chat_agents.get()?;
+        agents.call("agent:get-runtime-snapshot", Value::Null).await.ok()
+    }
+
     /// The capabilities of `#servedCapabilities` whose option is installed and whose routes answer here.
     pub fn served_capabilities(&self) -> HashSet<String> {
         let mut served = HashSet::new();
@@ -156,6 +174,9 @@ impl RouteServices {
         }
         if self.host_identity.get().is_some() {
             served.insert(host_identity::CAPABILITY.to_string());
+        }
+        if self.chat_agents.get().is_some() {
+            served.extend(agents::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
         if let Some(workflows) = self.workflows.get() {
             served.extend(workflows::capabilities(workflows.as_ref(), false).into_iter().map(str::to_string));
@@ -183,6 +204,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = host_settings::route_host_settings(&request, self.host_settings.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = agents::route_agents(&request, self.chat_agents.get()).await? {
             return Ok(Some(answer));
         }
         if path.starts_with("/v1/workflow") {

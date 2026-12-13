@@ -211,7 +211,8 @@ impl Inner {
             chat_colors_sent: None,
             sender: sender.clone(),
         });
-        // The runtime snapshot (`agent-runtime-snapshots`) needs the agent service: not sent by this host.
+        // `#sendRuntimeSnapshot`: a client that has `agent-runtime-snapshots` from the start gets one now.
+        self.send_runtime_snapshot(id);
         self.publish_presence();
         while let Some(message) = incoming.recv().await {
             let handled = match message {
@@ -245,6 +246,60 @@ impl Inner {
         self.publish_presence();
     }
 
+    /// `#sendRuntimeSnapshot(client, connection)`: the runtime snapshot of the agents, to a client that has
+    /// `agent-runtime-snapshots` (read in the background; nothing without the agent service).
+    fn send_runtime_snapshot(self: &Arc<Self>, id: u64) {
+        let wants = self
+            .events
+            .lock()
+            .iter()
+            .any(|client| client.id == id && client.capabilities.contains(RUNTIME_SNAPSHOTS));
+        if !wants {
+            return;
+        }
+        let inner = Arc::clone(self);
+        tokio::spawn(async move {
+            let Some(snapshot) = inner.routes.runtime_snapshot().await else { return };
+            let event = json!({ "type": "runtime-snapshot", "snapshot": snapshot });
+            for client in inner.events.lock().iter() {
+                if client.id == id
+                    && client.sender.is_open()
+                    && let Some(payload) = encode_for(&event, &client.capabilities)
+                {
+                    client.sender.send_text(payload);
+                }
+            }
+        });
+    }
+
+    /// `#broadcastAgentEvent(event, memberId)`: an event of the agent service to the clients that take it.
+    pub(super) fn broadcast_agent_event(&self, event: &Value, member_id: Option<&str>) {
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+        if kind == "crm-changed" {
+            return;
+        }
+        let conversation =
+            matches!(kind, "conversation" | "agent-task-conversation" | "agent-task-conversation-delta");
+        for client in self.events.lock().iter() {
+            if !client.sender.is_open() || member_id.is_some_and(|member| member != client.member_id) {
+                continue;
+            }
+            let snapshots = client.capabilities.contains(RUNTIME_SNAPSHOTS);
+            if conversation && !client.include_conversations {
+                continue;
+            }
+            if kind == "queue-changed" && snapshots && !client.include_conversations {
+                continue;
+            }
+            if kind == "runtime-snapshot" && !snapshots {
+                continue;
+            }
+            if let Some(payload) = encode_for(event, &client.capabilities) {
+                client.sender.send_text(payload);
+            }
+        }
+    }
+
     /// The `message` listener: one client event. `Err` closes the socket (the `catch` of TS).
     fn client_event(
         self: &Arc<Self>,
@@ -266,7 +321,7 @@ impl Inner {
             ClientEvent::RuntimeSnapshotRequest
                 if capabilities(self).is_some_and(|set| set.contains(RUNTIME_SNAPSHOTS)) =>
             {
-                // `#sendRuntimeSnapshot` needs the agent service: nothing is sent.
+                self.send_runtime_snapshot(id);
                 Ok(())
             }
             ClientEvent::AgentEventScope { include_conversations, capabilities: declared } if supports_snapshots => {
@@ -274,16 +329,20 @@ impl Inner {
                     let declared = declared.ok_or(())?;
                     let current: HashSet<String> =
                         declared.into_iter().filter(|name| registry().is_current(name)).collect();
-                    let (appearance_was_sent, colors_were_sent) = {
+                    let (appearance_was_sent, colors_were_sent, snapshots_were_on) = {
                         let mut clients = self.events.lock();
                         let client = clients.iter_mut().find(|client| client.id == id).ok_or(())?;
                         let before = (
                             client.capabilities.contains(HOST_APPEARANCE_CAPABILITY),
                             client.capabilities.contains(CHAT_COLORS_CAPABILITY),
+                            client.capabilities.contains(RUNTIME_SNAPSHOTS),
                         );
                         client.capabilities = current;
                         before
                     };
+                    if !snapshots_were_on {
+                        self.send_runtime_snapshot(id);
+                    }
                     if !colors_were_sent {
                         self.send_chat_colors(id, true);
                     }

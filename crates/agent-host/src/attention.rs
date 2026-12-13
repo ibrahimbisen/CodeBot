@@ -536,6 +536,14 @@ pub fn respond_to_approval(host: &Arc<AgentHost>, input: &ApprovalResponse) -> A
         .map_err(|failure| failure_error(&failure))
 }
 
+/// `service.respondToApproval({ requestId, decision: "accept" }, { owner, phone })`: the phone feedback approval of a
+/// Team API client (`route-phone-feedback.ts`).
+pub fn accept_with_phone(host: &Arc<AgentHost>, request_id: &Value, owner: bool, phone: Value) -> AgentResult<()> {
+    let responder = codebot_runtime::attention_approvals::Responder { owner, phone: Some(phone) };
+    step(host, |registry, ports| registry.respond_to_approval(ports, request_id, "accept", Some(&responder)))?
+        .map_err(|failure| failure_error(&failure))
+}
+
 /// `service.pendingApproval(requestId)`, when it is an approval of `agentId` (else null).
 pub fn read_pending_approval(host: &Arc<AgentHost>, input: &ReadPendingApproval) -> AgentResult<Value> {
     let approval = step(host, |registry, _| registry.pending_approval(&input.request_id))?;

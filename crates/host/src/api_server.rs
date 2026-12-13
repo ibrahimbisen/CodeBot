@@ -164,6 +164,11 @@ impl LoopbackTeamApi {
     }
 
     /// The host service whose `createInvite`, `updateMember` and `removeMember` the member routes call.
+    /// An event of the agent service (`agents.on("event", (event, memberId) => ...)`): to the event sockets.
+    pub fn agent_event(&self, event: &Value, member_id: Option<&str>) {
+        self.inner.broadcast_agent_event(event, member_id);
+    }
+
     pub fn attach(&self, host: &Arc<HostService>) {
         let _ = self.inner.host.set(Arc::downgrade(host));
     }
