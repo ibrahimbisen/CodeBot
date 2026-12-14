@@ -12,6 +12,10 @@
 #   scripts/release/mac-local.sh --clean [--all]
 #       Delete the worktrees, the cargo target dirs and the temp files in $OBC/build. --all also deletes build/out.
 #
+# One run at a time: every mode takes the lock $OBC/tmp/locks/mac-local.lock (pid, mode, version, commit, start).
+# A second run waits for it and prints the holder. MAC_LOCAL_NO_WAIT=1 stops with exit code 75 instead. A lock of a
+# dead process is removed automatically. MAC_LOCAL_LOCK_TEST=<seconds> only takes the lock, sleeps and exits (test).
+#
 # The DMG (OpenBot-Code-<version>-arm64.dmg) is made from the signed app with hdiutil and signed with the same identity.
 # Everything lives in $OBC (default ~/OBC-Finish). To remove it all: scripts/release/mac-local.sh --clean --all
 # Signing: Developer ID Application, by SHA-1 identity (two certificates share the name). Signed only, not notarized
@@ -40,7 +44,7 @@ TARGET="$BUILD/target"
 WORK="$BUILD/tmp"
 
 mode=""; version=""; commit=""; tag=""; clean_all=0
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) mode=dry ;;
@@ -54,12 +58,80 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ -n "$mode" ] || usage
+[ -n "$mode" ] || [ -n "${MAC_LOCAL_LOCK_TEST:-}" ] || usage
 
 die() { echo "mac-local: $*" >&2; exit 1; }
 
+# ---- lock: one run at a time ------------------------------------------------------------------------------------
+# All runs share $BUILD/src/app, $BUILD/target and $BUILD/tmp. On 2026-12-12 a release build checked out the shared
+# source folder while a test build compiled it, and the test build failed. Own source folders per build would not be
+# enough (the cargo target dir, the bundle path and TMPDIR are shared too, and a cold target dir costs a full
+# compile), so every run holds this lock from before it touches $BUILD until its files are uploaded.
+# mkdir is atomic; the same style as $OBC/tools/heavy.sh.
+LOCK_DIR="$OBC/tmp/locks/mac-local.lock"
+LOCK_HELD=0
+lock_holder() { # one line about the holder
+  local f out=""
+  for f in pid mode version commit started; do out="$out $f=$(cat "$LOCK_DIR/$f" 2>/dev/null || echo '?')"; done
+  echo "${out# }"
+}
+lock_clear_stale() {
+  [ -d "$LOCK_DIR" ] || return 0
+  local p; p="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+  if [ -z "$p" ]; then
+    # A new holder writes its pid right after mkdir; only a lock without a pid for over a minute is stale.
+    if [ -n "$(find "$LOCK_DIR" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      echo "mac-local: removing a stale lock without a pid." >&2; rm -rf "$LOCK_DIR"
+    fi
+    return 0
+  fi
+  if ! kill -0 "$p" 2>/dev/null; then
+    echo "mac-local: removing a stale lock ($(lock_holder))." >&2; rm -rf "$LOCK_DIR"
+  fi
+}
+lock_release() {
+  if [ "$LOCK_HELD" = 1 ] && [ "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" = "$$" ]; then rm -rf "$LOCK_DIR"; fi
+  LOCK_HELD=0
+}
+lock_take() { # <mode> <version> <commit>
+  mkdir -p "$(dirname "$LOCK_DIR")"
+  local waited=0
+  while :; do
+    lock_clear_stale
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      LOCK_HELD=1
+      trap 'lock_release' EXIT
+      trap 'lock_release; exit 130' INT
+      trap 'lock_release; exit 143' TERM
+      echo "$$" > "$LOCK_DIR/pid"
+      printf '%s\n' "$1" > "$LOCK_DIR/mode"; printf '%s\n' "$2" > "$LOCK_DIR/version"; printf '%s\n' "$3" > "$LOCK_DIR/commit"
+      date '+%Y-%m-%d %H:%M:%S' > "$LOCK_DIR/started"
+      [ "$waited" = 0 ] || echo "mac-local: got the lock after waiting $(( ($(date +%s) - waited) / 60 )) min." >&2
+      return 0
+    fi
+    if [ "${MAC_LOCAL_NO_WAIT:-0}" = 1 ]; then
+      echo "mac-local: another run holds $LOCK_DIR ($(lock_holder)). MAC_LOCAL_NO_WAIT=1, so this run stops." >&2
+      exit 75
+    fi
+    if [ "$waited" = 0 ]; then
+      waited="$(date +%s)"
+      echo "mac-local: another run holds $LOCK_DIR ($(lock_holder)). Waiting (MAC_LOCAL_NO_WAIT=1 stops instead)..." >&2
+    fi
+    sleep "${MAC_LOCAL_LOCK_POLL:-10}"
+  done
+}
+
+if [ -n "${MAC_LOCAL_LOCK_TEST:-}" ]; then
+  lock_take lock-test "${version:-none}" "${commit:-none}"
+  echo "mac-local: lock-test pid $$ holds the lock; sleeping ${MAC_LOCAL_LOCK_TEST}s."
+  sleep "$MAC_LOCAL_LOCK_TEST"
+  echo "mac-local: lock-test pid $$ done."
+  exit 0
+fi
+
 # ---- clean ----------------------------------------------------------------------------------------------------
 if [ "$mode" = clean ]; then
+  lock_take clean none none
   for pair in "$REPO_ROOT:$APP_SRC" "$OBC/velm:$VELM_SRC"; do
     git -C "${pair%%:*}" worktree remove --force "${pair#*:}" 2>/dev/null || true
     git -C "${pair%%:*}" worktree prune
@@ -100,6 +172,7 @@ PASSWORD_FILE=""
 for f in "$KEY_FILE.password" "${KEY_FILE%.key}.password"; do [ -r "$f" ] && PASSWORD_FILE="$f" && break; done
 [ -n "$PASSWORD_FILE" ] || die "Missing the updater key password file."
 
+lock_take "$mode" "$version" "$commit"
 OUT="$BUILD/out/$version"
 mkdir -p "$BUILD" "$WORK"
 
@@ -371,6 +444,8 @@ dmgs=("$OUT"/*.dmg)
 if [ "${#dmgs[@]}" -eq 1 ] && [ -f "${dmgs[0]}" ]; then files+=("${dmgs[0]}")
 else echo "WARNING: no DMG in $OUT (built before the DMG step existed); uploading without it." >&2; fi
 gh release upload "$tag" "${files[@]}" --repo "$REPOSITORY" --clobber
+# The files are uploaded: free the lock, so other builds need not wait for the Windows and Linux files.
+lock_release
 
 step "Wait for the Windows and Linux files"
 deadline=$(( $(date +%s) + WAIT_LIMIT_MIN * 60 ))
