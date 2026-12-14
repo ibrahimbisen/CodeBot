@@ -14,6 +14,7 @@ import type { ImageCopies } from "@codebot/ui/features/conversation/ImageLightbo
 import type { MessageImageFile } from "@codebot/ui/features/conversation/MarkdownMessageText";
 import { isSidePanelPane } from "@codebot/ui/features/conversation/SidePanel";
 import { currentText } from "@codebot/ui/text";
+import { toast } from "@codebot/ui/toast";
 import { normalizeMessage } from "@codebot/user-errors/reference";
 import { createEffect, createMemo, createSignal, onCleanup, type Store, type StoreSetter, untrack } from "solid-js";
 import { createScopeGuard } from "../../../scope-lifetime";
@@ -30,7 +31,7 @@ import type {
   SidebarFilePreview,
   SidePanelPane,
 } from "../conversation-types";
-import { type FileLinkTarget, routeFileOpen } from "../html-file-links";
+import { type FileLinkTarget, routeFileLinkOpen, routeFileOpen } from "../html-file-links";
 import { agentSkillsMode } from "../installed-skills-source";
 import { decodedPath, SHARED_FOLDER_PATH } from "../message-image-files";
 import { filePreviewQuoteId } from "../quoted-text";
@@ -641,15 +642,25 @@ export function createPanelsStore(deps: PanelsStoreDeps) {
   }
 
   function openFileLink(target: FileLinkTarget, openInApp: () => void) {
-    routeFileOpen({
+    const openWithSystem = () => {
+      const agent = conversationRuntime(deps.props).agent;
+      return target.kind === "shared"
+        ? agent.openSharedFile({ path: target.path, action: "open" })
+        : agent.openWorkspaceFile({ agentId: target.agentId, path: target.path, action: "open" });
+    };
+    routeFileLinkOpen({
       name: target.path,
       serverId: deps.props.server?.id ?? "local",
       hostedRuntime: Boolean(deps.props.runtime),
-      openInBrowser: () => {
-        const agent = conversationRuntime(deps.props).agent;
-        return target.kind === "shared"
-          ? agent.openSharedFile({ path: target.path, action: "open" })
-          : agent.openWorkspaceFile({ agentId: target.agentId, path: target.path, action: "open" });
+      openInBrowser: openWithSystem,
+      openWithSystem,
+      onSystemOpenFailed: (error) => {
+        const name =
+          target.path
+            .replace(/[/\\]+$/u, "")
+            .split(/[/\\]/u)
+            .at(-1) || target.path;
+        toast.error(t("chat.file.openFailed", { name }), { error, fallback: t("chat.file.openFailedDetail") });
       },
       openInApp,
     });

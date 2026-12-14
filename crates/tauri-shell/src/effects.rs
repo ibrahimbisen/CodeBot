@@ -12,6 +12,7 @@
 //! - save dialog: the answer of `test_input::save_answer` (`CODEBOT_SHELL_TEST_SAVE_DIR/<name>`), else canceled;
 //! - open a file, show it in its folder: one `[shell-effect]` line (`open-path`, `show-item-in-folder`; never the
 //!   path), nothing opens;
+//! - message box: one `[shell-effect]` line (`message-box`), the answer is the cancel button;
 //! - the Downloads folder is `CODEBOT_SHELL_TEST_SAVE_DIR` (none without it), never the user's.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -115,6 +116,15 @@ impl ShellEffects for Effects {
         }
         let path = dialogs::save(&self.app, &request).await.map_err(failed)?;
         Ok(dialogs::save_result(path))
+    }
+
+    async fn show_message_box(&self, options: Value) -> Result<Value, ServiceError> {
+        let request = dialogs::parse_message(&options).map_err(failed)?;
+        if self.test_mode {
+            eprintln!("[shell-effect] {}", json!({ "effect": "message-box" }));
+            return Ok(dialogs::message_result(request.cancel_index));
+        }
+        Ok(dialogs::message_result(dialogs::message(&self.app, &request).await.map_err(failed)?))
     }
 
     async fn open_path(&self, path: &Path) -> Result<String, ServiceError> {

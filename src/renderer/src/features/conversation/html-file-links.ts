@@ -1,4 +1,8 @@
-import { isHtmlFileName } from "@codebot/contracts/attachment-files";
+import {
+  attachmentFileExtension,
+  isHtmlFileName,
+  isSupportedAttachmentName,
+} from "@codebot/contracts/attachment-files";
 
 export type FileLinkTarget = { kind: "shared"; path: string } | { kind: "workspace"; agentId: string; path: string };
 
@@ -20,4 +24,26 @@ export function routeFileOpen(route: FileOpenRoute): "browser" | "app" {
   }
   void route.openInBrowser().catch(() => route.openInApp());
   return "browser";
+}
+
+export interface FileLinkOpenRoute extends FileOpenRoute {
+  /** Opens the file or folder with the default app of this computer (`shell.openPath`, Finder for a folder). */
+  openWithSystem: () => Promise<void>;
+  onSystemOpenFailed: (error: unknown) => void;
+}
+
+// A chat link to a local file. An HTML file opens in the browser, a file the app can show (text, code, pictures,
+// PDF, documents) opens in the app, and every other file and every folder opens with the default app of this computer:
+// an installer (.dmg, .pkg) in Installer or Finder, a folder in Finder. When that fails (for example, the file was
+// deleted), the caller shows the error.
+export function routeFileLinkOpen(route: FileLinkOpenRoute): "browser" | "app" | "system" {
+  if (route.serverId !== "local" || route.hostedRuntime || isHtmlFileName(route.name) || opensInApp(route.name)) {
+    return routeFileOpen(route);
+  }
+  void route.openWithSystem().catch((error: unknown) => route.onSystemOpenFailed(error));
+  return "system";
+}
+
+function opensInApp(path: string): boolean {
+  return !/[/\\]$/u.test(path.trim()) && isSupportedAttachmentName(path) && attachmentFileExtension(path) !== "zip";
 }

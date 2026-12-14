@@ -66,6 +66,14 @@ pub trait ShellEffects: Send + Sync {
         Err(ServiceError::not_ready())
     }
 
+    /// `dialog.showMessageBox(mainWindow, options)`: Electron's options (`type`, `title`, `message`, `detail`,
+    /// `buttons`, `cancelId`); the answer is Electron's `{ response, checkboxChecked }`. The user answers it in a
+    /// native dialog, so the renderer cannot answer for the user.
+    async fn show_message_box(&self, options: Value) -> Result<Value, ServiceError> {
+        let _ = options;
+        Err(ServiceError::not_ready())
+    }
+
     /// `shell.openPath(path): Promise<string>`: opens a file or folder with the system's default app (Linux:
     /// `xdg-open`). The answer is Electron's: `""` when it opened, else the system's error text.
     async fn open_path(&self, path: &Path) -> Result<String, ServiceError> {

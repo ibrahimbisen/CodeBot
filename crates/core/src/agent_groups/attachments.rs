@@ -475,6 +475,47 @@ fn is_openable_name(name: &str) -> bool {
     has_extension(name, OPENABLE)
 }
 
+/// Files and bundles that run code, change the system or start a program when the system opens them.
+const RUNS_CODE: &[&str] = &[
+    "app", "command", "sh", "bash", "zsh", "csh", "tool", "terminal", "scpt", "applescript", "workflow", "action",
+    "jar", "py", "rb", "pl", "js", "exe", "bat", "cmd", "ps1", "msi", "desktop", "appimage", "run", "bin",
+];
+
+/// Folders that the system opens as one item (an app, an installer or plug-in bundle), not as a folder in Finder.
+const BUNDLES: &[&str] = &["app", "pkg", "mpkg", "bundle", "plugin", "kext", "prefpane", "framework", "workflow", "action"];
+
+fn runs_code_when_opened(path: &Path) -> bool {
+    has_extension(&path.to_string_lossy(), RUNS_CODE)
+}
+
+fn is_bundle(path: &Path) -> bool {
+    has_extension(&path.to_string_lossy(), BUNDLES)
+}
+
+/// The absolute path of a chat link as written: `/...`, `~/...` or `file:///...`; `None` for a relative path.
+fn absolute_link_path(written: &str) -> Option<PathBuf> {
+    let written = written.trim();
+    let written = written.strip_prefix("file://localhost").or_else(|| written.strip_prefix("file://")).unwrap_or(written);
+    let path = if let Some(rest) = written.strip_prefix("~/") {
+        let home = if cfg!(windows) { std::env::var_os("USERPROFILE") } else { std::env::var_os("HOME") };
+        PathBuf::from(home.filter(|home| !home.is_empty())?).join(rest)
+    } else {
+        PathBuf::from(written)
+    };
+    path.is_absolute().then_some(path)
+}
+
+/// A missing file fails with `error.attachment.unavailable`; another failure keeps its own text.
+fn missing_or(other: fn(ServiceError) -> Failure) -> impl Fn(ServiceError) -> Failure {
+    move |error| {
+        if error.reference.as_deref() == Some("errno/ENOENT") {
+            Failure::plain(source_text("error.attachment.unavailable", &[]))
+        } else {
+            other(error)
+        }
+    }
+}
+
 /// `isHtmlFileName`.
 fn is_html_file_name(name: &str) -> bool {
     has_extension(name, &["html", "htm"])
@@ -716,6 +757,11 @@ impl AttachmentChannels {
             "agent:open-shared-file" => {
                 let (server, parsed) = scoped(parse_open_shared)?;
                 let (path, action) = (parsed["path"].as_str().unwrap_or_default(), parsed["action"].as_str().unwrap_or("open"));
+                if server == LOCAL_SERVER_ID && action == "open" {
+                    // A shared file or folder opens with the default app (Finder for a folder).
+                    let file = agents.resolve_shared_file(path, true, true).await.map_err(missing_or(service_error))?;
+                    return self.open_link_target(Path::new(file["path"].as_str().unwrap_or_default())).await;
+                }
                 if server == LOCAL_SERVER_ID {
                     let file = agents.resolve_shared_file(path, action == "reveal", true).await.map_err(service_error)?;
                     let local = PathBuf::from(file["path"].as_str().unwrap_or_default());
@@ -729,6 +775,16 @@ impl AttachmentChannels {
                 let (server, parsed) = scoped(parse_workspace_file)?;
                 let (agent, path) = (parsed["agentId"].as_str().unwrap_or_default(), parsed["path"].as_str().unwrap_or_default());
                 let action = parsed["action"].as_str().unwrap_or("open");
+                if server == LOCAL_SERVER_ID && action == "open" {
+                    return match agents.resolve_local_workspace_file(agent, path, false).await {
+                        Ok(file) => self.open_link_target(Path::new(file["path"].as_str().unwrap_or_default())).await,
+                        // A folder in the agent's folders, or an item outside them.
+                        Err(error) => match agents.list_local_workspace_directory(agent, path).await {
+                            Ok(folder) => self.open_link_folder(&folder, path).await,
+                            Err(_) => self.open_unresolved_link(path, missing_or(service_error)(error)).await,
+                        },
+                    };
+                }
                 if server == LOCAL_SERVER_ID {
                     let file = agents.resolve_local_workspace_file(agent, path, false).await.map_err(service_error)?;
                     let local = PathBuf::from(file["path"].as_str().unwrap_or_default());
@@ -765,6 +821,74 @@ impl AttachmentChannels {
             false if cfg!(target_os = "linux") => Err(Failure::plain(source_text("error.attachment.noApp", &[]))),
             false => Err(Failure::plain(error)),
         }
+    }
+
+    /// A chat link to a file or folder in the agent's folders: it opens with the default app (an installer in
+    /// Installer, a folder in Finder). A file that runs code when it opens asks first.
+    async fn open_link_target(&self, path: &Path) -> Result<Value, Failure> {
+        let exists = path.to_path_buf();
+        if !tokio::task::spawn_blocking(move || exists.exists()).await.unwrap_or(false) {
+            return Err(Failure::plain(source_text("error.attachment.unavailable", &[])));
+        }
+        if runs_code_when_opened(path) {
+            return self.ask_then_open(path).await;
+        }
+        self.open_path(path).await?;
+        Ok(Value::Null)
+    }
+
+    /// A chat link to a folder in the agent's folders (`folder` is its `WorkspaceDirectory`): Finder shows it.
+    async fn open_link_folder(&self, folder: &Value, written: &str) -> Result<Value, Failure> {
+        let relative = written.trim().trim_start_matches("./");
+        let relative = codebot_servers::urls::decode_uri_component(relative).unwrap_or_else(|| relative.to_owned());
+        let path = absolute_link_path(written)
+            .unwrap_or_else(|| PathBuf::from(folder["root"].as_str().unwrap_or_default()).join(relative));
+        if is_bundle(&path) {
+            return self.ask_then_open(&path).await;
+        }
+        self.open_path(&path).await?;
+        Ok(Value::Null)
+    }
+
+    /// A chat link that the agent's folders do not hold (W-17 refuses it): a plain folder opens in Finder, which
+    /// shows it and runs nothing. A file, or an app or installer bundle, opens only after the user agrees in a
+    /// native dialog that the renderer cannot answer. A missing item fails with a clear text.
+    async fn open_unresolved_link(&self, written: &str, refused: Failure) -> Result<Value, Failure> {
+        let Some(path) = absolute_link_path(written) else { return Err(refused) };
+        let checked = path.clone();
+        let metadata = tokio::task::spawn_blocking(move || std::fs::metadata(checked)).await.ok().and_then(Result::ok);
+        let Some(metadata) = metadata else {
+            return Err(Failure::plain(source_text("error.attachment.unavailable", &[])));
+        };
+        if metadata.is_dir() && !is_bundle(&path) {
+            self.open_path(&path).await?;
+            return Ok(Value::Null);
+        }
+        self.ask_then_open(&path).await
+    }
+
+    /// The native dialog: Open, Show in Finder, Cancel.
+    async fn ask_then_open(&self, path: &Path) -> Result<Value, Failure> {
+        let text = path.to_string_lossy().into_owned();
+        let name = basename(&text);
+        let options = json!({
+            "type": "warning",
+            "message": source_text("dialog.openLinkedFile.message", &[("name", &name)]),
+            "detail": source_text("dialog.openLinkedFile.detail", &[("path", &text)]),
+            "buttons": [
+                source_text("dialog.openLinkedFile.open", &[]),
+                source_text("dialog.openLinkedFile.reveal", &[]),
+                source_text("dialog.openLinkedFile.cancel", &[]),
+            ],
+            "cancelId": 2,
+        });
+        let answer = self.shell().show_message_box(options).await.map_err(service_error)?;
+        match answer["response"].as_u64() {
+            Some(0) => self.open_path(path).await?,
+            Some(1) => self.shell().show_item_in_folder(path).await.map_err(service_error)?,
+            _ => {}
+        }
+        Ok(Value::Null)
     }
 
     /// `openOrRevealPath(path)`: open what the system can show, else show it in its folder.
