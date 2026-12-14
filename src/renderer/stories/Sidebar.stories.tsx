@@ -771,6 +771,19 @@ export const DragStress: Story = {
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };
 
+export const ArchivedAgentOpen: Story = {
+  args: {
+    agents: stressAgents,
+    layout: stressLayout,
+    pinnedItems: [],
+    activeAgentId: "stress-agent-2",
+    archivedPeekAgentId: "stress-agent-2",
+    onUnarchiveAgent: fn(),
+    onArchiveAgent: fn(),
+  },
+  decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
+};
+
 export const SectionsCollapsed: Story = {
   args: { layout: sectionedLayout, collapsedSectionIds: [demoSectionId], pinnedItems: [] },
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],

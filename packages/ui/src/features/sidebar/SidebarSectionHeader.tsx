@@ -232,7 +232,7 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
                   title={t("sidebar.archived.title")}
                   chats={archivedHere()}
                   unarchiveLabel={t("sidebar.agentMenu.unarchive")}
-                  onOpen={props.onSelectAgent}
+                  onOpen={props.onOpenArchivedAgent ?? props.onSelectAgent}
                   onUnarchive={props.onUnarchiveAgent}
                 />
                 <SidebarArchivedSubmenu

@@ -168,7 +168,6 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   };
   const archivedIds = () => archivedAgentIds(activeServerId());
   const setArchived = (agentId: string, archived: boolean) => setAgentArchived(activeServerId(), agentId, archived);
-  const listedAgents = createMemo(() => agentList().filter((agent) => !archivedIds().has(agent.id)));
   const archivedAgents = createMemo(() => agentList().filter((agent) => archivedIds().has(agent.id)));
   const [placements, setPlacements] = createSignal<ProjectFolderPlacements>(readPlacements());
   createEffect(activeServerId, () => {
@@ -322,6 +321,41 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const channelWaits = createMemo(() => sidebarChannelWaits({ channels: visibleChannels(), ...waits() }));
   const activeAgentId = () => (activeDirectMember() || channels.state.selectedId ? "" : (activeAgent()?.id ?? ""));
   const agentChatShown = (agentId: string) => agentId === activeAgentId() && !windowPage.conversationCovered();
+  const [archivedPeek, setArchivedPeek] = createSignal<{ agentId: string; shown: boolean } | null>(null);
+  createEffect(activeAgentId, (agentId) => {
+    const peek = archivedPeek();
+    if (!peek) return;
+    if (agentId === peek.agentId) {
+      if (!peek.shown) setArchivedPeek({ agentId, shown: true });
+    } else if (peek.shown) setArchivedPeek(null);
+  });
+  createEffect(activeServerId, () => {
+    setArchivedPeek(null);
+  });
+  const archivedPeekAgentId = () => {
+    const agentId = archivedPeek()?.agentId;
+    return agentId && agentId === activeAgentId() && archivedIds().has(agentId) ? agentId : undefined;
+  };
+  const listedAgents = createMemo(() =>
+    agentList().filter((agent) => !archivedIds().has(agent.id) || agent.id === archivedPeekAgentId()),
+  );
+  const expandSectionOf = (agentId: string) => {
+    const layout = mergedLayout();
+    const sections = new Map(layout.sections.map((section) => [section.id, section]));
+    const collapsed = new Set(collapsedSidebarSectionIds());
+    let section = sections.get(layout.agentAssignments[agentId] ?? "");
+    const seen = new Set<string>();
+    while (section && !seen.has(section.id)) {
+      seen.add(section.id);
+      if (collapsed.has(section.id)) toggleSidebarSection(section.id);
+      section = section.parentId ? sections.get(section.parentId) : undefined;
+    }
+  };
+  const openArchivedAgent = (agentId: string) => {
+    setArchivedPeek({ agentId, shown: agentId === activeAgentId() });
+    expandSectionOf(agentId);
+    if (!selectAgent(agentId, agentChatShown(agentId) ? MAIN_THREAD_ID : undefined)) setArchivedPeek(null);
+  };
   const sideThreads = createMemo(() =>
     platform.chatWindow
       ? undefined
@@ -397,6 +431,8 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         archivedAgents={archivedAgents()}
         onArchiveAgent={(agentId) => setArchived(agentId, true)}
         onUnarchiveAgent={(agentId) => setArchived(agentId, false)}
+        archivedPeekAgentId={archivedPeekAgentId()}
+        onOpenArchivedAgent={openArchivedAgent}
         activeAgentId={activeAgentId()}
         showPeople={props.peopleEnabled}
         people={directPeople()}

@@ -105,6 +105,8 @@ export interface SidebarProps {
   archivedAgents?: AgentProfile[] | undefined;
   onArchiveAgent?: ((agentId: string) => void) | undefined;
   onUnarchiveAgent?: ((agentId: string) => void) | undefined;
+  archivedPeekAgentId?: string | undefined;
+  onOpenArchivedAgent?: ((agentId: string) => void) | undefined;
   rowSize?: AgentRowSize | undefined;
   onRowSizeChange?: ((size: AgentRowSize) => void) | undefined;
   onCreateProject?: (() => void) | undefined;
