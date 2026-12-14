@@ -195,13 +195,23 @@ export function rowAttachments(text: string, attachments: readonly DraftAttachme
   return attachments.filter((attachment) => attachment.kind === "image" || !referencedIds.has(attachment.id));
 }
 
-// A pasted or dropped picture shows in the attachment row and is sent from there. Only other files get a chip in
-// the text, so a picture does not split the typed words and does not show twice.
+// A pasted or dropped file, a picture too, gets a colored chip in the text at the cursor. A picture also shows its
+// preview in the attachment row.
 export function pastedFileReferences(attachments: readonly DraftAttachment[]): string {
-  return attachments
-    .filter((attachment) => attachment.kind !== "image")
-    .map((attachment) => serializeAttachmentReference(attachment.name, attachment.id))
-    .join(" ");
+  return attachments.map((attachment) => serializeAttachmentReference(attachment.name, attachment.id)).join(" ");
+}
+
+// Puts file chips at the cursor with a space on each side that touches a word, so a chip does not split a word.
+export function insertFileReferences(
+  current: string,
+  inserted: string,
+  at: { before: string; selection: ComposerSelection } | undefined,
+): { value: string; caret: number } {
+  const selection = at && current === at.before ? at.selection : undefined;
+  if (!selection) return insertAtSelection(current, inserted, at);
+  const lead = /\S$/u.test(current.slice(0, selection.start)) ? " " : "";
+  const trail = /^\S/u.test(current.slice(selection.end)) ? " " : "";
+  return insertAtSelection(current, `${lead}${inserted}${trail}`, at);
 }
 
 export function insertAtSelection(

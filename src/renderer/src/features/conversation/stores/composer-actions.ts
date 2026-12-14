@@ -32,6 +32,7 @@ import {
   draftAfterEndedEdit,
   EMPTY_DRAFT,
   insertAtSelection,
+  insertFileReferences,
   insertPastedText,
   pastedFileReferences,
   QUEUE_EDIT_STORAGE_KEY,
@@ -302,8 +303,15 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     if (!target || deps.submitting()) return;
     const before = deps.currentDraft().text;
     const key = composerDraftKey(target);
-    const insert = (text: string): ComposerPasteResult | undefined => {
-      const result = insertAtSelection((deps.drafts()[key] ?? EMPTY_DRAFT).text, text, { before, selection });
+    const insert = (text: string, chips = false): ComposerPasteResult | undefined => {
+      const result = (chips ? insertFileReferences : insertAtSelection)(
+        (deps.drafts()[key] ?? EMPTY_DRAFT).text,
+        text,
+        {
+          before,
+          selection,
+        },
+      );
       if (result.value.length > INPUT_LIMITS.messageText) return;
       deps.setDrafts((drafts) => ({ ...drafts, [key]: { ...(drafts[key] ?? EMPTY_DRAFT), text: result.value } }));
       return result;
@@ -340,7 +348,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
               return attachment ? { attachmentId: attachment.id, name: attachment.name } : null;
             });
       if (!inserted) return;
-      const result = insert(inserted);
+      const result = insert(inserted, copy === undefined);
       if (result) return result;
       if (text === undefined) throw new Error(t("error.agent.messageTooLong"));
       deps.setConversationError(target, t("error.agent.messageTooLong"));

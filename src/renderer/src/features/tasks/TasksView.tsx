@@ -48,7 +48,7 @@ import { readPanelWidth, savePanelWidth } from "../../components/panel-width-sto
 import { usePlatform } from "../../platform";
 import { readAgentSelection, writeAgentSelection } from "../agents/agent-selection";
 import {
-  insertAtSelection,
+  insertFileReferences,
   insertPastedText,
   pastedFileReferences,
   rowAttachments,
@@ -233,8 +233,7 @@ export function TasksView(props: TasksViewProps) {
         draft.files[key] = [...(draft.files[key] ?? []), ...accepted];
       });
       const references = pastedFileReferences(accepted);
-      if (!references) return;
-      const result = insertAtSelection(textOf(key), references, { before, selection });
+      const result = insertFileReferences(textOf(key), references, { before, selection });
       if (result.value.length > INPUT_LIMITS.messageText) return;
       setText(key, result.value);
       return result;
