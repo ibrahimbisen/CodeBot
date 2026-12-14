@@ -19,11 +19,11 @@ pub const SET_CHANNEL: &str = "app:set-behavior-preference";
 /// `parseAppBehaviorPreferenceChange`'s message.
 pub const CHANGE_REQUIRED: &str = "The app behavior setting is required.";
 
-/// `QUIT_GUARDS` and `DEFAULT_QUIT_GUARD` (`packages/contracts/src/ipc-app-behavior.ts`).
+/// `QUIT_GUARDS` and `DEFAULT_QUIT_GUARD` (`packages/contracts/src/ipc-app-behavior.ts`): the "Warn before quitting
+/// (⌘Q)" switch. On (`always`) by default; the released `working` value reads as on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum QuitGuard {
     #[default]
-    Working,
     Always,
     Never,
 }
@@ -31,8 +31,7 @@ pub enum QuitGuard {
 impl QuitGuard {
     pub fn parse(value: &Value) -> Option<Self> {
         match value.as_str()? {
-            "working" => Some(Self::Working),
-            "always" => Some(Self::Always),
+            "working" | "always" => Some(Self::Always),
             "never" => Some(Self::Never),
             _ => None,
         }
@@ -40,15 +39,14 @@ impl QuitGuard {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Working => "working",
             Self::Always => "always",
             Self::Never => "never",
         }
     }
 
     /// `isQuitGuarded`.
-    pub fn guards(self, working_agents: usize) -> bool {
-        self == Self::Always || (self == Self::Working && working_agents > 0)
+    pub fn guards(self) -> bool {
+        self == Self::Always
     }
 }
 
@@ -293,7 +291,7 @@ mod tests {
         let behavior = AppBehavior::load(path.clone(), Some(Box::new(FakeLogin(login.clone(), false))), Offers::desktop("macos"));
         assert_eq!(
             behavior.get(),
-            json!({"launchAtLogin": false, "keepRunningInBackground": true, "keepAwake": false, "keepAwakeOnBattery": false, "quitGuard": "working"})
+            json!({"launchAtLogin": false, "keepRunningInBackground": true, "keepAwake": false, "keepAwakeOnBattery": false, "quitGuard": "always"})
         );
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
@@ -324,7 +322,7 @@ mod tests {
         let behavior = AppBehavior::load(path.clone(), None, Offers::desktop("linux"));
         assert!(behavior.keep_running_in_background());
         assert!(!behavior.keep_awake(), "no keep-awake switch on Linux");
-        assert_eq!(behavior.quit_guard(), QuitGuard::Working);
+        assert_eq!(behavior.quit_guard(), QuitGuard::Always);
         assert_eq!(
             behavior.get(),
             json!({"launchAtLogin": null, "keepRunningInBackground": true, "keepAwake": null, "keepAwakeOnBattery": null, "quitGuard": null})
@@ -354,10 +352,9 @@ mod tests {
 
     #[test]
     fn the_quit_guard_rule() {
-        assert!(QuitGuard::Always.guards(0));
-        assert!(QuitGuard::Working.guards(2));
-        assert!(!QuitGuard::Working.guards(0));
-        assert!(!QuitGuard::Never.guards(5));
+        assert!(QuitGuard::Always.guards());
+        assert!(!QuitGuard::Never.guards());
+        assert_eq!(QuitGuard::parse(&json!("working")), Some(QuitGuard::Always));
     }
 
     #[test]

@@ -1,12 +1,4 @@
-import {
-  APP_INTERFACE_SIZES,
-  type AppInterfaceSize,
-  type AppVariant,
-  type AvatarColor,
-  QUIT_GUARDS,
-  type QuitGuard,
-} from "@codebot/contracts/ipc";
-import type { AppTextKey } from "@codebot/i18n";
+import { APP_INTERFACE_SIZES, type AppInterfaceSize, type AppVariant, type AvatarColor } from "@codebot/contracts/ipc";
 import {
   Item,
   ItemActions,
@@ -52,12 +44,6 @@ import { ReplyRuleSetting } from "./ReplyRuleSetting";
 import { WorkingStyleSetting } from "./WorkingStyleSetting";
 
 const interfaceSizeOptions = [...APP_INTERFACE_SIZES];
-const quitGuardOptions = [...QUIT_GUARDS];
-const QUIT_GUARD_LABEL = {
-  working: "settings.quitGuard.working",
-  always: "settings.quitGuard.always",
-  never: "settings.quitGuard.never",
-} as const satisfies Record<QuitGuard, AppTextKey>;
 
 interface SettingsGeneralTabProps {
   part: "general" | "appearance" | "app-behavior";
@@ -183,33 +169,13 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
             />
             <Show when={props.value.quitGuard}>
               {(quitGuard) => (
-                <Item data-settings-row="settings.quitGuard.title" class="settings-modal-row">
-                  <ItemContent>
-                    <ItemTitle>{i18n.t("settings.quitGuard.title")}</ItemTitle>
-                    <ItemDescription>{i18n.t("settings.quitGuard.description")}</ItemDescription>
-                  </ItemContent>
-                  <ItemActions>
-                    <Select<QuitGuard>
-                      class="settings-modal-select"
-                      options={quitGuardOptions}
-                      value={quitGuard()}
-                      onChange={(value) => value && value !== quitGuard() && props.onUpdateSetting("quitGuard", value)}
-                      placement="bottom-end"
-                      itemComponent={(selectProps) => (
-                        <SelectItem item={selectProps.item}>
-                          {i18n.t(QUIT_GUARD_LABEL[selectProps.item.rawValue])}
-                        </SelectItem>
-                      )}
-                    >
-                      <SelectTrigger size="sm" aria-label={i18n.t("settings.quitGuard.title")}>
-                        <SelectValue<QuitGuard>>
-                          {(state) => i18n.t(QUIT_GUARD_LABEL[state.selectedOption()])}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent mount={props.selectMount} />
-                    </Select>
-                  </ItemActions>
-                </Item>
+                <SwitchField
+                  data-settings-row="settings.quitGuard.title"
+                  checked={quitGuard() !== "never"}
+                  onChange={(checked) => props.onUpdateSetting("quitGuard", checked ? "always" : "never")}
+                  label={i18n.t("settings.quitGuard.title")}
+                  description={i18n.t("settings.quitGuard.description")}
+                />
               )}
             </Show>
           </ItemGroup>

@@ -1,12 +1,13 @@
 //! ⌘Q on macOS: port of `src/main/quit-shortcut.ts` (`createQuitShortcut`) and of the part of `attachAppInput`
 //! (`src/main/main-window.ts`) that gives it the key input of the main and chat windows before the page and the menu.
 //!
-//! The Electron app quits from a main or chat window when ⌘Q is held for 1.2 s or pressed twice within 0.5 s, if the
-//! quit guard holds (always, or while agents work); else at once. While it is held the page shows a hint
-//! (`app:quit-shortcut-hint` with the working agents, `null` hides it; it hides 1.2 s after the last key). When the
+//! The app quits from a main or chat window when ⌘Q is held for 1.2 s or pressed again within 2 s, if "Warn before
+//! quitting (⌘Q)" is on (the default); else at once. After the first press the page shows a hint
+//! (`app:quit-shortcut-hint` with the working agents, `null` hides it; it hides 2 s after the last key). When the
 //! quit is decided the window becomes invisible and the app quits when the keys are released (or after a quiet time).
-//! A key press from elsewhere (no app window is key) reaches the menu's Quit item, which asks first while the guard
-//! holds ([`quit_key_pressed`] is its `triggeredByAccelerator`).
+//! A key press from elsewhere (no app window is key) reaches the menu's Quit item ([`quit_key_pressed`] is its
+//! `triggeredByAccelerator`). While the guard holds, a second press within 2 s quits; the first one shows the hint in a
+//! visible app window, or asks in a dialog when no app window is visible ([`menu_press`]).
 //!
 //! An AppKit local event monitor is the `before-input-event` of the Tauri shell: it sees each key event of the app
 //! before the window, the web view and the menu, and can drop it.
@@ -25,8 +26,8 @@ use serde_json::Value;
 use super::app_behavior::QuitGuard;
 
 pub const HOLD_MS: u64 = 1_200;
-pub const DOUBLE_PRESS_MS: u64 = 500;
-pub const HINT_MS: u64 = 1_200;
+pub const DOUBLE_PRESS_MS: u64 = 2_000;
+pub const HINT_MS: u64 = 2_000;
 pub const RELEASE_QUIET_MS: u64 = 600;
 pub const FIRST_REPEAT_QUIET_MS: u64 = 2_000;
 /// The event of the hint.
@@ -198,7 +199,7 @@ impl QuitShortcut {
         self.last_press = Some((window.to_owned(), now));
         let choice = if double_press { QuitGuard::Never } else { context.guard };
         let agents = if choice == QuitGuard::Never { Vec::new() } else { context.working_agents.clone() };
-        let guarded = choice.guards(agents.len());
+        let guarded = choice.guards();
         self.serial += 1;
         self.hold = Some(Hold { serial: self.serial, window: window.to_owned(), agents: agents.clone(), started_at: now, last_key_at: now, repeat_gap: 0 });
         if guarded {
@@ -255,8 +256,28 @@ pub fn quit_key_pressed() -> bool {
     at != 0 && now_ms().saturating_sub(at) <= 1_000
 }
 
+/// When a guarded ⌘Q last reached the menu's Quit item (milliseconds since the Unix epoch; 0: never).
+static MENU_PRESS_AT: AtomicU64 = AtomicU64::new(0);
+
+/// A guarded ⌘Q reached the menu's Quit item: true when it is the second press within [`DOUBLE_PRESS_MS`].
+pub fn second_menu_press() -> bool {
+    let now = now_ms();
+    let last = MENU_PRESS_AT.swap(now, Ordering::SeqCst);
+    let second = last != 0 && now.saturating_sub(last) <= DOUBLE_PRESS_MS;
+    if second {
+        MENU_PRESS_AT.store(0, Ordering::SeqCst);
+    }
+    second
+}
+
 #[cfg(target_os = "macos")]
-pub use macos::{blur, install};
+pub use macos::{blur, install, show_menu_hint};
+
+/// Off macOS the menu's Quit item quits at once: there is no hint.
+#[cfg(not(target_os = "macos"))]
+pub fn show_menu_hint(_app: &tauri::AppHandle) -> bool {
+    false
+}
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
@@ -373,6 +394,30 @@ mod macos {
         });
     }
 
+    /// Shows the hint of a first guarded ⌘Q from the menu in a visible main or chat window (the main window first).
+    /// False when no app window is visible.
+    pub fn show_menu_hint(app: &AppHandle) -> bool {
+        let mut windows: Vec<_> = app
+            .webview_windows()
+            .into_iter()
+            .filter(|(label, window)| {
+                shell::is_app_window(label) && window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
+            })
+            .collect();
+        windows.sort_by_key(|(label, _)| label != shell::MAIN_LABEL);
+        let Some((label, _)) = windows.into_iter().next() else { return false };
+        let agents = super::super::working_agents(app);
+        let effects = with_shortcut(|shortcut| {
+            let mut effects = Vec::new();
+            shortcut.serial += 1;
+            let serial = shortcut.serial;
+            shortcut.keep_hint(&label, serial, &agents, &mut effects);
+            effects
+        });
+        run(app, effects);
+        true
+    }
+
     /// `window.on("blur")` of a main or chat window.
     pub fn blur(app: &AppHandle, label: &str) {
         let effects = with_shortcut(|shortcut| shortcut.handle_blur(label));
@@ -487,10 +532,10 @@ mod tests {
     #[test]
     fn without_the_guard_the_app_quits_when_the_keys_are_released() {
         let mut shortcut = QuitShortcut::default();
-        let (taken, effects) = shortcut.handle_input("main", &press("q", false), 1_000, &context(QuitGuard::Working, 0));
+        let (taken, effects) = shortcut.handle_input("main", &press("q", false), 1_000, &context(QuitGuard::Never, 0));
         assert!(taken);
         assert_eq!(effects, vec![Effect::Conceal { window: "main".into() }, Effect::ReleaseTimer { generation: 1, after_ms: 2_000 }]);
-        let (taken, effects) = shortcut.handle_input("main", &release("q"), 1_100, &context(QuitGuard::Working, 0));
+        let (taken, effects) = shortcut.handle_input("main", &release("q"), 1_100, &context(QuitGuard::Never, 0));
         assert!(!taken);
         assert_eq!(effects, vec![Effect::Quit]);
         assert!(shortcut.release_timer(1).is_empty(), "the timer after the quit does nothing");
@@ -499,7 +544,7 @@ mod tests {
     #[test]
     fn with_the_guard_a_hold_of_one_point_two_seconds_quits() {
         let mut shortcut = QuitShortcut::default();
-        let guard = context(QuitGuard::Working, 2);
+        let guard = context(QuitGuard::Always, 2);
         let (_, effects) = shortcut.handle_input("main", &press("q", false), 0, &guard);
         assert_eq!(effects[0], Effect::Hint { window: "main".into(), agents: Some(vec![json!({"id": 0}), json!({"id": 1})]) });
         assert_eq!(effects[1], Effect::HintTimer { generation: 1, after_ms: HINT_MS });
@@ -520,16 +565,16 @@ mod tests {
         let (_, effects) = shortcut.handle_input("main", &press("q", false), 0, &guard);
         assert_eq!(effects[0], Effect::Hint { window: "main".into(), agents: Some(vec![]) }, "always: the hint without agents");
         assert_eq!(shortcut.handle_input("main", &release("q"), 100, &guard).1, vec![]);
-        let (_, effects) = shortcut.handle_input("main", &press("q", false), 400, &guard);
-        assert!(effects.contains(&Effect::Conceal { window: "main".into() }), "the second press within 500 ms");
+        let (_, effects) = shortcut.handle_input("main", &press("q", false), 1_900, &guard);
+        assert!(effects.contains(&Effect::Conceal { window: "main".into() }), "the second press within 2 s");
         let mut late = QuitShortcut::default();
         late.handle_input("main", &press("q", false), 0, &guard);
-        let (_, effects) = late.handle_input("main", &press("q", false), 600, &guard);
+        let (_, effects) = late.handle_input("main", &press("q", false), 2_100, &guard);
         assert!(!effects.contains(&Effect::Conceal { window: "main".into() }), "too late for a double press");
-        let (_, effects) = late.handle_input("main", &press("q", true), 700, &guard);
+        let (_, effects) = late.handle_input("main", &press("q", true), 2_150, &guard);
         assert!(!effects.is_empty(), "the hold goes on");
-        late.handle_input("main", &Input { key: "w".into(), code_is_q: false, ..press("w", false) }, 800, &guard);
-        let (_, effects) = late.handle_input("main", &press("q", true), 2_000, &guard);
+        late.handle_input("main", &Input { key: "w".into(), code_is_q: false, ..press("w", false) }, 2_200, &guard);
+        let (_, effects) = late.handle_input("main", &press("q", true), 3_400, &guard);
         assert!(effects.is_empty(), "another key ended the hold");
         let mut other = QuitShortcut::default();
         other.handle_input("main", &press("q", false), 0, &guard);
@@ -553,8 +598,8 @@ mod tests {
         let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/main/quit-shortcut.ts")).unwrap();
         for line in [
             "const HOLD_MS = 1_200;",
-            "const DOUBLE_PRESS_MS = 500;",
-            "const HINT_MS = 1_200;",
+            "const DOUBLE_PRESS_MS = 2_000;",
+            "const HINT_MS = 2_000;",
             "const RELEASE_QUIET_MS = 600;",
             "const FIRST_REPEAT_QUIET_MS = 2_000;",
         ] {

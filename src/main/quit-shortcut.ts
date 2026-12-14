@@ -2,8 +2,8 @@ import type { AgentSummary, QuitGuard } from "@codebot/contracts/ipc";
 import type { BrowserWindow, Input } from "electron";
 
 const HOLD_MS = 1_200;
-const DOUBLE_PRESS_MS = 500;
-const HINT_MS = 1_200;
+const DOUBLE_PRESS_MS = 2_000;
+const HINT_MS = 2_000;
 const RELEASE_QUIET_MS = 600;
 const FIRST_REPEAT_QUIET_MS = 2_000;
 
@@ -116,7 +116,7 @@ export function createQuitShortcut({
       lastPress = { window, at: now };
       const choice = doublePress ? "never" : guard();
       const agents = choice === "never" ? [] : workingAgents();
-      const guarded = isQuitGuarded(choice, agents);
+      const guarded = isQuitGuarded(choice);
       hold = { window, agents, startedAt: now, lastKeyAt: now, repeatGapMs: 0 };
       if (guarded) keepHint(window, agents);
       else complete(hold);
@@ -130,8 +130,8 @@ export function createQuitShortcut({
   };
 }
 
-export function isQuitGuarded(choice: QuitGuard, agents: readonly AgentSummary[]): boolean {
-  return choice === "always" || (choice === "working" && agents.length > 0);
+export function isQuitGuarded(choice: QuitGuard): boolean {
+  return choice !== "never";
 }
 
 function isQuitShortcut(input: Input): boolean {

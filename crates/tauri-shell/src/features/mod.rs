@@ -366,10 +366,10 @@ pub fn update_endpoint(app: &AppHandle) -> Option<url::Url> {
     update_feed::file_url(&started.update_feed.current().url?, update_feed::TAURI_MANIFEST)
 }
 
-/// `isQuitGuarded(quitGuard(), workingAgents())` for ⌘Q.
+/// `isQuitGuarded(quitGuard())` for ⌘Q.
 pub fn quit_guarded(app: &AppHandle) -> bool {
     let Some(started) = app.try_state::<Started>() else { return false };
-    started.behavior.quit_guard().guards(working_agents(app).len())
+    started.behavior.quit_guard().guards()
 }
 
 /// `APP_INTERFACE_SIZES` and `DEFAULT_APP_INTERFACE_SIZE` (`packages/contracts/src/app-interface-size.ts`).

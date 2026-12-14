@@ -274,9 +274,9 @@ pub fn handle(app: &AppHandle, id: &str, focused: Option<&str>) -> bool {
                 lifecycle::quit(app, "quit");
             } else if !super::keys::quit_key_pressed() {
                 lifecycle::quit(app, "menu");
-            } else if !super::quit_guarded(app) {
+            } else if !super::quit_guarded(app) || super::keys::second_menu_press() {
                 lifecycle::quit(app, "shortcut");
-            } else {
+            } else if !super::keys::show_menu_hint(app) {
                 lifecycle::confirm_quit_from_shortcut(app);
             }
         }

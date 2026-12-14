@@ -1826,7 +1826,6 @@ if (!hasSingleInstanceLock) {
         interfaceSize,
         language.translate,
         () => windowHolder.current,
-        workingAgents,
         quitGuard,
         quitFor,
       );
@@ -1862,7 +1861,6 @@ if (!hasSingleInstanceLock) {
           interfaceSize,
           language.translate,
           () => windowHolder.current,
-          workingAgents,
           quitGuard,
           quitFor,
         );

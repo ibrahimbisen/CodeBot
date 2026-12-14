@@ -1118,7 +1118,6 @@ export function configureApplicationMenu(
   interfaceSize: InterfaceSizeService,
   translate: AppTranslate,
   getMainWindow: () => BrowserWindow | null,
-  workingAgents: () => AgentSummary[],
   quitGuard: () => QuitGuard,
   quit: (source: MenuQuitSource) => void,
 ): void {
@@ -1163,14 +1162,7 @@ export function configureApplicationMenu(
           { role: "unhide" },
           { type: "separator" },
           process.platform === "darwin"
-            ? macQuitItem(
-                translate,
-                () => {
-                  const choice = quitGuard();
-                  return isQuitGuarded(choice, choice === "working" ? workingAgents() : []);
-                },
-                quit,
-              )
+            ? macQuitItem(translate, () => isQuitGuarded(quitGuard()), quit)
             : { role: "quit" },
         ],
       },
