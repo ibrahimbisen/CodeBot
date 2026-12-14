@@ -17,6 +17,7 @@ export interface AccountPort {
     | "cancelSignIn"
     | "getServiceSettings"
     | "setServiceUrl"
+    | "checkServiceUrl"
     | "retry"
     | "revokeAccountSession"
     | "revokeMobileConnectedDevice"

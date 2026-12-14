@@ -11,6 +11,7 @@ use crate::Account;
 use crate::errors::AuthError;
 use crate::inputs::{self, IDENTIFIER_LIMIT, require_string};
 use crate::mobile_connect;
+use crate::service_check;
 use crate::texts;
 
 pub const AUTH_EVENT: &str = "auth:event";
@@ -25,6 +26,7 @@ pub const RENDERER_METHODS: &[&str] = &[
     "auth:cancel-sign-in",
     "auth:get-service-settings",
     "auth:set-service-url",
+    "auth:check-service-url",
     "auth:update-name",
     "auth:update-avatar",
     "auth:update-chat-color",
@@ -106,6 +108,10 @@ pub fn register(registry: &mut Registry, account: &Arc<Account>) {
             .map_err(AuthError::Message)?;
         account.central_auth().set_api_url(settings.get("url").and_then(Value::as_str)).await?;
         Ok(settings)
+    });
+    on(registry, account, "auth:check-service-url", |account, params| async move {
+        let input = require_string(&params, "url", inputs::BROWSER_URL_LIMIT)?;
+        service_check::check(account.transport().as_ref(), &input).await
     });
     on(registry, account, "auth:update-name", |account, params| async move {
         let name = inputs::parse_profile_name(&params)?;

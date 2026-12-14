@@ -6,6 +6,8 @@ pub const SERVICE_UNAVAILABLE: &str =
 pub const SIGN_IN_FIRST: &str = "Sign in to CodeBot first.";
 pub const ACCOUNT_SERVICE_NOT_CONFIGURED: &str = "Enter the address of your account service first.";
 pub const ACCOUNT_SERVICE_URL_INVALID: &str = "The account service address must start with https:// and have no path.";
+pub const ACCOUNT_SERVICE_ADDRESS_INVALID: &str = "Enter only the server address, for example account.yourdomain.com.";
+pub const ACCOUNT_SERVICE_NOT_FOUND: &str = "CodeBot can't reach this server. Check the address, then try again.";
 pub const ACCOUNT_SERVICE_FIXED: &str =
     "The environment variable CODEBOT_AUTH_API_URL sets the account service. Remove it to change the address here.";
 pub const SIGN_IN_FAILED: &str = "The sign-in did not finish. Try again.";

@@ -900,8 +900,10 @@ function AppSettings(props: AccountProps) {
           onSaveUrl: async (url: string | null) => {
             await auth.setServiceUrl(url);
           },
+          onCheckUrl: auth.checkServiceUrl,
           onSignIn: auth.signIn,
           onCancelSignIn: auth.cancelSignIn,
+          onSignOut: platform.landingPreview ? undefined : auth.logoutCentralAccount,
         }}
         codexLiveAccess={codexLiveAccess()}
         liveVoiceAccount={liveVoiceAccount()}

@@ -175,6 +175,7 @@ import {
 } from "./agent-dock-decoding";
 import { decodeScopedAgentEvent } from "./agent-event-decoding";
 import {
+  decodeAccountServiceCheck,
   decodeAccountServiceSettings,
   decodeAccountSessions,
   decodeAgentDefaults,
@@ -1157,6 +1158,7 @@ const codebotApi: CodeBotDesktopApi = {
     cancelSignIn: decodeCentralAuthState,
     getServiceSettings: decodeAccountServiceSettings,
     setServiceUrl: decodeAccountServiceSettings,
+    checkServiceUrl: decodeAccountServiceCheck,
     updateName: decodeCentralAuthState,
     updateAvatar: decodeCentralAuthState,
     updateChatColor: decodeCentralAuthState,

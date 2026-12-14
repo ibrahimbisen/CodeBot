@@ -1,8 +1,9 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { AccountServiceCheck } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 import { app, net } from "electron";
-import { ACCOUNT_SERVICE_FILE, AccountServiceSettingsStore } from "./account-service-settings";
+import { ACCOUNT_SERVICE_FILE, AccountServiceSettingsStore, checkAccountService } from "./account-service-settings";
 import { CentralAuthManager } from "./central-auth-manager";
 import type { CompanySignInBrowser } from "./company-sign-in-browser";
 import {
@@ -54,6 +55,10 @@ export function accountServiceSettingsStore(): AccountServiceSettingsStore {
     process.env.CODEBOT_AUTH_API_URL,
   );
   return accountServiceSettings;
+}
+
+export function checkAccountServiceAddress(input: string): Promise<AccountServiceCheck> {
+  return checkAccountService(input, accountServiceFetch);
 }
 
 function configuredAccountServiceUrl(): string | null {

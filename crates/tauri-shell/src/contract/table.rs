@@ -314,6 +314,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "auth:accept-owner-transfer", kind: Request, scope: None },
     Endpoint { channel: "auth:cancel-mobile-connect", kind: Request, scope: None },
     Endpoint { channel: "auth:cancel-sign-in", kind: Request, scope: None },
+    Endpoint { channel: "auth:check-service-url", kind: Request, scope: None },
     Endpoint { channel: "auth:company-sign-in:cancel-test", kind: Request, scope: None },
     Endpoint { channel: "auth:company-sign-in:create-scim-token", kind: Request, scope: None },
     Endpoint { channel: "auth:company-sign-in:get", kind: Request, scope: None },

@@ -1,10 +1,14 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AccountServiceSettings } from "@codebot/contracts/ipc";
-import { isDynamicRecord, isString } from "@codebot/contracts/runtime-values";
+import type { AccountServiceCheck, AccountServiceSettings } from "@codebot/contracts/ipc";
+import { type DynamicRecord, isDynamicRecord, isString } from "@codebot/contracts/runtime-values";
 import { sourceText } from "@codebot/i18n/source";
 
 export const ACCOUNT_SERVICE_FILE = "codebot-account-service-v1.json";
+const ACCOUNT_SERVICE_CHECK_TIMEOUT_MS = 10_000;
+const PROVIDER_NAME_LIMIT = 60;
+
+type AccountServiceFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 function normalizeAccountServiceUrl(value: string): string {
   let url: URL;
@@ -19,6 +23,49 @@ function normalizeAccountServiceUrl(value: string): string {
     throw new Error(sourceText("error.auth.accountServiceUrlInvalid"));
   }
   return url.origin;
+}
+
+export function accountServiceAddressUrl(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed.includes("://")) return normalizeAccountServiceUrl(trimmed);
+  const invalid = () => new Error(sourceText("error.auth.accountServiceAddressInvalid"));
+  if (trimmed === "") throw invalid();
+  try {
+    return normalizeAccountServiceUrl(`https://${trimmed}`);
+  } catch {
+    throw invalid();
+  }
+}
+
+async function readServiceJson(fetcher: AccountServiceFetch, url: string): Promise<DynamicRecord | null> {
+  try {
+    const response = await fetcher(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(ACCOUNT_SERVICE_CHECK_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    const body = await response.json();
+    return isDynamicRecord(body) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+function serviceProviderName(body: DynamicRecord | null): string | null {
+  if (body === null || !isDynamicRecord(body.login)) return null;
+  const name = body.login.providerName;
+  if (!isString(name)) return null;
+  const trimmed = name.trim();
+  return trimmed !== "" && trimmed.length <= PROVIDER_NAME_LIMIT ? trimmed : null;
+}
+
+export async function checkAccountService(input: string, fetcher: AccountServiceFetch): Promise<AccountServiceCheck> {
+  const url = accountServiceAddressUrl(input);
+  const providerName = serviceProviderName(await readServiceJson(fetcher, new URL("/v1/auth/config", url).href));
+  if (providerName !== null) return { url, providerName };
+  const live = await readServiceJson(fetcher, new URL("/health/live", url).href);
+  if (live?.status === "ok") return { url, providerName: null };
+  throw new Error(sourceText("error.auth.accountServiceNotFound"));
 }
 
 function readStoredUrl(path: string): string | null {

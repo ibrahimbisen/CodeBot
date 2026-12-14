@@ -22,6 +22,7 @@ pub mod remote_records;
 pub mod remote_ticket;
 pub mod rpc;
 pub mod service;
+pub mod service_check;
 pub mod settings;
 pub mod sign_in;
 pub mod texts;
@@ -129,6 +130,7 @@ pub type Emitter = Arc<dyn Fn(&str, Value) + Send + Sync>;
 /// The account of the app: the settings store, the manager, the host port and the event sink of the renderer.
 pub struct Account {
     settings: SettingsStore,
+    transport: Arc<dyn Transport>,
     central_auth: CentralAuth,
     browser: Arc<Browser>,
     host: Mutex<Arc<dyn AccountHost>>,
@@ -150,7 +152,8 @@ impl Account {
         });
         let cipher = config.cipher.unwrap_or_else(|| Arc::new(AppSessionCipher::new(&config.user_data)));
         let transport = config.transport.unwrap_or_else(|| Arc::new(HttpTransport::new()));
-        let mut options = Options::new(config.user_data.join(central_auth::CENTRAL_AUTH_FILE), cipher, transport);
+        let mut options =
+            Options::new(config.user_data.join(central_auth::CENTRAL_AUTH_FILE), cipher, Arc::clone(&transport));
         options.api_url = api_url;
         let central_auth = CentralAuth::new(options);
         let browser = Arc::new(Browser { opener: Mutex::new(None), page_file: config.sign_in_page_file });
@@ -182,6 +185,7 @@ impl Account {
         Arc::new(Self {
             profile_refresh,
             settings,
+            transport,
             central_auth,
             browser,
             host: Mutex::new(Arc::new(NoHost)),
@@ -214,6 +218,10 @@ impl Account {
     /// The profile refresh while the main window has the focus (`mainWindow.on("focus" | "blur")`).
     pub fn profile_refresh(&self) -> &profile_refresh::ProfileRefresh {
         &self.profile_refresh
+    }
+
+    pub fn transport(&self) -> &Arc<dyn Transport> {
+        &self.transport
     }
 
     pub fn settings(&self) -> &SettingsStore {

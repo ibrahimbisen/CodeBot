@@ -151,6 +151,7 @@ import type {
   UpdateAgentInput,
 } from "./ipc-agents";
 import type {
+  AccountServiceCheck,
   AccountServiceSettings,
   AppInfo,
   AppSetupState,
@@ -1647,6 +1648,7 @@ export const IPC_ENDPOINTS = {
     cancelSignIn: request<undefined, CentralAuthState>()("auth:cancel-sign-in"),
     getServiceSettings: request<undefined, AccountServiceSettings>()("auth:get-service-settings"),
     setServiceUrl: request<string | null, AccountServiceSettings>()("auth:set-service-url"),
+    checkServiceUrl: request<string, AccountServiceCheck>()("auth:check-service-url"),
     updateName: request<string, CentralAuthState>()("auth:update-name"),
     updateAvatar: request<AvatarImageInput | null, CentralAuthState>()("auth:update-avatar"),
     updateChatColor: request<AvatarColor | null, CentralAuthState>()("auth:update-chat-color"),

@@ -27,6 +27,7 @@ pub const GROUP: Group = Group {
         "auth:cancel-sign-in",
         "auth:get-service-settings",
         "auth:set-service-url",
+        "auth:check-service-url",
         "auth:update-name",
         "auth:update-avatar",
         "auth:update-chat-color",

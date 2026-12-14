@@ -684,6 +684,17 @@
   color: var(--codebot-danger);
 }
 
+.account-service-address::placeholder {
+  color: var(--codebot-text-muted);
+}
+
+.account-service-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--codebot-space-2);
+}
+
 .settings-identity-name-row.ui-item,
 .settings-identity-image-row.ui-item {
   min-height: 72px;

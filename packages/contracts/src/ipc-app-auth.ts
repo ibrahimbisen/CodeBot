@@ -282,6 +282,11 @@ export interface AccountServiceSettings {
   fixedByEnvironment: boolean;
 }
 
+export interface AccountServiceCheck {
+  url: string;
+  providerName: string | null;
+}
+
 export const LOCAL_PROFILE_USER: CentralAuthUser = {
   id: "local-profile",
   email: "",

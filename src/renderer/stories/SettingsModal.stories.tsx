@@ -1,5 +1,7 @@
 import type {
+  AccountServiceCheck,
   AvatarImageInput,
+  CentralAuthState,
   CentralAuthUser,
   MobileConnectedDevice,
   ServerSummary,
@@ -7,17 +9,20 @@ import type {
 } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 import { Button, Toaster, toast } from "@codebot/ui";
+import type { AccountServiceModel } from "@codebot/ui/features/settings/AccountServiceCard";
 import { DEFAULT_GENERAL_SETTINGS, type GeneralSettingsValue } from "@codebot/ui/features/settings/app-settings";
 import { createSignal, onCleanup } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { ServerSettingsProvider } from "../src/features/servers/server-settings";
 import { SettingsModal } from "../src/features/settings/SettingsModal";
 import type { SettingsTab } from "../src/features/settings/settings-tabs";
 import type { CodexLiveAccess } from "../src/features/speech/codex-live-access";
+import { WindowPageProvider } from "../src/features/window/window-page-context";
 import { LayoutProvider } from "../src/layout";
-import { PlatformProvider } from "../src/platform";
 import { STORY_AGENTS, STORY_SERVERS } from "../src/preview/fixtures";
 import type { MockVoiceOptions } from "../src/preview/mock-voice";
+import { StoryAppProviders } from "./conversation-story-support";
 import { createMockCodeBot } from "./mock-codebot";
 import { SettingsPageStory } from "./settings-page-story";
 import { previewStorySoundSettings } from "./sound-feedback-fixture";
@@ -78,6 +83,58 @@ function storyInitialUpdateStatus(props: {
   return storyUpdateStatus;
 }
 
+type AccountServiceStoryState = "empty" | "checking" | "error" | "found" | "waiting" | "signedIn";
+
+const STORY_SERVICE_URL = "https://account.example.com";
+const STORY_SIGN_IN_DELAY_MS = 2_500;
+const STORY_CHECK_DELAY_MS = 900;
+
+function storyServiceCheck(story: AccountServiceStoryState, address: string): Promise<AccountServiceCheck> {
+  if (story === "checking") return new Promise(() => undefined);
+  if (story === "error") return Promise.reject(new Error(sourceText("error.auth.accountServiceNotFound")));
+  const trimmed = address.trim();
+  const url = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`).origin;
+  return new Promise((resolve) =>
+    window.setTimeout(() => resolve({ url, providerName: "Nextcloud" }), STORY_CHECK_DELAY_MS),
+  );
+}
+
+function storyInitialServiceState(story: AccountServiceStoryState): CentralAuthState {
+  if (story === "signedIn") return { status: "signed_in", user: storyAccount };
+  if (story === "waiting") return { status: "browser_sign_in" };
+  return { status: "signed_out" };
+}
+
+function createStoryAccountService(story: AccountServiceStoryState): () => AccountServiceModel {
+  const [state, setState] = createSignal<CentralAuthState>(storyInitialServiceState(story));
+  const [url, setUrl] = createSignal<string | null>(story === "empty" ? null : STORY_SERVICE_URL);
+  let signInTimer: number | undefined;
+  onCleanup(() => window.clearTimeout(signInTimer));
+  return () => ({
+    state: state(),
+    settings: { url: url(), fixedByEnvironment: false },
+    onSaveUrl: async (next) => {
+      setUrl(next);
+    },
+    onCheckUrl: (address) => storyServiceCheck(story, address),
+    onSignIn: async () => {
+      setState({ status: "browser_sign_in" });
+      window.clearTimeout(signInTimer);
+      signInTimer = window.setTimeout(
+        () => setState({ status: "signed_in", user: storyAccount }),
+        STORY_SIGN_IN_DELAY_MS,
+      );
+    },
+    onCancelSignIn: async () => {
+      window.clearTimeout(signInTimer);
+      setState({ status: "signed_out" });
+    },
+    onSignOut: async () => {
+      setState({ status: "signed_out" });
+    },
+  });
+}
+
 const storyAgentDock = {
   server: { id: STORY_SERVERS[0].id, name: STORY_SERVERS[0].name },
   agents: STORY_AGENTS,
@@ -94,6 +151,7 @@ function SettingsModalStory(props: {
   voice?: MockVoiceOptions;
   codexLiveAccess?: CodexLiveAccess;
   agentDock?: boolean;
+  accountService?: AccountServiceStoryState;
 }) {
   const previousApi = window.codebot;
   const mock = createMockCodeBot(props.voice);
@@ -104,6 +162,7 @@ function SettingsModalStory(props: {
     if (window.codebot === mock.api) window.codebot = previousApi;
   });
   const [open, setOpen] = createSignal(props.initialOpen);
+  const accountService = props.accountService ? createStoryAccountService(props.accountService) : null;
   const [value, setValue] = createSignal({ ...storyGeneralSettings });
   const [updateStatus, setUpdateStatus] = createSignal<UpdateStatus>(storyInitialUpdateStatus(props));
   const [account, setAccount] = createSignal<CentralAuthUser>({ ...storyAccount });
@@ -175,76 +234,81 @@ function SettingsModalStory(props: {
   }
 
   return (
-    <PlatformProvider>
-      <LayoutProvider>
-        <SettingsPageStory
-          title="Settings"
-          controls={
-            <Button variant="outline" type="button" onClick={() => setOpen(true)}>
-              Open settings
-            </Button>
-          }
-          onEscape={() => setOpen(false)}
-        >
-          {(page) => (
-            <SettingsModal
-              page={page()}
-              initialTab={props.initialTab}
-              openTab={props.openTab}
-              codexLiveAccess={props.codexLiveAccess}
-              onConnectCodex={() => setOpen(false)}
-              open={open()}
-              value={value()}
-              onValueChange={(next) => {
-                previewStorySoundSettings(value(), next);
-                setValue(next);
-              }}
-              appInfo={storyAppInfo}
-              servers={servers()}
-              onSetServerNotificationLevel={async (serverId, level) =>
-                updateServer(serverId, { notificationLevel: level })
+    <StoryAppProviders>
+      <ServerSettingsProvider>
+        <WindowPageProvider>
+          <LayoutProvider>
+            <SettingsPageStory
+              title="Settings"
+              controls={
+                <Button variant="outline" type="button" onClick={() => setOpen(true)}>
+                  Open settings
+                </Button>
               }
-              onSetServerMuted={async (serverId, muted, durationMs) =>
-                updateServer(serverId, {
-                  notificationsMuted: muted,
-                  notificationsMutedUntil: muted && durationMs !== undefined ? Date.now() + durationMs : null,
-                })
-              }
-              updateStatus={updateStatus()}
-              onCancelScheduledRestart={async () => {
-                const { scheduledRestart: _cancelled, ...rest } = updateStatus();
-                setUpdateStatus(rest);
-              }}
-              account={account()}
-              onUpdateAccountName={updateAccountName}
-              onUpdateAccountAvatar={updateAccountAvatar}
-              onSetChatColor={async (chatColor) => {
-                setAccount((current) => ({ ...current, chatColor }));
-              }}
-              onCreateMobileConnect={createMobileConnect}
-              onCancelMobileConnect={async () => {
-                window.clearTimeout(scanTimer);
-                await mock.api.auth.cancelMobileConnect();
-              }}
-              onGetMobileConnectLink={mock.api.auth.getMobileConnectLink}
-              onCreateMobileConnectLink={mock.api.auth.createMobileConnectLink}
-              onRevokeMobileConnectLink={mock.api.auth.revokeMobileConnectLink}
-              onListMobileConnectedDevices={async () => mobileDevices()}
-              onListAccountSessions={mock.api.auth.listAccountSessions}
-              onRevokeAccountSession={mock.api.auth.revokeAccountSession}
-              onRevokeMobileConnectedDevice={async (sessionId) => {
-                setMobileDevices((current) => current.filter((device) => device.sessionId !== sessionId));
-              }}
-              onGetRemoteNetworkRoute={mock.api.getRemoteNetworkRoute}
-              onSetRemoteNetworkRoute={(route) => mock.api.setRemoteNetworkRoute({ route })}
-              onUpdateAction={runUpdateAction}
-              agentDock={props.agentDock ? storyAgentDock : undefined}
-            />
-          )}
-        </SettingsPageStory>
-      </LayoutProvider>
-      <Toaster />
-    </PlatformProvider>
+              onEscape={() => setOpen(false)}
+            >
+              {(page) => (
+                <SettingsModal
+                  page={page()}
+                  initialTab={props.initialTab}
+                  openTab={props.openTab}
+                  codexLiveAccess={props.codexLiveAccess}
+                  onConnectCodex={() => setOpen(false)}
+                  open={open()}
+                  value={value()}
+                  onValueChange={(next) => {
+                    previewStorySoundSettings(value(), next);
+                    setValue(next);
+                  }}
+                  appInfo={storyAppInfo}
+                  servers={servers()}
+                  onSetServerNotificationLevel={async (serverId, level) =>
+                    updateServer(serverId, { notificationLevel: level })
+                  }
+                  onSetServerMuted={async (serverId, muted, durationMs) =>
+                    updateServer(serverId, {
+                      notificationsMuted: muted,
+                      notificationsMutedUntil: muted && durationMs !== undefined ? Date.now() + durationMs : null,
+                    })
+                  }
+                  updateStatus={updateStatus()}
+                  onCancelScheduledRestart={async () => {
+                    const { scheduledRestart: _cancelled, ...rest } = updateStatus();
+                    setUpdateStatus(rest);
+                  }}
+                  account={account()}
+                  onUpdateAccountName={updateAccountName}
+                  onUpdateAccountAvatar={updateAccountAvatar}
+                  onSetChatColor={async (chatColor) => {
+                    setAccount((current) => ({ ...current, chatColor }));
+                  }}
+                  onCreateMobileConnect={createMobileConnect}
+                  onCancelMobileConnect={async () => {
+                    window.clearTimeout(scanTimer);
+                    await mock.api.auth.cancelMobileConnect();
+                  }}
+                  onGetMobileConnectLink={mock.api.auth.getMobileConnectLink}
+                  onCreateMobileConnectLink={mock.api.auth.createMobileConnectLink}
+                  onRevokeMobileConnectLink={mock.api.auth.revokeMobileConnectLink}
+                  onListMobileConnectedDevices={async () => mobileDevices()}
+                  onListAccountSessions={mock.api.auth.listAccountSessions}
+                  onRevokeAccountSession={mock.api.auth.revokeAccountSession}
+                  onRevokeMobileConnectedDevice={async (sessionId) => {
+                    setMobileDevices((current) => current.filter((device) => device.sessionId !== sessionId));
+                  }}
+                  onGetRemoteNetworkRoute={mock.api.getRemoteNetworkRoute}
+                  onSetRemoteNetworkRoute={(route) => mock.api.setRemoteNetworkRoute({ route })}
+                  onUpdateAction={runUpdateAction}
+                  agentDock={props.agentDock ? storyAgentDock : undefined}
+                  accountService={accountService?.()}
+                />
+              )}
+            </SettingsPageStory>
+          </LayoutProvider>
+          <Toaster />
+        </WindowPageProvider>
+      </ServerSettingsProvider>
+    </StoryAppProviders>
   );
 }
 
@@ -304,6 +368,30 @@ export const Narrow: Story = {
 
 export const Profile: Story = {
   render: () => <SettingsModalStory initialOpen initialTab="profile" />,
+};
+
+export const AccountServiceEmpty: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="empty" />,
+};
+
+export const AccountServiceChecking: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="checking" />,
+};
+
+export const AccountServiceError: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="error" />,
+};
+
+export const AccountServiceFound: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="found" />,
+};
+
+export const AccountServiceWaiting: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="waiting" />,
+};
+
+export const AccountServiceSignedIn: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="signedIn" />,
 };
 
 export const Notifications: Story = {

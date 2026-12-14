@@ -218,6 +218,7 @@ const Auth = createSimpleContext({
       signIn,
       cancelSignIn,
       setServiceUrl,
+      checkServiceUrl: (address: string) => accountPort().auth.checkServiceUrl(address),
       serviceSettings,
       retryCentralAccount,
       logoutCentralAccount,

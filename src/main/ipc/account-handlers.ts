@@ -2,7 +2,7 @@ import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import { LOCAL_SERVER_ID, type TestCompanySignInInput } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 import { runCauseEffect } from "../../backend/effect-boundary";
-import { accountServiceSettingsStore } from "../account-service-access";
+import { accountServiceSettingsStore, checkAccountServiceAddress } from "../account-service-access";
 import type { CentralAuthManager } from "../central-auth-manager";
 import type { HostService } from "../host-service";
 import { createHostedMobileConnect, createHostedMobileConnectLink } from "../mobile-connect-host";
@@ -42,6 +42,10 @@ export function accountIpcHandlers({
           await runCauseEffect(centralAuth.setApiUrl(settings.url));
           return settings;
         },
+      ),
+      checkServiceUrl: payloadHandler(
+        (input: unknown) => requireString(input, "url", INPUT_LIMITS.browserUrl),
+        (url) => checkAccountServiceAddress(url),
       ),
       updateName: payloadHandler(parseProfileName, (name) => runCauseEffect(centralAuth.updateName(name))),
       updateAvatar: payloadHandler(parseAvatarImage, (parsed) => runCauseEffect(centralAuth.updateAvatar(parsed))),

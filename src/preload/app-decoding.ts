@@ -1,5 +1,6 @@
 import { isAgentTemplateId } from "@codebot/contracts/agent-template-links";
 import {
+  type AccountServiceCheck,
   type AccountServiceSettings,
   type AccountSession,
   AGENT_DEFAULT_KEYS,
@@ -310,6 +311,15 @@ export function decodeAccountServiceSettings(value: unknown): AccountServiceSett
   const url = settings.url;
   if (url !== null && !isString(url)) throw new Error("Invalid account service address.");
   return { url, fixedByEnvironment: requiredBoolean(settings, "fixedByEnvironment") };
+}
+
+export function decodeAccountServiceCheck(value: unknown): AccountServiceCheck {
+  const check = decodeRecord(value, "account service check");
+  const providerName = check.providerName;
+  if (!isString(check.url) || (providerName !== null && !isString(providerName))) {
+    throw new Error("Invalid account service check.");
+  }
+  return { url: check.url, providerName };
 }
 
 export function decodeCentralAuthState(value: unknown): CentralAuthState {
