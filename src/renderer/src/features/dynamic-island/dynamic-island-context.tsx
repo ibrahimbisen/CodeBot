@@ -1,4 +1,4 @@
-import { isDynamicIslandServerVisible } from "@codebot/contracts/ipc";
+import { type DynamicIslandPresentation, isDynamicIslandServerVisible } from "@codebot/contracts/ipc";
 import { DynamicIslandCoordinator } from "@codebot/team-client/dynamic-island-coordinator";
 import type { DynamicIslandText } from "@codebot/team-client/dynamic-island-presentation";
 import { currentText } from "@codebot/ui/text";
@@ -61,7 +61,7 @@ const DynamicIsland = createSimpleContext({
         presentationScheduled = false;
         publishTimer = undefined;
         lastPublishedAt = performance.now();
-        const presentation = coordinator.presentation(serverOrder(), { board: true });
+        const presentation = withoutReplies(coordinator.presentation(serverOrder(), { board: true }));
         const serialized = JSON.stringify(presentation);
         if (serialized === publishedPresentation) return;
         publishedPresentation = serialized;
@@ -133,6 +133,17 @@ const DynamicIsland = createSimpleContext({
 
 export const DynamicIslandProvider = DynamicIsland.provider;
 export const useDynamicIsland = DynamicIsland.use;
+
+/** The Mac island shows only current work and requests. Unread replies stay in the sidebar. */
+function withoutReplies(presentation: DynamicIslandPresentation): DynamicIslandPresentation {
+  const board = presentation.board ? { ...presentation.board, replies: [] } : undefined;
+  if (presentation.mode === "message") {
+    return board
+      ? { serverId: presentation.serverId, mode: "idle", board }
+      : { serverId: presentation.serverId, mode: "idle" };
+  }
+  return board ? { ...presentation, board } : presentation;
+}
 
 function islandText(): DynamicIslandText {
   const { t, errorMessage } = currentText();
