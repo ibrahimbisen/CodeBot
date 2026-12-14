@@ -250,6 +250,7 @@ export interface ConversationProps {
   onDeleteAgentHistory?: (() => Promise<void>) | undefined;
   onDeleteAgent?: ((agentId: string) => Promise<void>) | undefined;
   onCompactAgentContext?: (() => Promise<void>) | undefined;
+  onChangeContextLimit?: (() => void) | undefined;
   onRespondToBrowserTakeover: (decision: "complete" | "cancel", options?: PromptAnswerOptions) => Promise<boolean>;
   onCancelQueuedMessage: (deliveryId: string, recipientAgentId?: string) => void;
   onCancelWait?: ((waitId: string) => void) | undefined;

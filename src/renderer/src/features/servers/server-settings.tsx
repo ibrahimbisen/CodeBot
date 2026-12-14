@@ -1,5 +1,6 @@
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import type {
+  AgentProviderId,
   AvatarImageInput,
   CentralAuthUser,
   InviteSummary,
@@ -47,6 +48,7 @@ const ServerSettings = createSimpleContext({
     const [serverSettingsShownSection, setServerSettingsShownSection] = createSignal<ServerSettingsSection | null>(
       null,
     );
+    const [serverSettingsProvider, setServerSettingsProvider] = createSignal<AgentProviderId | null>(null);
     const [serverSettingsOpen, setServerSettingsOpen] = createSignal(false);
     const [serverSettingsOpenRequest, setServerSettingsOpenRequest] = createSignal(0);
     const [serverSettingsMembers, setServerSettingsMembers] = createSignal<TeamPresenceMember[]>([]);
@@ -151,9 +153,11 @@ const ServerSettings = createSimpleContext({
       serverId: string,
       trigger: HTMLElement | null,
       section: ServerSettingsSection | null = null,
+      provider: AgentProviderId | null = null,
     ): void {
       serverSettingsRequest += 1;
       setServerSettingsSection(section);
+      setServerSettingsProvider(section === "providers" ? provider : null);
       serverSettingsRestoreTarget = trigger;
       setServerSettingsTargetId(serverId);
       setServerSettingsOpen(true);
@@ -431,6 +435,7 @@ const ServerSettings = createSimpleContext({
     return {
       serverSettingsTarget,
       serverSettingsSection,
+      serverSettingsProvider,
       serverSettingsShownSection,
       setServerSettingsShownSection,
       serverSettingsOpen,

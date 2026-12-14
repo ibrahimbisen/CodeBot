@@ -62,6 +62,7 @@ import {
   type ProviderModelVisibilityControl,
   type ProviderPromptCache,
   type ProviderSettingsDetail,
+  type ProviderSettingsOpenRequest,
   ProviderSettingsPage,
 } from "@codebot/ui/features/settings/ProviderSettingsPage";
 import { useText } from "@codebot/ui/text";
@@ -128,6 +129,7 @@ interface ProviderSettingsSectionProps {
   instances?: ((provider: AgentProviderId) => ProviderInstanceControl | undefined) | undefined;
   modelVisibility?: ((provider: AgentProviderId) => ProviderModelVisibilityControl) | undefined;
   openCodeServer?: OpenCodeServerControl | undefined;
+  openRequest?: ProviderSettingsOpenRequest | undefined;
 }
 
 function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
@@ -304,6 +306,7 @@ function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
         instances={props.instances}
         modelVisibility={props.modelVisibility}
         openCodeServer={props.openCodeServer}
+        openRequest={props.openRequest}
         footer={
           <>
             <Show when={props.providerDetection}>
@@ -549,6 +552,7 @@ export function HostProviderSettingsPanel(
     modelVisibility?: ProviderModelVisibilitySource | undefined;
     hostDefaultProvider?: HostDefaultProviderSource | undefined;
     openCodeServer?: boolean | undefined;
+    openRequest?: ProviderSettingsOpenRequest | undefined;
   },
 ) {
   const hostDefaultProvider = createHostDefaultProvider(() => props.hostDefaultProvider);
@@ -657,6 +661,7 @@ export function HostProviderSettingsPanel(
         instances={instances()}
         modelVisibility={modelVisibility()}
         openCodeServer={openCodeServer()}
+        openRequest={props.openRequest}
         detectionSettings={
           <Show when={props.detectionSettings}>
             {(value) => (

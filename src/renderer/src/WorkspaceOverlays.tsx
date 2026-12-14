@@ -427,6 +427,7 @@ function ServerSettings() {
     openServerSettings,
     serverSettingsTarget,
     serverSettingsSection,
+    serverSettingsProvider,
     setServerSettingsShownSection,
     serverSettingsOpenRequest,
     serverSettingsOpen,
@@ -752,6 +753,7 @@ function ServerSettings() {
           agentDefaults={{ listAgents: () => appPort().agent.listAgents(server().id) }}
           initialSection={serverSettingsSection()}
           initialSectionRequest={serverSettingsOpenRequest()}
+          initialProvider={serverSettingsProvider()}
           onSectionChange={setServerSettingsShownSection}
           agentImport={
             serverSupportsCapability(server(), "agent-import-v1")

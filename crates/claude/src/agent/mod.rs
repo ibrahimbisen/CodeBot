@@ -331,6 +331,7 @@ pub(crate) struct Runtime {
     pub resumed_usage: bool,
     pub request_usage: Vec<(String, String, Value)>,
     pub context_request: u64,
+    pub context_limit: Option<f64>,
     pub compacting: bool,
     pub config: ThreadConfig,
     pub applied_effort: Option<String>,
@@ -514,6 +515,12 @@ fn j(value: Value) -> J {
 
 fn obj(entries: Vec<(&str, J)>) -> J {
     J::Obj(entries.into_iter().map(|(key, value)| (key.to_string(), value)).collect())
+}
+
+fn context_limit(environment: &[(String, String)]) -> Option<f64> {
+    env_get(environment, "CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|tokens| tokens.is_finite() && *tokens > 0.0)
 }
 
 pub(crate) struct ThreadPlan {
@@ -1034,6 +1041,7 @@ impl ClaudeAgentClient {
                 resumed_usage: resume,
                 request_usage: Vec::new(),
                 context_request: 0,
+                context_limit: context_limit(&plan.process_env),
                 compacting: false,
                 applied_effort: plan.applied_effort,
                 applied_ultracode: plan.ultracode,

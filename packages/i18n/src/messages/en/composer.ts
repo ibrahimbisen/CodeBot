@@ -158,6 +158,7 @@ export const messages = defineMessages("composer", {
   "composer.context.percent": "{percent} full",
   "composer.context.tokens": "{used} of {total} tokens",
   "composer.context.tokensEstimated": "Estimated: {used} of {total} tokens",
+  "composer.context.changeLimit": "Change limit",
   "composer.context.breakdown": "What fills the context",
   "composer.context.category.systemPrompt": "System prompt",
   "composer.context.category.memoryFiles": "Memory files",

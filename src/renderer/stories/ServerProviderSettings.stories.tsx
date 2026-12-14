@@ -260,6 +260,7 @@ const providerUpdateRuntimeStatuses: ProviderRuntimeSnapshot["providers"] = {
 };
 
 function ServerProvidersStory(props: {
+  initialProvider?: AgentProviderId;
   providerDownloads?: boolean;
   providerUpdate?: boolean;
   providerUpdateFailure?: boolean;
@@ -529,6 +530,7 @@ function ServerProvidersStory(props: {
             onOpenScreenRecordingSettings={fn(async () => undefined)}
             onRecheckScreenRecording={fn(async () => undefined)}
             initialSection="providers"
+            initialProvider={props.initialProvider}
             hostPromptCacheTtl={{}}
             claudeUserSetup={{}}
             claudeChrome={{}}
@@ -568,6 +570,10 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+export const ClaudeContextLimit: Story = {
+  render: () => <ServerProvidersStory initialProvider="claude" />,
+};
 
 export const AddCustomProvider: Story = {
   render: () => <ServerProvidersStory openCodeInstalled />,

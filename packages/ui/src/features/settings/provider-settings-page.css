@@ -174,3 +174,13 @@
   color: var(--codebot-text-secondary);
   font-size: var(--codebot-text-sm);
 }
+
+.provider-settings-context-limit-form {
+  display: flex;
+  align-items: center;
+  gap: var(--codebot-space-2);
+}
+
+.provider-settings-context-limit-form .ui-input {
+  width: 7rem;
+}

@@ -672,8 +672,9 @@ fn flush_narration(em: &Emitter, rt: &mut Runtime) {
 fn emit_context_usage(em: &Emitter, rt: &Runtime, used: Option<&Value>, window: Option<&Value>, categories: Option<Vec<Value>>) {
     let used_number = used.and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0);
     let window_number = window.and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.0);
-    let (Some(_), Some(_)) = (used_number, window_number) else { return };
-    let mut usage = json!({"last": {"totalTokens": used}, "modelContextWindow": window, "estimated": true});
+    let (Some(_), Some(model_window)) = (used_number, window_number) else { return };
+    let shown_window = rt.context_limit.map_or(model_window, |limit| limit.min(model_window));
+    let mut usage = json!({"last": {"totalTokens": used}, "modelContextWindow": shown_window, "estimated": true});
     if let Some(categories) = categories {
         usage["categories"] = json!(categories);
     }

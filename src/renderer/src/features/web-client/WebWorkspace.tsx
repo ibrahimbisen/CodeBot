@@ -1777,6 +1777,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   };
   const [serverSettingsSection, setServerSettingsSection] = createSignal<ServerSettingsSection | null>(null);
   const [serverSettingsRequest, setServerSettingsRequest] = createSignal(0);
+  const [serverSettingsProvider, setServerSettingsProvider] = createSignal<AgentProviderId | null>(null);
   const [serverSettingsShownSection, setServerSettingsShownSection] = createSignal<ServerSettingsSection | null>(null);
   const [mcpSignInRequest, setMcpSignInRequest] = createSignal<string | null>(null);
   createEffect(marketplaceOpen, (open) => {
@@ -1790,6 +1791,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     serverId: string,
     trigger: HTMLElement | null,
     section: ServerSettingsSection | null = null,
+    provider: AgentProviderId | null = null,
   ): Promise<void> {
     if (server()?.id !== serverId || workspace.state.status !== "online") {
       const host = workspace.state.hosts.find((item) => item.hostId === serverId);
@@ -1799,6 +1801,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       if (server()?.id !== serverId || workspace.state.status !== "online") return;
     }
     setServerSettingsSection(section);
+    setServerSettingsProvider(section === "providers" ? provider : null);
     setServerSettingsRequest((count) => count + 1);
     setMobilePane("conversation");
     setHostPage(null);
@@ -2217,6 +2220,13 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     if (!agent || !compactContext || !workspace.state.capabilities.includes(CONTEXT_COMPACT_CAPABILITY))
       return undefined;
     return () => compactContext(agent.id);
+  });
+  const changeSelectedContextLimit = createMemo(() => {
+    const agent = workspace.selected();
+    const current = server();
+    if (agent?.provider !== "claude" || !current || !serverCanAdminister(current, "claude-compact-window-v1"))
+      return undefined;
+    return () => void openServerSettings(current.id, null, "providers", "claude");
   });
   const [selectedWaits, setSelectedWaits] = createSignal<AgentWaitsSnapshot | null>(null);
   let waitsRequest = 0;
@@ -3338,6 +3348,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                         restoreFocusTarget={serverSettings.restoreTarget()}
                         initialSection={serverSettingsSection()}
                         initialSectionRequest={serverSettingsRequest()}
+                        initialProvider={serverSettingsProvider()}
                         onSectionChange={setServerSettingsShownSection}
                         platform="darwin"
                         remoteDesktopSupported={false}
@@ -3856,6 +3867,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                   onDeleteAgentHistory={deleteSelectedAgentHistory()}
                   onDeleteAgent={agentDeleteAllowed() ? workspace.deleteAgent : undefined}
                   onCompactAgentContext={compactSelectedAgentContext()}
+                  onChangeContextLimit={changeSelectedContextLimit()}
                   contextState={
                     workspace.state.selectedId ? workspace.state.contextStates[workspace.state.selectedId] : undefined
                   }

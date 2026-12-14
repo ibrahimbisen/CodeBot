@@ -61,6 +61,7 @@ function ComposerToolbar(props: {
   usage: ContextUsageView | undefined;
   onStartNewChat?: (() => Promise<void>) | undefined;
   onCompact?: (() => Promise<void>) | undefined;
+  onChangeLimit?: (() => void) | undefined;
 }) {
   return (
     <div class="composer-toolbar">
@@ -74,6 +75,7 @@ function ComposerToolbar(props: {
               usage={usage()}
               newChat={props.onStartNewChat ? { agent: STORY_AGENT, start: props.onStartNewChat } : undefined}
               compact={props.onCompact}
+              changeLimit={props.onChangeLimit}
             />
           )}
         </Show>
@@ -94,6 +96,7 @@ function Composer(props: {
   width?: string;
   onStartNewChat?: (() => Promise<void>) | undefined;
   onCompact?: (() => Promise<void>) | undefined;
+  onChangeLimit?: (() => void) | undefined;
 }) {
   const [draft, setDraft] = createSignal("");
   return (
@@ -112,7 +115,12 @@ function Composer(props: {
             onValueChange={setDraft}
           />
         </div>
-        <ComposerToolbar usage={props.usage} onStartNewChat={props.onStartNewChat} onCompact={props.onCompact} />
+        <ComposerToolbar
+          usage={props.usage}
+          onStartNewChat={props.onStartNewChat}
+          onCompact={props.onCompact}
+          onChangeLimit={props.onChangeLimit}
+        />
       </form>
     </div>
   );
@@ -165,7 +173,7 @@ export const RingStates: Story = {
 
 export const ClaudeEstimate: Story = {
   args: { usage: CLAUDE },
-  render: (args) => <Composer usage={args.usage} />,
+  render: (args) => <Composer usage={args.usage} onStartNewChat={() => Promise.resolve()} onChangeLimit={fn()} />,
 };
 
 export const CodexTotal: Story = {

@@ -1,4 +1,5 @@
 import {
+  type AgentProviderId,
   type AvatarImageInput,
   canAdministerServer,
   type HostStatus,
@@ -167,6 +168,7 @@ export interface ServerSettingsModalProps {
   crm?: CrmHost | undefined;
   initialSection?: ServerSettingsSection | null;
   initialSectionRequest?: number | undefined;
+  initialProvider?: AgentProviderId | null | undefined;
   onSectionChange?: ((section: ServerSettingsSection) => void) | undefined;
   page: SettingsPagePlacement | undefined;
   sectionQuery?: string | undefined;
@@ -599,6 +601,10 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
     },
   );
 
+  const providerOpenRequest = createMemo(() => {
+    const provider = props.open ? props.initialProvider : null;
+    return provider ? { provider, request: props.initialSectionRequest ?? 0 } : undefined;
+  });
   const requestedSection = createMemo(() => (props.open ? availableInitialSection() : null));
   createEffect(
     () => ({ requested: requestedSection(), request: props.initialSectionRequest }),
@@ -885,6 +891,7 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
                   claudeUserSetup={claudeUserSetupSource()}
                   claudeChrome={claudeChromeSource()}
                   claudeCompactWindow={claudeCompactWindowSource()}
+                  openRequest={providerOpenRequest()}
                   providerEnvironment={providerEnvironmentSource()}
                   providerInstances={providerInstanceSource()}
                   modelVisibility={modelVisibilitySource()}

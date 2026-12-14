@@ -302,6 +302,14 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     return () => turnsPort().agent.compactContext(agent.id, server.id);
   });
 
+  const changeContextLimit = createMemo(() => {
+    const agent = activeAgent();
+    const server = activeServer();
+    if (platform.chatWindow || agent?.provider !== "claude" || !server) return undefined;
+    if (!serverCanAdminister(server, "claude-compact-window-v1")) return undefined;
+    return () => openServerSettings(server.id, null, "providers", "claude");
+  });
+
   const compactTaskContext = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
@@ -744,6 +752,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
         onDeleteAgentHistory={deleteActiveAgentHistory()}
         onDeleteAgent={deleteAgentAllowed() ? (agentId) => deleteAgent(agentId) : undefined}
         onCompactAgentContext={compactActiveAgentContext()}
+        onChangeContextLimit={changeContextLimit()}
         onRespondToBrowserTakeover={(decision, options) => respondToBrowserTakeover(decision, openThreadId(), options)}
         onCancelQueuedMessage={cancelQueuedMessage}
         waits={activeWaits()}

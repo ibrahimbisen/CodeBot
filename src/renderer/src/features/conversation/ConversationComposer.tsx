@@ -1218,7 +1218,12 @@ export function ConversationComposer() {
               </Show>
               <Show when={contextUsageView(context())}>
                 {(usage) => (
-                  <ContextUsageMeter newChat={newChat()} compact={props.onCompactAgentContext} usage={usage()} />
+                  <ContextUsageMeter
+                    newChat={newChat()}
+                    compact={props.onCompactAgentContext}
+                    changeLimit={props.onChangeContextLimit}
+                    usage={usage()}
+                  />
                 )}
               </Show>
               <Show when={attachmentBusy() && props.runtime?.cancelImportFiles} keyed>
