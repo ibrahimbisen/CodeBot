@@ -25,6 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use crate::features::window_state::{self, Rect, Screen};
 use crate::shell;
 
+mod agents;
 mod team;
 
 /// The request channels of the groups `browser` (without Picture in Picture) and `browserInput`.
@@ -702,6 +703,10 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
     {
         let changed = codebot_core::channels::host::install_team_browser(context, Arc::new(team::TeamPort(browser.clone())));
         let _ = browser.shared.team.set(changed);
+    }
+    // The agents' browser tools (`codebot_browser`): the agent host reads the browser from the app services.
+    if let Some(core) = app.try_state::<Arc<crate::core::Core>>() {
+        core.app_services().install_browser(Arc::new(agents::AgentPort(browser.clone())));
     }
     tauri::async_runtime::spawn(async move {
         browser.service().await;

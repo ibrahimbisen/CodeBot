@@ -113,6 +113,26 @@ impl ToolEnv for HostEnv {
         self.gate().browser
     }
 
+    /// The `codebot_browser` namespace: the runtime's browser router over the app's browser
+    /// ([`super::browser_ports`]) and the attention registry's browser flows.
+    fn browser_call<'a>(
+        &'a self,
+        _client: &'a dyn ToolClient,
+        request: &'a ToolRequest,
+        primer: &'a codebot_runtime::tools::net::browser::router::BrowserPrimer,
+    ) -> Fut<'a, codebot_runtime::tools::net::NetOutcome> {
+        Box::pin(async move {
+            let router = codebot_runtime::tools::net::browser::router::BrowserRouter::new(
+                Arc::new(super::browser_ports::HostBrowserTools::new(&self.host)),
+                Arc::new(super::browser_ports::AppBrowserPort::new(&self.host)),
+                crate::attention::browser(&self.host),
+                None,
+                primer.clone(),
+            );
+            Ok(router.call(&self.client_id(), &request.to_json(), &request.signal).await)
+        })
+    }
+
     fn emit_error(&self, code: &str, error: &ToolError, agent_id: Option<&str>) {
         let reported = match error {
             ToolError::Failed(message) => ReportedError::error(message.clone(), None),

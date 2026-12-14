@@ -26,6 +26,7 @@
 //!   stays the same when the service is installed, so a dependent can subscribe at its `register`.
 pub mod account;
 pub mod agents;
+pub mod browser;
 pub mod error;
 pub mod events;
 pub mod host;
@@ -37,6 +38,7 @@ pub mod shell;
 pub mod skills;
 
 pub use account::{AuthRequest, CentralAuth, FormField, FormValue, HostSiteCredential, SignedOutAccount};
+pub use browser::{AgentBrowser, AgentBrowserCall, NoAgentBrowser, StepParser};
 pub use agents::{AgentService, RoutineTimerControl, AvatarImage, Cancelled, NotReadyAgents, OpenExternal, Persist, ProviderCliInstall};
 pub use error::ServiceError;
 pub use events::{Events, Subscription};
@@ -60,6 +62,8 @@ struct Slots {
     servers: RwLock<Arc<dyn RemoteServers>>,
     skills: RwLock<Arc<dyn SkillService>>,
     shell: RwLock<Arc<dyn ShellEffects>>,
+    /// The agents' browser (the app shell's; [`NoAgentBrowser`] until it is installed).
+    browser: RwLock<Arc<dyn AgentBrowser>>,
     /// The desktop app that started this process as a local server child (HEADLESS); `None` in the app itself.
     parent: RwLock<Option<Arc<dyn ParentApp>>>,
     agent_events: Arc<Events>,
@@ -94,6 +98,7 @@ impl AppServices {
             servers: RwLock::new(Arc::new(NoRemoteServers)),
             skills: RwLock::new(Arc::new(NotReadySkills)),
             shell: RwLock::new(Arc::new(NoShell)),
+            browser: RwLock::new(Arc::new(NoAgentBrowser)),
             parent: RwLock::new(None),
             agent_events: Arc::default(),
             account_events: Arc::default(),
@@ -131,6 +136,16 @@ impl AppServices {
     /// The shell's effects now (links, clipboard, dialogs; [`ShellEffects`]).
     pub fn shell(&self) -> Arc<dyn ShellEffects> {
         read(&self.0.shell)
+    }
+
+    /// The agents' browser now (`BrowserHost.handleDynamicTool`; [`AgentBrowser`]).
+    pub fn browser(&self) -> Arc<dyn AgentBrowser> {
+        read(&self.0.browser)
+    }
+
+    /// Installs the agents' browser (the app shell, once its browser service exists).
+    pub fn install_browser(&self, browser: Arc<dyn AgentBrowser>) {
+        write(&self.0.browser, browser);
     }
 
     /// Installs the shell's effects (the Tauri shell, once, after the core starts).

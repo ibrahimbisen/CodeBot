@@ -7,9 +7,11 @@
 //! from the state file gets its page when it is used (`#wake`). The TS app keeps a hosted tab's loading state and
 //! history in a blank Electron view; here they come from the page itself (`Page.frameStartedLoading`,
 //! `Page.frameStoppedLoading`, `Page.getNavigationHistory`), as the Electron view reports them for its own pages.
+pub mod agent;
 pub mod inputs;
 pub mod pane;
 pub mod remote;
+pub mod script;
 pub mod sessions;
 pub mod state;
 pub mod text;
@@ -1018,6 +1020,11 @@ impl BrowserApp {
 
     /// `open`: a new tab of the person (`userOpened`) at this address, shown in the panel.
     pub async fn open(&self, input: OpenInput) -> AppResult<Value> {
+        self.open_tab(input, true).await
+    }
+
+    /// `#open`: a new tab at this address; an agent's tab (`user_opened` false) is shown in the panel too.
+    async fn open_tab(&self, input: OpenInput, user_opened: bool) -> AppResult<Value> {
         self.require_enabled()?;
         let has_capacity = lock(&self.state).owned(&input.owner_thread_id, &input.owner_agent_id) < BROWSER_TABS_LIMIT;
         if !has_capacity {
@@ -1031,7 +1038,7 @@ impl BrowserApp {
         };
         self.require_enabled()?;
         let mut tab = AppTab::new(random_uuid(), url.clone(), input.owner_thread_id.clone(), input.owner_agent_id.clone());
-        tab.user_opened = true;
+        tab.user_opened = user_opened;
         (tab.agent_session, tab.profile) = sessions::stored_fields(session.as_ref());
         let host_id = self.open_host_tab(session.as_ref(), self.host_params(&tab)).await?;
         let tab_id = tab.id.clone();
