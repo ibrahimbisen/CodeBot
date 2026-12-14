@@ -1,5 +1,5 @@
 import { DEFAULT_REPLY_RULE, PROJECT_LIMITS, type ReplyRuleSettings } from "@codebot/contracts/ipc";
-import { Item, ItemContent, ItemDescription, ItemTitle, toast } from "@codebot/ui";
+import { Item, ItemContent, toast } from "@codebot/ui";
 import { ReplyRuleField } from "@codebot/ui/features/settings/ReplyRuleField";
 import { useText } from "@codebot/ui/text";
 import { createSignal, onSettled } from "solid-js";
@@ -29,9 +29,9 @@ export function ReplyRuleSetting() {
   return (
     <Item data-settings-row="reply.rule.title" class="settings-modal-row reply-rule-row">
       <ItemContent>
-        <ItemTitle>{t("reply.rule.title")}</ItemTitle>
-        <ItemDescription>{t("reply.rule.description")}</ItemDescription>
         <ReplyRuleField
+          title={t("reply.rule.title")}
+          description={t("reply.rule.description")}
           value={settings().rule}
           defaultRule={DEFAULT_REPLY_RULE}
           maxLength={PROJECT_LIMITS.replyRule}

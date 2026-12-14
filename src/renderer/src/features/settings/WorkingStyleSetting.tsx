@@ -1,6 +1,6 @@
 import { DEFAULT_WORKING_STYLE, WORKING_STYLE_LIMIT, type WorkingStyleSettings } from "@codebot/contracts/ipc";
 import { WORKING_STYLE_CAPABILITY } from "@codebot/contracts/team-protocol/working-style-v1";
-import { Item, ItemContent, ItemDescription, ItemTitle, toast } from "@codebot/ui";
+import { Item, ItemContent, toast } from "@codebot/ui";
 import { ReplyRuleField } from "@codebot/ui/features/settings/ReplyRuleField";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
@@ -48,9 +48,9 @@ export function WorkingStyleSetting() {
     <Show when={serverId() !== undefined}>
       <Item data-settings-row="reply.style.title" class="settings-modal-row reply-rule-row">
         <ItemContent>
-          <ItemTitle>{t("reply.style.title")}</ItemTitle>
-          <ItemDescription>{t("reply.style.description")}</ItemDescription>
           <ReplyRuleField
+            title={t("reply.style.title")}
+            description={t("reply.style.description")}
             value={settings()?.style ?? null}
             defaultRule={DEFAULT_WORKING_STYLE}
             maxLength={WORKING_STYLE_LIMIT}
