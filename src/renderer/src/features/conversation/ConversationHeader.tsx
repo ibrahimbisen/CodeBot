@@ -15,6 +15,8 @@ import { ThreadHeader } from "@codebot/ui/features/conversation/threads/ThreadHe
 import { DRAFT_THREAD_ID, MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { Show } from "solid-js";
 import { actionToast } from "../../action-toast";
+import { DevServersChip } from "../dev-servers/DevServersChip";
+import { devServersPort } from "../dev-servers/dev-servers-store";
 import { useConversationTerminal, useTerminalToggle } from "../terminal/terminal-scope";
 import { useConversationViewScope } from "./conversation-scope";
 
@@ -51,7 +53,12 @@ export function ConversationHeader() {
     moveThreadToPanel,
     startNewThread,
   } = useConversationViewScope();
-  const terminal = useTerminalToggle(useConversationTerminal());
+  const terminalTarget = useConversationTerminal();
+  const terminal = useTerminalToggle(terminalTarget);
+  const devServersTarget = () => {
+    const target = terminalTarget();
+    return devServersPort() && target?.cwd ? { scope: target.scope, folder: target.cwd } : null;
+  };
   const runningThreads = () => props.threads?.running ?? 0;
   const openMainChat = () => {
     const header = props.threads?.header;
@@ -182,6 +189,11 @@ export function ConversationHeader() {
       }
       pinnedMessages={pinnedMessages()}
       terminal={terminal()}
+      devServers={
+        <Show when={devServersTarget()} keyed>
+          {(target) => <DevServersChip scope={target.scope} folder={target.folder} />}
+        </Show>
+      }
       subagents={props.runningSubagents}
       processes={props.runningProcesses}
       backgroundActivity={props.backgroundActivity}

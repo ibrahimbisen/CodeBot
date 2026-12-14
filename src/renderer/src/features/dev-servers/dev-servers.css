@@ -1,98 +1,207 @@
-.project-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  min-width: 0;
-  border-top: 1px solid var(--codebot-border);
-  background: var(--codebot-bg-sidebar);
-}
-
-.project-actions-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--codebot-space-2);
-  min-width: 0;
-  padding: var(--codebot-space-0-5) var(--codebot-space-2);
-}
-
-.project-actions-scripts,
-.project-actions-servers {
-  display: flex;
-  align-items: center;
-  gap: var(--codebot-space-0-5);
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.project-actions-scripts {
+.dev-server-chip {
+  display: inline-flex;
+  max-width: 220px;
+  height: 28px;
   flex: 0 1 auto;
-}
-
-.project-actions-servers {
-  flex: 1 1 auto;
-  justify-content: flex-end;
-}
-
-.project-actions-script,
-.project-actions-server-name,
-.project-actions-port {
-  flex: 0 0 auto;
-  gap: var(--codebot-space-1);
-}
-
-.project-actions-port {
-  font-family: var(--codebot-font-mono);
-}
-
-.project-actions-server {
-  display: flex;
+  min-width: 0;
   align-items: center;
-  flex: 0 0 auto;
-  gap: var(--codebot-space-0-5);
-  padding-inline-start: var(--codebot-space-1);
-  border-radius: var(--codebot-radius-sm);
+  gap: var(--codebot-space-1-5);
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-pill);
+  background: var(--codebot-bg-overlay);
+  box-shadow: inset 0 1px var(--codebot-hover);
+  padding-block: 0;
+  padding-inline: var(--codebot-space-2) var(--codebot-space-1-5);
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-md);
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition:
+    border-color var(--codebot-duration-hover) ease,
+    background-color var(--codebot-duration-hover) ease,
+    transform var(--codebot-duration-fast) cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.project-actions-dot {
-  width: var(--codebot-space-2);
-  height: var(--codebot-space-2);
+.dev-server-chip:hover,
+.dev-server-chip[aria-expanded="true"] {
+  border-color: var(--codebot-border-strong);
+  background: var(--codebot-bg-surface);
+}
+
+.dev-server-chip:active {
+  transform: scale(0.97);
+}
+
+.dev-server-chip:focus-visible {
+  outline: 1px solid var(--codebot-border-focus);
+  outline-offset: 1px;
+}
+
+.dev-server-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 470;
+  text-overflow: ellipsis;
+}
+
+.dev-server-chip-port,
+.dev-server-chip-more {
+  flex: 0 0 auto;
+  color: var(--codebot-text-secondary);
+  font-family: var(--codebot-font-mono);
+  font-size: var(--codebot-text-sm);
+}
+
+.dev-server-chip-icon {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  color: var(--codebot-text-secondary);
+}
+
+.dev-server-chip-caret {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  color: var(--codebot-text-muted);
+}
+
+.dev-server-dot {
+  width: 7px;
+  height: 7px;
   flex: 0 0 auto;
   border-radius: var(--codebot-radius-pill);
   background: var(--codebot-text-muted);
 }
 
-.project-actions-server[data-status="running"] .project-actions-dot {
+.dev-server-dot[data-status="running"] {
   background: var(--codebot-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--codebot-success) 22%, transparent);
 }
 
-.project-actions-server[data-status="starting"] .project-actions-dot {
+.dev-server-dot[data-status="starting"] {
   background: var(--codebot-warning);
 }
 
-.project-actions-server[data-status="failed"] .project-actions-dot {
+.dev-server-dot[data-status="failed"] {
   background: var(--codebot-danger);
 }
 
-.project-actions-output {
+.ui-popover-menu-surface.dev-servers-popover {
+  display: flex;
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - var(--codebot-space-4)));
+  max-height: min(520px, 76vh);
+  flex-direction: column;
+  overflow: hidden auto;
+  padding-block-end: var(--codebot-space-1);
+  overscroll-behavior: contain;
+}
+
+.dev-servers-heading {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--codebot-space-3) var(--codebot-space-3) var(--codebot-space-1);
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  font-weight: var(--codebot-weight-semibold);
+  line-height: var(--codebot-leading-sm);
+}
+
+.dev-servers-list {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  border-top: 1px solid var(--codebot-border);
-  background: var(--codebot-bg-canvas);
+  gap: var(--codebot-space-0-5);
+  margin: 0;
+  padding: 0 var(--codebot-space-1);
+  list-style: none;
 }
 
-.project-actions-output-bar {
+.dev-servers-item {
   display: flex;
-  align-items: center;
-  gap: var(--codebot-space-1);
-  min-width: 0;
-  padding: var(--codebot-space-0-5) var(--codebot-space-2);
+  flex-direction: column;
+  border-radius: var(--codebot-radius-sm);
 }
 
-.project-actions-output-title {
+.dev-servers-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--codebot-space-1-5);
+  padding: var(--codebot-space-1) var(--codebot-space-1) var(--codebot-space-1) var(--codebot-space-2);
+  border-radius: var(--codebot-radius-sm);
+}
+
+.dev-servers-row:hover {
+  background: var(--codebot-hover);
+}
+
+.dev-servers-text {
+  display: flex;
   min-width: 0;
   flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.dev-servers-name {
+  overflow: hidden;
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-md);
+  font-weight: var(--codebot-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-servers-status {
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+}
+
+.dev-servers-port {
+  flex: 0 0 auto;
+  gap: var(--codebot-space-1);
+  color: var(--codebot-text-primary);
+  font-family: var(--codebot-font-mono);
+  font-size: var(--codebot-text-sm);
+}
+
+.dev-servers-port > svg {
+  width: 12px;
+  height: 12px;
+  color: var(--codebot-text-secondary);
+}
+
+.dev-servers-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--codebot-space-0-5);
+  color: var(--codebot-text-secondary);
+}
+
+.dev-servers-script {
+  width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: var(--codebot-space-2);
+  color: var(--codebot-text-primary);
+}
+
+.dev-servers-script > svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  color: var(--codebot-text-secondary);
+}
+
+.dev-servers-script-name {
+  flex: 0 0 auto;
+}
+
+.dev-servers-script-command {
+  min-width: 0;
   overflow: hidden;
   color: var(--codebot-text-secondary);
   font-family: var(--codebot-font-mono);
@@ -101,16 +210,17 @@
   white-space: nowrap;
 }
 
-.project-actions-output-status {
-  flex: 0 0 auto;
-  color: var(--codebot-text-muted);
-  font-size: var(--codebot-text-sm);
+.dev-servers-edit {
+  color: var(--codebot-text-secondary);
 }
 
-.project-actions-log {
-  height: 180px;
-  margin: 0;
+.dev-servers-log {
+  height: 160px;
+  margin: var(--codebot-space-0-5) var(--codebot-space-1) var(--codebot-space-1);
   overflow: auto;
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-sm);
+  background: var(--codebot-bg-canvas);
   padding: var(--codebot-space-1) var(--codebot-space-2);
   color: var(--codebot-text-primary);
   font-family: var(--codebot-font-mono);
@@ -119,9 +229,9 @@
   overflow-wrap: anywhere;
 }
 
-.project-actions-error {
+.dev-servers-error {
   margin: 0;
-  padding: var(--codebot-space-1) var(--codebot-space-2);
+  padding: var(--codebot-space-1) var(--codebot-space-3);
   color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
 }

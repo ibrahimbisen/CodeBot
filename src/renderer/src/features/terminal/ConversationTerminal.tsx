@@ -1,7 +1,5 @@
 import { Show } from "solid-js";
 import { usePlatform } from "../../platform";
-import { devServersPort } from "../dev-servers/dev-servers-store";
-import { ProjectActionsBar } from "../dev-servers/ProjectActionsBar";
 import { TerminalPanel } from "./TerminalPanel";
 import {
   closeTerminalsOfRemovedOwners,
@@ -20,14 +18,7 @@ export function ConversationTerminal() {
   }
   return (
     <Show when={target()?.scope} keyed>
-      {(scope) => (
-        <>
-          <Show when={devServersPort() ? target()?.cwd : null} keyed>
-            {(folder) => <ProjectActionsBar scope={scope} folder={folder} />}
-          </Show>
-          <TerminalPanel scope={scope} cwd={target()?.cwd ?? null} />
-        </>
-      )}
+      {(scope) => <TerminalPanel scope={scope} cwd={target()?.cwd ?? null} />}
     </Show>
   );
 }

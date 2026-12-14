@@ -61,8 +61,11 @@ import { reportErrorBanner, reportNotification } from "../../error-reports";
 import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "../../send-shortcut-preference";
 import { readableAgentError } from "../agents/agent-error-text";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
+import { devServersPort, loadProjectScripts, projectScriptsOf } from "../dev-servers/dev-servers-store";
+import { ProjectScriptsDialog } from "../dev-servers/ProjectScriptsDialog";
 import { createAgentGoal, goalCommand, goalCommandEntry, withGoalCommand } from "../slash-commands/goal-command";
 import { planCommandEntry, planCommandText, withPlanCommand } from "../slash-commands/plan-command";
+import { isScriptsCommand, scriptsCommandEntry, withScriptsCommand } from "../slash-commands/scripts-command";
 import {
   sideQuestionCommandEntry,
   sideQuestionCommandText,
@@ -71,6 +74,7 @@ import {
 import { createSlashCommandsFor } from "../slash-commands/slash-commands-source";
 import { speechReading } from "../speech/speech-playback";
 import { stopSpokenReply } from "../speech/speech-replies";
+import { useConversationTerminal } from "../terminal/terminal-scope";
 import { ConversationBrowserTabNotice } from "./ConversationBrowserTabNotice";
 import { copyComposerSelection, readComposerCopy } from "./composer-clipboard";
 import { createComposerResize } from "./composer-resize";
@@ -224,9 +228,26 @@ export function ConversationComposer() {
     const agentId = props.agent?.id;
     return agentId && !channel ? { agentId, serverId: props.server?.id ?? LOCAL_SERVER_ID } : undefined;
   });
+  const terminalTarget = useConversationTerminal();
+  const scriptsFolder = () => (devServersPort() ? (terminalTarget()?.cwd ?? null) : null);
+  const [editingScripts, setEditingScripts] = createSignal<string | null>(null);
+  const runScriptsCommand = (text: string): boolean => {
+    const folder = scriptsFolder();
+    if (!folder || editingDeliveryId() || currentDraft().attachments.length > 0 || !isScriptsCommand(text))
+      return false;
+    updateCurrentDraft({ text: "" });
+    void loadProjectScripts(folder).then(
+      () => setEditingScripts(folder),
+      (error) => toast.error(errorMessage(error, t("panel.devServers.failed"))),
+    );
+    return true;
+  };
   const slashCommands = createMemo(() => {
-    const commands = slash.commands();
-    if (commands === undefined) return commands;
+    const listed = slash.commands();
+    if (listed === undefined) return listed;
+    const commands = scriptsFolder()
+      ? withScriptsCommand(listed, scriptsCommandEntry({ description: t("slash.scripts.description") }))
+      : listed;
     const withGoal = agentGoal.available()
       ? withGoalCommand(
           commands,
@@ -409,6 +430,7 @@ export function ConversationComposer() {
     const draft = currentDraft();
     if (runGoalCommand(draft.text)) return;
     if (runPlanCommand(draft.text)) return;
+    if (runScriptsCommand(draft.text)) return;
     const sideQuestionText = sideQuestionCommand();
     if (sideQuestionText !== null) {
       updateCurrentDraft({ text: "" });
@@ -739,6 +761,15 @@ export function ConversationComposer() {
       fallback={<p class="channel-preview-notice">{t("channel.conversation.archivedNotice")}</p>}
     >
       <ComposerBody />
+      <Show when={editingScripts()} keyed>
+        {(folder) => (
+          <ProjectScriptsDialog
+            folder={folder}
+            scripts={projectScriptsOf(folder)}
+            onClose={() => setEditingScripts(null)}
+          />
+        )}
+      </Show>
     </Show>
   );
   function SignInCard(card: { provider: AgentProviderId }) {

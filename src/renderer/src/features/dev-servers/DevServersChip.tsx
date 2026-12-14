@@ -1,0 +1,330 @@
+import type { DevServer, ProjectScript } from "@codebot/contracts/ipc";
+import {
+  Button,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  IconButton,
+  Pencil,
+  Play,
+  Plus,
+  Popover,
+  RotateCcw,
+  Square,
+  Trash2,
+} from "@codebot/ui";
+import { useText } from "@codebot/ui/text";
+import type { JSX } from "@solidjs/web";
+import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
+import { appPort } from "../../app-port";
+import { terminalScope } from "../terminal/terminal-sessions";
+import {
+  connectDevServers,
+  devServerLog,
+  devServersIn,
+  isRunning,
+  loadProjectScripts,
+  projectScriptsOf,
+  removeDevServer,
+  restartDevServer,
+  runProjectScript,
+  stopDevServer,
+  unwatchDevServerLog,
+  watchDevServerLog,
+} from "./dev-servers-store";
+import { ProjectScriptsDialog } from "./ProjectScriptsDialog";
+
+const STATUS_TEXT = {
+  starting: "panel.devServers.status.starting",
+  running: "panel.devServers.status.running",
+  exited: "panel.devServers.status.exited",
+  failed: "panel.devServers.status.failed",
+  stopped: "panel.devServers.status.stopped",
+} as const satisfies Record<DevServer["status"], string>;
+
+function statusKey(status: DevServer["status"]) {
+  return STATUS_TEXT[status];
+}
+
+const STATUS_ORDER: Record<DevServer["status"], number> = {
+  running: 0,
+  starting: 1,
+  failed: 2,
+  exited: 3,
+  stopped: 4,
+};
+
+/** The chip shows the server that matters most: a running one first, then a starting one. */
+function primaryServer(servers: readonly DevServer[]): DevServer | undefined {
+  return [...servers].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status])[0];
+}
+
+const openUrl = (port: number) => `http://localhost:${port}`;
+
+/**
+ * A chip in the chat header for the dev servers and the scripts of the project.
+ * It shows only when a server is in the list, the project has scripts, or the terminal is open.
+ */
+export function DevServersChip(props: { scope: string; folder: string }): JSX.Element {
+  const { t, errorMessage } = useText();
+  const [open, setOpen] = createSignal(false);
+  const [editing, setEditing] = createSignal(false);
+  const [expanded, setExpanded] = createSignal<string | null>(null);
+  const [error, setError] = createSignal<unknown>(null);
+  const servers = () => devServersIn(props.folder);
+  const scripts = () => projectScriptsOf(props.folder);
+  const terminalOpen = () => terminalScope(props.scope)?.open === true;
+  const visible = () => servers().length > 0 || scripts().scripts.length > 0 || terminalOpen();
+  const primary = () => primaryServer(servers());
+  const others = () => Math.max(0, servers().length - 1);
+
+  onSettled(() => {
+    connectDevServers();
+  });
+
+  createEffect(
+    () => props.folder,
+    (folder) => {
+      void loadProjectScripts(folder);
+    },
+  );
+
+  const act = async (work: () => Promise<unknown>) => {
+    setError(null);
+    try {
+      await work();
+    } catch (failure) {
+      setError(failure);
+    }
+  };
+
+  const closeOutput = () => {
+    const current = expanded();
+    if (current) unwatchDevServerLog(current);
+    setExpanded(null);
+  };
+
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      closeOutput();
+      setError(null);
+    }
+  };
+
+  const toggleOutput = (server: DevServer) => {
+    const current = expanded();
+    closeOutput();
+    if (current === server.id) return;
+    setExpanded(server.id);
+    void act(() => watchDevServerLog(server.id));
+  };
+
+  const runScript = (script: ProjectScript) => act(() => runProjectScript(props.scope, props.folder, script));
+
+  const editScripts = () => {
+    changeOpen(false);
+    setEditing(true);
+  };
+
+  const chipLabel = () => {
+    const server = primary();
+    if (!server) return t("panel.devServers.label");
+    return t("panel.devServers.chipLabel", { name: server.name, status: t(statusKey(server.status)) });
+  };
+
+  return (
+    <>
+      <Show when={visible()}>
+        <Popover.Root open={open()} onOpenChange={changeOpen} placement="bottom-end" gutter={6}>
+          <Popover.Trigger
+            class="dev-server-chip no-drag"
+            data-status={primary()?.status}
+            aria-label={chipLabel()}
+            title={chipLabel()}
+          >
+            <Show
+              when={primary()}
+              fallback={
+                <>
+                  <Play aria-hidden="true" class="dev-server-chip-icon" />
+                  <span class="dev-server-chip-name">{t("panel.devServers.scripts")}</span>
+                </>
+              }
+            >
+              {(server) => (
+                <>
+                  <span class="dev-server-dot" data-status={server().status} aria-hidden="true" />
+                  <span class="dev-server-chip-name">{server().name}</span>
+                  <Show when={server().ports[0]}>{(port) => <span class="dev-server-chip-port">:{port()}</span>}</Show>
+                  <Show when={others() > 0}>
+                    <span class="dev-server-chip-more">+{others()}</span>
+                  </Show>
+                </>
+              )}
+            </Show>
+            <ChevronDown aria-hidden="true" class="dev-server-chip-caret" />
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content class="ui-popover-menu-surface dev-servers-popover" tabindex={-1}>
+              <Show when={servers().length > 0}>
+                <Popover.Title class="dev-servers-heading">{t("panel.devServers.servers")}</Popover.Title>
+                <ul class="dev-servers-list">
+                  <For each={servers()} keyed={(server) => server.id}>
+                    {(server) => (
+                      <li class="dev-servers-item">
+                        <div class="dev-servers-row">
+                          <span class="dev-server-dot" data-status={server().status} aria-hidden="true" />
+                          <div
+                            class="dev-servers-text"
+                            title={t(
+                              server().agentId ? "panel.devServers.serverTitleAgent" : "panel.devServers.serverTitle",
+                              { command: server().command, status: t(statusKey(server().status)) },
+                            )}
+                          >
+                            <span class="dev-servers-name">{server().name}</span>
+                            <span class="dev-servers-status">{t(statusKey(server().status))}</span>
+                          </div>
+                          <For each={server().ports}>
+                            {(port) => (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                class="dev-servers-port"
+                                aria-label={t("panel.devServers.open", { url: openUrl(port) })}
+                                title={t("panel.devServers.open", { url: openUrl(port) })}
+                                onClick={() => void act(() => appPort().openUrl(openUrl(port)))}
+                              >
+                                :{port}
+                                <ExternalLink aria-hidden="true" />
+                              </Button>
+                            )}
+                          </For>
+                          <div class="dev-servers-actions">
+                            <IconButton
+                              label={
+                                expanded() === server().id
+                                  ? t("panel.devServers.hideOutput")
+                                  : t("panel.devServers.showOutput", { name: server().name })
+                              }
+                              size="icon-xs"
+                              variant="ghost"
+                              aria-expanded={expanded() === server().id ? "true" : "false"}
+                              onClick={() => toggleOutput(server())}
+                            >
+                              <Show when={expanded() === server().id} fallback={<ChevronDown />}>
+                                <ChevronUp />
+                              </Show>
+                            </IconButton>
+                            <IconButton
+                              label={t("panel.devServers.restart")}
+                              size="icon-xs"
+                              variant="ghost"
+                              onClick={() => void act(() => restartDevServer(server().id))}
+                            >
+                              <RotateCcw />
+                            </IconButton>
+                            <Show
+                              when={isRunning(server())}
+                              fallback={
+                                <IconButton
+                                  label={t("panel.devServers.remove")}
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    const id = server().id;
+                                    if (expanded() === id) closeOutput();
+                                    void act(() => removeDevServer(id));
+                                  }}
+                                >
+                                  <Trash2 />
+                                </IconButton>
+                              }
+                            >
+                              <IconButton
+                                label={t("panel.devServers.stop")}
+                                size="icon-xs"
+                                variant="ghost"
+                                onClick={() => void act(() => stopDevServer(server().id))}
+                              >
+                                <Square />
+                              </IconButton>
+                            </Show>
+                          </div>
+                        </div>
+                        <Show when={expanded() === server().id}>
+                          <DevServerOutput id={server().id} empty={t("panel.devServers.noOutput")} />
+                        </Show>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
+              <div class="dev-servers-heading">{t("panel.devServers.scripts")}</div>
+              <ul class="dev-servers-list">
+                <For each={scripts().scripts} keyed={(script) => script.id}>
+                  {(script) => (
+                    <li>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        class="dev-servers-script"
+                        title={script().command}
+                        aria-label={t("panel.devServers.runScript", { name: script().name })}
+                        onClick={() => void runScript(script())}
+                      >
+                        <Play aria-hidden="true" />
+                        <span class="dev-servers-script-name">{script().name}</span>
+                        <span class="dev-servers-script-command">{script().command}</span>
+                      </Button>
+                    </li>
+                  )}
+                </For>
+                <li>
+                  <Button variant="ghost" size="sm" class="dev-servers-script dev-servers-edit" onClick={editScripts}>
+                    <Show when={scripts().scripts.length > 0} fallback={<Plus aria-hidden="true" />}>
+                      <Pencil aria-hidden="true" />
+                    </Show>
+                    <span class="dev-servers-script-name">
+                      {t(scripts().scripts.length > 0 ? "panel.devServers.editScripts" : "panel.devServers.addScripts")}
+                    </span>
+                  </Button>
+                </li>
+              </ul>
+              <Show when={error()}>
+                <p class="dev-servers-error" role="alert">
+                  {errorMessage(error(), t("panel.devServers.failed"))}
+                </p>
+              </Show>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      </Show>
+      <Show when={editing()}>
+        <ProjectScriptsDialog folder={props.folder} scripts={scripts()} onClose={() => setEditing(false)} />
+      </Show>
+    </>
+  );
+}
+
+function DevServerOutput(props: { id: string; empty: string }): JSX.Element {
+  let view: HTMLPreElement | undefined;
+  let pinned = true;
+  const text = () => devServerLog(props.id);
+  createEffect(text, () => {
+    if (view && pinned) view.scrollTop = view.scrollHeight;
+  });
+  return (
+    <pre
+      ref={view}
+      class="dev-servers-log"
+      tabindex={0}
+      onScroll={(event) => {
+        const target = event.currentTarget;
+        pinned = target.scrollHeight - target.scrollTop - target.clientHeight < 24;
+      }}
+    >
+      {text() || props.empty}
+    </pre>
+  );
+}
