@@ -1,10 +1,12 @@
 import type { DevServer, ProjectScript } from "@codebot/contracts/ipc";
+import { DEV_SERVER_LIMITS } from "@codebot/contracts/ipc";
 import {
   Button,
   ChevronDown,
   ChevronUp,
   ExternalLink,
   IconButton,
+  Input,
   Pencil,
   Play,
   Plus,
@@ -22,12 +24,14 @@ import {
   connectDevServers,
   devServerLog,
   devServersIn,
+  devServerUrl,
   isRunning,
   loadProjectScripts,
   projectScriptsOf,
   removeDevServer,
   restartDevServer,
   runProjectScript,
+  setDevServerPath,
   stopDevServer,
   unwatchDevServerLog,
   watchDevServerLog,
@@ -58,8 +62,6 @@ const STATUS_ORDER: Record<DevServer["status"], number> = {
 function primaryServer(servers: readonly DevServer[]): DevServer | undefined {
   return [...servers].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status])[0];
 }
-
-const openUrl = (port: number) => `http://localhost:${port}`;
 
 /**
  * A chip in the chat header for the dev servers and the scripts of the project.
@@ -183,7 +185,12 @@ export function DevServersChip(props: { scope: string; folder: string }): JSX.El
                             )}
                           >
                             <span class="dev-servers-name">{server().name}</span>
-                            <span class="dev-servers-status">{t(statusKey(server().status))}</span>
+                            <span class="dev-servers-status">
+                              {t(statusKey(server().status))}
+                              <Show when={server().path}>
+                                {(path) => <span class="dev-servers-page"> · {path()}</span>}
+                              </Show>
+                            </span>
                           </div>
                           <For each={server().ports}>
                             {(port) => (
@@ -191,9 +198,9 @@ export function DevServersChip(props: { scope: string; folder: string }): JSX.El
                                 variant="ghost"
                                 size="sm"
                                 class="dev-servers-port"
-                                aria-label={t("panel.devServers.open", { url: openUrl(port) })}
-                                title={t("panel.devServers.open", { url: openUrl(port) })}
-                                onClick={() => void act(() => appPort().openUrl(openUrl(port)))}
+                                aria-label={t("panel.devServers.open", { url: devServerUrl(server(), port) })}
+                                title={t("panel.devServers.open", { url: devServerUrl(server(), port) })}
+                                onClick={() => void act(() => appPort().openUrl(devServerUrl(server(), port)))}
                               >
                                 :{port}
                                 <ExternalLink aria-hidden="true" />
@@ -253,6 +260,10 @@ export function DevServersChip(props: { scope: string; folder: string }): JSX.El
                           </div>
                         </div>
                         <Show when={expanded() === server().id}>
+                          <DevServerPagePath
+                            server={server()}
+                            onSave={(path) => act(() => setDevServerPath(server().id, path))}
+                          />
                           <DevServerOutput id={server().id} empty={t("panel.devServers.noOutput")} />
                         </Show>
                       </li>
@@ -304,6 +315,41 @@ export function DevServersChip(props: { scope: string; folder: string }): JSX.El
         <ProjectScriptsDialog folder={props.folder} scripts={scripts()} onClose={() => setEditing(false)} />
       </Show>
     </>
+  );
+}
+
+function DevServerPagePath(props: { server: DevServer; onSave: (path: string) => Promise<void> }): JSX.Element {
+  const { t } = useText();
+  const [draft, setDraft] = createSignal(props.server.path ?? "");
+  const changed = () => draft().trim() !== (props.server.path ?? "");
+  const save = () => {
+    if (changed()) void props.onSave(draft().trim());
+  };
+  return (
+    <form
+      class="dev-servers-page-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save();
+      }}
+    >
+      <label class="dev-servers-page-label" for={`dev-server-page-${props.server.id}`}>
+        {t("panel.devServers.pagePath")}
+      </label>
+      <Input
+        id={`dev-server-page-${props.server.id}`}
+        class="dev-servers-page-input"
+        value={draft()}
+        placeholder="/"
+        maxlength={DEV_SERVER_LIMITS.pagePath}
+        autocomplete="off"
+        spellcheck={false}
+        onValueChange={(value: string) => setDraft(value)}
+      />
+      <Button type="submit" variant="ghost" size="sm" disabled={!changed()}>
+        {t("panel.devServers.savePagePath")}
+      </Button>
+    </form>
   );
 }
 

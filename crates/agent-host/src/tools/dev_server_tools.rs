@@ -1,6 +1,6 @@
 use super::env::Res;
 use super::dispatch::Cx;
-use crate::dev_servers::{Launch, dev_servers};
+use crate::dev_servers::{Launch, dev_servers, normalize_page_path};
 use crate::project_scripts;
 use codebot_runtime::tools::{tool_failure, tool_result};
 use serde_json::{Value, json};
@@ -39,12 +39,13 @@ fn folder_of(arguments: Option<&Value>, working: Option<&str>) -> Result<String,
 }
 
 fn with_urls(mut info: Value) -> Value {
+    let page = info["path"].as_str().unwrap_or_default().to_string();
     let urls: Vec<String> = info["ports"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_u64)
-        .map(|port| format!("http://localhost:{port}"))
+        .map(|port| format!("http://localhost:{port}{page}"))
         .collect();
     if let Some(object) = info.as_object_mut() {
         object.insert("urls".into(), json!(urls));
@@ -88,7 +89,11 @@ async fn run(sender: &str, tool: &str, arguments: Option<&Value>, working: Optio
                 }
                 (None, None) => return Err("Give command or script.".into()),
             };
-            let launch = Launch { name, command, cwd: folder, agent_id: Some(sender.to_string()), script_id };
+            let path = match argument(arguments, "path") {
+                Some(path) => normalize_page_path(path)?,
+                None => None,
+            };
+            let launch = Launch { name, command, cwd: folder, agent_id: Some(sender.to_string()), script_id, path };
             let started = dev_servers().start(launch).await?;
             let id = started["id"].as_str().unwrap_or_default().to_string();
             let wait = arguments

@@ -4,6 +4,7 @@ import {
   isDevServerRef,
   isProjectScriptsFolder,
   isSaveProjectScriptsInput,
+  isSetDevServerPathInput,
   isStartDevServerInput,
 } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
@@ -31,6 +32,7 @@ export function devServerIpcHandlers(): Pick<IpcGroupHandlers, "devServers" | "p
       remove: payloadHandler(decoded(isDevServerRef), nothing),
       logs: payloadHandler(decoded(isDevServerLogsInput), unavailable),
       stopFolder: payloadHandler(decoded(isDevServerFolder), nothing),
+      setPath: payloadHandler(decoded(isSetDevServerPathInput), unavailable),
     },
     projectScripts: {
       get: payloadHandler(decoded(isProjectScriptsFolder), unavailable),

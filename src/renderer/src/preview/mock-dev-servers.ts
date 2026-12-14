@@ -78,6 +78,10 @@ export function createMockDevServers(): Pick<CodeBotDesktopApi, "devServers" | "
       stopFolder: async ({ cwd }) => {
         for (const server of list(cwd)) update(server.id, { status: "stopped", ports: [], pid: null });
       },
+      setPath: async ({ id, path }) => {
+        const page = path.trim();
+        return update(id, { path: page === "" || page === "/" ? null : page.startsWith("/") ? page : `/${page}` });
+      },
       onChanged: (listener) => {
         changedListeners.add(listener);
         return () => changedListeners.delete(listener);

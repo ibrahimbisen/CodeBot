@@ -14,6 +14,7 @@ pub const OUTPUT: &str = "dev-servers:output";
 const LOG_LIMIT: usize = 512 * 1024;
 const COMMAND_LIMIT: usize = 4_000;
 const NAME_LIMIT: usize = 80;
+const PAGE_PATH_LIMIT: usize = 2_000;
 const READ_CHUNK: usize = 16 * 1024;
 const STOP_GRACE: Duration = Duration::from_secs(3);
 const STOP_POLL: Duration = Duration::from_millis(100);
@@ -32,6 +33,8 @@ pub struct Launch {
     pub cwd: String,
     pub agent_id: Option<String>,
     pub script_id: Option<String>,
+    /// The page to open, such as `/server-plan/`. `None` infers it from the command and the folder.
+    pub path: Option<String>,
 }
 
 struct Server {
@@ -46,6 +49,10 @@ struct Server {
     log: String,
     generation: u64,
     stopping: bool,
+    /// The page that the open button opens (`None` is `/`).
+    path: Option<String>,
+    /// The agent or the user set the page, so an opened browser page does not replace it.
+    path_pinned: bool,
 }
 
 impl Server {
@@ -66,6 +73,7 @@ impl Server {
             "exitCode": self.exit_code,
             "agentId": self.launch.agent_id,
             "scriptId": self.launch.script_id,
+            "path": self.path,
         })
     }
 
@@ -121,6 +129,127 @@ pub fn validate_launch(mut launch: Launch) -> Result<Launch, String> {
         launch.name = default_name(&launch.command);
     }
     Ok(launch)
+}
+
+/// The page part of `raw`: a path such as `server-plan/index.html`, or a full local URL.
+/// `Ok(None)` is the root page.
+pub fn normalize_page_path(raw: &str) -> Result<Option<String>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let page = if raw.contains("://") {
+        let url = url::Url::parse(raw).map_err(|_| format!("The page {raw} is not a valid URL."))?;
+        let mut page = url.path().to_string();
+        if let Some(query) = url.query() {
+            page.push('?');
+            page.push_str(query);
+        }
+        if let Some(fragment) = url.fragment() {
+            page.push('#');
+            page.push_str(fragment);
+        }
+        page
+    } else if raw.starts_with('/') {
+        raw.to_string()
+    } else {
+        format!("/{}", raw.trim_start_matches("./"))
+    };
+    if page.len() > PAGE_PATH_LIMIT || page.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("The page path is too long or has spaces.".into());
+    }
+    Ok(Some(page).filter(|page| page != "/"))
+}
+
+/// The tokens of `command` without the leading `KEY=value` settings.
+fn command_tokens(command: &str) -> Vec<&str> {
+    command.split_whitespace().skip_while(|token| token.contains('=') && !token.starts_with('-')).collect()
+}
+
+/// Whether `command` serves the files of a folder (`python -m http.server`, `npx serve`, ...).
+fn serves_folder(command: &str) -> bool {
+    let lower = command.to_lowercase();
+    if ["http.server", "simplehttpserver", "http-server", "live-server", "static-server", "php -s"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
+        return true;
+    }
+    let tokens = command_tokens(&lower);
+    let mut tokens = tokens.iter().copied();
+    let mut first = tokens.next();
+    while matches!(first, Some("npx" | "bunx" | "pnpx" | "dlx" | "pnpm" | "yarn" | "-y" | "--yes")) {
+        first = tokens.next();
+    }
+    first.is_some_and(|tool| tool == "serve" || tool.starts_with("serve@"))
+}
+
+/// The folder that a `python -m http.server --directory X` command serves.
+fn served_root(command: &str, cwd: &Path) -> std::path::PathBuf {
+    let tokens = command_tokens(command);
+    tokens
+        .windows(2)
+        .find(|pair| matches!(pair[0], "--directory" | "-d"))
+        .map(|pair| pair[1].trim_matches(['"', '\'']))
+        .or_else(|| tokens.iter().find_map(|token| token.strip_prefix("--directory=")))
+        .map_or_else(|| cwd.to_path_buf(), |folder| cwd.join(folder))
+}
+
+fn slug(text: &str) -> String {
+    let mut slug = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            slug.extend(c.to_lowercase());
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug.trim_matches('-').to_string()
+}
+
+/// The page of a server that serves a folder without its own `index.html`: the one subfolder
+/// with an `index.html` (or the one whose name is in the server name), else the one `.html` file.
+pub fn guess_page_path(launch: &Launch) -> Option<String> {
+    if !serves_folder(&launch.command) {
+        return None;
+    }
+    let root = served_root(&launch.command, Path::new(&launch.cwd));
+    if root.join("index.html").is_file() || root.join("index.htm").is_file() {
+        return None;
+    }
+    let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(&root).ok()?.flatten().take(500).collect();
+    let visible = |entry: &std::fs::DirEntry| !entry.file_name().to_string_lossy().starts_with('.');
+    let mut pages: Vec<String> = entries
+        .iter()
+        .filter(|entry| visible(entry) && entry.path().join("index.html").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    pages.sort();
+    let pick = if pages.len() == 1 {
+        pages.pop()
+    } else {
+        let name = slug(&launch.name);
+        let mut matching: Vec<&String> = pages.iter().filter(|page| name.contains(&slug(page))).collect();
+        matching.sort_by_key(|page| std::cmp::Reverse(page.len()));
+        match matching.as_slice() {
+            [best] => Some((*best).clone()),
+            [best, next, ..] if best.len() > next.len() => Some((*best).clone()),
+            _ => None,
+        }
+    };
+    if let Some(folder) = pick {
+        return Some(format!("/{folder}/"));
+    }
+    let mut files = entries.iter().filter(|entry| {
+        visible(entry)
+            && entry.path().is_file()
+            && entry.path().extension().is_some_and(|extension| extension.eq_ignore_ascii_case("html"))
+    });
+    let file = files.next()?;
+    if files.next().is_some() {
+        return None;
+    }
+    Some(format!("/{}", file.file_name().to_string_lossy()))
 }
 
 static URL_PORT: LazyLock<Regex> = LazyLock::new(|| {
@@ -221,17 +350,31 @@ impl DevServers {
 
     pub async fn start(&'static self, launch: Launch) -> Result<Value, String> {
         let launch = validate_launch(launch)?;
-        let existing = self
-            .lock()
-            .iter()
-            .find(|(_, server)| {
-                server.running() && server.launch.cwd == launch.cwd && server.launch.command == launch.command
-            })
-            .map(|(id, server)| server.info(id));
+        let explicit = launch.path.clone();
+        let existing = {
+            let mut servers = self.lock();
+            servers
+                .iter_mut()
+                .find(|(_, server)| {
+                    server.running() && server.launch.cwd == launch.cwd && server.launch.command == launch.command
+                })
+                .map(|(id, server)| {
+                    if explicit.is_some() {
+                        server.path.clone_from(&explicit);
+                        server.path_pinned = true;
+                    }
+                    server.info(id)
+                })
+        };
         if let Some(existing) = existing {
+            if explicit.is_some() {
+                self.changed();
+            }
             return Ok(existing);
         }
         let id = format!("dev-{}", uuid::Uuid::new_v4().simple());
+        let path_pinned = explicit.is_some();
+        let path = explicit.or_else(|| guess_page_path(&launch));
         self.lock().insert(
             id.clone(),
             Server {
@@ -246,6 +389,8 @@ impl DevServers {
                 log: String::new(),
                 generation: 0,
                 stopping: false,
+                path,
+                path_pinned,
             },
         );
         self.spawn(&id, 0).await;
@@ -436,6 +581,60 @@ impl DevServers {
         #[cfg(not(unix))]
         {
             let _ = (pid, tree, hard);
+        }
+    }
+
+    /// Sets the page of a server (the user edits it). An empty `path` is the root page.
+    pub fn set_path(&self, id: &str, path: &str) -> Result<Value, String> {
+        let path = normalize_page_path(path)?;
+        let info = {
+            let mut servers = self.lock();
+            let server = servers.get_mut(id).ok_or_else(|| format!("There is no dev server {id}."))?;
+            server.path = path;
+            server.path_pinned = true;
+            server.info(id)
+        };
+        self.changed();
+        Ok(info)
+    }
+
+    /// Remembers the page that an agent opened in the browser, such as
+    /// `http://localhost:8765/server-plan/`, for the running server on that port.
+    pub fn note_opened_url(&self, raw: &str) {
+        let Ok(url) = url::Url::parse(raw.trim()) else {
+            return;
+        };
+        if !matches!(url.scheme(), "http" | "https") {
+            return;
+        }
+        let local = match url.host() {
+            Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost"),
+            Some(url::Host::Ipv4(address)) => address.is_loopback() || address.is_unspecified(),
+            Some(url::Host::Ipv6(address)) => address.is_loopback(),
+            None => false,
+        };
+        let Some(port) = url.port_or_known_default().filter(|_| local) else {
+            return;
+        };
+        let Ok(path) = normalize_page_path(raw) else {
+            return;
+        };
+        let mut changed = false;
+        {
+            let mut servers = self.lock();
+            for server in servers.values_mut() {
+                if server.running()
+                    && !server.path_pinned
+                    && (server.ports.contains(&port) || server.log_ports.contains(&port))
+                    && server.path != path
+                {
+                    server.path.clone_from(&path);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.changed();
         }
     }
 

@@ -443,6 +443,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "dev-servers:output", kind: Event, scope: None },
     Endpoint { channel: "dev-servers:remove", kind: Request, scope: None },
     Endpoint { channel: "dev-servers:restart", kind: Request, scope: None },
+    Endpoint { channel: "dev-servers:set-path", kind: Request, scope: None },
     Endpoint { channel: "dev-servers:start", kind: Request, scope: None },
     Endpoint { channel: "dev-servers:stop", kind: Request, scope: None },
     Endpoint { channel: "dev-servers:stop-folder", kind: Request, scope: None },

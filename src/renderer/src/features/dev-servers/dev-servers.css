@@ -155,8 +155,11 @@
 }
 
 .dev-servers-status {
+  overflow: hidden;
   color: var(--codebot-text-secondary);
   font-size: var(--codebot-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dev-servers-port {
@@ -259,4 +262,24 @@
 .project-scripts-command {
   flex: 1 1 auto;
   font-family: var(--codebot-font-mono);
+}
+
+.dev-servers-page-form {
+  display: flex;
+  align-items: center;
+  gap: var(--codebot-space-1);
+  margin: var(--codebot-space-0-5) var(--codebot-space-1) 0;
+}
+
+.dev-servers-page-label {
+  flex: 0 0 auto;
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+}
+
+.dev-servers-page-input {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-family: var(--codebot-font-mono);
+  font-size: var(--codebot-text-sm);
 }

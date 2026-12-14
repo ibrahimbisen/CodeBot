@@ -62,6 +62,8 @@ export const messages = defineMessages("panel", {
   "panel.devServers.stop": "Stop",
   "panel.devServers.remove": "Remove from the list",
   "panel.devServers.noOutput": "No output yet.",
+  "panel.devServers.pagePath": "Page to open",
+  "panel.devServers.savePagePath": "Save",
   "panel.devServers.serverTitle": "{command} ({status})",
   "panel.devServers.serverTitleAgent": "{command} ({status}, started by an agent)",
   "panel.devServers.failed": "The dev server action failed.",

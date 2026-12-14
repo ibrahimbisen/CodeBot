@@ -112,6 +112,18 @@ export async function restartDevServer(id: string): Promise<void> {
   await port.restart({ id });
 }
 
+export async function setDevServerPath(id: string, path: string): Promise<void> {
+  const port = connectDevServers();
+  if (!port?.setPath) return;
+  const updated = await port.setPath({ id, path });
+  setServers((list) => list.map((server) => (server.id === id ? updated : server)));
+}
+
+/** The page that the open button opens: the server's page on `port`, or the root page. */
+export function devServerUrl(server: DevServer, port: number): string {
+  return `http://localhost:${port}${server.path ?? ""}`;
+}
+
 export async function removeDevServer(id: string): Promise<void> {
   unwatchDevServerLog(id);
   await connectDevServers()?.remove({ id });

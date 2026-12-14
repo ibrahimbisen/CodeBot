@@ -365,6 +365,7 @@ import type {
   ProjectScripts,
   ProjectScriptsFolder,
   SaveProjectScriptsInput,
+  SetDevServerPathInput,
   StartDevServerInput,
 } from "./ipc-dev-servers";
 import type {
@@ -2367,6 +2368,7 @@ export const IPC_ENDPOINTS = {
     remove: request<DevServerRef, void>()("dev-servers:remove"),
     logs: request<DevServerLogsInput, DevServerLogs>()("dev-servers:logs"),
     stopFolder: request<DevServerFolder, void>()("dev-servers:stop-folder"),
+    setPath: request<SetDevServerPathInput, DevServer>()("dev-servers:set-path"),
     changed: event<DevServersChanged>()("dev-servers:changed"),
     output: event<DevServerOutput>()("dev-servers:output"),
   },

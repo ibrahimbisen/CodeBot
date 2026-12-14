@@ -15,6 +15,7 @@ pub const GROUP: Group = Group {
         "dev-servers:remove",
         "dev-servers:logs",
         "dev-servers:stop-folder",
+        "dev-servers:set-path",
     ],
     remote: &[],
     events: &["dev-servers:changed", "dev-servers:output"],
@@ -47,6 +48,7 @@ fn register(registry: &mut Registry, context: &Context) {
             cwd: required(params, "cwd")?.to_string(),
             agent_id: None,
             script_id: text(params, "scriptId").map(str::to_string),
+            path: None,
         };
         dev_servers().start(launch).await.map_err(RpcError::internal)
     });
@@ -71,5 +73,10 @@ fn register(registry: &mut Registry, context: &Context) {
     registry.register("dev-servers:stop-folder", |call| async move {
         dev_servers().stop_folder(required(&call.params, "cwd")?).await;
         Ok(Value::Null)
+    });
+    registry.register("dev-servers:set-path", |call| async move {
+        let id = required(&call.params, "id")?;
+        let path = call.params.get("path").and_then(Value::as_str).unwrap_or_default();
+        dev_servers().set_path(id, path).map_err(RpcError::invalid_params)
     });
 }

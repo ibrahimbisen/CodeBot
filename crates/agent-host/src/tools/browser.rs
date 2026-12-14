@@ -16,6 +16,11 @@ pub fn escaped(text: String) -> ToolError {
 
 /// The `codebot_browser` branch (`request` is the TS `toolRequest`).
 pub async fn handle(cx: &Cx<'_>, request: &ToolRequest) -> Res<()> {
+    if let Some(url) =
+        request.params.get("arguments").and_then(|arguments| arguments.get("url")).and_then(|url| url.as_str())
+    {
+        crate::dev_servers::dev_servers().note_opened_url(url);
+    }
     match cx.env.browser_call(cx.client, request, &cx.state.primer).await? {
         NetOutcome::Answer(answer) => {
             if cx.client.running() {

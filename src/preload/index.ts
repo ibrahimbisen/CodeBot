@@ -1950,6 +1950,7 @@ const codebotApi: CodeBotDesktopApi = {
     remove: decodeVoid,
     logs: decodeDevServerLogs,
     stopFolder: decodeVoid,
+    setPath: decodeDevServer,
     changed: decodeDevServersChanged,
     output: decodeDevServerOutput,
   }),

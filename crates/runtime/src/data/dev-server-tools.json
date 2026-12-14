@@ -4,7 +4,7 @@
    "namespace": "codebot",
    "tool": "dev_server_start",
    "name": "codebot.dev_server_start",
-   "description": "Start a dev server or another long-running command, such as npm run dev, bun dev, vite or a watcher, in the background. It keeps running after your turn, and the user sees it, its ports and its output in the Dev servers panel. Use it instead of a shell command that blocks or ends with &. Give command, or script with the id or name of a project script. folder defaults to your working folder. Returns id, status, ports and the first output; it waits up to waitSeconds (default 15, max 60) for a port.",
+   "description": "Start a dev server or another long-running command, such as npm run dev, bun dev, vite or a watcher, in the background. It keeps running after your turn, and the user sees it, its ports and its output in the Dev servers panel. Use it instead of a shell command that blocks or ends with &. Give command, or script with the id or name of a project script. folder defaults to your working folder. path is the page to open, e.g. /server-plan/ or /index.html; give it when the page is not the root, for example when python -m http.server serves a parent folder. Returns id, status, ports and the first output; it waits up to waitSeconds (default 15, max 60) for a port.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -15,6 +15,9 @@
       "type": "string"
      },
      "name": {
+      "type": "string"
+     },
+     "path": {
       "type": "string"
      },
      "folder": {
@@ -31,7 +34,7 @@
    "namespace": "codebot",
    "tool": "dev_server_list",
    "name": "codebot.dev_server_list",
-   "description": "List the dev servers: id, name, command, folder, status (starting, running, exited, failed, stopped) and the TCP ports they listen on. Open http://localhost:<port> to check a page. all true lists the servers of every folder, not only of your working folder.",
+   "description": "List the dev servers: id, name, command, folder, status (starting, running, exited, failed, stopped) and the TCP ports they listen on. path is the page to open (missing is /); urls are the full page URLs. Open one to check the page. all true lists the servers of every folder, not only of your working folder.",
    "inputSchema": {
     "type": "object",
     "properties": {
