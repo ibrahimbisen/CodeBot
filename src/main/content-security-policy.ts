@@ -15,7 +15,7 @@ export function buildContentSecurityPolicy(
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: codebot-attachment: codebot-remote-attachment: codebot-avatar: codebot-remote-avatar: codebot-server-logo: codebot-remote-server-logo: https:${developmentImageSources}`,
+    `img-src 'self' data: blob: codebot-attachment: codebot-remote-attachment: codebot-avatar: codebot-remote-avatar: codebot-server-logo: codebot-remote-server-logo: https:${developmentImageSources}`,
     "font-src 'self' data:",
     "media-src 'self' blob: codebot-attachment: codebot-remote-attachment:",
     `connect-src 'self' codebot-attachment: codebot-remote-attachment: ws://127.0.0.1:*${selfHostedSignalSource}${developmentSources}`,

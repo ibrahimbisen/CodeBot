@@ -1,0 +1,16 @@
+diff --git a/dist/package/plush.js b/dist/package/plush.js
+index b78c0d660366d80e613bbe2a98bf8e3e1279f48b..414fb1dd9168b66d7cea4ea3f7781bf6ce12e51f 100644
+--- a/dist/package/plush.js
++++ b/dist/package/plush.js
+@@ -968,7 +968,10 @@ function Kt(e, t) {
+ 			let t = o[e] * 3;
+ 			o[e] = a[t], o[e + 1] = a[t + 1], o[e + 2] = a[t + 2];
+ 		}
+-		return r.putImageData(i, 0, 0), new Promise((e) => n.toBlob(e, "image/webp", .92)).then((e) => e ? Wt(e) : n.toDataURL());
++		// CodeBot patch: hand out a short blob: URL, not a data: URL. WebKit parses the href of an SVG <image> again on
++		// every layout, and a tinted body is a data: URL of over 100 KB, so each animated avatar frame parsed megabytes
++		// of URL text and the window stopped taking clicks. The cache above keeps each URL for the life of the page.
++		return r.putImageData(i, 0, 0), new Promise((e) => n.toBlob(e, "image/webp", .92)).then((e) => e ? URL.createObjectURL(e) : n.toDataURL());
+ 	}), r.catch(() => $.delete(n)), $.set(n, r)), r;
+ }
+ //#endregion

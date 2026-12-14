@@ -693,7 +693,8 @@
     "expo-image@58.0.18": "patches/expo-image@58.0.18.patch",
     "@openpanel/react-native@1.4.4": "patches/@openpanel%2Freact-native@1.4.4.patch",
     "solid-sonner@1.0.0": "patches/solid-sonner@1.0.0.patch",
-    "@expo/cli@58.1.20": "patches/@expo%2Fcli@58.1.20.patch"
+    "@expo/cli@58.1.20": "patches/@expo%2Fcli@58.1.20.patch",
+    "@norbert_bodziony/bloub@0.7.0": "patches/@norbert_bodziony%2Fbloub@0.7.0.patch"
   },
   "trustedDependencies": [
     "electron-winstaller",
