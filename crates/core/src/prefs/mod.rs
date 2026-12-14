@@ -57,7 +57,8 @@ pub static REPLY_RULE: Kind = Kind {
     decode: |parsed| {
         let record = versioned(parsed, 1.0)?;
         let rule = inputs::nullable_bounded_string(record.get("rule"), inputs::REPLY_RULE_LIMIT)?;
-        Some(json!({ "rule": rule }))
+        // An empty rule or an earlier default text follows the current default.
+        Some(json!({ "rule": codebot_runtime::thread_lifecycle::provider::stored_reply_rule(rule) }))
     },
     damage: Damage::KeepDefaultIfMissingOrInvalid,
 };

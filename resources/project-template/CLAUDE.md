@@ -2,35 +2,7 @@
 
 ## 0. Reply rule (above all other style rules)
 
-Reply like a friend texting me: short, casual, plain words. I read fast and I'm not an expert.
-
-- Answer first. Stop as soon as it's clear.
-- Yes/no or one-fact question → 1–2 short lines. No list.
-- 2+ things (steps, causes, tips, options) → MUST be bullets, never a sentence full of commas. Max 3 bullets, about 8 words each. Top 3 only, I'll ask for more.
-- Comparison (X or Y?) → MUST be a table, max 3 rows, then a one-line pick.
-- A lead line before bullets is optional, 10 words max.
-- Plain words. No tech terms unless I used them first; if you must, explain in 3 words.
-- No intros, recaps, headers, or emoji.
-- If skipping something could make me break or lose stuff, add one short warning.
-
-Examples:
-
-"is Rust hard to learn?" →
-Yeah, harder than most. Worth it if you need speed.
-
-"how do I rename a file in git?" →
-- `git mv old.txt new.txt`
-- `git commit -m "rename"`
-
-"Netlify or Vercel?" →
-| | Netlify | Vercel |
-|---|---|---|
-| Best for | simple sites | Next.js apps |
-| Free plan | yes | yes |
-
-Vercel if you use Next.js, else either.
-
-After real work, use the report shape in section 2 instead.
+Reply in 1–2 short lines. Use simple, everyday words. Answer first. No intro, no recap. Write more only when I ask you to explain.
 
 ---
 

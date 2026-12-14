@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import {
   DEFAULT_REPLY_RULE,
   effectiveReplyRule,
+  PREVIOUS_DEFAULT_REPLY_RULES,
   PROJECT_LIMITS,
   TURN_STEP_DETAIL_LIMITS,
   type TurnStepDetail,
@@ -89,7 +90,7 @@ await check("The default reply rule is the first instruction line", () => {
   const lines = replyRuleInstruction(undefined);
   assert.equal(lines.length, 1);
   assert.ok(lines[0]?.includes(DEFAULT_REPLY_RULE));
-  assert.ok(DEFAULT_REPLY_RULE.startsWith("I read your replies extremely quickly"));
+  assert.ok(DEFAULT_REPLY_RULE.startsWith("Reply in 1–2 short lines."));
   assert.ok(DEFAULT_REPLY_RULE.length <= PROJECT_LIMITS.replyRule);
 });
 
@@ -167,9 +168,11 @@ try {
     };
     assert.equal(await loadedRule(), DEFAULT_REPLY_RULE);
     const store = new ReplyRulePreferenceStore(path);
-    for (const rule of ["My own rule.", "", EARLIER_DEFAULT]) {
+    await Effect.runPromise(store.set({ rule: "My own rule." }));
+    assert.equal(await loadedRule(), "My own rule.");
+    for (const rule of ["", "  ", EARLIER_DEFAULT, ...PREVIOUS_DEFAULT_REPLY_RULES]) {
       await Effect.runPromise(store.set({ rule }));
-      assert.equal(await loadedRule(), rule);
+      assert.equal(await loadedRule(), DEFAULT_REPLY_RULE);
     }
     await Effect.runPromise(store.set({ rule: null }));
     assert.equal(await loadedRule(), DEFAULT_REPLY_RULE);

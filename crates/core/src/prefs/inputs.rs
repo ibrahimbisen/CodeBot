@@ -372,7 +372,8 @@ pub fn reply_rule_settings(value: &Value) -> Outcome<Value> {
         None => invalid("A reply rule is a text or null."),
         Some(None) => Ok(json!({ "rule": null })),
         Some(Some(text)) => {
-            Ok(json!({ "rule": codebot_runtime::js_text::utf16_head(js_trim(text), REPLY_RULE_LIMIT) }))
+            let rule = codebot_runtime::js_text::utf16_head(js_trim(text), REPLY_RULE_LIMIT);
+            Ok(json!({ "rule": codebot_runtime::thread_lifecycle::provider::stored_reply_rule(Some(rule.as_str())) }))
         }
     }
 }

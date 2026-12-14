@@ -132,7 +132,20 @@ pub fn cli_timed_out(provider: &str) -> String {
 }
 
 /// `DEFAULT_REPLY_RULE` (packages/contracts/src/ipc-projects.ts).
-pub const DEFAULT_REPLY_RULE: &str = "I read your replies extremely quickly, between other work, and I am not an expert in most topics, but I usually know some surface information. Long or technical replies cost me time and I end up asking you to say it again simpler. So write what I need to know or do next, in a mix of everyday words and simplified technical English (ASD-STE100), and leave the rest for my next question. When replying, please be absolutely as short as possible, absolutely as concise as possible, absolutely as direct and to the point as possible, and as simple as possible, so that I can just skim over it and be done with it. Give more when I ask for it, or when leaving it out would cause a mistake.";
+pub const DEFAULT_REPLY_RULE: &str = "Reply in 1–2 short lines. Use simple, everyday words. Answer first. No intro, no recap. Write more only when I ask you to explain.";
+
+/// `PREVIOUS_DEFAULT_REPLY_RULES` (packages/contracts/src/ipc-projects.ts): the earlier default reply rules.
+pub const PREVIOUS_DEFAULT_REPLY_RULES: [&str; 3] = [
+    "I read your replies extremely quickly, between other work, and I am not an expert in most topics, but I usually know some surface information. Long or technical replies cost me time and I end up asking you to say it again simpler. So write what I need to know or do next, in a mix of everyday words and simplified technical English (ASD-STE100), and leave the rest for my next question. When replying, please be absolutely as short as possible, absolutely as concise as possible, absolutely as direct and to the point as possible, and as simple as possible, so that I can just skim over it and be done with it. Give more when I ask for it, or when leaving it out would cause a mistake.",
+    "I read your replies quickly, between other work, and I am not an expert in most topics. Long or technical replies cost me time and I end up asking you to say it again simpler. So write what I need to know or do next, in everyday words, and leave the rest for my next question. Give more when I ask for it, or when leaving it out would cause a mistake.",
+    "Reply short and plain. Answer only what the user asked. No filler. Use Simplified Technical English.",
+];
+
+/// `storedReplyRule(rule)`: no rule (the default) for an empty text or a current or earlier default text.
+pub fn stored_reply_rule(rule: Option<&str>) -> Option<&str> {
+    let text = crate::js_text::js_trim(rule?);
+    if text.is_empty() || text == DEFAULT_REPLY_RULE || PREVIOUS_DEFAULT_REPLY_RULES.contains(&text) { None } else { rule }
+}
 
 /// `replyRuleInstruction(rule)`.
 pub fn reply_rule_lines(rule: Option<&str>, redactor: &Redactor) -> Vec<String> {

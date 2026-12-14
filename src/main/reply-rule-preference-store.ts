@@ -1,4 +1,4 @@
-import { isReplyRuleSettings, PROJECT_LIMITS, type ReplyRuleSettings } from "@codebot/contracts/ipc";
+import { isReplyRuleSettings, PROJECT_LIMITS, type ReplyRuleSettings, storedReplyRule } from "@codebot/contracts/ipc";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { Effect, Result, Semaphore } from "effect";
 import { isMissingFileError } from "../backend/file-errors";
@@ -20,7 +20,9 @@ export class ReplyRulePreferenceStore {
     return Effect.gen({ self: this }, function* () {
       const loaded = yield* Effect.result(
         readPreferenceFile(this.#path, (parsed): string | null =>
-          isDynamicRecord(parsed) && parsed.version === 1 && isReplyRuleSettings(parsed) ? parsed.rule : null,
+          isDynamicRecord(parsed) && parsed.version === 1 && isReplyRuleSettings(parsed)
+            ? storedReplyRule(parsed.rule)
+            : null,
         ),
       );
       if (Result.isSuccess(loaded)) this.#rule = loaded.success;
@@ -42,25 +44,26 @@ export class ReplyRulePreferenceStore {
     return () => this.#listeners.delete(listener);
   }
 
-  readonly set = Effect.fn("ReplyRulePreference.set")((settings: ReplyRuleSettings) =>
-    this.#writes.withPermit(
+  readonly set = Effect.fn("ReplyRulePreference.set")((settings: ReplyRuleSettings) => {
+    const rule = storedReplyRule(settings.rule);
+    return this.#writes.withPermit(
       Effect.uninterruptible(
-        writePreferenceFile(this.#path, { version: 1, rule: settings.rule }).pipe(
+        writePreferenceFile(this.#path, { version: 1, rule }).pipe(
           Effect.map(() => {
-            const changed = this.#rule !== settings.rule;
-            this.#rule = settings.rule;
+            const changed = this.#rule !== rule;
+            this.#rule = rule;
             const current = this.get();
             if (changed) for (const listener of this.#listeners) listener(current);
             return current;
           }),
         ),
       ),
-    ),
-  );
+    );
+  });
 }
 
 export function parseReplyRuleSettings(value: unknown): ReplyRuleSettings {
   if (!isReplyRuleSettings(value)) throw new Error("A reply rule is a text or null.");
-  const rule = value.rule === null ? null : value.rule.trim().slice(0, PROJECT_LIMITS.replyRule);
+  const rule = storedReplyRule(value.rule === null ? null : value.rule.trim().slice(0, PROJECT_LIMITS.replyRule));
   return { rule };
 }
