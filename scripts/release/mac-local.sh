@@ -217,7 +217,10 @@ else
     cd "$APP_SRC"
     test "$(bun scripts/codebot/ci-version.ts "$build_number" --write)" = "$version"
     "${NICE[@]}" bun scripts/prepare-voice.ts --runtime-only
-    bun crates/tauri-shell/tools/stage-voice-runtime.ts
+    # The app has the hardened runtime: dlopen refuses a library that is not signed by the app's team, and the voice
+    # host then answers "runtime-unavailable" (v0.80.170: the mic said "Run bun run voice:prepare"). Tauri does not sign
+    # Resources, so the stage script signs the libraries with the app's identity here.
+    APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY" bun crates/tauri-shell/tools/stage-voice-runtime.ts
     bun crates/tauri-shell/tools/verify-voice-runtime.ts .codebot-build/tauri-resources/voice/runtime
     # The Computer Use driver (pinned in native-runtime.lock.json, checked by hash). The Electron build shipped it in
     # Resources/cua-driver; without it the settings say "This build ... carries no Computer Use driver".
@@ -323,6 +326,25 @@ else
   [ "$v2" = "$version" ] && ok "CFBundleVersion=$v2" || bad "CFBundleVersion=$v2 (want $version)"
   exe="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
   grep -aq "The updater is on." "$exe" && ok "updater compiled in (\"The updater is on.\")" || bad "updater not compiled in"
+  # The voice libraries must carry the app's team signature, and the app's own voice host must load them: the speech
+  # detector of the bundled runtime then hears no speech in one second of silence (a load failure answers true).
+  voice_rt="$APP/Contents/Resources/voice/runtime"
+  for lib in libsherpa-onnx-c-api.dylib libonnxruntime.dylib; do
+    lib_details="$(codesign -dvv "$voice_rt/$lib" 2>&1 || true)"
+    if echo "$lib_details" | grep -q "TeamIdentifier=$TEAM_ID" && codesign --verify --strict "$voice_rt/$lib" >/dev/null 2>&1; then
+      ok "voice library $lib signed by $TEAM_ID"
+    else
+      bad "voice library $lib is not signed by $TEAM_ID (the mic and spoken replies will fail)"
+    fi
+  done
+  silence="$(head -c 32000 /dev/zero | base64 | tr -d '\n')"
+  voice_answer="$(printf '{"id":1,"library":"%s","speechDetector":"%s","pcm":"%s"}\n' \
+    "$voice_rt/libsherpa-onnx-c-api.dylib" "$voice_rt/silero_vad_v5.onnx" "$silence" \
+    | "$exe" --codebot-voice-host transcription 2>/dev/null || true)"
+  case "$voice_answer" in
+    *'"speech":false'*) ok "voice host loads the bundled voice runtime" ;;
+    *) bad "voice host cannot load the bundled voice runtime (answer: ${voice_answer:-none})" ;;
+  esac
   if bun "$APP_SRC/scripts/release/verify-mac-update.ts" --dir "$OUT" --version "$version" --pubkey "$(tr -d '\n' < "$PUBKEY_FILE")" --repository "$REPOSITORY"; then
     ok "update files (see lines above)"
   else

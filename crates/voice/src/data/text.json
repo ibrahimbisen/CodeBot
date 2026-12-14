@@ -39,7 +39,7 @@
   "error.voice.live.timedOut": "Codex live voice did not start in time. Try again.",
   "error.voice.live.unavailable": "OpenAI could not start live voice. The problem is on OpenAI's side. Try again later.",
   "error.voice.modelUnavailable": "The voice model is unavailable.",
-  "error.voice.prepareRequired": "Local voice transcription is unavailable. Run `bun run voice:prepare` and restart CodeBot.",
+  "error.voice.prepareRequired": "Local voice transcription could not start on this computer. Update or reinstall CodeBot, then try again.",
   "error.voice.recordingNotKept": "CodeBot could not keep the voice recording.",
   "error.voice.removeBusy": "Wait until the voice transcription ends, then remove the model.",
   "error.voice.removeFailed": "Could not remove the voice model. Try again.",
