@@ -128,7 +128,7 @@ function ensureScope(scope: string): void {
 }
 
 const DARK_ANSI = {
-  black: "#2c2c2e",
+  black: "#45454a",
   red: "#f2646c",
   green: "#4fd08a",
   yellow: "#f0c45c",
@@ -191,14 +191,14 @@ function lightScheme(): boolean {
   return document.documentElement.dataset.codebotColorScheme === "light";
 }
 
-function terminalTheme(): ITheme {
+function terminalTheme(within?: HTMLElement): ITheme {
   const light = lightScheme();
   const probe = document.createElement("span");
   probe.hidden = true;
-  document.body.append(probe);
+  (within?.isConnected ? within : document.body).append(probe);
   try {
-    const background = cssColor(probe, "var(--codebot-bg-surface)");
-    const foreground = cssColor(probe, light ? "var(--codebot-text-primary)" : "var(--codebot-text-secondary)");
+    const background = cssColor(probe, "var(--terminal-bg, var(--codebot-bg-surface))");
+    const foreground = cssColor(probe, "var(--codebot-text-primary)");
     const cursor = cssColor(probe, "var(--codebot-text-primary)");
     const selection = cssColor(
       probe,
@@ -229,12 +229,17 @@ function monoFont(): string {
 
 let themeObserver: MutationObserver | null = null;
 
+function fontWeight(): "normal" | "500" {
+  return lightScheme() ? "normal" : "500";
+}
+
 function applyLook(): void {
-  const theme = terminalTheme();
   const fontFamily = monoFont();
+  const weight = fontWeight();
   for (const runtime of runtimes.values()) {
-    runtime.term.options.theme = theme;
+    runtime.term.options.theme = terminalTheme(runtime.host);
     if (runtime.term.options.fontFamily !== fontFamily) runtime.term.options.fontFamily = fontFamily;
+    if (runtime.term.options.fontWeight !== weight) runtime.term.options.fontWeight = weight;
     resizeSession(runtime);
   }
 }
@@ -306,10 +311,10 @@ function createRuntime(scope: string, cwd: string | null, input: string | null):
     cursorInactiveStyle: "none",
     drawBoldTextInBrightColors: false,
     fontFamily: monoFont(),
-    fontSize: 12.5,
-    fontWeight: "normal",
-    fontWeightBold: "600",
-    lineHeight: 1.25,
+    fontSize: 13,
+    fontWeight: fontWeight(),
+    fontWeightBold: "700",
+    lineHeight: 1.35,
     letterSpacing: 0,
     minimumContrastRatio: 1,
     macOptionIsMeta: true,
@@ -513,6 +518,12 @@ function resizeSession(runtime: PaneRuntime): void {
       .catch(() => undefined);
 }
 
+// xterm.css fills the viewport with an opaque color under the padding of .xterm.
+function clearViewportFill(host: HTMLElement): void {
+  const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
+  if (viewport) viewport.style.backgroundColor = "transparent";
+}
+
 export function mountTerminalPane(pane: string, container: HTMLElement): () => void {
   const runtime = runtimes.get(pane);
   if (!runtime) return () => undefined;
@@ -520,10 +531,12 @@ export function mountTerminalPane(pane: string, container: HTMLElement): () => v
   if (!runtime.opened) {
     runtime.term.open(runtime.host);
     runtime.opened = true;
+    clearViewportFill(runtime.host);
+    runtime.term.options.theme = terminalTheme(runtime.host);
     resizeSession(runtime);
     void start(pane, runtime);
   } else {
-    runtime.term.options.theme = terminalTheme();
+    runtime.term.options.theme = terminalTheme(runtime.host);
     resizeSession(runtime);
     runtime.term.refresh(0, runtime.term.rows - 1);
   }

@@ -271,7 +271,8 @@
 .terminal-host .xterm {
   height: 100%;
   box-sizing: border-box;
-  padding: 10px 2px 8px 12px;
+  padding: var(--codebot-space-2) var(--codebot-space-1-5) var(--codebot-space-2) var(--codebot-space-3);
+  background: var(--terminal-bg);
 }
 
 .terminal-host .xterm textarea {
