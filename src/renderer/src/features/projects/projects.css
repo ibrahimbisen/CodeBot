@@ -1480,3 +1480,16 @@
   min-height: 0;
   flex: 1 1 auto;
 }
+
+.project-delete-effects {
+  display: grid;
+  gap: var(--codebot-space-1);
+  margin: 0;
+  padding-inline-start: var(--codebot-space-4);
+  list-style: disc;
+  font-size: var(--codebot-text-md);
+}
+
+.project-delete-effects code {
+  overflow-wrap: anywhere;
+}

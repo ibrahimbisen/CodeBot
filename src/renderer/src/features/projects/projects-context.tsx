@@ -134,6 +134,7 @@ const Projects = createSimpleContext({
     const [shownChatKey, setShownChatKey] = createSignal<string | null>(null);
     const [createOpen, setCreateOpen] = createSignal(false);
     const [settingsProjectId, setSettingsProjectId] = createSignal<string | null>(null);
+    const [deleteProjectId, setDeleteProjectId] = createSignal<string | null>(null);
     const [pickerOpen, setPickerOpen] = createSignal<{ placement: OpenChatRequest["placement"] } | null>(null);
 
     function report(
@@ -545,6 +546,8 @@ const Projects = createSimpleContext({
       setCreateOpen,
       settingsProjectId,
       setSettingsProjectId,
+      deleteProjectId,
+      setDeleteProjectId,
       pickerOpen,
       setPickerOpen,
       createProject,

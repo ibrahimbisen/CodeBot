@@ -158,7 +158,7 @@ function ProjectRow(props: { project: ProjectSummary; compact: boolean }) {
                   <Archive />
                   {t("project.menu.archive")}
                 </DropdownMenu.Item>
-                <DropdownMenu.Item onSelect={() => projects.setSettingsProjectId(props.project.id)}>
+                <DropdownMenu.Item onSelect={() => projects.setDeleteProjectId(props.project.id)}>
                   <Trash2 />
                   {t("project.menu.delete")}
                 </DropdownMenu.Item>

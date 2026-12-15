@@ -4,6 +4,7 @@ import { Show } from "solid-js";
 import { ProjectChatPicker } from "./ProjectChatPicker";
 import { ProjectColumn } from "./ProjectColumn";
 import { ProjectCreateDialog } from "./ProjectCreateDialog";
+import { ProjectDeleteDialog } from "./ProjectDeleteDialog";
 import { ProjectDock } from "./ProjectDock";
 import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
 import "./project-explorer-slots";
@@ -52,6 +53,11 @@ export function ProjectDialogsHost() {
       <Show when={projects.settingsProjectId()}>
         {(projectId) => (
           <ProjectSettingsDialog projectId={projectId()} onClose={() => projects.setSettingsProjectId(null)} />
+        )}
+      </Show>
+      <Show when={projects.deleteProjectId()}>
+        {(projectId) => (
+          <ProjectDeleteDialog projectId={projectId()} onClose={() => projects.setDeleteProjectId(null)} />
         )}
       </Show>
       <Show when={projects.pickerOpen()}>

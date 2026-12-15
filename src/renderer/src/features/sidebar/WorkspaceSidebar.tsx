@@ -1,9 +1,14 @@
-import type { ChatWindowTarget, SidebarLayoutAction, SidebarLayoutSnapshot } from "@codebot/contracts/ipc";
+import {
+  type ChatWindowTarget,
+  PROJECT_LIMITS,
+  type SidebarLayoutAction,
+  type SidebarLayoutSnapshot,
+} from "@codebot/contracts/ipc";
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-notification-levels-v1";
 import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "@codebot/contracts/team-protocol/conversation-unread-from-v1";
 import { AGENT_HIDDEN_CAPABILITY } from "@codebot/contracts/team-protocol/current";
 import { PROJECT_AGENT_PLACEMENT_CAPABILITY } from "@codebot/contracts/team-protocol/projects-v1";
-import { BriefcaseBusiness, MessageCirclePlus, Settings } from "@codebot/ui";
+import { BriefcaseBusiness, MessageCirclePlus, Settings, Trash2 } from "@codebot/ui";
 import { MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { Sidebar } from "@codebot/ui/features/sidebar/Sidebar";
 import { sidebarChannelWaits } from "@codebot/ui/features/sidebar/sidebar-agent-states";
@@ -45,10 +50,11 @@ import { archivedAgentIds, setAgentArchived } from "./archived-agents";
 import { archivedChannelIds, setChannelArchived } from "./archived-channels";
 import { DevWorktreeLabel } from "./DevWorktreeLabel";
 import {
-  dropFolder,
+  folderPlacementKey,
   mergeProjectFolders,
   type ProjectFolderPlacement,
   type ProjectFolderPlacements,
+  planFolderNest,
   projectFolderPlacementsSchema,
 } from "./project-folder-placement";
 import { createSidebarAlertCards, SidebarAlertCards } from "./SidebarAlertCards";
@@ -173,12 +179,13 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   createEffect(activeServerId, () => {
     setPlacements(readPlacements());
   });
-  const placeProjects = (changed: ReadonlyMap<string, ProjectFolderPlacement>) => {
-    if (changed.size === 0) return;
+  /** Saves the changed places (projects by project id, server folders in a project by `folder:<id>`). */
+  const placeFolders = (changed: ReadonlyMap<string, ProjectFolderPlacement>, removedSectionIds: readonly string[]) => {
+    if (changed.size === 0 && removedSectionIds.length === 0) return;
     const next = { ...placements() };
+    for (const sectionId of removedSectionIds) delete next[folderPlacementKey(sectionId)];
     for (const [sectionId, placement] of changed) {
-      const projectId = projectIdOfSection(sectionId);
-      if (projectId) next[projectId] = placement;
+      next[projectIdOfSection(sectionId) ?? folderPlacementKey(sectionId)] = placement;
     }
     setPlacements(next);
     try {
@@ -221,16 +228,26 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         return Promise.resolve();
       return projects.addAgent(drop.projectId, drop.agentId);
     }
+    if (action.type === "rename" && ids.has(action.sectionId)) {
+      const projectId = projectIdOfSection(action.sectionId);
+      const name = action.name.trim().slice(0, PROJECT_LIMITS.name);
+      if (!projectId || !name) return Promise.resolve();
+      return projects.updateProject({ projectId, name }).then(() => undefined);
+    }
     if (action.type === "nest") {
-      if (action.parentId && ids.has(action.parentId)) return Promise.resolve();
       if (ids.size === 0) return mutateSidebarLayout(action);
-      const placed = dropFolder(mergedLayout(), ids, action);
-      if (ids.has(action.sectionId)) {
-        placeProjects(placed.placements);
+      const plan = planFolderNest(mergedLayout(), ids, action);
+      if (!plan.server) {
+        placeFolders(plan.placements, plan.removed);
         return Promise.resolve();
       }
-      return mutateSidebarLayout({ ...action, beforeSectionId: placed.serverBeforeSectionId }).then(() =>
-        placeProjects(placed.placements),
+      if (plan.removed.length === 0) {
+        // The folder goes in a project: its place in the project is kept on this computer before the server moves it.
+        placeFolders(plan.placements, plan.removed);
+        return mutateSidebarLayout({ type: "nest", ...plan.server });
+      }
+      return mutateSidebarLayout({ type: "nest", ...plan.server }).then(() =>
+        placeFolders(plan.placements, plan.removed),
       );
     }
     if (actionTouchesProject(action)) return Promise.resolve();
@@ -280,6 +297,13 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         onSelect: () => projects.setSettingsProjectId(projectId),
       },
       create,
+      {
+        id: "delete-project",
+        label: t("project.menu.delete"),
+        icon: Trash2,
+        danger: true,
+        onSelect: () => projects.setDeleteProjectId(projectId),
+      },
     ];
   };
   const alertCards = createSidebarAlertCards(activeServer);

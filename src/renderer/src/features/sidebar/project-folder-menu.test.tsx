@@ -1,5 +1,5 @@
 import type { SidebarLayoutSnapshot } from "@codebot/contracts/ipc";
-import { MessageCirclePlus, Settings } from "@codebot/ui";
+import { MessageCirclePlus, Settings, Trash2 } from "@codebot/ui";
 import { Sidebar } from "@codebot/ui/features/sidebar/Sidebar";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
@@ -43,6 +43,7 @@ function mount() {
           ? [
               { id: "new-chat", label: "New chat", icon: MessageCirclePlus, onSelect: vi.fn() },
               { id: "settings", label: "Project settings", icon: Settings, onSelect: vi.fn() },
+              { id: "delete-project", label: "Delete project", icon: Trash2, danger: true, onSelect: vi.fn() },
             ]
           : []
       }
@@ -75,5 +76,18 @@ describe("project folder context menu", () => {
     expect(await screen.findByText("Project settings")).toBeInTheDocument();
     // An open menu must not make the rest of the window unclickable (a modal menu sets this).
     expect(document.body.style.pointerEvents).not.toBe("none");
+  });
+
+  it("offers rename, move and delete for a project", async () => {
+    mount();
+    const header = (await screen.findByText("Website")).closest("button");
+    if (!header) throw new Error("no project folder header");
+    fireEvent.contextMenu(header, { clientX: 10, clientY: 10 });
+    expect(await screen.findByText("Delete project")).toBeInTheDocument();
+    expect(screen.getByText("Rename")).toBeInTheDocument();
+    expect(screen.getByText("Move to")).toBeInTheDocument();
+    expect(screen.getByText("Move down")).toBeInTheDocument();
+    // The folder delete (which keeps the agents in the list) is not offered for a project.
+    expect(screen.queryByText("Delete")).toBeNull();
   });
 });

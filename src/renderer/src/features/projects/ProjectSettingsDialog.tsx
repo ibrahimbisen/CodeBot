@@ -559,10 +559,8 @@ function AgentForm(props: { projectId: string; agent: ProjectAgent | null; onDon
 }
 
 function DangerSection(props: { projectId: string; onClose: () => void }) {
-  const { t, errorMessage } = useText();
+  const { t } = useText();
   const projects = useProjects();
-  const [confirming, setConfirming] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
   const archived = () => projects.project(props.projectId)?.archivedAt !== null;
   return (
     <div class="project-dialog-form">
@@ -582,32 +580,19 @@ function DangerSection(props: { projectId: string; onClose: () => void }) {
       </Field>
       <Field label={t("project.settings.delete")} description={t("project.settings.deleteHint")}>
         <div>
-          <Button type="button" variant="destructive" onClick={() => setConfirming(true)}>
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => {
+              projects.setDeleteProjectId(props.projectId);
+              props.onClose();
+            }}
+          >
             <Trash2 />
             {t("project.settings.delete")}
           </Button>
         </div>
       </Field>
-      <ErrorLine message={error()} />
-      <ConfirmDialog
-        open={confirming()}
-        onCancel={() => setConfirming(false)}
-        title={t("project.settings.deleteTitle")}
-        description={t("project.settings.deleteDescription", {
-          name: projects.project(props.projectId)?.name ?? "",
-        })}
-        confirmLabel={t("project.settings.deleteConfirm")}
-        onConfirm={async () => {
-          try {
-            await projects.deleteProject(props.projectId);
-            setConfirming(false);
-            props.onClose();
-          } catch (cause) {
-            setConfirming(false);
-            setError(errorMessage(cause, t("project.settings.failed")));
-          }
-        }}
-      />
     </div>
   );
 }

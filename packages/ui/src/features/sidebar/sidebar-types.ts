@@ -30,6 +30,8 @@ export interface SidebarSectionMenuItem {
   label: string;
   icon: (props: { class?: string; "aria-hidden"?: "true" }) => JSX.Element;
   onSelect: () => void;
+  /** Shows the item in the danger color, after a separator. */
+  danger?: boolean | undefined;
 }
 
 export type SidebarChatOrder = "manual" | "recent" | "unread-group" | "unread-first";
