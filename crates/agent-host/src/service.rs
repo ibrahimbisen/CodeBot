@@ -587,6 +587,51 @@ impl AgentService for AgentHost {
         .await?)
     }
 
+    async fn provider_usage_resets(&self, _provider: &str) -> Result<Value, ServiceError> {
+        Ok(json!([]))
+    }
+
+    async fn agent_defaults_changed(&self, _previous: Value) -> Result<(), ServiceError> {
+        unload_every_agent(self).await;
+        Ok(on_agent_thread(self, |host| async move { crate::lifecycle::emit_agents_changed(&host) }).await?)
+    }
+
+    async fn notify_browser_profiles_changed(&self) {
+        if let Some(host) = self.arc() {
+            host.emit(json!({ "type": "browser-profiles-changed" }));
+        }
+    }
+
+    async fn response_style_changed(&self) {
+        unload_every_agent(self).await;
+    }
+
+    async fn skill_revision_changed(&self) {
+        unload_every_agent(self).await;
+    }
+
+    async fn memory_limit_changed(&self) {
+        unload_every_agent(self).await;
+    }
+
+    async fn turn_limits_changed(&self) {
+        let ids = agent_ids(self).await;
+        let _ = on_agent_thread(self, move |host| async move {
+            for agent_id in &ids {
+                host.schedule_drain(agent_id);
+            }
+            host.emit(json!({ "type": "host-turn-limits-changed" }));
+            Ok(())
+        })
+        .await;
+    }
+
+    async fn notify_provider_settings_changed(&self) {
+        if let (Ok(status), Some(host)) = (self.get_status().await, self.arc()) {
+            host.emit(json!({ "type": "status", "status": status }));
+        }
+    }
+
     async fn restart_provider(&self, provider: &str) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::restart_provider(self, provider).await?)
     }
@@ -945,6 +990,25 @@ impl AgentService for AgentHost {
 }
 
 /// Runs `work` on the agent thread (as a TypeScript call runs on the event loop of the service).
+async fn agent_ids(host: &AgentHost) -> Vec<String> {
+    on_agent_thread(host, |host| async move {
+        Ok(host.store()?.list().iter().filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_string)).collect())
+    })
+    .await
+    .unwrap_or_default()
+}
+
+async fn unload_every_agent(host: &AgentHost) {
+    let ids = agent_ids(host).await;
+    let _ = on_agent_thread(host, move |host| async move {
+        for agent_id in &ids {
+            crate::memories::unload_agent_threads(&host, agent_id);
+        }
+        Ok(())
+    })
+    .await;
+}
+
 async fn on_agent_thread<T, F, Fut>(host: &AgentHost, work: F) -> crate::error::AgentResult<T>
 where
     T: Send + 'static,
