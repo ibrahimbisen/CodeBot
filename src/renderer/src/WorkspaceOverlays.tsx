@@ -905,6 +905,7 @@ function AppSettings(props: AccountProps) {
           onCheckUrl: auth.checkServiceUrl,
           onSignIn: auth.signIn,
           onCancelSignIn: auth.cancelSignIn,
+          onPasswordSignIn: auth.passwordSignIn,
           onSignOut: platform.landingPreview ? undefined : auth.logoutCentralAccount,
         }}
         codexLiveAccess={codexLiveAccess()}

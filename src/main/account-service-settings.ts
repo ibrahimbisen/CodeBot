@@ -72,9 +72,9 @@ export async function checkAccountService(input: string, fetcher: AccountService
   const config = await readServiceJson(fetcher, new URL("/v1/auth/config", url).href);
   const providerName = serviceProviderName(config);
   const canCreateAccount = serviceSignUp(config);
-  if (providerName !== null || canCreateAccount) return { url, providerName, canCreateAccount };
+  if (providerName !== null || canCreateAccount) return { url, providerName, canCreateAccount, passwordSignIn: false };
   const live = await readServiceJson(fetcher, new URL("/health/live", url).href);
-  if (live?.status === "ok") return { url, providerName: null, canCreateAccount: false };
+  if (live?.status === "ok") return { url, providerName: null, canCreateAccount: false, passwordSignIn: false };
   throw new Error(sourceText("error.auth.accountServiceNotFound"));
 }
 

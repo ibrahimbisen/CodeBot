@@ -1,5 +1,12 @@
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
-import { type AccountSignInInput, LOCAL_SERVER_ID, type TestCompanySignInInput } from "@codebot/contracts/ipc";
+import {
+  ACCOUNT_PASSWORD_MAX_LENGTH,
+  type AccountPasswordSignInInput,
+  type AccountPasswordSignInResult,
+  type AccountSignInInput,
+  LOCAL_SERVER_ID,
+  type TestCompanySignInInput,
+} from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import { accountServiceSettingsStore, checkAccountServiceAddress } from "../account-service-access";
@@ -41,6 +48,16 @@ export function accountIpcHandlers({
         () => runCauseEffect(centralAuth.signIn()),
       ),
       cancelSignIn: handler(() => runCauseEffect(centralAuth.cancelSignIn())),
+      passwordSignIn: payloadHandler(
+        (input: unknown): AccountPasswordSignInInput => {
+          if (!isObject(input)) throw new Error("Invalid sign-in input.");
+          return {
+            email: requireString(input.email, "email", INPUT_LIMITS.email),
+            password: requireString(input.password, "password", ACCOUNT_PASSWORD_MAX_LENGTH),
+          };
+        },
+        (): AccountPasswordSignInResult => ({ ok: false, problem: "unavailable" }),
+      ),
       getServiceSettings: handler(() => accountServiceSettingsStore().read()),
       setServiceUrl: payloadHandler(
         (input: unknown) => (input === null ? null : requireString(input, "url", INPUT_LIMITS.browserUrl)),

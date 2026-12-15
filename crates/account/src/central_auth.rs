@@ -1078,6 +1078,45 @@ impl CentralAuth {
         self.set_state(json!({ "status": "signed_out" }))
     }
 
+    pub async fn password_sign_in(&self, input: PasswordSignIn) -> Value {
+        let _owned = self.owned();
+        let (status, configured, api_url) = {
+            let shared = self.shared();
+            (shared.status().to_owned(), shared.configured, shared.api_url.clone())
+        };
+        if status == "signed_in" {
+            return json!({ "ok": true, "state": self.get_state() });
+        }
+        if !configured {
+            return password_problem("unavailable", None);
+        }
+        if crate::settings::normalize_url(&api_url).is_err() {
+            return password_problem("https_required", None);
+        }
+        self.end_company_sign_in();
+        if self.shared().status() == "browser_sign_in" {
+            self.set_state(json!({ "status": "signed_out" }));
+        }
+        let path = if input.create_account { "/v1/auth/password/sign-up" } else { "/v1/auth/password/sign-in" };
+        let mut body = json!({ "email": input.email, "password": input.password });
+        if input.create_account
+            && let Some(name) = input.name.as_deref().map(js::trim).filter(|name| !name.is_empty())
+        {
+            body["name"] = json!(name);
+        }
+        let answer = self
+            .request(path, Init::json("POST", &body), DEFAULT_TIMEOUT, |value, _| records::decode_session(&value))
+            .await;
+        let session = match answer {
+            Ok(session) => session,
+            Err(error) => return password_failure(&error),
+        };
+        match self.apply_claimed_session(&session).await {
+            Ok(_) => json!({ "ok": true, "state": self.get_state() }),
+            Err(_) => password_problem("failed", None),
+        }
+    }
+
     async fn run_browser_sign_in(&self, browser: Arc<dyn SignInBrowser>, cancel: Cancel, create_account: bool) {
         let verifier = js::random_base64url(32);
         let challenge = {
@@ -1723,6 +1762,47 @@ fn browser_sign_in_issue(failure: &SignInFailure) -> Value {
     match failure {
         SignInFailure::Browser(code) => auth_api_issue(&ApiError::new(400, code, texts::browser_sign_in_error(code))),
         SignInFailure::Operation(error) => central_auth_issue(error, "sign_in_failed"),
+    }
+}
+
+pub struct PasswordSignIn {
+    pub email: String,
+    pub password: String,
+    pub name: Option<String>,
+    pub create_account: bool,
+}
+
+const PASSWORD_PROBLEMS: &[&str] = &[
+    "wrong_password",
+    "email_invalid",
+    "email_taken",
+    "password_short",
+    "password_long",
+    "name_invalid",
+    "sign_up_closed",
+    "rate_limited",
+    "account_disabled",
+    "https_required",
+];
+
+fn password_problem(problem: &str, retry_after_seconds: Option<f64>) -> Value {
+    let mut answer = json!({ "ok": false, "problem": problem });
+    if let Some(seconds) = retry_after_seconds.filter(|seconds| seconds.is_finite() && *seconds > 0.0) {
+        answer["retryAfterSeconds"] = json!(seconds);
+    }
+    answer
+}
+
+fn password_failure(error: &AuthError) -> Value {
+    match error {
+        AuthError::Api(api) if PASSWORD_PROBLEMS.contains(&api.code.as_str()) => {
+            password_problem(&api.code, api.retry_after_seconds)
+        }
+        AuthError::Api(api) if api.status == 404 => password_problem("unavailable", None),
+        AuthError::Api(api) if api.status == 429 => password_problem("rate_limited", api.retry_after_seconds),
+        AuthError::Api(api) if api.status >= 500 => password_problem("unreachable", None),
+        AuthError::Fetch(_) | AuthError::Timeout | AuthError::NetworkBlocked(_) => password_problem("unreachable", None),
+        _ => password_problem("failed", None),
     }
 }
 

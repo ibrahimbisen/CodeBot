@@ -84,7 +84,15 @@ function storyInitialUpdateStatus(props: {
   return storyUpdateStatus;
 }
 
-type AccountServiceStoryState = "default" | "custom" | "checking" | "error" | "found" | "waiting" | "signedIn";
+type AccountServiceStoryState =
+  | "default"
+  | "custom"
+  | "checking"
+  | "error"
+  | "found"
+  | "provider"
+  | "waiting"
+  | "signedIn";
 
 const STORY_CUSTOM_SERVICE_URL = "https://account.example.com";
 const STORY_SIGN_IN_DELAY_MS = 2_500;
@@ -96,7 +104,15 @@ function storyServiceCheck(story: AccountServiceStoryState, address: string): Pr
   const trimmed = address.trim();
   const url = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`).origin;
   return new Promise((resolve) =>
-    window.setTimeout(() => resolve({ url, providerName: null, canCreateAccount: true }), STORY_CHECK_DELAY_MS),
+    window.setTimeout(
+      () =>
+        resolve(
+          story === "provider"
+            ? { url, providerName: "Nextcloud", canCreateAccount: false, passwordSignIn: false }
+            : { url, providerName: null, canCreateAccount: true, passwordSignIn: story !== "found" },
+        ),
+      STORY_CHECK_DELAY_MS,
+    ),
   );
 }
 
@@ -131,6 +147,13 @@ function createStoryAccountService(story: AccountServiceStoryState): () => Accou
     onCancelSignIn: async () => {
       window.clearTimeout(signInTimer);
       setState({ status: "signed_out" });
+    },
+    onPasswordSignIn: async (input) => {
+      await new Promise((resolve) => window.setTimeout(resolve, STORY_CHECK_DELAY_MS));
+      if (input.password !== "password") return { ok: false, problem: "wrong_password" };
+      const next: CentralAuthState = { status: "signed_in", user: storyAccount };
+      setState(next);
+      return { ok: true, state: next };
     },
     onSignOut: async () => {
       setState({ status: "signed_out" });
@@ -391,6 +414,10 @@ export const AccountServiceError: Story = {
 
 export const AccountServiceFound: Story = {
   render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="found" />,
+};
+
+export const AccountServiceProvider: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="provider" />,
 };
 
 export const AccountServiceWaiting: Story = {

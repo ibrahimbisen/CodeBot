@@ -4,7 +4,7 @@ import { runApiEffect, runApiResponse } from "../../server/effect-runtime";
 import { readJsonObject, readRequestBytes } from "../../server/json-body";
 import type { MobileAuthDeviceIdentity } from "../../server/types";
 import { apiError, json } from "../http/responses";
-import type { Router } from "../http/router";
+import type { RouteHandler, Router } from "../http/router";
 import {
   CALLBACK_PATH,
   type CallbackResult,
@@ -13,6 +13,7 @@ import {
   type LoginScreen,
   type LoginService,
   OWN_LOGIN_PATH,
+  type OwnLoginProblem,
   PASSWORD_MIN_LENGTH,
 } from "../login/login-service";
 import {
@@ -26,6 +27,35 @@ import {
 import type { AccountServices } from "../services";
 
 const FORM_BODY_LIMIT = 4 * 1024;
+const PASSWORD_LOGIN_BODY_LIMIT = 4 * 1024;
+
+const PASSWORD_PROBLEM_STATUS: Record<OwnLoginProblem, number> = {
+  wrong_password: 401,
+  email_invalid: 400,
+  email_taken: 409,
+  password_short: 400,
+  password_long: 400,
+  password_mismatch: 400,
+  name_invalid: 400,
+  sign_up_closed: 403,
+  rate_limited: 429,
+};
+
+const PASSWORD_PROBLEM_MESSAGE: Record<OwnLoginProblem, string> = {
+  wrong_password: "The email or password is wrong.",
+  email_invalid: "Enter a valid email address.",
+  email_taken: "An account with this email already exists. Sign in instead.",
+  password_short: `Use at least ${PASSWORD_MIN_LENGTH} characters for the password.`,
+  password_long: "The password is too long.",
+  password_mismatch: "The passwords are not the same.",
+  name_invalid: "The name is not valid.",
+  sign_up_closed: "This server does not let new users create an account.",
+  rate_limited: "Too many sign-in attempts. Try again later.",
+};
+
+function plainHttpRequest(request: Request): boolean {
+  return request.headers.get("X-Forwarded-Proto")?.split(",")[0]?.trim().toLowerCase() === "http";
+}
 
 // The sign-in form ends with a redirect to the loopback address of the app or to the app link. form-action
 // applies to that redirect too.
@@ -82,7 +112,13 @@ export function registerLoginRoutes(router: Router, services: AccountServices, l
   router.get("/v1/auth/config", () =>
     json({
       login: login.ownAccounts
-        ? { kind: "password", providerName: null, signUp: login.signUp }
+        ? {
+            kind: "password",
+            providerName: null,
+            signUp: login.signUp,
+            inApp: { signIn: "/v1/auth/password/sign-in", signUp: login.signUp ? "/v1/auth/password/sign-up" : null },
+            passwordMinLength: PASSWORD_MIN_LENGTH,
+          }
         : { kind: "oidc", providerName: login.providerName },
     }),
   );
@@ -107,6 +143,37 @@ export function registerLoginRoutes(router: Router, services: AccountServices, l
       failure,
     ),
   );
+
+  const passwordLogin =
+    (screen: LoginScreen): RouteHandler =>
+    ({ request, sourceIp }) =>
+      runApiResponse(
+        Effect.gen(function* () {
+          if (plainHttpRequest(request)) {
+            return apiError(400, "https_required", "Send the sign-in over HTTPS.");
+          }
+          const body = yield* readJsonObject(request, PASSWORD_LOGIN_BODY_LIMIT);
+          const name = body.name ?? "";
+          if (!isString(body.email) || !isString(body.password) || !isString(name)) {
+            return apiError(400, "invalid_login_request", "The sign-in request is not valid.");
+          }
+          const result = yield* login.passwordLogin({
+            screen,
+            email: body.email,
+            password: body.password,
+            name,
+            sourceIp,
+          });
+          if (typeof result !== "string") return json(result);
+          return apiError(PASSWORD_PROBLEM_STATUS[result], result, PASSWORD_PROBLEM_MESSAGE[result]);
+        }),
+        failure,
+      );
+
+  if (login.ownAccounts) {
+    router.post("/v1/auth/password/sign-in", passwordLogin("sign-in"));
+    router.post("/v1/auth/password/sign-up", passwordLogin("create-account"));
+  }
 
   router.get(CALLBACK_PATH, ({ url }) =>
     runApiResponse(

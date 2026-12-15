@@ -21,6 +21,8 @@ const PROFILE_NAME_MAX: usize = 20;
 const COMPANY_SIGN_IN_FIELD: usize = 1_024;
 const COMPANY_SIGN_IN_DOMAINS: usize = 20;
 const AVATAR_STORED_BYTES: usize = 512 * 1024;
+const EMAIL_LIMIT: usize = 254;
+const PASSWORD_LIMIT: usize = 256;
 
 static UNSAFE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Zl}\p{Zp}]").unwrap());
 static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Cf}$").unwrap());
@@ -40,6 +42,21 @@ pub fn require_string(value: &Value, field: &str, max: usize) -> Result<String, 
         return Err(fail(format!("{field} is too long.")));
     }
     Ok(text.to_owned())
+}
+
+pub fn parse_password_sign_in(input: &Value) -> Result<crate::central_auth::PasswordSignIn, AuthError> {
+    if !input.is_object() {
+        return Err(fail("Invalid sign-in input."));
+    }
+    let email = require_string(&input["email"], "email", EMAIL_LIMIT)?;
+    let password = require_string(&input["password"], "password", PASSWORD_LIMIT)?;
+    let name = match &input["name"] {
+        Value::Null => None,
+        Value::String(name) if js::utf16_len(name) <= ACCOUNT_NAME_LIMIT => Some(name.clone()),
+        _ => return Err(fail("name is too long.")),
+    };
+    let create_account = input["createAccount"].as_bool().unwrap_or(false);
+    Ok(crate::central_auth::PasswordSignIn { email, password, name, create_account })
 }
 
 /// `normalizeAccountName(value)`.

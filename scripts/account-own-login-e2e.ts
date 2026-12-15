@@ -197,6 +197,56 @@ async function run(): Promise<void> {
       deviceSigned.status === 200 && polled.status === 200 && textField(polled.body, "sessionToken") !== "",
       { status: polled.status, error: errorCode(polled) },
     );
+    const inApp = objectField(login, "inApp");
+    checks.add(
+      "config: in-app sign-in and sign-up addresses",
+      inApp?.signIn === "/v1/auth/password/sign-in" && inApp.signUp === "/v1/auth/password/sign-up",
+      config.body,
+    );
+    const appEmail = `e2e-app-${Date.now()}@example.com`;
+    const appCreated = await api(service.origin, "/v1/auth/password/sign-up", {
+      body: { email: appEmail, password: PASSWORD, name: "App Person" },
+    });
+    const appMe = await api(service.origin, "/v1/me", { token: textField(appCreated.body, "sessionToken") });
+    checks.add(
+      "in-app sign-up: a session for the new account",
+      appCreated.status === 200 && appMe.status === 200 && JSON.stringify(appMe.body).includes(appEmail),
+      { status: appCreated.status, error: errorCode(appCreated) },
+    );
+    const appTaken = await api(service.origin, "/v1/auth/password/sign-up", {
+      body: { email: appEmail, password: PASSWORD },
+    });
+    checks.add(
+      "in-app sign-up: the same email is refused",
+      appTaken.status === 409 && errorCode(appTaken) === "email_taken",
+    );
+    const appShort = await api(service.origin, "/v1/auth/password/sign-up", {
+      body: { email: `x-${appEmail}`, password: "short" },
+    });
+    checks.add("in-app sign-up: a short password is refused", errorCode(appShort) === "password_short");
+    const appWrong = await api(service.origin, "/v1/auth/password/sign-in", {
+      body: { email: appEmail, password: "not-the-password" },
+    });
+    checks.add(
+      "in-app sign-in: a wrong password is refused",
+      appWrong.status === 401 && errorCode(appWrong) === "wrong_password",
+    );
+    const appSigned = await api(service.origin, "/v1/auth/password/sign-in", {
+      body: { email: appEmail.toUpperCase(), password: PASSWORD },
+    });
+    const appUserId = objectField(appCreated.body, "user")?.id;
+    checks.add(
+      "in-app sign-in: a session for the same account",
+      appSigned.status === 200 &&
+        typeof appUserId === "string" &&
+        objectField(appSigned.body, "user")?.id === appUserId,
+      { status: appSigned.status, error: errorCode(appSigned) },
+    );
+    const appPlain = await api(service.origin, "/v1/auth/password/sign-in", {
+      body: { email: appEmail, password: PASSWORD },
+      headers: { "X-Forwarded-Proto": "http" },
+    });
+    checks.add("in-app sign-in: plain HTTP is refused", errorCode(appPlain) === "https_required");
     const leaked = service.logs.some((line) => line.includes(PASSWORD));
     checks.add("logs: no password", !leaked);
 

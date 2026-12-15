@@ -24,6 +24,7 @@ pub const RENDERER_METHODS: &[&str] = &[
     "auth:retry",
     "auth:sign-in",
     "auth:cancel-sign-in",
+    "auth:password-sign-in",
     "auth:get-service-settings",
     "auth:set-service-url",
     "auth:check-service-url",
@@ -96,6 +97,10 @@ pub fn register(registry: &mut Registry, account: &Arc<Account>) {
         Ok(account.central_auth().sign_in_with(create_account))
     });
     on(registry, account, "auth:cancel-sign-in", |account, _| async move { Ok(account.central_auth().cancel_sign_in()) });
+    on(registry, account, "auth:password-sign-in", |account, params| async move {
+        let input = inputs::parse_password_sign_in(&params)?;
+        Ok(account.central_auth().password_sign_in(input).await)
+    });
     on(registry, account, "auth:get-service-settings", |account, _| async move {
         account.settings().read().map_err(AuthError::Message)
     });

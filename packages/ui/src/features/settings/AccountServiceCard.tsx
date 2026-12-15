@@ -1,4 +1,6 @@
 import {
+  type AccountPasswordSignInInput,
+  type AccountPasswordSignInResult,
   type AccountServiceCheck,
   type AccountServiceSettings,
   type AccountSignInInput,
@@ -18,8 +20,9 @@ import {
   SettingsSection,
   Text,
 } from "@codebot/ui";
-import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
+import { createEffect, createSignal, Match, onCleanup, Show, Switch } from "solid-js";
 import { useText } from "../../text";
+import { AccountPasswordSignIn } from "../account/AccountPasswordSignIn";
 
 export interface AccountServiceModel {
   state: CentralAuthState;
@@ -28,6 +31,7 @@ export interface AccountServiceModel {
   onCheckUrl: (address: string) => Promise<AccountServiceCheck>;
   onSignIn: (input?: AccountSignInInput) => Promise<void>;
   onCancelSignIn: () => Promise<void>;
+  onPasswordSignIn?: ((input: AccountPasswordSignInInput) => Promise<AccountPasswordSignInResult>) | undefined;
   onSignOut?: (() => Promise<void>) | undefined;
 }
 
@@ -44,6 +48,7 @@ type ServerCheck =
 type FailureKey = "account.service.saveFailed" | "account.service.signInFailed" | "account.menu.signOutFailed";
 
 const SECURE_PREFIX = "https://";
+const SIGNED_IN_CELEBRATION_MS = 2_400;
 
 function addressOf(url: string | null): string {
   if (url === null) return "";
@@ -59,12 +64,15 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
   const [busy, setBusy] = createSignal(false);
   const [problem, setProblem] = createSignal<string | null>(null);
   const [creating, setCreating] = createSignal(false);
+  const [celebrating, setCelebrating] = createSignal(false);
+  let celebrationTimer: number | undefined;
+  onCleanup(() => window.clearTimeout(celebrationTimer));
   let addressInput: HTMLInputElement | undefined;
   let checkGeneration = 0;
 
   const serverUrl = () => props.model.settings?.url ?? DEFAULT_ACCOUNT_SERVICE_URL;
   const fixed = () => props.model.settings?.fixedByEnvironment === true;
-  const signedIn = () => props.model.state.status === "signed_in";
+  const signedIn = () => props.model.state.status === "signed_in" && !celebrating();
   const waiting = () => props.model.state.status === "browser_sign_in" && props.model.state.issue === undefined;
   const issue = () => {
     const state = props.model.state;
@@ -85,12 +93,41 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
   };
   const providerName = () => found()?.providerName ?? null;
   const canCreateAccount = () => found()?.canCreateAccount === true;
+  const inApp = () => {
+    const result = found();
+    return (
+      props.model.onPasswordSignIn !== undefined &&
+      result !== null &&
+      result.providerName === null &&
+      result.passwordSignIn
+    );
+  };
+  const showInApp = () => (inApp() || celebrating()) && !editing() && !waiting();
   const signInInput = (createAccount: boolean): AccountSignInInput | undefined =>
     createAccount ? { createAccount: true } : undefined;
   const signedInUser = () => {
     const state = props.model.state;
     if (state.status !== "signed_in") return "";
     return state.user.name?.trim() || state.user.email;
+  };
+
+  async function passwordSignIn(input: AccountPasswordSignInInput): Promise<AccountPasswordSignInResult> {
+    const onPasswordSignIn = props.model.onPasswordSignIn;
+    if (!onPasswordSignIn) return { ok: false, problem: "unavailable" };
+    setProblem(null);
+    window.clearTimeout(celebrationTimer);
+    setCelebrating(true);
+    const result = await onPasswordSignIn(input).catch(
+      (): AccountPasswordSignInResult => ({ ok: false, problem: "failed" }),
+    );
+    if (result.ok) celebrationTimer = window.setTimeout(() => setCelebrating(false), SIGNED_IN_CELEBRATION_MS);
+    else setCelebrating(false);
+    return result;
+  }
+
+  const shownUser = () => {
+    const state = props.model.state;
+    return state.status === "signed_in" ? state.user.name?.trim() || state.user.email : null;
   };
 
   createEffect(
@@ -262,6 +299,7 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
                   </ItemDescription>
                 }
               >
+                <Match when={showInApp()}>{null}</Match>
                 <Match when={waiting()}>
                   <ItemDescription aria-live="polite">
                     {providerName() === null
@@ -291,58 +329,75 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
               <Show when={issue()}>{(shown) => errorText(shown().message)}</Show>
               <Show when={problem()}>{(message) => errorText(message())}</Show>
             </ItemContent>
-            <ItemActions>
-              <Show
-                when={waiting()}
-                fallback={
-                  <Show
-                    when={failure() === null}
-                    fallback={
+            <Show when={!showInApp()}>
+              <ItemActions>
+                <Show
+                  when={waiting()}
+                  fallback={
+                    <Show
+                      when={failure() === null}
+                      fallback={
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy() || editing()}
+                          onClick={() => void verify(serverUrl())}
+                        >
+                          {t("account.service.tryAgain")}
+                        </Button>
+                      }
+                    >
+                      <Show when={canCreateAccount()}>
+                        <Button
+                          size="sm"
+                          disabled={busy() || checking() || editing()}
+                          onClick={() => void signIn(true)}
+                        >
+                          {t("account.service.createAccount")}
+                        </Button>
+                      </Show>
                       <Button
-                        variant="outline"
                         size="sm"
-                        disabled={busy() || editing()}
-                        onClick={() => void verify(serverUrl())}
+                        variant={canCreateAccount() ? "outline" : "default"}
+                        disabled={busy() || checking() || editing()}
+                        onClick={() => void signIn(false)}
                       >
-                        {t("account.service.tryAgain")}
-                      </Button>
-                    }
-                  >
-                    <Show when={canCreateAccount()}>
-                      <Button size="sm" disabled={busy() || checking() || editing()} onClick={() => void signIn(true)}>
-                        {t("account.service.createAccount")}
+                        {signInLabel()}
                       </Button>
                     </Show>
-                    <Button
-                      size="sm"
-                      variant={canCreateAccount() ? "outline" : "default"}
-                      disabled={busy() || checking() || editing()}
-                      onClick={() => void signIn(false)}
-                    >
-                      {signInLabel()}
-                    </Button>
-                  </Show>
-                }
-              >
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    void attempt(() => props.model.onSignIn(signInInput(creating())), "account.service.signInFailed")
                   }
                 >
-                  {t("account.service.signIn.openAgain")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void attempt(props.model.onCancelSignIn, "account.service.signInFailed")}
-                >
-                  {t("account.service.signIn.cancel")}
-                </Button>
-              </Show>
-            </ItemActions>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void attempt(() => props.model.onSignIn(signInInput(creating())), "account.service.signInFailed")
+                    }
+                  >
+                    {t("account.service.signIn.openAgain")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void attempt(props.model.onCancelSignIn, "account.service.signInFailed")}
+                  >
+                    {t("account.service.signIn.cancel")}
+                  </Button>
+                </Show>
+              </ItemActions>
+            </Show>
           </Item>
+          <Show when={showInApp()}>
+            <Item data-settings-row="account.password.title">
+              <ItemContent>
+                <AccountPasswordSignIn
+                  canCreateAccount={canCreateAccount()}
+                  signedInUser={shownUser()}
+                  onSubmit={passwordSignIn}
+                />
+              </ItemContent>
+            </Item>
+          </Show>
           <Show when={editing()}>
             <Item data-settings-row="account.service.address.title">
               <ItemContent>

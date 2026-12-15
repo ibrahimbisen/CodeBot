@@ -25,6 +25,7 @@ pub const GROUP: Group = Group {
         "auth:retry",
         "auth:sign-in",
         "auth:cancel-sign-in",
+        "auth:password-sign-in",
         "auth:get-service-settings",
         "auth:set-service-url",
         "auth:check-service-url",

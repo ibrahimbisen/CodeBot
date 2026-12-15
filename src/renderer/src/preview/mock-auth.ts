@@ -91,6 +91,17 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
       emitAuthState({ status: "signed_in", user });
       return clone(authState);
     },
+    passwordSignIn: async (input) => {
+      if (input.password !== "password") return { ok: false, problem: "wrong_password" };
+      const user: CentralAuthUser = {
+        id: "user-1",
+        email: input.email,
+        name: input.name?.trim() || null,
+        avatarUrl: null,
+      };
+      emitAuthState({ status: "signed_in", user });
+      return { ok: true, state: clone(authState) };
+    },
     cancelSignIn: async () => {
       emitAuthState({ status: "signed_out" });
       return clone(authState);
@@ -104,7 +115,7 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
       const address = input.trim();
       if (address === "") throw new Error(sourceText("error.auth.accountServiceAddressInvalid"));
       const url = address.includes("://") ? address : `https://${address}`;
-      return { url: new URL(url).origin, providerName: null, canCreateAccount: true };
+      return { url: new URL(url).origin, providerName: null, canCreateAccount: true, passwordSignIn: true };
     },
     updateName: async (name) => {
       if (authState.status !== "signed_in") return clone(authState);

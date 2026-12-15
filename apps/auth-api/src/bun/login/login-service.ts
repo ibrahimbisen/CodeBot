@@ -589,14 +589,7 @@ export class LoginService {
       name: shownName,
     });
     if (!(yield* this.ownFlowOpen(input.state))) return { kind: "failed", code: "login_expired" };
-    const limited = yield* Effect.result(this.#limit(`login:own:ip:${input.sourceIp}`, 30));
-    if (Result.isFailure(limited)) return problem("rate_limited");
-    const email = normalizeEmailAddress(input.email);
-    if (!email) return problem("email_invalid");
-    const userId =
-      input.screen === "create-account"
-        ? yield* this.#createOwnAccount({ ...input, email }, problem)
-        : yield* this.#checkOwnPassword({ email, password: input.password, sourceIp: input.sourceIp }, problem);
+    const userId = yield* this.#ownAccountUser(input, problem);
     if (typeof userId !== "string") return userId;
     const stateHash = yield* hash(input.state);
     const flow = yield* storeCall(() =>
@@ -607,6 +600,68 @@ export class LoginService {
     );
     if (!flow || flow.expires_at <= this.#now()) return { kind: "failed", code: "login_expired" };
     return yield* this.#complete(flow, { userId, error: null });
+  });
+
+  /**
+   * Own accounts: the in-app sign-in. Checks the email and password (or creates the account) and gives a new
+   * session, the same answer as `/v1/auth/oidc/exchange`.
+   */
+  readonly passwordLogin = Effect.fn("LoginService.passwordLogin")(function* (
+    this: LoginService,
+    input: { screen: LoginScreen; email: string; password: string; name: string; sourceIp: string },
+  ): Effect.fn.Return<LoginSession | OwnLoginProblem, LoginFailure> {
+    if (this.#provider) {
+      return yield* new LoginError(404, "password_login_unavailable", "This server signs in through its provider.");
+    }
+    const shownEmail = input.email.trim().slice(0, 254);
+    const shownName = input.name.trim().slice(0, 80);
+    const userId = yield* this.#ownAccountUser(
+      { ...input, passwordAgain: input.password },
+      (value): OwnSubmitResult => ({ kind: "problem", problem: value, email: shownEmail, name: shownName }),
+    );
+    if (typeof userId !== "string") {
+      if (userId.kind === "problem") return userId.problem;
+      return yield* new LoginError(
+        403,
+        userId.kind === "failed" ? userId.code : "login_failed",
+        "The sign-in was refused.",
+      );
+    }
+    const now = this.#now();
+    const session = { id: crypto.randomUUID(), token: randomToken() };
+    const tokenHash = yield* hash(session.token);
+    const created = yield* storeCall(() =>
+      this.#database
+        .prepare(
+          `INSERT INTO auth_sessions(id, user_id, token_hash, expires_at, created_at, last_used_at)
+           SELECT ?, user_id, ?, ?, ?, ? FROM account_identities WHERE user_id = ? AND status = 'active'`,
+        )
+        .bind(session.id, tokenHash, PERSISTENT_SESSION_EXPIRES_AT, now, now, userId)
+        .run(),
+    );
+    if (created.meta.changes !== 1) return yield* new LoginError(403, "account_disabled", "The sign-in was refused.");
+    return yield* this.#sessionBody(session);
+  });
+
+  readonly #ownAccountUser = Effect.fn("LoginService.ownAccountUser")(function* (
+    this: LoginService,
+    input: {
+      screen: LoginScreen;
+      email: string;
+      password: string;
+      passwordAgain: string;
+      name: string;
+      sourceIp: string;
+    },
+    problem: (value: OwnLoginProblem) => OwnSubmitResult,
+  ): Effect.fn.Return<string | OwnSubmitResult, LoginFailure> {
+    const limited = yield* Effect.result(this.#limit(`login:own:ip:${input.sourceIp}`, 30));
+    if (Result.isFailure(limited)) return problem("rate_limited");
+    const email = normalizeEmailAddress(input.email);
+    if (!email) return problem("email_invalid");
+    return input.screen === "create-account"
+      ? yield* this.#createOwnAccount({ ...input, email }, problem)
+      : yield* this.#checkOwnPassword({ email, password: input.password, sourceIp: input.sourceIp }, problem);
   });
 
   readonly #checkOwnPassword = Effect.fn("LoginService.checkOwnPassword")(function* (

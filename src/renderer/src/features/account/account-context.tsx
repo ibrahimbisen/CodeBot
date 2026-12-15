@@ -1,4 +1,6 @@
 import {
+  type AccountPasswordSignInInput,
+  type AccountPasswordSignInResult,
   type AccountServiceSettings,
   type AccountSignInInput,
   type AccountUsage,
@@ -64,6 +66,12 @@ const Auth = createSimpleContext({
       applyCentralAuthState(
         await accountPort().auth.signIn(input?.createAccount ? { createAccount: true } : undefined),
       );
+    }
+
+    async function passwordSignIn(input: AccountPasswordSignInInput): Promise<AccountPasswordSignInResult> {
+      const result = await accountPort().auth.passwordSignIn(input);
+      if (result.ok) applyCentralAuthState(result.state);
+      return result;
     }
 
     async function cancelSignIn(): Promise<void> {
@@ -219,6 +227,7 @@ const Auth = createSimpleContext({
       applyAccountUsage,
       refreshAccountUsage,
       signIn,
+      passwordSignIn,
       cancelSignIn,
       setServiceUrl,
       checkServiceUrl: (address: string) => accountPort().auth.checkServiceUrl(address),

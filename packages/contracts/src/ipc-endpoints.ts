@@ -151,6 +151,8 @@ import type {
   UpdateAgentInput,
 } from "./ipc-agents";
 import type {
+  AccountPasswordSignInInput,
+  AccountPasswordSignInResult,
   AccountServiceCheck,
   AccountServiceSettings,
   AccountSignInInput,
@@ -1647,6 +1649,7 @@ export const IPC_ENDPOINTS = {
     retry: request<undefined, CentralAuthState>()("auth:retry"),
     signIn: request<AccountSignInInput | undefined, CentralAuthState>()("auth:sign-in"),
     cancelSignIn: request<undefined, CentralAuthState>()("auth:cancel-sign-in"),
+    passwordSignIn: request<AccountPasswordSignInInput, AccountPasswordSignInResult>()("auth:password-sign-in"),
     getServiceSettings: request<undefined, AccountServiceSettings>()("auth:get-service-settings"),
     setServiceUrl: request<string | null, AccountServiceSettings>()("auth:set-service-url"),
     checkServiceUrl: request<string, AccountServiceCheck>()("auth:check-service-url"),

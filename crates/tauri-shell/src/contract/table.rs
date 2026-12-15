@@ -334,6 +334,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "auth:list-owner-transfers", kind: Request, scope: None },
     Endpoint { channel: "auth:logout", kind: Request, scope: None },
     Endpoint { channel: "auth:owner-transfers-changed", kind: Event, scope: None },
+    Endpoint { channel: "auth:password-sign-in", kind: Request, scope: None },
     Endpoint { channel: "auth:retry", kind: Request, scope: None },
     Endpoint { channel: "auth:revoke-account-session", kind: Request, scope: None },
     Endpoint { channel: "auth:revoke-mobile-connect-link", kind: Request, scope: None },

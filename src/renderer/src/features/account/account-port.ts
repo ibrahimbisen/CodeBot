@@ -15,6 +15,7 @@ export interface AccountPort {
     | "onEvent"
     | "signIn"
     | "cancelSignIn"
+    | "passwordSignIn"
     | "getServiceSettings"
     | "setServiceUrl"
     | "checkServiceUrl"

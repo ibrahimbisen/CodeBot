@@ -38,7 +38,17 @@ With no `OIDC_ISSUER_URL` and no `NEXTCLOUD_URL`, the service keeps its own acco
   ```
 
   `ACCOUNT_DATA_DIR` must be set. In the home stack: `docker exec -i codebot-home-account-1 bun src/bun/admin.ts ...`.
-- `bun run test:account-own-login` checks the pages, both flows and the admin command.
+- In-app sign-in (no browser): `POST /v1/auth/password/sign-in` with `{"email","password"}` and
+  `POST /v1/auth/password/sign-up` with `{"email","password","name"?}` answer `{"sessionToken","user"}`, the same
+  answer as `/v1/auth/oidc/exchange`. A refusal is `{"error":{"code"}}` with `wrong_password` (401),
+  `email_taken` (409), `sign_up_closed` (403), `rate_limited` (429), `account_disabled` (403), `password_short`,
+  `email_invalid` or `name_invalid` (400). The same limits, password hashes and `ACCOUNT_SIGN_UP` apply. A request
+  with `X-Forwarded-Proto: http` gets `https_required`. `/v1/auth/config` names the routes in `login.inApp`
+  (`signUp` is null when sign-up is off) and gives `login.passwordMinLength`. The Mac app shows its own sign-in form
+  in Settings > Profile when `login.inApp.signIn` is there, and opens the browser only for a server with an
+  identity provider or an older server. A later email-code step can answer `202` with a challenge from the same
+  routes; clients that do not know it show "The sign-in did not finish".
+- `bun run test:account-own-login` checks the pages, both flows, the in-app routes and the admin command.
 
 ## With an identity provider (optional)
 
@@ -274,7 +284,8 @@ account service never holds them.
 The Bun router serves the kept routes of the upstream account API unchanged: the list is
 `ROUTE_FILES` in `apps/auth-api/src/bun/routes/remote-access.ts`. The sign-in routes are new
 (`/v1/auth/config`, `/v1/auth/oidc/start`, `/v1/auth/oidc/callback`, `/v1/auth/oidc/exchange`,
-`/v1/auth/device/start`, `/v1/auth/device/poll`, `/device`). The phone and the desktop use the device flow when
+`/v1/auth/device/start`, `/v1/auth/device/poll`, `/device`, `/v1/auth/password/sign-in`,
+`/v1/auth/password/sign-up`). The phone and the desktop use the device flow when
 the app cannot open a browser.
 
 ## Tests
