@@ -674,7 +674,7 @@ fn emit_context_usage(em: &Emitter, rt: &Runtime, used: Option<&Value>, window: 
     let window_number = window.and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.0);
     let (Some(_), Some(model_window)) = (used_number, window_number) else { return };
     let shown_window = rt.context_limit.map_or(model_window, |limit| limit.min(model_window));
-    let mut usage = json!({"last": {"totalTokens": used}, "modelContextWindow": shown_window, "estimated": true});
+    let mut usage = json!({"last": {"totalTokens": used}, "modelContextWindow": num(shown_window), "estimated": true});
     if let Some(categories) = categories {
         usage["categories"] = json!(categories);
     }
