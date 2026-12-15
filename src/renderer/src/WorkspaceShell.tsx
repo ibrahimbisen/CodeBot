@@ -189,6 +189,7 @@ export function WorkspaceShell(props: {
   const connectionTitle = () => {
     const name = activeServer()?.name ?? "";
     if (scope.connection.unreachable) return t("server.connection.cannotOpen", { name });
+    if (scope.connection.failed && scope.connection.failureTitle) return scope.connection.failureTitle;
     if (hostUnavailable()) return t("server.connection.offlineTitle", { name });
     return null;
   };

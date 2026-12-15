@@ -1,9 +1,11 @@
 import type { ChannelSummary } from "@codebot/contracts/ipc";
+import { isNewerRelease } from "@codebot/contracts/release-version";
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-notification-levels-v1";
 import { AGENT_HIDDEN_CAPABILITY } from "@codebot/contracts/team-protocol/current";
 import { SIDEBAR_PINS_CAPABILITY } from "@codebot/contracts/team-protocol/sidebar-pins-v1";
 import {
   createRemoteConnectionRecovery,
+  isRemoteTimeoutFailure,
   isUnreachableServerFailure,
   type RemoteRecoveryStatus,
 } from "@codebot/team-client/remote-recovery";
@@ -46,6 +48,10 @@ import { serverSupportsCapability } from "./server-capabilities";
 import { useServerSwitch } from "./server-switch";
 import { useServers } from "./servers-context";
 import { serversPort } from "./servers-port";
+
+/** How often a background workspace read of another computer is tried again, and the first wait (doubled each time). */
+const LATER_READ_RETRIES = 3;
+const LATER_READ_RETRY_MS = 3_000;
 
 const ServerScope = createSimpleContext({
   name: "Server scope",
@@ -112,6 +118,8 @@ const ServerScope = createSimpleContext({
       /** The last failure was a refusal that a retry cannot fix (`isUnreachableServerFailure`). */
       unreachable: boolean;
       failure: UserErrorDetails | null;
+      /** A clearer title for the failure card than the phase title (a host that does not answer). */
+      failureTitle: string | null;
       panelsFailed: boolean;
       panelsLoading: boolean;
       recovery: RemoteRecoveryStatus;
@@ -123,6 +131,7 @@ const ServerScope = createSimpleContext({
       failed: false,
       unreachable: false,
       failure: null,
+      failureTitle: null,
       panelsFailed: false,
       panelsLoading: false,
       recovery: { phase: "connecting", attempt: 0, remainingSeconds: 0 },
@@ -150,17 +159,41 @@ const ServerScope = createSimpleContext({
       (error) => {
         if (!scopeIsCurrent()) return;
         const text = currentText();
-        const unreachable = selectedServer()?.kind === "remote" && isUnreachableServerFailure(error);
+        const server = selectedServer();
+        const name = server?.name ?? "";
+        const remote = server?.kind === "remote";
+        const unreachable = remote && isUnreachableServerFailure(error);
+        // The host is connected but does not answer the workspace reads in time. An older CodeBot there is the
+        // likely reason when it is older than this app; else it is busy (or its agents are still starting).
+        const timedOut = remote && !unreachable && isRemoteTimeoutFailure(error);
+        const hostVersion = server?.compatibility?.hostAppVersion ?? null;
+        const localVersion = server?.compatibility?.localAppVersion ?? null;
+        const hostOlder = Boolean(hostVersion && localVersion && isNewerRelease(localVersion, hostVersion));
+        const details = text.errorDetails(error, text.t("server.connection.failedDescription"));
         const failure = unreachable
-          ? {
-              ...text.errorDetails(error, text.t("server.connection.failedDescription")),
-              message: text.t("server.connection.cannotOpenDetail", { name: selectedServer()?.name ?? "" }),
-            }
-          : text.errorDetails(error, text.t("server.connection.failedDescription"));
+          ? { ...details, message: text.t("server.connection.cannotOpenDetail", { name }) }
+          : timedOut
+            ? {
+                ...details,
+                message: hostOlder
+                  ? text.t("server.connection.notAnsweringUpdate", {
+                      name,
+                      hostVersion: hostVersion ?? "",
+                      version: localVersion ?? "",
+                    })
+                  : text.t("server.connection.notAnsweringDetail", { name }),
+              }
+            : details;
+        const failureTitle = timedOut
+          ? hostOlder
+            ? text.t("server.compatibility.updateHostTitle", { name })
+            : text.t("server.connection.notAnswering", { name })
+          : null;
         setConnection((draft) => {
           draft.failed = true;
           draft.unreachable = unreachable;
           draft.failure = failure;
+          draft.failureTitle = failureTitle;
           draft.loading = false;
         });
         // This app refuses the server before a request is sent: another attempt gives the same refusal. Stop the
@@ -207,13 +240,58 @@ const ServerScope = createSimpleContext({
       if (server?.kind === "remote" && server.compatibility?.hostAppVersion) started(sequence);
       if (server?.kind === "remote") markRemoteSync("workspace-load");
       loadedAccount = untrack(signedInAccount);
+      const remote = server?.kind === "remote";
       setConnection((draft) => {
-        draft.failed = false;
-        draft.unreachable = false;
-        draft.failure = null;
+        // Another computer keeps its failure card during the next attempt (no flash back to the loading scene);
+        // the card goes when the attempt succeeds.
+        if (!remote) {
+          draft.failed = false;
+          draft.unreachable = false;
+          draft.failure = null;
+          draft.failureTitle = null;
+        }
         draft.loading = true;
       });
       void loadPanels();
+      if (remote) {
+        // Another computer: the agent list first, so the workspace opens as soon as it comes. The status, the models
+        // and the read marks come after it and are read again if they fail; they do not hold the workspace.
+        const account = loadedAccount;
+        loadLater(
+          () => serversPort().agent.getStatus(serverId),
+          (status) => setAgentStatus(status),
+          isCurrent,
+        );
+        loadLater(
+          () => serversPort().agent.listModels(serverId),
+          (models) => {
+            setModelOptions(models);
+            if (account) saveRemoteWorkspaceFrame(account, serverId, { models });
+          },
+          isCurrent,
+        );
+        loadLater(
+          () => serversPort().agent.listConversationReads(serverId),
+          (reads) => applyConversationReads(reads),
+          isCurrent,
+        );
+        const agents = await serversPort().agent.listAgents(serverId);
+        if (!isCurrent()) return;
+        applyStoredAgents(agents);
+        reconcileActiveServerPins(agents.map((agent) => agent.id));
+        setConnection((draft) => {
+          draft.hasContent = true;
+          draft.loading = false;
+          draft.sequence = sequence;
+          draft.failed = false;
+          draft.unreachable = false;
+          draft.failure = null;
+          draft.failureTitle = null;
+        });
+        if (account) saveRemoteWorkspaceFrame(account, serverId, { agents });
+        afterWorkspaceLoad(serverId, isCurrent);
+        return;
+      }
       const [status, models, agents, reads] = await Promise.all([
         serversPort().agent.getStatus(serverId),
         serversPort().agent.listModels(serverId),
@@ -233,8 +311,10 @@ const ServerScope = createSimpleContext({
         draft.loading = false;
         draft.sequence = sequence;
       });
-      if (server?.kind === "remote" && loadedAccount)
-        saveRemoteWorkspaceFrame(loadedAccount, serverId, { agents, models });
+      afterWorkspaceLoad(serverId, isCurrent);
+    }
+
+    function afterWorkspaceLoad(serverId: string, isCurrent: () => boolean): void {
       void serversPort()
         .servers.getPresenceFor(serverId)
         .then((value) => {
@@ -243,6 +323,23 @@ const ServerScope = createSimpleContext({
         .catch(() => undefined);
       void refreshDirectThreads();
       void refreshDirectConversation();
+    }
+
+    /** Reads `read` in the background and applies it while the load is current; a failure is read again later. */
+    function loadLater<T>(read: () => Promise<T>, apply: (value: T) => void, isCurrent: () => boolean): void {
+      const attempt = (left: number, delayMs: number) => {
+        read()
+          .then((value) => {
+            if (isCurrent()) apply(value);
+          })
+          .catch(() => {
+            if (left <= 0 || !isCurrent()) return;
+            setTimeout(() => {
+              if (isCurrent()) attempt(left - 1, delayMs * 2);
+            }, delayMs);
+          });
+      };
+      attempt(LATER_READ_RETRIES, LATER_READ_RETRY_MS);
     }
 
     async function loadPanels() {

@@ -16,6 +16,11 @@ export const messages = defineMessages("server", {
   "server.connection.cannotOpenDetail":
     "This CodeBot app cannot open the chats of {name}. Use CodeBot on {name} itself, or go back to this computer.",
   "server.connection.backToThisComputer": "Back to this computer",
+  "server.connection.notAnswering": "{name} does not answer",
+  "server.connection.notAnsweringDetail":
+    "{name} is connected, but CodeBot there did not send its agents in time. It may be busy or still starting. Keep CodeBot open on {name}, then select Retry. If it shows an update, install it.",
+  "server.connection.notAnsweringUpdate":
+    "{name} has CodeBot {hostVersion}, and this computer has {version}. Update CodeBot on {name}, then select Retry.",
   "server.connection.conversationFailed": "The conversation could not load. Try again.",
   "server.connection.panelsFailed": "Some workspace panels could not load. Try again.",
   "server.connection.retry": "Retry",

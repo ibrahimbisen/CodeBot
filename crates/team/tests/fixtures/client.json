@@ -1411,12 +1411,12 @@
   {
    "method": "POST",
    "path": "/v1/sidebar-folders",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "POST",
    "path": "/v1/sidebar-folders?x=1",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
@@ -1426,57 +1426,57 @@
   {
    "method": "GET",
    "path": "/v1/compatibility",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/compatibility?x",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/agents",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/agents/status",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/agents/models",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/sidebar-layout",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/browser/tabs",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/agents/conversation-reads",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/agents/a1/conversation",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/agents/a1/conversation-page?before=3",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",
    "path": "/v1/agents/a1/queue",
-   "timeout": 15000
+   "timeout": 30000
   },
   {
    "method": "GET",

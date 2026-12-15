@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,12 +70,24 @@ async function startSignal(port: number, healthPort: number, account: string, pu
   throw new Error(`The signal service did not start. See ${log}.`);
 }
 
-async function startShell(name: string, account: string): Promise<Shell> {
+async function startShell(name: string, account: string, setupDone = false): Promise<Shell> {
   const root = join(runDir, name);
   const folders = await makeFolders(root);
   const userData = join(root, "user-data");
   mkdirSync(join(userData, "provider-runtimes"), { recursive: true });
   writeFileSync(join(userData, "provider-runtimes", ".downloads"), "e2e: no runtime downloads\n");
+  const seed = name === "b" ? process.env.REMOTE_E2E_B_SEED : undefined;
+  if (seed) {
+    // A copy of real app data (codebot.db, …) for B: a host with many real agents and chats.
+    for (const file of ["codebot.db", "turn-step-details.db"]) {
+      if (existsSync(join(seed, file))) copyFileSync(join(seed, file), join(userData, file));
+    }
+  }
+  if (setupDone) {
+    // The first run is done (`codebot-setup-v2.json`), so A opens its own workspace and switches like a set-up app.
+    const setup = { version: 2, preferredProvider: "claude", completedAt: new Date().toISOString() };
+    writeFileSync(join(userData, "codebot-setup-v2.json"), `${JSON.stringify(setup)}\n`);
+  }
   const steps = await StepServer.start();
   const script = join(root, "page.js");
   writeFileSync(
@@ -93,7 +105,9 @@ async function startShell(name: string, account: string): Promise<Shell> {
   writeFileSync(providers.acpLog, "");
   const log = join(root, "shell.log");
   const fd = openSync(log, "w");
-  const child = spawn(SHELL, [], {
+  // `REMOTE_E2E_B_SHELL`: another app build for B (an older host).
+  const shell = (name === "b" ? process.env.REMOTE_E2E_B_SHELL : undefined) ?? SHELL;
+  const child = spawn(shell, [], {
     cwd: folders.workspace,
     stdio: ["ignore", fd, fd],
     detached: true,
@@ -221,7 +235,16 @@ async function main(): Promise<0 | 1> {
     ),
   );
 
-  const a = await startShell("a", service.origin);
+  const extraAgents = Number(process.env.REMOTE_E2E_AGENTS ?? "0");
+  for (let index = 0; index < extraAgents; index += 1) {
+    await b.call(
+      `async (index) => window.codebot.agent.createAgent({ name: "Helper " + index, description: "Load test agent " + index, avatarSeed: "h" + index, avatarHue: null, initialMessage: "Hello helper " + index + ".", provider: "claude", model: "claude-haiku-5-5" }, "local")`,
+      index,
+    );
+  }
+  if (extraAgents > 0) say(`B made ${extraAgents} more agents`);
+
+  const a = await startShell("a", service.origin, true);
   await check("A signs in (same account)", () => a.call(signInSource, { email, password: PASSWORD, create: false }));
   await check("A lists B online", () =>
     until(
@@ -235,7 +258,45 @@ async function main(): Promise<0 | 1> {
     ),
   );
 
+  if (process.env.REMOTE_E2E_CROSS === "1") {
+    const aStatus = await check("A is published", () =>
+      until(
+        "A published",
+        () => a.call<{ phase: string; serverId: string | null }>(hostStatus),
+        (status) => status.phase === "online" && Boolean(status.serverId),
+      ),
+    );
+    const aId = aStatus?.serverId ?? "";
+    await check("B lists A online", () =>
+      until(
+        "B lists A",
+        async () => {
+          await b.call(`async () => window.codebot.auth.refreshServers().catch(() => null)`);
+          return b.call<Array<{ id: string; state: string }>>(`async () => window.codebot.servers.list()`);
+        },
+        (servers) => servers.some((server) => server.id === aId && server.state === "online"),
+        180_000,
+      ),
+    );
+    await check("B selects A (both windows show the other computer)", () =>
+      b.call(`async (id) => window.codebot.servers.select(id)`, aId),
+    );
+    await sleep(3_000);
+  }
+  const selectedAt = Date.now();
   await check("A selects B", () => a.call(`async (id) => window.codebot.servers.select(id)`, bId));
+  await check("A's window shows the workspace of B (the loading screen goes away)", async () => {
+    const screen = await until(
+      "workspace of B on screen",
+      () =>
+        a.call<{ loading: boolean; card: string | null; text: string }>(
+          `async () => ({ loading: Boolean(document.querySelector('.app-loading[aria-busy="true"]')), card: document.querySelector(".server-connection-card")?.innerText ?? null, text: document.body.innerText.slice(0, 400) })`,
+        ),
+      (value) => !value.loading && value.card === null && !value.text.includes("Loading "),
+      90_000,
+    );
+    return { seconds: Math.round((Date.now() - selectedAt) / 1000), text: screen.text.slice(0, 120) };
+  });
   const agents = await check("A lists the agents of B", () =>
     until(
       "agents of B",

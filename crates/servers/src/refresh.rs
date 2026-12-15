@@ -18,6 +18,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const FALLBACK_CONVERSATION_LIMIT: i64 = 1;
+/// The agents whose conversation and queue `refresh_agent_state` reads at the same time.
+const AGENT_STATE_READS_AT_ONCE: usize = 4;
 const INVALIDATED_CONVERSATION_LIMIT: i64 = 50;
 /// `AGENT_USAGE_LIMIT_CAPABILITY`.
 const AGENT_USAGE_LIMIT_CAPABILITY: &str = "agent-usage-limit-v1";
@@ -464,8 +466,8 @@ impl Inner {
         let agents = agents.as_array().cloned().unwrap_or_default();
         self.emit_roster(server_id, agents.clone(), false);
         let keep = http::keep();
-        let reads = agents.iter().map(|agent| {
-            let agent_id = text_of(agent, "id");
+        let ids: Vec<String> = agents.iter().map(|agent| text_of(agent, "id")).collect();
+        let reads: Vec<_> = ids.into_iter().map(|agent_id| {
             let keep = &keep;
             async move {
                 let queue_path = format!("/v1/agents/{}/queue", urls::encode_uri_component(&agent_id));
@@ -484,8 +486,11 @@ impl Inner {
                 self.emit_agent(server_id, json!({ "type": "conversation", "snapshot": snapshot }), false);
                 self.emit_agent(server_id, json!({ "type": "queue-changed", "snapshot": queue }), false);
             }
-        });
-        futures_util::future::join_all(reads).await;
+        }).collect();
+        // A few agents at a time: a host with many agents answers on one agent thread, so all reads at once queue the
+        // first workspace reads of the window (`GET /v1/agents`, status, models) behind them until they time out.
+        use futures_util::StreamExt;
+        futures_util::stream::iter(reads).buffer_unordered(AGENT_STATE_READS_AT_ONCE).collect::<Vec<()>>().await;
         Ok(())
     }
 

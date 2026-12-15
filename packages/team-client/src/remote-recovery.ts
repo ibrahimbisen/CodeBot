@@ -130,6 +130,16 @@ export function isUnreachableServerFailure(error: unknown): boolean {
   return normalizeMessage(error) === sourceText("error.remote.serverNotFound");
 }
 
+/** The host is connected but gave no answer in time (`remote_timeout`, `error.remote.requestTimeout`). */
+export function isRemoteTimeoutFailure(error: unknown): boolean {
+  const message = normalizeMessage(error);
+  return (
+    message.includes(sourceText("error.remote.requestTimeout")) ||
+    message.includes("The operation was aborted due to timeout") ||
+    (errorReference(error) ?? "").endsWith("/remote_timeout")
+  );
+}
+
 export function isSafeConnectionError(message: string): boolean {
   return SAFE_CONNECTION_ERRORS.has(message) || SAFE_NUMBER_CONNECTION_ERRORS.some((pattern) => pattern.test(message));
 }
@@ -439,9 +449,15 @@ export function startRemoteRequestDeadline(
   return setTimeout(check, timeoutMs);
 }
 
+/**
+ * The wait for a first workspace read after the last answer of the host. 15 s was too short for a busy host with many
+ * agents (a real Mac mini did not answer `GET /v1/agents` in 15 s); the total wait stays at most 60 s.
+ */
+export const REMOTE_WORKSPACE_READ_TIMEOUT_MS = 30_000;
+
 export function remoteWorkspaceReadTimeout(method: string, path: string): number | undefined {
   const route = path.split("?")[0];
-  if (method === "POST" && route === SIDEBAR_FOLDERS_ROUTES.read) return 15_000;
+  if (method === "POST" && route === SIDEBAR_FOLDERS_ROUTES.read) return REMOTE_WORKSPACE_READ_TIMEOUT_MS;
   if (method !== "GET") return undefined;
   return route === TEAM_API_ROUTES.compatibility ||
     route === TEAM_API_ROUTES.agents.all ||
@@ -451,6 +467,6 @@ export function remoteWorkspaceReadTimeout(method: string, path: string): number
     route === TEAM_API_ROUTES.browser.tabs ||
     route === TEAM_API_ROUTES.agents.conversationReads ||
     /^\/v1\/agents\/[^/]+\/(?:conversation(?:-page)?|queue)$/.test(route ?? "")
-    ? 15_000
+    ? REMOTE_WORKSPACE_READ_TIMEOUT_MS
     : undefined;
 }

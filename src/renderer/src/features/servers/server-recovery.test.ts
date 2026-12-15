@@ -1,7 +1,9 @@
 import {
   createRemoteConnectionRecovery,
+  isRemoteTimeoutFailure,
   isUnreachableServerFailure,
   type RemoteRecoveryStatus,
+  remoteWorkspaceReadTimeout,
 } from "@codebot/team-client/remote-recovery";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -59,5 +61,26 @@ describe("a server that this app refuses", () => {
     expect(connect.mock.calls.length).toBeGreaterThanOrEqual(4);
     expect(connect.mock.calls.length).toBeLessThanOrEqual(6);
     recovery.dispose();
+  });
+});
+
+describe("a host that does not answer the first workspace reads", () => {
+  it("knows the timeout of a remote request, with and without the IPC prefix", () => {
+    expect(isRemoteTimeoutFailure(new Error("The remote request timed out."))).toBe(true);
+    expect(
+      isRemoteTimeoutFailure(
+        new Error("Error invoking remote method 'agent:list': Error: The remote request timed out."),
+      ),
+    ).toBe(true);
+    expect(isRemoteTimeoutFailure(Object.assign(new Error("x"), { reference: "http/504/remote_timeout" }))).toBe(true);
+    expect(isRemoteTimeoutFailure(new Error("Remote server not found."))).toBe(false);
+    expect(isRemoteTimeoutFailure(undefined)).toBe(false);
+  });
+
+  it("waits 30 s after the last answer for the agent list, the status and the models", () => {
+    expect(remoteWorkspaceReadTimeout("GET", "/v1/agents")).toBe(30_000);
+    expect(remoteWorkspaceReadTimeout("GET", "/v1/agents/status")).toBe(30_000);
+    expect(remoteWorkspaceReadTimeout("GET", "/v1/agents/models")).toBe(30_000);
+    expect(remoteWorkspaceReadTimeout("POST", "/v1/agents")).toBeUndefined();
   });
 });

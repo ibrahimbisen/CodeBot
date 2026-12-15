@@ -13,8 +13,9 @@ pub const REMOTE_REQUEST_MAX_WAIT_MILLISECONDS: f64 = 60_000.0;
 pub const REMOTE_RETRY_INTERVAL_MS: f64 = 2_000.0;
 pub const REMOTE_RETRY_LIMIT: u32 = 5;
 pub const REMOTE_RETRY_COOLDOWN_MS: f64 = 30_000.0;
-/// The read timeout of the workspace reads.
-pub const WORKSPACE_READ_TIMEOUT_MS: f64 = 15_000.0;
+/// The read timeout of the workspace reads (`REMOTE_WORKSPACE_READ_TIMEOUT_MS`), counted from the last answer of the
+/// host. 15 s was too short for a busy host with many agents; the total wait stays at most 60 s.
+pub const WORKSPACE_READ_TIMEOUT_MS: f64 = 30_000.0;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,7 +54,7 @@ static CONVERSATION_ROUTE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^/v1/agents/[^/]+/(?:conversation(?:-page)?|queue)$").expect("conversation route pattern")
 });
 
-/// `remoteWorkspaceReadTimeout(method, path)`: 15 s for the reads a workspace needs first, else `None`.
+/// `remoteWorkspaceReadTimeout(method, path)`: 30 s for the reads a workspace needs first, else `None`.
 pub fn remote_workspace_read_timeout(method: &str, path: &str) -> Option<f64> {
     let route = path.split('?').next().unwrap_or("");
     if method == "POST" && route == "/v1/sidebar-folders" {
