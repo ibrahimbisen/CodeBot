@@ -1060,7 +1060,18 @@ impl RemoteServerManager {
             let Some(inner) = weak.upgrade() else { return };
             let manager = RemoteServerManager(inner);
             tracing::info!("The servers of the account changed: reading the server list again.");
-            runtime.spawn(async move { manager.invalidate_directory().await });
+            runtime.spawn(async move {
+                manager.invalidate_directory().await;
+                // A computer that just published itself registers before its host is online at Signal, so the first
+                // connect can find it offline (and the next try of an offline host is minutes away). Try again soon.
+                for delay in [10, 30, 90] {
+                    tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                    if manager.0.stopping.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    manager.0.retry_all_offline_hosts();
+                }
+            });
         }));
         true
     }

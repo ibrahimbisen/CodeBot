@@ -431,13 +431,23 @@ impl Inner {
 
     /// `retryOfflineHosts()`.
     pub(crate) fn retry_offline_hosts(self: &Arc<Self>) {
+        self.retry_offline_hosts_older_than(RECONNECT_MAX_MS);
+    }
+
+    /// Every host marked offline is tried again now, however recent its mark: the account said that its servers
+    /// changed, so a host that was offline a moment ago (a computer that is still publishing itself) can be online.
+    pub(crate) fn retry_all_offline_hosts(self: &Arc<Self>) {
+        self.retry_offline_hosts_older_than(0.0);
+    }
+
+    fn retry_offline_hosts_older_than(self: &Arc<Self>, age_ms: f64) {
         let now = js::now_ms();
         let due: Vec<String> = {
             let mut stream = self.stream();
             let due: Vec<String> = stream
                 .offline_hosts
                 .iter()
-                .filter(|(_, marked)| now - marked >= RECONNECT_MAX_MS)
+                .filter(|(_, marked)| now - marked >= age_ms)
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in &due {
