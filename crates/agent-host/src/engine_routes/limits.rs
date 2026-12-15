@@ -486,7 +486,15 @@ pub fn start_pending_runtime(host: &Arc<AgentHost>, agent_id: &str) -> bool {
 }
 
 /// `#followPendingRuntime(agentId)`: the agent takes the runtime it chose for its next turn; true when it did.
+/// The provider is started before the endpoint lock is taken: a start can wait for a long time (a slow `initialize`),
+/// and other agents' updates wait for that lock. The update under the lock then finds the provider running; when this
+/// start fails, the update starts it again and reports the failure.
 pub async fn follow_pending_runtime(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    let provider = agent_of(host, agent_id)
+        .and_then(|agent| agent.get("pendingRuntime").and_then(|pending| pending.get("provider")).and_then(Value::as_str).map(str::to_owned));
+    if let Some(provider) = provider {
+        let _ = host.providers().ensure_provider(&provider).await;
+    }
     let switched = run_exclusive(host, async {
         let Some(agent) = agent_of(host, agent_id) else { return Ok(false) };
         let pending = agent.get("pendingRuntime").filter(|pending| truthy(Some(pending)));

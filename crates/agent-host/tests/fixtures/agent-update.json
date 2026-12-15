@@ -8163,7 +8163,7 @@
                     "id": "model-switch-<uuid>",
                     "author": "system",
                     "source": "system",
-                    "text": "Usage limit reached. Switched to GPT-6 Luna.",
+                    "text": "Usage limit reached. Switched to tester@example.test · GPT-6 Luna.",
                     "createdAt": "<time>",
                     "status": "completed",
                     "itemType": "model-switch:usage-limit"

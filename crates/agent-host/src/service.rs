@@ -1302,8 +1302,9 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), vec![("event".to_string(), json!([event]))]);
     }
 
-    /// RT-WIRE3-B: live voice forwards to the host's service. Without the provider seams a start is not ready (the
-    /// trait default) and a stop does nothing; a relayed send is kept for the drain's `hooks.liveVoiceRelayed`.
+    /// RT-WIRE3-B: live voice forwards to the host's service. The host installs the Codex seams, so a start for an
+    /// unknown agent gets the engine's answer and a stop of an unknown session does nothing; a relayed send is kept
+    /// for the drain's `hooks.liveVoiceRelayed`.
     #[tokio::test]
     async fn live_voice_forwards_to_the_host_service() {
         let services = AppServices::not_ready();
@@ -1311,7 +1312,7 @@ mod tests {
         services.install_agents(host.clone());
         let agents = services.agents();
         let started = agents.start_live_voice(json!({ "agentId": "a" }), None, Value::Null).await;
-        assert!(started.unwrap_err().is_not_ready());
+        assert_eq!(started.unwrap_err().message, "The selected agent no longer exists.");
         assert_eq!(agents.stop_live_voice("s", None).await, Ok(()));
         let relayed = json!({ "shown": "Hi", "request": "Hi", "heard": [] });
         crate::live_voice::record_relayed(&host, "d1", Some(&relayed));

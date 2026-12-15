@@ -564,7 +564,7 @@ pub trait AgentService: Send + Sync {
         Ok(false)
     }
 
-    /// `refuseAuthorization(state)` of the MCP sign-in whose relayed page answered with an error.
+    /// `McpOAuthProvider.refuseAuthorization(state)` of the MCP sign-in whose relayed page answered with an error.
     async fn refuse_mcp_authorization(&self, input: Value) -> Result<bool, ServiceError> {
         Ok(false)
     }
@@ -1494,11 +1494,11 @@ mod tests {
         let ours = include_str!("agents.rs");
         let mut checked = 0;
         for line in ours.lines() {
-            let Some(name) =
-                line.trim_start().strip_prefix("/// `").and_then(|rest| rest.split(['(', ':', '`']).next())
-            else {
+            let Some(rest) = line.trim_start().strip_prefix("/// `") else { continue };
+            let Some(name) = rest.split(['(', ':', '`']).next() else { continue };
+            if rest[name.len()..].starts_with("://") {
                 continue;
-            };
+            }
             if !name.chars().next().is_some_and(char::is_lowercase) || !name.chars().all(char::is_alphanumeric) {
                 continue;
             }
