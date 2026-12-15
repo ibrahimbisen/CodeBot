@@ -32,7 +32,8 @@ interface LibraryFolderTilesProps {
   dropOff: (agentId: string, folderId: string) => "" | undefined;
   landed: (agentId: string, folderId: string) => "" | undefined;
   renaming: string | null;
-  isFavorite: (key: string) => boolean;
+  isFavorite?: ((key: string) => boolean) | undefined;
+  countLabel?: ((count: number) => string) | undefined;
   canCreate: boolean;
   canOrganize: (agentId: string) => boolean;
   onGo: (folder: LibraryFolder) => void;
@@ -41,7 +42,7 @@ interface LibraryFolderTilesProps {
   onCommitName: (folderId: string, name: string) => void;
   onCancelName: (folderId: string) => void;
   onDelete: (folder: LibraryFolder) => void;
-  onToggleFavorite: (key: string) => void;
+  onToggleFavorite?: ((key: string) => void) | undefined;
 }
 
 const PEEK = 3;
@@ -79,7 +80,7 @@ function FolderCard(props: { tiles: LibraryFolderTilesProps; folder: LibraryFold
     const files = tiles().fileCount(props.folder.id);
     const folders = tiles().folderCount(props.folder.id);
     const parts: string[] = [];
-    if (files > 0) parts.push(t("files.count", { count: files }));
+    if (files > 0) parts.push(tiles().countLabel?.(files) ?? t("files.count", { count: files }));
     if (folders > 0) parts.push(t("files.folder.count", { count: folders }));
     return parts.length > 0 ? parts.join(" · ") : t("files.folder.empty");
   };
@@ -136,10 +137,12 @@ function FolderCard(props: { tiles: LibraryFolderTilesProps; folder: LibraryFold
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content>
-                  <FavoriteMenuItem
-                    favorite={tiles().isFavorite(props.folder.id)}
-                    onSelect={() => tiles().onToggleFavorite(props.folder.id)}
-                  />
+                  <Show when={tiles().isFavorite && tiles().onToggleFavorite}>
+                    <FavoriteMenuItem
+                      favorite={tiles().isFavorite?.(props.folder.id) ?? false}
+                      onSelect={() => tiles().onToggleFavorite?.(props.folder.id)}
+                    />
+                  </Show>
                   <Show when={organizes()}>
                     <Show when={tiles().canCreate && canHoldFolder(tiles().allFolders, props.folder.id)}>
                       <DropdownMenu.Item onSelect={() => tiles().onNewFolder(props.folder)}>

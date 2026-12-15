@@ -314,6 +314,43 @@
   white-space: nowrap;
 }
 
+.live-pages-card[data-dragging] {
+  opacity: 0.4;
+}
+
+.live-pages-card-move.ui-button {
+  z-index: 1;
+  flex: none;
+  color: var(--codebot-text-muted);
+}
+
+.live-pages-card-move.ui-button:is(:hover, :focus-visible, [data-expanded]) {
+  color: var(--codebot-text-primary);
+}
+
+.live-pages-new-folder.ui-button {
+  flex: none;
+}
+
+.live-pages-path.library-path-head {
+  flex: none;
+  padding-inline: 0;
+  margin-inline-start: calc(-1 * var(--codebot-space-1-5));
+}
+
+.live-pages-path .ui-button.library-crumb[data-drop="into"] {
+  background: var(--codebot-accent-soft);
+  color: var(--codebot-text-primary);
+}
+
+.live-pages-folders {
+  padding-bottom: var(--codebot-space-4);
+}
+
+.live-pages-folders[hidden] {
+  display: none;
+}
+
 .live-pages-card-share.ui-button {
   z-index: 1;
   flex: none;

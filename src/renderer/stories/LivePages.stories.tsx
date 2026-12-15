@@ -2,6 +2,7 @@ import type { CloudSyncState } from "@codebot/contracts/ipc";
 import { createSignal, createStore } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { LivePagesList } from "../src/features/live-pages/LivePagesList";
+import { createLivePageFolders } from "../src/features/live-pages/live-page-folders";
 import { createLivePagesController } from "../src/features/live-pages/live-pages-controller";
 import type { LivePageQuery } from "../src/features/live-pages/live-pages-view";
 import { PlatformProvider } from "../src/platform";
@@ -11,7 +12,7 @@ import { createMockLivePages, type MockLivePagesOptions } from "../src/preview/m
 const ignore = () => undefined;
 
 function LivePagesStory(props: { seed?: MockLivePagesOptions; account?: CloudSyncState }) {
-  const [query, setQuery] = createStore<LivePageQuery>({ search: "", filter: "all", sort: "newest" });
+  const [query, setQuery] = createStore<LivePageQuery>({ search: "", filter: "all", sort: "newest", folder: null });
   const [activePath, setActivePath] = createSignal<string | null>(null);
   const state = props.account ?? "signed-in";
   const pages = createLivePagesController(
@@ -24,11 +25,13 @@ function LivePagesStory(props: { seed?: MockLivePagesOptions; account?: CloudSyn
     },
     ignore,
   );
+  const folders = createLivePageFolders(pages.accountKey, ignore);
   return (
     <PlatformProvider>
       <div style={{ height: "100vh" }}>
         <LivePagesList
           pages={pages}
+          folders={folders}
           query={query}
           onQueryChange={(change) =>
             setQuery((draft) => {

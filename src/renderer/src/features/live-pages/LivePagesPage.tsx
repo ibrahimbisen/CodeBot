@@ -6,6 +6,7 @@ import { useSettings } from "../settings/settings-context";
 import { useWindowPage } from "../window/window-page-context";
 import { LivePagesList } from "./LivePagesList";
 import { LivePageView } from "./LivePageView";
+import { createLivePageFolders } from "./live-page-folders";
 import { createLivePagesController } from "./live-pages-controller";
 import { livePagesPort } from "./live-pages-port";
 import type { LivePageQuery } from "./live-pages-view";
@@ -17,7 +18,10 @@ export function LivePagesPage() {
   const pages = createLivePagesController(livePagesPort(), (error) =>
     actionToast.error(errorMessage(error, t("livePages.refreshFailed"))),
   );
-  const [query, setQuery] = createStore<LivePageQuery>({ search: "", filter: "all", sort: "newest" });
+  const folders = createLivePageFolders(pages.accountKey, (error) =>
+    actionToast.error(errorMessage(error, t("files.folder.changeFailed"))),
+  );
+  const [query, setQuery] = createStore<LivePageQuery>({ search: "", filter: "all", sort: "newest", folder: null });
   const [activePath, setActivePath] = createSignal<string | null>(null);
   const [opened, setOpened] = createSignal<LivePage | null>(null);
 
@@ -48,6 +52,7 @@ export function LivePagesPage() {
       fallback={
         <LivePagesList
           pages={pages}
+          folders={folders}
           query={query}
           onQueryChange={(change) =>
             setQuery((draft) => {

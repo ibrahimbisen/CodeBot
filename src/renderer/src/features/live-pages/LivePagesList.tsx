@@ -1,8 +1,16 @@
-import type { LivePage } from "@codebot/contracts/ipc";
+import {
+  type LibraryFolder,
+  type LivePage,
+  libraryFolderBranch,
+  libraryFolderPath,
+  libraryFolderTree,
+} from "@codebot/contracts/ipc";
 import {
   AppWindow,
   Button,
   ErrorReference,
+  Folder,
+  FolderPlus,
   IconButton,
   RefreshCw,
   Select,
@@ -15,14 +23,21 @@ import {
 } from "@codebot/ui";
 import { createListVirtualizer } from "@codebot/ui/components/createListVirtualizer";
 import { FileSearch } from "@codebot/ui/features/files/FileList";
+import { LibraryFolderTiles } from "@codebot/ui/features/files/LibraryFolderTiles";
+import { LibraryMoveItems } from "@codebot/ui/features/files/LibraryMoveItems";
+import { canHoldFolder, childFolders, freeFolderName } from "@codebot/ui/features/files/library-folders-view";
 import { PageHeader } from "@codebot/ui/features/window/PageHeader";
 import { useText } from "@codebot/ui/text";
 import { errorReference } from "@codebot/user-errors";
-import type { JSX } from "@solidjs/web";
+import { type JSX, Portal } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch, untrack } from "solid-js";
+import { actionToast } from "../../action-toast";
 import { createPageHeaderFrame } from "../window/page-header-frame";
 import { LivePageCard } from "./LivePageCard";
+import { LivePageFolderPath } from "./LivePageFolderPath";
 import { LivePageShare } from "./LivePageShare";
+import { createLivePageDrag, type LivePageDragItem } from "./live-page-drag";
+import { LIVE_PAGE_FOLDER_OWNER, type LivePageFolders } from "./live-page-folders";
 import { createLivePagePreviews } from "./live-page-previews";
 import type { LivePagesController } from "./live-pages-controller";
 import { CARD_GAP, livePagesGrid } from "./live-pages-grid";
@@ -46,6 +61,7 @@ const LOADING_CARDS = [0, 1, 2, 3, 4, 5, 6, 7];
 
 export interface LivePagesListProps {
   pages: LivePagesController;
+  folders: LivePageFolders;
   query: LivePageQuery;
   onQueryChange: (change: Partial<LivePageQuery>) => void;
   activePath: string | null;
@@ -201,7 +217,56 @@ function LivePagesResults(
   const search = createMemo(() => props.query.search);
   const filter = createMemo(() => props.query.filter);
   const sort = createMemo(() => props.query.sort);
-  const found = createMemo(() => searchLivePages(props.all, search(), locale()));
+  const snapshot = () => props.folders.snapshot();
+  const folderById = createMemo(() => new Map(snapshot().folders.map((folder) => [folder.id, folder])));
+  const current = createMemo(() => {
+    const id = props.query.folder;
+    return id !== null && folderById().has(id) ? id : undefined;
+  });
+  const folderPath = createMemo(() => libraryFolderPath(snapshot().folders, current()));
+  const folderOf = (page: LivePage) => {
+    const id = snapshot().placement[page.path];
+    return id !== undefined && folderById().has(id) ? id : undefined;
+  };
+  const searching = createMemo(() => search().trim() !== "");
+  const branch = createMemo(() => {
+    const at = current();
+    return at === undefined ? null : libraryFolderBranch(snapshot().folders, at);
+  });
+  const found = createMemo(() => {
+    const matches = searchLivePages(props.all, search(), locale());
+    const within = branch();
+    if (!searching()) return matches.filter((page) => folderOf(page) === current());
+    if (within === null) return matches;
+    return matches.filter((page) => {
+      const id = folderOf(page);
+      return id !== undefined && within.has(id);
+    });
+  });
+  const folderNames = createMemo(() => new Intl.Collator(locale(), { numeric: true, sensitivity: "base" }));
+  const shownFolders = createMemo(() => {
+    const all = snapshot().folders;
+    const within = branch();
+    const wanted = search().trim().toLocaleLowerCase(locale());
+    const listed = searching()
+      ? all.filter(
+          (folder) =>
+            folder.id !== current() &&
+            (within === null || within.has(folder.id)) &&
+            folder.name.toLocaleLowerCase(locale()).includes(wanted),
+        )
+      : childFolders(all, LIVE_PAGE_FOLDER_OWNER, current());
+    return [...listed].sort((a, b) => folderNames().compare(a.name, b.name) || a.id.localeCompare(b.id));
+  });
+  const pagesInFolder = createMemo(() => {
+    const counts = new Map<string, number>();
+    for (const page of props.all) {
+      const id = folderOf(page);
+      if (id !== undefined) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  });
+  const [renaming, setRenaming] = createSignal<string | null>(null);
   const counts = createMemo(() => {
     const mine = found().reduce((count, page) => count + (page.mine ? 1 : 0), 0);
     return { all: found().length, mine, shared: found().length - mine };
@@ -221,8 +286,10 @@ function LivePagesResults(
 
   let scroller: HTMLDivElement | undefined;
   let gridElement: HTMLUListElement | undefined;
+  let foldersElement: HTMLDivElement | undefined;
   const [width, setWidth] = createSignal(FALLBACK_WIDTH);
   const grid = createMemo(() => livePagesGrid(width(), rows().length));
+  const [gridTop, setGridTop] = createSignal(0);
   const virtualizer = createListVirtualizer({
     rows: createMemo(() => {
       const { columns, rowHeight } = grid();
@@ -232,7 +299,7 @@ function LivePagesResults(
       }));
     }),
     getScrollElement: () => scroller,
-    scrollMargin: () => 0,
+    scrollMargin: gridTop,
     pinnedIndex: createMemo(() => Math.floor(activeIndex() / grid().columns)),
     overscan: OVERSCAN,
   });
@@ -245,7 +312,7 @@ function LivePagesResults(
           page,
           index: row * columns + column,
           style: {
-            top: `${start}px`,
+            top: `${start - gridTop()}px`,
             "inset-inline-start": `${column * (cardWidth + CARD_GAP)}px`,
             width: `${cardWidth}px`,
             height: `${cardHeight}px`,
@@ -257,10 +324,12 @@ function LivePagesResults(
   onSettled(() => {
     const measure = () => {
       if (gridElement && gridElement.clientWidth > 0) setWidth(gridElement.clientWidth);
+      if (gridElement) setGridTop(gridElement.offsetTop);
     };
     measure();
     const observer = new ResizeObserver(measure);
     if (gridElement) observer.observe(gridElement);
+    if (foldersElement) observer.observe(foldersElement);
     return () => {
       observer.disconnect();
       previews.dispose();
@@ -320,12 +389,111 @@ function LivePagesResults(
   });
 
   createEffect(
-    () => [search(), filter(), sort()] as const,
+    () => [search(), filter(), sort(), current()] as const,
     () => {
       if (scroller) scroller.scrollTop = 0;
     },
     { defer: true },
   );
+
+  const folderName = (folderId: string | null) =>
+    folderId === null ? t("livePages.title") : (folderById().get(folderId)?.name ?? "");
+
+  function go(folderId: string | null): void {
+    setRenaming(null);
+    props.onQueryChange({ folder: folderId });
+  }
+
+  function createFolder(parentId: string | undefined, paths: readonly string[] = []): void {
+    const id = crypto.randomUUID();
+    const siblings = childFolders(snapshot().folders, LIVE_PAGE_FOLDER_OWNER, parentId);
+    const name = freeFolderName(t("files.folder.new"), siblings);
+    const created = props.folders.change({
+      type: "create",
+      id,
+      agentId: LIVE_PAGE_FOLDER_OWNER,
+      name,
+      ...(parentId === undefined ? {} : { parentId }),
+      ...(paths.length === 0 ? {} : { fileIds: [...paths] }),
+    });
+    if (!created) return;
+    if (parentId !== current()) props.onQueryChange({ folder: parentId ?? null });
+    if (searching()) props.onQueryChange({ search: "" });
+    setRenaming(id);
+  }
+
+  function commitName(folderId: string, name: string): void {
+    setRenaming(null);
+    if (name.trim() === "") return;
+    props.folders.change({ type: "rename", folderId, name });
+  }
+
+  function deleteFolder(folder: LibraryFolder): void {
+    const before = snapshot();
+    const gone = libraryFolderBranch(before.folders, folder.id);
+    const folders = before.folders.flatMap((candidate, index) =>
+      gone.has(candidate.id) ? [{ index, folder: { ...candidate } }] : [],
+    );
+    const placement = Object.fromEntries(Object.entries(before.placement).filter(([, id]) => gone.has(id)));
+    const at = current();
+    if (!props.folders.change({ type: "delete", folderId: folder.id })) return;
+    if (at !== undefined && gone.has(at)) props.onQueryChange({ folder: folder.parentId ?? null });
+    actionToast.success(t("livePages.folder.deleted"), {
+      action: {
+        label: t("files.folder.undo"),
+        onClick: () => props.folders.change({ type: "restore", folders, placement }),
+      },
+    });
+  }
+
+  function movePage(page: LivePage, folderId: string | null): void {
+    if ((folderOf(page) ?? null) === folderId) return;
+    if (!props.folders.change({ type: "place", fileIds: [page.path], folderId })) return;
+    actionToast.success(t("livePages.folder.moved", { page: page.name, folder: folderName(folderId) }));
+  }
+
+  function moveFolder(folder: LibraryFolder, parentId: string | null): void {
+    if (!props.folders.change({ type: "move", folderId: folder.id, parentId, beforeFolderId: null })) return;
+    actionToast.success(t("files.folder.folderMoved", { folder: folder.name, name: folderName(parentId) }));
+  }
+
+  const drag = createLivePageDrag({
+    canDrop: (item, folderId) => {
+      if (item.kind === "page") return (folderOf(item.page) ?? null) !== folderId;
+      if ((item.folder.parentId ?? null) === folderId) return false;
+      if (folderId !== null && libraryFolderBranch(snapshot().folders, item.folder.id).has(folderId)) return false;
+      return canHoldFolder(snapshot().folders, folderId ?? undefined, item.folder.id);
+    },
+    onDrop: (item: LivePageDragItem, folderId) => {
+      if (item.kind === "page") movePage(item.page, folderId);
+      else moveFolder(item.folder, folderId);
+    },
+  });
+
+  function startFolderDrag(event: PointerEvent): void {
+    const source = event.target instanceof Element ? event.target : null;
+    const id = source
+      ?.closest(".library-folder-card-main")
+      ?.closest("[data-library-folder]")
+      ?.getAttribute("data-library-folder");
+    const folder = id ? folderById().get(id) : undefined;
+    if (folder) drag.start(event, { kind: "folder", folder });
+  }
+
+  const moveFolders = createMemo(() => libraryFolderTree(snapshot().folders, LIVE_PAGE_FOLDER_OWNER));
+
+  const moveMenu = (page: LivePage) => (
+    <LibraryMoveItems
+      folders={moveFolders()}
+      current={folderOf(page)}
+      canRemove={folderOf(page) !== undefined}
+      onMove={(folder) => movePage(page, folder?.id ?? null)}
+      onNewFolder={() => createFolder(current(), [page.path])}
+    />
+  );
+
+  const empty = () => rows().length === 0 && shownFolders().length === 0;
+  const filtered = () => searching() || filter() !== "all";
 
   return (
     <>
@@ -371,19 +539,68 @@ function LivePagesResults(
           </SelectTrigger>
           <SelectContent />
         </Select>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          class="live-pages-new-folder"
+          disabled={!canHoldFolder(snapshot().folders, current())}
+          onClick={() => createFolder(current())}
+        >
+          <FolderPlus aria-hidden="true" />
+          {t("files.folder.new")}
+        </Button>
       </div>
+      <Show when={current() !== undefined}>
+        <LivePageFolderPath path={folderPath()} dropMark={drag.dropMark} onGo={go} />
+      </Show>
       <IncompleteNotice pages={props.pages} />
       <p class="sr-only" role="status">
         {t("livePages.count", { count: rows().length })}
       </p>
-      <Show when={rows().length === 0}>
+      <Show when={empty() && filtered()}>
         <Message title={t("livePages.noMatches")}>
           <Button size="sm" variant="secondary" onClick={() => props.onQueryChange({ search: "", filter: "all" })}>
             {t("livePages.clearFilters")}
           </Button>
         </Message>
       </Show>
-      <div class="live-pages-scroll" hidden={rows().length === 0} ref={(element) => (scroller = element)}>
+      <Show when={empty() && !filtered()}>
+        <Message title={t("livePages.folder.empty")} description={t("livePages.folder.emptyDetail")} />
+      </Show>
+      <div class="live-pages-scroll" hidden={empty()} ref={(element) => (scroller = element)}>
+        <div
+          class="live-pages-folders"
+          hidden={shownFolders().length === 0}
+          ref={(element) => (foldersElement = element)}
+          onPointerDown={startFolderDrag}
+        >
+          <LibraryFolderTiles
+            folders={shownFolders()}
+            allFolders={snapshot().folders}
+            owners={null}
+            fileCount={(folderId) => pagesInFolder().get(folderId) ?? 0}
+            folderCount={(folderId) => childFolders(snapshot().folders, LIVE_PAGE_FOLDER_OWNER, folderId).length}
+            countLabel={(count) => t("livePages.count", { count })}
+            peek={() => []}
+            pictureUrl={() => null}
+            newTarget={null}
+            newMark={() => undefined}
+            dropMark={(_, folderId) => drag.dropMark(folderId)}
+            draggedFolder={(folderId) => drag.dragging(folderId)}
+            dropOff={() => undefined}
+            landed={() => undefined}
+            renaming={renaming()}
+            canCreate
+            canOrganize={() => true}
+            onGo={(folder) => go(folder.id)}
+            onNewFolder={(folder) => createFolder(folder.id)}
+            onRename={setRenaming}
+            onCommitName={commitName}
+            onCancelName={() => setRenaming(null)}
+            onDelete={deleteFolder}
+          />
+        </div>
         <ul
           class="live-pages-grid"
           aria-label={t("livePages.title")}
@@ -404,11 +621,35 @@ function LivePagesResults(
                 onKeyDown={(event) => onRowKeyDown(event, card().index)}
                 onOpen={() => props.onOpen(card().page)}
                 onShare={() => props.onShare(card().page)}
+                dragging={drag.dragging(card().page.path) !== undefined}
+                onDragStart={(event) => drag.start(event, { kind: "page", page: card().page })}
+                moveMenu={() => moveMenu(card().page)}
               />
             )}
           </For>
         </ul>
       </div>
+      <Show when={drag.item()} keyed>
+        {(item) => (
+          <Portal>
+            <div
+              class="library-drag-chip"
+              data-drop={drag.target() ? "" : undefined}
+              style={{ transform: `translate(${drag.point().x + 12}px, ${drag.point().y + 14}px)` }}
+              aria-hidden="true"
+            >
+              <span class="library-drag-chip-line">
+                <Show when={item.kind === "folder"} fallback={<AppWindow aria-hidden="true" />}>
+                  <Folder aria-hidden="true" />
+                </Show>
+                <span class="library-truncate" dir="auto">
+                  {item.kind === "page" ? item.page.name : item.folder.name}
+                </span>
+              </span>
+            </div>
+          </Portal>
+        )}
+      </Show>
     </>
   );
 }

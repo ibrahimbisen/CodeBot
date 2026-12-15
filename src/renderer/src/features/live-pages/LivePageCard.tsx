@@ -1,6 +1,17 @@
 import type { LivePage, LivePagePreviewProblem } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
-import { AppWindow, Badge, Button, CircleAlert, Skeleton, UserRoundPlus, WifiOff } from "@codebot/ui";
+import {
+  AppWindow,
+  Badge,
+  Button,
+  buttonVariants,
+  CircleAlert,
+  DropdownMenu,
+  FolderInput,
+  Skeleton,
+  UserRoundPlus,
+  WifiOff,
+} from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
@@ -28,6 +39,9 @@ export interface LivePageCardProps {
   onKeyDown: (event: KeyboardEvent) => void;
   onOpen: () => void;
   onShare: () => void;
+  dragging: boolean;
+  onDragStart: (event: PointerEvent) => void;
+  moveMenu: () => JSX.Element;
 }
 
 export function LivePageCard(props: LivePageCardProps): JSX.Element {
@@ -74,6 +88,7 @@ export function LivePageCard(props: LivePageCardProps): JSX.Element {
       aria-posinset={props.position + 1}
       style={props.style}
       data-updating={updating() ? "" : undefined}
+      data-dragging={props.dragging ? "" : undefined}
     >
       <Button
         type="button"
@@ -86,6 +101,7 @@ export function LivePageCard(props: LivePageCardProps): JSX.Element {
         aria-describedby={`${id}-state ${id}-about`}
         onFocus={() => props.onFocus()}
         onKeyDown={(event: KeyboardEvent) => props.onKeyDown(event)}
+        onPointerDown={(event: PointerEvent) => props.onDragStart(event)}
         onClick={() => props.onOpen()}
       >
         <span class="live-pages-thumb">
@@ -149,6 +165,21 @@ export function LivePageCard(props: LivePageCardProps): JSX.Element {
         <span id={`${id}-state`} class="sr-only">
           {[props.page.canEdit ? "" : t("livePages.readOnly"), noteText()].filter(Boolean).join(", ")}
         </span>
+        <DropdownMenu.Root placement="bottom-end" gutter={4}>
+          <DropdownMenu.Trigger
+            class={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} live-pages-card-move`}
+            tabindex={tabindex()}
+            aria-label={t("livePages.folder.moveTo", { name: props.page.name })}
+            title={t("livePages.folder.moveTo", { name: props.page.name })}
+            onFocus={() => props.onFocus()}
+            onKeyDown={(event: KeyboardEvent) => props.onKeyDown(event)}
+          >
+            <FolderInput aria-hidden="true" />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content>{props.moveMenu()}</DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
         <Button
           type="button"
           variant="ghost"

@@ -17,6 +17,7 @@ interface LivePagesState {
 export interface LivePagesController {
   state: LivePagesState;
   list: () => LivePagesList | null;
+  accountKey: () => string | null;
   preview: LivePagesPort["livePages"]["preview"];
   readAccount: () => void;
   retry: () => void;
@@ -29,6 +30,7 @@ export function createLivePagesController(
   onRefreshFailed: (error: unknown) => void,
 ): LivePagesController {
   const [list, setList] = createSignal<LivePagesList | null>(null);
+  const [accountKey, setAccountKey] = createSignal<string | null>(null);
   const [state, setState] = createStore<LivePagesState>({
     account: null,
     accountFailed: false,
@@ -79,6 +81,7 @@ export function createLivePagesController(
     if (nextIdentity === identity) return;
     identity = nextIdentity;
     account = status.state;
+    setAccountKey(status.state === "signed-in" ? `${status.serverUrl ?? ""}\n${status.account ?? ""}` : null);
     request += 1;
     const shown = shownLists.get(port);
     const known = status.state === "signed-in" && shown?.identity === nextIdentity ? shown.list : null;
@@ -129,6 +132,7 @@ export function createLivePagesController(
   return {
     state,
     list,
+    accountKey,
     preview: (input) => port.livePages.preview(input),
     readAccount,
     retry: () => void load({ reports: false }),

@@ -12,6 +12,7 @@ export interface LivePageQuery {
   search: string;
   filter: LivePageFilter;
   sort: LivePageSort;
+  folder: string | null;
 }
 
 export const LIVE_PAGE_FILTER_LABEL = {
