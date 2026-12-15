@@ -214,6 +214,13 @@ fn forward_events(context: &Context, manager: &RemoteServerManager) {
                 "directTyping" => {
                     windows.emit_to_main_window(rpc::DIRECT_TYPING_EVENT, rpc::direct_payload(server_id, value));
                 }
+                "agent" if server_id != codebot_servers::LOCAL_SERVER_ID && !server_id.is_empty() => {
+                    let mut scoped = serde_json::json!({ "serverId": server_id, "event": value });
+                    if args.get(2).and_then(Value::as_bool) == Some(true) {
+                        scoped["bufferedLive"] = Value::Bool(true);
+                    }
+                    windows.emit(crate::agent_groups::AGENT_EVENT, scoped);
+                }
                 _ => {}
             }
         })

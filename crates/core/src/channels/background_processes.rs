@@ -9,13 +9,14 @@ use codebot_bridge::server::Registry;
 pub const GROUP: Group = Group {
     name: "backgroundProcesses",
     requests: &["background-processes:list", "background-processes:stop"],
-    remote: &[],
+    remote: crate::prefs::agent_remote::BACKGROUND_PROCESSES,
     events: &[],
     register,
 };
 
 fn register(registry: &mut Registry, context: &Context) {
     codebot_agent_host::register_background_processes(registry, &super::agent::host(context));
+    super::agent::route_other_servers(registry, context, GROUP.remote);
 }
 
 #[cfg(test)]

@@ -170,7 +170,6 @@ const FLIPPED_AT_0248_WITH_A_REMOTE_BRANCH: &[&str] = &[
 /// routines, vault and password managers do not open. Some Electron queries give an empty answer for a server without
 /// the capability (`shared:list-tables` gives `[]`); Tauri gives an error for every server that is not `local`.
 #[test]
-#[ignore = "RP-013"]
 fn rp013_b_the_rows_flipped_at_0248_route_other_servers() {
     let refused: Vec<&str> =
         FLIPPED_AT_0248_WITH_A_REMOTE_BRANCH.iter().copied().filter(|channel| !routes_remote(channel)).collect();
@@ -263,7 +262,6 @@ const LOCAL_ONLY_AT_0344_WITH_A_REMOTE_BRANCH: &[&str] = &[
 /// for the workflow runs, PREFS for `agent:admin:preview-template`). On a joined server the agent list, the chats, the
 /// threads, the queue, the prompts and approvals, and the workflow runs do not open.
 #[test]
-#[ignore = "RP-013"]
 fn rp013_c_the_local_only_rows_of_0344_route_other_servers() {
     let refused: Vec<&str> =
         LOCAL_ONLY_AT_0344_WITH_A_REMOTE_BRANCH.iter().copied().filter(|channel| !routes_remote(channel)).collect();

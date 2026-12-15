@@ -37,6 +37,7 @@ pub mod files;
 pub mod inputs;
 mod instructions;
 pub mod agent_remote;
+pub mod agent_remote_chat;
 pub mod remote;
 mod settings;
 pub mod store;

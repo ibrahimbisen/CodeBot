@@ -131,7 +131,7 @@ pub const GROUP: Group = Group {
         "agent:update-queued-message",
         "agent:reorder-queue",
     ],
-    remote: &[],
+    remote: crate::prefs::agent_remote::AGENT_ROUTED,
     events: &["agent:event"],
     register,
 };
@@ -276,6 +276,14 @@ fn app_variant(packaged: bool) -> String {
 
 fn register(registry: &mut Registry, context: &Context) {
     codebot_agent_host::register_agent(registry, &host(context));
+    route_other_servers(registry, context, GROUP.remote);
+}
+
+pub(super) fn route_other_servers(registry: &mut Registry, context: &Context, channels: &[&str]) {
+    for channel in channels {
+        let Some(local) = registry.handler(channel) else { continue };
+        registry.register(channel, crate::prefs::agent_remote::wrapped(context.services.clone(), local));
+    }
 }
 
 #[cfg(test)]

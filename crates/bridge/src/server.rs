@@ -118,6 +118,10 @@ impl Registry {
         self.handlers.contains_key(method)
     }
 
+    pub fn handler(&self, method: &str) -> Option<Handler> {
+        self.handlers.get(method).cloned()
+    }
+
     /// Runs the handler of `method` inside this process: its events go to `events`.
     pub async fn call_in_process(&self, method: &str, params: Value, events: EventSink) -> CallResult {
         let Some(handler) = self.handlers.get(method).cloned() else {

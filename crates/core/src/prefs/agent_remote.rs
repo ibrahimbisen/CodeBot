@@ -4,7 +4,7 @@
 //!
 //! The local branches stay in `codebot_agent_host` (RT-WIRE3 and the part owners). This module only answers other
 //! servers: [`answer`] gives `None` for the local server, so the owner of the group hooks it in before its local
-//! dispatch and lists [`AGENT`] / [`BACKGROUND_PROCESSES`] as the groups' `remote`. The payload decoders are the
+//! dispatch and lists [`AGENT_ROUTED`] / [`BACKGROUND_PROCESSES`] as the groups' `remote`. The payload decoders are the
 //! host's own (`codebot_agent_host::admin::inputs`, ...), so a refused payload has the same text on both branches.
 use codebot_agent_host::contracts::{AGENTS_LIMIT, is_hidden_at, is_identifier, is_sidebar_layout_snapshot};
 use codebot_agent_host::error::AgentError;
@@ -19,7 +19,7 @@ use super::inputs;
 use super::remote::Remote;
 
 /// The `agent` channels with a remote branch answered here.
-pub const AGENT: &[&str] = &[
+pub const AGENT_ROUTED: &[&str] = &[
     "agent:get-sidebar-layout",
     "agent:mutate-sidebar-layout",
     "agent:sidebar-pins:get",
@@ -59,6 +59,64 @@ pub const AGENT: &[&str] = &[
     "agent:list-pending-prompts",
     "agent:mark-conversation-unread",
     "agent:read-conversation-page",
+    "agent:get-status",
+    "agent:list-models",
+    "agent:list",
+    "agent:update",
+    "agent:set-avatar",
+    "agent:read-conversation",
+    "agent:search-conversation-messages",
+    "agent:open-message-link",
+    "agent:paste-message-link",
+    "agent:cancel-message-link",
+    "agent:search-conversation-files",
+    "agent:list-conversation-reads",
+    "agent:mark-conversation-read",
+    "agent:list-queue",
+    "agent:list-active-queues",
+    "agent:edit-queued-message",
+    "agent:steer-queued-message",
+    "agent:send-message",
+    "agent:interrupt",
+    "agent:set-message-reaction",
+    "agent:withdraw-feedback",
+    "agent:tasks:list",
+    "agent:tasks:list-archived",
+    "agent:tasks:read",
+    "agent:tasks:read-page",
+    "agent:tasks:read-around",
+    "agent:tasks:start",
+    "agent:tasks:run-queued-message",
+    "agent:tasks:branch",
+    "agent:list-installed-skills",
+    "agent:duplicate",
+    "agent:create",
+    "agent:save-profile",
+    "agent:generate-profile",
+    "agent:ask-side-question",
+    "agent:draft-git-text",
+    "agent:save-skill-suggestion",
+    "agent:get-usage",
+    "agent:get-analytics",
+    "host:get-analytics",
+    "agent:session-settings:read",
+    "agent:session-settings:set",
+    "agent:session-settings:reset",
+    "agent:goal:get",
+    "agent:goal:set",
+    "agent:goal:update",
+    "agent:goal:stop",
+    "agent:goal:clear",
+    "agent:channels:list",
+    "agent:channels:read",
+    "agent:channels:command",
+    "agent:channels:delete",
+    "agent:channels:delete-message",
+    "agent:channels:set-image",
+    "agent:channels:clear-context",
+    "agent:channels:compact-context",
+    "agent:channels:compact-availability",
+    "agent:channels:delete-history",
 ];
 
 /// The `backgroundProcesses` channels with a remote branch answered here.
@@ -201,7 +259,7 @@ pub fn answer(services: &AppServices, method: &str, params: &Value) -> Option<Ou
     use codebot_agent_host::threads::inputs as threads;
     use codebot_agent_host::{attention, delivery, reads};
     use codebot_app_services::RemoteRequestInit;
-    if !AGENT.contains(&method) && !BACKGROUND_PROCESSES.contains(&method) {
+    if !AGENT_ROUTED.contains(&method) && !BACKGROUND_PROCESSES.contains(&method) {
         return None;
     }
     let Ok((server, payload)) = inputs::envelope(params) else { return None };
@@ -455,7 +513,7 @@ pub fn answer(services: &AppServices, method: &str, params: &Value) -> Option<Ou
                 remote.checked(capability::BACKGROUND_PROCESSES, refusal, path, json!({ "id": id }), accept_empty)
             })
         }
-        _ => return None,
+        _ => return super::agent_remote_chat::answer(&remote, method, &payload),
     })
 }
 
