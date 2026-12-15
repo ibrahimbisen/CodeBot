@@ -14,7 +14,8 @@
 //!   ([`TransportEvent`]).
 //!
 //! The sessions are kept between runs ([`SessionCache`]) and each connect writes its phases to the connect trace
-//! ([`ConnectTrace`]). Not ported: the `desktop` channel (remote screen) and the development link delays.
+//! ([`ConnectTrace`]). The `desktop` channel goes to the remote viewer proxy ([`DesktopSink`]). Not ported: the
+//! development link delays.
 use crate::error::{Failure, Outcome};
 use crate::session_cache::{CachedSession, SessionCache};
 use crate::status;
@@ -62,6 +63,13 @@ pub(crate) enum TransportEvent {
 }
 
 pub(crate) type Sink = Arc<dyn Fn(TransportEvent) + Send + Sync>;
+
+pub(crate) enum DesktopEvent<'a> {
+    Data(&'a str, &'a Payload),
+    Disconnected(&'a str),
+}
+
+pub(crate) type DesktopSink = Arc<dyn Fn(DesktopEvent<'_>) + Send + Sync>;
 
 /// A response of `requestResponse`.
 #[derive(Debug, Clone)]
@@ -269,6 +277,7 @@ struct TInner {
     state: Mutex<State>,
     wired: Mutex<Option<Wired>>,
     sink: Mutex<Option<Sink>>,
+    desktop_sink: Mutex<Option<DesktopSink>>,
     this: Weak<TInner>,
 }
 
@@ -291,6 +300,7 @@ impl Transport {
             state: Mutex::new(State::default()),
             wired: Mutex::new(None),
             sink: Mutex::new(None),
+            desktop_sink: Mutex::new(None),
             this: this.clone(),
         }))
     }
@@ -298,6 +308,16 @@ impl Transport {
     /// The manager's listener of the transport events.
     pub(crate) fn set_sink(&self, sink: Sink) {
         *lock(&self.0.sink) = Some(sink);
+    }
+
+    pub(crate) fn set_desktop_sink(&self, sink: DesktopSink) {
+        *lock(&self.0.desktop_sink) = Some(sink);
+    }
+
+    pub(crate) async fn send_desktop(&self, host_id: &str, data: Payload) -> Outcome<()> {
+        self.0.ensure_connected(host_id, false).await?;
+        let bridge = self.0.bridge()?;
+        bridge.send(host_id, Channel::Desktop, data).await.map_err(|error| Failure::plain(error.message))
     }
 
     /// Whether this process has the hidden page (the shell set the app bridge).
@@ -463,6 +483,13 @@ impl Transport {
 impl TInner {
     fn state(&self) -> MutexGuard<'_, State> {
         lock(&self.state)
+    }
+
+    fn emit_desktop(&self, event: DesktopEvent<'_>) {
+        let sink = lock(&self.desktop_sink).clone();
+        if let Some(sink) = sink {
+            sink(event);
+        }
     }
 
     fn emit(&self, event: TransportEvent) {
@@ -1190,6 +1217,7 @@ impl TInner {
             state.reject_pending(host_id, &disconnected_error());
         }
         self.set_peer_authenticated(host_id, false);
+        self.emit_desktop(DesktopEvent::Disconnected(host_id));
         self.emit(TransportEvent::Disconnected(host_id.to_string()));
     }
 
@@ -1208,7 +1236,11 @@ impl TInner {
             self.fail_protocol(host_id, "The host sent data before end-to-end authentication.");
             return;
         }
-        if channel == Channel::Desktop || channel == Channel::Files {
+        if channel == Channel::Desktop {
+            self.emit_desktop(DesktopEvent::Data(host_id, data));
+            return;
+        }
+        if channel == Channel::Files {
             return;
         }
         let Payload::Text(text) = data else {

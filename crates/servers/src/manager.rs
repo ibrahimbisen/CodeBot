@@ -139,6 +139,7 @@ pub(crate) struct Inner {
     pub(crate) hub: Arc<Events>,
     /// The client of the `webrtc-v2` servers (`TeamWebRtcClientTransport`).
     pub(crate) webrtc: crate::webrtc::Transport,
+    pub(crate) viewer_proxy: crate::remote_desktop::viewer_proxy::ViewerProxy,
     pub(crate) webrtc_hosts: Mutex<crate::webrtc_manager::WebRtcHosts>,
     /// `connectTrace` (`<userData>/logs/trace.ndjson`).
     pub(crate) trace: crate::trace::ConnectTrace,
@@ -192,6 +193,7 @@ impl RemoteServerManager {
             )
         });
         let webrtc = crate::webrtc::Transport::new(config.services.clone(), transfers, trace.clone(), sessions);
+        let viewer_proxy = crate::remote_desktop::viewer_proxy::ViewerProxy::for_transport(&webrtc);
         let manager = Self(Arc::new_cyclic(|this| Inner {
             config,
             store: Mutex::new(StoreState::default()),
@@ -220,6 +222,7 @@ impl RemoteServerManager {
             operations_done: tokio::sync::Notify::new(),
             hub,
             webrtc,
+            viewer_proxy,
             webrtc_hosts: Mutex::new(crate::webrtc_manager::WebRtcHosts::default()),
             trace,
             hosted_starts: Mutex::new(HashSet::new()),
@@ -1066,6 +1069,7 @@ impl RemoteServerManager {
             timer.abort();
         }
         inner.stop_stream();
+        inner.viewer_proxy.stop();
         inner.webrtc.stop().await;
         inner.trace.flush().await;
         inner.clear_refresh();

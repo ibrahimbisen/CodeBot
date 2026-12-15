@@ -269,7 +269,7 @@ impl RemoteServers for RemoteServerManager {
         if !server.is_webrtc() {
             request.timeout_ms = Some(REMOTE_DESKTOP_SESSION_HTTP_TIMEOUT_MS);
         }
-        RemoteServerManager::request(
+        let mut session = RemoteServerManager::request(
             self,
             server_id,
             "/v1/remote-screen/sessions",
@@ -277,6 +277,16 @@ impl RemoteServers for RemoteServerManager {
             request,
         )
         .await
-        .map_err(failed)
+        .map_err(failed)?;
+        if !server.is_webrtc() {
+            return Ok(session);
+        }
+        let session_id = session.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let viewer_path = format!("/v1/remote-screen/sessions/{}/viewer", urls::encode_uri_component(&session_id));
+        let viewer_url = self.0.viewer_proxy.viewer_url(server_id, &viewer_path).await.map_err(failed)?;
+        if let Some(record) = session.as_object_mut() {
+            record.insert("viewerUrl".into(), Value::String(viewer_url));
+        }
+        Ok(session)
     }
 }

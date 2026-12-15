@@ -4,5 +4,6 @@
 //! host's: the `local` calls go to the shared `HostService`. Owner: SRV1-B.
 pub mod handlers;
 pub mod manager;
+pub(crate) mod viewer_proxy;
 
 pub use manager::RemoteDesktopManager;

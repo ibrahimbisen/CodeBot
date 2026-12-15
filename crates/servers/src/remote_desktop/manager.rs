@@ -25,6 +25,8 @@ pub mod routes {
     }
 }
 
+const SESSION_CLOSE_TIMEOUT_MS: u64 = 5_000;
+
 /// The listener of the `changed` event: the new list of sessions.
 pub type Changed = Arc<dyn Fn(Value) + Send + Sync>;
 
@@ -104,7 +106,11 @@ impl RemoteDesktopManager {
         let closed = if server_id == LOCAL_SERVER_ID {
             self.services.host().close_local_remote_desktop_test_session(id).await.map(|_| ())
         } else {
-            let init = RemoteRequestInit { method: Some("DELETE".to_string()), body: None, timeout_ms: None };
+            let init = RemoteRequestInit {
+                method: Some("DELETE".to_string()),
+                body: None,
+                timeout_ms: Some(SESSION_CLOSE_TIMEOUT_MS),
+            };
             self.services.servers().request_decoded(server_id, &routes::session(id), init, decode_void).await.map(|_| ())
         };
         if let Err(error) = closed {

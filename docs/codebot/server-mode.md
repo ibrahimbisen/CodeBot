@@ -323,4 +323,7 @@ server, and for a server of this computer that is registered at the account, the
 invitations are managed at the account service, not at the host's Team API, as in the Electron app. The
 WebRTC sessions are kept between runs (`codebot-remote-sessions-v1.bin`, encrypted; Settings turns this off,
 and a sign-out removes them). Each connect writes its phases to `logs/trace.ndjson` (`remote-connect:*`) for
-the diagnostics. Not ported: the remote screen (`desktop` channel).
+the diagnostics. The remote screen of a WebRTC server opens through a viewer proxy on `127.0.0.1`
+(`crates/servers/src/remote_desktop/viewer_proxy.rs`, as `remote-viewer-proxy.ts`): the viewer page and its requests
+go to the host as Team API requests, and the stream socket goes over the `desktop` channel. A session that the app
+closes waits at most 5 seconds for the host, so a lost host does not hold the quit.
