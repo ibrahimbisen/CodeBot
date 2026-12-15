@@ -899,8 +899,12 @@ describe("rust providers adapter", () => {
           maxBuffer: 32 * 1024 * 1024,
         });
         expect(result.status, result.stderr.slice(-2000)).toBe(0);
-        // Only the TS client logs its own connection: with the flags on the Rust facade must have served the agent.
-        expect((result.stdout + result.stderr).includes("[acp-connection]")).toBe(!flags);
+        // Only the TS client logs its own connection: with the flags on the Rust facade must have served the agents
+        // that it serves (acp, kimi, opencode). Grok has no facade and stays on the TS client.
+        const facadeConnections = (result.stdout + result.stderr)
+          .split("\n")
+          .filter((line) => line.includes("[acp-connection]") && /"provider":"(acp|kimi|opencode)"/u.test(line));
+        expect(facadeConnections.length > 0).toBe(!flags);
         const report = JSON.parse(result.stdout.slice(result.stdout.indexOf('{\n  "passed"'))) as {
           passed: boolean;
           agents: Record<string, { steps: unknown[]; prompts: Array<Record<string, unknown>> }>;
