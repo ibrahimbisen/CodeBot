@@ -456,3 +456,48 @@ async fn a_webhook_routine_is_saved_and_a_delivery_starts_a_run() {
     assert_eq!(again["id"], saved["id"]);
     assert_eq!(again["trigger"]["secretCiphertext"], saved["trigger"]["secretCiphertext"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workflow_handoff_reaches_the_agent_and_its_step_details_can_be_read() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let services = host.services().clone();
+    services.install_agents(host.clone());
+    let agents = services.agents();
+    let agent = agents
+        .create_project_agent(json!({ "projectId": "project-1", "name": "Ada", "role": "Reviewer", "avatarSeed": "seed-1" }))
+        .await
+        .expect("an agent");
+    let agent_id = agent["id"].as_str().unwrap().to_owned();
+    host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.unwrap().expect("the service starts");
+    let handoff = json!({
+        "run": { "id": "wf-run-1", "routineId": "workflow-1", "routineName": "Weekly report", "scheduledFor": "2026-12-15T10:00:00.000Z" },
+        "agentId": agent_id,
+        "text": "Write the weekly report",
+        "idempotencyKey": "workflow-step:s1",
+    });
+    let delivery = agents.enqueue_routine_handoff(handoff.clone()).await.expect("the handoff is queued");
+    assert!(!delivery.is_empty());
+    assert_eq!(agents.enqueue_routine_handoff(handoff).await.expect("the same handoff"), delivery, "one delivery per key");
+    let unknown = json!({ "run": {}, "agentId": "nobody", "text": "x", "idempotencyKey": "k" });
+    assert!(agents.enqueue_routine_handoff(unknown).await.unwrap_err().message.contains("nobody"));
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let conversation = agents.read_conversation(&agent_id).await.expect("the conversation");
+        let texts: Vec<String> = conversation["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|message| message["text"].as_str().map(str::to_owned))
+            .collect();
+        if texts.iter().any(|text| text == "hello") {
+            assert!(texts.iter().any(|text| text == "Write the weekly report"), "the handoff is in the chat: {texts:?}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "no answer: {texts:?}\nrequests: {:?}", lock(&factory.requests));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let read = agents.read_turn_step_details(&agent_id, "no-such-turn").await.expect("the step details answer");
+    assert_eq!(read, json!({ "turnId": "no-such-turn", "steps": [] }));
+}

@@ -251,6 +251,49 @@ async fn deliver(host: &Arc<AgentHost>, run: &Value, record: Option<&Value>, wai
     Ok(())
 }
 
+pub async fn enqueue_handoff(host: &Arc<AgentHost>, input: &Value) -> AgentResult<String> {
+    let agent_id = text(input, "agentId").to_owned();
+    let known = host.store()?.list().into_iter().any(|agent| agent.get("id").and_then(Value::as_str) == Some(agent_id.as_str()));
+    if !known {
+        return Err(AgentError::new(crate::texts::text_with("error.agent.unknown", &[("id", agent_id.as_str().into())])));
+    }
+    let agent = host.store()?.existing(&agent_id)?;
+    let thread_id = agent.get("threadId").and_then(Value::as_str).filter(|thread| !thread.is_empty()).map(str::to_owned);
+    let run = input.get("run").cloned().unwrap_or(Value::Null);
+    let payload = json!({
+        "sender": {
+            "kind": "routine",
+            "routineId": text(&run, "routineId"),
+            "runId": text(&run, "id"),
+            "routineName": text(&run, "routineName"),
+            "scheduledFor": text(&run, "scheduledFor"),
+        },
+        "recipientAgentIds": [agent_id],
+        "text": text(input, "text"),
+        "draftIds": [],
+        "sourcePaths": input.get("sourcePaths").filter(|paths| paths.is_array()).cloned().unwrap_or_else(|| json!([])),
+        "replyToMessageId": null,
+        "idempotencyKey": text(input, "idempotencyKey"),
+    });
+    let receipt = host.mailbox().enqueue(EnqueueInput::from_value(&payload), Io::Spawn).await?;
+    let delivery_id = receipt
+        .pointer("/deliveries/0/id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| failed("Unable to create the routine handoff delivery."))?;
+    let mut snapshot = ensure_snapshot(host, &agent_id, thread_id.as_deref())?;
+    crate::mailbox::sync::sync_mailbox_messages(host, &mut snapshot);
+    put_back(host, &agent_id, &snapshot)?;
+    crate::lifecycle::emit_agents_changed(host)?;
+    host.conversation()
+        .with(host, |runtime| runtime.emit_conversation(&Target::Agent(agent_id.clone()), None, None))
+        .and_then(|emitted| emitted)
+        .map_err(failed)?;
+    crate::mailbox::sync::emit_queue(host, &agent_id);
+    host.schedule_drain(&agent_id);
+    Ok(delivery_id)
+}
+
 /// `#wakeInRequestChat`: never fails; a wake that fails keeps the waits in the run's own delivery.
 async fn wake_in_request_chat(
     host: &Arc<AgentHost>,

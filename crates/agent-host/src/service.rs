@@ -558,6 +558,21 @@ impl AgentService for AgentHost {
         .await?)
     }
 
+    async fn enqueue_routine_handoff(&self, input: Value) -> Result<String, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { crate::routines::enqueue_handoff(&host, &input).await }).await?)
+    }
+
+    async fn post_workflow_channel_note(&self, input: Value) -> Result<String, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move {
+            let text = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+            let author = input.get("author").cloned().unwrap_or(Value::Null);
+            crate::channels::commands::post_note(&host, &text("operationId"), &text("channelId"), author, &text("text"))
+                .await
+                .map(str::to_string)
+        })
+        .await?)
+    }
+
     async fn choose_workflow_model(&self, request: Value) -> Result<Value, ServiceError> {
         Ok(on_agent_thread(self, move |host| async move {
             crate::profile::workflow::choose_workflow_model(&host, &request).await
