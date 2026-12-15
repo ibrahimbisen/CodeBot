@@ -61,9 +61,11 @@ function within(cwd: string, folder: string): boolean {
   return cwd.startsWith(base) || cwd.startsWith(base.replace(/\/$/u, "\\"));
 }
 
-export function devServersIn(folder: string | null): DevServer[] {
-  if (!folder) return [];
-  return servers().filter((server) => within(server.cwd, folder));
+export function devServersIn(folder: string | null, agentId?: string | null): DevServer[] {
+  if (!folder && !agentId) return [];
+  return servers().filter(
+    (server) => (agentId != null && server.agentId === agentId) || (folder != null && within(server.cwd, folder)),
+  );
 }
 
 export function isRunning(server: DevServer): boolean {

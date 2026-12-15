@@ -67,13 +67,13 @@ function primaryServer(servers: readonly DevServer[]): DevServer | undefined {
  * A chip in the chat header for the dev servers and the scripts of the project.
  * It shows only when a server is in the list, the project has scripts, or the terminal is open.
  */
-export function DevServersChip(props: { scope: string; folder: string }): JSX.Element {
+export function DevServersChip(props: { scope: string; folder: string; agentId?: string | undefined }): JSX.Element {
   const { t, errorMessage } = useText();
   const [open, setOpen] = createSignal(false);
   const [editing, setEditing] = createSignal(false);
   const [expanded, setExpanded] = createSignal<string | null>(null);
   const [error, setError] = createSignal<unknown>(null);
-  const servers = () => devServersIn(props.folder);
+  const servers = () => devServersIn(props.folder, props.agentId);
   const scripts = () => projectScriptsOf(props.folder);
   const terminalOpen = () => terminalScope(props.scope)?.open === true;
   const visible = () => servers().length > 0 || scripts().scripts.length > 0 || terminalOpen();

@@ -2,7 +2,7 @@ use crate::background_processes::AGENT_PROCESS_VARIABLE;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -23,6 +23,10 @@ const FAST_PORT_CHECKS: u32 = 30;
 const FAST_PORT_INTERVAL: Duration = Duration::from_secs(1);
 const SLOW_PORT_INTERVAL: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const ADOPTED_POLL: Duration = Duration::from_millis(500);
+const ADOPT_EARLY_MS: u64 = 5_000;
+const ADOPT_LATE_MS: u64 = 120_000;
+pub const STATE_FILE: &str = "dev-servers.json";
 
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
@@ -55,6 +59,22 @@ struct Server {
     path_source: PathSource,
     /// The root page of the first port was checked for a folder list.
     probed: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedServer {
+    id: String,
+    name: String,
+    command: String,
+    cwd: String,
+    agent_id: Option<String>,
+    script_id: Option<String>,
+    path: Option<String>,
+    pinned: bool,
+    pid: u32,
+    ports: Vec<u16>,
+    started_at: u64,
 }
 
 /// Where the page of a server comes from, weakest first.
@@ -109,6 +129,7 @@ impl Server {
 pub struct DevServers {
     servers: Mutex<HashMap<String, Server>>,
     emit: Mutex<Option<Emit>>,
+    state_file: Mutex<Option<PathBuf>>,
 }
 
 pub fn dev_servers() -> &'static DevServers {
@@ -452,6 +473,129 @@ impl DevServers {
     fn changed(&self) {
         let servers = self.list(None);
         self.emit(CHANGED, json!({ "servers": servers }));
+        self.save();
+    }
+
+    fn saved_servers(&self) -> Vec<SavedServer> {
+        let servers = self.lock();
+        let mut saved: Vec<SavedServer> = servers
+            .iter()
+            .filter(|(_, server)| server.running() && !server.stopping)
+            .filter_map(|(id, server)| {
+                Some(SavedServer {
+                    id: id.clone(),
+                    name: server.launch.name.clone(),
+                    command: server.launch.command.clone(),
+                    cwd: server.launch.cwd.clone(),
+                    agent_id: server.launch.agent_id.clone(),
+                    script_id: server.launch.script_id.clone(),
+                    path: server.path.clone(),
+                    pinned: server.path_source == PathSource::Pinned,
+                    pid: server.pid?,
+                    ports: server.ports.clone(),
+                    started_at: server.started_at,
+                })
+            })
+            .collect();
+        saved.sort_by(|a, b| a.started_at.cmp(&b.started_at).then_with(|| a.id.cmp(&b.id)));
+        saved
+    }
+
+    fn save(&self) {
+        let Some(file) = self.state_file.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return };
+        let saved = self.saved_servers();
+        let result = if saved.is_empty() {
+            match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            }
+        } else {
+            serde_json::to_vec_pretty(&saved).map_err(std::io::Error::other).and_then(|bytes| {
+                let temporary = file.with_extension(format!("json.{}.tmp", std::process::id()));
+                std::fs::write(&temporary, bytes)?;
+                std::fs::rename(&temporary, &file)
+            })
+        };
+        if let Err(error) = result {
+            tracing::warn!(%error, "The list of the running dev servers could not be saved.");
+        }
+    }
+
+    pub fn restore(&'static self, file: PathBuf) {
+        let saved: Vec<SavedServer> = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        *self.state_file.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        runtime.spawn(async move {
+            let mut adopted = Vec::new();
+            for entry in saved {
+                if self.lock().contains_key(&entry.id) || !Path::new(&entry.cwd).is_dir() {
+                    continue;
+                }
+                if !process_started_near(entry.pid, entry.started_at).await {
+                    continue;
+                }
+                let launch = Launch {
+                    name: entry.name,
+                    command: entry.command,
+                    cwd: entry.cwd,
+                    agent_id: entry.agent_id,
+                    script_id: entry.script_id,
+                    path: None,
+                };
+                let path_source = match (&entry.path, entry.pinned) {
+                    (None, _) => PathSource::None,
+                    (Some(_), true) => PathSource::Pinned,
+                    (Some(_), false) => PathSource::Guessed,
+                };
+                let mut server = Server {
+                    launch,
+                    status: "running",
+                    pid: Some(entry.pid),
+                    ports: entry.ports,
+                    log_ports: BTreeSet::new(),
+                    lsof_works: true,
+                    started_at: entry.started_at,
+                    exit_code: None,
+                    log: String::new(),
+                    generation: 0,
+                    stopping: false,
+                    probed: entry.path.is_some(),
+                    path: entry.path,
+                    path_source,
+                };
+                server.append("[CodeBot restarted. This server kept running; its earlier output is not available.]\n");
+                self.lock().insert(entry.id.clone(), server);
+                adopted.push((entry.id, entry.pid));
+            }
+            for (id, pid) in adopted {
+                let watched = id.clone();
+                tokio::spawn(async move { self.watch_ports(&watched, 0, pid).await });
+                tokio::spawn(async move { self.watch_adopted(&id, 0, pid).await });
+            }
+            self.changed();
+        });
+    }
+
+    async fn watch_adopted(&'static self, id: &str, generation: u64, pid: u32) {
+        loop {
+            tokio::time::sleep(ADOPTED_POLL).await;
+            if !self.is_running(id, generation) {
+                return;
+            }
+            if process_alive(pid) {
+                continue;
+            }
+            if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
+                server.status = if server.stopping { "stopped" } else { "exited" };
+                server.ports.clear();
+                server.append("\n[stopped]\n");
+            }
+            self.changed();
+            return;
+        }
     }
 
     pub fn list(&self, folder: Option<&str>) -> Vec<Value> {
@@ -968,6 +1112,47 @@ impl DevServers {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
+}
+
+fn process_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        use nix::errno::Errno;
+        use nix::sys::signal::kill;
+        use nix::unistd::Pid;
+        let Ok(raw) = i32::try_from(pid) else { return false };
+        matches!(kill(Pid::from_raw(raw), None), Ok(()) | Err(Errno::EPERM))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+fn elapsed_seconds(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let (days, clock) = match text.split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, text),
+    };
+    let mut seconds = 0_u64;
+    for part in clock.split(':') {
+        seconds = seconds.checked_mul(60)?.checked_add(part.parse::<u64>().ok()?)?;
+    }
+    days.checked_mul(86_400)?.checked_add(seconds)
+}
+
+async fn process_started_near(pid: u32, started_at: u64) -> bool {
+    if pid == 0 || !process_alive(pid) {
+        return false;
+    }
+    let Some((Some(0), text)) = run_probe("ps", &["-o", "etime=", "-p", &pid.to_string()]).await else {
+        return false;
+    };
+    let Some(elapsed) = elapsed_seconds(&text) else { return false };
+    let began = now_ms().saturating_sub(elapsed.saturating_mul(1_000));
+    began + ADOPT_EARLY_MS >= started_at && began <= started_at.saturating_add(ADOPT_LATE_MS)
 }
 
 async fn run_probe(program: &str, args: &[&str]) -> Option<(Option<i32>, String)> {

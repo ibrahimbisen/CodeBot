@@ -1,5 +1,5 @@
 use super::{Context, Group};
-use codebot_agent_host::dev_servers::{Launch, dev_servers};
+use codebot_agent_host::dev_servers::{Launch, STATE_FILE, dev_servers};
 use codebot_bridge::protocol::RpcError;
 use codebot_bridge::server::Registry;
 use serde_json::{Value, json};
@@ -36,6 +36,7 @@ fn required<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
 fn register(registry: &mut Registry, context: &Context) {
     let emitter = context.clone();
     dev_servers().set_emitter(Arc::new(move |event: &str, value: Value| emitter.emit(event, value)));
+    dev_servers().restore(context.user_data.join(STATE_FILE));
     context.on_shutdown(SHUTDOWN_ORDER, "the dev servers", || async { dev_servers().stop_all().await });
     registry.register("dev-servers:list", |call| async move {
         Ok(Value::Array(dev_servers().list(text(&call.params, "cwd"))))

@@ -191,7 +191,7 @@ export function ConversationHeader() {
       terminal={terminal()}
       devServers={
         <Show when={devServersTarget()} keyed>
-          {(target) => <DevServersChip scope={target.scope} folder={target.folder} />}
+          {(target) => <DevServersChip scope={target.scope} folder={target.folder} agentId={props.agent?.id} />}
         </Show>
       }
       subagents={props.runningSubagents}
