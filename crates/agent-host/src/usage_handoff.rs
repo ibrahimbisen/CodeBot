@@ -160,6 +160,16 @@ async fn find_target(host: &Arc<AgentHost>, agent: &Value) -> Option<Handoff> {
             && text(&server, "state") == Some("online")
             && server.get("thisComputer").is_none()
             && server.get("usageHandoff") == Some(&Value::Bool(true));
+        if text(&server, "kind") == Some("remote") && !eligible {
+            let handoff_on = server.get("usageHandoff") == Some(&Value::Bool(true));
+            tracing::info!(
+                server_id = text(&server, "id").unwrap_or_default(),
+                role = text(&server, "role").unwrap_or_default(),
+                state = text(&server, "state").unwrap_or_default(),
+                usage_handoff = handoff_on,
+                "usage handoff: a computer is not a target now"
+            );
+        }
         let Some(server_id) = text(&server, "id").filter(|_| eligible) else { continue };
         let paired = match servers.request(server_id, "/v1/agents", RemoteRequestInit::default()).await {
             Ok(answer) => remote_agents(&answer).into_iter().find(|remote| same_name(text(remote, "name").unwrap_or(""), name)),
