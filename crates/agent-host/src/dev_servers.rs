@@ -51,8 +51,24 @@ struct Server {
     stopping: bool,
     /// The page that the open button opens (`None` is `/`).
     path: Option<String>,
-    /// The agent or the user set the page, so an opened browser page does not replace it.
-    path_pinned: bool,
+    /// Where `path` comes from. A stronger source replaces a weaker one, never the reverse.
+    path_source: PathSource,
+    /// The root page of the first port was checked for a folder list.
+    probed: bool,
+}
+
+/// Where the page of a server comes from, weakest first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum PathSource {
+    None,
+    /// CodeBot guessed it from the folder or from the folder list of the port.
+    Guessed,
+    /// A local link in a reply of the agent.
+    Linked,
+    /// The agent opened the page in the browser.
+    Opened,
+    /// The agent gave `path` to `dev_server_start`, or the user set it.
+    Pinned,
 }
 
 impl Server {
@@ -207,10 +223,62 @@ fn slug(text: &str) -> String {
     slug.trim_matches('-').to_string()
 }
 
-/// The page of a server that serves a folder without its own `index.html`: the one subfolder
-/// with an `index.html` (or the one whose name is in the server name), else the one `.html` file.
-pub fn guess_page_path(launch: &Launch) -> Option<String> {
-    if !serves_folder(&launch.command) {
+/// How well the folder `page` matches the server: a folder named in the command
+/// (`python3 server-plan/serve.py`), else the folder whose name is in the server name.
+fn page_score(page: &str, launch: &Launch) -> usize {
+    let lower = launch.command.to_lowercase();
+    let wanted = page.to_lowercase();
+    let in_command = command_tokens(&lower).iter().any(|token| {
+        let token = token.trim_matches(['"', '\'']).trim_start_matches("./");
+        token.split('/').next() == Some(wanted.as_str()) && token.len() > wanted.len()
+    });
+    if in_command {
+        return 10_000;
+    }
+    let name = slug(&launch.name);
+    let page = slug(page);
+    if page.is_empty() || name.is_empty() {
+        return 0;
+    }
+    if name == page || name.starts_with(&format!("{page}-")) || name.contains(&page) {
+        return 1_000 + page.len();
+    }
+    let words: HashSet<&str> = name.split('-').filter(|word| word.len() > 1).collect();
+    page.split('-').filter(|word| words.contains(word)).count()
+}
+
+/// The best of the subfolders `pages` (each has an index page): the only one, the one that the
+/// command or the server name points to, else the one whose `index.html` changed last.
+fn pick_page(mut pages: Vec<String>, launch: &Launch, root: &Path) -> Option<String> {
+    pages.sort();
+    pages.dedup();
+    if pages.len() <= 1 {
+        return pages.pop();
+    }
+    let mut scored: Vec<(usize, &String)> = pages.iter().map(|page| (page_score(page, launch), page)).collect();
+    scored.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    if scored[0].0 > 0 && scored[0].0 > scored[1].0 {
+        return Some(scored[0].1.clone());
+    }
+    let best = scored[0].0;
+    let modified = |page: &String| {
+        ["index.html", "index.htm"]
+            .iter()
+            .find_map(|file| std::fs::metadata(root.join(page).join(file)).and_then(|meta| meta.modified()).ok())
+            .unwrap_or(UNIX_EPOCH)
+    };
+    scored
+        .iter()
+        .filter(|(score, _)| *score == best)
+        .max_by_key(|(_, page)| modified(page))
+        .map(|(_, page)| (*page).clone())
+}
+
+/// The page of a server that serves a folder without its own `index.html`: the best subfolder
+/// with an `index.html` (see [`pick_page`]), else the one `.html` file. `any_command` also guesses
+/// for a command that is not a known folder server (its root page is a folder list).
+pub fn guess_page_path(launch: &Launch, any_command: bool) -> Option<String> {
+    if !any_command && !serves_folder(&launch.command) {
         return None;
     }
     let root = served_root(&launch.command, Path::new(&launch.cwd));
@@ -219,25 +287,14 @@ pub fn guess_page_path(launch: &Launch) -> Option<String> {
     }
     let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(&root).ok()?.flatten().take(500).collect();
     let visible = |entry: &std::fs::DirEntry| !entry.file_name().to_string_lossy().starts_with('.');
-    let mut pages: Vec<String> = entries
+    let pages: Vec<String> = entries
         .iter()
-        .filter(|entry| visible(entry) && entry.path().join("index.html").is_file())
+        .filter(|entry| {
+            visible(entry) && (entry.path().join("index.html").is_file() || entry.path().join("index.htm").is_file())
+        })
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
-    pages.sort();
-    let pick = if pages.len() == 1 {
-        pages.pop()
-    } else {
-        let name = slug(&launch.name);
-        let mut matching: Vec<&String> = pages.iter().filter(|page| name.contains(&slug(page))).collect();
-        matching.sort_by_key(|page| std::cmp::Reverse(page.len()));
-        match matching.as_slice() {
-            [best] => Some((*best).clone()),
-            [best, next, ..] if best.len() > next.len() => Some((*best).clone()),
-            _ => None,
-        }
-    };
-    if let Some(folder) = pick {
+    if let Some(folder) = pick_page(pages, launch, &root) {
         return Some(format!("/{folder}/"));
     }
     let mut files = entries.iter().filter(|entry| {
@@ -250,6 +307,95 @@ pub fn guess_page_path(launch: &Launch) -> Option<String> {
         return None;
     }
     Some(format!("/{}", file.file_name().to_string_lossy()))
+}
+
+const PAGE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const PROBE_LIMIT: usize = 256 * 1024;
+const PROBE_FOLDERS: usize = 24;
+
+/// `GET path` on the local `port`: the status code and the start of the body.
+async fn http_get(port: u16, path: &str) -> Option<(u16, String)> {
+    use tokio::io::AsyncWriteExt;
+    let exchange = async {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+        let request = format!("GET {path} HTTP/1.0\r\nHost: localhost:{port}\r\nAccept: text/html\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.ok()?;
+        let mut answer = Vec::new();
+        let mut buffer = vec![0_u8; READ_CHUNK];
+        while answer.len() < PROBE_LIMIT {
+            match stream.read(&mut buffer).await {
+                Ok(0) | Err(_) => break,
+                Ok(read) => answer.extend_from_slice(&buffer[..read]),
+            }
+        }
+        let text = String::from_utf8_lossy(&answer).into_owned();
+        let status = text.split_whitespace().nth(1)?.parse().ok()?;
+        let body = text.split_once("\r\n\r\n").map_or_else(String::new, |(_, body)| body.to_string());
+        Some((status, body))
+    };
+    tokio::time::timeout(PAGE_PROBE_TIMEOUT, exchange).await.ok().flatten()
+}
+
+/// Whether `body` is a generated folder list (Python `http.server`, `serve`, `http-server`, ...).
+fn is_folder_list(body: &str) -> bool {
+    let head: String = body.chars().take(4_000).collect::<String>().to_lowercase();
+    ["directory listing for", "<title>index of", "<title>files within", "<title>listing directory"]
+        .iter()
+        .any(|marker| head.contains(marker))
+}
+
+static FOLDER_LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)href\s*=\s*["']([^"'?#]+/)["']"#).expect("folder link pattern"));
+
+/// The page of a server whose root page on `port` is a folder list: the best listed subfolder
+/// that has its own page. `None` when the root is a real page.
+async fn probe_page_path(launch: &Launch, port: u16) -> Option<String> {
+    let (status, body) = http_get(port, "/").await?;
+    if status != 200 || !is_folder_list(&body) {
+        return None;
+    }
+    if let Some(page) = guess_page_path(launch, true) {
+        return Some(page);
+    }
+    let mut folders: Vec<String> = Vec::new();
+    for link in FOLDER_LINK.captures_iter(&body) {
+        let name = link[1].trim_start_matches('/').trim_end_matches('/');
+        if name.is_empty() || name.starts_with('.') || name.contains('/') || name.contains(':') {
+            continue;
+        }
+        let name = percent_encoding::percent_decode_str(name).decode_utf8_lossy().into_owned();
+        if !folders.contains(&name) {
+            folders.push(name);
+        }
+        if folders.len() >= PROBE_FOLDERS {
+            break;
+        }
+    }
+    let mut pages = Vec::new();
+    for folder in folders {
+        let encoded = percent_encoding::utf8_percent_encode(&folder, percent_encoding::NON_ALPHANUMERIC).to_string();
+        if let Some((200, body)) = http_get(port, &format!("/{encoded}/")).await
+            && !is_folder_list(&body)
+        {
+            pages.push(folder);
+        }
+    }
+    let root = served_root(&launch.command, Path::new(&launch.cwd));
+    pick_page(pages, launch, &root)
+        .map(|folder| format!("/{}/", percent_encoding::utf8_percent_encode(&folder, percent_encoding::NON_ALPHANUMERIC)))
+}
+
+static LOCAL_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\bhttps?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?/[^\s<>"'`)\]]*"#)
+        .expect("local link pattern")
+});
+
+/// The local page links in `text`, such as `http://localhost:8765/server-plan/`.
+pub fn local_links(text: &str) -> Vec<String> {
+    LOCAL_LINK
+        .find_iter(text)
+        .map(|found| found.as_str().trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_']).to_string())
+        .collect()
 }
 
 static URL_PORT: LazyLock<Regex> = LazyLock::new(|| {
@@ -361,7 +507,7 @@ impl DevServers {
                 .map(|(id, server)| {
                     if explicit.is_some() {
                         server.path.clone_from(&explicit);
-                        server.path_pinned = true;
+                        server.path_source = PathSource::Pinned;
                     }
                     server.info(id)
                 })
@@ -373,8 +519,13 @@ impl DevServers {
             return Ok(existing);
         }
         let id = format!("dev-{}", uuid::Uuid::new_v4().simple());
-        let path_pinned = explicit.is_some();
-        let path = explicit.or_else(|| guess_page_path(&launch));
+        let (path, path_source) = match explicit {
+            Some(path) => (Some(path), PathSource::Pinned),
+            None => match guess_page_path(&launch, false) {
+                Some(path) => (Some(path), PathSource::Guessed),
+                None => (None, PathSource::None),
+            },
+        };
         self.lock().insert(
             id.clone(),
             Server {
@@ -390,7 +541,8 @@ impl DevServers {
                 generation: 0,
                 stopping: false,
                 path,
-                path_pinned,
+                path_source,
+                probed: false,
             },
         );
         self.spawn(&id, 0).await;
@@ -560,6 +712,16 @@ impl DevServers {
             if changed {
                 self.changed();
             }
+            let unprobed = self.lock().get(id).is_some_and(|server| {
+                server.generation == generation
+                    && !server.probed
+                    && server.path_source == PathSource::None
+                    && !server.ports.is_empty()
+            });
+            if unprobed {
+                let id = id.to_string();
+                tokio::spawn(async move { self.probe(&id, generation).await });
+            }
         }
     }
 
@@ -591,7 +753,7 @@ impl DevServers {
             let mut servers = self.lock();
             let server = servers.get_mut(id).ok_or_else(|| format!("There is no dev server {id}."))?;
             server.path = path;
-            server.path_pinned = true;
+            server.path_source = PathSource::Pinned;
             server.info(id)
         };
         self.changed();
@@ -601,6 +763,27 @@ impl DevServers {
     /// Remembers the page that an agent opened in the browser, such as
     /// `http://localhost:8765/server-plan/`, for the running server on that port.
     pub fn note_opened_url(&self, raw: &str) {
+        self.note_page(raw, PathSource::Opened);
+    }
+
+    /// Remembers the local pages that an agent linked in a reply, for a running server on
+    /// that port that has no better page yet. The first link of each port wins.
+    pub fn note_reply_text(&self, text: &str) {
+        if !text.contains("://") {
+            return;
+        }
+        let mut seen = HashSet::new();
+        for link in local_links(text) {
+            let port = url::Url::parse(&link).ok().and_then(|url| url.port_or_known_default());
+            if port.is_some_and(|port| seen.insert(port)) {
+                self.note_page(&link, PathSource::Linked);
+            }
+        }
+    }
+
+    /// Sets the page of the running servers on the port of the local URL `raw`, when `source`
+    /// is at least as strong as the source of their page. The root page (`/`) is no page.
+    fn note_page(&self, raw: &str, source: PathSource) {
         let Ok(url) = url::Url::parse(raw.trim()) else {
             return;
         };
@@ -616,7 +799,7 @@ impl DevServers {
         let Some(port) = url.port_or_known_default().filter(|_| local) else {
             return;
         };
-        let Ok(path) = normalize_page_path(raw) else {
+        let Ok(Some(path)) = normalize_page_path(raw) else {
             return;
         };
         let mut changed = false;
@@ -624,15 +807,48 @@ impl DevServers {
             let mut servers = self.lock();
             for server in servers.values_mut() {
                 if server.running()
-                    && !server.path_pinned
+                    && server.path_source < PathSource::Pinned
+                    && server.path_source <= source
                     && (server.ports.contains(&port) || server.log_ports.contains(&port))
-                    && server.path != path
                 {
-                    server.path.clone_from(&path);
-                    changed = true;
+                    server.path_source = source;
+                    if server.path.as_deref() != Some(path.as_str()) {
+                        server.path = Some(path.clone());
+                        changed = true;
+                    }
                 }
             }
         }
+        if changed {
+            self.changed();
+        }
+    }
+
+    /// Checks once whether the root page of a server without a page is a folder list, and then
+    /// guesses its page (the open button must not open a folder list).
+    async fn probe(&'static self, id: &str, generation: u64) {
+        let target = {
+            let mut servers = self.lock();
+            let Some(server) = servers.get_mut(id).filter(|server| server.generation == generation) else { return };
+            if server.probed || server.path_source != PathSource::None || !server.running() {
+                return;
+            }
+            let Some(port) = server.ports.first().copied() else { return };
+            server.probed = true;
+            (server.launch.clone(), port)
+        };
+        let Some(path) = probe_page_path(&target.0, target.1).await else { return };
+        let changed = {
+            let mut servers = self.lock();
+            match servers.get_mut(id).filter(|server| server.generation == generation) {
+                Some(server) if server.path_source == PathSource::None => {
+                    server.path = Some(path);
+                    server.path_source = PathSource::Guessed;
+                    true
+                }
+                _ => false,
+            }
+        };
         if changed {
             self.changed();
         }
@@ -685,6 +901,7 @@ impl DevServers {
             server.log_ports.clear();
             server.exit_code = None;
             server.stopping = false;
+            server.probed = false;
             server.started_at = now_ms();
             server.append("\n[restarted]\n");
             server.generation

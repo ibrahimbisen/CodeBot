@@ -135,6 +135,14 @@ fn notify(host: &Arc<AgentHost>, client: &SharedClient, notification: &Notificat
         }
         return;
     }
+    if notification.method == "item/completed"
+        && let Some(item) = notification.params.get("item")
+        && item.get("type").and_then(Value::as_str) == Some("agentMessage")
+        && let Some(text) = item.get("text").and_then(Value::as_str)
+    {
+        // A local page that the agent links in its reply is the page of that dev server.
+        crate::dev_servers::dev_servers().note_reply_text(text);
+    }
     if codebot_runtime::turn_lifecycle::is_streaming_delta(&notification.method) {
         host.turns().handle_streaming_delta(host, notification.clone());
         return;

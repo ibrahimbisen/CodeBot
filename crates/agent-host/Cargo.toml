@@ -61,6 +61,7 @@ futures-util = "0.3"
 unicode-normalization = "0.1"
 # WHATWG URL parsing of the message links (`new URL`, `withCodeBotSource`) (AGENT-STORE: `reads`).
 url = "2"
+percent-encoding = "2"
 # The home skill folders of the thread lifecycle (`homeSkills.*` ports, `home_skills.rs`; RT-WIRE3).
 codebot-catalog = { path = "../catalog" }
 # The CodeBot MCP bridge of the ACP facade (`local-mcp-bridge.ts`: streamable HTTP on 127.0.0.1) (AGENT-PROV).
