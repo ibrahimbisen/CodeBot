@@ -229,6 +229,9 @@ JS `trim` removes U+FEFF and keeps U+0085; Rust `str::trim` keeps U+FEFF and rem
   `schedule_zone_offsets_match_v8_2025_to_2031` (all other zones, through `Zone`; passes);
   `qa-workflows-schedule.test.ts` "Havana daily routines after 2026-11-01" (`it.fails`; March passes).
 - Options: accept (document that Rust follows the OS), or pin one tzdata version for both sides.
+- Resolved 2026-12-15: the schedule uses the newest data on every platform (on macOS the system copy, or the copy
+  bundled with the app when it is newer), and `havana_daily_routine_follows_current_tz_data` (not ignored) pins
+  13:00Z. The TS `it.fails` test stays as the record of the old Electron data.
 
 ## Fixes (REV-WT, 2026-12-09)
 
