@@ -364,27 +364,111 @@ pub fn summary(server: &UserMcpServer, choice: &UserMcpChoice, shadowed: &HashSe
 }
 
 pub fn importable(server: &UserMcpServer) -> bool {
-    let empty = |key: &str| server.config.get(key).and_then(Value::as_object).is_none_or(Map::is_empty);
-    matches!(server.transport(), "stdio" | "http") && empty("env") && empty("headers")
+    matches!(server.transport(), "stdio" | "http")
+}
+
+fn expand(text: &str, environment: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        let Some(length) = rest[start + 2..].find('}') else { break };
+        let inner = &rest[start + 2..start + 2 + length];
+        let (name, fallback) = match inner.split_once(":-") {
+            Some((name, fallback)) => (name, Some(fallback)),
+            None => (inner, None),
+        };
+        let valid = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        out.push_str(&rest[..start]);
+        match (valid, environment(name).or_else(|| fallback.map(str::to_string))) {
+            (true, Some(value)) => out.push_str(&value),
+            _ => out.push_str(&rest[start..start + 3 + length]),
+        }
+        rest = &rest[start + 3 + length..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn self_reference(key: &str, value: &str) -> bool {
+    value == format!("${{{key}}}") || value == format!("${key}")
+}
+
+fn pairs(value: Option<&Value>, environment: &dyn Fn(&str) -> Option<String>) -> Vec<Value> {
+    value
+        .and_then(Value::as_object)
+        .map(|pairs| {
+            pairs
+                .iter()
+                .filter(|(key, _)| !key.trim().is_empty())
+                .map(|(key, value)| {
+                    let text = value.as_str().map_or_else(|| value.to_string(), str::to_string);
+                    json!({ "key": key, "value": expand(&text, environment) })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn app_config(server: &UserMcpServer, id: &str) -> Option<Value> {
+    app_config_with(server, id, &|name| std::env::var(name).ok())
+}
+
+pub fn app_config_with(
+    server: &UserMcpServer,
+    id: &str,
+    environment: &dyn Fn(&str) -> Option<String>,
+) -> Option<Value> {
     if !importable(server) {
         return None;
     }
-    let text = |key: &str| server.config.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let text = |key: &str| expand(server.config.get(key).and_then(Value::as_str).unwrap_or(""), environment);
     let stdio = server.transport() == "stdio";
+    if !stdio {
+        return Some(json!({
+            "id": id,
+            "name": server.name,
+            "transport": "http",
+            "enabled": true,
+            "command": "",
+            "args": [],
+            "env": [],
+            "envPassthrough": [],
+            "workingDirectory": "",
+            "url": text("url"),
+            "headers": pairs(server.config.get("headers"), environment),
+        }));
+    }
+    let mut env = Vec::new();
+    let mut passthrough = Vec::new();
+    if let Some(entries) = server.config.get("env").and_then(Value::as_object) {
+        for (key, value) in entries {
+            if key.trim().is_empty() {
+                continue;
+            }
+            match value.as_str() {
+                Some(value) if self_reference(key, value) => passthrough.push(key.clone()),
+                Some(value) => env.push(json!({ "key": key, "value": expand(value, environment) })),
+                None => env.push(json!({ "key": key, "value": value.to_string() })),
+            }
+        }
+    }
+    let args: Vec<String> = strings(server.config.get("args")).iter().map(|arg| expand(arg, environment)).collect();
+    let working_directory = match text("cwd") {
+        cwd if !cwd.is_empty() => cwd,
+        _ if matches!(server.scope, Scope::Local | Scope::Project) => server.project.clone().unwrap_or_default(),
+        _ => String::new(),
+    };
     Some(json!({
         "id": id,
         "name": server.name,
-        "transport": if stdio { "stdio" } else { "http" },
+        "transport": "stdio",
         "enabled": true,
-        "command": if stdio { text("command") } else { String::new() },
-        "args": if stdio { strings(server.config.get("args")) } else { Vec::new() },
-        "env": [],
-        "envPassthrough": [],
-        "workingDirectory": if stdio { text("cwd") } else { String::new() },
-        "url": if stdio { String::new() } else { text("url") },
+        "command": text("command"),
+        "args": args,
+        "env": env,
+        "envPassthrough": passthrough,
+        "workingDirectory": working_directory,
+        "url": "",
         "headers": [],
     }))
 }
@@ -452,5 +536,38 @@ mod tests {
         off.switches.insert(format!("local:{project_key}:db"), false);
         let launch = launch_servers(&for_folder(&locations, &project_key), &off, &[]);
         assert!(!launch.contains_key("db") && !launch.contains_key("docs"));
+    }
+    #[test]
+    fn an_import_keeps_the_env_headers_and_the_project_folder() {
+        let home = tempfile::tempdir().expect("home");
+        let project = home.path().join("work");
+        let project_key = project.to_string_lossy().into_owned();
+        write(&home.path().join(".claude.json"), json!({
+            "mcpServers": {
+                "docs": { "type": "http", "url": "https://example.com/${PATH_PART:-mcp}", "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" } },
+                "old": { "type": "sse", "url": "https://example.com/sse" }
+            },
+            "projects": { project_key.clone(): { "mcpServers": { "db": { "command": "npx", "args": ["db-mcp", "${HOME_DIR}"], "env": { "DB_PASSWORD": "abc", "API_KEY": "${API_KEY}" } } } } }
+        }));
+        let servers = all(&Locations::new(home.path(), None));
+        let environment = |name: &str| match name {
+            "DOCS_TOKEN" => Some("t0k".to_string()),
+            "HOME_DIR" => Some("/h".to_string()),
+            _ => None,
+        };
+        let docs = servers.iter().find(|server| server.name == "docs").expect("docs");
+        let config = app_config_with(docs, "", &environment).expect("http config");
+        assert_eq!(config["url"], json!("https://example.com/mcp"));
+        assert_eq!(config["headers"], json!([{ "key": "Authorization", "value": "Bearer t0k" }]));
+        let db = servers.iter().find(|server| server.name == "db").expect("db");
+        let config = app_config_with(db, "", &environment).expect("stdio config");
+        assert_eq!(config["command"], json!("npx"));
+        assert_eq!(config["args"], json!(["db-mcp", "/h"]));
+        assert_eq!(config["env"], json!([{ "key": "DB_PASSWORD", "value": "abc" }]));
+        assert_eq!(config["envPassthrough"], json!(["API_KEY"]));
+        assert_eq!(config["workingDirectory"], json!(project_key));
+        let old = servers.iter().find(|server| server.name == "old").expect("old");
+        assert!(app_config_with(old, "", &environment).is_none());
+        assert!(importable(db) && importable(docs) && !importable(old));
     }
 }

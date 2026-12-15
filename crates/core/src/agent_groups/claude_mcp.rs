@@ -96,15 +96,79 @@ impl ClaudeMcp {
 
     pub async fn import(self: &Arc<Self>, params: &Value) -> Result<Value, String> {
         let key = payload_text(params, "key")?;
-        let id = payload_text(params, "id")?;
-        let servers = Self::found().await;
+        payload_text(params, "id")?;
+        self.import_from(&Self::found().await, &key).await
+    }
+
+    async fn import_from(&self, servers: &[UserMcpServer], key: &str) -> Result<Value, String> {
         let server = servers.iter().find(|server| server.key == key).ok_or("This Claude Code MCP server is gone.")?;
         if server_names(&self.app_servers().await).iter().any(|name| name.eq_ignore_ascii_case(&server.name)) {
             return Err(format!("The app already has an MCP server named {}.", server.name));
         }
-        let config = user_mcp::app_config(server, &id)
-            .ok_or("This server has secret values or a type that the app cannot keep. Add it by hand.")?;
+        let config = user_mcp::app_config(server, "")
+            .ok_or("The app cannot connect to this type of MCP server. Add it by hand.")?;
         let saved = self.services.agents().save_mcp_server(json!({ "config": config })).await.map_err(|error| error.to_string())?;
         Ok(Value::Array(saved))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use codebot_app_services::{AgentService, ServiceError};
+    use codebot_claude::user_mcp::Scope;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Saved(Mutex<Vec<Value>>);
+
+    #[async_trait]
+    impl AgentService for Saved {
+        async fn list_mcp_servers(&self) -> Result<Vec<Value>, ServiceError> {
+            Ok(vec![json!({ "id": "mcp-1", "name": "Existing" })])
+        }
+        async fn save_mcp_server(&self, input: Value) -> Result<Vec<Value>, ServiceError> {
+            if input["config"]["id"].as_str() != Some("") {
+                return Err(ServiceError::new("This MCP server no longer exists."));
+            }
+            self.0.lock().unwrap().push(input);
+            Ok(vec![json!({ "id": "mcp-2" })])
+        }
+    }
+
+    fn server(name: &str, scope: Scope, config: Value) -> UserMcpServer {
+        let Value::Object(config) = config else { panic!("an object") };
+        UserMcpServer {
+            key: format!("{}:{name}", scope.as_str()),
+            name: name.into(),
+            scope,
+            project: (scope == Scope::Local).then(|| "/work".to_string()),
+            plugin: None,
+            config,
+            approved: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_import_adds_a_new_server_of_the_user_and_the_local_scope() {
+        let folder = tempfile::tempdir().unwrap();
+        let services = AppServices::default();
+        let saved = Arc::new(Saved::default());
+        services.install_agents(saved.clone());
+        let claude = Arc::new(ClaudeMcp::new(services, folder.path()));
+        let servers = vec![
+            server("fusion", Scope::User, json!({ "type": "http", "url": "http://127.0.0.1:27182/mcp" })),
+            server("magic", Scope::Local, json!({ "command": "npx", "args": ["magic"], "env": { "KEY": "k1" } })),
+            server("existing", Scope::User, json!({ "command": "x" })),
+        ];
+        assert_eq!(claude.import_from(&servers, "user:fusion").await, Ok(json!([{ "id": "mcp-2" }])));
+        claude.import_from(&servers, "local:magic").await.unwrap();
+        let saved = saved.0.lock().unwrap().clone();
+        assert_eq!(saved[0]["config"]["url"], json!("http://127.0.0.1:27182/mcp"));
+        assert_eq!(saved[1]["config"]["env"], json!([{ "key": "KEY", "value": "k1" }]));
+        assert_eq!(saved[1]["config"]["workingDirectory"], json!("/work"));
+        assert!(claude.import_from(&servers, "user:existing").await.unwrap_err().contains("already has"));
+        assert!(claude.import_from(&servers, "user:gone").await.is_err());
     }
 }
