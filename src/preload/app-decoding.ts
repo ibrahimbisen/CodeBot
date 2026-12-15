@@ -1,7 +1,6 @@
 import { isAgentTemplateId } from "@codebot/contracts/agent-template-links";
 import { parseServerClaim, type ServerClaim } from "@codebot/contracts/hosted-servers";
 import {
-  type AccountPasswordSignInProblem,
   type AccountPasswordSignInResult,
   type AccountServiceCheck,
   type AccountServiceSettings,
@@ -50,6 +49,7 @@ import {
   type HiddenReloadRequest,
   IDLE_RESTART_TARGETS,
   type IdleRestart,
+  isAccountPasswordSignInProblem,
   isAgentMemoryLimit,
   isAgentModel,
   isAgentProvider,
@@ -340,30 +340,10 @@ export function decodeAccountServiceCheck(value: unknown): AccountServiceCheck {
   };
 }
 
-const PASSWORD_SIGN_IN_PROBLEMS: readonly AccountPasswordSignInProblem[] = [
-  "wrong_password",
-  "email_invalid",
-  "email_taken",
-  "password_short",
-  "password_long",
-  "name_invalid",
-  "sign_up_closed",
-  "rate_limited",
-  "account_disabled",
-  "https_required",
-  "unreachable",
-  "unavailable",
-  "failed",
-];
-
-function isPasswordSignInProblem(value: unknown): value is AccountPasswordSignInProblem {
-  return PASSWORD_SIGN_IN_PROBLEMS.some((problem) => problem === value);
-}
-
 export function decodeAccountPasswordSignInResult(value: unknown): AccountPasswordSignInResult {
   const result = decodeRecord(value, "password sign-in result");
   if (result.ok === true) return { ok: true, state: decodeCentralAuthState(result.state) };
-  const problem = isPasswordSignInProblem(result.problem) ? result.problem : "failed";
+  const problem = isAccountPasswordSignInProblem(result.problem) ? result.problem : "failed";
   const retry = result.retryAfterSeconds;
   return typeof retry === "number" && Number.isFinite(retry) && retry > 0
     ? { ok: false, problem, retryAfterSeconds: retry }

@@ -77,7 +77,14 @@ const FORWARDED_CHANNEL_ARGUMENTS: readonly string[] = [
 const mainCalls = collectCalls(mainSources, PRELOAD_ONLY_CALLEES);
 const preloadCalls = collectCalls(preloadSources, []);
 
-const sent = channelsCalledBy(mainCalls, MAIN_SEND_CALLEES);
+const RUST_SHELL_EVENTS: ReadonlyMap<string, string> = new Map([
+  ["devServers.changed", "crates/core/src/channels/dev_servers.rs"],
+  ["devServers.output", "crates/core/src/channels/dev_servers.rs"],
+  ["terminal.data", "crates/tauri-shell/src/terminal.rs"],
+  ["terminal.exit", "crates/tauri-shell/src/terminal.rs"],
+]);
+
+const sent = union(channelsCalledBy(mainCalls, MAIN_SEND_CALLEES), [...RUST_SHELL_EVENTS.keys()]);
 const bridgedGroups = groupsCalledBy(preloadCalls, PRELOAD_GROUP_CALLEES);
 const invoked = union(channelsCalledBy(preloadCalls, PRELOAD_INVOKE_CALLEES), endpointsOf(bridgedGroups, "request"));
 const subscribed = union(
@@ -131,6 +138,16 @@ describe("IPC channel coverage", () => {
 
   it("sends exactly the event endpoints from the main process", () => {
     expect(sent).toEqual(eventChannels);
+  });
+
+  it("sends the events of the Rust shell from the Rust shell", () => {
+    const missing = [...RUST_SHELL_EVENTS]
+      .filter(
+        ([endpoint, file]) => !readFileSync(join(repositoryRoot, file), "utf8").includes(`"${wireValueOf(endpoint)}"`),
+      )
+      .map(([endpoint, file]) => `${file} does not name ${endpoint}`);
+
+    expect(missing).toEqual([]);
   });
 
   it("gives every endpoint its own wire value", () => {
@@ -271,6 +288,16 @@ function aliasedTwinsIn(source: string): readonly string[] {
 
 function aliasedTwins(files: readonly string[]): readonly string[] {
   return files.flatMap((file) => aliasedTwinsIn(readSource(file)).map((name) => `${file} aliases ${name}`));
+}
+
+function wireValueOf(endpoint: string): string {
+  const [group = "", name = ""] = endpoint.split(".");
+  const endpoints: IpcEndpointGroup | undefined = Object.entries<IpcEndpointGroup>(IPC_ENDPOINTS).find(
+    ([candidate]) => candidate === group,
+  )?.[1];
+  const found =
+    endpoints === undefined ? undefined : Object.entries<IpcEndpoint>(endpoints).find(([key]) => key === name);
+  return found?.[1].channel ?? endpoint;
 }
 
 function readSource(file: string): string {

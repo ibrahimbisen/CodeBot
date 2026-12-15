@@ -305,20 +305,27 @@ export interface AccountPasswordSignInInput {
   name?: string;
 }
 
-export type AccountPasswordSignInProblem =
-  | "wrong_password"
-  | "email_invalid"
-  | "email_taken"
-  | "password_short"
-  | "password_long"
-  | "name_invalid"
-  | "sign_up_closed"
-  | "rate_limited"
-  | "account_disabled"
-  | "https_required"
-  | "unreachable"
-  | "unavailable"
-  | "failed";
+export const ACCOUNT_PASSWORD_SIGN_IN_PROBLEMS = [
+  "wrong_password",
+  "email_invalid",
+  "email_taken",
+  "password_short",
+  "password_long",
+  "name_invalid",
+  "sign_up_closed",
+  "rate_limited",
+  "account_disabled",
+  "https_required",
+  "unreachable",
+  "unavailable",
+  "failed",
+] as const;
+
+export type AccountPasswordSignInProblem = (typeof ACCOUNT_PASSWORD_SIGN_IN_PROBLEMS)[number];
+
+export function isAccountPasswordSignInProblem(value: unknown): value is AccountPasswordSignInProblem {
+  return ACCOUNT_PASSWORD_SIGN_IN_PROBLEMS.some((problem) => problem === value);
+}
 
 export type AccountPasswordSignInResult =
   | { ok: true; state: CentralAuthState }
