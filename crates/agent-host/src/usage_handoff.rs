@@ -297,12 +297,19 @@ async fn send(host: &Arc<AgentHost>, target: &Handoff, agent: &Value, message: &
 }
 
 fn new_answers(conversation: &Value, before: &HashSet<String>) -> Vec<String> {
-    conversation
+    let added: Vec<&Value> = conversation
         .get("messages")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|message| text(message, "id").is_some_and(|id| !before.contains(id)))
+        .collect();
+    let Some(sent) = added.iter().position(|message| text(message, "author") == Some("user")) else { return Vec::new() };
+    if matches!(text(added[sent], "status"), Some("queued" | "starting")) {
+        return Vec::new();
+    }
+    added[sent + 1..]
+        .iter()
         .filter(|message| crate::conversation::is_answer(message) && text(message, "status") != Some("streaming"))
         .filter_map(|message| text(message, "text").map(|body| js_trim(body).to_string()))
         .collect()
