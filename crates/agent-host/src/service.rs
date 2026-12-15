@@ -649,6 +649,49 @@ impl AgentService for AgentHost {
         .await;
     }
 
+    async fn working_agents(&self) -> Vec<Value> {
+        on_agent_thread(self, |host| async move {
+            let active = host.conversation().with(&host, |runtime| runtime.active_snapshots()).unwrap_or_default();
+            let turning: std::collections::HashSet<String> = active
+                .into_iter()
+                .filter(|(_, snapshot)| snapshot.get("activeTurnId").is_some_and(|turn| turn.is_string()))
+                .map(|(agent_id, _)| agent_id)
+                .collect();
+            let agents = crate::lifecycle::list_agents(&host)?;
+            Ok(agents
+                .into_iter()
+                .filter(|agent| {
+                    let id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+                    turning.contains(id) || host.mailbox().with(|mailbox| mailbox.has_unfinished_delivery(id))
+                })
+                .map(Value::Object)
+                .collect())
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    async fn work_before_restart(&self) -> Vec<String> {
+        on_agent_thread(self, |host| async move {
+            let mut reasons = Vec::new();
+            let active = host.conversation().with(&host, |runtime| runtime.active_snapshots()).unwrap_or_default();
+            let turning = active.iter().any(|(_, snapshot)| snapshot.get("activeTurnId").is_some_and(|turn| turn.is_string()));
+            let started = host.store()?.list().iter().any(|agent| {
+                let id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+                host.mailbox().with(|mailbox| mailbox.has_started_delivery(id))
+            });
+            if turning || started {
+                reasons.push("agent-turn".to_string());
+            }
+            if crate::channels::has_active_work(&host).unwrap_or(false) {
+                reasons.push("channel-work".to_string());
+            }
+            Ok(reasons)
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     async fn restart_provider(&self, provider: &str) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::restart_provider(self, provider).await?)
     }

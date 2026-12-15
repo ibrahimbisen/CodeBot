@@ -501,3 +501,36 @@ async fn a_workflow_handoff_reaches_the_agent_and_its_step_details_can_be_read()
     let read = agents.read_turn_step_details(&agent_id, "no-such-turn").await.expect("the step details answer");
     assert_eq!(read, json!({ "turnId": "no-such-turn", "steps": [] }));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_turn_makes_the_agent_working_and_holds_a_restart() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let services = host.services().clone();
+    services.install_agents(host.clone());
+    let agents = services.agents();
+    let agent = agents
+        .create_project_agent(json!({ "projectId": "project-1", "name": "Ada", "role": "Reviewer", "avatarSeed": "seed-1" }))
+        .await
+        .expect("an agent");
+    let agent_id = agent["id"].as_str().unwrap().to_owned();
+    host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.unwrap().expect("the service starts");
+    assert!(agents.working_agents().await.is_empty());
+    assert!(agents.work_before_restart().await.is_empty());
+    let handoff = json!({
+        "run": { "id": "wf-run-2", "routineId": "workflow-2", "routineName": "Long job", "scheduledFor": "2026-12-15T10:00:00.000Z" },
+        "agentId": agent_id,
+        "text": "please hang",
+        "idempotencyKey": "workflow-step:s2",
+    });
+    agents.enqueue_routine_handoff(handoff).await.expect("the handoff is queued");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let working = agents.working_agents().await;
+        if working.iter().any(|agent| agent["id"] == json!(agent_id)) && agents.work_before_restart().await.contains(&"agent-turn".to_string()) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the agent never showed as working: {working:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
