@@ -5,14 +5,10 @@
 //! `error.app.notReady` (a write). When the owner lands it, only this file changes.
 //!
 //! The mailbox (AGENT-MAILBOX: `MailboxStore`, `QueueControls`, `MailboxSync`) has landed: its calls here go to
-//! `crate::mailbox`, except `enqueue` and `emitQueue` (their real versions start the drain and send the queue events,
-//! which the TS side of the replay does not have yet) and the generated copies of a branch (`stageGeneratedCopy`,
-//! `persistGeneratedAttachmentsWith*`: the Rust mailbox stages opened files and writes through its own database
-//! closure), which still answer as before. Not landed (2026-12-10): the drain route (AGENT-ENGINES: `scheduleDrain`, `taskHold`), the delivery
-//! and turn parts (RT-WIRE3:
-//! `#interruptTurn`, `#steerAfterFailedStop`, `#forgetExecutionThread`, compaction),
-//! the reader (AGENT-STORE: `ConversationReader`), attention (`expireDetached`), the memory review and the browser
-//! (`threadClosed`, `forgetThread`, `unshareThread`). `#sendMessage` goes to `crate::delivery::send_message` (2026-12-15).
+//! `crate::mailbox`, except `enqueue` (the replay of `tests/agent_tasks.rs` has no drain on its TS side yet).
+//! `#interruptTurn` and `#steerAfterFailedStop` go to `crate::delivery`, the compaction to `host.compaction()`, the
+//! reader to `crate::reads`, `#sendMessage` to `crate::delivery::send_message` (2026-12-15). Not landed: attention
+//! (`expireDetached`), the memory review and the browser (`threadClosed`, `forgetThread`, `unshareThread`).
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use serde_json::{Map, Value};
@@ -188,33 +184,40 @@ pub async fn resolve_attachment(host: &Arc<AgentHost>, attachment_id: &str) -> A
 
 /// `mailbox.stageGeneratedCopy({ sourcePath, name, mimeType, ownerAgentId, ownerThreadId })`: the staged attachment
 /// summary.
-pub async fn stage_generated_copy(_host: &Arc<AgentHost>, _input: Value) -> AgentResult<Value> {
-    Err(not_ready())
+pub async fn stage_generated_copy(host: &Arc<AgentHost>, input: Value) -> AgentResult<Value> {
+    let text = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_string);
+    let copy = crate::mailbox::files::GeneratedInput {
+        source_path: text("sourcePath"),
+        name: text("name"),
+        mime_type: text("mimeType"),
+        owner_agent_id: text("ownerAgentId"),
+        owner_thread_id: input.get("ownerThreadId").map(|_| text("ownerThreadId")),
+        ..Default::default()
+    };
+    host.mailbox().stage_generated_file(copy, crate::mailbox::Io::Spawn).await
 }
 
 /// `mailbox.persistGeneratedAttachmentsWith(staged, eventType, write)`: runs `write` in the transaction that stores the
 /// staged files.
 pub fn persist_generated_attachments_with<T>(
-    _host: &Arc<AgentHost>,
+    host: &Arc<AgentHost>,
     staged: &[String],
-    _event_type: &str,
-    write: impl FnOnce() -> AgentResult<T>,
+    event_type: &str,
+    write: impl FnOnce(&codebot_db::store::CodeBotDb) -> codebot_db::schema::Result<T>,
 ) -> AgentResult<T> {
-    if staged.is_empty() {
-        return write();
-    }
-    Err(not_ready())
+    host.mailbox().with(|mailbox| mailbox.persist_generated_attachments_with(staged, event_type, write))
 }
 
 /// `mailbox.persistGeneratedAttachmentsWithConversation(chat, eventType, detail, staged)`: the stored conversation.
 pub fn persist_generated_attachments_with_conversation(
-    _host: &Arc<AgentHost>,
-    _chat: &Value,
-    _event_type: &str,
-    _detail: &Value,
-    _staged: &[String],
+    host: &Arc<AgentHost>,
+    chat: &Value,
+    event_type: &str,
+    detail: &Value,
+    staged: &[String],
 ) -> AgentResult<Value> {
-    Err(not_ready())
+    host.mailbox()
+        .with(|mailbox| mailbox.persist_generated_attachments_with_conversation(chat, event_type, detail, staged))
 }
 
 /// `mailbox.discardStagedGeneratedAttachments(staged)` (its failure is ignored by the callers).
@@ -227,10 +230,10 @@ pub async fn cancel_queued_message(host: &Arc<AgentHost>, agent_id: &str, delive
     crate::mailbox::queue_controls::cancel(host, agent_id, delivery_id).map_err(|failure| AgentError::new(failure.message))
 }
 
-/// `MailboxSync.emitQueue(agentId)`. Still the stand-in (nothing), with [`enqueue`]: the real one is
-/// `crate::mailbox::sync::emit_queue(host, agent_id)`, which sends the queue events that the replay's TS side does not
-/// send yet.
-pub fn emit_queue(_host: &Arc<AgentHost>, _agent_id: &str) {}
+/// `MailboxSync.emitQueue(agentId)`: sends the queue events of the agent (`crate::mailbox::sync::emit_queue`).
+pub fn emit_queue(host: &Arc<AgentHost>, agent_id: &str) {
+    crate::mailbox::sync::emit_queue(host, agent_id);
+}
 
 // ---- the drain (AGENT-ENGINES) ----
 
@@ -303,13 +306,14 @@ pub async fn send_message(
 
 /// `#interruptTurn(agentId, turnId, threadId)` under `#steerAfterFailedStop(agentId, taskId, turnId, ..)`.
 pub async fn stop_task_turn(
-    _host: &Arc<AgentHost>,
-    _agent_id: &str,
-    _task_id: &str,
-    _turn_id: &str,
-    _thread_id: &str,
+    host: &Arc<AgentHost>,
+    agent_id: &str,
+    task_id: &str,
+    turn_id: &str,
+    thread_id: &str,
 ) -> AgentResult<()> {
-    Err(not_ready())
+    let stop = crate::delivery::interrupt_turn_in(host, agent_id, turn_id, Some(thread_id));
+    crate::delivery::steer_after_failed_stop(host, agent_id, Some(task_id), turn_id, stop).await.map(drop)
 }
 
 /// `#turnAnswer(agentId, turnId, threadId)`: the final answer of a turn.
@@ -318,8 +322,43 @@ pub fn turn_answer(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str, turn_
 }
 
 /// `compactTaskContext({ agentId, taskId })` (the compaction part: `#compaction.reserve`, `request`, `heldThreads`).
-pub async fn compact_task_context(_host: &Arc<AgentHost>, _agent_id: &str, _task_id: &str) -> AgentResult<()> {
-    Err(not_ready())
+/// The task must be idle (no active turn, no busy delivery, its provider session not held by a compaction); then
+/// its provider session is reserved by hand and compacted, as `compactAgentContext` does for the main chat.
+pub async fn compact_task_context(host: &Arc<AgentHost>, agent_id: &str, task_id: &str) -> AgentResult<()> {
+    let agent = crate::lifecycle::list_agents(host)?
+        .into_iter()
+        .find(|agent| crate::store::agent::id(agent) == agent_id)
+        .ok_or_else(|| {
+            AgentError::new(crate::texts::text_with("error.agent.unknown", &[("id", crate::texts::Param::Text(agent_id))]))
+        })?;
+    let task = crate::threads::tasks::require_open(host, agent_id, task_id)?;
+    let provider = agent.get("provider").and_then(Value::as_str).unwrap_or_default().to_string();
+    let session = host
+        .store()?
+        .database()
+        .with(|db| codebot_db::thread_misc::ProviderSessions::new(db).active(&task.thread_id, &provider))?;
+    let external = session
+        .as_ref()
+        .and_then(|session| session.get("externalSessionId"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let busy = crate::threads::tasks::loaded_active_turn(host, &task.thread_id)?.is_some_and(|turn| !turn.is_empty())
+        || crate::threads::tasks::turn_active(host, agent_id, &task.thread_id)?
+        || task_busy(host, agent_id, &task.task_id)?
+        || external.as_ref().is_some_and(|thread| host.compaction().held_threads(agent_id).contains(thread));
+    if busy {
+        return Err(AgentError::text("error.agent.waitBeforeCompactContext"));
+    }
+    let runner = host.compaction().runner().cloned();
+    let reserved = match (&external, &runner) {
+        (Some(thread), Some(runner)) => runner.reserve(agent_id, thread, true, None, None),
+        _ => false,
+    };
+    let (Some(thread), Some(runner), true) = (external, runner, reserved) else {
+        return Err(AgentError::text("error.agent.compactContextUnavailable"));
+    };
+    runner.request(agent_id, &thread).await;
+    Ok(())
 }
 
 /// `this.channels.store.assignmentForDelivery(deliveryId)`.
@@ -457,19 +496,19 @@ pub fn visible_agent_ids(host: &Arc<AgentHost>) -> AgentResult<Vec<String>> {
 // ---- reads (AGENT-STORE) ----
 
 /// `#reader.readThread(memberId, threadId, options)`: `{ unreadCount, ... }` (`ConversationReadState`).
-pub fn read_thread(_host: &Arc<AgentHost>, _member_id: &str, _thread_id: &str, _options: &Value) -> AgentResult<Map<String, Value>> {
-    Err(not_ready())
+pub fn read_thread(host: &Arc<AgentHost>, member_id: &str, thread_id: &str, options: &Value) -> AgentResult<Map<String, Value>> {
+    crate::reads::read_thread(host, member_id, thread_id, options)
 }
 
 /// `#reader.markThreadRead(memberId, threadId, throughMessageId, options)`.
 pub fn mark_thread_read(
-    _host: &Arc<AgentHost>,
-    _member_id: &str,
-    _thread_id: &str,
-    _through_message_id: &str,
-    _options: &Value,
+    host: &Arc<AgentHost>,
+    member_id: &str,
+    thread_id: &str,
+    through_message_id: &str,
+    options: &Value,
 ) -> AgentResult<Map<String, Value>> {
-    Err(not_ready())
+    crate::reads::mark_thread_read(host, member_id, thread_id, through_message_id, options)
 }
 
 /// `HostService.#currentAgentReaderId()`.

@@ -224,6 +224,12 @@ impl<'h> ThreadStore<'h> {
     }
 
     pub fn branch(&self, input: &NewBranch<'_>) -> AgentResult<ThreadRecord> {
+        self.host.store()?.database().with(|db| self.branch_in(db, input))
+    }
+
+    /// [`Self::branch`] on a database that the caller already holds (the transaction that stores the copied files of
+    /// the branch: `mailbox.persistGeneratedAttachmentsWith`).
+    pub fn branch_in(&self, db: &codebot_db::store::CodeBotDb, input: &NewBranch<'_>) -> codebot_db::schema::Result<ThreadRecord> {
         let now = self.clock.now_iso();
         let value = json!({
             "agentId": input.agent_id,
@@ -234,7 +240,7 @@ impl<'h> ThreadStore<'h> {
             "sourceMessageId": input.source_message_id,
             "messages": input.messages,
         });
-        Ok(ThreadRecord::from_json(&self.with(|store| store.branch(&value, &now))?))
+        Ok(ThreadRecord::from_json(&AgentThreadStore::new(db).branch(&value, &now)?))
     }
 
     /// `create(input)`: a new thread `codebot-thread-<uuid>`.

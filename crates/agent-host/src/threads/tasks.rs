@@ -492,8 +492,8 @@ async fn branch_copy(
         files.push((id, copy));
     }
     let copies = copy_branch_messages(&threads(host).clock, messages, &files);
-    deps::persist_generated_attachments_with(host, staged, "attachment.branch-copied", || {
-        store(host).branch(&NewBranch {
+    deps::persist_generated_attachments_with(host, staged, "attachment.branch-copied", |db| {
+        store(host).branch_in(db, &NewBranch {
             agent_id: &input.agent_id,
             request_id: &input.request_id,
             thread_id,
