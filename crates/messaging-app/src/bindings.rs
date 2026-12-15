@@ -90,23 +90,22 @@ impl Bindings {
         self.services.agents().delete_agent(agent_id).await.map_err(service_error)
     }
 
-    /// `agents.ensureDeletable(agentId)`. Not in the registry yet: not ready.
+    /// `agents.ensureDeletable(agentId)`.
     pub(crate) async fn ensure_agent_deletable(&self, agent_id: &str) -> AppResult<()> {
         #[cfg(test)]
         if let Some(answer) = self.test.ensure_deletable(agent_id) {
             return answer;
         }
-        let _ = agent_id;
-        Err(AppError::not_ready())
+        self.services.agents().ensure_agent_deletable(agent_id).await.map_err(service_error)
     }
 
-    /// `agents.sidebarChatIds()`. Not in the registry yet: none (the default of a list).
+    /// `agents.sidebarChatIds()`.
     pub(crate) async fn sidebar_chat_ids(&self) -> AppResult<HashSet<String>> {
         #[cfg(test)]
         if let Some(ids) = self.test.sidebar_chat_ids() {
             return Ok(ids);
         }
-        Ok(HashSet::new())
+        Ok(self.services.agents().sidebar_chat_ids().await.map_err(service_error)?.into_iter().collect())
     }
 
     /// The sidebar layout store (`getSnapshot`, `mutate`, `removeAgent` of `sidebar-layout-store.ts`). Not in the
@@ -119,14 +118,17 @@ impl Bindings {
         None
     }
 
-    /// `agents.respondToApproval(input, { owner: false })`. Not in the registry yet: not ready.
+    /// `agents.respondToApproval(input, { owner: false })`.
     pub(crate) async fn respond_to_approval(&self, input: Value) -> AppResult<()> {
         #[cfg(test)]
         if let Some(answer) = self.test.threads("respondToApproval", &input) {
             return answer.map(drop);
         }
-        let _ = input;
-        Err(AppError::not_ready())
+        self.services
+            .agents()
+            .respond_to_approval(input, Some(json!({ "owner": false })))
+            .await
+            .map_err(service_error)
     }
 
     /// `agents.approvalExecutionThreadId(requestId)`. Not in the registry yet: none.

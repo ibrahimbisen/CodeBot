@@ -133,7 +133,7 @@ pub async fn delete_agent(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<
     cancel_plan_continuation(host, agent_id).await;
     delete(host, agent_id).await?;
     crate::engine_routes::workspace::forget_working_folder(host, agent_id);
-    seam("stepDetails.deleteAgent");
+    host.step_details().delete_agent(agent_id);
     Ok(())
 }
 
@@ -490,7 +490,7 @@ pub async fn forget_execution_thread(host: &Arc<AgentHost>, thread_id: &str) -> 
     }
     host.conversation().with(host, |runtime| runtime.forget_execution_thread(thread_id)).map_err(AgentError::new)?;
     host.file_history().forget_thread(thread_id);
-    seam("stepDetails.deleteThread");
+    host.step_details().delete_thread(thread_id);
     Ok(())
 }
 

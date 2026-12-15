@@ -26,6 +26,10 @@ impl AgentService for AgentHost {
         self.instructions().saving(agent_id, text)
     }
 
+    async fn read_turn_step_details(&self, agent_id: &str, turn_id: &str) -> Result<Value, ServiceError> {
+        Ok(self.step_details().read_turn(agent_id, turn_id).map_err(ServiceError::new)?)
+    }
+
     // ---------- slash commands (CLIENT `slashCommands`) ----------
 
     /// `listSlashCommands(input)` ([`crate::slash_commands::list`]).
@@ -505,6 +509,79 @@ impl AgentService for AgentHost {
             crate::custom_endpoints::start_harness_for_moved_agents(&host, harness);
         }
         Ok(())
+    }
+
+    async fn get_channel(&self, channel_id: &str) -> Result<Value, ServiceError> {
+        let channel_id = channel_id.to_string();
+        Ok(on_agent_thread(self, move |host| async move { crate::channels::store::store(&host).channel(&channel_id) }).await?)
+    }
+
+    async fn set_channel_folders(&self, channel_id: &str, folders: Vec<String>) -> Result<Value, ServiceError> {
+        let channel_id = channel_id.to_string();
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::channels::commands::set_folders(&host, &channel_id, folders).await
+        })
+        .await?)
+    }
+
+    async fn channel_ids(&self) -> Result<Vec<String>, ServiceError> {
+        Ok(on_agent_thread(self, |host| async move { crate::channels::store::store(&host).ids() }).await?)
+    }
+
+    async fn ensure_agent_deletable(&self, agent_id: &str) -> Result<(), ServiceError> {
+        let agent_id = agent_id.to_string();
+        Ok(on_agent_thread(self, move |host| async move { crate::lifecycle::removal::ensure_deletable(&host, &agent_id) })
+            .await?)
+    }
+
+    async fn sidebar_chat_ids(&self) -> Result<Vec<String>, ServiceError> {
+        let mut ids = self.channel_ids().await?;
+        for agent in self.list_agents().await? {
+            if let Some(id) = agent.get("id").and_then(Value::as_str)
+                && !ids.iter().any(|known| known == id)
+            {
+                ids.push(id.to_string());
+            }
+        }
+        Ok(ids)
+    }
+
+    async fn respond_to_approval(&self, input: Value, responder: Option<Value>) -> Result<(), ServiceError> {
+        let parsed = crate::attention::parse_approval_response(&input)?;
+        let owner = responder.as_ref().map(|responder| responder.get("owner").and_then(Value::as_bool) == Some(true));
+        Ok(on_agent_thread(self, move |host| async move {
+            match owner {
+                None => crate::attention::respond_to_approval(&host, &parsed),
+                Some(owner) => crate::attention::respond_to_approval_as(&host, &parsed, owner),
+            }
+        })
+        .await?)
+    }
+
+    async fn choose_workflow_model(&self, request: Value) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::profile::workflow::choose_workflow_model(&host, &request).await
+        })
+        .await?)
+    }
+
+    async fn generate_workflow_text(&self, request: Value) -> Result<String, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::profile::workflow::generate_workflow_text(&host, &request).await
+        })
+        .await?)
+    }
+
+    async fn restart_provider(&self, provider: &str) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::restart_provider(self, provider).await?)
+    }
+
+    async fn cancel_provider_restart(&self, provider: &str) -> Result<Value, ServiceError> {
+        Ok(self.providers().cancel_provider_restart(provider))
+    }
+
+    async fn choose_installed_cli(&self, provider: &str, installed: bool) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::choose_installed_cli(self, provider, installed).await?)
     }
 
     async fn sign_out_provider(&self, provider: &str) -> Result<Value, ServiceError> {

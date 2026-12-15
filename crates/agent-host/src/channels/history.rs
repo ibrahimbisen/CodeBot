@@ -236,7 +236,7 @@ fn delete_channel_thread_history(host: &Arc<AgentHost>, agent_id: &str, thread_i
     });
     let revision =
         host.with_db(|db| codebot_db::conversation_writer::delete_thread_history(db, &input))?.map_err(crate::store::db_failure)?;
-    tracing::debug!(thread_id, "stepDetails.deleteThread is not in the host yet (RT-WIRE3)");
+    host.step_details().delete_thread(thread_id);
     host.conversation()
         .with(host, |runtime| -> Result<(), String> {
             runtime.forget_deleted_history(thread_id);

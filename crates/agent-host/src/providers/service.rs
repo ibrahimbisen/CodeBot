@@ -37,6 +37,19 @@ pub async fn refresh_provider(host: &AgentHost, provider: &str) -> AgentResult<V
     on_agent_thread(host, move |host| async move { Ok(host.providers().refresh_provider(&provider).await?) }).await
 }
 
+pub async fn restart_provider(host: &AgentHost, provider: &str) -> AgentResult<Value> {
+    let provider = provider.to_string();
+    on_agent_thread(host, move |host| async move { Ok(host.providers().restart_provider(&provider).await?) }).await
+}
+
+pub async fn choose_installed_cli(host: &AgentHost, provider: &str, installed: bool) -> AgentResult<Value> {
+    let provider = provider.to_string();
+    on_agent_thread(host, move |host| async move {
+        Ok(host.providers().choose_installed_cli(&provider, installed).await?)
+    })
+    .await
+}
+
 /// `projectProvidersOn()`.
 pub async fn project_providers_on(host: &AgentHost) -> AgentResult<Vec<String>> {
     on_agent_thread(host, |host| async move { Ok(host.providers().project_providers_on()) }).await

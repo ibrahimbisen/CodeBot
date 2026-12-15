@@ -247,7 +247,7 @@ pub async fn delete_agent_history(host: &Arc<AgentHost>, agent_id: &str) -> Agen
             })();
             match checked {
                 Ok(revision) => {
-                    seam("stepDetails.deleteThread");
+                    host.step_details().delete_thread(&target_thread);
                     runtime.forget_deleted_history(&target_thread);
                     transaction.snapshot["messages"] = json!([]);
                     transaction.snapshot["revision"] = json!(revision);

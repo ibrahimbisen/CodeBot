@@ -4058,9 +4058,48 @@ impl ProviderRuntime {
         self.set_status(patch);
     }
 
-    /// `cancelProviderRestart(provider)`: no restart waits for idle here, so this is the status.
     pub fn cancel_provider_restart(&self, _provider: &str) -> Value {
         self.status()
+    }
+
+    pub async fn restart_provider(&self, provider: &str) -> Result<Value, ProviderError> {
+        let (has_client, released) = {
+            let mut state = self.state();
+            state.start_failures.remove(provider);
+            (state.has_client(provider), state.released.contains(provider))
+        };
+        if !has_client {
+            if released {
+                let _ = self.ensure_provider(provider).await;
+                return Ok(self.status());
+            }
+            return self.refresh_provider(provider).await;
+        }
+        if self.hooks().is_provider_busy(provider) {
+            return Err(ProviderError::Other(with_provider("error.provider.cliBusyRetry", provider)));
+        }
+        let runtime = self.arc();
+        let key = provider.to_string();
+        self.run_provider_connection_command(provider, true, move || runtime.reprobe_provider(&key, false)).await
+    }
+
+    pub async fn choose_installed_cli(&self, provider: &str, installed: bool) -> Result<Value, ProviderError> {
+        self.require_provider_on(provider)?;
+        let chosen = {
+            let mut state = self.state();
+            state.installed_fallback.remove(provider);
+            state.installed_chosen.contains(provider)
+        };
+        if installed != chosen {
+            self.context().save_installed_cli_choice(provider, installed).await.map_err(ProviderError::Other)?;
+            let mut state = self.state();
+            if installed {
+                state.installed_chosen.insert(provider.to_string());
+            } else {
+                state.installed_chosen.remove(provider);
+            }
+        }
+        self.restart_provider(provider).await
     }
 
     /// `markStopped()`.

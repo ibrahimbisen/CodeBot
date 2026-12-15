@@ -281,7 +281,7 @@ fn search_config(config: &mut Value) {
 }
 
 /// The steps that `toollessTurn` runs after `prepare`: config, `thread/start`, `turn/start`.
-async fn begin(handle: &ClientHandle, cwd: &Path, model: &Value, prompt: &str, web_search: bool) -> Result<(), GenerationFailure> {
+async fn begin(handle: &ClientHandle, cwd: &Path, model: &Value, prompt: &str, images: &[String], web_search: bool) -> Result<(), GenerationFailure> {
     let client = handle.client.as_ref();
     let mut config = crate::live_voice::toolless::toolless_config(client).await.map_err(request_failure)?;
     if web_search {
@@ -293,9 +293,14 @@ async fn begin(handle: &ClientHandle, cwd: &Path, model: &Value, prompt: &str, w
     let Some(thread_id) = thread.get("thread").and_then(|thread| string(thread, "id")).filter(|id| !id.is_empty()) else {
         return Err(GenerationFailure::failed("error.agent.profileNotStarted"));
     };
+    if !images.is_empty() && !client.image_input(&thread_id) {
+        return Err(GenerationFailure::failed("error.workflow.modelImageUnsupported"));
+    }
+    let mut input = vec![json!({ "type": "text", "text": prompt })];
+    input.extend(images.iter().map(|path| json!({ "type": "localImage", "path": path })));
     let mut turn = Map::new();
     turn.insert("threadId".into(), json!(thread_id));
-    turn.insert("input".into(), json!([{ "type": "text", "text": prompt }]));
+    turn.insert("input".into(), Value::Array(input));
     turn.insert("model".into(), model.get("id").cloned().unwrap_or(Value::Null));
     if let Some(effort) = model.get("defaultReasoningEffort") {
         turn.insert("effort".into(), effort.clone());
@@ -313,6 +318,7 @@ async fn turn<P>(
     cwd: &Path,
     model: &Value,
     prompt: &str,
+    images: &[String],
     prepare: P,
     timeout: Duration,
     web_search: bool,
@@ -323,7 +329,7 @@ where
 {
     let sequence = async {
         prepare.await?;
-        begin(handle, cwd, model, prompt, web_search).await
+        begin(handle, cwd, model, prompt, images, web_search).await
     };
     let work = async {
         tokio::pin!(sequence);
@@ -364,7 +370,7 @@ pub async fn generate_text_without_tools(
     cancelled: &(dyn Fn() -> bool + Sync),
     timeout: Duration,
 ) -> Result<String, GenerationFailure> {
-    generate_in_mode(handle, model, prompt, cancelled, timeout, false, None).await
+    generate_in_mode(handle, model, prompt, &[], cancelled, timeout, false, None).await
 }
 
 pub async fn generate_text_observed(
@@ -375,7 +381,7 @@ pub async fn generate_text_observed(
     timeout: Duration,
     observe: &GenerationObserver,
 ) -> Result<String, GenerationFailure> {
-    generate_in_mode(handle, model, prompt, cancelled, timeout, false, Some(observe)).await
+    generate_in_mode(handle, model, prompt, &[], cancelled, timeout, false, Some(observe)).await
 }
 
 /// `generateTextWithoutTools(..., observe, "webSearch")`: the only tool of the turn is the provider's web search.
@@ -387,13 +393,26 @@ pub async fn generate_with_web_search(
     timeout: Duration,
     observe: Option<&GenerationObserver>,
 ) -> Result<String, GenerationFailure> {
-    generate_in_mode(handle, model, prompt, cancelled, timeout, true, observe).await
+    generate_in_mode(handle, model, prompt, &[], cancelled, timeout, true, observe).await
 }
 
+pub async fn generate_with_images(
+    handle: &ClientHandle,
+    model: &Value,
+    prompt: &str,
+    images: &[String],
+    cancelled: &(dyn Fn() -> bool + Sync),
+    timeout: Duration,
+) -> Result<String, GenerationFailure> {
+    generate_in_mode(handle, model, prompt, images, cancelled, timeout, false, None).await
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn generate_in_mode(
     handle: &ClientHandle,
     model: &Value,
     prompt: &str,
+    images: &[String],
     cancelled: &(dyn Fn() -> bool + Sync),
     timeout: Duration,
     web_search: bool,
@@ -410,7 +429,7 @@ async fn generate_in_mode(
         }
         start(handle).await
     };
-    let result = turn(handle, &mut events, &cwd, model, prompt, prepare, timeout, web_search, observe).await;
+    let result = turn(handle, &mut events, &cwd, model, prompt, images, prepare, timeout, web_search, observe).await;
     crate::live_voice::toolless::stop_toolless(handle.client.as_ref()).await;
     if let Err(error) = crate::live_voice::toolless::remove_toolless_directory(&cwd) {
         tracing::warn!(error, "A temporary generation folder was not removed.");

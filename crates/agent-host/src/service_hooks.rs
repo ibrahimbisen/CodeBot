@@ -92,6 +92,10 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         host.services().agent_events().publish(TOOL_USAGE_EVENT, &json!([request.arg(0).clone()]));
         Ok(Value::Null)
     });
+    answer("hooks.recordStepDetail", |host, request| {
+        host.step_details().record(request.arg(0))?;
+        Ok(Value::Null)
+    });
     // `emitError: (code, error, agentId, context, link) => this.#emitError(..)`; `null` after the code is `undefined`.
     answer("hooks.emitError", |host, request| {
         let code = request.str_arg(0)?.to_string();

@@ -100,6 +100,61 @@ pub fn read_provider_use(path: &Path) -> (Vec<String>, Vec<String>) {
     (off, installed)
 }
 
+static PROVIDER_USE_WRITES: Mutex<()> = Mutex::new(());
+
+fn provider_use_readable(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else { return true };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else { return false };
+    value.get("version").and_then(Value::as_f64) == Some(1.0)
+        && value.get("off").is_some_and(Value::is_array)
+        && value.get("installed").is_none_or(Value::is_array)
+}
+
+fn update_provider_use(path: &Path, change: impl FnOnce(&mut Vec<String>, &mut Vec<String>)) -> Result<(), String> {
+    let _write = PROVIDER_USE_WRITES.lock().unwrap_or_else(PoisonError::into_inner);
+    if !provider_use_readable(path) {
+        return Err(crate::texts::text("error.provider.useSettingsReadOnly"));
+    }
+    let (mut off, mut installed) = read_provider_use(path);
+    change(&mut off, &mut installed);
+    let file = if installed.is_empty() {
+        serde_json::json!({ "version": 1, "off": off })
+    } else {
+        serde_json::json!({ "version": 1, "off": off, "installed": installed })
+    };
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    }
+    let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::write(&temporary, format!("{}\n", serde_json::to_string_pretty(&file).unwrap_or_default()))
+        .and_then(|()| std::fs::rename(&temporary, path))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&temporary);
+            error.to_string()
+        })
+}
+
+pub fn save_provider_use(path: &Path, provider: &str, on: bool) -> Result<(), String> {
+    update_provider_use(path, |off, _| {
+        off.retain(|id| id != provider);
+        if !on && provider != "acp" && AGENT_PROVIDERS.contains(&provider) {
+            off.push(provider.to_owned());
+        }
+    })
+}
+
+pub fn save_installed_cli_choice(path: &Path, provider: &str, chosen: bool) -> Result<(), String> {
+    if !is_managed_runtime_provider(provider) {
+        return Ok(());
+    }
+    update_provider_use(path, |_, installed| {
+        installed.retain(|id| id != provider);
+        if chosen {
+            installed.push(provider.to_owned());
+        }
+    })
+}
+
 #[derive(Default, PartialEq)]
 struct ProviderUse {
     off: Vec<String>,
@@ -718,6 +773,23 @@ mod tests {
         }
         assert_eq!(phase.as_ref().and_then(Value::as_str), expected);
         admin.stop().await;
+    }
+
+    #[test]
+    fn the_provider_use_is_saved_and_read_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(PROVIDER_USE_FILE);
+        save_provider_use(&path, "grok", false).unwrap();
+        save_provider_use(&path, "kimi", false).unwrap();
+        save_provider_use(&path, "grok", true).unwrap();
+        save_installed_cli_choice(&path, "codex", true).unwrap();
+        assert_eq!(read_provider_use(&path), (vec!["kimi".to_owned()], vec!["codex".to_owned()]));
+        save_installed_cli_choice(&path, "codex", false).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), serde_json::json!({ "version": 1, "off": ["kimi"] }));
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(save_provider_use(&path, "grok", false).unwrap_err().contains("cannot be read"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     }
 
     #[test]

@@ -200,6 +200,7 @@ pub struct AgentHost {
     /// The chain of `CustomEndpoints` (`#endpoints.runExclusive`): a custom endpoint change and the switch that turns
     /// a provider off run one at a time.
     endpoints: crate::custom_endpoints::CustomEndpoints,
+    step_details: crate::step_details::StepDetails,
 }
 
 /// `#mcp.redact`: a text with the MCP gateway's secret values hidden.
@@ -240,6 +241,7 @@ impl AgentHost {
             store.shared_root(),
             crate::store::StoreDb::new(Arc::clone(&config.db), &config.user_data, &config.app_version),
         );
+        let step_details = crate::step_details::StepDetails::new(&config.user_data);
         let provider_options = std::mem::take(&mut hooks.providers);
         let host = Arc::new_cyclic(|me: &Weak<AgentHost>| Self {
             me: me.clone(),
@@ -288,6 +290,7 @@ impl AgentHost {
             goals: crate::goals::Goals::default(),
             start_requested: std::sync::atomic::AtomicBool::new(false),
             endpoints: crate::custom_endpoints::CustomEndpoints::default(),
+            step_details,
         });
         host.providers.attach_host(&host);
         host.providers.set_accounts_folder(&host.config.user_data);
@@ -637,6 +640,10 @@ impl AgentHost {
     }
 
     /// The file history of the provider threads ([`crate::file_history`]).
+    pub fn step_details(&self) -> &crate::step_details::StepDetails {
+        &self.step_details
+    }
+
     pub fn file_history(&self) -> &crate::file_history::FileHistory {
         &self.file_history
     }

@@ -17,6 +17,7 @@ pub mod generation;
 pub mod git_text;
 pub mod service;
 pub mod side_question;
+pub mod workflow;
 
 pub const GENERATE_PROFILE: &str = "agent:generate-profile";
 pub const ASK_SIDE_QUESTION: &str = "agent:ask-side-question";

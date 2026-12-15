@@ -152,6 +152,35 @@ impl ProjectContextSource for AppProjectContexts {
 struct AppProviderContext(Context);
 
 impl ProviderContext for AppProviderContext {
+    fn save_provider_use(&self, provider: &str, on: bool) -> codebot_agent_host::providers::BoxFuture<Result<(), String>> {
+        let path = self.0.user_data.join(codebot_provider_admin::admin::PROVIDER_USE_FILE);
+        let admin = crate::channels::provider_admin::provider_admin(&self.0);
+        let provider = provider.to_owned();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || codebot_provider_admin::admin::save_provider_use(&path, &provider, on))
+                .await
+                .map_err(|error| error.to_string())??;
+            admin.provider_use_changed().await;
+            Ok(())
+        })
+    }
+
+    fn save_installed_cli_choice(
+        &self,
+        provider: &str,
+        installed: bool,
+    ) -> codebot_agent_host::providers::BoxFuture<Result<(), String>> {
+        let path = self.0.user_data.join(codebot_provider_admin::admin::PROVIDER_USE_FILE);
+        let provider = provider.to_owned();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                codebot_provider_admin::admin::save_installed_cli_choice(&path, &provider, installed)
+            })
+            .await
+            .map_err(|error| error.to_string())?
+        })
+    }
+
     /// `context.agentEnvironment()`: `{ ...agentDisplayEnvironment(process.platform),
     /// ...githubConnector.agentEnvironment(process.env, "parameters") }` (CONN, `codebot_connectors::agent_environment`),
     /// read at each call as TS does.

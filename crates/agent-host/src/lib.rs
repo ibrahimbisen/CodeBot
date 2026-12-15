@@ -80,6 +80,7 @@ pub mod service_hooks;
 pub mod service_parts;
 pub mod startup;
 pub mod status;
+pub mod step_details;
 pub mod store;
 pub mod texts;
 pub mod threads;
