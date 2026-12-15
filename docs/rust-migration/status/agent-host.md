@@ -182,7 +182,7 @@ The turn route also takes two direct hooks (not ports): `host.turns().set_task_f
 | `ImageGenRuntime` (`images.*`) | `images.rs` | RT-WIRE3 | in, with unit tests |
 | `collectProviderUsage` (`usage.collect`) | `usage_collect.rs` | RT-WIRE3 | in, with unit tests |
 | Turn route | `turns.rs`, `engines.rs` | RT-WIRE3 | in; `check_finish` added |
-| send-message, delivery, acknowledge-failed-turn, steer-queued-message, interrupt | `delivery.rs` | RT-WIRE3 | `agent:send-message` (`sendMessage`, `#sendMessageOnce`, `#sendUserMessage`: `delivery::send_message(host, SendMessageInput, sender, timezone, from_chrome)`) and `agent:acknowledge-failed-turn` and `agent:interrupt` (`interrupt`, `interrupt_turn`, `steer_after_failed_stop`) in; `host.delivery().from_chrome(id)`, `stop_holds(..)`. GAPS: steer of a running turn (`#steerWhenBusy` with a turn: the message waits for the turn end), `agent:steer-queued-message`, `noteDeliveryTimezone`, the thread of a channel or messaging delivery in an orphaned-turn stop |
+| send-message, delivery, acknowledge-failed-turn, steer-queued-message, interrupt | `delivery.rs` | RT-WIRE3 | `agent:send-message` (`sendMessage`, `#sendMessageOnce`, `#sendUserMessage`: `delivery::send_message(host, SendMessageInput, sender, timezone, from_chrome)`) and `agent:acknowledge-failed-turn` and `agent:interrupt` (`interrupt`, `interrupt_turn`, `steer_after_failed_stop`) in; `host.delivery().from_chrome(id)`, `stop_holds(..)`. GAPS: `#steersAfterTurnStart` (a message sent before the turn starts waits for its end), `noteDeliveryTimezone`, the thread of a channel or messaging delivery in an orphaned-turn stop |
 | Delivery start ports of the drain: `personAccounts.*`, `projectContext.chatRuntimeOverride`, `projectProviderUse.block` (TS defaults: no people, no project; the source owner re-answers the port), `sessionSettings.sessionSettingsOverrides`, `hooks.servesModel`, `hooks.fromChrome`, `hooks.tagReferences`, `deliveryContent.deliveryPromptInput` | `delivery_ports.rs` | RT-WIRE3 | in. Gaps: `servesModel` is always true (no endpoints part), tab tags read as closed (no browser part), no skill suggestion note (`skill-suggestion.ts` not ported) |
 | `agent:read-conversation` | `conversation.rs` | RT-WIRE3 | in (`conversation::read`, `read_for`, `merge_conversation_snapshots`) |
 | Endpoints, tagReferences, fromChrome | new modules | RT-WIRE3 | TO DO (`endpoints::available(host)`) |
@@ -214,8 +214,7 @@ The turn route also takes two direct hooks (not ports): `host.turns().set_task_f
 - `heavy.sh cargo clippy -p codebot-agent-host -p codebot-core --all-targets --offline --message-format short`.
 
 ### Next steps, in order
-1. Steer: `#steerWhenBusy` with a running turn (today the message waits for the turn end), `agent:steer-queued-message`
-   (`queue.steer`), `hooks.steerAgentMessage`; then `noteDeliveryTimezone`.
+1. Steer: `#steersAfterTurnStart`; then `noteDeliveryTimezone`.
 2. The renderer channels still missing in the `agent` group: compare `IPC_ENDPOINTS.agent` with `agent_methods()`;
    each new one needs a literal line in `crates/core/src/channels/agent.rs`.
 3. Start steps not run yet in `startup::initialize`: channel links (AGENT-TASKS), MCP catalog rows, routines, memory

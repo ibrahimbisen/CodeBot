@@ -4,9 +4,8 @@
 //! and with its error texts.
 //!
 //! Not here yet (gaps of this module, listed in `docs/rust-migration/status/agent-host.md`):
-//! - `#steerWhenBusy` with a turn to steer: the message stays queued and runs after the turn (the drain), where
-//!   TypeScript steers it into the running turn (`#steerSentMessage`). `#steersAfterTurnStart` is not kept either.
-//! - `agent:steer-queued-message` (`queue.steer`).
+//! - `#steersAfterTurnStart`: a message sent after the drain took the lane but before the turn started is not steered
+//!   when the turn starts; it waits for the end of that turn.
 //! - `#deliveryThreadId` of a channel delivery (AGENT-TASKS' channel store) and of a messaging delivery (MSG): an
 //!   interrupt of an orphaned turn finds the thread of a task delivery only.
 //! - `routines.noteDeliveryTimezone` (REV-BD): the renderer's send has no time zone anyway.
@@ -607,10 +606,10 @@ async fn send_user_message(
         }
     };
     if provider == "claude" {
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, Some(Box::new(release)));
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, Some(Box::new(release))).await;
     } else {
         release();
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, None);
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, None).await;
     }
     if task.is_none() {
         crate::lifecycle::emit_agents_changed(host)?;
@@ -747,26 +746,117 @@ fn release_questions(
     }
 }
 
-/// `#steerWhenBusy(agent, task, snapshot, deliveryId, explain: true, wait: false, afterSteer)`: without a turn to
-/// steer, the message waits in the queue. A turn to steer is a gap (see the module text): the message also waits.
-fn steer_when_busy(
+/// The work that runs after the steer (or at once when the message is not steered).
+type AfterSteer = Option<Box<dyn FnOnce() + Send>>;
+
+fn run_after_steer(after_steer: AfterSteer) {
+    if let Some(after_steer) = after_steer {
+        after_steer();
+    }
+}
+
+/// `#busyMessageMode()` under `agent.busyMessageMode`: `"steer"` or `"queue"` (the app setting; `"steer"` when the
+/// app does not answer).
+async fn busy_message_mode(host: &Arc<AgentHost>, agent: &Map<String, Value>) -> String {
+    if let Some(mode) = agent.get("busyMessageMode").and_then(Value::as_str) {
+        return mode.to_string();
+    }
+    crate::tools::app::call(host, "app:get-busy-message-mode", Value::Null)
+        .await
+        .ok()
+        .and_then(|answer| answer.get("mode").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "steer".to_string())
+}
+
+/// `#markSteerFallback(agentId, deliveryId, reason)`: the queue row says why the message waits. A failure is logged.
+fn mark_steer_fallback(host: &Arc<AgentHost>, agent_id: &str, delivery_id: &str, reason: &str) {
+    if let Err(error) = host.mailbox().with(|mailbox| mailbox.mark_steer_fallback(delivery_id, reason)) {
+        tracing::warn!(agent_id, error = %error.message, "Could not record why a message waits in the queue.");
+    }
+}
+
+/// `#steerWhenBusy(agent, task, snapshot, deliveryId, explain: true, wait: false, afterSteer)`: a message sent while a
+/// turn runs joins that turn (`#steerSentMessage`, `QueueControls.steer`) when the agent steers busy messages, its
+/// model steers and the turn is not a routine run. Else the message waits in the queue, and its row says why. The steer
+/// itself runs on the agent thread after the send answers (`Effect.forkIn`).
+async fn steer_when_busy(
     host: &Arc<AgentHost>,
     agent: &Map<String, Value>,
     task: Option<&ThreadRecord>,
     snapshot: &Value,
     delivery_id: &str,
-    after_steer: Option<Box<dyn FnOnce()>>,
+    after_steer: AfterSteer,
 ) {
-    let agent_id = crate::store::agent::id(agent);
+    let agent_id = crate::store::agent::id(agent).to_string();
     let task_id = task.map(|task| task.task_id.as_str());
     let steer_turn_id = codebot_runtime::snapshot_cache::active_turn_id(snapshot)
-        .filter(|turn_id| !host.delivery().stop_holds(host, agent_id, task_id, turn_id));
-    if let Some(turn_id) = steer_turn_id {
-        tracing::debug!(agent_id, turn_id, delivery_id, "The message waits for the running turn (no steer yet).");
+        .filter(|turn_id| !host.delivery().stop_holds(host, &agent_id, task_id, turn_id))
+        .map(str::to_string);
+    let Some(turn_id) = steer_turn_id else {
+        return run_after_steer(after_steer);
+    };
+    let steers = busy_message_mode(host, agent).await == "steer";
+    let model = crate::engine_routes::drain::model_for_turn(host, &agent_id, &turn_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| agent.get("model").and_then(Value::as_str).unwrap_or_default().to_string());
+    let provider = crate::providers::runtime::provider_for_agent(&Value::Object(agent.clone()));
+    if !crate::queue_steer::agent_steers_turns(&provider, &model, &crate::status::list_models(host)) {
+        if steers {
+            mark_steer_fallback(host, &agent_id, delivery_id, "provider-unsupported");
+        }
+        return run_after_steer(after_steer);
     }
-    if let Some(after_steer) = after_steer {
-        after_steer();
+    // `#routineRunsIn(agent, task?.threadId ?? null)`.
+    let routine_thread = task.map(|task| task.thread_id.as_str()).or_else(|| agent.get("threadId").and_then(Value::as_str));
+    let routine = routine_thread.is_some_and(|thread_id| {
+        host.conversation()
+            .with(host, |runtime| runtime.registry.routine_session(&agent_id, thread_id))
+            .ok()
+            .flatten()
+            .is_some()
+    });
+    if routine {
+        if steers {
+            mark_steer_fallback(host, &agent_id, delivery_id, "steer-failed");
+        }
+        return run_after_steer(after_steer);
     }
+    if !steers {
+        return run_after_steer(after_steer);
+    }
+    let thread_id = snapshot
+        .get("threadId")
+        .and_then(Value::as_str)
+        .or_else(|| agent.get("threadId").and_then(Value::as_str))
+        .map(str::to_string);
+    let delivery_id = delivery_id.to_string();
+    let pending = Arc::new(Mutex::new(after_steer));
+    let later = Arc::clone(&pending);
+    let started = host.spawn(move |host| async move {
+        steer_sent_message(&host, &agent_id, thread_id.as_deref(), &delivery_id, &turn_id).await;
+        run_after_steer(later.lock().unwrap_or_else(PoisonError::into_inner).take());
+    });
+    if !started {
+        run_after_steer(pending.lock().unwrap_or_else(PoisonError::into_inner).take());
+    }
+}
+
+/// `#steerSentMessage(agent, threadId, deliveryId, turnId, explain: true)`: `QueueControls.steer` with the busy-mode
+/// flag. When the steer fails and the turn still runs, the queue row says that the steer failed.
+async fn steer_sent_message(host: &Arc<AgentHost>, agent_id: &str, thread_id: Option<&str>, delivery_id: &str, turn_id: &str) {
+    let input = json!({ "agentId": agent_id, "deliveryId": delivery_id, "expectedTurnId": turn_id });
+    let Err(failure) = crate::queue_steer::steer(host, &input, true).await else { return };
+    tracing::warn!(agent_id, error = %failure.message, "A message sent to steer the running turn waits in the queue.");
+    let still_running = live_snapshot(host, agent_id, thread_id)
+        .ok()
+        .and_then(|(_, snapshot)| codebot_runtime::snapshot_cache::active_turn_id(&snapshot).map(str::to_string))
+        .is_some_and(|active| active == turn_id);
+    if !still_running {
+        return;
+    }
+    mark_steer_fallback(host, agent_id, delivery_id, "steer-failed");
+    crate::mailbox::sync::emit_queue(host, agent_id);
 }
 
 #[cfg(test)]
