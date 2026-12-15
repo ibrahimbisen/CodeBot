@@ -1107,7 +1107,7 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
 }
 
 .app-frame-platform-darwin:not(.app-frame-with-server-rail, .web-app-frame) .sidebar-topbar {
-  padding-inline-start: calc(78px / var(--window-zoom, 1));
+  padding-inline-start: calc(82px / var(--window-zoom, 1));
 }
 
 .app-frame-platform-darwin:not(.app-frame-with-server-rail, .web-app-frame) .sidebar-compact .sidebar-topbar {

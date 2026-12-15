@@ -235,7 +235,7 @@ fn create_window(app: &AppHandle, page: &str) -> Result<WebviewWindow, String> {
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(12.0, 13.0));
+        .traffic_light_position(crate::title_bar::window_button_inset());
     let window = builder.build().map_err(|e| e.to_string())?;
     crate::features::navigation::guard(&window);
     if let Some((x, y)) = pointer_work_area(app).map(|(area, scale)| help_origin(area, scale)) {

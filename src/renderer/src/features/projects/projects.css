@@ -148,7 +148,7 @@
 .app-frame-platform-darwin:not(.app-frame-with-server-rail, .web-app-frame)
   .project-left-bar:not([data-compact])
   .project-left-bar-header {
-  padding-inline-start: max(var(--codebot-space-6), calc(78px / var(--window-zoom, 1) - 52px));
+  padding-inline-start: max(var(--codebot-space-6), calc(82px / var(--window-zoom, 1) - 52px));
 }
 
 .app-frame-platform-darwin:not(.app-frame-with-server-rail, .web-app-frame)
