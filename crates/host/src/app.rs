@@ -215,8 +215,8 @@ impl HostApp {
         tokio::spawn(async move { this.startup().await });
     }
 
-    /// `application-services.ts`: `applySignedInAccount` with the state at the start, then `host.start(true)` when
-    /// the host is configured and enabled on launch (`shouldAutoStartHost`).
+    /// `application-services.ts`: `applySignedInAccount` with the state at the start, then the automatic publish
+    /// ([`HostService::publish_for_account`]: "Publish this server" is on by default for a signed-in account).
     async fn startup(self: Arc<Self>) {
         let _gate = self.gate.lock().await;
         let state = self.services.account().get_state().await.unwrap_or(Value::Null);
@@ -231,12 +231,9 @@ impl HostApp {
         if let Err(error) = applied {
             tracing::error!(error = %error.message, "Unable to apply the account to the host");
         }
-        let status = self.service.get_status();
-        if status.configured && status.enabled_on_launch {
-            drop(_gate);
-            if let Err(error) = self.service.start(true).await {
-                tracing::error!(error = %error.message, "Unable to republish this CodeBot");
-            }
+        drop(_gate);
+        if let Err(error) = self.service.publish_for_account().await {
+            tracing::error!(error = %error.message, "Unable to republish this CodeBot");
         }
     }
 
@@ -276,12 +273,9 @@ impl HostApp {
             if let Err(error) = this.services.servers().sync_remote_hosts().await {
                 tracing::error!(error = %error.message, "Unable to synchronize the joined servers");
             }
-            let host = service.get_status();
-            if host.configured && host.enabled_on_launch {
-                drop(_gate);
-                if let Err(error) = service.start(true).await {
-                    tracing::error!(error = %error.message, "Unable to synchronize the signed-in account");
-                }
+            drop(_gate);
+            if let Err(error) = service.publish_for_account().await {
+                tracing::error!(error = %error.message, "Unable to publish this computer for the signed-in account");
             }
         });
     }

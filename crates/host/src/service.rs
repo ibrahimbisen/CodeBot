@@ -611,6 +611,56 @@ impl HostService {
         }
     }
 
+    /// The automatic publish after the account is applied (at the start and at each sign-in). "Publish this server" is
+    /// on by default: a signed-in account gets this computer published at once, so that it shows in the server menu
+    /// and on "My computers" of the other computers of the account. When this computer has no host of the signed-in
+    /// account (a first sign-in, or a sign-in with another account than the one of the saved host), a new host is made
+    /// for it. The host of an older account stays in the file for that account: the account service binds a server to
+    /// its owner account, so it cannot simply move. When the owner turned the switch off by hand, nothing is done.
+    /// Without an account (and for the local server child) only a host that was published before is started again.
+    pub async fn publish_for_account(self: &Arc<Self>) -> HostResult<()> {
+        let republish_only = async {
+            let status = self.get_status();
+            if status.configured && status.enabled_on_launch {
+                self.start(true).await?;
+            }
+            Ok(())
+        };
+        if self.options.password_owner || self.options.local_development_host || self.options.unattended {
+            return republish_only.await;
+        }
+        let Ok(user) = self.signed_in_user().await else { return republish_only.await };
+        if self.state().bound_account_id != Some(Some(user.id.clone())) {
+            return Ok(());
+        }
+        if !self.configured() {
+            let name = self.new_host_name();
+            tracing::info!("Publishing this computer for the signed-in account (new server)");
+            self.configure(&name, None, true).await?;
+            if !self.configured() {
+                return Ok(());
+            }
+        } else if self.store.lock().publish_turned_off() {
+            return Ok(());
+        }
+        self.start(true).await?;
+        Ok(())
+    }
+
+    /// The name of a new host: the name of this computer, else the name of the host of an older account, else a
+    /// fixed name. A name must have 6 to 32 characters and give a valid host name.
+    fn new_host_name(&self) -> String {
+        let valid = |name: String| {
+            let name: String = js_trim(&name).chars().take(32).collect();
+            let name = js_trim(&name).to_string();
+            codebot_team::store::validate_server_name(&name).is_ok().then_some(name)
+        };
+        computer_name()
+            .and_then(valid)
+            .or_else(|| self.store.lock().other_account_host_name().and_then(valid))
+            .unwrap_or_else(|| "My computer".to_string())
+    }
+
     /// `getMobileConnectHost()`.
     pub fn get_mobile_connect_host(&self) -> Option<Value> {
         self.identity().map(|identity| json!({ "hostId": identity.server_id, "fingerprint": identity.fingerprint }))
@@ -948,6 +998,8 @@ impl HostService {
             }
             if let Some(server_id) = self.identity().map(|identity| identity.server_id) {
                 self.store.lock().set_enabled_on_launch(&server_id, false)?;
+                // The account removed this server: do not publish it again by itself.
+                self.store.lock().set_publish_turned_off(&server_id, true)?;
             }
             if generation != self.state().runtime_generation {
                 return Ok(self.status_value());
@@ -1171,6 +1223,8 @@ impl HostService {
         }
         if persist_preference && let Some(server_id) = &server_id {
             self.store.lock().set_enabled_on_launch(server_id, false)?;
+            // The owner turned "Publish this server" off: the automatic publish at sign-in respects it.
+            self.store.lock().set_publish_turned_off(server_id, true)?;
         }
         let enabled = if persist_preference { false } else { self.state().status.enabled_on_launch };
         self.set_status(StatusPatch {
@@ -1847,4 +1901,23 @@ mod tests {
         assert_eq!(iso_of(1.9).unwrap(), "1970-01-01T00:00:00.001Z");
         assert!(iso_of(f64::NAN).is_err());
     }
+}
+
+/// The name of this computer as the user sees it (macOS: the Computer Name of the Sharing settings).
+fn computer_name() -> Option<String> {
+    let run = |program: &str, args: &[&str]| {
+        let output = std::process::Command::new(program).args(args).output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (!name.is_empty()).then_some(name)
+    };
+    if cfg!(target_os = "macos") {
+        return run("/usr/sbin/scutil", &["--get", "ComputerName"]);
+    }
+    if cfg!(windows) {
+        return std::env::var("COMPUTERNAME").ok().filter(|name| !name.is_empty());
+    }
+    run("hostname", &[]).map(|name| name.split('.').next().unwrap_or_default().to_string())
 }

@@ -53,6 +53,8 @@ const SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 /// `PERMANENT_INVITE_EXPIRES_AT_MS`: the largest JavaScript time value.
 pub const PERMANENT_INVITE_EXPIRES_AT_MS: i64 = 8_640_000_000_000_000;
 pub const PERMANENT_INVITE_EXPIRES_AT: &str = "+275760-09-13T00:00:00.000Z";
+/// The unknown field of a host that says that its owner turned "Publish this server" off by hand.
+const PUBLISH_TURNED_OFF_KEY: &str = "publishTurnedOff";
 const SERVER_NAME_MIN: usize = 6;
 const SERVER_NAME_MAX: usize = 32;
 const TEAM_HOST_SLUG_MAX_LENGTH: usize = 44;
@@ -1155,9 +1157,52 @@ impl TeamStore {
             return Err(StoreError::new(MSG_SERVER_NOT_ACTIVE));
         }
         self.commit(|store| {
-            store.host_mut()?.enabled_on_launch = enabled;
+            let host = store.host_mut()?;
+            host.enabled_on_launch = enabled;
+            if enabled {
+                host.extra.remove(PUBLISH_TURNED_OFF_KEY);
+            }
             Ok(())
         })
+    }
+
+    /// The owner turned "Publish this server" off by hand: the app does not publish the active host by itself.
+    pub fn publish_turned_off(&self) -> bool {
+        self.host()
+            .ok()
+            .is_some_and(|host| host.extra.get(PUBLISH_TURNED_OFF_KEY).and_then(Value::as_bool) == Some(true))
+    }
+
+    /// Saves (or clears) [`Self::publish_turned_off`] for the active host. The flag is kept in the unknown fields of
+    /// the host, so older releases keep it when they save the file.
+    pub fn set_publish_turned_off(&mut self, server_id: &str, off: bool) -> Result<()> {
+        if self.host()?.server_id != server_id {
+            return Err(StoreError::new(MSG_SERVER_NOT_ACTIVE));
+        }
+        if self.publish_turned_off() == off {
+            return Ok(());
+        }
+        self.commit(|store| {
+            let host = store.host_mut()?;
+            if off {
+                host.extra.insert(PUBLISH_TURNED_OFF_KEY.to_string(), Value::Bool(true));
+            } else {
+                host.extra.remove(PUBLISH_TURNED_OFF_KEY);
+            }
+            Ok(())
+        })
+    }
+
+    /// The name of the newest host of this computer that is not the active one (a host of another account).
+    pub fn other_account_host_name(&self) -> Option<String> {
+        let active = self.state;
+        self.file
+            .hosts
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(index, _)| Some(*index) != active)
+            .map(|(_, host)| host.server_name.clone())
     }
 
     /// `updateIdentity` without the logo (the logo files are not ported): a new name and/or a new appearance

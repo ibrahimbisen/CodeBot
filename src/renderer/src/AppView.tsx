@@ -6,6 +6,7 @@ import { createEffect, createMemo, createSignal, Loading, Show } from "solid-js"
 import { appPort } from "./app-port";
 import { useAuth } from "./features/account/account-context";
 import { useProviderDetection } from "./features/custom-providers/provider-detection-context";
+import { FirstRunSignIn, firstRunSignInWanted } from "./features/onboarding/FirstRunSignIn";
 import { useSetup } from "./features/onboarding/onboarding-context";
 import { SetupReadError } from "./features/onboarding/SetupReadError";
 import { useSetupProviderProps } from "./features/onboarding/setup-provider-props";
@@ -114,20 +115,29 @@ export function AppAccessGate() {
                     <Show
                       when={setup.pendingInviteUrl().trim()}
                       fallback={
-                        <Loading fallback={<LoadingScreen />}>
-                          <FirstRunFlow
-                            {...setupProviders}
-                            state={
-                              setup.setupState() ?? { completed: false, preferredProvider: null, preferredModel: null }
-                            }
-                            platform={platform.appInfo()?.platform ?? "darwin"}
-                            onSave={setup.saveSetup}
-                            onProviderStepShown={detection.scanOnce}
-                            logoVariant={platform.appInfo()?.variant ?? "production"}
-                            existingServers={accountServers()}
-                            onOpenServer={openServerDuringSetup}
-                          />
-                        </Loading>
+                        <Show
+                          when={platform.landingPreview || !firstRunSignInWanted(auth.centralAuth().status)}
+                          fallback={<FirstRunSignIn />}
+                        >
+                          <Loading fallback={<LoadingScreen />}>
+                            <FirstRunFlow
+                              {...setupProviders}
+                              state={
+                                setup.setupState() ?? {
+                                  completed: false,
+                                  preferredProvider: null,
+                                  preferredModel: null,
+                                }
+                              }
+                              platform={platform.appInfo()?.platform ?? "darwin"}
+                              onSave={setup.saveSetup}
+                              onProviderStepShown={detection.scanOnce}
+                              logoVariant={platform.appInfo()?.variant ?? "production"}
+                              existingServers={accountServers()}
+                              onOpenServer={openServerDuringSetup}
+                            />
+                          </Loading>
+                        </Show>
                       }
                     >
                       <Loading fallback={<LoadingScreen />}>
