@@ -125,6 +125,9 @@ pub(crate) struct Inner {
     app_focused: AtomicBool,
     /// A directory refresh runs (`createRemoteDirectoryRefresh`'s `pending`): a second one joins it.
     directory_sync: AtomicBool,
+    /// The app's WebRTC bridge tells this manager when the account's server list changed (Electron:
+    /// `teamWebRtcBridge.on("accountServersChanged", invalidateDirectory)`).
+    account_servers_watched: AtomicBool,
     stopping: AtomicBool,
     stopped: AtomicBool,
     pub(crate) stream: Mutex<crate::events::StreamState>,
@@ -212,6 +215,7 @@ impl RemoteServerManager {
             focus: Mutex::new(FocusUse::default()),
             app_focused: AtomicBool::new(true),
             directory_sync: AtomicBool::new(false),
+            account_servers_watched: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             stream: Mutex::new(crate::events::StreamState::default()),
@@ -498,6 +502,7 @@ impl RemoteServerManager {
     pub async fn sync_remote_hosts(&self) -> Outcome<()> {
         let inner = &self.0;
         let _operation = inner.owned()?;
+        self.watch_account_servers();
         inner.sync_webrtc_hosts().await?;
         if inner.stream_enabled() {
             inner.start_stream();
@@ -1019,6 +1024,33 @@ impl RemoteServerManager {
         if !started {
             self.0.directory_sync.store(false, Ordering::SeqCst);
         }
+    }
+
+    /// `teamWebRtcBridge.on("accountServersChanged", () => remoteServers.invalidateDirectory())` of
+    /// `application-services.ts`: Signal tells each signed-in socket of the account (`account-servers-changed`) when a
+    /// server of the account is added, removed or changed, for example when another computer of the account publishes
+    /// itself. The list of joined servers is then read again, so that computer shows on this one without a restart.
+    /// The app's bridge exists only after the shell's setup, so the listener is added at the first directory sync.
+    fn watch_account_servers(&self) {
+        let inner = &self.0;
+        if inner.account_servers_watched.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(bridge) = codebot_team_webrtc::app_bridge() else { return };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        if inner.account_servers_watched.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let weak = Arc::downgrade(inner);
+        bridge.on(Arc::new(move |event: &codebot_team_webrtc::messages::BridgeEvent| {
+            if !matches!(event, codebot_team_webrtc::messages::BridgeEvent::AccountServersChanged { .. }) {
+                return;
+            }
+            let Some(inner) = weak.upgrade() else { return };
+            let manager = RemoteServerManager(inner);
+            tracing::info!("The servers of the account changed: reading the server list again.");
+            runtime.spawn(async move { manager.invalidate_directory().await });
+        }));
     }
 
     /// `invalidateDirectory()`.
