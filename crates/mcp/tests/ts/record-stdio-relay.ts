@@ -219,7 +219,7 @@ async function runScenario(scenario: Json) {
     if (step.op === "events") {
       const stream = streams.get(step.stream)!;
       await Promise.race([stream.done, new Promise((resolve) => setTimeout(resolve, 200))]);
-      results.push({ events: stream.events });
+      results.push({ events: [...stream.events] });
       continue;
     }
     if (step.op === "call") {

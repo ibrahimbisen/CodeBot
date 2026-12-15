@@ -1448,9 +1448,6 @@
               "level": "info",
               "data": "calling echo"
             }
-          },
-          {
-            "ended": true
           }
         ]
       },
