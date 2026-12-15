@@ -1206,8 +1206,12 @@
   padding-inline-start: calc(82px / var(--window-zoom, 1));
 }
 
+/* macOS 26 and later draw the window buttons 4 points higher (their middle is at 16px) and ignore a custom place.
+   The top row is 32px there, so the buttons and every item of the row are in the middle of the row. */
+.app-window:has(> .app-frame-tall-window-buttons),
 .app-window > .app-frame-tall-window-buttons {
-  --top-row-padding-block: 0 7px;
+  --left-header-height: 32px;
+  --top-row-padding-block: 0;
 }
 
 .app-frame-tall-window-buttons
