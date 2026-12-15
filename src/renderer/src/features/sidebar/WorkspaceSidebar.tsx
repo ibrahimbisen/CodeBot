@@ -15,6 +15,7 @@ import { sidebarChannelWaits } from "@codebot/ui/features/sidebar/sidebar-agent-
 import { teamMemberName } from "@codebot/ui/features/team/TeamPersonAvatar";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, onSettled } from "solid-js";
+import { actionToast } from "../../action-toast";
 import { appPort } from "../../app-port";
 import { changeAgentRowSize, useAgentRowSize } from "../../appearance-choice";
 import { type ChatHistoryEntry, chatHistoryKeys } from "../../chat-history";
@@ -224,8 +225,15 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     if (drop) {
       const target = projects.visibleProjects().find((project) => project.id === drop.projectId);
       const known = agentList().some((agent) => agent.id === drop.agentId);
-      if (!projectAgentAddSupported() || !target || !known || target.agentIds.includes(drop.agentId))
+      if (target?.agentIds.includes(drop.agentId)) return Promise.resolve();
+      if (!target || !known) {
+        actionToast.warning(t("project.drop.gone"));
         return Promise.resolve();
+      }
+      if (!projectAgentAddSupported()) {
+        actionToast.warning(t("project.drop.notAllowed", { project: target.name }));
+        return Promise.resolve();
+      }
       return projects.addAgent(drop.projectId, drop.agentId);
     }
     if (action.type === "rename" && ids.has(action.sectionId)) {
@@ -250,8 +258,21 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         placeFolders(plan.placements, plan.removed),
       );
     }
-    if (actionTouchesProject(action)) return Promise.resolve();
+    if (actionTouchesProject(action)) {
+      warnProjectAgentMove(action);
+      return Promise.resolve();
+    }
     return mutateSidebarLayout(action);
+  };
+  /** An agent of a project stays in its project when it is dragged out: say so, and offer the project settings. */
+  const warnProjectAgentMove = (action: SidebarLayoutAction) => {
+    if (action.type !== "assign" && action.type !== "move-agent") return;
+    const project = projects.visibleProjects().find((entry) => entry.agentIds.includes(action.agentId));
+    if (!project) return;
+    const agent = agentList().find((entry) => entry.id === action.agentId);
+    actionToast.warning(t("project.drop.agentStays", { agent: agent?.name ?? "", project: project.name }), {
+      action: { label: t("project.settings.title"), onClick: () => projects.setSettingsProjectId(project.id) },
+    });
   };
   const actionTouchesProject = (action: SidebarLayoutAction) => {
     const ids = projectSectionIds();

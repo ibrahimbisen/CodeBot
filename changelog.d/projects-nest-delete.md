@@ -7,3 +7,5 @@
   settings. A message tells you what happens first: the agents made in the project and their chats are deleted,
   the agents that you added from other places stay, and the files in the project folders stay on your computer.
 - You can now rename a project and move it up or down from its right-click menu.
+- When you drag an agent of a project out of the project, or drop an agent on a project that you cannot change, a
+  message now tells you why nothing moved. Before, the drop did nothing and showed no message.

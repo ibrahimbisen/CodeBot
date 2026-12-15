@@ -180,6 +180,10 @@ export const messages = defineMessages("project", {
   "project.delete.files": "The files in the project folders stay on your computer:",
   "project.delete.inner": "The projects and folders in this project move to the top level of the list.",
   "project.settings.deleteConfirm": "Delete project",
+  "project.drop.agentStays":
+    '"{agent}" is an agent of the project "{project}", so it stays there. To take it out, remove it in the project settings.',
+  "project.drop.notAllowed": 'Only an admin of this server can add agents to the project "{project}".',
+  "project.drop.gone": "The agent or the project is not there anymore.",
   "project.error.load": "The projects did not load.",
   "project.error.chats": "The chats did not load.",
   "project.error.start": "The chat did not start.",
