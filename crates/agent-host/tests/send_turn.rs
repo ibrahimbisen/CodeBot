@@ -333,7 +333,6 @@ fn answer(snapshot: &Value) -> Option<String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "RT-WIRE3: the turn starts and streams, but the answer is not in the conversation yet (agent-host.md)"]
 async fn a_message_runs_a_turn_on_the_fake_codex_and_the_answer_is_in_the_conversation() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
@@ -371,9 +370,12 @@ async fn a_message_runs_a_turn_on_the_fake_codex_and_the_answer_is_in_the_conver
     assert!(lock(&factory.requests).iter().any(|method| method == "turn/start"));
     assert!(client.events.iter().any(|event| event["type"] == "conversation"), "the turn sent conversation events");
 
-    // The same client message id: the first receipt, no second turn.
+    // The same client message id: the receipt of the first message (`receiptForKey`: its deliveries as they are now,
+    // so completed), no second turn.
     let again = client.call("agent:send-message", send).await.expect("the second send");
-    assert_eq!(again, receipt);
+    assert_eq!(again["messageId"], receipt["messageId"]);
+    assert_eq!(again["deliveries"][0]["id"], receipt["deliveries"][0]["id"]);
+    assert_eq!(again["deliveries"][0]["status"], "completed", "{again}");
     tokio::time::sleep(Duration::from_millis(300)).await;
     let turns = lock(&factory.requests).iter().filter(|method| *method == "turn/start").count();
     assert_eq!(turns, 1);
