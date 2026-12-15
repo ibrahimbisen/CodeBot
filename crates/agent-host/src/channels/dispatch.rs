@@ -333,8 +333,16 @@ pub(super) fn held_by_limit(host: &Arc<AgentHost>, channel_id: &str, task: &Valu
         return Ok(());
     }
     let channels = store(host);
+    let skipped = skipped_tasks(host, task)?;
+    channels.update(&channels.channel(channel_id)?, ChannelChange { tasks: skipped, ..ChannelChange::default() }, None)?;
+    publish(host, channel_id)
+}
+
+/// `#skippedTasks(task)`: the task and the queued or waiting tasks of its request without an active assignment, cancelled.
+pub(super) fn skipped_tasks(host: &AgentHost, task: &Value) -> AgentResult<Vec<Value>> {
+    let channels = store(host);
     let assigned: Vec<String> = channels.assignments(&text(task, "channelId"))?.iter().filter(|a| active_assignment(a)).map(|a| text(a, "taskId")).collect();
-    let skipped: Vec<Value> = channels
+    Ok(channels
         .tasks(&text(task, "channelId"))?
         .into_iter()
         .filter(|item| {
@@ -349,9 +357,7 @@ pub(super) fn held_by_limit(host: &Arc<AgentHost>, channel_id: &str, task: &Valu
             item["error"] = Value::Null;
             item
         })
-        .collect();
-    channels.update(&channels.channel(channel_id)?, ChannelChange { tasks: skipped, ..ChannelChange::default() }, None)?;
-    publish(host, channel_id)
+        .collect())
 }
 
 /// `#dispatchOrder(channelId, tasks)`: the tasks that answer a person first, unless one runs for a person already.

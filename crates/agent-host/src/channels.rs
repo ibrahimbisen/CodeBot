@@ -41,6 +41,7 @@ pub mod images;
 pub mod list;
 pub mod events;
 pub mod interrupt;
+pub mod limit;
 pub mod markdown;
 pub mod renderer;
 pub mod routing;

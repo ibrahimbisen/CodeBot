@@ -15,10 +15,6 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-fn not_ready() -> AgentError {
-    AgentError::text("error.app.notReady")
-}
-
 // ---- the mailbox (AGENT-MAILBOX, landed: `crate::mailbox`) ----
 
 /// `TaskWork` of `mailbox-store.ts`.
@@ -142,13 +138,10 @@ pub fn draft_name(host: &Arc<AgentHost>, draft_id: &str) -> AgentResult<Option<S
     Ok(host.mailbox().with(|mailbox| mailbox.draft_name(draft_id)))
 }
 
-/// `mailbox.enqueue(input)` (an Effect that fails with `MailboxOperationFailed`): the enqueued delivery contexts.
-///
-/// Still the stand-in: a task delivery that is queued goes on to `#queued` (the queue sync events and the drain), and
-/// the replay of `tests/agent_tasks.rs` has neither on its TS side yet. With them it is
-/// `host.mailbox().enqueue(EnqueueInput::from_value(&input), Io::Spawn)`.
-pub async fn enqueue(_host: &Arc<AgentHost>, _input: Value) -> AgentResult<Value> {
-    Err(not_ready())
+/// `mailbox.enqueue(input)` (an Effect that fails with `MailboxOperationFailed`): the receipt of the message. The
+/// caller then runs `#queued` (the queue sync events and the drain).
+pub async fn enqueue(host: &Arc<AgentHost>, input: Value) -> AgentResult<Value> {
+    host.mailbox().enqueue(crate::mailbox::EnqueueInput::from_value(&input), crate::mailbox::Io::Spawn).await
 }
 
 /// `mailbox.cancelNow(agentId, deliveryId)` (`storedSync`).
@@ -437,14 +430,14 @@ pub fn channel_for_thread(host: &Arc<AgentHost>, thread_id: &str) -> AgentResult
     Ok(crate::channels::store::store(host).channel_for_thread(thread_id)?.is_some())
 }
 
-/// `this.channels.keepForRetry(deliveryId)` (the channel part, not yet in the tree).
-pub fn keep_channel_delivery(_host: &Arc<AgentHost>, _delivery_id: &str) -> AgentResult<bool> {
-    Ok(false)
+/// `this.channels.keepForRetry(deliveryId)`.
+pub fn keep_channel_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<bool> {
+    crate::channels::limit::keep_for_retry(host, delivery_id)
 }
 
-/// `this.channels.requeueForLimit(deliveryId, continueWork)` (the channel part, not yet in the tree).
-pub async fn requeue_channel_delivery(_host: &Arc<AgentHost>, _delivery_id: &str, _continue_work: bool) -> AgentResult<bool> {
-    Ok(false)
+/// `this.channels.requeueForLimit(deliveryId, continueWork)`.
+pub async fn requeue_channel_delivery(host: &Arc<AgentHost>, delivery_id: &str, continue_work: bool) -> AgentResult<bool> {
+    crate::channels::limit::requeue_for_limit(host, delivery_id, continue_work)
 }
 
 /// The `hasOpenWait` hook: a wait of the agent asked by one of the deliveries, or woken by one.
