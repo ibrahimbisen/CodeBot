@@ -28,7 +28,7 @@ fn next(schedule: &Value, zone: &str, after: &str) -> Result<String, String> {
 ///
 /// The schedule reads the system database (macOS here: tzdata 2026f) or jiff-tzdb 1.0.0 (2026f, Windows); the table and
 /// the app's Electron 45.3 have 2026e. `NEWER_THAN_THE_TABLE` lists the zones 2026f changed (QA finding #11): they are
-/// pinned by `havana_daily_routine_like_electron_45` instead. On Linux the result follows the distribution's tzdata.
+/// pinned by `havana_daily_routine_follows_current_tz_data` instead. On Linux the result follows the distribution's tzdata.
 #[test]
 fn schedule_zone_offsets_match_v8_2025_to_2031() {
     const NEWER_THAN_THE_TABLE: &[&str] = &["America/Havana"];
@@ -71,15 +71,15 @@ fn schedule_zone_offsets_match_v8_2025_to_2031() {
     assert!(wrong.is_empty(), "{} zones differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// QA finding #11: tzdata 2026f (macOS, jiff-tzdb 1.0.0) keeps Cuba on daylight time (-04) from 2026-03-08 to
-/// 2027-11-07; Electron 45.3 (ICU 78.2, tzdata 2026e) and Node 24.24 fall back to -05 on 2026-11-01. A daily 09:00
-/// routine in Havana: TS 14:00Z, Rust 13:00Z, so CODEBOT_RUST_WORKFLOWS on and off run it an hour apart until the app
-/// ships tzdata 2026f (or the Rust side reads the same data as the app).
+/// QA finding #11: tzdata 2026f keeps Cuba on daylight time (-04) from 2026-03-08 to 2027-11-07; Electron 45.3 (ICU
+/// 78.2, tzdata 2026e) and Node 24.24 fall back to -05 on 2026-11-01 and ran a daily 09:00 routine in Havana at 14:00Z,
+/// one hour late. The schedule now uses the newest data on every platform (the system copy, or the copy bundled with
+/// the app when the system copy is older), so 09:00 in Havana is 13:00Z.
 #[test]
-#[ignore = "QA finding #11"]
-fn havana_daily_routine_like_electron_45() {
+fn havana_daily_routine_follows_current_tz_data() {
     let daily = json!({"kind": "daily", "time": "09:00"});
-    assert_eq!(next(&daily, "America/Havana", "2026-12-09T10:07:00.000Z"), Ok("2026-12-09T14:00:00.000Z".into()));
+    assert_eq!(next(&daily, "America/Havana", "2026-12-09T10:07:00.000Z"), Ok("2026-12-09T13:00:00.000Z".into()));
+    assert_eq!(next(&daily, "America/Havana", "2027-12-09T10:07:00.000Z"), Ok("2027-12-09T14:00:00.000Z".into()));
 }
 
 /// QA bug #1 as the user saw it (2026-12-09): a daily 09:00 routine in Casablanca. TS: 09:00Z (Morocco is +00 since

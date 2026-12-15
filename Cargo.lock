@@ -1883,6 +1883,7 @@ dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
  "jiff 1.1.0",
+ "jiff-tzdb 1.0.0",
  "regex",
  "serde",
  "serde_json",

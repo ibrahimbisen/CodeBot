@@ -131,7 +131,9 @@ fn bundled_first(_name: &str) -> Option<TimeZone> {
 
 /// macOS keeps the newest downloaded time zone data in `/var/db/timezone/tz_latest/zoneinfo`; the `zoneinfo` link that
 /// `/usr/share/zoneinfo` follows can point at the older copy shipped with the system (here 2026b, while 2026f is
-/// installed), which gives Morocco and other zones outdated rules. Use the newest copy unless `TZDIR` is set.
+/// installed), which gives Morocco and other zones outdated rules. Use the newest copy unless `TZDIR` is set. When the
+/// copy bundled with the app (jiff-tzdb) is newer than every system copy, use the bundled copy: an older Mac then gets
+/// the same rules as Windows and Linux (QA finding #11: Cuba keeps daylight time in tzdata 2026f).
 #[cfg(target_os = "macos")]
 fn macos_latest_database() -> Option<&'static jiff::tz::TimeZoneDatabase> {
     static DB: std::sync::OnceLock<Option<jiff::tz::TimeZoneDatabase>> = std::sync::OnceLock::new();
@@ -139,10 +141,28 @@ fn macos_latest_database() -> Option<&'static jiff::tz::TimeZoneDatabase> {
         if std::env::var_os("TZDIR").is_some() {
             return None;
         }
-        let dir = std::path::Path::new("/var/db/timezone/tz_latest/zoneinfo");
-        dir.is_dir().then(|| jiff::tz::TimeZoneDatabase::from_dir(dir).ok()).flatten()
+        let system = ["/var/db/timezone/tz_latest/zoneinfo", "/usr/share/zoneinfo"]
+            .into_iter()
+            .map(std::path::Path::new)
+            .filter(|dir| dir.is_dir())
+            .map(|dir| (tz_version(&std::fs::read_to_string(dir.join("+VERSION")).unwrap_or_default()), dir))
+            .max_by(|a, b| a.0.cmp(&b.0));
+        let bundled = tz_version(jiff_tzdb::VERSION);
+        match system {
+            Some((version, dir)) if version >= bundled => jiff::tz::TimeZoneDatabase::from_dir(dir).ok(),
+            _ => Some(jiff::tz::TimeZoneDatabase::bundled()),
+        }
     })
     .as_ref()
+}
+
+/// A tzdata version (`2026f`) as a value that sorts by release: the year, then the letter. Unreadable text is oldest.
+#[cfg(target_os = "macos")]
+fn tz_version(text: &str) -> (u32, String) {
+    let text = text.trim();
+    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
+    let year = if digits.len() == 4 { digits.parse().unwrap_or(0) } else { 0 };
+    (year, text[digits.len()..].to_ascii_lowercase())
 }
 
 #[cfg(not(target_os = "macos"))]
