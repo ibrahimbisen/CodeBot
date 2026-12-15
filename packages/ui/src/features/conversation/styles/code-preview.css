@@ -80,6 +80,10 @@
   object-fit: contain;
 }
 
+.message-code-block[data-unfolded] .message-preview-diagram {
+  max-height: none;
+}
+
 .message-preview-status {
   margin: 0;
   padding: var(--codebot-space-6) var(--codebot-space-3);
