@@ -193,13 +193,19 @@ mod tests {
         assert!(ready.catalog_command.is_none());
     }
 
-    /// W-13: every MCP channel is answered here and sent on to a joined server, so the shell does not refuse a call
-    /// with another `serverId` (`routes_remote`).
+    /// The channels of the user's Claude Code MCP setup (`register_claude`), answered here only; not yet sent on to a
+    /// joined server.
+    const CLAUDE_CHANNELS: [&str; 3] = ["servers:mcp:claude-list", "servers:mcp:claude-set-enabled", "servers:mcp:claude-import"];
+
+    /// W-13: every MCP channel of the service is answered here and sent on to a joined server, so the shell does not
+    /// refuse a call with another `serverId` (`routes_remote`).
     #[test]
     fn every_mcp_channel_is_scoped_and_routed_to_its_server() {
-        assert_eq!(GROUP.requests, crate::agent_groups::mcp_servers::METHODS);
-        assert_eq!(GROUP.remote, GROUP.requests);
-        for method in GROUP.requests {
+        let service: Vec<&str> = GROUP.requests.iter().copied().filter(|method| !CLAUDE_CHANNELS.contains(method)).collect();
+        assert_eq!(GROUP.requests[service.len()..], CLAUDE_CHANNELS);
+        assert_eq!(service, crate::agent_groups::mcp_servers::METHODS);
+        assert_eq!(GROUP.remote, service);
+        for method in GROUP.remote {
             assert!(crate::channels::routes_remote(method), "{method} is not routed to its server");
         }
     }

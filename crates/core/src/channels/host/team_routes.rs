@@ -140,7 +140,8 @@ mod tests {
         async fn call(&self, channel: &str, payload: Value) -> Result<Value, WorkflowFailure> {
             self.parse(channel, &payload)?;
             let world = &self.0;
-            let field = |name: &str| payload[name].as_str().unwrap_or_default().to_string();
+            // An id channel's payload is the id itself, as the renderer sends it.
+            let field = |name: &str| payload.as_str().or_else(|| payload[name].as_str()).unwrap_or_default().to_string();
             Ok(match channel {
                 "workflows:get" => world["details"].get(field("workflowId")).cloned().ok_or_else(|| store_missing("error.workflow.missing"))?,
                 "workflows:create" => world["created"].clone(),

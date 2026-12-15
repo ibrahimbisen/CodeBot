@@ -96,7 +96,7 @@ fn every_module_is_in_the_table_once_in_the_order_of_the_contract() {
     let (order, _) = contract_groups();
     let in_order: Vec<&str> = order.iter().map(String::as_str).filter(|name| names.contains(name)).collect();
     assert_eq!(names, in_order, "GROUPS is in the order of IPC_ENDPOINTS, each group once");
-    assert_eq!(order.len(), 72, "the contract has {} groups; check the groups without a module", order.len());
+    assert_eq!(order.len(), 76, "the contract has {} groups; check the groups without a module", order.len());
 }
 
 #[test]

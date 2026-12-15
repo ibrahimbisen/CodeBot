@@ -368,7 +368,7 @@ impl Visibility<'_> {
 
     /// `visibleDetail(workflowId)`.
     pub async fn visible_detail(&self, workflow_id: &str) -> Done<Value> {
-        let detail = self.call("workflows:get", json!({ "workflowId": workflow_id })).await?;
+        let detail = self.call("workflows:get", json!(workflow_id)).await?;
         if detail["needsNewerApp"] == Value::Bool(true) || !self.graph_visible(&detail["graph"]) {
             return Err(missing());
         }
@@ -537,7 +537,7 @@ pub async fn route_workflows(
         "/v1/workflows/delete" => {
             let workflow_id = id("workflowId")?;
             visibility.usable_detail(&workflow_id, "manage").await?;
-            visibility.call("workflows:delete", json!({ "workflowId": workflow_id })).await?;
+            visibility.call("workflows:delete", json!(workflow_id)).await?;
             return json(json!({}));
         }
         "/v1/workflows/save-graph" => {
@@ -557,7 +557,7 @@ pub async fn route_workflows(
         "/v1/workflows/versions" => {
             let workflow_id = id("workflowId")?;
             visibility.visible_detail(&workflow_id).await?;
-            let versions = visibility.call("workflows:versions", json!({ "workflowId": workflow_id })).await?;
+            let versions = visibility.call("workflows:versions", json!(workflow_id)).await?;
             return json(json!({ "versions": versions }));
         }
         "/v1/workflows/version-graph" => {
@@ -593,13 +593,13 @@ pub async fn route_workflows(
         "/v1/workflows/stop-step" => {
             let step_id = id("stepId")?;
             usable_run_of(None, Some(step_id.clone())).await?;
-            visibility.call("workflows:stop-step", json!({ "stepId": step_id })).await?;
+            visibility.call("workflows:stop-step", json!(step_id)).await?;
             return json(json!({}));
         }
         "/v1/workflows/stop-run" => {
             let run_id = id("runId")?;
             usable_run_of(Some(run_id.clone()), None).await?;
-            visibility.call("workflows:stop-run", json!({ "runId": run_id })).await?;
+            visibility.call("workflows:stop-run", json!(run_id)).await?;
             return json(json!({}));
         }
         "/v1/workflows/retry-step" => {
@@ -629,7 +629,7 @@ pub async fn route_workflows(
                 return Err(HttpError::new(404, text("error.workflow.runMissing")));
             };
             visibility.visible_detail(workflow_id).await?;
-            return json(fitted_run(&visibility.call("workflows:run", json!({ "runId": run_id })).await?)?);
+            return json(fitted_run(&visibility.call("workflows:run", json!(run_id)).await?)?);
         }
         "/v1/workflows/rotate-webhook-secret" => {
             require_admin(request)?;
@@ -643,7 +643,7 @@ pub async fn route_workflows(
     match path {
         "/v1/workflows/media/keep-picture" => {
             let draft_id = id("draftId")?;
-            let file_id = visibility.call("workflows:keep-picture", json!({ "draftId": draft_id })).await?;
+            let file_id = visibility.call("workflows:keep-picture", json!(draft_id)).await?;
             json(json!({ "fileId": file_id }))
         }
         "/v1/workflows/media/providers" | "/v1/workflows/media/higgsfield/providers" => {
@@ -685,7 +685,7 @@ pub async fn route_workflows(
             if !visibility.agents_visible(&agent_ids(&scope)) {
                 return Err(gone());
             }
-            json(fitted(visibility.call("workflows:step-settings", json!({ "stepId": step_id })).await?)?)
+            json(fitted(visibility.call("workflows:step-settings", json!(step_id)).await?)?)
         }
         "/v1/workflows/media/catalog" => json(catalog_v1(&visibility.call("workflows:media-catalog", Value::Null).await?)),
         "/v1/workflows/media/v2/catalog" => {
@@ -708,7 +708,7 @@ pub async fn route_workflows(
         "/v1/workflows/github/history" => {
             let workflow_id = id("workflowId")?;
             visibility.visible_detail(&workflow_id).await?;
-            json(fitted(visibility.call("workflows:github-history", json!({ "workflowId": workflow_id })).await?)?)
+            json(fitted(visibility.call("workflows:github-history", json!(workflow_id)).await?)?)
         }
         "/v1/workflows/github/run-last-event" => {
             let input = parse(&visibility, "workflows:github-run-last-event", &body)?;

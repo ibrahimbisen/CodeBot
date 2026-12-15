@@ -123,9 +123,6 @@ pub const GROUPS: &[&Group] = &[
     &computer_use::GROUP,
     &mac_automation::GROUP,
     &background_processes::GROUP,
-    &dev_servers::GROUP,
-    &project_scripts::GROUP,
-    &claude_settings::GROUP,
     &leftover::GROUP,
     &slash_commands::GROUP,
     &skills::GROUP,
@@ -177,6 +174,9 @@ pub const GROUPS: &[&Group] = &[
     &events::GROUP,
     &remote_desktop::GROUP,
     &replies::GROUP,
+    &dev_servers::GROUP,
+    &project_scripts::GROUP,
+    &claude_settings::GROUP,
     &host_borrow::GROUP,
 ];
 
