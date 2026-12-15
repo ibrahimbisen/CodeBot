@@ -86,6 +86,7 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
                   </Button>
                   <IconButton
                     label={t("panel.terminal.closeTab")}
+                    class="terminal-panel-tab-close"
                     size="icon-xs"
                     variant="ghost"
                     onClick={() => closeTerminalTab(props.scope, tab.key)}
@@ -96,15 +97,19 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
               )}
             </For>
           </nav>
-          <div class="terminal-panel-actions">
+          <div class="terminal-panel-new-slot">
             <IconButton
               label={t("panel.terminal.new")}
+              class="terminal-panel-new"
               size="icon-sm"
               variant="ghost"
               onClick={() => openTerminalTab(props.scope, props.cwd)}
             >
               <Plus />
             </IconButton>
+          </div>
+          <div class="terminal-panel-spacer" />
+          <div class="terminal-panel-actions">
             <IconButton
               label={t("panel.terminal.split")}
               size="icon-sm"
@@ -128,6 +133,7 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
             </IconButton>
             <IconButton
               label={t("panel.terminal.kill")}
+              class="terminal-panel-kill"
               size="icon-sm"
               variant="ghost"
               disabled={activePane() === null}
@@ -138,6 +144,7 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
             >
               <Trash2 />
             </IconButton>
+            <span class="terminal-panel-divider" aria-hidden="true" />
             <IconButton
               label={t("panel.terminal.hide")}
               size="icon-sm"

@@ -127,24 +127,95 @@ function ensureScope(scope: string): void {
   });
 }
 
-function cssColor(probe: HTMLElement, token: string): string | undefined {
-  probe.style.color = `var(${token})`;
-  const value = getComputedStyle(probe).color;
-  return value === "" ? undefined : value;
+const DARK_ANSI = {
+  black: "#2c2c2e",
+  red: "#f2646c",
+  green: "#4fd08a",
+  yellow: "#f0c45c",
+  blue: "#5aa8ff",
+  magenta: "#d58cf5",
+  cyan: "#4ccfd6",
+  white: "#d4d4d8",
+  brightBlack: "#6c6c72",
+  brightRed: "#ff8b91",
+  brightGreen: "#7fe2a9",
+  brightYellow: "#ffd97e",
+  brightBlue: "#88c0ff",
+  brightMagenta: "#e5aaff",
+  brightCyan: "#80e3e9",
+  brightWhite: "#ffffff",
+} as const satisfies ITheme;
+
+const LIGHT_ANSI = {
+  black: "#1f2328",
+  red: "#cf222e",
+  green: "#116329",
+  yellow: "#7d4e00",
+  blue: "#0969da",
+  magenta: "#8250df",
+  cyan: "#1b7c83",
+  white: "#6e7781",
+  brightBlack: "#57606a",
+  brightRed: "#a40e26",
+  brightGreen: "#1a7f37",
+  brightYellow: "#633c01",
+  brightBlue: "#218bff",
+  brightMagenta: "#a475f9",
+  brightCyan: "#3192aa",
+  brightWhite: "#8c959f",
+} as const satisfies ITheme;
+
+function cssColor(probe: HTMLElement, value: string): string | undefined {
+  probe.style.color = "";
+  probe.style.color = value;
+  if (probe.style.color === "") return undefined;
+  return normalColor(getComputedStyle(probe).color);
+}
+
+function normalColor(color: string): string | undefined {
+  const value = color.trim().toLowerCase();
+  if (value.startsWith("#") || value.startsWith("rgb")) return value;
+  const srgb = /^color\(srgb\s+(.+)\)$/u.exec(value);
+  if (!srgb?.[1]) return undefined;
+  const parts = srgb[1]
+    .split(/[\s/]+/u)
+    .filter((part) => part.length > 0)
+    .map((part) => (part.endsWith("%") ? Number.parseFloat(part) / 100 : Number.parseFloat(part)));
+  const [red, green, blue, alpha = 1] = parts;
+  if (![red, green, blue, alpha].every((part) => part !== undefined && Number.isFinite(part))) return undefined;
+  const channel = (part: number | undefined) => Math.round(Math.min(1, Math.max(0, part ?? 0)) * 255);
+  return `rgba(${channel(red)}, ${channel(green)}, ${channel(blue)}, ${Math.round(Math.min(1, Math.max(0, alpha)) * 1000) / 1000})`;
+}
+
+function lightScheme(): boolean {
+  return document.documentElement.dataset.codebotColorScheme === "light";
 }
 
 function terminalTheme(): ITheme {
+  const light = lightScheme();
   const probe = document.createElement("span");
   probe.hidden = true;
   document.body.append(probe);
   try {
-    const background = cssColor(probe, "--codebot-bg-canvas");
-    const foreground = cssColor(probe, "--codebot-text-primary");
-    const selection = cssColor(probe, "--codebot-accent-soft");
+    const background = cssColor(probe, "var(--codebot-bg-surface)");
+    const foreground = cssColor(probe, light ? "var(--codebot-text-primary)" : "var(--codebot-text-secondary)");
+    const cursor = cssColor(probe, "var(--codebot-text-primary)");
+    const selection = cssColor(
+      probe,
+      `color-mix(in srgb, var(--codebot-accent) ${light ? "22%" : "34%"}, transparent)`,
+    );
+    const slider = cssColor(probe, `color-mix(in srgb, var(--codebot-text-muted) 30%, transparent)`);
+    const sliderHover = cssColor(probe, `color-mix(in srgb, var(--codebot-text-muted) 50%, transparent)`);
+    const sliderActive = cssColor(probe, `color-mix(in srgb, var(--codebot-text-muted) 65%, transparent)`);
     return {
-      ...(background ? { background } : {}),
-      ...(foreground ? { foreground, cursor: foreground } : {}),
-      ...(selection ? { selectionBackground: selection } : {}),
+      ...(light ? LIGHT_ANSI : DARK_ANSI),
+      ...(background ? { background, cursorAccent: background } : {}),
+      ...(foreground ? { foreground } : {}),
+      ...(cursor ? { cursor } : {}),
+      ...(selection ? { selectionBackground: selection, selectionInactiveBackground: selection } : {}),
+      ...(slider ? { scrollbarSliderBackground: slider } : {}),
+      ...(sliderHover ? { scrollbarSliderHoverBackground: sliderHover } : {}),
+      ...(sliderActive ? { scrollbarSliderActiveBackground: sliderActive } : {}),
     };
   } finally {
     probe.remove();
@@ -153,7 +224,35 @@ function terminalTheme(): ITheme {
 
 function monoFont(): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue("--codebot-font-mono").trim();
-  return value === "" ? "monospace" : value;
+  return value === "" ? 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace' : value;
+}
+
+let themeObserver: MutationObserver | null = null;
+
+function applyLook(): void {
+  const theme = terminalTheme();
+  const fontFamily = monoFont();
+  for (const runtime of runtimes.values()) {
+    runtime.term.options.theme = theme;
+    if (runtime.term.options.fontFamily !== fontFamily) runtime.term.options.fontFamily = fontFamily;
+    resizeSession(runtime);
+  }
+}
+
+function watchLook(): void {
+  if (themeObserver || typeof MutationObserver === "undefined") return;
+  let frame = 0;
+  themeObserver = new MutationObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(applyLook);
+  });
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-codebot-color-scheme", "data-codebot-palette", "style", "class"],
+  });
+  void document.fonts?.ready.then(() => {
+    for (const runtime of runtimes.values()) resizeSession(runtime);
+  });
 }
 
 function copySelection(term: Terminal): void {
@@ -198,12 +297,21 @@ function keyHandler(term: Terminal, mac: boolean): (event: KeyboardEvent) => boo
 
 function createRuntime(scope: string, cwd: string | null, input: string | null): PaneRuntime {
   const mac = shortcutEnvironment().platform === "darwin";
+  watchLook();
   const term = new Terminal({
     allowProposedApi: false,
     cursorBlink: true,
+    cursorStyle: "bar",
+    cursorWidth: 2,
+    cursorInactiveStyle: "none",
+    drawBoldTextInBrightColors: false,
     fontFamily: monoFont(),
-    fontSize: 12,
-    lineHeight: 1.15,
+    fontSize: 12.5,
+    fontWeight: "normal",
+    fontWeightBold: "600",
+    lineHeight: 1.25,
+    letterSpacing: 0,
+    minimumContrastRatio: 1,
     macOptionIsMeta: true,
     scrollback: SCROLLBACK_LINES,
     theme: terminalTheme(),
