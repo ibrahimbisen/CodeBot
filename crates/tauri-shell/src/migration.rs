@@ -531,12 +531,14 @@ mod tests {
         let json = |path: &str| -> serde_json::Value { serde_json::from_str(&read(path)).unwrap() };
         // The staged folder (`tools/stage-voice-runtime.ts`) becomes `<resources>/voice`; the voice host reads
         // `<resources>/voice/runtime`, as Electron's `join(process.resourcesPath, "voice")`.
-        // The live editor (`vendor/live-editor`) and its licenses go where electron-builder puts them.
+        // The live editor (`vendor/live-editor`) and its licenses go where electron-builder puts them. The macOS icon
+        // catalog (`icons/Assets.car`) goes to the top of the resources.
         let resources = &json("tauri.release.conf.json")["bundle"]["resources"];
         assert_eq!(
             resources,
             &serde_json::json!({
                 "../../.codebot-build/tauri-resources/voice/": "voice/",
+                "icons/Assets.car": "Assets.car",
                 "../../vendor/live-editor/live-editor.html": "live-editor/live-editor.html",
                 "../../vendor/live-editor/live-editor.js": "live-editor/live-editor.js",
                 "../../vendor/live-editor/live-editor.css": "live-editor/live-editor.css",

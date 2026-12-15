@@ -1537,7 +1537,7 @@
                 "path": "/v1/remote-screen/sessions/rs%2Fb%201",
                 "method": "DELETE",
                 "body": null,
-                "timeoutMs": null
+                "timeoutMs": 5000
               }
             }
           ],
@@ -1618,7 +1618,7 @@
                 "path": "/v1/remote-screen/sessions/rs-a",
                 "method": "DELETE",
                 "body": null,
-                "timeoutMs": null
+                "timeoutMs": 5000
               }
             }
           ],
@@ -1796,7 +1796,7 @@
                 "path": "/v1/remote-screen/sessions/rs-a",
                 "method": "DELETE",
                 "body": null,
-                "timeoutMs": null
+                "timeoutMs": 5000
               }
             }
           ],
