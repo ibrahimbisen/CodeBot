@@ -1,0 +1,37 @@
+import type { AccountUsage, AgentStatus, HostProviderAccounts, ServerSummary } from "@codebot/contracts/ipc";
+import {
+  type AccountUsageProviderRow,
+  accountUsageProviderRows,
+} from "@codebot/ui/features/account/account-usage-view";
+import { currentText } from "@codebot/ui/text";
+import { withHostAccounts, withHostAccountUsage } from "../agents/host-provider-accounts";
+
+export function ownOtherComputers(
+  servers: readonly ServerSummary[],
+  activeServerId: string | undefined,
+): ServerSummary[] {
+  const activeLocal = servers.some((server) => server.id === activeServerId && server.kind === "local");
+  return servers.filter((server) => {
+    if (server.id === activeServerId || server.state !== "online" || server.hidden === true) return false;
+    if (server.kind === "local") return !activeLocal;
+    return server.role === "owner" && server.thisComputer !== true;
+  });
+}
+
+export function computerName(server: ServerSummary, servers: readonly ServerSummary[]): string {
+  if (server.kind !== "local") return server.name;
+  return servers.find((other) => other.thisComputer === true)?.name ?? currentText().t("app.host.thisComputer");
+}
+
+export function computerUsageRows(
+  status: AgentStatus,
+  usage: AccountUsage,
+  hostAccounts: HostProviderAccounts | null,
+  accountUsage: AccountUsage | null,
+  text = currentText(),
+): AccountUsageProviderRow[] {
+  const merged = withHostAccountUsage(usage, accountUsage?.limits ?? []);
+  return accountUsageProviderRows(merged, withHostAccounts(status, hostAccounts).providers, text).filter(
+    (row) => row.reportsUsage && (row.windows.length > 0 || row.readFailed || row.signInRequired),
+  );
+}

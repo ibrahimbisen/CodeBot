@@ -1145,6 +1145,9 @@ function AccountRow(
           />
         </Show>
         <Show when={detail()}>{(text) => <ItemDescription>{text()}</ItemDescription>}</Show>
+        <Show when={usage()?.windows.length ? usage() : undefined}>
+          {(reading) => <AccountUsageBars reading={reading()} name={name()} />}
+        </Show>
         <Show when={ownSigningIn()}>
           <ItemDescription>{t("provider.connecting.browserHint")}</ItemDescription>
         </Show>
@@ -1305,6 +1308,23 @@ function AccountRow(
 }
 
 const RESET_CLOCK_MS = 30_000;
+
+function AccountUsageBars(props: { reading: AccountUsageProviderRow; name: string }) {
+  const { t } = useText();
+  const [now, setNow] = createSignal(Date.now());
+  const clock = window.setInterval(() => setNow(Date.now()), RESET_CLOCK_MS);
+  onCleanup(() => window.clearInterval(clock));
+  return (
+    <ul
+      class="account-usage-providers provider-settings-account-usage"
+      aria-label={t("provider.settings.usageOf", { name: props.name })}
+    >
+      <li class="account-usage-provider">
+        <AccountUsageWindowList windows={props.reading.windows} now={now()} />
+      </li>
+    </ul>
+  );
+}
 
 function UsageBadge(props: { reading: AccountUsageProviderRow; name: string }) {
   const low = () =>

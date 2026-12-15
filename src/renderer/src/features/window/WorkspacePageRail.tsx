@@ -29,6 +29,7 @@ import { useServers } from "../servers/servers-context";
 import { useSettings } from "../settings/settings-context";
 import { useUpdates } from "../updates/updates-context";
 import { useWhatsNew } from "../updates/whats-new-context";
+import { createComputersUsage } from "../usage/computers-usage";
 import { usePlanLimitRows } from "../usage/plan-limit-rows";
 import { useUsage } from "../usage/usage-context";
 import { useVelmActions } from "../velm/velm-actions";
@@ -55,6 +56,7 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
     return info && info.platform !== "darwin" ? { variant: info.variant } : undefined;
   };
   const usageRows = usePlanLimitRows();
+  const computersUsage = createComputersUsage();
   const mediaCredits = createWorkflowMediaCredits(
     () => (windowPage.page() === "workflows" ? usage.state.serverId : null),
     desktopMediaCredits,
@@ -124,6 +126,8 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
       usageRows={usageRows()}
       usageMenu={usageMenu}
       onUsageSignIn={(row) => void providers.connectProvider(row.provider)}
+      computersUsage={computersUsage.usage()}
+      onUsageCardOpen={computersUsage.opened}
       customAgentUsage={localAgentUsage()}
       mediaCredits={mediaCredits()}
       onMediaCredits={(provider) => {

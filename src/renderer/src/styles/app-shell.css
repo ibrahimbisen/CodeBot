@@ -2753,6 +2753,31 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   grid-column: 2 / -1;
 }
 
+.account-usage-computer,
+.account-usage-computer-note {
+  min-width: 0;
+  padding-inline: var(--codebot-space-1);
+  grid-column: 1 / -1;
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.account-usage-computer {
+  padding-block-start: var(--codebot-space-2);
+  color: var(--codebot-text-secondary);
+  font-weight: var(--codebot-weight-semibold);
+}
+
+.account-usage-computer:first-child {
+  padding-block-start: 0;
+}
+
+.account-usage-computer-note {
+  color: var(--codebot-text-muted);
+}
+
 .account-usage-provider-logo {
   width: var(--codebot-icon-md);
   height: var(--codebot-icon-md);

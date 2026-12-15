@@ -2,6 +2,7 @@ import { AccountUsageDetails } from "@codebot/ui/features/account/AccountUsageDe
 import {
   type AccountUsageProviderRow,
   accountUsageProviderRows,
+  type ComputersUsage,
 } from "@codebot/ui/features/account/account-usage-view";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
@@ -126,7 +127,66 @@ const warningRows = accountUsageProviderRows({
   ],
 });
 
-function UsagePopover(props: { rows: AccountUsageProviderRow[]; loading?: boolean; error?: string | null }) {
+const claudeAccount = (id: string, email: string) => ({
+  id,
+  label: null,
+  email,
+  state: "connected" as const,
+  message: null,
+});
+const thisComputerRows = accountUsageProviderRows(
+  {
+    limits: [
+      {
+        id: "claude",
+        primary: null,
+        secondary: { usedPercent: 56, windowDurationMins: 10_080, resetsAt: weeklyReset },
+      },
+    ],
+  },
+  [{ id: "claude", state: "available", accounts: [claudeAccount("default", "ebisen2003@example.com")] }],
+);
+const otherComputerRows = accountUsageProviderRows(
+  {
+    limits: [
+      {
+        id: "claude",
+        primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: fiveHourReset },
+        secondary: { usedPercent: 31, windowDurationMins: 10_080, resetsAt: weeklyReset },
+      },
+      {
+        id: "claude",
+        accountId: "second",
+        primary: { usedPercent: 88, windowDurationMins: 300, resetsAt: fiveHourReset },
+        secondary: { usedPercent: 97, windowDurationMins: 10_080, resetsAt: weeklyReset },
+      },
+    ],
+  },
+  [
+    {
+      id: "claude",
+      state: "available",
+      accounts: [
+        claudeAccount("default", "austinobisen@example.com"),
+        claudeAccount("second", "omerbisen@example.com"),
+      ],
+    },
+  ],
+);
+const computers: ComputersUsage = {
+  thisComputer: "MacBook Pro",
+  others: [
+    { id: "mini", name: "Mac Mini", rows: otherComputerRows, status: "ready" },
+    { id: "studio", name: "Studio", rows: [], status: "loading" },
+  ],
+};
+
+function UsagePopover(props: {
+  rows: AccountUsageProviderRow[];
+  loading?: boolean;
+  error?: string | null;
+  computers?: ComputersUsage;
+}) {
   return (
     <div class="ui-popover-menu-surface account-usage-popover">
       <AccountUsageDetails
@@ -137,6 +197,7 @@ function UsagePopover(props: { rows: AccountUsageProviderRow[]; loading?: boolea
         refreshDisabled={false}
         onRefresh={fn()}
         title={<h2 class="account-usage-popover-title">Usage</h2>}
+        computers={props.computers}
       />
     </div>
   );
@@ -188,4 +249,8 @@ export const Empty: Story = {
 
 export const ErrorState: Story = {
   args: { rows: oneProviderRows, error: "Usage is unavailable." },
+};
+
+export const OtherComputers: Story = {
+  args: { rows: thisComputerRows, computers },
 };

@@ -1,0 +1,65 @@
+import type { ServerSummary } from "@codebot/contracts/ipc";
+import { computersUsageFor } from "@codebot/ui/features/account/account-usage-view";
+import { describe, expect, it } from "vitest";
+import { FALLBACK_STATUS } from "../../app-defaults";
+import { computerUsageRows, ownOtherComputers } from "./computers-usage-model";
+
+function server(id: string, extra: Partial<ServerSummary>): ServerSummary {
+  const base: ServerSummary = {
+    notificationsMuted: false,
+    notificationsMutedUntil: null,
+    notificationLevel: "all",
+    id,
+    name: id,
+    kind: "remote",
+    state: "online",
+    apiUrl: null,
+    remoteDesktopAvailable: false,
+    logoUrl: null,
+    role: "owner",
+    active: false,
+  };
+  return { ...base, ...extra };
+}
+
+const week = { usedPercent: 40, windowDurationMins: 10_080, resetsAt: 2_000_000_000 };
+
+describe("computers usage", () => {
+  it("lists only the other online computers of the owner", () => {
+    const servers = [
+      server("local", { kind: "local", role: null }),
+      server("mini", {}),
+      server("me", { thisComputer: true }),
+      server("team", { role: "member" }),
+      server("off", { state: "offline" }),
+    ];
+    expect(ownOtherComputers(servers, "local").map((item) => item.id)).toEqual(["mini"]);
+    expect(ownOtherComputers(servers, "mini").map((item) => item.id)).toEqual(["local"]);
+  });
+
+  it("names each account of another computer and keeps only usage", () => {
+    const accounts = [
+      { id: "default", label: null, email: "austin@example.com", state: "connected" as const, message: null },
+      { id: "second", label: null, email: "omer@example.com", state: "connected" as const, message: null },
+    ];
+    const rows = computerUsageRows(
+      {
+        ...FALLBACK_STATUS,
+        providers: [{ id: "claude", state: "available", version: null, message: null }],
+      },
+      { limits: [{ id: "claude", primary: null, secondary: week }] },
+      { providers: [{ provider: "claude", accounts }], agents: [] },
+      { limits: [{ id: "claude", accountId: "second", primary: null, secondary: { ...week, usedPercent: 90 } }] },
+    );
+    expect(rows.map((row) => [row.accountName, row.remainingPercent])).toEqual([
+      ["austin@example.com", 60],
+      ["omer@example.com", 10],
+    ]);
+    const computers = {
+      thisComputer: "MacBook Pro",
+      others: [{ id: "mini", name: "Mini", rows, status: "ready" as const }],
+    };
+    expect(computersUsageFor(computers, new Set(["claude"]))?.others[0]?.rows).toHaveLength(2);
+    expect(computersUsageFor(computers, new Set(["codex"]))).toBeUndefined();
+  });
+});
