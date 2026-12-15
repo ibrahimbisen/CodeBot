@@ -2,7 +2,11 @@ import type { ChannelSummary } from "@codebot/contracts/ipc";
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-notification-levels-v1";
 import { AGENT_HIDDEN_CAPABILITY } from "@codebot/contracts/team-protocol/current";
 import { SIDEBAR_PINS_CAPABILITY } from "@codebot/contracts/team-protocol/sidebar-pins-v1";
-import { createRemoteConnectionRecovery, type RemoteRecoveryStatus } from "@codebot/team-client/remote-recovery";
+import {
+  createRemoteConnectionRecovery,
+  isUnreachableServerFailure,
+  type RemoteRecoveryStatus,
+} from "@codebot/team-client/remote-recovery";
 import { markRemoteSync } from "@codebot/team-client/sync-profile";
 import { currentText } from "@codebot/ui/text";
 import type { UserErrorDetails } from "@codebot/user-errors";
@@ -105,6 +109,8 @@ const ServerScope = createSimpleContext({
       loading: boolean;
       sequence: number | undefined;
       failed: boolean;
+      /** The last failure was a refusal that a retry cannot fix (`isUnreachableServerFailure`). */
+      unreachable: boolean;
       failure: UserErrorDetails | null;
       panelsFailed: boolean;
       panelsLoading: boolean;
@@ -115,6 +121,7 @@ const ServerScope = createSimpleContext({
       loading: true,
       sequence: undefined,
       failed: false,
+      unreachable: false,
       failure: null,
       panelsFailed: false,
       panelsLoading: false,
@@ -143,12 +150,22 @@ const ServerScope = createSimpleContext({
       (error) => {
         if (!scopeIsCurrent()) return;
         const text = currentText();
-        const failure = text.errorDetails(error, text.t("server.connection.failedDescription"));
+        const unreachable = selectedServer()?.kind === "remote" && isUnreachableServerFailure(error);
+        const failure = unreachable
+          ? {
+              ...text.errorDetails(error, text.t("server.connection.failedDescription")),
+              message: text.t("server.connection.cannotOpenDetail", { name: selectedServer()?.name ?? "" }),
+            }
+          : text.errorDetails(error, text.t("server.connection.failedDescription"));
         setConnection((draft) => {
           draft.failed = true;
+          draft.unreachable = unreachable;
           draft.failure = failure;
           draft.loading = false;
         });
+        // This app refuses the server before a request is sent: another attempt gives the same refusal. Stop the
+        // automatic retries; Retry (`refresh`) or a new connection of the server starts again.
+        if (unreachable) recovery.suspend();
       },
       (status) => {
         if (scopeIsCurrent())
@@ -192,6 +209,7 @@ const ServerScope = createSimpleContext({
       loadedAccount = untrack(signedInAccount);
       setConnection((draft) => {
         draft.failed = false;
+        draft.unreachable = false;
         draft.failure = null;
         draft.loading = true;
       });

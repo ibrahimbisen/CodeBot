@@ -483,3 +483,34 @@ async fn a_stop_ends_the_running_turn_through_the_provider() {
     let error = client.call("agent:interrupt", json!({ "agentId": "agent-1" })).await.unwrap_err();
     assert_eq!(error["message"], "turnId is required.");
 }
+
+/// The first message of a new thread (`agent:tasks:start`) goes through the delivery of `agent:send-message` with the
+/// thread's `taskId`. Before, the shell answered every new thread with "CodeBot is not ready." (a stand-in of
+/// `threads::deps::send_message`), and the message stayed in the composer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_thread_starts_with_its_first_message() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    client
+        .call("agent:send-message", json!({ "agentId": "agent-1", "text": "hello" }))
+        .await
+        .expect("the agent exists after its first message");
+
+    let start = json!({ "agentId": "agent-1", "text": "a new thread", "clientMessageId": "thread-client-1" });
+    let task = client.call("agent:tasks:start", start.clone()).await.expect("the new thread starts");
+    let task_id = task["id"].as_str().unwrap_or_else(|| panic!("the task id: {task}")).to_string();
+    assert_ne!(task["title"], Value::Null, "{task}");
+
+    // The same client message id gives the same thread, not a second one.
+    let again = client.call("agent:tasks:start", start).await.expect("the second start");
+    assert_eq!(again["id"], json!(task_id));
+    let tasks = client.call("agent:tasks:list", json!("agent-1")).await.expect("the threads");
+    let listed: Vec<&Value> = tasks["tasks"].as_array().map_or(vec![], |all| all.iter().filter(|listed| listed["id"] == json!(task_id)).collect());
+    assert_eq!(listed.len(), 1, "{tasks}");
+    // The first message is in the new thread's queue (the drain then runs it), not lost.
+    let queued = listed[0]["queuedMessages"].as_array().map_or(0, Vec::len);
+    assert_eq!(queued, 1, "{tasks}");
+}

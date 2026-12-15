@@ -1226,6 +1226,30 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   white-space: nowrap;
 }
 
+.server-menu-text {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.server-menu-text .server-menu-name {
+  font-weight: var(--codebot-weight-medium);
+}
+
+.server-menu-place {
+  overflow: hidden;
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.server-menu-place[data-state="offline"],
+.server-menu-place[data-state="error"],
+.server-menu-place[data-state="incompatible"] {
+  color: var(--codebot-danger-text);
+}
+
 .server-menu-muted {
   flex: 0 0 auto;
   color: var(--codebot-text-secondary);

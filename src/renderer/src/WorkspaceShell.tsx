@@ -30,6 +30,7 @@ import { useProjects } from "./features/projects/projects-context";
 import { useRemoteDesktop } from "./features/remote-desktop/remote-desktop-context";
 import { createRoutineTimezonePrompt, desktopRoutineZoneTargets } from "./features/schedule/routine-timezone-prompt";
 import { createRemoteSyncMarks } from "./features/servers/remote-sync-marks";
+import { useServerActions } from "./features/servers/server-actions";
 import { serverCanAdminister } from "./features/servers/server-capabilities";
 import { createServerConnectionToast } from "./features/servers/server-connection-toast";
 import { useServerScope } from "./features/servers/server-scope";
@@ -56,6 +57,12 @@ import { usePlatform } from "./platform";
 import { startupLoadingScene } from "./startup-animation-preference";
 import { WorkspaceFrame } from "./WorkspaceFrame";
 import { WorkspaceOverlays } from "./WorkspaceOverlays";
+
+/**
+ * The first workspace of this page is shown. A server switch rebuilds the whole workspace (`ServerScopeBoundary`);
+ * after the start, its loading screen is the quiet scene, not the animated avatar pile of the start.
+ */
+let workspaceShownOnce = false;
 
 export function WorkspaceShell(props: {
   account: () => CentralAuthUser;
@@ -173,6 +180,18 @@ export function WorkspaceShell(props: {
     "conversation-ready": () => remote() && activeConversation()?.loaded === true,
   });
   const hostUnavailable = () => remote() && activeServer()?.issue?.reference === "signal/host_unavailable";
+  const serverActions = chatWindow ? undefined : useServerActions();
+  const localServerId = () => servers().find((server) => server.kind === "local")?.id;
+  const backToThisComputer = () => {
+    const id = localServerId();
+    if (id && remote()) serverActions?.select(id);
+  };
+  const connectionTitle = () => {
+    const name = activeServer()?.name ?? "";
+    if (scope.connection.unreachable) return t("server.connection.cannotOpen", { name });
+    if (hostUnavailable()) return t("server.connection.offlineTitle", { name });
+    return null;
+  };
   const connectionFailure = () => {
     if (activeServer()?.hostRestart?.state === "restarting") return null;
     const issue = activeServer()?.issue;
@@ -222,7 +241,7 @@ export function WorkspaceShell(props: {
   const connectionPhase = () =>
     serverWorkspacePhase({
       updating: activeServer()?.hostRestart?.state === "restarting",
-      blocked: serversLoadFailed(),
+      blocked: serversLoadFailed() || scope.connection.unreachable,
       waiting: scope.connection.failed,
       loading: activeServer()?.state === "online",
       hasContent: scope.connection.synced,
@@ -252,7 +271,9 @@ export function WorkspaceShell(props: {
     },
   );
   createEffect(fullWindowLoading, (loading) => {
-    if (!loading) finishRestartedStart();
+    if (loading) return;
+    finishRestartedStart();
+    if (serversLoaded() && scope.connection.synced) workspaceShownOnce = true;
   });
   if (!chatWindow) {
     onCleanup(showWorkspaceForHiddenReload());
@@ -267,8 +288,11 @@ export function WorkspaceShell(props: {
   const connectionNotice = (cover = false, screen = true) => (
     <ServerConnectionNotice
       screen={screen}
-      loadingScene={startupLoadingScene()}
+      loadingScene={workspaceShownOnce ? "quiet" : startupLoadingScene()}
       name={activeServer()?.name ?? ""}
+      title={connectionTitle()}
+      failureCard={!cover}
+      onLeave={remote() && localServerId() && serverActions ? backToThisComputer : undefined}
       initial={cover || !scope.connection.synced}
       ready={cover ? !fullWindowLoading() : undefined}
       onExited={cover ? () => setLoadingCover(false) : undefined}

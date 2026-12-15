@@ -4,7 +4,7 @@
 use crate::error::AgentResult;
 use crate::host::AgentHost;
 use crate::request::{agent_id, scoped_payload};
-use crate::threads::{deps, inputs, service};
+use crate::threads::{inputs, service};
 use codebot_bridge::server::Registry;
 use serde_json::{Value, json};
 use std::future::Future;
@@ -96,7 +96,9 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
     });
     channel(registry, host, START, inputs::start, |host, input| {
         Box::pin(async move {
-            let sender = deps::conversation_sender(&host)?;
+            // As `agent:send-message`: the services are ready, and the message has the signed-in person as sender.
+            crate::startup::ready(&host).await;
+            let sender = crate::identity::conversation_sender(&host).await?.unwrap_or(Value::Null);
             service::start_task(&host, input, sender, None, false).await
         })
     });

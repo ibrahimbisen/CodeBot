@@ -10,7 +10,12 @@ export const messages = defineMessages("server", {
   "server.connection.loadingHint": "You can select another server while this one loads.",
   "server.connection.cachedHint": "Loaded content and drafts are kept. Server actions will resume after reconnection.",
   "server.connection.computerOffline":
-    "{name} is offline. Make sure that its computer is on, CodeBot is open, and Publish this server is on in Server settings > Members.",
+    "{name} is offline. Open CodeBot on that computer and keep it awake, then select Retry. Publish this server must be on in Server settings > Members.",
+  "server.connection.offlineTitle": "{name} is offline",
+  "server.connection.cannotOpen": "Cannot open {name}",
+  "server.connection.cannotOpenDetail":
+    "This CodeBot app cannot open the chats of {name}. Use CodeBot on {name} itself, or go back to this computer.",
+  "server.connection.backToThisComputer": "Back to this computer",
   "server.connection.conversationFailed": "The conversation could not load. Try again.",
   "server.connection.panelsFailed": "Some workspace panels could not load. Try again.",
   "server.connection.retry": "Retry",
@@ -135,7 +140,8 @@ export const messages = defineMessages("server", {
   "server.rail.addRemote": "Add remote server",
   "server.rail.add": "Add a server",
   "server.rail.buttonLabel": "{name} server",
-  "server.rail.thisComputer": "on this computer",
+  "server.place.thisComputer": "This computer",
+  "server.place.otherComputer": "Another computer · {state}",
   "server.rail.notificationsMuted": "notifications muted",
   "server.rail.actions": "Server actions",
   "server.rail.unmute": "Unmute server",

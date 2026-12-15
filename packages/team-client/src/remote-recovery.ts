@@ -2,7 +2,7 @@ import type { ConversationSnapshot } from "@codebot/contracts/ipc";
 import { TEAM_API_ROUTES } from "@codebot/contracts/team-api-routes";
 import { SIDEBAR_FOLDERS_ROUTES } from "@codebot/contracts/team-protocol/sidebar-folders-v1";
 import { type SourceMessages, sourceText } from "@codebot/i18n/source";
-import { errorReference } from "@codebot/user-errors/reference";
+import { errorReference, normalizeMessage } from "@codebot/user-errors/reference";
 import { Effect, Result, Schema } from "effect";
 import { runTeamEffect } from "./effect-boundary";
 
@@ -120,6 +120,15 @@ const SAFE_NUMBER_CONNECTION_ERRORS = [
   numberTemplate(sourceText("error.remote.hostRefused", { status: NUMBER_MARK })),
   numberTemplate(sourceText("error.remote.requestFailedStatus", { status: NUMBER_MARK })),
 ];
+
+/**
+ * A failure that the next attempt cannot fix: this app refuses the request for the server before it is sent
+ * ("Remote server not found."). The server is not in this app's list, or this app cannot open its workspace.
+ * A retry only repeats the refusal, so the caller stops the automatic retries and asks the user.
+ */
+export function isUnreachableServerFailure(error: unknown): boolean {
+  return normalizeMessage(error) === sourceText("error.remote.serverNotFound");
+}
 
 export function isSafeConnectionError(message: string): boolean {
   return SAFE_CONNECTION_ERRORS.has(message) || SAFE_NUMBER_CONNECTION_ERRORS.some((pattern) => pattern.test(message));

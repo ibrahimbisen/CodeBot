@@ -10,9 +10,9 @@
 //! `persistGeneratedAttachmentsWith*`: the Rust mailbox stages opened files and writes through its own database
 //! closure), which still answer as before. Not landed (2026-12-10): the drain route (AGENT-ENGINES: `scheduleDrain`, `taskHold`), the delivery
 //! and turn parts (RT-WIRE3:
-//! `#sendMessage`, `#interruptTurn`, `#steerAfterFailedStop`, `#forgetExecutionThread`, compaction),
+//! `#interruptTurn`, `#steerAfterFailedStop`, `#forgetExecutionThread`, compaction),
 //! the reader (AGENT-STORE: `ConversationReader`), attention (`expireDetached`), the memory review and the browser
-//! (`threadClosed`, `forgetThread`, `unshareThread`).
+//! (`threadClosed`, `forgetThread`, `unshareThread`). `#sendMessage` goes to `crate::delivery::send_message` (2026-12-15).
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use serde_json::{Map, Value};
@@ -287,15 +287,18 @@ pub fn task_hold(host: &Arc<AgentHost>, agent_id: &str, task_id: &str) -> AgentR
 
 // ---- delivery and turns (RT-WIRE3) ----
 
-/// `#sendMessage(input, sender, timezone, fromChrome)`.
+/// `#sendMessage(input, sender, timezone, fromChrome)`: the delivery of the main chat (`agent:send-message`), with the
+/// `taskId` of the new thread. The first message of a new thread goes this way (`startTask`).
 pub async fn send_message(
-    _host: &Arc<AgentHost>,
-    _input: Value,
-    _sender: Value,
-    _timezone: Option<String>,
-    _from_chrome: bool,
+    host: &Arc<AgentHost>,
+    input: Value,
+    sender: Value,
+    timezone: Option<String>,
+    from_chrome: bool,
 ) -> AgentResult<Value> {
-    Err(not_ready())
+    let input = crate::delivery::SendMessageInput::from_value(&input);
+    let sender = (!sender.is_null()).then_some(sender);
+    crate::delivery::send_message(host, input, sender, timezone, from_chrome).await
 }
 
 /// `#interruptTurn(agentId, turnId, threadId)` under `#steerAfterFailedStop(agentId, taskId, turnId, ..)`.
