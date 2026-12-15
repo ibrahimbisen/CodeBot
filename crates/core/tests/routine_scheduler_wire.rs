@@ -333,6 +333,13 @@ fn create_due_channel_routine(db: &MainDb) {
     let schedule = json!({ "kind": "once", "date": "2020-01-01", "time": "10:00" });
     let created = db
         .with_db(|db| {
+            // The routine belongs to a channel row (foreign key of `projection_channel_routines`).
+            db.connection()
+                .execute(
+                    "INSERT INTO projection_channels (channel_id, channel_json) VALUES ('c1', ?)",
+                    [json!({ "id": "c1", "name": "Digest", "members": [], "archived": false }).to_string()],
+                )
+                .expect("a channel row");
             RoutineStore::new(db, "channel").unwrap().create(&json!({
                 "ownerId": "c1", "routineId": "cr1", "triggerId": "ct1", "now": "2020-01-01T00:00:00.000Z",
                 "name": "Digest", "instruction": "Post the digest", "active": true, "timezone": "UTC", "schedule": schedule,
