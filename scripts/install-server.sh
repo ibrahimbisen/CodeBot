@@ -2,7 +2,8 @@
 set -euo pipefail
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 
-update_url=${CODEBOT_UPDATE_URL:-}
+DEFAULT_UPDATE_URL=https://github.com/ibrahimbisen/CodeBot/releases/latest/download
+update_url=${CODEBOT_UPDATE_URL:-$DEFAULT_UPDATE_URL}
 unset CODEBOT_UPDATE_URL
 service_user=""
 auth_api_url=""
@@ -22,9 +23,9 @@ fetch() {
 
 usage() {
   cat <<'EOF'
-Installs CodeBot as a self-hosted server on a Linux computer with no screen:
+Installs CodeBot as a self-hosted server on a Linux computer (Ubuntu or Debian, x86-64, systemd):
 
-  sudo bash install-server.sh --update-url https://updates.example.com/codebot
+  curl -fsSL https://raw.githubusercontent.com/ibrahimbisen/CodeBot/main/scripts/install-server.sh | sudo bash
 
 Options (after `sudo bash -s --`):
   --user <name>             The user that runs CodeBot and its agents. Default: the user of the
@@ -35,15 +36,15 @@ Options (after `sudo bash -s --`):
   --display-size <W>x<H>    The size of the virtual display that computer use reads, from 640x480
                             to 2576x2576. Default: the one of the installed server, else 1280x800.
   --name <name>             The server name, with a claim. Default: CodeBot.
-  --update-url <url>        The https:// URL of the update folder on your server (required, or set
-                            CODEBOT_UPDATE_URL). The server updates itself from this folder.
+  --update-url <url>        The https:// URL of the update folder. Default: the latest GitHub
+                            release of ibrahimbisen/CodeBot. The server updates itself from it.
 
 The command from the app (Add server, Other options, New server on another computer) puts a line
 CODEBOT_CLAIM=<claim> before this script on standard input. The install then signs in with that
 one-time claim, asks no questions, waits until the server is online, and ends with exit code 0
 only when the server is connected. The claim is not an argument, because sudo logs its arguments.
 
-This file only downloads the latest release from your update folder and checks it against the
+This file only downloads the latest release from the update folder and checks it against the
 release manifest, the manifest that the Linux desktop updater reads. The install steps come from that release
 (resources/hosting/codebot-server-setup), so they always match the build that they install.
 See docs/self-hosted-server.md.
@@ -99,7 +100,7 @@ if [ "${ID:-}" != ubuntu ] || [ "${VERSION_ID:-}" != 24.04 ]; then
 fi
 case $(uname -m) in
   x86_64) architecture=x86_64 manifest=latest-linux.yml ;;
-  aarch64) architecture=arm64 manifest=latest-linux-arm64.yml ;;
+  aarch64) fail "CodeBot has no Linux release for ARM computers yet. Use an x86-64 computer." ;;
   *) fail "CodeBot has no release for this machine." ;;
 esac
 
@@ -126,7 +127,8 @@ version=$(sed -n 's/^version: *//p' <<<"$manifest" | head -n 1)
 path=$(sed -n 's/^path: *//p' <<<"$manifest" | head -n 1)
 sha512=$(sed -n 's/^sha512: *//p' <<<"$manifest" | head -n 1)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "The release manifest has no valid version."
-[ "$path" = "CodeBot-$version-$architecture.AppImage" ] || fail "The release manifest names another file."
+[ "$path" = "OpenBot-Code-$version-$architecture.AppImage" ] || [ "$path" = "CodeBot-$version-$architecture.AppImage" ] ||
+  fail "The release manifest names another file."
 [[ $sha512 =~ ^[A-Za-z0-9+/]{86}==$ ]] || fail "The release manifest has no valid SHA-512."
 
 echo "Downloading CodeBot $version..."

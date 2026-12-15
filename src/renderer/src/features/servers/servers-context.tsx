@@ -36,6 +36,7 @@ const Servers = createSimpleContext({
     const [joinServerOpen, setJoinServerOpen] = createSignal(false);
     const [createLocalServerOpen, setCreateLocalServerOpen] = createSignal(false);
     const [addServerOpen, setAddServerOpen] = createSignal(false);
+    const [installServerOpen, setInstallServerOpen] = createSignal(false);
     const [serverLoadRequest, setServerLoadRequest] = createSignal<{
       serverId: string;
       nonce: number;
@@ -325,6 +326,8 @@ const Servers = createSimpleContext({
       setCreateLocalServerOpen,
       addServerOpen,
       setAddServerOpen,
+      installServerOpen,
+      setInstallServerOpen,
       reorderServers,
       localServerHidden,
       setLocalServerHidden,

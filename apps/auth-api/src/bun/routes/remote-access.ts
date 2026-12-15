@@ -52,6 +52,8 @@ const ROUTE_FILES = [
   "v2/remote/sessions/$sessionId/end.ts",
   "v2/remote/sessions/$sessionId/ticket.ts",
   "v2/remote/webhook-route/validate.ts",
+  "v2/server-claims/index.ts",
+  "v2/server-claims/redeem.ts",
 ] as const;
 
 const UNGUARDED = new Set(["POST /v1/auth/logout", "DELETE /v1/mobile-auth/session"]);

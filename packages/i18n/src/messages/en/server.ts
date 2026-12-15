@@ -74,6 +74,26 @@ export const messages = defineMessages("server", {
   "server.add.join.description": "Use an invite link from the owner of a server.",
   "server.add.join.action": "Join a server",
   "server.add.otherOptions": "Other options",
+  "server.install.title": "New server on another computer",
+  "server.install.optionDescription":
+    "Run one command on a Linux computer or VPS. It installs CodeBot there and adds it to this account.",
+  "server.install.description":
+    "Run this command on a Linux computer or VPS that you own. It installs CodeBot and adds the server to this account.",
+  "server.install.requirements":
+    "Works on Ubuntu or Debian with systemd, on an x86-64 processor. A Mac, a Windows computer or an ARM computer cannot be added this way yet.",
+  "server.install.making": "Making a command for this account…",
+  "server.install.failed":
+    "CodeBot could not make a command. Make sure that you are signed in to your CodeBot account (Settings > Profile), then try again.",
+  "server.install.copyForAgent": "Copy for an AI agent",
+  "server.install.expiresIn": "Works once. Expires in {time}.",
+  "server.install.newCommand": "New command",
+  "server.install.waiting": "Waiting for the command to run on your server…",
+  "server.install.starting": "{name} signed in. Starting the server…",
+  "server.install.connected": "{name} is connected.",
+  "server.install.expired": "This command expired. Make a new one.",
+  "server.install.open": "Open server",
+  "server.install.agentPrompt":
+    'Install CodeBot on this Linux server and sign it in to my CodeBot account.\nRun this command as root. It asks no questions and takes a few minutes:\n\n{command}\n\nIt ends with the line "CodeBot is connected to your account." and exit code 0.\nThe command works once, for 15 minutes. Do not save it anywhere.',
   "server.local.createTitle": "New server on this computer",
   "server.local.createDescription": "The server has its own agents, chats and files. It runs on this computer.",
   "server.local.nameLabel": "Server name",

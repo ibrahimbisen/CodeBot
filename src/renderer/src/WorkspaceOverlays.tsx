@@ -36,6 +36,7 @@ import { opusAgentUpdate, opusModelChoice } from "./features/model-confirm/opus-
 import { useSetup } from "./features/onboarding/onboarding-context";
 import { useRemoteDesktop } from "./features/remote-desktop/remote-desktop-context";
 import { AddServerOverlay } from "./features/servers/AddServerOverlay";
+import { InstallServerOverlay } from "./features/servers/InstallServerOverlay";
 import { mcpToolRuntimeNote } from "./features/servers/mcp-servers";
 import { OwnerTransferPrompt } from "./features/servers/OwnerTransferPrompt";
 import type { ServerCopyOptions } from "./features/servers/ServerTransferPanel";
@@ -93,6 +94,7 @@ export function WorkspaceOverlays(props: AccountProps) {
       <ModelConfirm />
       <JoinServer account={props.account} />
       <AddServer />
+      <InstallServer />
       <CreateLocalServer />
       <LeaveServer />
       <RestartServer />
@@ -274,8 +276,24 @@ function CreateLocalServer() {
   );
 }
 
+function InstallServer() {
+  const { servers, installServerOpen, setInstallServerOpen, retryServerConnection } = useServers();
+  const { select } = useServerActions();
+  return (
+    <InstallServerOverlay
+      open={installServerOpen()}
+      servers={servers()}
+      createClaim={() => appPort().auth.createServerClaim()}
+      refreshServers={() => appPort().auth.refreshServers()}
+      retryConnection={retryServerConnection}
+      onOpenServer={select}
+      onClose={() => setInstallServerOpen(false)}
+    />
+  );
+}
+
 function AddServer() {
-  const { addServerOpen, setAddServerOpen, setJoinServerOpen } = useServers();
+  const { addServerOpen, setAddServerOpen, setJoinServerOpen, setInstallServerOpen } = useServers();
   const { createLocal } = useServerActions();
   const onCreateLocal =
     createLocal &&
@@ -293,6 +311,10 @@ function AddServer() {
         setJoinServerOpen(true);
       }}
       onCreateLocal={onCreateLocal}
+      onInstallServer={() => {
+        setAddServerOpen(false);
+        setInstallServerOpen(true);
+      }}
     />
   );
 }

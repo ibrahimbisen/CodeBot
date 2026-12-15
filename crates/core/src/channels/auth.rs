@@ -52,6 +52,8 @@ pub const GROUP: Group = Group {
         "auth:list-owner-transfers",
         "auth:accept-owner-transfer",
         "auth:decline-owner-transfer",
+        "auth:create-server-claim",
+        "auth:refresh-servers",
     ],
     remote: &[],
     events: &["auth:event", "auth:owner-transfers-changed"],

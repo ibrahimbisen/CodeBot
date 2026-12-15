@@ -67,6 +67,21 @@ pub fn decode_session(value: &Value) -> Decoded {
 }
 
 /// `decodeTicketResponse`: `{ ticket, expiresAt }`.
+/// `parseServerClaim`: `{ claim, expiresAt }`, the claim 16 to 128 characters of `[A-Za-z0-9_-]`.
+pub fn decode_server_claim(value: &Value) -> Decoded {
+    let invalid = || AuthError::message("The account service returned an invalid server claim.");
+    let claim = record(value, "server claim")?;
+    let text = claim.get("claim").and_then(Value::as_str).ok_or_else(invalid)?;
+    if !(16..=128).contains(&text.len()) || !text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') {
+        return Err(invalid());
+    }
+    let expires = match claim.get("expiresAt") {
+        Some(number @ Value::Number(_)) => number.clone(),
+        _ => return Err(invalid()),
+    };
+    Ok(json!({ "claim": text, "expiresAt": expires }))
+}
+
 pub fn decode_ticket(value: &Value) -> Decoded {
     let ticket = record(value, "team ticket")?;
     let expires = match ticket.get("expiresAt") {

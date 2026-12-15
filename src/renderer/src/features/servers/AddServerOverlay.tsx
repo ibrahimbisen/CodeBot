@@ -6,6 +6,7 @@ interface AddServerOverlayProps {
   onClose: () => void;
   onJoinWithInvite?: (() => void) | undefined;
   onCreateLocal?: (() => void) | undefined;
+  onInstallServer?: (() => void) | undefined;
 }
 
 export function AddServerOverlay(props: AddServerOverlayProps) {
@@ -15,6 +16,7 @@ export function AddServerOverlay(props: AddServerOverlayProps) {
         onClose={props.onClose}
         onJoinWithInvite={props.onJoinWithInvite}
         onCreateLocal={props.onCreateLocal}
+        onInstallServer={props.onInstallServer}
       />
     </Show>
   );

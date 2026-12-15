@@ -50,6 +50,12 @@ export const CreateLocalServerDialog = lazy(() =>
     default: module.CreateLocalServerDialog,
   })),
 );
+export const InstallServerDialog = lazy(() =>
+  import("@codebot/ui/features/servers/InstallServerDialog").then((module) => ({
+    default: module.InstallServerDialog,
+  })),
+);
+
 export const JoinServerDialog = lazy(() =>
   import("@codebot/ui/features/servers/JoinServerDialog").then((module) => ({ default: module.JoinServerDialog })),
 );

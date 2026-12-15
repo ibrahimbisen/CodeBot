@@ -1,3 +1,4 @@
+import { parseServerClaim, type ServerClaim } from "@codebot/contracts/hosted-servers";
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import {
   ACCOUNT_PASSWORD_MAX_LENGTH,
@@ -122,6 +123,18 @@ export function accountIpcHandlers({
       declineOwnerTransfer: payloadHandler(stringPayload("transferId", INPUT_LIMITS.identifier), (transferId) =>
         runCauseEffect(centralAuth.declineOwnerTransfer(transferId)),
       ),
+      createServerClaim: handler(() =>
+        runCauseEffect(
+          centralAuth.requestAuthorized("/v2/server-claims", { method: "POST" }, (value): ServerClaim => {
+            const claim = parseServerClaim(value);
+            if (!claim) throw new Error("The account service returned an invalid server claim.");
+            return claim;
+          }),
+        ),
+      ),
+      refreshServers: handler(() => {
+        refreshServers();
+      }),
     },
   };
 }

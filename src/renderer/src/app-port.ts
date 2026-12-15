@@ -39,7 +39,12 @@ export interface AppPort {
   auth: CompanySignInCalls &
     Pick<
       CodeBotDesktopApi["auth"],
-      "listOwnerTransfers" | "acceptOwnerTransfer" | "declineOwnerTransfer" | "onOwnerTransfersChanged"
+      | "listOwnerTransfers"
+      | "acceptOwnerTransfer"
+      | "declineOwnerTransfer"
+      | "onOwnerTransfersChanged"
+      | "createServerClaim"
+      | "refreshServers"
     >;
   routineFeed: CodeBotDesktopApi["routineFeed"];
   events: CodeBotDesktopApi["events"];

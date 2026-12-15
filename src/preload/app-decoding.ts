@@ -1,4 +1,5 @@
 import { isAgentTemplateId } from "@codebot/contracts/agent-template-links";
+import { parseServerClaim, type ServerClaim } from "@codebot/contracts/hosted-servers";
 import {
   type AccountPasswordSignInProblem,
   type AccountPasswordSignInResult,
@@ -899,4 +900,10 @@ export function decodeBitwardenConnectorStatus(value: unknown): BitwardenConnect
   )
     throw new Error("Invalid Bitwarden connector response.");
   return { connected: value.connected, connecting: value.connecting, serverUrl: value.serverUrl, error: value.error };
+}
+
+export function decodeServerClaim(value: unknown): ServerClaim {
+  const claim = parseServerClaim(value);
+  if (!claim) throw new Error("Invalid server claim.");
+  return claim;
 }

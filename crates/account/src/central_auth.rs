@@ -1628,6 +1628,13 @@ impl CentralAuth {
         Ok(text.to_owned())
     }
 
+    /// `createServerClaim()`: a one-time claim of this account for a new server (`POST /v2/server-claims`).
+    pub async fn create_server_claim(&self) -> Result<Value, AuthError> {
+        let _owned = self.owned();
+        let claim = self.authorized("/v2/server-claims", Init::method("POST"), records::decode_server_claim).await?;
+        Ok(claim)
+    }
+
     /// `redeemServerClaim(claim)`: the issue, or `null` when the claim signed this device in.
     pub async fn redeem_server_claim(&self, claim: &str) -> Value {
         let _owned = self.owned();

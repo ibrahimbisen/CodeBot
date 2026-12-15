@@ -237,6 +237,8 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
       return () => authListeners.delete(listener);
     },
     onOwnerTransfersChanged: () => () => undefined,
+    createServerClaim: async () => ({ claim: "preview-claim-0123456789abcdef", expiresAt: Date.now() + 15 * 60_000 }),
+    refreshServers: async () => undefined,
   };
 
   return {

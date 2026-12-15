@@ -12,7 +12,7 @@ To run it in a container, see [Docker](docker.md).
 On Ubuntu 24.04 or 26.04 (x86_64 or arm64) with systemd:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/your-org/codebot/main/scripts/install-server.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/ibrahimbisen/CodeBot/main/scripts/install-server.sh | sudo bash
 sudo codebot login
 ```
 
@@ -24,11 +24,13 @@ Then connect a provider from the app, as on a hosted server (see
 
 ### Install from the app
 
-In the desktop app, select Add server, then Other options, then New server on another computer.
+In the desktop app, select Add a server, then New server on another computer. It works for a Linux computer
+(Ubuntu or Debian, x86-64, systemd); the install downloads the newest Linux release of `ibrahimbisen/CodeBot` from
+GitHub, and the server updates itself from there. A Mac, Windows or ARM computer cannot be added this way yet.
 The app shows one command with a one-time claim of your account:
 
 ```sh
-{ echo CODEBOT_CLAIM=<claim>; curl -fsSL https://raw.githubusercontent.com/your-org/codebot/main/scripts/install-server.sh; } | sudo bash -s
+{ echo CODEBOT_CLAIM=<claim>; curl -fsSL https://raw.githubusercontent.com/ibrahimbisen/CodeBot/main/scripts/install-server.sh; } | sudo bash -s
 ```
 
 Run it on the server, or give it to an AI agent there with Copy for an AI agent. It asks no

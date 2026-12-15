@@ -51,6 +51,8 @@ pub const RENDERER_METHODS: &[&str] = &[
     "auth:list-owner-transfers",
     "auth:accept-owner-transfer",
     "auth:decline-owner-transfer",
+    "auth:create-server-claim",
+    "auth:refresh-servers",
 ];
 
 /// The app events of this crate.
@@ -213,6 +215,13 @@ pub fn register(registry: &mut Registry, account: &Arc<Account>) {
         let accepted = account.central_auth().accept_owner_transfer(&transfer_id).await?;
         account.refresh_servers();
         Ok(accepted)
+    });
+    on(registry, account, "auth:create-server-claim", |account, _| async move {
+        account.central_auth().create_server_claim().await
+    });
+    on(registry, account, "auth:refresh-servers", |account, _| async move {
+        account.refresh_servers();
+        Ok(Value::Null)
     });
     on(registry, account, "auth:decline-owner-transfer", |account, params| async move {
         let transfer_id = require_string(&params, "transferId", IDENTIFIER_LIMIT)?;
