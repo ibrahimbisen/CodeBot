@@ -32,6 +32,29 @@ pub fn test_mode() -> bool {
     *MODE.get_or_init(|| test_mode_from(std::env::var(TEST_MODE_ENV).ok().as_deref()))
 }
 
+/// The switch that lets a development build (`tauri dev`, not packaged) use the system key store: `1` only.
+pub const DEV_SYSTEM_KEYCHAIN_ENV: &str = "CODEBOT_DEV_SYSTEM_KEYCHAIN";
+
+/// Whether the process takes the test keys in place of the system key store (the Keychain item "OpenBot Code Safe
+/// Storage" of the installed app): in the test mode, and in a development build unless `CODEBOT_DEV_SYSTEM_KEYCHAIN=1`.
+/// So a test or development run never shows a Keychain prompt and never reads or makes a real item. A packaged app
+/// outside the test mode always uses the system key store.
+pub fn uses_test_keys() -> bool {
+    static KEYS: OnceLock<bool> = OnceLock::new();
+    *KEYS.get_or_init(|| {
+        uses_test_keys_from(
+            test_mode(),
+            crate::features::packaged(),
+            std::env::var(DEV_SYSTEM_KEYCHAIN_ENV).ok().as_deref(),
+        )
+    })
+}
+
+/// [`uses_test_keys`] for given values.
+pub fn uses_test_keys_from(test_mode: bool, packaged: bool, dev_system_keychain: Option<&str>) -> bool {
+    test_mode || (!packaged && dev_system_keychain != Some("1"))
+}
+
 /// The values that turn the test mode on: the true values of the app's other switches (`1`, `true`, `on`, `yes`).
 pub fn test_mode_from(value: Option<&str>) -> bool {
     value.is_some_and(|value| ["1", "true", "on", "yes"].contains(&value.trim().to_ascii_lowercase().as_str()))
@@ -465,6 +488,17 @@ mod tests {
 #[cfg(test)]
 mod eval_tests {
     use super::*;
+
+    #[test]
+    fn only_a_packaged_app_outside_the_test_mode_uses_the_system_key_store() {
+        assert!(!uses_test_keys_from(false, true, None));
+        assert!(!uses_test_keys_from(false, true, Some("0")));
+        assert!(uses_test_keys_from(true, true, None));
+        assert!(uses_test_keys_from(true, false, Some("1")));
+        assert!(uses_test_keys_from(false, false, None));
+        assert!(uses_test_keys_from(false, false, Some("true")));
+        assert!(!uses_test_keys_from(false, false, Some("1")));
+    }
 
     #[test]
     fn the_page_script_is_off_without_the_test_mode() {

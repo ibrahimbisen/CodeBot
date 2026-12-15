@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".codebot-build", "exit-watchdog-e2e");
@@ -125,7 +125,13 @@ async function launch(userData: string) {
   const log = openSync(join(OUT, "electron.log"), "a");
   const child = spawn(
     electronPath,
-    [bundle, `--user-data=${userData}`, `--ready-file=${readyFile}`, `--fifo=${fifo}`],
+    [
+      ...developmentKeychainArguments(),
+      bundle,
+      `--user-data=${userData}`,
+      `--ready-file=${readyFile}`,
+      `--fifo=${fifo}`,
+    ],
     {
       env: withoutElectronRuntimeFlags(process.env),
       stdio: ["pipe", log, log],

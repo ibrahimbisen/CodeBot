@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isProfileFrame, isProfileStack, type MainLoopProfileSummary } from "../src/main/main-loop-profile";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".codebot-build", "main-loop-profile-e2e");
@@ -55,7 +55,13 @@ try {
   const log = openSync(join(OUT, "electron.log"), "w");
   const app = spawn(
     electronPath,
-    [bundle, `--user-data=${userData}`, `--result-file=${resultFile}`, ...(TRIGGER ? ["--trigger"] : [])],
+    [
+      ...developmentKeychainArguments(),
+      bundle,
+      `--user-data=${userData}`,
+      `--result-file=${resultFile}`,
+      ...(TRIGGER ? ["--trigger"] : []),
+    ],
     { env: withoutElectronRuntimeFlags(process.env), stdio: ["ignore", log, log] },
   );
   child = app;

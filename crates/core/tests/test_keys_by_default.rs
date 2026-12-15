@@ -74,6 +74,7 @@ fn only_the_entry_points_of_the_app_open_the_system_key_store() {
         "set_key_source(KeySource::System)",
         "with_system_key_store(true)",
         "systemKeyStore: true",
+        "systemKeyStore: appUsesSystemKeyStore(",
     ];
     let mut paths = Vec::new();
     files(&root.join("crates"), ".rs", &mut paths);
@@ -115,9 +116,9 @@ fn only_the_entry_points_of_the_app_open_the_system_key_store() {
         ("crates/os/tests/safe_storage_electron.rs", "allow_system_key_store()"),
         // The Tauri shell's `main`, outside its test mode.
         ("crates/tauri-shell/src/main.rs", "use_system_keys()"),
-        // The Electron app's two starts of the sidecar.
-        ("src/main/application-services.ts", "systemKeyStore: true"),
-        ("src/main/index.ts", "systemKeyStore: true"),
+        // The Electron app's two starts of the sidecar, only as a packaged app (or with CODEBOT_DEV_SYSTEM_KEYCHAIN=1).
+        ("src/main/application-services.ts", "systemKeyStore: appUsesSystemKeyStore("),
+        ("src/main/index.ts", "systemKeyStore: appUsesSystemKeyStore("),
     ]
     .into_iter()
     .map(|(path, needle)| (path.to_owned(), needle))
@@ -136,7 +137,8 @@ fn only_the_entry_points_of_the_app_open_the_system_key_store() {
     let shell = std::fs::read_to_string(root.join("crates/tauri-shell/src/main.rs")).unwrap();
     let main = &shell[shell.find("\nfn main() {").expect("the shell's main")..];
     let choice = main.find("codebot_core::channels::use_system_keys();").unwrap();
-    assert!(main[..choice].contains("if shell::test_mode() {"), "the test mode takes the test keys");
+    // The test mode and a development build take the test keys (`shell::uses_test_keys`).
+    assert!(main[..choice].contains("if shell::uses_test_keys() {"), "the test mode takes the test keys");
     assert!(choice < main.find("migration::choose_user_data()").unwrap());
     assert!(choice < main.find("tauri::Builder::default()").unwrap());
 }

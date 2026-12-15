@@ -8,7 +8,7 @@ import { z } from "zod";
 import { configureBrowserGate } from "../src/backend/agent/browser-gate";
 import { toolCatalogNames, visibleDynamicTools } from "../src/backend/agent/tool-catalog";
 import { claudeBrowserTools } from "../src/backend/claude-client";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 
 const PROCESS_DEADLINE_MS = 180_000;
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -47,6 +47,7 @@ try {
     join(projectRoot, "node_modules/.bin/electron"),
     [
       ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+      ...developmentKeychainArguments(),
       entry,
       `--fixture-root=${fixtureRoot}`,
       `--report-path=${reportPath}`,

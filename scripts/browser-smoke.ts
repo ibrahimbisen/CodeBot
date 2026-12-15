@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 
 const scriptsRoot = dirname(fileURLToPath(import.meta.url));
 const projectRoot = dirname(scriptsRoot);
@@ -25,7 +25,7 @@ try {
   if (buildCode !== 0) throw new Error("Unable to build browser smoke test.");
 
   const electron = join(projectRoot, "node_modules", ".bin", "electron");
-  const electronFlags = process.platform === "linux" ? ["--no-sandbox"] : [];
+  const electronFlags = [...(process.platform === "linux" ? ["--no-sandbox"] : []), ...developmentKeychainArguments()];
   const exitCode = await run(
     electron,
     [...electronFlags, outputPath, `--smoke-root=${smokeRoot}`, ...process.argv.slice(2)],

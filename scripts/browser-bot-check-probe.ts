@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 
 const option = (name: string) => process.argv.find((item) => item.startsWith(`--${name}=`))?.slice(name.length + 3);
 const sites = option("sites");
@@ -42,6 +42,7 @@ try {
     join(projectRoot, "node_modules/.bin/electron"),
     [
       ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+      ...developmentKeychainArguments(),
       entry,
       `--fixture-root=${buildRoot}`,
       `--page-preload=${pagePreload}`,

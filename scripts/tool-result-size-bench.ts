@@ -14,7 +14,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { Effect } from "effect";
 import { z } from "zod";
 import { GitHubMcpProxy } from "../src/main/github-mcp-proxy";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const buildRoot = await mkdtemp(join(tmpdir(), "codebot-tool-result-size-"));
@@ -45,6 +45,7 @@ try {
     join(projectRoot, "node_modules/.bin/electron"),
     [
       ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+      ...developmentKeychainArguments(),
       entry,
       `--fixture-root=${buildRoot}`,
       `--report-path=${reportPath}`,

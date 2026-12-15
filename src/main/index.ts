@@ -176,7 +176,13 @@ import { createRendererForwarders } from "./renderer-forwarders";
 import { sendToRenderer } from "./renderer-ipc";
 import { RoutineWake } from "./routine-wake";
 import { RunMarker, type UncleanExitProperties } from "./run-marker";
-import { routeExplorerToRust, routeGroupsToRust, startRustBridge, stopRustBridge } from "./rust-bridge";
+import {
+  appUsesSystemKeyStore,
+  routeExplorerToRust,
+  routeGroupsToRust,
+  startRustBridge,
+  stopRustBridge,
+} from "./rust-bridge";
 import { memberAuditName } from "./server-audit-store";
 import { takeServerModeEnvironment } from "./server-mode";
 import { type ServerSafeMode, safeModeMarkerDirectory, startServerSafeMode } from "./server-safe-mode";
@@ -1772,8 +1778,8 @@ if (!hasSingleInstanceLock) {
       });
       registerIpcHandlers(built);
       void startRustBridge({
-        // The app itself: the sidecar may use the system key store (review W-11).
-        systemKeyStore: true,
+        // The packaged app itself: the sidecar may use the system key store (review W-11).
+        systemKeyStore: appUsesSystemKeyStore(app.isPackaged),
         logger: {
           info: (message) => logger.info(message),
           warn: (message) => logger.warn(message),

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 
 const RUN_LIMIT_MS = 180_000;
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -22,6 +22,7 @@ try {
   await bundle("scripts/live-page-previews-electron.ts", entry);
   await run(join(projectRoot, "node_modules/.bin/electron"), [
     ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+    ...developmentKeychainArguments(),
     entry,
     `--fixture-root=${buildRoot}`,
     `--report=${reportPath}`,

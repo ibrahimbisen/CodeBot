@@ -243,6 +243,46 @@ export interface OpenDevBrowserOptions {
   ownerPid?: number | null | undefined;
 }
 
+function processRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
+
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+}
+
+/** Why the DevTools port of a dev app does not answer, with the likely cause. */
+export function unreachableDevAppMessage(
+  port: number,
+  error: unknown,
+  ownerPid: number | null,
+  isRunning: (pid: number) => boolean = processRuns,
+): string {
+  const reuse =
+    "Reuse the running instance (`bun run dev`) instead of starting a second one; " +
+    "it owns the API, the seed and the dev profile.";
+  const blocked =
+    "Its main process is probably blocked during startup: look for a system dialog on the screen " +
+    "(for example a Keychain password prompt or a macOS permission dialog), or a stop in the dev log " +
+    "(`bun run dev:status`). Dev launches use `--use-mock-keychain` on macOS, so a Keychain prompt means " +
+    "the app was started another way or with CODEBOT_DEV_SYSTEM_KEYCHAIN=1.";
+  if (ownerPid !== null && isRunning(ownerPid)) {
+    return `The dev app (pid ${ownerPid}) runs, but nothing answers on 127.0.0.1:${port}. ${blocked} If it only just started, wait a few seconds and try again.`;
+  }
+  if (isTimeout(error)) {
+    return `Something accepts connections on 127.0.0.1:${port} but does not answer in 5 s. ${blocked}`;
+  }
+  if (ownerPid !== null) {
+    return `The recorded dev app (pid ${ownerPid}) no longer runs, so nothing answers on 127.0.0.1:${port}. Start it with \`bun run dev\` (stop the old record with \`bun run dev:stop\`).`;
+  }
+  return `No dev app answers on 127.0.0.1:${port}. ${reuse} If none runs, start it with \`bun run dev\`.`;
+}
+
 export async function openDevBrowser(
   port: number,
   logger: Logger,
@@ -253,11 +293,7 @@ export async function openDevBrowser(
     described = await describeBrowser(port);
   } catch (error) {
     if (error instanceof ForeignBrowserError) throw error;
-    throw new Error(
-      `No dev app answers on 127.0.0.1:${port}. Reuse the running instance (` +
-        "`bun run dev`) instead of starting a second one; " +
-        "it owns the API, the seed and the dev profile.",
-    );
+    throw new Error(unreachableDevAppMessage(port, error, options.ownerPid ?? null));
   }
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   if (!described.electron || (await findRendererPages(devBrowserPages(browser))).length === 0) {

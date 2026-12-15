@@ -310,8 +310,8 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
     // go to the main and chat windows (`velm:` events to the main window only), the preference events of
     // `shell::ALL_WINDOW_EVENTS` to every window, as in Electron.
     // The core also keeps the app's preference files of the data folder (`codebot_core::app_prefs`).
-    // `main` chose the key source of the process (the system key store only outside the test mode); the config says
-    // the same (`with_system_key_store`).
+    // `main` chose the key source of the process (the system key store only in a packaged app outside the test mode,
+    // `shell::uses_test_keys`); the config says the same (`with_system_key_store`).
     let main_window_events = handle.clone();
     let core = Core::start(
         core::services_config()
@@ -320,7 +320,7 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
             // `app.isPackaged` and the resource folder (packaged: the bundle's resources; a development run: the
             // repository's `.codebot-build`, as Electron's `resolve(".codebot-build/...")`).
             .with_packaged(features::packaged())
-            .with_system_key_store(!shell::test_mode())
+            .with_system_key_store(!shell::uses_test_keys())
             .with_resources(if features::packaged() {
                 handle.path().resource_dir().ok()
             } else {
@@ -449,7 +449,7 @@ fn run_local_server_child(child: codebot_local_server::Child, package: &tauri::P
             .with_user_data(user_data)
             .with_app_version(package.version.to_string())
             .with_packaged(features::packaged())
-            .with_system_key_store(!shell::test_mode())
+            .with_system_key_store(!shell::uses_test_keys())
             .with_resources(resources)
             .with_local_server_child(Some(child.local_server())),
         Arc::new(|_, _| {}),
@@ -467,10 +467,10 @@ fn main() {
     if codebot_voice::host::run_if_requested() {
         return;
     }
-    // The key source of the process, before anything can read a key (review W-11). Only the app itself uses the
-    // system key store (the Keychain item "OpenBot Code Safe Storage"); the test mode uses the test keys of
-    // `CODEBOT_SAFE_STORAGE_TEST_PASSWORD` and never opens a key store.
-    if shell::test_mode() {
+    // The key source of the process, before anything can read a key (review W-11). Only the packaged app itself uses
+    // the system key store (the Keychain item "OpenBot Code Safe Storage"); the test mode and a development build
+    // (`shell::uses_test_keys`) use the test keys of `CODEBOT_SAFE_STORAGE_TEST_PASSWORD` and never open a key store.
+    if shell::uses_test_keys() {
         codebot_core::channels::use_test_keys(std::env::var("CODEBOT_SAFE_STORAGE_TEST_PASSWORD").ok());
     } else {
         codebot_core::channels::use_system_keys();

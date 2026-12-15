@@ -3,14 +3,19 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createCodeBotLogger } from "@codebot/logging";
 import { cliSpawnTarget } from "../src/backend/cli";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 import { resolvePackageBin } from "./package-bin";
 
 const logger = createCodeBotLogger("preview");
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const executable = resolvePackageBin(projectRoot, "electron-vite");
-const target = cliSpawnTarget(executable, ["preview", ...process.argv.slice(2)]);
+const userArguments = process.argv.slice(2);
+// electron-vite gives the arguments after `--` to Electron: no Keychain prompt on macOS.
+const keychainArguments = developmentKeychainArguments();
+const electronArguments =
+  keychainArguments.length === 0 ? [] : userArguments.includes("--") ? keychainArguments : ["--", ...keychainArguments];
+const target = cliSpawnTarget(executable, ["preview", ...userArguments, ...electronArguments]);
 const child = spawn(target.command, target.args, {
   cwd: projectRoot,
   env: { ...withoutElectronRuntimeFlags(process.env), CODEBOT_APP_VARIANT: "preview" },

@@ -23,7 +23,7 @@
     "db:migrate:local": "wrangler d1 migrations apply codebot-auth --local",
     "db:migrate:remote": "wrangler d1 migrations apply codebot-auth --remote",
     "typecheck": "bun ../../scripts/type-checker.ts --noEmit -p tsconfig.json",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "bun --bun vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "catalog:",

@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { developmentInstanceIdForWorktree } from "../src/main/development-profile";
 import { type DevelopmentStateOutcome, ensureDevelopmentState } from "./development-secrets";
+import { ensureSupportedNode } from "./node-preflight";
 
 const scriptsRoot = dirname(fileURLToPath(import.meta.url));
 export const developmentProjectRoot = dirname(scriptsRoot);
@@ -28,11 +29,15 @@ export interface DevelopmentPreparationInput {
   executable?: string;
   bunVersion?: string;
   run?: DevelopmentCommandRunner;
+  /** The Node.js check (`ensureSupportedNode`); returns a note to show, or null. */
+  ensureNode?: (projectRoot: string) => string | null;
 }
 
 export function prepareDevelopmentEnvironment(input: DevelopmentPreparationInput = {}): DevelopmentStateOutcome {
   const projectRoot = input.projectRoot ?? developmentProjectRoot;
   assertSupportedBunVersion(input.bunVersion ?? process.versions.bun ?? "unknown");
+  const nodeNote = (input.ensureNode ?? ((root) => ensureSupportedNode({ projectRoot: root })))(projectRoot);
+  if (nodeNote !== null) process.stdout.write(`${nodeNote}\n`);
   const copied = copyWorktreeIncludes(projectRoot, input.mainCheckoutRoot ?? findMainCheckoutRoot(projectRoot));
   for (const path of copied) process.stdout.write(`Copied ${path} from the main checkout.\n`);
   const stateOutcome = ensureDevelopmentState(projectRoot);

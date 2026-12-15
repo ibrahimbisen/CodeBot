@@ -121,6 +121,13 @@ minutes. `bun run dev` starts the development stack and the app, with hot reload
 its own development profile, not your real profile. Stop it with `bun run dev:stop`. Do not stop it
 with `pkill` or `taskkill` by name: `dev:status` and `dev:stop` find only the processes of this checkout.
 
+When the `node` on PATH is older than Node 24, `bun run dev` uses a newer Node of nvm, fnm, Volta, asdf,
+mise or Homebrew `node@N` for its commands, or stops with a message that tells you what to install. It
+does not change the system Node. On macOS, the development app and the test and smoke launches use
+`--use-mock-keychain`, so they never show a Keychain password prompt and never read the installed app's
+Keychain items; a development Tauri build and the Rust sidecar of a development app use test keys. Set
+`CODEBOT_DEV_SYSTEM_KEYCHAIN=1` to use the real Keychain in a development run.
+
 Check and test. These commands work the same on Windows, macOS and Linux. Run them one at a time,
 because each one uses much memory:
 

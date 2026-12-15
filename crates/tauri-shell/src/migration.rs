@@ -140,10 +140,11 @@ pub fn choose_user_data() -> Option<(PathBuf, Source)> {
     chosen
 }
 
-/// The options of the start's migration: in place, with a snapshot. The test mode never opens the system key store.
-fn options(data: PathBuf, test_mode: bool) -> Options {
+/// The options of the start's migration: in place, with a snapshot. The test mode and a development build
+/// (`shell::uses_test_keys`) never open the system key store.
+fn options(data: PathBuf, test_keys: bool) -> Options {
     let mut options = Options::in_place(data);
-    if test_mode {
+    if test_keys {
         options.keys = KeySource::Skip;
     }
     options
@@ -233,7 +234,7 @@ pub fn before_start(app: &AppHandle, data: PathBuf, start: Start) -> tauri::Resu
 /// Runs the migration on its own thread, then [`finish`]: at once when it ends within 1 s, else on the main thread
 /// after it ended, with the progress window shown meanwhile. `lock_ignored`: the run does not check the Electron lock.
 fn migrate_then_start(app: &AppHandle, data: PathBuf, lock_ignored: bool, start: Start) -> tauri::Result<()> {
-    let mut options = options(data.clone(), shell::test_mode());
+    let mut options = options(data.clone(), shell::uses_test_keys());
     options.ignore_electron_lock = lock_ignored;
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new().name("codebot-migrate".into()).spawn(move || {

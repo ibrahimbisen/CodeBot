@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 
 class FixtureProcessTimeout extends Error {}
 
@@ -31,6 +31,7 @@ try {
     join(projectRoot, "node_modules/.bin/electron"),
     [
       ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+      ...developmentKeychainArguments(),
       entry,
       `--fixture-root=${buildRoot}`,
       `--report-path=${reportPath}`,

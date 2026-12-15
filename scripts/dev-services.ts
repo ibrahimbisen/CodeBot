@@ -37,7 +37,7 @@ import {
   requireDevelopmentValues,
 } from "./development-environment";
 import { resolveDevelopmentAppDataRoot } from "./development-state-paths";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 import { resolvePackageBin } from "./package-bin";
 import { prepareDevelopmentEnvironment } from "./prepare-dev-environment";
 
@@ -140,7 +140,16 @@ export function createDevelopmentServiceSpec(
   return {
     name,
     executable: electronVite,
-    args: ["dev", "--watch", "--outDir", outputDirectory, "--entry", join(outputDirectory, "main", "start.js")],
+    args: [
+      "dev",
+      "--watch",
+      "--outDir",
+      outputDirectory,
+      "--entry",
+      join(outputDirectory, "main", "start.js"),
+      // electron-vite gives the arguments after `--` to Electron: no Keychain prompt on macOS.
+      ...electronArguments(developmentKeychainArguments(process.platform, childEnvironment)),
+    ],
     cwd: projectRoot,
     env: {
       ...childEnvironment,
@@ -157,6 +166,10 @@ export function createDevelopmentServiceSpec(
         (isTestClient ? "client" : childEnvironment.CODEBOT_DEV_TEST_CLIENT_ENABLED === "1" ? "host" : "none"),
     },
   };
+}
+
+function electronArguments(values: string[]): string[] {
+  return values.length === 0 ? [] : ["--", ...values];
 }
 
 export function createDevInstanceRecord(

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { isString } from "@codebot/contracts/runtime-values";
 import type { Logger } from "@codebot/logging";
 import { findAvailablePort } from "../dev-services";
-import { withoutElectronRuntimeFlags } from "../electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "../electron-spawn-env";
 import { withDevPortAllocation } from "./port-allocation";
 import { type DevStackRecord, removeDevStackRecord, writeDevStackRecord } from "./stack-registry";
 import { stopWindowsProcessTree } from "./windows-process-table";
@@ -95,7 +95,12 @@ export async function launchBenchApp(options: LaunchBenchAppOptions): Promise<Be
     const spawnTime = Date.now();
     const spawned = spawn(
       executable,
-      [`--inspect=127.0.0.1:${inspectorPort}`, ...(linuxCi ? ["--no-sandbox"] : []), projectRoot],
+      [
+        `--inspect=127.0.0.1:${inspectorPort}`,
+        ...(linuxCi ? ["--no-sandbox"] : []),
+        ...developmentKeychainArguments(),
+        projectRoot,
+      ],
       {
         cwd: projectRoot,
         detached: true,

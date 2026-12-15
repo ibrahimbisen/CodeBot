@@ -489,6 +489,7 @@ import { StatementTimings } from "./resource-summary";
 import { RoutineFeedServer } from "./routine-feed-server";
 import { clearRoutineHold, ROUTINE_HOLD_FILE, takeRoutineHold, writeRoutineHold } from "./routine-hold-file";
 import {
+  appUsesSystemKeyStore,
   attachRustBrowserEgress,
   getRustBridge,
   type RustVelmForApp,
@@ -2420,8 +2421,8 @@ export async function createApplicationServices({
   });
   // CODEBOT_RUST_RUNTIME (+ CODEBOT_RUST_CORE): plan chains and context budgets live in the Rust sidecar; null keeps the TS classes.
   const rustRuntime = await rustRuntimeForApp({
-    // The app itself: the sidecar may use the system key store (review W-11).
-    systemKeyStore: true,
+    // The packaged app itself: the sidecar may use the system key store (review W-11).
+    systemKeyStore: appUsesSystemKeyStore(app.isPackaged),
     logger: { info: (m) => logger.info(m), warn: (m) => logger.warn(m), error: (m) => logger.error(m) },
     app: { userData: app.getPath("userData"), appVersion: app.getVersion() },
   });

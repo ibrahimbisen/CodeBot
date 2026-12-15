@@ -204,6 +204,15 @@ export interface StartOptions extends LocateOptions {
   readonly systemKeyStore?: boolean;
 }
 
+/**
+ * Whether the app's sidecar may use the system key store: a packaged app, or a development run with
+ * `CODEBOT_DEV_SYSTEM_KEYCHAIN=1`. A development or test run otherwise never reads the installed app's Keychain item
+ * "OpenBot Code Safe Storage" and shows no Keychain prompt; its secrets stay with the TypeScript cipher.
+ */
+export function appUsesSystemKeyStore(packaged: boolean, environment: NodeJS.ProcessEnv = process.env): boolean {
+  return packaged || environment.CODEBOT_DEV_SYSTEM_KEYCHAIN === "1";
+}
+
 /** The arguments of the sidecar: `--system-key-store` only when the app itself starts it. */
 export function sidecarArguments(options: Pick<StartOptions, "systemKeyStore">): string[] {
   return options.systemKeyStore === true ? [SYSTEM_KEY_STORE_ARGUMENT] : [];

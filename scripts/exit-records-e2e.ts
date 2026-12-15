@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
-import { withoutElectronRuntimeFlags } from "./electron-spawn-env";
+import { developmentKeychainArguments, withoutElectronRuntimeFlags } from "./electron-spawn-env";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".codebot-build", "exit-records-e2e");
@@ -47,10 +47,14 @@ try {
 
   const readyFile = join(root, "ready.json");
   const log = openSync(join(OUT, "electron.log"), "w");
-  const app = spawn(electronPath, [bundle, `--user-data=${userData}`, `--ready-file=${readyFile}`], {
-    env: withoutElectronRuntimeFlags(process.env),
-    stdio: ["pipe", log, log],
-  });
+  const app = spawn(
+    electronPath,
+    [...developmentKeychainArguments(), bundle, `--user-data=${userData}`, `--ready-file=${readyFile}`],
+    {
+      env: withoutElectronRuntimeFlags(process.env),
+      stdio: ["pipe", log, log],
+    },
+  );
   child = app;
   closeSync(log);
   const exited = new Promise<number | null>((done) => app.once("exit", (code) => done(code)));
