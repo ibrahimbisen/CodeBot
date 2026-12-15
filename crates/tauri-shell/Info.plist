@@ -4,10 +4,15 @@
   Merged into the macOS bundle's Info.plist by the Tauri bundler. The usage texts are the ones of electron-builder.yml
   (mac.extendInfo), so the permission prompts read the same in both shells.
   CFBundleName and CFBundleDisplayName show the product name "CodeBot" in the menu bar and the Dock. The bundle file
-  name stays "OpenBot Code.app" (productName in tauri.release.conf.json): installed copies update in place at that path.
+  name is "CodeBot.app" (productName in tauri.release.conf.json). An installed "OpenBot Code.app" (the name before
+  2026-12-15) updates in place at its path, then renames itself at the next start (src/bundle_name.rs).
+  CFBundleIconName is the app icon of Assets.car (icons/Assets.car, made by scripts/compile-macos-icon.ts from
+  build/icon-production.icon); CFBundleIconFile (icon.icns) stays for the system parts that read it.
 -->
 <plist version="1.0">
   <dict>
+    <key>CFBundleIconName</key>
+    <string>Icon</string>
     <key>CFBundleDisplayName</key>
     <string>CodeBot</string>
     <key>CFBundleName</key>

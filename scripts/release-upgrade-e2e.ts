@@ -184,10 +184,15 @@ function previousTag(ageDays?: number): string {
   return `v${newest}`;
 }
 
-function artifactName(version: string): string {
-  if (target === "macos") return `OpenBot-Code-${version}-${process.arch === "arm64" ? "arm64" : "x64"}.zip`;
-  if (target === "windows") return `OpenBot-Code-${version}-x64.exe`;
-  return `OpenBot-Code-${version}-${target === "linux" ? "x86_64" : "arm64"}.AppImage`;
+/** The asset names of a release: "CodeBot-" since 2026-12-15, "OpenBot-Code-" before. */
+function artifactNames(version: string): string[] {
+  const suffix =
+    target === "macos"
+      ? `${version}-${process.arch === "arm64" ? "arm64" : "x64"}.zip`
+      : target === "windows"
+        ? `${version}-x64.exe`
+        : `${version}-${target === "linux" ? "x86_64" : "arm64"}.AppImage`;
+  return [`CodeBot-${suffix}`, `OpenBot-Code-${suffix}`];
 }
 
 async function sha256(path: string): Promise<string> {
@@ -197,7 +202,7 @@ async function sha256(path: string): Promise<string> {
 }
 
 async function downloadPrevious(tag: string, version: string): Promise<string> {
-  const name = artifactName(version);
+  const names = artifactNames(version);
   const directory = join(root, "download");
   await mkdir(directory);
   execFileSync(
@@ -210,13 +215,14 @@ async function downloadPrevious(tag: string, version: string): Promise<string> {
       REPOSITORY,
       "--dir",
       directory,
-      "--pattern",
-      name,
+      ...names.flatMap((name) => ["--pattern", name]),
       "--pattern",
       "SHA256SUMS.txt",
     ],
     { stdio: ["ignore", "ignore", "inherit"] },
   );
+  const name = names.find((candidate) => existsSync(join(directory, candidate)));
+  check(name, `${tag} has none of ${names.join(", ")}.`);
   const sums = await readFile(join(directory, "SHA256SUMS.txt"), "utf8");
   const expected = sums
     .split(/\r?\n/u)

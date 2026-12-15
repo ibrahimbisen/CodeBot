@@ -18,6 +18,8 @@ mod app_info;
 mod attachment_import;
 // The `browser` and `browserInput` channels: the agents' browser, its live view and the detached browser window.
 mod browser;
+// macOS: the move of an installed `OpenBot Code.app` to `CodeBot.app` at the start.
+mod bundle_name;
 // The colour sampler for the page's eyedropper (macOS).
 mod color_pick;
 // The renderer's IPC contract (generated table): kinds and server scopes of the channels.
@@ -484,9 +486,15 @@ fn main() {
     if let Some(child) = codebot_local_server::take_child() {
         std::process::exit(run_local_server_child(child, context.package_info()));
     }
+    // macOS: an installed `OpenBot Code.app` (the name before 2026-12-15) becomes `CodeBot.app`, and the app starts
+    // again from there. While the process has one thread, before the lock and the data folder.
+    let bundle_note = bundle_name::move_to_new_name();
     // First, while the process has one thread: the data folder (it can go into the environment).
     let chosen = migration::choose_user_data();
     init_logging();
+    if let Some(note) = bundle_note {
+        tracing::info!("{note}");
+    }
     let _ = STARTED.set(Instant::now());
     // Linux only, before GTK starts: XWayland for the windows above other apps (overlays).
     overlays::before_start(early_user_data(&context.config().identifier));

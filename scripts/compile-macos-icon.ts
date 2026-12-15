@@ -1,3 +1,15 @@
+// Makes the macOS app icon of the Tauri app from the Icon Composer document build/icon-production.icon. Mac only
+// (Xcode: actool, Icon Composer's ictool; swift, iconutil).
+//
+//   bun scripts/compile-macos-icon.ts
+//
+// Writes:
+//   crates/tauri-shell/icons/Assets.car   the app icon "Icon" (CFBundleIconName in crates/tauri-shell/Info.plist): the
+//                                         layered icon of macOS 26 and later, and flat images for macOS 13 to 15
+//   crates/tauri-shell/icons/icon.icns    the 10 sizes from 16x16 to 512x512@2x (CFBundleIconFile)
+//   build/icon-production.icns            the same file, for electron-builder
+// Each icns size is rendered at its own pixel size (sharp small sizes) on the macOS icon grid: the rounded square
+// is 824/1024 of the canvas, in the center, with the drop shadow of the template (scripts/macos-icon-frame.swift).
 import { execFileSync } from "node:child_process";
 import { copyFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,11 +18,11 @@ import { createCodeBotLogger } from "@codebot/logging";
 
 const logger = createCodeBotLogger("compile-macos-icon");
 const sourcePath = resolve("build/icon-production.icon");
-const catalogPath = resolve("build/macos/Assets.car");
-const icnsPath = resolve("build/icon-production.icns");
-const dockImagePath = resolve("build/icon-production-macos-safe-area.png");
-const DOCK_IMAGE_SIZE = 1600;
-const TILE_RATIO = 824 / 1024;
+const catalogPath = resolve("crates/tauri-shell/icons/Assets.car");
+const icnsPaths = [resolve("crates/tauri-shell/icons/icon.icns"), resolve("build/icon-production.icns")];
+const framePath = resolve("scripts/macos-icon-frame.swift");
+/** The margin of the macOS icon grid: 100 of 1024 on each side (an 824x824 rounded square). */
+const MARGIN_RATIO = 100 / 1024;
 const ICONSET_SIZES = [16, 32, 128, 256, 512] as const;
 const iconComposerTool = join(
   execFileSync("xcode-select", ["--print-path"], { encoding: "utf8" }).trim(),
@@ -22,11 +34,8 @@ try {
   const iconPath = join(workPath, "Icon.icon");
   await cp(sourcePath, iconPath, { recursive: true });
   await compileCatalog(iconPath);
-  renderWithSafeArea(iconPath, 1024, join(workPath, "icon-1024.png"));
-  await writeIcns(join(workPath, "icon-1024.png"));
-  renderWithSafeArea(iconPath, DOCK_IMAGE_SIZE, dockImagePath);
-  execFileSync(process.execPath, [resolve("scripts/generate-logo-color-icons.ts")], { stdio: "inherit" });
-  logger.info(`Wrote ${catalogPath}, ${icnsPath} and ${dockImagePath}`);
+  await writeIcns(iconPath);
+  logger.info(`Wrote ${catalogPath} and ${icnsPaths.join(", ")}`);
 } finally {
   await rm(workPath, { recursive: true, force: true });
 }
@@ -56,8 +65,9 @@ async function compileCatalog(iconPath: string): Promise<void> {
       "en",
       "--target-device",
       "mac",
+      // The app supports macOS 13 (minimumSystemVersion): actool then adds the flat images that it reads.
       "--minimum-deployment-target",
-      "26.0",
+      "13.0",
       "--platform",
       "macosx",
     ],
@@ -66,8 +76,8 @@ async function compileCatalog(iconPath: string): Promise<void> {
   await copyFile(join(outputPath, "Assets.car"), catalogPath);
 }
 
-function renderWithSafeArea(iconPath: string, size: number, outputPath: string): void {
-  const tileSize = String(Math.round(size * TILE_RATIO));
+/** The rounded square of the icon at `side` pixels, without margin. */
+function renderTile(iconPath: string, side: number, outputPath: string): void {
   execFileSync(
     iconComposerTool,
     [
@@ -80,28 +90,35 @@ function renderWithSafeArea(iconPath: string, size: number, outputPath: string):
       "--rendition",
       "Default",
       "--width",
-      tileSize,
+      String(side),
       "--height",
-      tileSize,
+      String(side),
       "--scale",
       "1",
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
-  execFileSync("sips", ["--padToHeightWidth", String(size), String(size), outputPath], { stdio: "ignore" });
 }
 
-async function writeIcns(masterPath: string): Promise<void> {
+async function writeIcns(iconPath: string): Promise<void> {
   const iconsetPath = join(workPath, "icon.iconset");
   await mkdir(iconsetPath);
   for (const size of ICONSET_SIZES) {
     for (const scale of [1, 2]) {
-      const pixels = String(size * scale);
+      const pixels = size * scale;
+      const side = pixels - 2 * Math.round(pixels * MARGIN_RATIO);
+      const tilePath = join(workPath, `tile-${pixels}.png`);
+      // Icon Composer draws its glass edge badly below about 60 pixels: those sizes are drawn 4 times larger and
+      // scaled down.
+      renderTile(iconPath, side < 60 ? side * 4 : side, tilePath);
       const name = scale === 1 ? `icon_${size}x${size}.png` : `icon_${size}x${size}@2x.png`;
-      execFileSync("sips", ["--resampleHeightWidth", pixels, pixels, masterPath, "--out", join(iconsetPath, name)], {
-        stdio: "ignore",
+      execFileSync("swift", [framePath, tilePath, String(pixels), String(side), join(iconsetPath, name)], {
+        stdio: "inherit",
       });
     }
   }
-  execFileSync("iconutil", ["--convert", "icns", "--output", icnsPath, iconsetPath]);
+  const [first, ...copies] = icnsPaths;
+  if (!first) throw new Error("No icns path.");
+  execFileSync("iconutil", ["--convert", "icns", "--output", first, iconsetPath]);
+  for (const copy of copies) await copyFile(first, copy);
 }

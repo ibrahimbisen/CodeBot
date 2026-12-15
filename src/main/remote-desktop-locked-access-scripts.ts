@@ -260,7 +260,7 @@ export function macElevatedCommand(script: string): string[] {
   const appleScriptText = `"${`/bin/sh -c ${shellText(script)}`.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
   return [
     "-e",
-    `do shell script ${appleScriptText} with prompt "OpenBot Code wants to let its remote desktop show the login screen." with administrator privileges`,
+    `do shell script ${appleScriptText} with prompt "CodeBot wants to let its remote desktop show the login screen." with administrator privileges`,
   ];
 }
 

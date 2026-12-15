@@ -66,7 +66,7 @@ check("The Linux target is an AppImage for x64 and arm64, named as the install s
   assert.ok(Array.isArray(targets));
   const appImage = targets.find((entry: { target?: string }) => entry.target === "AppImage");
   assert.deepEqual(appImage?.arch, ["x64", "arm64"]);
-  assert.equal(builder.artifactName, `OpenBot-Code-\${version}-\${arch}.\${ext}`);
+  assert.equal(builder.artifactName, `CodeBot-\${version}-\${arch}.\${ext}`);
   assert.equal(builder.productName, "OpenBot Code");
   assert.match(installScript, /CodeBot-\$version-\$architecture\.AppImage/u);
   assert.match(installScript, /latest-linux\.yml/u);

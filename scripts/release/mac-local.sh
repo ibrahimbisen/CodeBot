@@ -16,7 +16,7 @@
 # A second run waits for it and prints the holder. MAC_LOCAL_NO_WAIT=1 stops with exit code 75 instead. A lock of a
 # dead process is removed automatically. MAC_LOCAL_LOCK_TEST=<seconds> only takes the lock, sleeps and exits (test).
 #
-# The DMG (OpenBot-Code-<version>-arm64.dmg) is made from the signed app with hdiutil and signed with the same identity.
+# The DMG (CodeBot-<version>-arm64.dmg) is made from the signed app with hdiutil and signed with the same identity.
 # Everything lives in $OBC (default ~/OBC-Finish). To remove it all: scripts/release/mac-local.sh --clean --all
 # Signing: Developer ID Application, by SHA-1 identity (two certificates share the name). Signed only, not notarized
 # (same as CI today). The updater key is read from ~/.tauri here and goes only to the environment of `tauri build`.
@@ -329,23 +329,23 @@ else
       "${NICE[@]}" tauri build "${configs[@]}" --features updater --target aarch64-apple-darwin --bundles app
   )
   BUNDLE="$TARGET/app/aarch64-apple-darwin/release/bundle/macos"
-  APP="$BUNDLE/OpenBot Code.app"
+  APP="$BUNDLE/CodeBot.app"
 
   step "Package (ZIP, latest-mac.yml, tauri-latest.json, archive, sig)"
   (
     cd "$APP_SRC"
     bun scripts/package-tauri-mac.ts \
       --app "$APP" \
-      --updater-archive "$BUNDLE/OpenBot Code.app.tar.gz" \
+      --updater-archive "$BUNDLE/CodeBot.app.tar.gz" \
       --version "$version" \
       --notes "CodeBot v$version" \
       --out "$OUT"
   )
 
   step "DMG (drag to Applications, signed)"
-  DMG="$OUT/OpenBot-Code-$version-arm64.dmg"
+  DMG="$OUT/CodeBot-$version-arm64.dmg"
   stage="$WORK/dmg-stage"; rm -rf "$stage"; mkdir -p "$stage"
-  ditto "$APP" "$stage/OpenBot Code.app"
+  ditto "$APP" "$stage/CodeBot.app"
   ln -s /Applications "$stage/Applications"
   rm -f "$DMG"
   hdiutil create -quiet -volname "CodeBot" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$DMG"
@@ -373,7 +373,7 @@ else
   check "DMG codesign --verify --strict" codesign --verify --strict "$DMG"
   mnt="$WORK/dmg-mnt"; mkdir -p "$mnt"
   if hdiutil attach -readonly -nobrowse -noautoopen -quiet -mountpoint "$mnt" "$DMG" >/dev/null 2>&1; then
-    check "DMG app passes codesign --verify --deep --strict" codesign --verify --deep --strict "$mnt/OpenBot Code.app"
+    check "DMG app passes codesign --verify --deep --strict" codesign --verify --deep --strict "$mnt/CodeBot.app"
     [ -L "$mnt/Applications" ] && ok "DMG has the Applications link" || bad "DMG has no Applications link"
     hdiutil detach -quiet "$mnt" >/dev/null 2>&1 || hdiutil detach -force -quiet "$mnt" >/dev/null 2>&1 || true
   else
@@ -382,6 +382,12 @@ else
   rmdir "$mnt" 2>/dev/null || true
   [ -x "$APP/Contents/MacOS/velmd" ] && ok "velmd present" || bad "velmd missing in Contents/MacOS"
   [ -f "$APP/Contents/Resources/icon.icns" ] && ok "icon.icns present" || bad "icon.icns missing"
+  # The macOS 26 icon (Icon Composer, `CFBundleIconName`); older macOS versions use its flat images or icon.icns.
+  [ -f "$APP/Contents/Resources/Assets.car" ] && ok "Assets.car present" || bad "Assets.car missing"
+  iconutil -c iconset -o "$WORK/icon-check.iconset" "$APP/Contents/Resources/icon.icns" >/dev/null 2>&1 \
+    && [ "$(ls "$WORK/icon-check.iconset" | wc -l | tr -d ' ')" = "10" ] && ok "icon.icns has 10 sizes (16 to 1024)" \
+    || bad "icon.icns does not have the 10 sizes of the macOS icon"
+  rm -rf "$WORK/icon-check.iconset"
   cua="$APP/Contents/Resources/cua-driver/darwin/arm64/cua-driver"
   [ -x "$cua" ] && ok "Computer Use driver present" || bad "Computer Use driver missing in Contents/Resources/cua-driver"
   # It must keep the Cua AI signature (its own entitlements and hardened runtime), as in the Electron build.
@@ -393,6 +399,12 @@ else
     bad "Computer Use driver was re-signed or is unsigned"
   fi
   plist="$APP/Contents/Info.plist"
+  for key in CFBundleName CFBundleDisplayName; do
+    value="$(/usr/libexec/PlistBuddy -c "Print :$key" "$plist" 2>/dev/null || true)"
+    [ "$value" = "CodeBot" ] && ok "$key=CodeBot" || bad "$key=$value (want CodeBot)"
+  done
+  icon_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$plist" 2>/dev/null || true)"
+  [ "$icon_name" = "Icon" ] && ok "CFBundleIconName=Icon" || bad "CFBundleIconName=$icon_name (want Icon)"
   v1="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
   v2="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
   [ "$v1" = "$version" ] && ok "CFBundleShortVersionString=$v1" || bad "CFBundleShortVersionString=$v1 (want $version)"

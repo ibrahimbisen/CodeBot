@@ -61,8 +61,13 @@ a decision here fills a gap in the PRD or selects one of several possible design
   do nothing. Thus an upstream change that adds or moves a tracking call still merges, and nothing is
   sent. A test proves that the functions make no network request and no file write.
 
-- **D18. Visible name.** The owner decided on 2026-11-26 that the visible product name is
-  "CodeBot" (app name, window title, menus, about screen, installer names, i18n text). Internal
+- **D18. Visible name.** The visible product name is "CodeBot" (app name, window title, menus,
+  about screen, installer names, i18n text). The owner decided this on 2026-11-26; for a time the
+  visible name was "OpenBot Code". On 2026-12-15 the user decided again that the visible name is
+  "CodeBot" everywhere, also the macOS bundle (`CodeBot.app`) and the release file names
+  (`CodeBot-<version>-...`). An installed `OpenBot Code.app` renames itself at its first start after
+  the update (`crates/tauri-shell/src/bundle_name.rs`). The Keychain item "OpenBot Code Safe Storage",
+  the Windows install folder and other internal names stay. Internal
   identifiers stay `codebot`: package names, app ID `app.codebot.desktop`, scheme, code names and
   data folders. The display rename is one pass after the work packages merge, so build agents keep
   writing "CodeBot" until then. `check:branding` must then allow the exact visible name and still

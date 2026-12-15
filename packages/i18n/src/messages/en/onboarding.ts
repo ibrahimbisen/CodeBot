@@ -83,7 +83,7 @@ export const messages = defineMessages("onboarding", {
   "onboarding.choice.subscription": "Use my AI subscription",
   "onboarding.choice.subscriptionDetail": "ChatGPT, Claude, or Grok",
   "onboarding.choice.startFreeInstead": "Use free models instead",
-  "onboarding.signIn.title": "Sign in to OpenBot Code",
+  "onboarding.signIn.title": "Sign in to CodeBot",
   "onboarding.signIn.description":
     "Sign in or create an account. Then your computers find each other, and this computer shows on your other computers.",
   "onboarding.signIn.skip": "Continue without an account",

@@ -6,7 +6,7 @@ protocols:
     schemes:
       - codebot
 asar: true
-artifactName: OpenBot-Code-${version}-${arch}.${ext}
+artifactName: CodeBot-${version}-${arch}.${ext}
 electronUpdaterCompatibility: ">=2.16"
 electronFuses:
   resetAdHocDarwinSignature: true

@@ -67,8 +67,8 @@ function main(): void {
   });
   if (!values.dir || !values.version || !values.pubkey) fail("Usage: --dir <dir> --version <x.y.z> --pubkey <key>");
   const { dir, version, pubkey, repository } = values;
-  const archiveName = `OpenBot-Code-${version}-arm64.app.tar.gz`;
-  const zipName = `OpenBot-Code-${version}-arm64.zip`;
+  const archiveName = `CodeBot-${version}-arm64.app.tar.gz`;
+  const zipName = `CodeBot-${version}-arm64.zip`;
 
   const feed = JSON.parse(readFileSync(join(dir, "tauri-latest.json"), "utf8"));
   if (!isDynamicRecord(feed)) fail("tauri-latest.json is not an object.");

@@ -498,7 +498,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           NOTARIZED: ${{ steps.secrets.outputs.notarize }}
         run: |
-          app="target/aarch64-apple-darwin/release/bundle/macos/OpenBot Code.app"
+          app="target/aarch64-apple-darwin/release/bundle/macos/CodeBot.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           if [ "$NOTARIZED" = "true" ]; then
             spctl --assess --type execute --verbose=4 "$app"
@@ -515,8 +515,8 @@ jobs:
         run: |
           bundle="target/aarch64-apple-darwin/release/bundle/macos"
           bun scripts/package-tauri-mac.ts \
-            --app "$bundle/OpenBot Code.app" \
-            --updater-archive "$bundle/OpenBot Code.app.tar.gz" \
+            --app "$bundle/CodeBot.app" \
+            --updater-archive "$bundle/CodeBot.app.tar.gz" \
             --version "$VERSION" \
             --notes "CodeBot v$VERSION" \
             --out dist-tauri

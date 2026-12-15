@@ -29,10 +29,10 @@ describe("package-tauri-mac", () => {
       [
         "version: 1.2.34",
         "files:",
-        "  - url: OpenBot-Code-1.2.34-arm64.zip",
+        "  - url: CodeBot-1.2.34-arm64.zip",
         `    sha512: ${HELLO_SHA512}`,
         "    size: 5",
-        "path: OpenBot-Code-1.2.34-arm64.zip",
+        "path: CodeBot-1.2.34-arm64.zip",
         `sha512: ${HELLO_SHA512}`,
         "releaseDate: '2026-12-10T12:00:00.000Z'",
         "",
@@ -40,8 +40,8 @@ describe("package-tauri-mac", () => {
     );
     const manifest = readUpdateManifest(yml);
     expect(manifest.version).toBe("1.2.34");
-    expect(manifest.path).toBe("OpenBot-Code-1.2.34-arm64.zip");
-    expect(manifest.files).toEqual([{ url: "OpenBot-Code-1.2.34-arm64.zip", sha512: HELLO_SHA512, size: 5 }]);
+    expect(manifest.path).toBe("CodeBot-1.2.34-arm64.zip");
+    expect(manifest.files).toEqual([{ url: "CodeBot-1.2.34-arm64.zip", sha512: HELLO_SHA512, size: 5 }]);
     expect(manifest.releaseDate).toBe("2026-12-10T12:00:00.000Z");
   });
 
@@ -60,7 +60,7 @@ describe("package-tauri-mac", () => {
       platforms: {
         "darwin-aarch64": {
           signature: "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZw==",
-          url: "https://github.com/ibrahimbisen/CodeBot/releases/download/v1.2.34/OpenBot-Code-1.2.34-arm64.app.tar.gz",
+          url: "https://github.com/ibrahimbisen/CodeBot/releases/download/v1.2.34/CodeBot-1.2.34-arm64.app.tar.gz",
         },
       },
     });

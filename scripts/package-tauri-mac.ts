@@ -1,14 +1,14 @@
-// Packages a built, signed Tauri `OpenBot Code.app` for the release feeds:
+// Packages a built, signed Tauri `CodeBot.app` for the release feeds:
 //
-//   bun scripts/package-tauri-mac.ts --app <OpenBot Code.app> --version <x.y.z> --out <dir>
-//     [--updater-archive <OpenBot Code.app.tar.gz>] [--notes <text>] [--date <ISO time>] [--repository <owner/name>]
+//   bun scripts/package-tauri-mac.ts --app <CodeBot.app> --version <x.y.z> --out <dir>
+//     [--updater-archive <CodeBot.app.tar.gz>] [--notes <text>] [--date <ISO time>] [--repository <owner/name>]
 //
 // Writes into <dir>:
-//   OpenBot-Code-<version>-arm64.zip   `ditto -c -k --keepParent` of the .app (what electron-updater downloads and
+//   CodeBot-<version>-arm64.zip   `ditto -c -k --keepParent` of the .app (what electron-updater downloads and
 //                                      hands to Squirrel.Mac, so an installed Electron app can update to this one)
 //   latest-mac.yml                     electron-updater's feed for that ZIP (same fields as electron-builder writes)
 // and, with --updater-archive (the `.app.tar.gz` of `createUpdaterArtifacts`, with its `.sig` beside it):
-//   OpenBot-Code-<version>-arm64.app.tar.gz, ...app.tar.gz.sig
+//   CodeBot-<version>-arm64.app.tar.gz, ...app.tar.gz.sig
 //   tauri-latest.json                  the Tauri updater's feed (platform darwin-aarch64, url, signature)
 // File names have no spaces, as electron-builder's artifactName: GitHub changes spaces in asset names.
 import { spawnSync } from "node:child_process";
@@ -20,11 +20,11 @@ import { parseArgs } from "node:util";
 export const DEFAULT_REPOSITORY = "ibrahimbisen/CodeBot";
 
 export function zipName(version: string): string {
-  return `OpenBot-Code-${version}-arm64.zip`;
+  return `CodeBot-${version}-arm64.zip`;
 }
 
 export function archiveName(version: string): string {
-  return `OpenBot-Code-${version}-arm64.app.tar.gz`;
+  return `CodeBot-${version}-arm64.app.tar.gz`;
 }
 
 export function sha512Base64(bytes: Uint8Array): string {

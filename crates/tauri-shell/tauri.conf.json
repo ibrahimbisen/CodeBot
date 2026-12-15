@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OpenBot Code Spike",
+  "productName": "CodeBot Spike",
   "version": "../../package.json",
   "identifier": "dev.codebot.tauri-spike",
   "build": {
