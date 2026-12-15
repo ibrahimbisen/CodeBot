@@ -15,7 +15,13 @@ import {
 } from "./velm-embed-protocol";
 import { connectVelmFrame, type VelmFrameBridge, type VelmFrameError, type VelmFrameListener } from "./velm-frame";
 import type { VelmGpuSupport, VelmHost, VelmHostStatus, VelmLiveConnection, VelmPort } from "./velm-port";
-import { provideVelmFlush, takeVelmBoardRequest, velmBoardRequest } from "./velm-requests";
+import {
+  provideVelmFlush,
+  takeVelmBoardRequest,
+  takeVelmCommandRequest,
+  velmBoardRequest,
+  velmCommandRequest,
+} from "./velm-requests";
 import {
   provideVelmSettings,
   publishVelmSettings,
@@ -248,6 +254,8 @@ export function createVelmSession(port: VelmPort, shown: () => boolean, options:
     if (!live || !bridge) return;
     const id = takeVelmBoardRequest();
     if (id !== null) bridge.openBoard(id);
+    const command = takeVelmCommandRequest();
+    if (command !== null) bridge.runCommand(command);
   };
 
   const endPresentation = () => {
@@ -522,6 +530,10 @@ export function createVelmSession(port: VelmPort, shown: () => boolean, options:
   };
 
   createEffect(velmBoardRequest, (request) => {
+    if (request !== null) deliverRequest();
+  });
+
+  createEffect(velmCommandRequest, (request) => {
     if (request !== null) deliverRequest();
   });
 

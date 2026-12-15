@@ -1,4 +1,5 @@
 import { createSignal, untrack } from "solid-js";
+import type { VelmHostCommand } from "./velm-embed-protocol";
 import type { VelmHost, VelmHostStatus } from "./velm-port";
 
 interface VelmBoardRequest {
@@ -14,8 +15,22 @@ let requestCount = 0;
 let lastRequest: { readonly id: string; readonly at: number } | null = null;
 let activeFlush: (() => Promise<boolean>) | null = null;
 
+const [commandRequest, setCommandRequest] = createSignal<VelmHostCommand | null>(null);
+
 export const velmHostStatus = hostStatus;
 export const velmBoardRequest = boardRequest;
+export const velmCommandRequest = commandRequest;
+
+export function requestVelmCommand(id: VelmHostCommand): void {
+  setCommandRequest(id);
+}
+
+export function takeVelmCommandRequest(): VelmHostCommand | null {
+  const request = untrack(commandRequest);
+  if (request === null) return null;
+  setCommandRequest(null);
+  return request;
+}
 
 export function requestVelmBoard(id: string): void {
   const now = Date.now();

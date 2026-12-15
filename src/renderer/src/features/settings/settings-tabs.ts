@@ -164,7 +164,7 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     titleKey: "velm.title",
     descriptionKey: "velm.settings.description",
     icon: Shapes,
-    rows: [],
+    rows: [{ titleKey: "velm.settings.importMiro.title", descriptionKey: "velm.settings.importMiro.description" }],
   },
   {
     value: "profile",

@@ -107,6 +107,7 @@ const VELM_HOST_COMMANDS = [
   "KeyboardShortcuts",
   "Documentation",
   "About",
+  "ImportFromMiro",
 ] as const;
 
 export type VelmHostCommand = (typeof VELM_HOST_COMMANDS)[number];
