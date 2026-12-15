@@ -1,5 +1,6 @@
 //! The account service address (`account-service-settings.ts`): `<userData>/codebot-account-service-v1.json` with
-//! `{"url": <origin> | null}`, or the fixed address of the environment variable `CODEBOT_AUTH_API_URL`.
+//! `{"url": <origin> | null}`, or the fixed address of the environment variable `CODEBOT_AUTH_API_URL`. No saved
+//! address (no file, or `null`) is the built-in [`DEFAULT_URL`].
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -10,6 +11,8 @@ use crate::texts;
 
 pub const ACCOUNT_SERVICE_FILE: &str = "codebot-account-service-v1.json";
 pub const ENVIRONMENT_VARIABLE: &str = "CODEBOT_AUTH_API_URL";
+/// The built-in account service (`DEFAULT_ACCOUNT_SERVICE_URL` of the contracts).
+pub const DEFAULT_URL: &str = "https://account.bisencloud.com";
 
 /// `normalizeAccountServiceUrl`: https, or http to this computer; no path, query, fragment or user name. The origin.
 pub fn normalize_url(value: &str) -> Result<String, String> {
@@ -80,17 +83,20 @@ impl SettingsStore {
         let temporary = PathBuf::from(temporary);
         std::fs::write(&temporary, json!({ "url": url }).to_string()).map_err(|error| node_fs_error(&error, "open", &temporary))?;
         std::fs::rename(&temporary, &self.path).map_err(|error| node_rename_error(&error, &temporary, &self.path))?;
-        Ok(json!({ "url": url, "fixedByEnvironment": false }))
+        Ok(json!({ "url": url.unwrap_or_else(|| DEFAULT_URL.to_owned()), "fixedByEnvironment": false }))
     }
 }
 
+/// The saved address, else [`DEFAULT_URL`].
 fn read_stored_url(path: &Path) -> Value {
-    let Ok(bytes) = std::fs::read(path) else { return Value::Null };
-    let Ok(parsed) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)) else { return Value::Null };
-    match parsed.get("url").and_then(Value::as_str).filter(|_| parsed.is_object()) {
-        Some(url) => normalize_url(url).map_or(Value::Null, Value::String),
-        None => Value::Null,
-    }
+    Value::String(saved_url(path).unwrap_or_else(|| DEFAULT_URL.to_owned()))
+}
+
+fn saved_url(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let parsed = serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)).ok()?;
+    let url = parsed.get("url").and_then(Value::as_str).filter(|_| parsed.is_object())?;
+    normalize_url(url).ok()
 }
 
 /// Node's text of a failed file call (`ENOENT: no such file or directory, open '<path>'`).
@@ -140,14 +146,15 @@ mod tests {
     fn the_file_and_the_environment() {
         let folder = tempfile::tempdir().unwrap();
         let store = SettingsStore::in_folder(folder.path(), None);
-        assert_eq!(store.read().unwrap(), json!({ "url": null, "fixedByEnvironment": false }));
+        assert_eq!(store.read().unwrap(), json!({ "url": DEFAULT_URL, "fixedByEnvironment": false }));
         assert_eq!(store.write(Some("https://a.example/")).unwrap(), json!({ "url": "https://a.example", "fixedByEnvironment": false }));
         assert_eq!(std::fs::read_to_string(store.path()).unwrap(), r#"{"url":"https://a.example"}"#);
         assert_eq!(store.url().unwrap().as_deref(), Some("https://a.example"));
-        assert_eq!(store.write(Some("  ")).unwrap()["url"], Value::Null);
+        assert_eq!(store.write(Some("  ")).unwrap()["url"], DEFAULT_URL);
+        assert_eq!(std::fs::read_to_string(store.path()).unwrap(), r#"{"url":null}"#);
         assert_eq!(store.write(Some("ftp://x")).unwrap_err(), texts::ACCOUNT_SERVICE_URL_INVALID);
         std::fs::write(store.path(), r#"{"url":"http://a.example"}"#).unwrap();
-        assert_eq!(store.read().unwrap()["url"], Value::Null);
+        assert_eq!(store.read().unwrap()["url"], DEFAULT_URL);
         let fixed = SettingsStore::in_folder(folder.path(), Some(" https://env.example "));
         assert_eq!(fixed.read().unwrap(), json!({ "url": "https://env.example", "fixedByEnvironment": true }));
         assert_eq!(fixed.write(None).unwrap_err(), texts::ACCOUNT_SERVICE_FIXED);

@@ -169,8 +169,8 @@ async fn signed_out_calls_fail_as_in_electron() {
 async fn the_service_address_is_stored_and_changes_the_account() {
     let mut setup = setup(None).await;
     let settings = setup.shell.call("auth:get-service-settings", Value::Null).await;
-    assert_eq!(settings["result"], json!({ "url": null, "fixedByEnvironment": false }));
-    assert_eq!(setup.shell.call("auth:sign-in", Value::Null).await["result"]["issue"]["code"], "account_service_not_configured");
+    assert_eq!(settings["result"], json!({ "url": codebot_account::settings::DEFAULT_URL, "fixedByEnvironment": false }));
+    assert!(setup.account.central_auth().is_configured());
     let invalid = setup.shell.call("auth:set-service-url", json!("http://api.example.com")).await;
     assert_eq!(error(&invalid).0, texts::ACCOUNT_SERVICE_URL_INVALID);
     let saved = setup.shell.call("auth:set-service-url", json!("https://api.example.com/")).await;
@@ -180,8 +180,11 @@ async fn the_service_address_is_stored_and_changes_the_account() {
     assert!(setup.account.central_auth().is_configured());
     assert_eq!(setup.account.central_auth().resolve_api_url("/x").unwrap(), "https://api.example.com/x");
     let cleared = setup.shell.call("auth:set-service-url", Value::Null).await;
-    assert_eq!(cleared["result"], json!({ "url": null, "fixedByEnvironment": false }));
-    assert!(!setup.account.central_auth().is_configured());
+    assert_eq!(cleared["result"], json!({ "url": codebot_account::settings::DEFAULT_URL, "fixedByEnvironment": false }));
+    assert_eq!(
+        setup.account.central_auth().resolve_api_url("/x").unwrap(),
+        format!("{}/x", codebot_account::settings::DEFAULT_URL)
+    );
     let fixed = self::setup(Some("https://env.example.com")).await;
     assert_eq!(fixed.account.settings().read().unwrap(), json!({ "url": "https://env.example.com", "fixedByEnvironment": true }));
 }

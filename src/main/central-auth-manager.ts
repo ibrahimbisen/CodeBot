@@ -1703,7 +1703,7 @@ export class CentralAuthManager extends EventEmitter<CentralAuthEvents> {
       logger.warn("The stored account session was not read: secure storage is unavailable.");
     }
     if (!this.#sessionToken) {
-      yield* this.#startupRequestEffect("/health/live", { method: "GET" }, decodeRecordHealth);
+      // Without a session the start does not wait for the service: every app has the built-in service.
       return this.#setState(
         keyringChanged ? { status: "signed_out", reason: "keyring_changed" } : { status: "signed_out" },
       );

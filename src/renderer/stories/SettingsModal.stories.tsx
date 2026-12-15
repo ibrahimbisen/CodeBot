@@ -1,11 +1,12 @@
-import type {
-  AccountServiceCheck,
-  AvatarImageInput,
-  CentralAuthState,
-  CentralAuthUser,
-  MobileConnectedDevice,
-  ServerSummary,
-  UpdateStatus,
+import {
+  type AccountServiceCheck,
+  type AvatarImageInput,
+  type CentralAuthState,
+  type CentralAuthUser,
+  DEFAULT_ACCOUNT_SERVICE_URL,
+  type MobileConnectedDevice,
+  type ServerSummary,
+  type UpdateStatus,
 } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 import { Button, Toaster, toast } from "@codebot/ui";
@@ -83,9 +84,9 @@ function storyInitialUpdateStatus(props: {
   return storyUpdateStatus;
 }
 
-type AccountServiceStoryState = "empty" | "checking" | "error" | "found" | "waiting" | "signedIn";
+type AccountServiceStoryState = "default" | "custom" | "checking" | "error" | "found" | "waiting" | "signedIn";
 
-const STORY_SERVICE_URL = "https://account.example.com";
+const STORY_CUSTOM_SERVICE_URL = "https://account.example.com";
 const STORY_SIGN_IN_DELAY_MS = 2_500;
 const STORY_CHECK_DELAY_MS = 900;
 
@@ -107,14 +108,16 @@ function storyInitialServiceState(story: AccountServiceStoryState): CentralAuthS
 
 function createStoryAccountService(story: AccountServiceStoryState): () => AccountServiceModel {
   const [state, setState] = createSignal<CentralAuthState>(storyInitialServiceState(story));
-  const [url, setUrl] = createSignal<string | null>(story === "empty" ? null : STORY_SERVICE_URL);
+  const [url, setUrl] = createSignal<string>(
+    story === "custom" ? STORY_CUSTOM_SERVICE_URL : DEFAULT_ACCOUNT_SERVICE_URL,
+  );
   let signInTimer: number | undefined;
   onCleanup(() => window.clearTimeout(signInTimer));
   return () => ({
     state: state(),
     settings: { url: url(), fixedByEnvironment: false },
     onSaveUrl: async (next) => {
-      setUrl(next);
+      setUrl(next ?? DEFAULT_ACCOUNT_SERVICE_URL);
     },
     onCheckUrl: (address) => storyServiceCheck(story, address),
     onSignIn: async () => {
@@ -370,8 +373,12 @@ export const Profile: Story = {
   render: () => <SettingsModalStory initialOpen initialTab="profile" />,
 };
 
-export const AccountServiceEmpty: Story = {
-  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="empty" />,
+export const AccountServiceDefault: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="default" />,
+};
+
+export const AccountServiceCustom: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" accountService="custom" />,
 };
 
 export const AccountServiceChecking: Story = {

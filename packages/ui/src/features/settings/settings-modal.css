@@ -688,6 +688,13 @@
   color: var(--codebot-text-muted);
 }
 
+.account-service-server {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--codebot-space-2);
+}
+
 .account-service-status {
   display: inline-flex;
   flex-wrap: wrap;

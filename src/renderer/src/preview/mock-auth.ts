@@ -1,10 +1,11 @@
-import type {
-  AccountSession,
-  CentralAuthState,
-  CentralAuthUser,
-  CodeBotDesktopApi,
-  CompanySignInSettings,
-  MobileConnectLink,
+import {
+  type AccountSession,
+  type CentralAuthState,
+  type CentralAuthUser,
+  type CodeBotDesktopApi,
+  type CompanySignInSettings,
+  DEFAULT_ACCOUNT_SERVICE_URL,
+  type MobileConnectLink,
 } from "@codebot/contracts/ipc";
 import type { OwnerTransfer } from "@codebot/contracts/owner-transfer";
 import { sourceText } from "@codebot/i18n/source";
@@ -27,7 +28,7 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
   };
   let authState = clone<CentralAuthState>(options.authState ?? defaultAuthState);
   let mobileConnectLink: MobileConnectLink | null = null;
-  let serviceUrl: string | null = "https://account.example.com";
+  let serviceUrl: string = DEFAULT_ACCOUNT_SERVICE_URL;
   let accountSessions: AccountSession[] = [
     {
       sessionId: "22222222-2222-4222-8222-222222222222",
@@ -96,7 +97,7 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
     },
     getServiceSettings: async () => ({ url: serviceUrl, fixedByEnvironment: false }),
     setServiceUrl: async (url) => {
-      serviceUrl = url;
+      serviceUrl = url ?? DEFAULT_ACCOUNT_SERVICE_URL;
       return { url: serviceUrl, fixedByEnvironment: false };
     },
     checkServiceUrl: async (input) => {

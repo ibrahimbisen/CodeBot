@@ -277,6 +277,9 @@ export function decodeTestCompanySignInResult(value: unknown): TestCompanySignIn
   return { email: requiredString(decodeRecord(value, "company sign-in test"), "email") };
 }
 
+/** The built-in account service: the address when no other address is saved (Rust `settings::DEFAULT_URL`). */
+export const DEFAULT_ACCOUNT_SERVICE_URL = "https://account.bisencloud.com";
+
 export interface AccountServiceSettings {
   url: string | null;
   fixedByEnvironment: boolean;

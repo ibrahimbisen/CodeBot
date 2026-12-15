@@ -184,16 +184,17 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        // No account service address (Electron's `account-service-settings.ts`): signed out, nothing is fetched.
+        // The built-in account service address and no stored session: signed out at once, nothing is fetched.
         assert_eq!(state, json!({ "status": "signed_out" }));
         assert_eq!(shared.get_state().await.unwrap(), state, "services.account() is the installed account");
         assert!(!shared.has_session().await);
         let frame = json!({ "id": 99, "method": "auth:get-service-settings", "params": null });
         client_write.write_all(format!("{frame}\n").as_bytes()).await.unwrap();
         let reply = next(&mut lines).await;
-        assert_eq!(reply["result"], json!({ "url": null, "fixedByEnvironment": false }), "{reply}");
+        assert_eq!(reply["result"], json!({ "url": codebot_account::settings::DEFAULT_URL, "fixedByEnvironment": false }), "{reply}");
+        let settled: Vec<String> = order.lock().unwrap().iter().filter(|line| !line.contains(r#""loading""#)).cloned().collect();
         assert_eq!(
-            *order.lock().unwrap(),
+            settled,
             [r#"changed {"status":"signed_out"}"#.to_owned(), r#"window {"status":"signed_out"}"#.to_owned()],
             "forwardCentralAuth: the services first, then the windows"
         );

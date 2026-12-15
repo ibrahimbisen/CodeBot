@@ -757,8 +757,9 @@ impl CentralAuth {
             tracing::warn!(target: "central-auth", "The stored account session was not read: secure storage is unavailable.");
         }
         let token = self.shared().session_token.clone();
+        // Without a session the start does not wait for the service: the app works signed out, and the sign-in
+        // reports an unreachable service. Every app has the built-in service, so an offline start must not wait.
         let Some(token) = token else {
-            self.startup_request("/health/live", None, records::decode_health).await?;
             let state = if keyring_changed {
                 json!({ "status": "signed_out", "reason": "keyring_changed" })
             } else {

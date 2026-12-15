@@ -1,6 +1,10 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AccountServiceCheck, AccountServiceSettings } from "@codebot/contracts/ipc";
+import {
+  type AccountServiceCheck,
+  type AccountServiceSettings,
+  DEFAULT_ACCOUNT_SERVICE_URL,
+} from "@codebot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord, isString } from "@codebot/contracts/runtime-values";
 import { sourceText } from "@codebot/i18n/source";
 
@@ -68,13 +72,13 @@ export async function checkAccountService(input: string, fetcher: AccountService
   throw new Error(sourceText("error.auth.accountServiceNotFound"));
 }
 
-function readStoredUrl(path: string): string | null {
+function readStoredUrl(path: string): string {
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8"));
-    if (!isDynamicRecord(parsed) || !isString(parsed.url)) return null;
+    if (!isDynamicRecord(parsed) || !isString(parsed.url)) return DEFAULT_ACCOUNT_SERVICE_URL;
     return normalizeAccountServiceUrl(parsed.url);
   } catch {
-    return null;
+    return DEFAULT_ACCOUNT_SERVICE_URL;
   }
 }
 
@@ -100,6 +104,6 @@ export class AccountServiceSettingsStore {
     const temporary = `${this.#path}.tmp`;
     writeFileSync(temporary, JSON.stringify({ url }), "utf8");
     renameSync(temporary, this.#path);
-    return { url, fixedByEnvironment: false };
+    return { url: url ?? DEFAULT_ACCOUNT_SERVICE_URL, fixedByEnvironment: false };
   }
 }

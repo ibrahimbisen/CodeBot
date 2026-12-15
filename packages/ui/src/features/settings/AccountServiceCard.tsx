@@ -1,4 +1,9 @@
-import type { AccountServiceCheck, AccountServiceSettings, CentralAuthState } from "@codebot/contracts/ipc";
+import {
+  type AccountServiceCheck,
+  type AccountServiceSettings,
+  type CentralAuthState,
+  DEFAULT_ACCOUNT_SERVICE_URL,
+} from "@codebot/contracts/ipc";
 import {
   Badge,
   Button,
@@ -31,9 +36,9 @@ interface AccountServiceCardProps {
 
 type ServerCheck =
   | { phase: "idle" }
-  | { phase: "checking"; address: string }
-  | { phase: "found"; address: string; result: AccountServiceCheck }
-  | { phase: "failed"; address: string; message: string };
+  | { phase: "checking"; url: string }
+  | { phase: "found"; url: string; result: AccountServiceCheck }
+  | { phase: "failed"; url: string; message: string };
 
 type FailureKey = "account.service.saveFailed" | "account.service.signInFailed" | "account.menu.signOutFailed";
 
@@ -46,25 +51,26 @@ function addressOf(url: string | null): string {
 
 export function AccountServiceCard(props: AccountServiceCardProps) {
   const { t, errorMessage } = useText();
+  const [editing, setEditing] = createSignal(false);
   const [address, setAddress] = createSignal("");
+  const [editProblem, setEditProblem] = createSignal<string | null>(null);
   const [check, setCheck] = createSignal<ServerCheck>({ phase: "idle" });
   const [busy, setBusy] = createSignal(false);
   const [problem, setProblem] = createSignal<string | null>(null);
   let addressInput: HTMLInputElement | undefined;
   let checkGeneration = 0;
 
-  const savedUrl = () => props.model.settings?.url ?? null;
+  const serverUrl = () => props.model.settings?.url ?? DEFAULT_ACCOUNT_SERVICE_URL;
   const fixed = () => props.model.settings?.fixedByEnvironment === true;
   const signedIn = () => props.model.state.status === "signed_in";
   const waiting = () => props.model.state.status === "browser_sign_in" && props.model.state.issue === undefined;
-  const typed = () => address().trim();
   const issue = () => {
     const state = props.model.state;
     return state.status === "browser_sign_in" || state.status === "error" ? state.issue : undefined;
   };
   const currentCheck = (): ServerCheck => {
     const value = check();
-    return value.phase === "idle" || value.address === typed() ? value : { phase: "idle" };
+    return value.phase === "idle" || value.url === serverUrl() ? value : { phase: "idle" };
   };
   const checking = () => currentCheck().phase === "checking";
   const found = () => {
@@ -75,38 +81,31 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
     const value = currentCheck();
     return value.phase === "failed" ? value.message : null;
   };
+  const providerName = () => found()?.providerName ?? null;
   const signedInUser = () => {
     const state = props.model.state;
     if (state.status !== "signed_in") return "";
     return state.user.name?.trim() || state.user.email;
   };
-  const connectBlockedReason = () => (typed() === "" ? t("account.service.connectNeedsAddress") : null);
 
   createEffect(
-    () => savedUrl(),
+    () => (signedIn() || props.model.settings === null ? null : serverUrl()),
     (url) => {
-      setAddress(addressOf(url));
+      if (url !== null && currentCheck().phase === "idle") void verify(url);
     },
   );
 
-  createEffect(
-    () => (signedIn() ? null : savedUrl()),
-    (url) => {
-      if (url !== null && check().phase === "idle") void verify(addressOf(url));
-    },
-  );
-
-  async function verify(input: string): Promise<AccountServiceCheck | null> {
+  async function verify(url: string): Promise<AccountServiceCheck | null> {
     const generation = ++checkGeneration;
-    setCheck({ phase: "checking", address: input });
+    setCheck({ phase: "checking", url });
     try {
-      const result = await props.model.onCheckUrl(input);
+      const result = await props.model.onCheckUrl(addressOf(url));
       if (generation !== checkGeneration) return null;
-      setCheck({ phase: "found", address: input, result });
+      setCheck({ phase: "found", url, result });
       return result;
     } catch (cause) {
       if (generation === checkGeneration) {
-        setCheck({ phase: "failed", address: input, message: errorMessage(cause, t("account.service.checkFailed")) });
+        setCheck({ phase: "failed", url, message: errorMessage(cause, t("account.service.checkFailed")) });
       }
       return null;
     }
@@ -122,18 +121,49 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
     }
   }
 
-  async function connect() {
-    const input = typed();
-    if (busy() || input === "") return;
+  async function signIn() {
+    if (busy()) return;
     setBusy(true);
     setProblem(null);
-    const result = found() ?? (await verify(input));
-    if (result !== null) {
-      const saved =
-        fixed() || result.url === savedUrl()
-          ? true
-          : await attempt(() => props.model.onSaveUrl(result.url), "account.service.saveFailed");
-      if (saved) await attempt(props.model.onSignIn, "account.service.signInFailed");
+    const result = found() ?? (await verify(serverUrl()));
+    if (result !== null) await attempt(props.model.onSignIn, "account.service.signInFailed");
+    setBusy(false);
+  }
+
+  function openEditor() {
+    setAddress(addressOf(serverUrl()));
+    setEditProblem(null);
+    setProblem(null);
+    setEditing(true);
+    queueMicrotask(() => addressInput?.focus());
+  }
+
+  function closeEditor() {
+    setEditing(false);
+    setEditProblem(null);
+  }
+
+  async function saveAddress(next: string | null) {
+    if (busy()) return;
+    setBusy(true);
+    setEditProblem(null);
+    let url: string | null = null;
+    if (next !== null) {
+      try {
+        url = (await props.model.onCheckUrl(next)).url;
+      } catch (cause) {
+        setEditProblem(errorMessage(cause, t("account.service.checkFailed")));
+        setBusy(false);
+        return;
+      }
+    }
+    try {
+      await props.model.onSaveUrl(url);
+      checkGeneration += 1;
+      setCheck({ phase: "idle" });
+      setEditing(false);
+    } catch (cause) {
+      setEditProblem(errorMessage(cause, t("account.service.saveFailed")));
     }
     setBusy(false);
   }
@@ -144,20 +174,13 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
     setProblem(null);
     const done = await attempt(onSignOut, "account.menu.signOutFailed");
     setBusy(false);
-    if (!done || !changeServer) return;
-    checkGeneration += 1;
-    setCheck({ phase: "idle" });
-    setAddress("");
-    queueMicrotask(() => addressInput?.focus());
+    if (done && changeServer) openEditor();
   }
 
-  const connectLabel = () => {
+  const signInLabel = () => {
     if (checking()) return t("account.service.checking");
-    const result = found();
-    if (result === null) return t("account.service.connect");
-    return result.providerName === null
-      ? t("account.service.signIn.action")
-      : t("account.service.signIn.provider", { provider: result.providerName });
+    const provider = providerName();
+    return provider === null ? t("account.service.signIn.action") : t("account.service.signIn.provider", { provider });
   };
 
   const errorText = (message: string) => (
@@ -177,7 +200,7 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
                 <ItemTitle>
                   <span class="account-service-status">
                     <Badge variant="success-light">{t("account.service.connected.badge")}</Badge>
-                    {t("account.service.connected.title", { host: addressOf(savedUrl()) })}
+                    {t("account.service.connected.title", { host: addressOf(serverUrl()) })}
                   </span>
                 </ItemTitle>
                 <ItemDescription>
@@ -212,43 +235,31 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
             </Item>
           }
         >
-          <Item data-settings-row="account.service.address.title">
+          <Item data-settings-row="account.service.server">
             <ItemContent>
-              <ItemTitle>{t("account.service.address.title")}</ItemTitle>
-              <Input
-                ref={(element) => {
-                  addressInput = element;
-                }}
-                class="account-service-address"
-                type="text"
-                inputmode="url"
-                size="sm"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck={false}
-                aria-label={t("account.service.address.title")}
-                placeholder={t("account.service.address.placeholder")}
-                value={address()}
-                disabled={fixed() || waiting()}
-                onInput={(event) => {
-                  setAddress(event.currentTarget.value);
-                  setProblem(null);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void connect();
-                }}
-              />
+              <ItemTitle>
+                <span class="account-service-server">
+                  <span>{t("account.service.server", { host: addressOf(serverUrl()) })}</span>
+                  <Show when={!fixed() && !editing() && !waiting()}>
+                    <Button variant="link" size="xs" disabled={busy()} onClick={openEditor}>
+                      {t("account.service.change")}
+                    </Button>
+                  </Show>
+                </span>
+              </ItemTitle>
               <Switch
                 fallback={
                   <ItemDescription>
-                    {fixed()
-                      ? t("account.service.address.fixed")
-                      : (connectBlockedReason() ?? t("account.service.address.description"))}
+                    {fixed() ? t("account.service.address.fixed") : t("account.service.signIn.description")}
                   </ItemDescription>
                 }
               >
                 <Match when={waiting()}>
-                  <ItemDescription>{t("account.service.signIn.waiting")}</ItemDescription>
+                  <ItemDescription aria-live="polite">
+                    {providerName() === null
+                      ? t("account.service.signIn.waiting")
+                      : t("account.service.signIn.waitingProvider", { provider: providerName() ?? "" })}
+                  </ItemDescription>
                 </Match>
                 <Match when={checking()}>
                   <ItemDescription aria-live="polite">{t("account.service.checkingStatus")}</ItemDescription>
@@ -274,18 +285,34 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
               <Show
                 when={waiting()}
                 fallback={
-                  <Button
-                    size="sm"
-                    disabled={busy() || checking() || connectBlockedReason() !== null}
-                    title={connectBlockedReason() ?? undefined}
-                    onClick={() => void connect()}
+                  <Show
+                    when={failure() === null}
+                    fallback={
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy() || editing()}
+                        onClick={() => void verify(serverUrl())}
+                      >
+                        {t("account.service.tryAgain")}
+                      </Button>
+                    }
                   >
-                    {connectLabel()}
-                  </Button>
+                    <Button size="sm" disabled={busy() || checking() || editing()} onClick={() => void signIn()}>
+                      {signInLabel()}
+                    </Button>
+                  </Show>
                 }
               >
                 <Button
                   variant="outline"
+                  size="sm"
+                  onClick={() => void attempt(props.model.onSignIn, "account.service.signInFailed")}
+                >
+                  {t("account.service.signIn.openAgain")}
+                </Button>
+                <Button
+                  variant="ghost"
                   size="sm"
                   onClick={() => void attempt(props.model.onCancelSignIn, "account.service.signInFailed")}
                 >
@@ -294,6 +321,68 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
               </Show>
             </ItemActions>
           </Item>
+          <Show when={editing()}>
+            <Item data-settings-row="account.service.address.title">
+              <ItemContent>
+                <ItemTitle>{t("account.service.address.title")}</ItemTitle>
+                <Input
+                  ref={(element) => {
+                    addressInput = element;
+                  }}
+                  class="account-service-address"
+                  type="text"
+                  inputmode="url"
+                  size="sm"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck={false}
+                  aria-label={t("account.service.address.title")}
+                  placeholder={t("account.service.address.placeholder")}
+                  value={address()}
+                  disabled={busy()}
+                  onInput={(event) => {
+                    setAddress(event.currentTarget.value);
+                    setEditProblem(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && address().trim() !== "") void saveAddress(address());
+                  }}
+                />
+                <Show
+                  when={editProblem()}
+                  fallback={
+                    <ItemDescription aria-live="polite">
+                      {busy() ? t("account.service.checkingStatus") : t("account.service.address.description")}
+                    </ItemDescription>
+                  }
+                >
+                  {(message) => errorText(message())}
+                </Show>
+              </ItemContent>
+              <ItemActions>
+                <Button
+                  size="sm"
+                  disabled={busy() || address().trim() === ""}
+                  title={address().trim() === "" ? t("account.service.connectNeedsAddress") : undefined}
+                  onClick={() => void saveAddress(address())}
+                >
+                  {t("account.service.save")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy() || serverUrl() === DEFAULT_ACCOUNT_SERVICE_URL}
+                  title={addressOf(DEFAULT_ACCOUNT_SERVICE_URL)}
+                  onClick={() => void saveAddress(null)}
+                >
+                  {t("account.service.useDefault")}
+                </Button>
+                <Button variant="ghost" size="sm" disabled={busy()} onClick={closeEditor}>
+                  {t("account.service.signIn.cancel")}
+                </Button>
+              </ItemActions>
+            </Item>
+          </Show>
         </Show>
       </ItemGroup>
     </SettingsSection>

@@ -158,12 +158,20 @@ async fn an_unconfigured_app_is_signed_out_and_cannot_fetch() {
 }
 
 #[tokio::test]
-async fn without_a_session_the_service_is_checked_then_signed_out() {
+async fn without_a_session_the_start_is_signed_out_at_once() {
     let setup = Setup::new(Service::new(|_| reply(200, json!({ "ok": true }))));
     let (auth, events) = setup.auth();
     assert_eq!(auth.initialize().await, json!({ "status": "signed_out" }));
     assert_eq!(*events.lock().unwrap(), vec![json!({ "status": "loading" }), json!({ "status": "signed_out" })]);
-    assert_eq!(setup.service.paths(), vec!["GET /health/live"]);
+    assert!(setup.service.paths().is_empty(), "{:?}", setup.service.paths());
+}
+
+/// A stored session that the start confirms with `/v1/me` (the start does not wait for the service without one).
+fn confirming_auth(setup: &Setup) -> CentralAuth {
+    setup.store(&json!({ "version": 2, "sessionToken": "token-1", "teamHostTokens": {}, "user": resolved("Ada") }).to_string());
+    let mut options = setup.options(Some("https://api.example.com"));
+    options.confirm_session_at_start = true;
+    CentralAuth::new(options)
 }
 
 #[tokio::test]
@@ -171,7 +179,7 @@ async fn an_unavailable_service_is_an_error_with_a_reference() {
     let setup = Setup::new(Service::new(|_| {
         Ok(Response { status: 503, headers: vec![("Retry-After".into(), "7".into())], body: b"down".to_vec() })
     }));
-    let (auth, _) = setup.auth();
+    let auth = confirming_auth(&setup);
     let state = auth.initialize().await;
     assert_eq!(
         serde_json::to_string(&state).unwrap(),
@@ -190,7 +198,7 @@ async fn an_unavailable_service_is_an_error_with_a_reference() {
     ];
     for (failure, message, reference) in cases {
         let setup = Setup::new(Service::new(move |_| Err(failure.clone())));
-        let (auth, _) = setup.auth();
+        let auth = confirming_auth(&setup);
         let state = auth.initialize().await;
         assert_eq!(state["issue"]["message"], message);
         assert_eq!(state["issue"]["reference"].as_str(), reference);
@@ -203,7 +211,7 @@ async fn a_filter_page_or_an_intercepted_certificate_is_a_blocked_network() {
     let page = || Ok(Response { status: 200, headers: vec![("Content-Type".into(), "TEXT/HTML; charset=utf-8".into())], body: b"<html>".to_vec() });
     for route in [Box::new(move |_: &Request| page()) as Route, Box::new(|_: &Request| Err(FetchError::Network(Some("ERR_CERT_AUTHORITY_INVALID".into()))))] {
         let setup = Setup::new(Service::new(route));
-        let (auth, _) = setup.auth();
+        let auth = confirming_auth(&setup);
         let state = auth.initialize().await;
         assert_eq!(state, json!({ "status": "error", "issue": { "code": "auth_api_unavailable", "message": texts::network_blocked("api.example.com") } }));
         assert_eq!(setup.service.paths().len(), 1, "a blocked network is not tried again at once");
@@ -212,7 +220,7 @@ async fn a_filter_page_or_an_intercepted_certificate_is_a_blocked_network() {
     let cloudflare = Setup::new(Service::new(|_| {
         Ok(Response { status: 200, headers: vec![("content-type".into(), "text/html".into()), ("CF-Ray".into(), "1".into())], body: b"<html>".to_vec() })
     }));
-    let (auth, _) = cloudflare.auth();
+    let auth = confirming_auth(&cloudflare);
     assert_eq!(auth.initialize().await["issue"]["message"], texts::SERVICE_UNAVAILABLE);
     auth.dispose().await;
 }
@@ -220,7 +228,7 @@ async fn a_filter_page_or_an_intercepted_certificate_is_a_blocked_network() {
 #[tokio::test]
 async fn a_client_error_of_the_service_is_its_issue() {
     let setup = Setup::new(Service::new(|_| reply(403, json!({ "error": { "code": "region_blocked", "message": "Not here.", "reference": "auth/region" } }))));
-    let (auth, _) = setup.auth();
+    let auth = confirming_auth(&setup);
     assert_eq!(
         serde_json::to_string(&auth.initialize().await).unwrap(),
         r#"{"status":"error","issue":{"code":"region_blocked","message":"Not here.","reference":"auth/region"}}"#
