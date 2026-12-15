@@ -1061,6 +1061,29 @@ impl ProviderRuntime {
         }
     }
 
+    pub fn add_provider_instance(&self, provider: &str, label_text: Option<&str>) -> Result<String, ProviderError> {
+        if key_support(provider).is_some() {
+            return Err(named("error.provider.accountsUnsupported", provider));
+        }
+        let (account, _) = self.new_or_stored(provider, None)?;
+        if let Some(label_text) = label_text.filter(|text| !text.is_empty()) {
+            self.require_accounts(provider)?.rename(provider, &account.id, Some(label_text)).map_err(failure)?;
+        }
+        self.accounts.set_state(&account.id, "checking", None);
+        self.touch_status();
+        Ok(account.id)
+    }
+
+    pub fn provider_instance_changed(&self, provider: &str, account_id: &str) {
+        let Some(account) = self.stored_account(provider, Some(account_id)) else { return };
+        if self.accounts.state_of(&account.id).is_some_and(|known| known.state == "connecting") {
+            return;
+        }
+        lock(&self.accounts.usage).remove(&account.id);
+        self.start_account_check(account);
+        self.touch_status();
+    }
+
     pub fn rename_provider_account(&self, provider: &str, account_id: &str, label_text: Option<&str>) -> Result<(), ProviderError> {
         let store = self.require_accounts(provider)?;
         if account_id != DEFAULT_ACCOUNT && store.get(provider, account_id).is_none() {

@@ -632,6 +632,23 @@ impl AgentService for AgentHost {
         }
     }
 
+    async fn add_provider_instance(&self, provider: &str, label: Option<&str>) -> Result<String, ServiceError> {
+        let (provider, label) = (provider.to_string(), label.map(str::to_string));
+        Ok(on_agent_thread(self, move |host| async move {
+            host.providers().add_provider_instance(&provider, label.as_deref()).map_err(|error| AgentError::new(error.message()))
+        })
+        .await?)
+    }
+
+    async fn provider_instance_changed(&self, provider: &str, account_id: &str) {
+        let (provider, account_id) = (provider.to_string(), account_id.to_string());
+        let _ = on_agent_thread(self, move |host| async move {
+            host.providers().provider_instance_changed(&provider, &account_id);
+            Ok(())
+        })
+        .await;
+    }
+
     async fn restart_provider(&self, provider: &str) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::restart_provider(self, provider).await?)
     }
