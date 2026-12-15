@@ -152,6 +152,16 @@ impl AgentService for AgentHost {
         crate::lifecycle::service::notify_agents_changed(self).await;
     }
 
+    /// `notifyCrmChanged()`: `{ type: "crm-changed" }` to the windows and the service listeners (RP-009). The CRM calls
+    /// it from its own threads; the event goes out on the agent thread, in order.
+    fn notify_crm_changed(&self) {
+        if let Some(host) = self.arc() {
+            host.spawn(|host| async move {
+                host.emit(json!({ "type": "crm-changed" }));
+            });
+        }
+    }
+
     fn agents_loaded(&self) -> bool {
         crate::lifecycle::service::agents_loaded(self)
     }

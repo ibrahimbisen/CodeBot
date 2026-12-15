@@ -111,7 +111,6 @@ fn rp007_last_agents_changed_event_shows_the_new_access() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "RP-006"]
 fn rp006_reveal_gives_explorer_a_path_without_the_verbatim_prefix() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("AGENTS.md"), "x").unwrap();

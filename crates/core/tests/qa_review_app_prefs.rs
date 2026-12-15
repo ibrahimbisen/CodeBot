@@ -12,7 +12,6 @@ use tokio_util::sync::CancellationToken;
 /// `codebot-remote-sessions-v1.bin` (the encrypted session ids of the joined servers). The Rust handler only writes the
 /// preference file, so the session file of the user's servers stays on disk after the user turned the reuse off.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "RP-005"]
 async fn rp005_turning_session_reuse_off_removes_the_saved_sessions() {
     codebot_core::channels::use_test_keys(None);
     let data = tempfile::tempdir().unwrap();

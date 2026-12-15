@@ -22,7 +22,6 @@ fn crm_changed(events: &Events) -> bool {
 /// as `changed`, and no agent service is installed in the app, so the call does nothing: the CRM page never sees the
 /// end of a Stripe sync (it stays "syncing") or the 5-minute poll, and the other windows never reload.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "RP-009"]
 async fn rp009_a_crm_change_reaches_the_app_windows() {
     codebot_core::channels::use_test_keys(None);
     let data = tempfile::tempdir().unwrap();
