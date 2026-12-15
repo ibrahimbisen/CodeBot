@@ -430,7 +430,9 @@ export function parseExternalDestination(input: unknown): ExternalDestination {
     input !== "github" &&
     input !== "grok-bot-export" &&
     input !== "download" &&
-    input !== "mac-screen-recording"
+    input !== "mac-screen-recording" &&
+    input !== "mac-full-disk-access" &&
+    input !== "mac-files-and-folders"
   ) {
     throw new Error("Unknown external destination.");
   }

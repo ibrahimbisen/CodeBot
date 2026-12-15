@@ -3,6 +3,7 @@ import { matchingSourceKeys } from "@codebot/i18n";
 import { sourceText } from "@codebot/i18n/source";
 import { redactText } from "@codebot/logging";
 import { currentText } from "@codebot/ui/text";
+import { folderAccessError } from "./folder-access";
 
 const RETRY_NOTICE_KEYS: ReadonlySet<string> = new Set([
   "error.backend.providerRetrying",
@@ -85,6 +86,8 @@ export function remoteAgentError(message: string): string {
 
 export function readableAgentError(message: string): string {
   const { t, errorMessage } = currentText();
+  // The folder texts name a path and the fix; the generic copy of a file permission error would hide both.
+  if (folderAccessError(message)) return message.trim();
   const readable = errorMessage(message, t("agent.error.continueFailed"));
   if (readable.length <= ERROR_DESCRIPTION_LIMIT) return readable;
   return `${readable.slice(0, ERROR_DESCRIPTION_LIMIT - 1).trimEnd()}…`;

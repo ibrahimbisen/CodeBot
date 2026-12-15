@@ -35,6 +35,11 @@ pub const SET_REMOTE_NETWORK_ROUTE: &str = "app:set-remote-network-route";
 pub const LIST_INSTALLED_FONTS: &str = "app:list-installed-fonts";
 pub const OPEN_EXTERNAL: &str = "app:open-external";
 pub const OPEN_HTML_IN_BROWSER: &str = "app:open-html-in-browser";
+/// `app:check-folder-access`: the folders (the app's data folder and the agents' working folders that the renderer
+/// names) that the system refuses to the app (macOS privacy). The renderer shows a banner at the start for them.
+pub const CHECK_FOLDER_ACCESS: &str = "app:check-folder-access";
+/// The most folders that one `app:check-folder-access` call checks.
+const FOLDER_CHECK_LIMIT: usize = 200;
 /// `INPUT_LIMITS.htmlBrowserCopy`.
 const HTML_BROWSER_COPY_LIMIT: usize = 4 * 1024 * 1024;
 /// `sourceText("error.appUpdate.noServer")`.
@@ -51,6 +56,7 @@ pub const GROUP: Group = Group {
         "app:list-installed-fonts",
         "app:open-external",
         "app:open-html-in-browser",
+        "app:check-folder-access",
     ],
     remote: &[],
     events: &["app:setup-state"],
@@ -108,6 +114,49 @@ fn register(registry: &mut Registry, context: &Context) {
     registry.register(OPEN_EXTERNAL, move |call: Call| open_external(services.clone(), facts.clone(), call.params));
     let services = context.services.clone();
     registry.register(OPEN_HTML_IN_BROWSER, move |call: Call| open_html_in_browser(services.clone(), call.params));
+    let user_data = context.user_data.clone();
+    registry.register(CHECK_FOLDER_ACCESS, move |call: Call| {
+        let user_data = user_data.clone();
+        async move {
+            tokio::task::spawn_blocking(move || check_folder_access(&user_data, &call.params))
+                .await
+                .map_err(|error| RpcError::internal(format!("The folder check failed: {error}")))?
+                .map_err(plain)
+        }
+    });
+}
+
+/// `app:check-folder-access({ folders })`: `{ blocked: [{ path, displayPath, cloud, appData, pane }] }`, the app's data
+/// folder first. A missing folder is not listed (the agent's chat names it when the agent starts).
+pub fn check_folder_access(user_data: &Path, params: &Value) -> Result<Value, String> {
+    use codebot_runtime::folder_access::{self as access, FolderBlock};
+    let folders = params.get("folders").and_then(Value::as_array).ok_or("Folders are required.")?;
+    if folders.len() > FOLDER_CHECK_LIMIT || folders.iter().any(|folder| !folder.is_string()) {
+        return Err("Invalid folders.".to_owned());
+    }
+    let home = access::home_dir();
+    let data = user_data.to_string_lossy().into_owned();
+    let mut seen = std::collections::HashSet::new();
+    let mut blocked = Vec::new();
+    let named = folders.iter().filter_map(Value::as_str).map(str::trim).filter(|folder| Path::new(folder).is_absolute());
+    for (path, app_data) in std::iter::once((data.as_str(), true)).chain(named.map(|folder| (folder, false))) {
+        if !seen.insert(path.to_owned()) || access::check_folder(Path::new(path)) != Err(FolderBlock::Blocked) {
+            continue;
+        }
+        let pane = if access::privacy_settings_url(path, home.as_deref()) == access::FILES_AND_FOLDERS_URL {
+            "mac-files-and-folders"
+        } else {
+            "mac-full-disk-access"
+        };
+        blocked.push(json!({
+            "path": path,
+            "displayPath": access::display_path(path, home.as_deref()),
+            "cloud": access::is_cloud_folder(path),
+            "appData": app_data,
+            "pane": pane,
+        }));
+    }
+    Ok(json!({ "blocked": blocked }))
 }
 
 /// `sendToRenderer(window, IPC_ENDPOINTS.app.setupState, state)` for every window: the owner of the local
@@ -194,6 +243,8 @@ pub fn external_destination(input: &Value, report_problem: impl FnOnce() -> Stri
         Some("mac-screen-recording") => {
             "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture"
         }
+        Some("mac-full-disk-access") => codebot_runtime::folder_access::FULL_DISK_ACCESS_URL,
+        Some("mac-files-and-folders") => codebot_runtime::folder_access::FILES_AND_FOLDERS_URL,
         Some("download") => return Ok(None),
         _ => return Err("Unknown external destination.".to_owned()),
     };

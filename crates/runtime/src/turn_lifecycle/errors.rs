@@ -161,8 +161,9 @@ impl TurnLifecycle {
                     return Ok(());
                 }
             }
+        // A refused working folder fails again at each start: the turn ends with the error, it does not continue.
         if let (true, "claude", Some(_), Some(turn), "provider_exited") = (is_error, source.provider.as_str(), &agent, running_turn(), cause.as_str())
-            && self.running_turns.has(turn) {
+            && self.running_turns.has(turn) && !crate::folder_access::is_blocked_folder_text(&message) {
                 let held = self.compaction_failures.get(turn).cloned();
                 let reason = held.as_ref().map_or_else(|| source_text("error.agent.answerCutOff", &[]), |h| h.message.clone());
                 if held.is_none() {

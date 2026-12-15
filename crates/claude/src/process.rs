@@ -84,6 +84,12 @@ pub struct ProcessControl {
 }
 
 pub fn spawn(command: &ProcessCommand, inherit_env: bool) -> std::io::Result<Spawned> {
+    // A working folder that the system refuses (macOS privacy) makes the CLI stop at once: the text says how to allow it.
+    if let Some(cwd) = &command.cwd
+        && let Err(text) = codebot_runtime::folder_access::check_working_folder(cwd)
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, text));
+    }
     let mut cmd = Command::new(&command.command);
     #[cfg(windows)]
     {

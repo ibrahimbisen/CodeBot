@@ -37,6 +37,31 @@ fn failure_text(failure: ClientFailure) -> String {
     failure.message()
 }
 
+/// The methods that start a provider session or turn in the working folder `params.cwd`.
+const WORKING_FOLDER_METHODS: [&str; 3] = ["thread/start", "thread/resume", "turn/start"];
+/// A cloud folder can answer slowly; after this time the provider starts without the check.
+const WORKING_FOLDER_CHECK_LIMIT: Duration = Duration::from_secs(5);
+
+/// Before a provider starts in its working folder: the folder must be readable. A folder that macOS refused (privacy)
+/// or that is missing fails the request with the text of `folder_access::folder_message`, so the CLI does not start,
+/// the delivery fails once with a clear text and nothing retries it.
+async fn working_folder_check(method: &str, params: &Value) -> Result<(), String> {
+    if !WORKING_FOLDER_METHODS.contains(&method) {
+        return Ok(());
+    }
+    let Some(cwd) = params.get("cwd").and_then(Value::as_str).filter(|cwd| !cwd.trim().is_empty()).map(str::to_string) else {
+        return Ok(());
+    };
+    let check = tokio::task::spawn_blocking(move || codebot_runtime::folder_access::check_working_folder(&cwd));
+    match tokio::time::timeout(WORKING_FOLDER_CHECK_LIMIT, check).await {
+        Ok(Ok(Err(text))) => {
+            tracing::warn!(method, "A provider did not start: its working folder can't be read.");
+            Err(text)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `timeoutMs` of `request(method, params, decoder, timeoutMs)`: a number of milliseconds, or the client's default.
 fn timeout_of(value: &Value) -> Option<Duration> {
     value.as_f64().filter(|ms| ms.is_finite() && *ms >= 0.0).map(|ms| Duration::from_millis(ms as u64))
@@ -108,7 +133,10 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
             Ok(runtime) => runtime,
             Err(error) => return Answer::Now(Err(error)),
         };
-        Answer::Later(Box::pin(async move { runtime.request(&method, params, timeout).await.map_err(failure_text) }))
+        Answer::Later(Box::pin(async move {
+            working_folder_check(&method, &params).await?;
+            runtime.request(&method, params, timeout).await.map_err(failure_text)
+        }))
     });
     // `releaseThread?(threadId, resumes)`.
     answer_async("client.releaseThread", |host, request| {
@@ -210,5 +238,17 @@ mod tests {
         assert_eq!(timeout_of(&json!(10_000)), Some(Duration::from_secs(10)));
         assert_eq!(timeout_of(&Value::Null), None);
         assert_eq!(timeout_of(&json!(-1)), None);
+    }
+
+    #[tokio::test]
+    async fn a_provider_start_in_a_missing_folder_fails_before_the_cli_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let readable = dir.path().to_string_lossy().into_owned();
+        let missing = dir.path().join("gone").to_string_lossy().into_owned();
+        assert_eq!(working_folder_check("turn/start", &json!({ "cwd": readable })).await, Ok(()));
+        let failure = working_folder_check("thread/start", &json!({ "cwd": missing })).await.unwrap_err();
+        assert!(failure.starts_with(codebot_runtime::folder_access::MISSING_PREFIX), "{failure}");
+        assert_eq!(working_folder_check("model/list", &json!({ "cwd": missing })).await, Ok(()));
+        assert_eq!(working_folder_check("turn/start", &json!({})).await, Ok(()));
     }
 }

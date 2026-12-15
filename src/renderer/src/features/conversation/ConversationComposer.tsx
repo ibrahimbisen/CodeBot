@@ -57,9 +57,11 @@ import { ComposerVoiceControls } from "@codebot/ui/features/conversation/VoiceRe
 import { useText } from "@codebot/ui/text";
 import { usesTouchLayout } from "@codebot/ui/utils";
 import { createEffect, createMemo, createSignal, createStore, Loading, lazy, Show, snapshot } from "solid-js";
+import { appPort } from "../../app-port";
 import { reportErrorBanner, reportNotification } from "../../error-reports";
 import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "../../send-shortcut-preference";
 import { readableAgentError } from "../agents/agent-error-text";
+import { folderAccessError, folderPrivacyPane } from "../agents/folder-access";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
 import { devServersPort, loadProjectScripts, projectScriptsOf } from "../dev-servers/dev-servers-store";
 import { ProjectScriptsDialog } from "../dev-servers/ProjectScriptsDialog";
@@ -133,6 +135,7 @@ export function ConversationComposer() {
     presentedQueueDeliveries,
     previewAttachment,
     openExternalMessageUrl,
+    sendCardMessage,
     props,
     quoteRequest,
     openQuote,
@@ -508,7 +511,46 @@ export function ConversationComposer() {
     }
     return false;
   };
+  const lastOwnMessage = () => {
+    for (let index = props.messages.length - 1; index >= 0; index -= 1) {
+      const message = props.messages[index];
+      if (message?.author === "you" && !message.actionMarker && message.body.trim()) return message.body;
+    }
+    return null;
+  };
+  const folderAccessAction = () => {
+    const error = currentChatError();
+    const kind = folderAccessError(error);
+    if (!error || !kind) return undefined;
+    const local = (props.server?.id ?? LOCAL_SERVER_ID) === LOCAL_SERVER_ID;
+    const privacy = kind === "blocked" && local && props.platform === "darwin";
+    const retry = () => {
+      const body = lastOwnMessage();
+      dismissCurrentChatErrors();
+      if (body) void sendCardMessage(body);
+      else setComposerFocusRequest((current) => current + 1);
+    };
+    return (
+      <>
+        <Show when={privacy}>
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={() => void appPort().openExternal(folderPrivacyPane(error))}
+          >
+            {t("composer.folderAccess.openSettings")}
+          </Button>
+        </Show>
+        <Button variant="outline" size="sm" type="button" onClick={retry}>
+          {t("composer.folderAccess.tryAgain")}
+        </Button>
+      </>
+    );
+  };
   const errorBannerAction = () => {
+    const folderAction = folderAccessAction();
+    if (folderAction) return folderAction;
     const updateKey = updateOpenCodeKey();
     if (updateKey)
       return (

@@ -39,6 +39,18 @@
     <string>CodeBot lets the commands that an agent runs read and change your reminders.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>CodeBot connects your phone and your other computers to this Mac directly on the local network.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>CodeBot lets the agents that you start read and change the files of your projects in the Desktop folder.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>CodeBot lets the agents that you start read and change the files of your projects in the Documents folder.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>CodeBot lets the agents that you start read and change the files that you give them in the Downloads folder.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>CodeBot lets the agents that you start read and change the files of your projects on removable drives.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>CodeBot lets the agents that you start read and change the files of your projects on network drives.</string>
+    <key>NSFileProviderDomainUsageDescription</key>
+    <string>CodeBot lets the agents that you start read and change the files of your projects in cloud folders, for example iCloud Drive, Dropbox or OneDrive.</string>
     <key>NSRemindersUsageDescription</key>
     <string>CodeBot lets the commands that an agent runs use your reminders.</string>
   </dict>

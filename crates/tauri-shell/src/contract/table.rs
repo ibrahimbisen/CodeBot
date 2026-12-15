@@ -246,6 +246,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "app:cancel-provider-restart", kind: Request, scope: None },
     Endpoint { channel: "app:cancel-provider-sign-in", kind: Request, scope: None },
     Endpoint { channel: "app:chat-windows", kind: Event, scope: None },
+    Endpoint { channel: "app:check-folder-access", kind: Request, scope: None },
     Endpoint { channel: "app:check-opencode-server", kind: Request, scope: None },
     Endpoint { channel: "app:choose-external-link-app", kind: Request, scope: None },
     Endpoint { channel: "app:choose-installed-cli", kind: Request, scope: None },

@@ -14,6 +14,7 @@ export interface AppPort {
   onAppLogoColorPreference: CodeBotDesktopApi["onAppLogoColorPreference"];
   openExternal: CodeBotDesktopApi["openExternal"];
   getSentMessageStats: CodeBotDesktopApi["getSentMessageStats"];
+  checkFolderAccess: CodeBotDesktopApi["checkFolderAccess"];
   reportRendererTiming: CodeBotDesktopApi["reportRendererTiming"];
   openUrl: CodeBotDesktopApi["openUrl"];
   openHtmlInBrowser: CodeBotDesktopApi["openHtmlInBrowser"];

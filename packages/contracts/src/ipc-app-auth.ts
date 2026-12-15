@@ -460,4 +460,28 @@ export type ExternalDestination =
   | "github"
   | "grok-bot-export"
   | "download"
-  | "mac-screen-recording";
+  | "mac-screen-recording"
+  | "mac-full-disk-access"
+  | "mac-files-and-folders";
+
+/** The folders that `app:check-folder-access` checks, besides the app's own data folder (the agents' working folders). */
+export interface FolderAccessCheckInput {
+  folders: string[];
+}
+
+/** A folder that the system (macOS privacy) refuses to the app. */
+export interface BlockedFolder {
+  path: string;
+  /** The path with the home folder as `~`. */
+  displayPath: string;
+  /** A folder of a cloud service (`~/Library/CloudStorage`, iCloud Drive): macOS asks for it separately. */
+  cloud: boolean;
+  /** The app's own data folder. */
+  appData: boolean;
+  /** The privacy page that allows the folder. */
+  pane: "mac-full-disk-access" | "mac-files-and-folders";
+}
+
+export interface FolderAccessCheck {
+  blocked: BlockedFolder[];
+}

@@ -1140,7 +1140,7 @@ impl Ctx<'_> {
 
     /// `#mayRetryStart(context, error, laneId)`.
     fn may_retry_start(&mut self, context: &Value, error: &StartError, lane: Option<&str>) -> Res<bool> {
-        if sender_kind(context) != "routine" {
+        if sender_kind(context) != "routine" || crate::folder_access::is_blocked_folder_text(error.message()) {
             return Ok(false);
         }
         let id = json!(id_of(context));

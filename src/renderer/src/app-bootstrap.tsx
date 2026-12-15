@@ -2,6 +2,7 @@ import type { MarketplaceListingLink } from "@codebot/contracts/marketplace-link
 import { createEffect, flush, onSettled } from "solid-js";
 import { appPort } from "./app-port";
 import { useAuth } from "./features/account/account-context";
+import { checkFolderAccessAtStart } from "./features/agents/folder-access-banner";
 import { useSetup } from "./features/onboarding/onboarding-context";
 import { useServers } from "./features/servers/servers-context";
 import { useSettings } from "./features/settings/settings-context";
@@ -47,6 +48,7 @@ export function AppBootstrap() {
     const unsubscribeAgentTemplate = appPort().agentTemplates.onOpenLink((id) => {
       receiveAgentTemplate(id);
     });
+    void checkFolderAccessAtStart().catch(() => undefined);
     void appPort()
       .servers.takePendingInvite()
       .then((inviteUrl) => inviteUrl && receiveInvite(inviteUrl))

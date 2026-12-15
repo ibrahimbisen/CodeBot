@@ -1605,6 +1605,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     },
     openExternal: async () => undefined,
     getSentMessageStats: async () => ({ firstSentAt: "2026-10-01T09:00:00.000Z", sentCount: 40 }),
+    checkFolderAccess: async () => ({ blocked: [] }),
     connectProvider: async () => clone(agentStatus),
     connectProviderInMainlandChina: async () => clone(agentStatus),
     updateProviderCli: async () => clone(agentStatus),

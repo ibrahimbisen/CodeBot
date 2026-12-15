@@ -858,6 +858,27 @@ pub struct ApprovalAutomationPreference {
     pub auto_approve_overrides: std::collections::BTreeMap<String, bool>,
 }
 
+/// TS: BlockedFolder
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockedFolder {
+    pub path: String,
+    #[serde(rename = "displayPath")]
+    pub display_path: String,
+    pub cloud: bool,
+    #[serde(rename = "appData")]
+    pub app_data: bool,
+    pub pane: BlockedFolderPane,
+}
+
+/// TS: "mac-full-disk-access" | "mac-files-and-folders"
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum BlockedFolderPane {
+    #[serde(rename = "mac-full-disk-access")]
+    MacFullDiskAccess,
+    #[serde(rename = "mac-files-and-folders")]
+    MacFilesAndFolders,
+}
+
 /// TS: BusyMessageModePreference
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BusyMessageModePreference {
@@ -1616,6 +1637,10 @@ pub enum ExternalDestination {
     Download,
     #[serde(rename = "mac-screen-recording")]
     MacScreenRecording,
+    #[serde(rename = "mac-full-disk-access")]
+    MacFullDiskAccess,
+    #[serde(rename = "mac-files-and-folders")]
+    MacFilesAndFolders,
 }
 
 /// TS: ExternalLinkBrowser
@@ -1670,6 +1695,18 @@ pub struct ExternalLinkTargetCodebot {}
 /// TS: { kind: "default"; }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExternalLinkTargetDefault {}
+
+/// TS: FolderAccessCheck
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderAccessCheck {
+    pub blocked: Vec<BlockedFolder>,
+}
+
+/// TS: FolderAccessCheckInput
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderAccessCheckInput {
+    pub folders: Vec<String>,
+}
 
 /// TS: OpenCodeServerCheck
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2223,6 +2260,7 @@ pub const ENDPOINTS: &[EndpointInfo] = &[
     EndpointInfo { group: "app", name: "openUpdateSettings", channel: "app:open-update-settings", kind: EndpointKind::Event, scoped: false, payload: "()", result: "()" },
     EndpointInfo { group: "app", name: "openExternal", channel: "app:open-external", kind: EndpointKind::Request, scoped: false, payload: "ExternalDestination", result: "()" },
     EndpointInfo { group: "app", name: "getSentMessageStats", channel: "app:get-sent-message-stats", kind: EndpointKind::Request, scoped: false, payload: "()", result: "SentMessageStats" },
+    EndpointInfo { group: "app", name: "checkFolderAccess", channel: "app:check-folder-access", kind: EndpointKind::Request, scoped: false, payload: "FolderAccessCheckInput", result: "FolderAccessCheck" },
     EndpointInfo { group: "app", name: "openUrl", channel: "app:open-url", kind: EndpointKind::Request, scoped: false, payload: "String", result: "()" },
     EndpointInfo { group: "app", name: "openHtmlInBrowser", channel: "app:open-html-in-browser", kind: EndpointKind::Request, scoped: false, payload: "String", result: "()" },
     EndpointInfo { group: "app", name: "getExternalLinkPreference", channel: "app:get-external-link-preference", kind: EndpointKind::Request, scoped: false, payload: "()", result: "ExternalLinkPreference" },
@@ -2395,6 +2433,8 @@ pub fn check_endpoint_json(channel: &str, result: bool, value: &serde_json::Valu
         ("app:open-external", true) => parse::<()>(value),
         ("app:get-sent-message-stats", false) => parse::<()>(value),
         ("app:get-sent-message-stats", true) => parse::<SentMessageStats>(value),
+        ("app:check-folder-access", false) => parse::<FolderAccessCheckInput>(value),
+        ("app:check-folder-access", true) => parse::<FolderAccessCheck>(value),
         ("app:open-url", false) => parse::<String>(value),
         ("app:open-url", true) => parse::<()>(value),
         ("app:open-html-in-browser", false) => parse::<String>(value),

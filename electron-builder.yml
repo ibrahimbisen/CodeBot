@@ -134,6 +134,12 @@ mac:
     NSCalendarsUsageDescription: CodeBot lets the commands that an agent runs use your calendars.
     NSRemindersFullAccessUsageDescription: CodeBot lets the commands that an agent runs read and change your reminders.
     NSRemindersUsageDescription: CodeBot lets the commands that an agent runs use your reminders.
+    NSDesktopFolderUsageDescription: CodeBot lets the agents that you start read and change the files of your projects in the Desktop folder.
+    NSDocumentsFolderUsageDescription: CodeBot lets the agents that you start read and change the files of your projects in the Documents folder.
+    NSDownloadsFolderUsageDescription: CodeBot lets the agents that you start read and change the files that you give them in the Downloads folder.
+    NSRemovableVolumesUsageDescription: CodeBot lets the agents that you start read and change the files of your projects on removable drives.
+    NSNetworkVolumesUsageDescription: CodeBot lets the agents that you start read and change the files of your projects on network drives.
+    NSFileProviderDomainUsageDescription: CodeBot lets the agents that you start read and change the files of your projects in cloud folders, for example iCloud Drive, Dropbox or OneDrive.
   target:
     - dmg
     - zip

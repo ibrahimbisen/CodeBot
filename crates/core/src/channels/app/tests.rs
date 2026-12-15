@@ -207,3 +207,44 @@ async fn the_installed_fonts_of_this_computer_are_listed() {
         assert!(families.iter().any(|family| family == "Helvetica"), "{families:?}");
     }
 }
+
+#[test]
+fn the_privacy_pages_are_external_destinations() {
+    assert_eq!(
+        external_destination(&json!("mac-full-disk-access"), String::new),
+        Ok(Some("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles".to_owned()))
+    );
+    assert_eq!(
+        external_destination(&json!("mac-files-and-folders"), String::new),
+        Ok(Some("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders".to_owned()))
+    );
+}
+
+#[test]
+fn the_folder_check_lists_only_refused_folders() {
+    let folder = tempfile::tempdir().unwrap();
+    let readable = folder.path().to_string_lossy().into_owned();
+    let missing = folder.path().join("gone").to_string_lossy().into_owned();
+    let answer = check_folder_access(folder.path(), &json!({ "folders": [readable, missing, "relative/path"] })).unwrap();
+    assert_eq!(answer, json!({ "blocked": [] }));
+    assert_eq!(check_folder_access(folder.path(), &json!({})), Err("Folders are required.".to_owned()));
+    assert_eq!(check_folder_access(folder.path(), &json!({ "folders": [3] })), Err("Invalid folders.".to_owned()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = folder.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let root = std::fs::read_dir(&locked).is_ok();
+        let path = locked.to_string_lossy().into_owned();
+        let answer = check_folder_access(folder.path(), &json!({ "folders": [path.clone(), path.clone()] }));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !root {
+            let blocked = answer.unwrap()["blocked"].as_array().cloned().unwrap();
+            assert_eq!(blocked.len(), 1);
+            assert_eq!(blocked[0]["path"], json!(path));
+            assert_eq!(blocked[0]["appData"], json!(false));
+            assert_eq!(blocked[0]["pane"], json!("mac-full-disk-access"));
+        }
+    }
+}

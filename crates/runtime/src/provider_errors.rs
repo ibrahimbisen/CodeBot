@@ -162,6 +162,9 @@ pub fn classify_failure_text(message: &str) -> &'static str {
     if m(rx!(r"\b(?:ENOSPC|SQLITE_FULL|disk full)\b", true, true), message) {
         return "storage";
     }
+    if let Some(block) = crate::folder_access::text_block(message) {
+        return if block == crate::folder_access::FolderBlock::Missing { "not_found" } else { "permission" };
+    }
     if m(rx!(r"\b(?:EACCES|permission denied|403 forbidden)\b", true, true), message) {
         return "permission";
     }

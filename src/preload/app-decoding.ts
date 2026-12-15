@@ -44,6 +44,7 @@ import {
   type ExternalLinkBrowsers,
   type ExternalLinkFallback,
   type ExternalLinkPreference,
+  type FolderAccessCheck,
   type GitHubConnectorRepositories,
   type GitHubConnectorStatus,
   type HiddenReloadRequest,
@@ -207,6 +208,22 @@ export function decodeSentMessageStats(value: unknown): SentMessageStats {
   const sentCount = requiredNumber(stats, "sentCount");
   if (!Number.isSafeInteger(sentCount) || sentCount < 0) throw new Error("Invalid sentCount.");
   return { firstSentAt: nullableString(stats, "firstSentAt"), sentCount };
+}
+
+export function decodeFolderAccessCheck(value: unknown): FolderAccessCheck {
+  const check = decodeRecord(value, "folder access check");
+  const blocked = decodeList(check.blocked, "blocked folder", (folder): FolderAccessCheck["blocked"][number] => {
+    const pane = requiredString(folder, "pane");
+    if (pane !== "mac-full-disk-access" && pane !== "mac-files-and-folders") throw new Error("Invalid pane.");
+    return {
+      path: requiredString(folder, "path"),
+      displayPath: requiredString(folder, "displayPath"),
+      cloud: requiredBoolean(folder, "cloud"),
+      appData: requiredBoolean(folder, "appData"),
+      pane,
+    };
+  });
+  return { blocked };
 }
 
 export function decodeAppSetupState(value: unknown): AppSetupState {

@@ -776,8 +776,11 @@ pub(crate) fn complete_turn(inner: &Inner, state: &mut State, thread_id: &str, s
         }
         let sign_in_failed = !blocked && (turn.authentication_failed || not_logged_in(&error));
         let billing = turn.billing_failed || (turn.balance_spent && is_balance_diagnostic(&error));
-        let message = match &rt.custom_api_host {
-            Some(host) if billing || payment_required(&error) => source_text(
+        let folder = codebot_runtime::folder_access::text_block(&error);
+        let home = folder.and_then(|_| codebot_runtime::folder_access::home_dir());
+        let message = match (&rt.custom_api_host, folder) {
+            (_, Some(block)) => codebot_runtime::folder_access::folder_message(&rt.config.cwd, block, home.as_deref()),
+            (Some(host), None) if billing || payment_required(&error) => source_text(
                 "error.provider.claudeCustomEndpointBilling",
                 &[("host", host.clone()), ("detail", error.clone())],
             ),
@@ -785,7 +788,10 @@ pub(crate) fn complete_turn(inner: &Inner, state: &mut State, thread_id: &str, s
         };
         let crashed = message == error && process_exit_text(error.split(". stderr: ").next().unwrap_or("")) && classify_failure_text(&message) == "unknown";
         let mut params = json!({"threadId": rt.id, "turnId": turn.id, "message": message});
-        let cause = if blocked {
+        let cause = if let Some(block) = folder {
+            // Not `provider_exited`: the CLI stops again at each start in a refused folder, so the turn must not continue.
+            Some(if block == codebot_runtime::folder_access::FolderBlock::Missing { "not_found" } else { "permission" })
+        } else if blocked {
             Some("provider_unavailable")
         } else if sign_in_failed {
             Some("authentication")

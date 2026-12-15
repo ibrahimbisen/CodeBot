@@ -27,6 +27,12 @@ import type { ApprovalAutomation } from "../approval-automation-store";
 import type { BusyMessageModePreferenceStore } from "../busy-message-mode-preference-store";
 import type { ExternalLinkOpener, ExternalLinkPreferenceStore } from "../external-link-opener";
 import { feedbackFacts } from "../feedback";
+import {
+  checkFolderAccess,
+  FILES_AND_FOLDERS_URL,
+  FULL_DISK_ACCESS_URL,
+  parseFolderAccessCheck,
+} from "../folder-access";
 import { listInstalledFonts } from "../installed-fonts";
 import type { InterfaceSizeService } from "../interface-size-service";
 import type { LanguageService } from "../language-service";
@@ -74,6 +80,8 @@ const EXTERNAL_DESTINATIONS: Record<
   github: "https://github.com/your-org/codebot",
   "grok-bot-export": GROK_BOT_EXPORT_URL,
   "mac-screen-recording": MAC_PERMISSION_URLS["screen-recording"],
+  "mac-full-disk-access": FULL_DISK_ACCESS_URL,
+  "mac-files-and-folders": FILES_AND_FOLDERS_URL,
 };
 
 import { runCauseEffect } from "../../backend/effect-boundary";
@@ -240,6 +248,9 @@ export function appIpcHandlers({
         return openLink(typeof target === "string" ? target : target(language.translate));
       }),
       getSentMessageStats: handler(() => service.readSentMessageStats()),
+      checkFolderAccess: payloadHandler(parseFolderAccessCheck, (input) =>
+        checkFolderAccess(app.getPath("userData"), input),
+      ),
       openUrl: payloadHandler(stringPayload("URL", INPUT_LIMITS.browserUrl), (url) => openHttpLink(url, openLink)),
       openHtmlInBrowser: payloadHandler(stringPayload("HTML", INPUT_LIMITS.htmlBrowserCopy), openHtmlInBrowser),
       getExternalLinkPreference: handler(() => externalLinkPreference.get()),

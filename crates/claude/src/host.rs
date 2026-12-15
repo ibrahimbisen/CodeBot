@@ -368,6 +368,9 @@ fn early_exit_error(exit: &child_process::ProcessExit, stderr: String) -> RpcErr
 }
 
 fn spawn_error(plan: &spawn_plan::SpawnPlan, command: &str, error: &std::io::Error) -> RpcError {
+    if codebot_runtime::folder_access::is_blocked_folder_text(&error.to_string()) {
+        return rpc(error.to_string());
+    }
     let code = child_process::errno_name(error);
     let mut failure = rpc(format!("spawn {command} {code}"));
     failure.data = Some(json!({
