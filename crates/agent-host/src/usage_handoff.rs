@@ -49,15 +49,18 @@ fn head(value: &str, limit: usize) -> String {
 /// Starts a handoff for `agent_id` when it waits at a usage limit with nothing left on this computer.
 pub fn maybe_start(host: &Arc<AgentHost>, agent_id: &str) {
     if host.usage_limits().may_drain(agent_id) || host.lifecycle().deleting().contains(agent_id) {
+        tracing::info!(agent_id, "usage handoff: not needed (the agent may run)");
         return;
     }
     let started_work = crate::engine_routes::limits::queued_continuation(host, agent_id);
     if usage_limit_backup(host, agent_id, started_work).is_some() || pool_backup(host, agent_id) {
+        tracing::info!(agent_id, "usage handoff: not needed (a backup model or account takes over)");
         return;
     }
     {
         let mut state = state();
         if state.running.contains(agent_id) || state.paused_until.get(agent_id).is_some_and(|until| *until > now_ms()) {
+            tracing::info!(agent_id, "usage handoff: already running or paused");
             return;
         }
         state.running.insert(agent_id.to_string());
@@ -174,6 +177,7 @@ async fn find_target(host: &Arc<AgentHost>, agent: &Value) -> Option<Handoff> {
             }
         };
         if !provider_has_usage(&usage, &provider) {
+            tracing::info!(server_id, provider = provider.as_str(), "usage handoff: that computer has no usage left for the provider");
             continue;
         }
         return Some(Handoff {
@@ -398,9 +402,14 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     let Ok(store) = host.store() else { return true };
     let Some(agent) = store.get(agent_id).map(Value::Object) else { return true };
     if waiting_messages(host, agent_id).is_empty() {
+        tracing::info!(agent_id, "usage handoff: no waiting message of the owner");
         return true;
     }
-    let Some(target) = find_target(host, &agent).await else { return false };
+    let Some(target) = find_target(host, &agent).await else {
+        tracing::info!(agent_id, "usage handoff: no other own computer can take the chat now");
+        return false;
+    };
+    tracing::info!(agent_id, server_id = target.server_id.as_str(), "usage handoff: the chat continues on another computer");
     if host.usage_limits().may_drain(agent_id) {
         return true;
     }
