@@ -33,6 +33,7 @@ import {
   parseSetServerHidden,
   parseSetServerMuted,
   parseSetServerNotificationLevel,
+  parseSetServerUsageHandoff,
   parseSetTeamTyping,
   parseUpdateTeamMember,
 } from "./server-inputs";
@@ -73,6 +74,9 @@ export function teamIpcHandlers({
         runCauseEffect(remoteServers.setHidden(serverId, hidden)).then((servers) =>
           withLocalHostSummary(servers, host.getStatus()),
         ),
+      ),
+      setUsageHandoff: payloadHandler(parseSetServerUsageHandoff, () =>
+        withLocalHostSummary(remoteServers.list(), host.getStatus()),
       ),
       setNotificationLevel: payloadHandler(parseSetServerNotificationLevel, ({ serverId, level }) =>
         runCauseEffect(remoteServers.setNotificationLevel(serverId, level)).then((servers) =>

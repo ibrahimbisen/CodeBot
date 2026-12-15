@@ -1,0 +1,462 @@
+use crate::host::AgentHost;
+use crate::mailbox::sync;
+use crate::providers::failover::{pool_backup, usage_limit_backup};
+use codebot_app_services::servers::RemoteRequestInit;
+use codebot_runtime::conversation_runtime::Target;
+use codebot_runtime::js_text::{js_trim, utf16_head, utf16_len};
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
+
+const POLL_INTERVAL: Duration = Duration::from_secs(5);
+const ANSWER_TIMEOUT_MS: f64 = 45.0 * 60_000.0;
+const NO_TARGET_PAUSE_MS: f64 = 3.0 * 60_000.0;
+const SPENT_PERCENT: f64 = 97.0;
+const HISTORY_MESSAGES: usize = 12;
+const HISTORY_MESSAGE_CHARS: usize = 1_500;
+const INSTRUCTIONS_CHARS: usize = 8_000;
+const MESSAGE_CHARS: usize = 60_000;
+const NOTICE_ITEM_TYPE: &str = "model-switch:usage-limit";
+const EVENT_TYPE: &str = "thread.model-switched";
+
+#[derive(Default)]
+struct State {
+    running: HashSet<String>,
+    paused_until: HashMap<String, f64>,
+}
+
+fn state() -> std::sync::MutexGuard<'static, State> {
+    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    STATE.get_or_init(Mutex::default).lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn now_ms() -> f64 {
+    codebot_db::schema::now_millis() as f64
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+fn head(value: &str, limit: usize) -> String {
+    if utf16_len(value) <= limit {
+        return value.to_string();
+    }
+    format!("{}…", utf16_head(value, limit))
+}
+
+/// Starts a handoff for `agent_id` when it waits at a usage limit with nothing left on this computer.
+pub fn maybe_start(host: &Arc<AgentHost>, agent_id: &str) {
+    if host.usage_limits().may_drain(agent_id) || host.lifecycle().deleting().contains(agent_id) {
+        return;
+    }
+    let started_work = crate::engine_routes::limits::queued_continuation(host, agent_id);
+    if usage_limit_backup(host, agent_id, started_work).is_some() || pool_backup(host, agent_id) {
+        return;
+    }
+    {
+        let mut state = state();
+        if state.running.contains(agent_id) || state.paused_until.get(agent_id).is_some_and(|until| *until > now_ms()) {
+            return;
+        }
+        state.running.insert(agent_id.to_string());
+    }
+    let agent = agent_id.to_string();
+    let spawned = host.spawn(move |host| async move {
+        let found_target = run(&host, &agent).await;
+        let mut state = state();
+        state.running.remove(&agent);
+        if found_target {
+            state.paused_until.remove(&agent);
+        } else {
+            state.paused_until.insert(agent, now_ms() + NO_TARGET_PAUSE_MS);
+        }
+    });
+    if !spawned {
+        state().running.remove(agent_id);
+    }
+}
+
+struct Waiting {
+    delivery_id: String,
+    text: String,
+    attachments: usize,
+}
+
+fn waiting_messages(host: &Arc<AgentHost>, agent_id: &str) -> Vec<Waiting> {
+    let queue = crate::mailbox::channels::list_queue(host, agent_id);
+    queue
+        .get("deliveries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|delivery| text(delivery, "status") == Some("queued"))
+        .filter(|delivery| delivery.get("sender").and_then(|sender| text(sender, "kind")) == Some("user"))
+        .filter(|delivery| delivery.get("taskId").is_none_or(Value::is_null))
+        .filter(|delivery| delivery.get("editing") != Some(&Value::Bool(true)))
+        .filter_map(|delivery| {
+            Some(Waiting {
+                delivery_id: text(delivery, "id")?.to_string(),
+                text: text(delivery, "text").unwrap_or_default().to_string(),
+                attachments: delivery.get("attachments").and_then(Value::as_array).map_or(0, Vec::len),
+            })
+        })
+        .filter(|waiting| !js_trim(&waiting.text).is_empty() || waiting.attachments > 0)
+        .collect()
+}
+
+struct Handoff {
+    server_id: String,
+    name: String,
+    provider: String,
+    agent: Option<Value>,
+}
+
+fn remote_agents(answer: &Value) -> Vec<Value> {
+    answer
+        .as_array()
+        .or_else(|| answer.get("agents").and_then(Value::as_array))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn same_name(left: &str, right: &str) -> bool {
+    js_trim(left).to_lowercase() == js_trim(right).to_lowercase()
+}
+
+fn window_open(window: &Value, now: f64) -> bool {
+    let used = window.get("usedPercent").and_then(Value::as_f64).unwrap_or(0.0);
+    let resets = window.get("resetsAt").and_then(Value::as_f64).map(|at| if at < 1e12 { at * 1000.0 } else { at });
+    resets.is_some_and(|at| at <= now) || used < SPENT_PERCENT
+}
+
+fn provider_has_usage(usage: &Value, provider: &str) -> bool {
+    let now = now_ms();
+    usage
+        .get("limits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|limit| text(limit, "id") == Some(provider) && limit.get("accountId").is_none())
+        .any(|limit| {
+            ["primary", "secondary"]
+                .iter()
+                .filter_map(|key| limit.get(*key).filter(|window| window.is_object()))
+                .all(|window| window_open(window, now))
+        })
+}
+
+async fn find_target(host: &Arc<AgentHost>, agent: &Value) -> Option<Handoff> {
+    let servers = host.services().servers();
+    let name = text(agent, "name").unwrap_or_default();
+    let local_provider = text(agent, "provider").unwrap_or_default();
+    for server in servers.list().await {
+        let eligible = text(&server, "kind") == Some("remote")
+            && text(&server, "role") == Some("owner")
+            && text(&server, "state") == Some("online")
+            && server.get("thisComputer").is_none()
+            && server.get("usageHandoff") == Some(&Value::Bool(true));
+        let Some(server_id) = text(&server, "id").filter(|_| eligible) else { continue };
+        let paired = match servers.request(server_id, "/v1/agents", RemoteRequestInit::default()).await {
+            Ok(answer) => remote_agents(&answer).into_iter().find(|remote| same_name(text(remote, "name").unwrap_or(""), name)),
+            Err(error) => {
+                tracing::info!(server_id, error = %error.message, "usage handoff: the agents of a computer could not be read");
+                continue;
+            }
+        };
+        let provider = paired.as_ref().and_then(|remote| text(remote, "provider")).unwrap_or(local_provider).to_string();
+        let usage = match servers.request(server_id, "/v1/agents/usage", RemoteRequestInit::default()).await {
+            Ok(usage) => usage,
+            Err(error) => {
+                tracing::info!(server_id, error = %error.message, "usage handoff: the usage of a computer could not be read");
+                continue;
+            }
+        };
+        if !provider_has_usage(&usage, &provider) {
+            continue;
+        }
+        return Some(Handoff {
+            server_id: server_id.to_string(),
+            name: text(&server, "name").unwrap_or(server_id).to_string(),
+            provider,
+            agent: paired,
+        });
+    }
+    None
+}
+
+fn recent_chat(host: &Arc<AgentHost>, agent_id: &str) -> String {
+    let Ok(snapshot) = crate::conversation::read(host, agent_id) else { return String::new() };
+    let messages = snapshot.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let lines: Vec<String> = messages
+        .iter()
+        .filter(|message| !matches!(text(message, "status"), Some("queued" | "starting" | "streaming")))
+        .filter_map(|message| {
+            let who = match text(message, "author") {
+                Some("user") => "User",
+                Some("assistant") if crate::conversation::is_answer(message) => "Agent",
+                _ => return None,
+            };
+            let body = js_trim(text(message, "text").unwrap_or_default());
+            (!body.is_empty()).then(|| format!("{who}: {}", head(body, HISTORY_MESSAGE_CHARS)))
+        })
+        .collect();
+    let start = lines.len().saturating_sub(HISTORY_MESSAGES);
+    lines[start..].join("\n\n")
+}
+
+fn instructions(agent: &Value) -> String {
+    let Some(workspace) = text(agent, "workspacePath") else { return String::new() };
+    crate::instructions::read_text(workspace).map(|instructions| head(js_trim(&instructions), INSTRUCTIONS_CHARS)).unwrap_or_default()
+}
+
+fn handoff_message(host: &Arc<AgentHost>, agent_id: &str, agent: &Value, waiting: &[Waiting], new_agent: bool) -> String {
+    let mut parts = vec![
+        "[Handoff from another computer of the same user. The usage limit was reached there, so this message continues here. \
+         You do not have the files, memories or tools of that computer. Answer with what you have, and say so when a task needs that computer.]"
+            .to_string(),
+    ];
+    if new_agent {
+        let instructions = instructions(agent);
+        if !instructions.is_empty() {
+            parts.push(format!("Instructions of the agent on that computer:\n{instructions}"));
+        }
+    }
+    let history = recent_chat(host, agent_id);
+    if !history.is_empty() {
+        parts.push(format!("Recent chat on that computer (shortened):\n{history}"));
+    }
+    let attachments: usize = waiting.iter().map(|waiting| waiting.attachments).sum();
+    if attachments > 0 {
+        parts.push(format!("The user attached {attachments} file(s) there. They stay on that computer."));
+    }
+    let texts: Vec<&str> = waiting.iter().map(|waiting| waiting.text.as_str()).collect();
+    parts.push(format!("The waiting message:\n{}", texts.join("\n\n")));
+    head(&parts.join("\n\n"), MESSAGE_CHARS)
+}
+
+fn create_body(agent: &Value, provider: &str, message: &str, with_model: bool) -> Value {
+    let name = text(agent, "name").unwrap_or("Agent");
+    let description = text(agent, "description").filter(|value| !js_trim(value).is_empty()).unwrap_or(name);
+    let mut body = Map::new();
+    body.insert("name".into(), json!(name));
+    body.insert("description".into(), json!(description));
+    body.insert("avatarSeed".into(), agent.get("avatarSeed").cloned().unwrap_or_else(|| json!(name)));
+    body.insert("avatarHue".into(), agent.get("avatarHue").cloned().unwrap_or(Value::Null));
+    if let Some(color) = agent.get("avatarColor").filter(|color| !color.is_null()) {
+        body.insert("avatarColor".into(), color.clone());
+    }
+    body.insert("initialMessage".into(), json!(message));
+    body.insert("provider".into(), json!(provider));
+    if with_model && text(agent, "provider") == Some(provider) {
+        for key in ["model", "reasoningEffort"] {
+            if let Some(value) = agent.get(key).filter(|value| value.is_string()) {
+                body.insert(key.into(), value.clone());
+            }
+        }
+    }
+    Value::Object(body)
+}
+
+async fn conversation(host: &Arc<AgentHost>, server_id: &str, remote_id: &str) -> Option<Value> {
+    let path = format!("/v1/agents/{remote_id}/conversation");
+    host.services().servers().request(server_id, &path, RemoteRequestInit::default()).await.ok()
+}
+
+fn message_ids(conversation: &Value) -> HashSet<String> {
+    conversation
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|message| text(message, "id").map(str::to_string))
+        .collect()
+}
+
+async fn send(host: &Arc<AgentHost>, target: &Handoff, agent: &Value, message: &str) -> Option<(String, HashSet<String>)> {
+    let servers = host.services().servers();
+    if let Some(remote_id) = target.agent.as_ref().and_then(|remote| text(remote, "id")) {
+        let before = message_ids(&conversation(host, &target.server_id, remote_id).await?);
+        let body = json!({ "text": message, "attachmentDraftIds": [], "replyToMessageId": null });
+        let path = format!("/v1/agents/{remote_id}/messages");
+        if let Err(error) = servers.request(&target.server_id, &path, RemoteRequestInit::post(body)).await {
+            tracing::warn!(error = %error.message, "usage handoff: the message could not be sent");
+            return None;
+        }
+        return Some((remote_id.to_string(), before));
+    }
+    for with_model in [true, false] {
+        let body = create_body(agent, &target.provider, message, with_model);
+        match servers.request(&target.server_id, "/v1/agents", RemoteRequestInit::post(body)).await {
+            Ok(created) => return text(&created, "id").map(|id| (id.to_string(), HashSet::new())),
+            Err(error) => tracing::warn!(error = %error.message, with_model, "usage handoff: the agent could not be made"),
+        }
+    }
+    None
+}
+
+fn new_answers(conversation: &Value, before: &HashSet<String>) -> Vec<String> {
+    conversation
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|message| text(message, "id").is_some_and(|id| !before.contains(id)))
+        .filter(|message| crate::conversation::is_answer(message) && text(message, "status") != Some("streaming"))
+        .filter_map(|message| text(message, "text").map(|body| js_trim(body).to_string()))
+        .collect()
+}
+
+fn idle(conversation: &Value) -> bool {
+    conversation.get("activeTurnId").is_none_or(Value::is_null)
+}
+
+async fn wait_for_answer(host: &Arc<AgentHost>, server_id: &str, remote_id: &str, before: &HashSet<String>) -> Option<String> {
+    let deadline = now_ms() + ANSWER_TIMEOUT_MS;
+    let mut settled: Option<usize> = None;
+    while now_ms() < deadline {
+        tokio::time::sleep(POLL_INTERVAL).await;
+        let Some(snapshot) = conversation(host, server_id, remote_id).await else { continue };
+        let answers = new_answers(&snapshot, before);
+        if answers.is_empty() || !idle(&snapshot) {
+            settled = None;
+            continue;
+        }
+        if settled == Some(answers.len()) {
+            return Some(answers.join("\n\n"));
+        }
+        settled = Some(answers.len());
+    }
+    None
+}
+
+fn notice(host: &Arc<AgentHost>, agent_id: &str, body: String) {
+    let message = json!({
+        "id": format!("usage-handoff-{}", uuid::Uuid::new_v4()),
+        "author": "system",
+        "source": "system",
+        "text": body,
+        "createdAt": codebot_db::schema::iso_from_millis(codebot_db::schema::now_millis()),
+        "status": "completed",
+        "itemType": NOTICE_ITEM_TYPE,
+    });
+    if let Err(error) = crate::conversation::append_system_message(host, agent_id, message, EVENT_TYPE) {
+        tracing::warn!(agent_id, error = %error.message, "usage handoff: a notice could not be added");
+    }
+}
+
+fn refresh_chat(host: &Arc<AgentHost>, agent_id: &str) {
+    let target = Target::Agent(agent_id.to_string());
+    if let Err(error) = sync::edit_live(host, &target, sync::sync_mailbox_messages) {
+        tracing::debug!(error = %error, "usage handoff: the chat could not be synced");
+    }
+    let _ = host.conversation().with(host, |runtime| runtime.emit_conversation(&target, Some("queue.message-updated"), None));
+    sync::emit_queue(host, agent_id);
+}
+
+fn claim(host: &Arc<AgentHost>, agent_id: &str, waiting: Vec<Waiting>) -> Vec<Waiting> {
+    let claimed: Vec<Waiting> = waiting
+        .into_iter()
+        .filter(|waiting| host.mailbox().with(|mailbox| mailbox.mark_starting(&waiting.delivery_id)).is_ok())
+        .collect();
+    refresh_chat(host, agent_id);
+    claimed
+}
+
+fn release(host: &Arc<AgentHost>, agent_id: &str, claimed: &[Waiting]) {
+    for waiting in claimed {
+        if let Err(error) = host.mailbox().with(|mailbox| mailbox.restore_queued(&waiting.delivery_id)) {
+            tracing::warn!(error = %error.message, "usage handoff: a message could not go back to the queue");
+        }
+    }
+    refresh_chat(host, agent_id);
+    crate::engine_routes::drain::schedule_drain_following(host, agent_id, false);
+}
+
+fn complete(host: &Arc<AgentHost>, agent_id: &str, claimed: &[Waiting], turn_id: &str) {
+    for waiting in claimed {
+        let marked = host.mailbox().with(|mailbox| {
+            mailbox.mark_running(&waiting.delivery_id, turn_id)?;
+            mailbox.mark_terminal(&waiting.delivery_id, "completed", None)
+        });
+        if let Err(error) = marked {
+            tracing::warn!(error = %error.message, "usage handoff: a message could not be marked as answered");
+        }
+    }
+    refresh_chat(host, agent_id);
+}
+
+async fn run(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    let Ok(store) = host.store() else { return true };
+    let Some(agent) = store.get(agent_id).map(Value::Object) else { return true };
+    if waiting_messages(host, agent_id).is_empty() {
+        return true;
+    }
+    let Some(target) = find_target(host, &agent).await else { return false };
+    if host.usage_limits().may_drain(agent_id) {
+        return true;
+    }
+    let claimed = claim(host, agent_id, waiting_messages(host, agent_id));
+    if claimed.is_empty() {
+        return true;
+    }
+    let computer = target.name.clone();
+    notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffStarted", &[("computer", computer.as_str().into())]));
+    let message = handoff_message(host, agent_id, &agent, &claimed, target.agent.is_none());
+    let answer = match send(host, &target, &agent, &message).await {
+        Some((remote_id, before)) => wait_for_answer(host, &target.server_id, &remote_id, &before).await,
+        None => None,
+    };
+    let Some(answer) = answer else {
+        release(host, agent_id, &claimed);
+        notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffFailed", &[("computer", computer.as_str().into())]));
+        return true;
+    };
+    let turn_id = format!("usage-handoff-{}", uuid::Uuid::new_v4());
+    complete(host, agent_id, &claimed, &turn_id);
+    let provider = crate::providers::drivers::provider_name(&target.provider);
+    let marker = crate::texts::text_with(
+        "status.agent.usageHandoffAnswered",
+        &[("computer", computer.as_str().into()), ("provider", provider.into())],
+    );
+    let message = json!({
+        "id": format!("{turn_id}:answer"),
+        "turnId": turn_id,
+        "author": "assistant",
+        "text": format!("_{marker}_\n\n{answer}"),
+        "createdAt": codebot_db::schema::iso_from_millis(codebot_db::schema::now_millis()),
+        "status": "completed",
+        "itemType": "agentMessage",
+        "usageHandoff": { "serverId": target.server_id, "computer": computer, "provider": target.provider },
+    });
+    if let Err(error) = crate::conversation::append_system_message(host, agent_id, message, EVENT_TYPE) {
+        tracing::warn!(agent_id, error = %error.message, "usage handoff: the answer could not be added");
+    }
+    crate::engine_routes::drain::schedule_drain_following(host, agent_id, false);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_has_usage_while_its_windows_are_open() {
+        let usage = json!({ "limits": [
+            { "id": "claude", "primary": { "usedPercent": 40 }, "secondary": { "usedPercent": 90 } },
+            { "id": "codex", "primary": { "usedPercent": 100, "resetsAt": now_ms() + 60_000.0 } },
+        ] });
+        assert!(provider_has_usage(&usage, "claude"));
+        assert!(!provider_has_usage(&usage, "codex"));
+        assert!(!provider_has_usage(&usage, "gemini"));
+        let reset = json!({ "limits": [{ "id": "codex", "primary": { "usedPercent": 100, "resetsAt": 1_000.0 } }] });
+        assert!(provider_has_usage(&reset, "codex"));
+    }
+
+    #[test]
+    fn names_match_without_case_and_spaces() {
+        assert!(same_name(" Ada ", "ada"));
+        assert!(!same_name("Ada", "Bob"));
+    }
+}

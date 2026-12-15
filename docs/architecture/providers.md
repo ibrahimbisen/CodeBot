@@ -1799,6 +1799,26 @@ a refused `turn/start`, and a provider that fails to start do not fail over. A m
 most once for each model that failed it, so a move that cannot happen shows the error on the next
 failure; the check for a ready backup runs again when the turn ends.
 
+### Usage-limit handoff to another own computer
+
+`crates/agent-host/src/usage_handoff.rs`. The drain hook `followUsageLimit` (`engine_routes/limits.rs`) calls
+`usage_handoff::maybe_start` when it finds no usage-limit move. The handoff starts only when the gate holds the agent
+and neither a backup model (`usage_limit_backup`) nor a pool account (`pool_backup`) can take over.
+
+- Messages: only the queued messages of the main chat whose sender is the local owner (`sender.kind == "user"`).
+  Channel, task, routine and member messages stay in the queue.
+- Target: a joined server with `kind: "remote"`, `role: "owner"`, `state: "online"`, not `thisComputer`, and the
+  summary field `usageHandoff: true` (`servers:set-usage-handoff`, stored as `usageHandoffOffIds` in
+  `codebot-remote-servers-v1.json`; default on). `GET /v1/agents/usage` of the target must show the provider with all
+  windows under 97 % (or reset).
+- Paired agent: the target agent with the same name (case and spaces ignored). If there is none, `POST /v1/agents`
+  makes one with the local name, description, avatar, provider, model and effort, and the handoff text as its first
+  message (the local instructions file text is in that text).
+- The local deliveries go to `starting` while the target works, then `running` and `completed` with a turn id
+  `usage-handoff-<uuid>`. The answer is an assistant message of that turn, with the line "Answered on <computer>".
+  If the target fails or does not answer in 45 minutes, the deliveries go back to `queued`.
+- When no target is found, the agent is not tried again for 3 minutes.
+
 ### Usage read pacing
 
 Each desktop window, web tab and phone polls the plan usage every five minutes, and each poll reaches

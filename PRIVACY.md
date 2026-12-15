@@ -1038,6 +1038,14 @@ addresses on a private network, such as the Wi-Fi or a Tailscale tailnet. The de
 connection gets the same empty server list for each new stream, so it also uses only a direct path,
 which can be a public IPv6 address of the computer. Sign-in and Signal messages do not change.
 
+When an agent on this computer reaches its provider usage limit and no other account or backup model of this
+computer can take over, CodeBot can continue the chat on another computer that the same account owns
+(My computers › "Continue here at usage limit", on by default for your own computers only). It sends the
+waiting message, the last chat messages (shortened) and, for a new agent there, the agent's name, description,
+picture settings, model and instructions file text over the Team API connection. Attached files, memories and
+workspace files stay on this computer. The answer comes back over the same connection. Messages of other team
+members and servers of other accounts are never used.
+
 When an owner or an admin opens Server settings › General, the host sends a few `GET /health/ready`
 requests to each CodeBot Signal machine to measure its latency. The requests carry no account, server
 or chat data. When the owner or admin chooses a Signal machine, the host keeps the choice in a local

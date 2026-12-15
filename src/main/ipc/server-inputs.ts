@@ -17,6 +17,7 @@ import type {
   SetServerHiddenInput,
   SetServerMutedInput,
   SetServerNotificationLevelInput,
+  SetServerUsageHandoffInput,
   SetTeamTypingInput,
   UpdateHostIdentityInput,
   UpdateTeamMemberInput,
@@ -231,6 +232,11 @@ export function parseSetServerMuted(value: unknown): SetServerMutedInput {
 export function parseSetServerHidden(value: unknown): SetServerHiddenInput {
   if (!isObject(value) || !isBoolean(value.hidden)) throw new Error("Invalid server hidden setting.");
   return { serverId: requireString(value.serverId, "serverId", INPUT_LIMITS.identifier), hidden: value.hidden };
+}
+
+export function parseSetServerUsageHandoff(value: unknown): SetServerUsageHandoffInput {
+  if (!isObject(value) || !isBoolean(value.on)) throw new Error("Invalid usage handoff setting.");
+  return { serverId: requireString(value.serverId, "serverId", INPUT_LIMITS.identifier), on: value.on };
 }
 
 export function parseSetServerNotificationLevel(value: unknown): SetServerNotificationLevelInput {

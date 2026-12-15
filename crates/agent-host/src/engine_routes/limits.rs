@@ -320,6 +320,7 @@ pub fn follow_usage_limit_hook(host: &Arc<AgentHost>, agent_id: &str) -> bool {
         return true;
     }
     if usage_limit_move(host, agent_id).is_none() {
+        crate::usage_handoff::maybe_start(host, agent_id);
         return return_check_pending(host, agent_id);
     }
     let agent = agent_id.to_string();

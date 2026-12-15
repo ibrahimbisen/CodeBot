@@ -103,6 +103,7 @@ function Preview(props: Partial<ComputersPageViewProps>) {
         opening={props.opening ?? null}
         onBack={fn()}
         onOpen={fn()}
+        onUsageHandoff={fn()}
         onTurnOn={fn()}
       />
     </div>
