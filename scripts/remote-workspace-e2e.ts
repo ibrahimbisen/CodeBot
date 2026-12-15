@@ -33,6 +33,7 @@ function secret(): string {
 }
 
 async function startSignal(port: number, healthPort: number, account: string, publicJwks: string, hook: string) {
+  const turnPort = await freePort();
   const log = join(runDir, "signal.log");
   const fd = openSync(log, "w");
   const child = spawn("bun", ["src/index.ts"], {
@@ -54,6 +55,7 @@ async function startSignal(port: number, healthPort: number, account: string, pu
       TURN_SHARED_SECRET: secret(),
       TURN_HOST: "127.0.0.1",
       TURN_TLS_DISABLED: "true",
+      TURN_PORT: String(turnPort),
     },
   });
   closeSync(fd);
@@ -103,6 +105,7 @@ async function startShell(name: string, account: string): Promise<Shell> {
       LOGNAME: process.env.LOGNAME,
       LANG: "en_US.UTF-8",
       CODEBOT_SHELL_TEST: "1",
+      CODEBOT_RUST_TEAM_WEBRTC: "1",
       CODEBOT_SHELL_TEST_DROP_WEB_DATA: "1",
       CODEBOT_SHELL_TEST_RENDER: "1",
       CODEBOT_SHELL_LOG: "info",
@@ -171,7 +174,7 @@ async function check<T>(id: string, run: () => Promise<T>): Promise<T | null> {
 const runDir = await mkdtemp(join(process.env.CODEBOT_E2E_RUN_ROOT ?? tmpdir(), "remote-workspace-"));
 say(`run folder ${runDir}`);
 
-async function main(): Promise<number> {
+async function main(): Promise<0 | 1> {
   if (!existsSync(SHELL)) throw new Error(`No shell binary at ${SHELL}.`);
   if (!existsSync(join(SIGNAL_DIR, "src", "index.ts"))) throw new Error(`No signal service at ${SIGNAL_DIR}.`);
   const accountPort = await freePort();
@@ -210,10 +213,11 @@ async function main(): Promise<number> {
     ),
   );
   const bId = bStatus?.serverId ?? "";
+  if (!bId) throw new Error("B has no server ID, so A cannot open it.");
 
   await check("B makes an agent 'Ada' (fake Claude)", () =>
     b.call(
-      `async () => window.codebot.agent.createAgent({ name: "Ada", description: "Remote test agent", avatarSeed: "ada", avatarHue: null, initialMessage: "", provider: "claude" }, "local")`,
+      `async () => window.codebot.agent.createAgent({ name: "Ada", description: "Remote test agent", avatarSeed: "ada", avatarHue: null, initialMessage: "Hello Ada.", provider: "claude", model: "claude-haiku-5-5" }, "local")`,
     ),
   );
 
@@ -277,7 +281,11 @@ async function main(): Promise<number> {
           `async ({ id, agent }) => (await window.codebot.agent.readConversation(agent, id)).messages.map((m) => ({ author: m.author, text: String(m.text).slice(0, 120) }))`,
           { id: bId, agent: ada },
         ),
-      (messages) => messages.some((message) => message.author === "assistant" && message.text.length > 0),
+      (messages) =>
+        messages.some(
+          (message) =>
+            message.author !== "user" && message.author !== "system" && message.text.includes("E2E claude reply:"),
+        ),
     ),
   );
   await check("A gets live events of B (agent:event)", () =>
@@ -288,6 +296,22 @@ async function main(): Promise<number> {
       30_000,
     ),
   );
+  await check("A's stop request reaches B", async () => {
+    try {
+      await a.call(
+        `async ({ id, agent }) => window.codebot.agent.interrupt({ agentId: agent, turnId: "turn-none" }, id)`,
+        {
+          id: bId,
+          agent: ada,
+        },
+      );
+      return "stopped";
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (text.includes("Remote server not found")) throw error;
+      return `answered by B: ${text.slice(0, 120)}`;
+    }
+  });
   await check("A lists the threads of Ada on B", () =>
     a.call(`async ({ id, agent }) => window.codebot.agent.listTasks(agent, id)`, { id: bId, agent: ada }),
   );
@@ -304,6 +328,12 @@ async function main(): Promise<number> {
   await check("A lists the workflows of B", () => a.call(`async (id) => window.codebot.workflows.list(id)`, bId));
   await check("A lists the projects of B", () => a.call(`async (id) => window.codebot.projects.list(id)`, bId));
   await check("A reads the reply rule of B", () => a.call(`async (id) => window.codebot.replies.getRule(id)`, bId));
+  await check("A reads the working style of B", () =>
+    a.call(`async (id) => window.codebot.replies.getWorkingStyle(id)`, bId),
+  );
+  await check("A reads the instructions of Ada on B", () =>
+    a.call(`async ({ id, agent }) => window.codebot.agent.readAgentInstructions(agent, id)`, { id: bId, agent: ada }),
+  );
   await check("A reads the agent settings of Ada on B", () =>
     a.call(`async ({ id, agent }) => window.codebot.agent.getAgentAdminSettings(agent, id)`, { id: bId, agent: ada }),
   );

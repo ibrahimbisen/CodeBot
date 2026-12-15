@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 use crate::texts::{is_fixed_source_text, text};
 
 pub mod admin_tools;
+pub mod agent_settings;
 pub mod agent_view;
 pub mod agents;
 pub mod app_calls;
@@ -423,6 +424,7 @@ impl RouteServices {
             if slash_commands::served(app.as_ref()) {
                 served.insert(slash_commands::CAPABILITY.to_string());
             }
+            served.extend(agent_settings::served(app.as_ref()).into_iter().map(str::to_string));
         }
         if self.providers.get().is_some() {
             served.extend(providers::CAPABILITIES.iter().map(|name| (*name).to_string()));
@@ -611,6 +613,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = slash_commands::route_slash_commands(request, app, view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = agent_settings::route_agent_settings(request, app, view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = admin_tools::route_skills(request, app, view).await? {
