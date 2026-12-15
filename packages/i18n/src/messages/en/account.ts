@@ -130,6 +130,8 @@ export const messages = defineMessages("account", {
   "account.service.found": "Server found",
   "account.service.foundProvider": "Sign in with your {provider} account on the page that opens.",
   "account.service.foundNext": "Sign in on the page that opens in your browser.",
+  "account.service.foundOwnAccounts": "Create an account or sign in. The page opens in your browser.",
+  "account.service.createAccount": "Create account",
   "account.service.connected.badge": "Signed in",
   "account.service.connected.title": "Connected to {host}",
   "account.service.connected.description": "Signed in as {user}.",

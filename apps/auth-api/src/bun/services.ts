@@ -47,7 +47,7 @@ export interface AccountServices {
   respondToError: ErrorResponder;
   auth: AuthService;
   remote: RemoteControlPlane;
-  provider: IdentityProvider;
+  provider: IdentityProvider | null;
   identities: IdentityStore;
   login: LoginService;
   guard: AccountGuard;
@@ -94,7 +94,8 @@ export function createAccountServices(input: {
         Effect.catch(() => Effect.sync(() => logger.warn("Auth events were not delivered. The service tries again."))),
       ),
     );
-  const provider = new IdentityProvider(config.login);
+  const providerConfig = config.login.provider;
+  const provider = providerConfig ? new IdentityProvider({ ...config.login, provider: providerConfig }) : null;
   const box = new SecretBox(config.secretKey);
   const identities = new IdentityStore(database, box);
   const guard = new AccountGuard({

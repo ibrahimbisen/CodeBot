@@ -55,6 +55,10 @@ async function readServiceJson(fetcher: AccountServiceFetch, url: string): Promi
   }
 }
 
+function serviceSignUp(body: DynamicRecord | null): boolean {
+  return body !== null && isDynamicRecord(body.login) && body.login.signUp === true;
+}
+
 function serviceProviderName(body: DynamicRecord | null): string | null {
   if (body === null || !isDynamicRecord(body.login)) return null;
   const name = body.login.providerName;
@@ -65,10 +69,12 @@ function serviceProviderName(body: DynamicRecord | null): string | null {
 
 export async function checkAccountService(input: string, fetcher: AccountServiceFetch): Promise<AccountServiceCheck> {
   const url = accountServiceAddressUrl(input);
-  const providerName = serviceProviderName(await readServiceJson(fetcher, new URL("/v1/auth/config", url).href));
-  if (providerName !== null) return { url, providerName };
+  const config = await readServiceJson(fetcher, new URL("/v1/auth/config", url).href);
+  const providerName = serviceProviderName(config);
+  const canCreateAccount = serviceSignUp(config);
+  if (providerName !== null || canCreateAccount) return { url, providerName, canCreateAccount };
   const live = await readServiceJson(fetcher, new URL("/health/live", url).href);
-  if (live?.status === "ok") return { url, providerName: null };
+  if (live?.status === "ok") return { url, providerName: null, canCreateAccount: false };
   throw new Error(sourceText("error.auth.accountServiceNotFound"));
 }
 

@@ -1,3 +1,5 @@
+import type { LoginScreen, OwnLoginProblem } from "./login-service";
+
 const TEXT = {
   product: "CodeBot",
   deviceTitle: "Connect a device",
@@ -20,7 +22,35 @@ const TEXT = {
   deniedBody: "The device gets no access. You can close this page.",
   failedTitle: "The sign-in did not finish",
   failedNext: "Start the sign-in again in CodeBot.",
+  signInTitle: "Sign in to CodeBot",
+  signInIntro: "Sign in with the email address and password of your CodeBot account.",
+  createTitle: "Create a CodeBot account",
+  createIntro:
+    "Your account lets your phone and other computers reach CodeBot. Your chats and files stay on your computer.",
+  emailLabel: "Email",
+  passwordLabel: "Password",
+  passwordNewLabel: "Password (at least {min} characters)",
+  passwordAgainLabel: "Password again",
+  nameLabel: "Name (optional)",
+  signInAction: "Sign in",
+  createAction: "Create account",
+  toCreate: "No account yet?",
+  toCreateLink: "Create an account",
+  toSignIn: "Have an account?",
+  toSignInLink: "Sign in",
 } as const;
+
+const OWN_PROBLEM_TEXT: Readonly<Record<OwnLoginProblem, string>> = {
+  wrong_password: "The email address or the password is not correct.",
+  email_invalid: "Enter a valid email address.",
+  email_taken: "An account with this email address exists. Sign in instead.",
+  password_short: "The password must have at least {min} characters.",
+  password_long: "The password is too long.",
+  password_mismatch: "The two passwords are not the same.",
+  name_invalid: "The name is not valid.",
+  sign_up_closed: "This server does not let new users create an account.",
+  rate_limited: "Too many attempts. Try again later.",
+};
 
 const FAILURE_TEXT: Readonly<Record<string, string>> = {
   login_expired: "This sign-in is not valid any more.",
@@ -41,6 +71,8 @@ main{max-width:26rem;margin:12vh auto 0;padding:0 1.25rem}
 h1{font-size:1.35rem;margin:0 0 .75rem}
 p{margin:0 0 1rem}
 label{display:block;font-weight:600;margin-bottom:.35rem}
+input[type=email],input[type=password],input.field{box-sizing:border-box;width:100%;font:inherit;padding:.55rem .7rem;border:1px solid GrayText;border-radius:.4rem;background:Field;color:FieldText;margin-bottom:.9rem}
+.switch{margin-top:1.25rem}
 input[type=text]{box-sizing:border-box;width:100%;font:inherit;font-size:1.4rem;letter-spacing:.12em;text-transform:uppercase;padding:.55rem .7rem;border:1px solid GrayText;border-radius:.4rem;background:Field;color:FieldText}
 button{font:inherit;padding:.6rem 1.1rem;border-radius:.4rem;border:1px solid GrayText;background:ButtonFace;color:ButtonText;cursor:pointer}
 button.primary{background:#1f5fbf;border-color:#1f5fbf;color:#fff}
@@ -162,5 +194,56 @@ export function loginFailedPage(input: { providerName: string; code: string }): 
     `<h1>${TEXT.failedTitle}</h1>
 <p>${withProvider(reason, input.providerName)}</p>
 <p>${TEXT.failedNext}</p>`,
+  );
+}
+
+export function ownLoginPage(input: {
+  state: string;
+  screen: LoginScreen;
+  signUp: boolean;
+  passwordMinLength: number;
+  email: string;
+  name: string;
+  problem: OwnLoginProblem | null;
+}): string {
+  const create = input.screen === "create-account" && input.signUp;
+  const title = create ? TEXT.createTitle : TEXT.signInTitle;
+  const min = String(input.passwordMinLength);
+  const problem =
+    input.problem === null
+      ? ""
+      : `<p class="error" role="alert">${escapeHtml(OWN_PROBLEM_TEXT[input.problem].replaceAll("{min}", min))}</p>`;
+  const other = new URLSearchParams({ state: input.state });
+  if (!create) other.set("screen", "create-account");
+  const switchLine = create
+    ? `<p class="switch">${TEXT.toSignIn} <a href="/login?${escapeHtml(other.toString())}">${TEXT.toSignInLink}</a></p>`
+    : input.signUp
+      ? `<p class="switch">${TEXT.toCreate} <a href="/login?${escapeHtml(other.toString())}">${TEXT.toCreateLink}</a></p>`
+      : "";
+  const nameField = create
+    ? `<label for="name">${TEXT.nameLabel}</label>
+<input class="field" type="text" id="name" name="name" value="${escapeHtml(input.name)}" maxlength="80" autocomplete="name">
+`
+    : "";
+  const passwordAgain = create
+    ? `<label for="password-again">${TEXT.passwordAgainLabel}</label>
+<input type="password" id="password-again" name="passwordAgain" autocomplete="new-password" required>
+`
+    : "";
+  const passwordLabel = create ? TEXT.passwordNewLabel.replaceAll("{min}", min) : TEXT.passwordLabel;
+  return page(
+    title,
+    `<h1>${title}</h1>
+<p>${create ? TEXT.createIntro : TEXT.signInIntro}</p>
+${problem}<form method="post" action="/login">
+<input type="hidden" name="state" value="${escapeHtml(input.state)}">
+<input type="hidden" name="screen" value="${create ? "create-account" : "sign-in"}">
+${nameField}<label for="email">${TEXT.emailLabel}</label>
+<input type="email" id="email" name="email" value="${escapeHtml(input.email)}" maxlength="254" autocomplete="${create ? "email" : "username"}" required autofocus>
+<label for="password">${escapeHtml(passwordLabel)}</label>
+<input type="password" id="password" name="password" autocomplete="${create ? "new-password" : "current-password"}" ${create ? `minlength="${min}" ` : ""}required>
+${passwordAgain}<div class="actions"><button class="primary" type="submit">${create ? TEXT.createAction : TEXT.signInAction}</button></div>
+</form>
+${switchLine}`,
   );
 }

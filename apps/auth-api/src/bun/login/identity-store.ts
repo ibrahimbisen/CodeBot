@@ -6,6 +6,15 @@ import { accountAddress } from "./account-address";
 import type { ProviderIdentity } from "./provider";
 import type { SecretBox } from "./secret-box";
 
+/** The issuer of accounts that the service keeps itself (email and password). The subject is the user ID. */
+export const OWN_ACCOUNT_ISSUER = "codebot:own-account";
+
+export interface OwnAccountRecord {
+  userId: string;
+  passwordHash: string;
+  status: "active" | "blocked";
+}
+
 export class IdentityStoreError extends Schema.TaggedError<IdentityStoreError>()("IdentityStoreError", {}) {}
 
 export interface IdentityRecord {
@@ -195,6 +204,63 @@ export class IdentityStore {
         .bind(now, identity.issuer, identity.subject)
         .run(),
     );
+  });
+
+  readonly findOwnAccount = Effect.fn("IdentityStore.findOwnAccount")(function* (this: IdentityStore, email: string) {
+    const row = yield* storeCall(() =>
+      this.#database
+        .prepare(
+          `SELECT users.id AS user_id, account_passwords.password_hash, account_identities.status
+           FROM users
+           JOIN account_passwords ON account_passwords.user_id = users.id
+           JOIN account_identities ON account_identities.user_id = users.id AND account_identities.issuer = ?
+           WHERE users.email = ?`,
+        )
+        .bind(OWN_ACCOUNT_ISSUER, email)
+        .first<{ user_id: string; password_hash: string; status: "active" | "blocked" }>(),
+    );
+    if (!row) return null;
+    const record: OwnAccountRecord = { userId: row.user_id, passwordHash: row.password_hash, status: row.status };
+    return record;
+  });
+
+  /** Makes an own account. The answer is null when the email address has an account already. */
+  readonly createOwnAccount = Effect.fn("IdentityStore.createOwnAccount")(function* (
+    this: IdentityStore,
+    input: { email: string; name: string | null; passwordHash: string; now: number },
+  ): Effect.fn.Return<string | null, IdentityStoreError> {
+    const userId = crypto.randomUUID();
+    const { now } = input;
+    const [createdUser, createdIdentity, createdPassword] = yield* storeCall(() =>
+      this.#database.batch([
+        this.#database
+          .prepare(
+            `INSERT INTO users(id, identity_key, email, name, avatar_url, created_at, updated_at)
+             VALUES (?, ?, ?, ?, NULL, ?, ?) ON CONFLICT DO NOTHING`,
+          )
+          .bind(userId, `identity:${OWN_ACCOUNT_ISSUER}#${userId}`, input.email, input.name, now, now),
+        this.#database
+          .prepare(
+            `INSERT INTO account_identities(
+               issuer, subject, user_id, username, status, refresh_token_ciphertext, checked_at, attempted_at,
+               created_at, updated_at
+             )
+             SELECT ?, id, id, email, 'active', NULL, ?, ?, ?, ? FROM users WHERE id = ?
+             ON CONFLICT DO NOTHING`,
+          )
+          .bind(OWN_ACCOUNT_ISSUER, now, now, now, now, userId),
+        this.#database
+          .prepare(
+            `INSERT INTO account_passwords(user_id, password_hash, created_at, updated_at)
+             SELECT id, ?, ?, ? FROM users WHERE id = ?
+             ON CONFLICT DO NOTHING`,
+          )
+          .bind(input.passwordHash, now, now, userId),
+      ]),
+    );
+    const created =
+      createdUser?.meta.changes === 1 && createdIdentity?.meta.changes === 1 && createdPassword?.meta.changes === 1;
+    return created ? userId : null;
   });
 
   readonly #activate = Effect.fn("IdentityStore.activate")(function* (

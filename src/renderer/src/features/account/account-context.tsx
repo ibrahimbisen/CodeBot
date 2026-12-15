@@ -1,5 +1,6 @@
 import {
   type AccountServiceSettings,
+  type AccountSignInInput,
   type AccountUsage,
   type AccountUsageLimit,
   type AvatarColor,
@@ -59,8 +60,10 @@ const Auth = createSimpleContext({
       return unsubscribe;
     });
 
-    async function signIn(): Promise<void> {
-      applyCentralAuthState(await accountPort().auth.signIn());
+    async function signIn(input?: AccountSignInInput): Promise<void> {
+      applyCentralAuthState(
+        await accountPort().auth.signIn(input?.createAccount ? { createAccount: true } : undefined),
+      );
     }
 
     async function cancelSignIn(): Promise<void> {

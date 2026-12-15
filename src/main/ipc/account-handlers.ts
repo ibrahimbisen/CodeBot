@@ -1,5 +1,5 @@
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
-import { LOCAL_SERVER_ID, type TestCompanySignInInput } from "@codebot/contracts/ipc";
+import { type AccountSignInInput, LOCAL_SERVER_ID, type TestCompanySignInInput } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import { accountServiceSettingsStore, checkAccountServiceAddress } from "../account-service-access";
@@ -9,7 +9,7 @@ import { createHostedMobileConnect, createHostedMobileConnectLink } from "../mob
 import { parseChatColor, parseProfileName } from "./app-inputs";
 import { parseAvatarImage } from "./avatar-inputs";
 import { handler, type IpcGroupHandlers, payloadHandler } from "./define-ipc-group";
-import { isObject, requireString, stringPayload } from "./validation";
+import { isObject, optionalPayload, requireString, stringPayload } from "./validation";
 
 export interface AccountIpcDependencies {
   centralAuth: CentralAuthManager;
@@ -32,7 +32,14 @@ export function accountIpcHandlers({
     auth: {
       getState: handler(() => centralAuth.getState()),
       retry: handler(() => runCauseEffect(centralAuth.retry())),
-      signIn: handler(() => runCauseEffect(centralAuth.signIn())),
+      // The Electron app has no "create account" page: createAccount is accepted and ignored.
+      signIn: payloadHandler(
+        optionalPayload((input: unknown): AccountSignInInput => {
+          if (!isObject(input)) throw new Error("Invalid sign-in input.");
+          return {};
+        }),
+        () => runCauseEffect(centralAuth.signIn()),
+      ),
       cancelSignIn: handler(() => runCauseEffect(centralAuth.cancelSignIn())),
       getServiceSettings: handler(() => accountServiceSettingsStore().read()),
       setServiceUrl: payloadHandler(

@@ -1,6 +1,7 @@
 # CodeBot Auth API
 
-CodeBot runs this package as its own account service: a Bun process with SQLite and Nextcloud sign-in
+CodeBot runs this package as its own account service: a Bun process with SQLite, own accounts (email and
+password) and optional Nextcloud sign-in
 (`src/bun`, `bun run --cwd apps/auth-api serve`). Read [the account service guide](../../docs/codebot/account-service.md)
 first. The sections below describe the upstream Cloudflare Worker build. CodeBot does not deploy it, and
 it does not serve email-code sign-in, billing, hosted servers or the public site.

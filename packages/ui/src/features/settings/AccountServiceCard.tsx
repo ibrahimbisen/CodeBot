@@ -1,6 +1,7 @@
 import {
   type AccountServiceCheck,
   type AccountServiceSettings,
+  type AccountSignInInput,
   type CentralAuthState,
   DEFAULT_ACCOUNT_SERVICE_URL,
 } from "@codebot/contracts/ipc";
@@ -25,7 +26,7 @@ export interface AccountServiceModel {
   settings: AccountServiceSettings | null;
   onSaveUrl: (url: string | null) => Promise<void>;
   onCheckUrl: (address: string) => Promise<AccountServiceCheck>;
-  onSignIn: () => Promise<void>;
+  onSignIn: (input?: AccountSignInInput) => Promise<void>;
   onCancelSignIn: () => Promise<void>;
   onSignOut?: (() => Promise<void>) | undefined;
 }
@@ -57,6 +58,7 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
   const [check, setCheck] = createSignal<ServerCheck>({ phase: "idle" });
   const [busy, setBusy] = createSignal(false);
   const [problem, setProblem] = createSignal<string | null>(null);
+  const [creating, setCreating] = createSignal(false);
   let addressInput: HTMLInputElement | undefined;
   let checkGeneration = 0;
 
@@ -82,6 +84,9 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
     return value.phase === "failed" ? value.message : null;
   };
   const providerName = () => found()?.providerName ?? null;
+  const canCreateAccount = () => found()?.canCreateAccount === true;
+  const signInInput = (createAccount: boolean): AccountSignInInput | undefined =>
+    createAccount ? { createAccount: true } : undefined;
   const signedInUser = () => {
     const state = props.model.state;
     if (state.status !== "signed_in") return "";
@@ -121,12 +126,15 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
     }
   }
 
-  async function signIn() {
+  async function signIn(createAccount: boolean) {
     if (busy()) return;
     setBusy(true);
     setProblem(null);
+    setCreating(createAccount);
     const result = found() ?? (await verify(serverUrl()));
-    if (result !== null) await attempt(props.model.onSignIn, "account.service.signInFailed");
+    if (result !== null) {
+      await attempt(() => props.model.onSignIn(signInInput(createAccount)), "account.service.signInFailed");
+    }
     setBusy(false);
   }
 
@@ -269,9 +277,11 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
                     <ItemDescription aria-live="polite">
                       <span class="account-service-status">
                         <Badge variant="success-light">{t("account.service.found")}</Badge>
-                        {result().providerName === null
-                          ? t("account.service.foundNext")
-                          : t("account.service.foundProvider", { provider: result().providerName ?? "" })}
+                        {result().providerName !== null
+                          ? t("account.service.foundProvider", { provider: result().providerName ?? "" })
+                          : result().canCreateAccount
+                            ? t("account.service.foundOwnAccounts")
+                            : t("account.service.foundNext")}
                       </span>
                     </ItemDescription>
                   )}
@@ -298,7 +308,17 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
                       </Button>
                     }
                   >
-                    <Button size="sm" disabled={busy() || checking() || editing()} onClick={() => void signIn()}>
+                    <Show when={canCreateAccount()}>
+                      <Button size="sm" disabled={busy() || checking() || editing()} onClick={() => void signIn(true)}>
+                        {t("account.service.createAccount")}
+                      </Button>
+                    </Show>
+                    <Button
+                      size="sm"
+                      variant={canCreateAccount() ? "outline" : "default"}
+                      disabled={busy() || checking() || editing()}
+                      onClick={() => void signIn(false)}
+                    >
                       {signInLabel()}
                     </Button>
                   </Show>
@@ -307,7 +327,9 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void attempt(props.model.onSignIn, "account.service.signInFailed")}
+                  onClick={() =>
+                    void attempt(() => props.model.onSignIn(signInInput(creating())), "account.service.signInFailed")
+                  }
                 >
                   {t("account.service.signIn.openAgain")}
                 </Button>

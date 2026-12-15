@@ -1,7 +1,7 @@
 import { type DynamicRecord, isBoolean, isDynamicRecord, isString } from "@codebot/contracts/runtime-values";
 import { Effect, Result, Schema } from "effect";
 import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
-import type { AccountConfig } from "../config";
+import type { AccountConfig, LoginProviderConfig } from "../config";
 
 const PROVIDER_TIMEOUT_MS = 10_000;
 const DISCOVERY_TTL_MS = 60 * 60_000;
@@ -70,20 +70,22 @@ function textOrNull(value: unknown): string | null {
   return isString(value) && value.trim() ? value.trim() : null;
 }
 
+export type ProviderLogin = Omit<AccountConfig["login"], "provider"> & { provider: LoginProviderConfig };
+
 export class IdentityProvider {
-  readonly #login: AccountConfig["login"];
+  readonly #login: ProviderLogin;
   readonly #fetch: ProviderFetch;
   readonly #now: () => number;
   #endpoints: { value: ProviderEndpoints; loadedAt: number } | null = null;
   #keys: { uri: string; resolve: ReturnType<typeof createRemoteJWKSet> } | null = null;
 
-  constructor(login: AccountConfig["login"], options: { fetch?: ProviderFetch; now?: () => number } = {}) {
+  constructor(login: ProviderLogin, options: { fetch?: ProviderFetch; now?: () => number } = {}) {
     this.#login = login;
     this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
     this.#now = options.now ?? Date.now;
   }
 
-  get kind(): AccountConfig["login"]["provider"]["kind"] {
+  get kind(): LoginProviderConfig["kind"] {
     return this.#login.provider.kind;
   }
 

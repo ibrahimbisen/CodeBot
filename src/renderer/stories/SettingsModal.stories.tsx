@@ -96,7 +96,7 @@ function storyServiceCheck(story: AccountServiceStoryState, address: string): Pr
   const trimmed = address.trim();
   const url = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`).origin;
   return new Promise((resolve) =>
-    window.setTimeout(() => resolve({ url, providerName: "Nextcloud" }), STORY_CHECK_DELAY_MS),
+    window.setTimeout(() => resolve({ url, providerName: null, canCreateAccount: true }), STORY_CHECK_DELAY_MS),
   );
 }
 

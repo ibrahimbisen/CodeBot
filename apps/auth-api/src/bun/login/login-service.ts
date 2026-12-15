@@ -1,5 +1,11 @@
-import { normalizeOneTimeCode, ONE_TIME_CODE_ALPHABET, ONE_TIME_CODE_LENGTH } from "@codebot/contracts/validation";
-import { Effect, Schema } from "effect";
+import {
+  normalizeEmailAddress,
+  normalizeOneTimeCode,
+  ONE_TIME_CODE_ALPHABET,
+  ONE_TIME_CODE_LENGTH,
+  validateProfileName,
+} from "@codebot/contracts/validation";
+import { Effect, Result, Schema } from "effect";
 import { normalizeMobileDevice } from "../../server/auth-service";
 import { randomToken, sha256 } from "../../server/crypto";
 import { mobileSessionStatements } from "../../server/d1-auth-repository";
@@ -13,6 +19,9 @@ import { enforceRateLimit, RateLimited } from "./rate-limit";
 
 export const CALLBACK_PATH = "/v1/auth/oidc/callback";
 export const DEVICE_PATH = "/device";
+export const OWN_LOGIN_PATH = "/login";
+export const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MAX_LENGTH = 256;
 const APP_LINK_REDIRECT = "codebot://auth";
 
 const CODE_TTL_MS = 2 * 60_000;
@@ -52,6 +61,23 @@ export interface DeviceLoginStart {
   interval: number;
   expiresAt: number;
 }
+
+export type LoginScreen = "sign-in" | "create-account";
+
+export type OwnLoginProblem =
+  | "wrong_password"
+  | "email_invalid"
+  | "email_taken"
+  | "password_short"
+  | "password_long"
+  | "password_mismatch"
+  | "name_invalid"
+  | "sign_up_closed"
+  | "rate_limited";
+
+export type OwnSubmitResult =
+  | CallbackResult
+  | { kind: "problem"; problem: OwnLoginProblem; email: string; name: string };
 
 export type CallbackResult =
   | { kind: "redirect"; location: string }
@@ -113,10 +139,12 @@ function providerErrorCode(error: ProviderFailure): string {
 
 export class LoginService {
   readonly #database: D1Database;
-  readonly #provider: IdentityProvider;
+  readonly #provider: IdentityProvider | null;
   readonly #identities: IdentityStore;
   readonly #publicUrl: string;
-  readonly #providerName: string;
+  readonly #providerName: string | null;
+  readonly #signUp: boolean;
+  #missingPasswordHash: Promise<string> | null = null;
   readonly #flowTtlMs: number;
   readonly #logger: Logger;
   readonly #now: () => number;
@@ -124,7 +152,7 @@ export class LoginService {
 
   constructor(input: {
     database: D1Database;
-    provider: IdentityProvider;
+    provider: IdentityProvider | null;
     identities: IdentityStore;
     config: AccountConfig;
     logger: Logger;
@@ -136,14 +164,30 @@ export class LoginService {
     this.#identities = input.identities;
     this.#publicUrl = input.config.publicUrl;
     this.#providerName = input.config.login.providerName;
+    this.#signUp = input.config.login.signUp;
     this.#flowTtlMs = input.config.login.flowSeconds * 1_000;
     this.#logger = input.logger;
     this.#now = input.now ?? Date.now;
     this.#sessionsRevoked = input.sessionsRevoked ?? (() => undefined);
   }
 
-  get providerName(): string {
+  /** The name of the identity provider, or null when the service keeps its own accounts. */
+  get providerName(): string | null {
     return this.#providerName;
+  }
+
+  /** The name that the sign-in pages show. */
+  get signInName(): string {
+    return this.#providerName ?? "CodeBot";
+  }
+
+  get ownAccounts(): boolean {
+    return this.#provider === null;
+  }
+
+  /** Own accounts: a new user can create an account on the sign-in page. */
+  get signUp(): boolean {
+    return this.#provider === null && this.#signUp;
   }
 
   get callbackUrl(): string {
@@ -155,12 +199,13 @@ export class LoginService {
   }
 
   readonly providerOrigin = Effect.fn("LoginService.providerOrigin")(function* (this: LoginService) {
+    if (!this.#provider) return null;
     return yield* this.#provider.authorizationOrigin().pipe(Effect.catch(() => Effect.succeed(null)));
   });
 
   readonly start = Effect.fn("LoginService.start")(function* (
     this: LoginService,
-    input: { redirectUri: string; codeChallenge: string; state: string; sourceIp: string },
+    input: { redirectUri: string; codeChallenge: string; state: string; sourceIp: string; screen?: LoginScreen },
   ): Effect.fn.Return<{ authorizationUrl: string; expiresAt: number }, LoginFailure> {
     if (!isAllowedClientRedirect(input.redirectUri)) {
       return yield* new LoginError(
@@ -177,6 +222,7 @@ export class LoginService {
       clientState: input.state,
       clientChallenge: input.codeChallenge,
       deviceCodeHash: null,
+      screen: input.screen ?? "sign-in",
     });
   });
 
@@ -203,6 +249,7 @@ export class LoginService {
         .first<FlowRow>(),
     );
     if (!flow) return { kind: "failed", code: "login_expired" };
+    if (!this.#provider) return { kind: "failed", code: "login_failed" };
     const outcome: SignInOutcome =
       flow.expires_at <= this.#now()
         ? { userId: null, error: "login_expired" }
@@ -215,6 +262,14 @@ export class LoginService {
               }),
             ),
           );
+    return yield* this.#complete(flow, outcome);
+  });
+
+  readonly #complete = Effect.fn("LoginService.complete")(function* (
+    this: LoginService,
+    flow: FlowRow,
+    outcome: SignInOutcome,
+  ): Effect.fn.Return<CallbackResult, LoginFailure> {
     if (flow.device_code_hash !== null) return yield* this.#deviceCallback(flow.device_code_hash, outcome);
     if (flow.redirect_uri === null || flow.client_state === null || flow.client_challenge === null) {
       return { kind: "failed", code: "login_failed" };
@@ -234,7 +289,9 @@ export class LoginService {
     if (params.get("error")) return yield* new LoginError(400, "provider_refused", "The sign-in was cancelled.");
     const code = params.get("code");
     if (!code || code.length > 4096) return yield* new LoginError(400, "provider_refused", "The answer is not valid.");
-    const grant = yield* this.#provider
+    const provider = this.#provider;
+    if (!provider) return yield* new LoginError(400, "login_failed", "The sign-in did not finish.");
+    const grant = yield* provider
       .redeemCode({ code, redirectUri: this.callbackUrl, codeVerifier: flow.provider_verifier, nonce: flow.nonce })
       .pipe(
         Effect.mapError((error) => {
@@ -369,6 +426,7 @@ export class LoginService {
       clientState: null,
       clientChallenge: null,
       deviceCodeHash: device.device_code_hash,
+      screen: "sign-in",
     });
     return { authorizationUrl: flow.authorizationUrl };
   });
@@ -485,6 +543,122 @@ export class LoginService {
     return yield* this.#sessionBody(session);
   });
 
+  /** The page of an own-account sign-in. The state is the secret of the sign-in flow. */
+  ownLoginUrl(state: string, screen: LoginScreen): string {
+    const url = new URL(`${this.#publicUrl}${OWN_LOGIN_PATH}`);
+    url.searchParams.set("state", state);
+    if (screen === "create-account" && this.signUp) url.searchParams.set("screen", screen);
+    return url.toString();
+  }
+
+  /** Own accounts: true while the sign-in flow of this state can still finish. */
+  readonly ownFlowOpen = Effect.fn("LoginService.ownFlowOpen")(function* (
+    this: LoginService,
+    state: string,
+  ): Effect.fn.Return<boolean, LoginFailure> {
+    if (this.#provider || !TOKEN_PATTERN.test(state)) return false;
+    const stateHash = yield* hash(state);
+    const flow = yield* storeCall(() =>
+      this.#database
+        .prepare("SELECT expires_at FROM account_login_flows WHERE state_hash = ?")
+        .bind(stateHash)
+        .first<{ expires_at: number }>(),
+    );
+    return flow !== null && flow.expires_at > this.#now();
+  });
+
+  /** Own accounts: checks the form of the sign-in page, then finishes the sign-in flow like a provider callback. */
+  readonly ownSubmit = Effect.fn("LoginService.ownSubmit")(function* (
+    this: LoginService,
+    input: {
+      state: string;
+      screen: LoginScreen;
+      email: string;
+      password: string;
+      passwordAgain: string;
+      name: string;
+      sourceIp: string;
+    },
+  ): Effect.fn.Return<OwnSubmitResult, LoginFailure> {
+    const shownEmail = input.email.trim().slice(0, 254);
+    const shownName = input.name.trim().slice(0, 80);
+    const problem = (value: OwnLoginProblem): OwnSubmitResult => ({
+      kind: "problem",
+      problem: value,
+      email: shownEmail,
+      name: shownName,
+    });
+    if (!(yield* this.ownFlowOpen(input.state))) return { kind: "failed", code: "login_expired" };
+    const limited = yield* Effect.result(this.#limit(`login:own:ip:${input.sourceIp}`, 30));
+    if (Result.isFailure(limited)) return problem("rate_limited");
+    const email = normalizeEmailAddress(input.email);
+    if (!email) return problem("email_invalid");
+    const userId =
+      input.screen === "create-account"
+        ? yield* this.#createOwnAccount({ ...input, email }, problem)
+        : yield* this.#checkOwnPassword({ email, password: input.password, sourceIp: input.sourceIp }, problem);
+    if (typeof userId !== "string") return userId;
+    const stateHash = yield* hash(input.state);
+    const flow = yield* storeCall(() =>
+      this.#database
+        .prepare("DELETE FROM account_login_flows WHERE state_hash = ? RETURNING *")
+        .bind(stateHash)
+        .first<FlowRow>(),
+    );
+    if (!flow || flow.expires_at <= this.#now()) return { kind: "failed", code: "login_expired" };
+    return yield* this.#complete(flow, { userId, error: null });
+  });
+
+  readonly #checkOwnPassword = Effect.fn("LoginService.checkOwnPassword")(function* (
+    this: LoginService,
+    input: { email: string; password: string; sourceIp: string },
+    problem: (value: OwnLoginProblem) => OwnSubmitResult,
+  ): Effect.fn.Return<string | OwnSubmitResult, LoginFailure> {
+    const limited = yield* Effect.result(this.#limit(`login:own:email:${input.email}`, 10));
+    if (Result.isFailure(limited)) return problem("rate_limited");
+    const account = yield* this.#identities
+      .findOwnAccount(input.email)
+      .pipe(Effect.mapError(() => new LoginOperationError({})));
+    const password = input.password.slice(0, PASSWORD_MAX_LENGTH + 1);
+    const stored = account?.passwordHash ?? (yield* this.#missingHash());
+    const matches = yield* storeCall(() => Bun.password.verify(password, stored));
+    if (!account || !matches) return problem("wrong_password");
+    if (account.status !== "active") return { kind: "failed", code: "account_disabled" };
+    return account.userId;
+  });
+
+  readonly #createOwnAccount = Effect.fn("LoginService.createOwnAccount")(function* (
+    this: LoginService,
+    input: { email: string; password: string; passwordAgain: string; name: string; sourceIp: string },
+    problem: (value: OwnLoginProblem) => OwnSubmitResult,
+  ): Effect.fn.Return<string | OwnSubmitResult, LoginFailure> {
+    if (!this.signUp) return problem("sign_up_closed");
+    let name: string | null = null;
+    if (input.name.trim() !== "") {
+      const checked = validateProfileName(input.name);
+      if (checked.error) return problem("name_invalid");
+      name = checked.name;
+    }
+    if (input.password.length < PASSWORD_MIN_LENGTH) return problem("password_short");
+    if (input.password.length > PASSWORD_MAX_LENGTH) return problem("password_long");
+    if (input.password !== input.passwordAgain) return problem("password_mismatch");
+    const limited = yield* Effect.result(this.#limit(`login:own:create:ip:${input.sourceIp}`, 10));
+    if (Result.isFailure(limited)) return problem("rate_limited");
+    const passwordHash = yield* storeCall(() => Bun.password.hash(input.password, { algorithm: "argon2id" }));
+    const userId = yield* this.#identities
+      .createOwnAccount({ email: input.email, name, passwordHash, now: this.#now() })
+      .pipe(Effect.mapError(() => new LoginOperationError({})));
+    if (userId === null) return problem("email_taken");
+    this.#logger.info("An account was created.", { userId });
+    return userId;
+  });
+
+  #missingHash(): Effect.Effect<string, LoginOperationError> {
+    this.#missingPasswordHash ??= Bun.password.hash(randomToken(32), { algorithm: "argon2id" });
+    const pending = this.#missingPasswordHash;
+    return storeCall(() => pending);
+  }
+
   readonly prune = Effect.fn("LoginService.prune")(function* (this: LoginService) {
     const now = this.#now();
     yield* storeCall(() =>
@@ -505,6 +679,7 @@ export class LoginService {
       clientState: string | null;
       clientChallenge: string | null;
       deviceCodeHash: string | null;
+      screen: LoginScreen;
     },
   ): Effect.fn.Return<{ authorizationUrl: string; expiresAt: number }, LoginFailure> {
     const state = randomToken(32);
@@ -512,14 +687,17 @@ export class LoginService {
     const providerVerifier = randomToken(48);
     const stateHash = yield* hash(state);
     const providerChallenge = yield* hash(providerVerifier);
-    const authorizationUrl = yield* this.#provider
-      .authorizationUrl({ redirectUri: this.callbackUrl, state, nonce, codeChallenge: providerChallenge })
-      .pipe(
-        Effect.mapError((error) => {
-          this.#logger.warn("The identity provider is not available.", { step: error.step, detail: error.detail });
-          return new LoginError(502, "provider_unreachable", "The identity provider does not answer.");
-        }),
-      );
+    const provider = this.#provider;
+    const authorizationUrl = provider
+      ? yield* provider
+          .authorizationUrl({ redirectUri: this.callbackUrl, state, nonce, codeChallenge: providerChallenge })
+          .pipe(
+            Effect.mapError((error) => {
+              this.#logger.warn("The identity provider is not available.", { step: error.step, detail: error.detail });
+              return new LoginError(502, "provider_unreachable", "The identity provider does not answer.");
+            }),
+          )
+      : this.ownLoginUrl(state, input.screen);
     const now = this.#now();
     const expiresAt = now + this.#flowTtlMs;
     yield* storeCall(() =>

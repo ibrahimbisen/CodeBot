@@ -319,7 +319,7 @@ export function decodeAccountServiceCheck(value: unknown): AccountServiceCheck {
   if (!isString(check.url) || (providerName !== null && !isString(providerName))) {
     throw new Error("Invalid account service check.");
   }
-  return { url: check.url, providerName };
+  return { url: check.url, providerName, canCreateAccount: check.canCreateAccount === true };
 }
 
 export function decodeCentralAuthState(value: unknown): CentralAuthState {

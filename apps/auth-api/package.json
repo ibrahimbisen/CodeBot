@@ -8,6 +8,7 @@
     "start": "bun run build && bun run preview",
     "serve": "bun --no-env-file src/bun/server.ts",
     "keys": "bun --no-env-file src/bun/keys.ts",
+    "admin": "bun --no-env-file src/bun/admin.ts",
     "build": "NODE_OPTIONS=--max-old-space-size=6144 vite build",
     "images": "bun render-content-images.ts",
     "preview": "dotenvx run -f .env.production -fk ../../.env.keys -- vite preview --port 3100",

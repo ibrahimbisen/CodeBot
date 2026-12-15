@@ -153,6 +153,7 @@ import type {
 import type {
   AccountServiceCheck,
   AccountServiceSettings,
+  AccountSignInInput,
   AppInfo,
   AppSetupState,
   BackgroundProcess,
@@ -1644,7 +1645,7 @@ export const IPC_ENDPOINTS = {
   auth: {
     getState: request<undefined, CentralAuthState>()("auth:get-state"),
     retry: request<undefined, CentralAuthState>()("auth:retry"),
-    signIn: request<undefined, CentralAuthState>()("auth:sign-in"),
+    signIn: request<AccountSignInInput | undefined, CentralAuthState>()("auth:sign-in"),
     cancelSignIn: request<undefined, CentralAuthState>()("auth:cancel-sign-in"),
     getServiceSettings: request<undefined, AccountServiceSettings>()("auth:get-service-settings"),
     setServiceUrl: request<string | null, AccountServiceSettings>()("auth:set-service-url"),

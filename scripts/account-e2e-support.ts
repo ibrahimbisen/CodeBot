@@ -60,7 +60,8 @@ export interface AccountService {
 
 export interface AccountServiceInput {
   port: number;
-  provider: { issuerUrl: string } | { nextcloudUrl: string };
+  /** null: the service keeps its own accounts. */
+  provider: { issuerUrl: string } | { nextcloudUrl: string } | null;
   clientId: string;
   clientSecret: string;
   dataDir?: string;
@@ -119,12 +120,16 @@ export async function startAccountService(input: AccountServiceInput): Promise<A
       REMOTE_TICKET_KEY_ID: keys.keyId,
       REMOTE_TICKET_PRIVATE_JWK: keys.privateJwk,
       REMOTE_TICKET_PUBLIC_JWKS: keys.publicJwks,
-      OIDC_CLIENT_ID: input.clientId,
-      OIDC_CLIENT_SECRET: input.clientSecret,
-      OIDC_PROVIDER_NAME: "Mock Cloud",
-      ...("issuerUrl" in input.provider
-        ? { OIDC_ISSUER_URL: input.provider.issuerUrl }
-        : { NEXTCLOUD_URL: input.provider.nextcloudUrl }),
+      ...(input.provider === null
+        ? {}
+        : {
+            OIDC_CLIENT_ID: input.clientId,
+            OIDC_CLIENT_SECRET: input.clientSecret,
+            OIDC_PROVIDER_NAME: "Mock Cloud",
+            ...("issuerUrl" in input.provider
+              ? { OIDC_ISSUER_URL: input.provider.issuerUrl }
+              : { NEXTCLOUD_URL: input.provider.nextcloudUrl }),
+          }),
       ...input.environment,
     },
   });

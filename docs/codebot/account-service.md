@@ -1,7 +1,9 @@
 # CodeBot account service
 
 The account service runs on the home server. It is the code of `apps/auth-api`, started as a Bun process
-with a SQLite database. Nextcloud is the identity provider. Signal and TURN (`remote/`) are the other two
+with a SQLite database. By default it keeps its own accounts: users create an account and sign in with an
+email address and a password on the pages of the service (see "Own accounts"). An OpenID Connect provider,
+for example Nextcloud, is optional. Signal and TURN (`remote/`) are the other two
 services that remote access needs. Nothing here calls a server that the upstream project runs, and no part
 of it needs Cloudflare.
 
@@ -12,7 +14,33 @@ For a home server with Docker, `remote/compose.home.yaml` runs the account servi
 Decision D8 sets this design. PRD items: 11.1, 11.2, 11.3, 11.4, 11.5, 11.6 (service part), 3.7 (service
 part) and 20.9 (service part).
 
-## What the service does
+## Own accounts (default)
+
+With no `OIDC_ISSUER_URL` and no `NEXTCLOUD_URL`, the service keeps its own accounts.
+
+- `/v1/auth/config` answers `{"login":{"kind":"password","providerName":null,"signUp":true}}`.
+- `/v1/auth/oidc/start` gives the address of the sign-in page of the service (`/login?state=...`). With
+  `"screen":"create-account"` in the request, the page opens on "Create a CodeBot account". The page has a link to
+  the other form. The app flow (loopback redirect, `/v1/auth/oidc/exchange`) and the device flow (`/device`) do not
+  change.
+- A new account needs an email address, a password of at least 8 characters (twice) and an optional name. The
+  service does not send email, so it does not check the address. It stores an argon2id hash of the password
+  (`account_passwords`, migration `migrations-codebot/0002_account_passwords.sql`). The identity of the account is
+  `codebot:own-account` with the user ID; the access check of the identity provider does not apply.
+- Limits for each 15 minutes: 30 form posts for each network address, 10 sign-in attempts for each email address and
+  10 new accounts for each network address. A wrong password and an unknown address get the same answer.
+- `ACCOUNT_SIGN_UP=false` stops new accounts. Existing accounts can still sign in.
+- There is no "forgot password" (no email). The administrator sets a new password or deletes an account:
+
+  ```sh
+  printf '%s\n' "$NEW_PASSWORD" | bun run --cwd apps/auth-api admin set-password --email person@example.com
+  bun run --cwd apps/auth-api admin delete-account --email person@example.com
+  ```
+
+  `ACCOUNT_DATA_DIR` must be set. In the home stack: `docker exec -i codebot-home-account-1 bun src/bun/admin.ts ...`.
+- `bun run test:account-own-login` checks the pages, both flows and the admin command.
+
+## With an identity provider (optional)
 
 - Users sign in with their Nextcloud user name and password. The service never sees the password: Nextcloud
   shows its own sign-in page (OpenID Connect or the Nextcloud OAuth2 app).
@@ -38,9 +66,9 @@ app. There is no plan limit: a host can have up to 1,000 members.
 Use your own names in place of `example.com`. The account service needs HTTPS in front of it (`ACCOUNT_PUBLIC_URL`
 must be `https://`; a loopback `http://` address is allowed for tests).
 
-## 1. Nextcloud
+## 1. Nextcloud (optional)
 
-Use one of two ways. Both give a refresh token, which the disabled-user check needs.
+Skip this step for own accounts. Use one of two ways. Both give a refresh token, which the disabled-user check needs.
 
 ### OpenID Connect (preferred)
 

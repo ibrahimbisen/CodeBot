@@ -1031,6 +1031,12 @@ impl CentralAuth {
 
     /// `signIn()`: the browser sign-in starts; the answer is the state at once.
     pub fn sign_in(&self) -> Value {
+        self.sign_in_with(false)
+    }
+
+    /// `signIn({ createAccount })`: as `sign_in`. With `create_account` the sign-in page of a server that keeps its
+    /// own accounts opens on its "create account" form. A server with an identity provider ignores it.
+    pub fn sign_in_with(&self, create_account: bool) -> Value {
         self.end_company_sign_in();
         let (status, configured, browser) = {
             let shared = self.shared();
@@ -1058,7 +1064,7 @@ impl CentralAuth {
         let owned = self.owned();
         tokio::spawn(async move {
             let _owned = owned;
-            auth.run_browser_sign_in(browser, cancel).await;
+            auth.run_browser_sign_in(browser, cancel, create_account).await;
         });
         state
     }
@@ -1072,7 +1078,7 @@ impl CentralAuth {
         self.set_state(json!({ "status": "signed_out" }))
     }
 
-    async fn run_browser_sign_in(&self, browser: Arc<dyn SignInBrowser>, cancel: Cancel) {
+    async fn run_browser_sign_in(&self, browser: Arc<dyn SignInBrowser>, cancel: Cancel, create_account: bool) {
         let verifier = js::random_base64url(32);
         let challenge = {
             use base64::Engine;
@@ -1081,7 +1087,10 @@ impl CentralAuth {
         };
         let signed_in: Result<(), SignInFailure> = async {
             let params = sign_in::await_company_sign_in(Some(browser), cancel.token.clone(), self.inner.sign_in_wait, |redirect_uri, state| {
-                let body = json!({ "redirectUri": redirect_uri, "codeChallenge": challenge, "state": state });
+                let mut body = json!({ "redirectUri": redirect_uri, "codeChallenge": challenge, "state": state });
+                if create_account {
+                    body["screen"] = json!("create-account");
+                }
                 async move {
                     self.request("/v1/auth/oidc/start", Init::json("POST", &body), DEFAULT_TIMEOUT, |value, _| {
                         records::decode_authorization_url(&value)

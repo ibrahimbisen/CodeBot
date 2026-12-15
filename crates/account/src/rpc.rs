@@ -91,7 +91,10 @@ fn server_payload(params: &Value) -> Result<String, AuthError> {
 pub fn register(registry: &mut Registry, account: &Arc<Account>) {
     on(registry, account, "auth:get-state", |account, _| async move { Ok(account.central_auth().get_state()) });
     on(registry, account, "auth:retry", |account, _| async move { Ok(account.central_auth().retry().await) });
-    on(registry, account, "auth:sign-in", |account, _| async move { Ok(account.central_auth().sign_in()) });
+    on(registry, account, "auth:sign-in", |account, params| async move {
+        let create_account = params.get("createAccount").and_then(Value::as_bool).unwrap_or(false);
+        Ok(account.central_auth().sign_in_with(create_account))
+    });
     on(registry, account, "auth:cancel-sign-in", |account, _| async move { Ok(account.central_auth().cancel_sign_in()) });
     on(registry, account, "auth:get-service-settings", |account, _| async move {
         account.settings().read().map_err(AuthError::Message)

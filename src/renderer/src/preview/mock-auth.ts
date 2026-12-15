@@ -104,7 +104,7 @@ export function createMockAuth(options: MockAuthOptions, { emit }: MockRuntime) 
       const address = input.trim();
       if (address === "") throw new Error(sourceText("error.auth.accountServiceAddressInvalid"));
       const url = address.includes("://") ? address : `https://${address}`;
-      return { url: new URL(url).origin, providerName: "Nextcloud" };
+      return { url: new URL(url).origin, providerName: null, canCreateAccount: true };
     },
     updateName: async (name) => {
       if (authState.status !== "signed_in") return clone(authState);

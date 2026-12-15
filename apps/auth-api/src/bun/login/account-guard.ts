@@ -1,7 +1,7 @@
 import { Effect, Result, Schema } from "effect";
 import { authEventStatement } from "../../server/remote-control-plane";
 import type { Logger } from "../logging";
-import { type IdentityRecord, type IdentityStore, tokenContext } from "./identity-store";
+import { type IdentityRecord, type IdentityStore, OWN_ACCOUNT_ISSUER, tokenContext } from "./identity-store";
 import { type IdentityProvider, ProviderRejected, type ProviderRejection } from "./provider";
 import type { SecretBox } from "./secret-box";
 
@@ -56,7 +56,7 @@ function providerUnreachable(): AccountAccessError {
 
 export class AccountGuard {
   readonly #database: D1Database;
-  readonly #provider: IdentityProvider;
+  readonly #provider: IdentityProvider | null;
   readonly #identities: IdentityStore;
   readonly #box: SecretBox;
   readonly #graceMs: number;
@@ -68,7 +68,7 @@ export class AccountGuard {
 
   constructor(input: {
     database: D1Database;
-    provider: IdentityProvider;
+    provider: IdentityProvider | null;
     identities: IdentityStore;
     box: SecretBox;
     graceSeconds: number;
@@ -127,7 +127,7 @@ export class AccountGuard {
         this.#database
           .prepare(
             `SELECT user_id FROM account_identities
-             WHERE status = 'active'
+             WHERE status = 'active' AND issuer <> ?
                AND (
                  EXISTS (
                    SELECT 1 FROM auth_sessions
@@ -142,7 +142,7 @@ export class AccountGuard {
                )
              ORDER BY attempted_at`,
           )
-          .bind(now)
+          .bind(OWN_ACCOUNT_ISSUER, now)
           .all<{ user_id: string }>(),
       ),
     );
@@ -172,6 +172,7 @@ export class AccountGuard {
     const record = identity.success;
     if (!record) return { kind: "blocked", reason: "no_identity" };
     if (record.status === "blocked") return { kind: "blocked", reason: record.blockedReason ?? "blocked" };
+    if (record.issuer === OWN_ACCOUNT_ISSUER) return { kind: "active", checkedAt: this.#now() };
     if (this.#now() - record.checkedAt <= this.#freshnessMs) return { kind: "active", checkedAt: record.checkedAt };
     return yield* this.#check(userId);
   });
@@ -195,7 +196,10 @@ export class AccountGuard {
     const identity = found.success;
     if (!identity) return { kind: "blocked", reason: "no_identity" };
     if (identity.status === "blocked") return { kind: "blocked", reason: identity.blockedReason ?? "blocked" };
-    const checked = yield* Effect.result(this.#askProvider(identity));
+    if (identity.issuer === OWN_ACCOUNT_ISSUER) return { kind: "active", checkedAt: this.#now() };
+    const provider = this.#provider;
+    if (!provider) return { kind: "blocked", reason: "provider_removed" };
+    const checked = yield* Effect.result(this.#askProvider(provider, identity));
     if (Result.isSuccess(checked)) return { kind: "active", checkedAt: checked.success };
     const failure = checked.failure;
     if (failure instanceof ProviderRejected) {
@@ -216,16 +220,17 @@ export class AccountGuard {
 
   readonly #askProvider = Effect.fn("AccountGuard.askProvider")(function* (
     this: AccountGuard,
+    provider: IdentityProvider,
     identity: IdentityRecord,
   ) {
     if (!identity.refreshTokenCiphertext) return yield* new GuardStoreError({});
     const context = tokenContext(identity.issuer, identity.subject);
     const refreshToken = yield* this.#box.open(identity.refreshTokenCiphertext, context);
-    const tokens = yield* this.#provider.refreshGrant(refreshToken);
+    const tokens = yield* provider.refreshGrant(refreshToken);
     if (tokens.refreshToken && tokens.refreshToken !== refreshToken) {
       yield* this.#identities.storeRefreshToken(identity, tokens.refreshToken, this.#now());
     }
-    yield* this.#provider.identify(tokens, identity.subject);
+    yield* provider.identify(tokens, identity.subject);
     const checkedAt = this.#now();
     yield* this.#identities.recordConfirmed(identity, checkedAt);
     return checkedAt;

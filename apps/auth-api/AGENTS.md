@@ -7,7 +7,8 @@ The Bun entry (`src/bun/server.ts`) is the service that CodeBot runs; see `docs/
   (list in `src/bun/routes/remote-access.ts`) run unchanged: `src/bun/compat` replaces `request-auth`,
   `source-ip` and `@tanstack/solid-router` for them with `Bun.plugin` `build.module`. Add a route by naming its file
   there, and add each helper that it imports to `compat/request-auth.ts`.
-- Login and the disabled-user check are in `src/bun/login`. Every authenticated request passes
+- Login and the disabled-user check are in `src/bun/login`. With no identity provider set, the service keeps its own
+  accounts (email and password, `LoginService.ownSubmit`, page `/login`, test `test:account-own-login`). Every authenticated request passes
   `AccountGuard`. Tests: `test:account-login`, `test:account-user-disabled`, `test:account-remote-access`,
   `test:account-signal`. They use `scripts/oidc-mock-server.ts`; do not call a real provider.
 - CodeBot tables go in `migrations-codebot/`, never in `migrations/`.

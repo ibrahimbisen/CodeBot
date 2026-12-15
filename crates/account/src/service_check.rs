@@ -40,14 +40,18 @@ fn provider_name(body: &Value) -> Option<String> {
     (!name.is_empty() && js::utf16_len(name) <= PROVIDER_NAME_LIMIT).then(|| name.to_owned())
 }
 
+/// A server that keeps its own accounts lets new users create an account (`login.signUp`).
+fn can_create_account(body: &Value) -> bool {
+    body.get("login").and_then(|login| login.get("signUp")).and_then(Value::as_bool) == Some(true)
+}
+
 pub async fn check(transport: &dyn Transport, input: &str) -> Result<Value, AuthError> {
     let url = address_url(input)?;
-    if let Some(name) = read_json(transport, &url, "/v1/auth/config")
-        .await
-        .as_ref()
-        .and_then(provider_name)
-    {
-        return Ok(json!({ "url": url, "providerName": name }));
+    let config = read_json(transport, &url, "/v1/auth/config").await;
+    let name = config.as_ref().and_then(provider_name);
+    let create = config.as_ref().is_some_and(can_create_account);
+    if name.is_some() || create {
+        return Ok(json!({ "url": url, "providerName": name, "canCreateAccount": create }));
     }
     let live = read_json(transport, &url, "/health/live").await;
     if live
@@ -56,7 +60,7 @@ pub async fn check(transport: &dyn Transport, input: &str) -> Result<Value, Auth
         .and_then(Value::as_str)
         == Some("ok")
     {
-        return Ok(json!({ "url": url, "providerName": null }));
+        return Ok(json!({ "url": url, "providerName": null, "canCreateAccount": false }));
     }
     Err(AuthError::message(texts::ACCOUNT_SERVICE_NOT_FOUND))
 }

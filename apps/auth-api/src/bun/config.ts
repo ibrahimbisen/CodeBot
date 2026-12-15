@@ -2,7 +2,7 @@ import { type DynamicRecord, isDynamicRecord, isString } from "@codebot/contract
 
 export type AccountEnvironment = Record<string, string | undefined>;
 
-type LoginProviderConfig =
+export type LoginProviderConfig =
   | {
       kind: "oidc";
       issuerUrl: string;
@@ -36,8 +36,12 @@ export interface AccountConfig {
     webhookSecret: string | null;
   };
   login: {
-    provider: LoginProviderConfig;
-    providerName: string;
+    /** null: the service keeps its own accounts (email and password). Otherwise the identity provider. */
+    provider: LoginProviderConfig | null;
+    /** The name of the identity provider; null with own accounts. */
+    providerName: string | null;
+    /** Own accounts only: anybody can create an account on the sign-in page. */
+    signUp: boolean;
     clientId: string;
     clientSecret: string;
     scopes: string;
@@ -202,25 +206,28 @@ export function readAccountConfig(environment: AccountEnvironment): AccountConfi
     userinfoEndpoint: providerUrl("OIDC_USERINFO_ENDPOINT"),
   };
   const jwksUri = providerUrl("OIDC_JWKS_URI");
-  let provider: LoginProviderConfig = { kind: "nextcloud-oauth2", nextcloudUrl: "", ...endpoints };
+  let provider: LoginProviderConfig | null = null;
   if (read("OIDC_ISSUER_URL") && read("NEXTCLOUD_URL")) {
     problems.push("Set OIDC_ISSUER_URL or NEXTCLOUD_URL, not both. Each one selects a different login provider.");
-  } else if (!read("OIDC_ISSUER_URL") && !read("NEXTCLOUD_URL")) {
-    problems.push("OIDC_ISSUER_URL or NEXTCLOUD_URL is required. It selects the login provider.");
   } else if (issuerUrl) {
     provider = { kind: "oidc", issuerUrl: withoutTrailingSlash(issuerUrl), ...endpoints, jwksUri };
   } else if (nextcloudUrl) {
     if (jwksUri) problems.push("OIDC_JWKS_URI applies only with OIDC_ISSUER_URL.");
     provider = { kind: "nextcloud-oauth2", nextcloudUrl: withoutTrailingSlash(nextcloudUrl), ...endpoints };
   }
+  const providerSet = read("OIDC_ISSUER_URL") !== null || read("NEXTCLOUD_URL") !== null;
   const scopes = read("OIDC_SCOPES") ?? "openid profile email";
   if (!SCOPE_PATTERN.test(scopes)) problems.push("OIDC_SCOPES must be scope names with one space between them.");
-  if (provider.kind === "oidc" && !scopes.split(" ").includes("openid")) {
+  if (provider?.kind === "oidc" && !scopes.split(" ").includes("openid")) {
     problems.push("OIDC_SCOPES must contain openid.");
   }
-  const providerName = read("OIDC_PROVIDER_NAME") ?? "Nextcloud";
-  if (providerName.length > 60 || hasControlCharacter(providerName)) {
+  const providerName = providerSet ? (read("OIDC_PROVIDER_NAME") ?? "Nextcloud") : null;
+  if (providerName !== null && (providerName.length > 60 || hasControlCharacter(providerName))) {
     problems.push("OIDC_PROVIDER_NAME must have at most 60 characters and no control characters.");
+  }
+  const signUpValue = read("ACCOUNT_SIGN_UP");
+  if (signUpValue !== null && signUpValue !== "true" && signUpValue !== "false") {
+    problems.push("ACCOUNT_SIGN_UP must be true or false.");
   }
 
   const config: AccountConfig = {
@@ -236,8 +243,9 @@ export function readAccountConfig(environment: AccountEnvironment): AccountConfi
     login: {
       provider,
       providerName,
-      clientId: required("OIDC_CLIENT_ID"),
-      clientSecret: required("OIDC_CLIENT_SECRET"),
+      signUp: signUpValue !== "false",
+      clientId: providerSet ? required("OIDC_CLIENT_ID") : (read("OIDC_CLIENT_ID") ?? ""),
+      clientSecret: providerSet ? required("OIDC_CLIENT_SECRET") : (read("OIDC_CLIENT_SECRET") ?? ""),
       scopes,
       flowSeconds: integer("ACCOUNT_LOGIN_FLOW_SECONDS", 600, 1, 3_600),
       revalidateSeconds: integer("ACCOUNT_REVALIDATE_SECONDS", 300, 1, 86_400),
