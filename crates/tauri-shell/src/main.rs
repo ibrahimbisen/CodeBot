@@ -604,16 +604,27 @@ fn main() {
             }
         }
         tauri::RunEvent::Exit => {
-            // Close the overlay windows first, so none reopens while the app quits.
+            use features::lifecycle::{quit_step, run_quit_step};
+            // Each step records its name: the 30 s quit deadline writes the step that did not end to the log.
+            // Close the overlay windows first, so none reopens while the app quits (native windows: main thread).
+            quit_step("overlays");
             overlays::shutdown(handle);
-            // The live view stops, the tabs are saved and the agents' browser ends.
-            browser::shutdown(handle);
+            // The live view stops, the tabs are saved and the agents' browser ends. The browser, the team WebRTC
+            // bridge and the core stop on their own threads, and the main thread waits for each at most
+            // `QUIT_STEP_LIMIT`: a stop that hangs does not hold the quit (each has its own shorter async limit, but
+            // that limit needs a free tokio worker for its timer, and a blocked one does not end).
+            let browser_app = handle.clone();
+            run_quit_step("browser", QUIT_STEP_LIMIT, move || browser::shutdown(&browser_app));
             // The team WebRTC bridge stops (its hidden page closes).
-            team_webrtc::shutdown(handle);
+            let webrtc_app = handle.clone();
+            run_quit_step("team-webrtc", QUIT_STEP_LIMIT, move || team_webrtc::shutdown(&webrtc_app));
+            // The core stops on its own runtime (4 s for its cleanup, then its own watchdog ends the process at 8 s).
             if let Some(core) = handle.try_state::<Arc<Core>>() {
-                core.shutdown();
+                let core = Arc::clone(core.inner());
+                run_quit_step("core", QUIT_STEP_LIMIT, move || core.shutdown());
             }
             // The window place, and the relaunch that a second launch during the quit asked for.
+            quit_step("exit");
             features::lifecycle::on_exit(handle);
         }
         // The Dock icon (Electron `activate`): the main window comes back.
@@ -622,6 +633,9 @@ fn main() {
         _ => {}
     });
 }
+
+/// The hard limit of a quit step on its own thread (`features::lifecycle::run_quit_step`): its async work has 4 to 5 s.
+const QUIT_STEP_LIMIT: std::time::Duration = std::time::Duration::from_secs(6);
 
 #[cfg(test)]
 mod tests {

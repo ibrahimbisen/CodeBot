@@ -251,16 +251,59 @@ pub fn record_exit(reason: &str) {
 /// `SHUTDOWN_DEADLINE_MS`.
 const SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// `forceExitAfterShutdownDeadline`: a quit that does not end in 30 s ends the process.
-fn force_exit_after_shutdown_deadline() {
+/// The quit step that runs now and when it started: the quit deadline writes it to the log, so a quit that hangs
+/// shows where.
+static QUIT_STEP: Mutex<Option<(&'static str, std::time::Instant)>> = Mutex::new(None);
+
+/// Records the quit step that starts now.
+pub fn quit_step(step: &'static str) {
+    *QUIT_STEP.lock().unwrap_or_else(|e| e.into_inner()) = Some((step, std::time::Instant::now()));
+}
+
+/// The quit step that runs now and how long it has run.
+fn current_quit_step() -> Option<(&'static str, std::time::Duration)> {
+    QUIT_STEP.lock().unwrap_or_else(|e| e.into_inner()).map(|(step, since)| (step, since.elapsed()))
+}
+
+/// Runs one quit step on its own thread and waits for it at most `limit`, so that a step that hangs cannot hold the
+/// main thread (the 30 s quit deadline would end the app then). After `limit` the quit goes on without it.
+pub fn run_quit_step(step: &'static str, limit: std::time::Duration, work: impl FnOnce() + Send + 'static) -> bool {
+    quit_step(step);
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let started = std::thread::Builder::new().name(format!("codebot-quit-{step}")).spawn(move || {
+        work();
+        let _ = done.send(());
+    });
+    if let Err(error) = started {
+        tracing::warn!(%error, step, "the quit step did not start");
+        return false;
+    }
+    let ended = finished.recv_timeout(limit).is_ok();
+    if !ended {
+        tracing::warn!(step, "The quit step did not end within {} ms. The quit goes on without it.", limit.as_millis());
+    }
+    ended
+}
+
+/// `forceExitAfterShutdownDeadline`: a quit that does not end in 30 s ends the process. The log gets the quit step
+/// that did not end, and an update or a restart still starts the app again.
+fn force_exit_after_shutdown_deadline(app: &AppHandle) {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
-    let started = std::thread::Builder::new().name("codebot-quit-deadline".into()).spawn(|| {
+    let app = app.clone();
+    let started = std::thread::Builder::new().name("codebot-quit-deadline".into()).spawn(move || {
         std::thread::sleep(SHUTDOWN_DEADLINE);
         tracing::error!("CodeBot did not quit within {} ms and will exit now.", SHUTDOWN_DEADLINE.as_millis());
+        match current_quit_step() {
+            Some((step, running)) => {
+                tracing::error!(step, running_ms = running.as_millis() as u64, "The quit step that did not end.")
+            }
+            None => tracing::error!("No quit step started: the exit event of the app did not come."),
+        }
         super::run_marker::quit_timed_out();
+        start_relaunch(&app);
         std::process::exit(0);
     });
     if let Err(error) = started {
@@ -270,7 +313,8 @@ fn force_exit_after_shutdown_deadline() {
 
 fn begin_quit(app: &AppHandle) {
     record_exit("quit");
-    force_exit_after_shutdown_deadline();
+    force_exit_after_shutdown_deadline(app);
+    quit_step("exit requested");
     if let Some(early) = life(app) {
         early.life.quitting.store(true, Ordering::SeqCst);
     }
@@ -315,8 +359,15 @@ pub fn on_exit(app: &AppHandle) {
     // The end of `prepareForShutdown`: this run ended cleanly.
     super::run_marker::clean();
     super::single_instance::on_exit();
+    start_relaunch(app);
+}
+
+/// Starts the app again when a relaunch was asked (an update, a restart, a second launch during the quit). The single
+/// instance lock is given up first, so the new process takes it. Only the first call starts it.
+fn start_relaunch(app: &AppHandle) {
     let Some(arguments) = life(app).and_then(|early| early.life.take_relaunch()) else { return };
     super::single_instance::release();
+    tracing::info!("the app starts again after the exit");
     match tauri::process::current_binary(&app.env()) {
         Ok(program) => {
             if let Err(error) = std::process::Command::new(program).args(arguments).spawn() {
@@ -511,6 +562,22 @@ mod tests {
         assert!(life.request_relaunch(vec![]));
         assert!(!life.request_relaunch(vec!["x".into()]), "only the first relaunch counts");
         assert_eq!(life.take_relaunch(), Some(vec![]));
+    }
+
+    /// A quit step that hangs does not hold the quit; the deadline can name the step that did not end.
+    #[test]
+    fn a_hanging_quit_step_is_left_after_its_limit() {
+        let limit = std::time::Duration::from_millis(200);
+        assert!(run_quit_step("quick", limit, || {}));
+        let started = std::time::Instant::now();
+        let (_keep, hold) = std::sync::mpsc::channel::<()>();
+        assert!(!run_quit_step("hanging", limit, move || {
+            let _ = hold.recv();
+        }));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(current_quit_step().map(|(step, _)| step), Some("hanging"));
+        quit_step("exit");
+        assert_eq!(current_quit_step().map(|(step, _)| step), Some("exit"));
     }
 
     #[test]
