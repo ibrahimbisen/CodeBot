@@ -1,10 +1,17 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDynamicRecord, isNumber, isString } from "@codebot/contracts/runtime-values";
+import { isDynamicRecord, isNumber } from "@codebot/contracts/runtime-values";
 import { createCodeBotLogger, toLogValue } from "@codebot/logging";
+import {
+  createPublicationSql,
+  owner,
+  readPublication,
+  remoteBundleKey,
+  remoteIconKey,
+} from "../apps/auth-api/src/server/marketplace-publication";
 import { buildProductionCatalog } from "./build-production-catalog";
 
 const logger = createCodeBotLogger("publish-production-catalog");
@@ -16,83 +23,6 @@ const wrangler = join(projectRoot, "node_modules", ".bin", `wrangler${executable
 const productionApiUrl = "https://api.codebot.example";
 const productionDatabase = "codebot-auth";
 const productionBucket = "codebot-skills";
-const owner = {
-  id: "codebot-production-catalog",
-  identityKey: "codebot-production-catalog",
-  email: "catalog@codebot.example",
-  name: "CodeBot",
-  avatarUrl: "https://codebot.example/icon-192x192.png",
-} as const;
-
-interface PublishedSkill {
-  featured: boolean;
-  id: string;
-  versionId: string;
-  icon: string;
-  slug: string;
-  name: string;
-  description: string;
-  category: string;
-  version: number;
-  bundle: string;
-  bundleSha256: string;
-  files: string[];
-}
-
-interface PublishedAgent {
-  featured: boolean;
-  category: string;
-  id: string;
-  versionId: string;
-  name: string;
-  title: string;
-  description: string;
-  avatarSeed: string;
-  avatarHue: number;
-  version: number;
-  skills: unknown[];
-  routines: unknown[];
-}
-
-export interface Publication {
-  catalogVersion: string;
-  skills: PublishedSkill[];
-  agents: PublishedAgent[];
-  retiredAgents: string[];
-}
-
-export function createPublicationSql(publication: Publication, publishedAt: number): string {
-  const statements = [
-    "PRAGMA foreign_keys = ON;",
-    `INSERT INTO users(id, identity_key, email, name, avatar_url, created_at, updated_at) VALUES (${sql(owner.id)}, ${sql(owner.identityKey)}, ${sql(owner.email)}, ${sql(owner.name)}, ${sql(owner.avatarUrl)}, ${publishedAt}, ${publishedAt}) ON CONFLICT(id) DO UPDATE SET identity_key = excluded.identity_key, email = excluded.email, name = excluded.name, avatar_url = excluded.avatar_url, updated_at = excluded.updated_at;`,
-  ];
-
-  for (const skill of publication.skills) {
-    const bundleKey = remoteBundleKey(skill);
-    statements.push(
-      `INSERT INTO marketplace_skills(id, slug, owner_user_id, approved_version_id, installs, featured, show_creator_avatar, created_at, updated_at) VALUES (${sql(skill.id)}, ${sql(skill.slug)}, ${sql(owner.id)}, NULL, 0, ${skill.featured ? 1 : 0}, 1, ${publishedAt}, ${publishedAt}) ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, owner_user_id = excluded.owner_user_id, show_creator_avatar = excluded.show_creator_avatar, updated_at = excluded.updated_at;`,
-      `INSERT INTO marketplace_skill_versions(id, skill_id, version, name, description, category, status, rejection_note, bundle_key, bundle_sha256, files_json, icon_key, created_at, reviewed_at) VALUES (${sql(skill.versionId)}, ${sql(skill.id)}, ${skill.version}, ${sql(skill.name)}, ${sql(skill.description)}, ${sql(skill.category)}, 'approved', NULL, ${sql(bundleKey)}, ${sql(skill.bundleSha256)}, ${sql(JSON.stringify(skill.files))}, ${sql(remoteIconKey(skill))}, ${publishedAt}, ${publishedAt}) ON CONFLICT(id) DO NOTHING;`,
-      `UPDATE marketplace_skill_versions SET icon_key = ${sql(remoteIconKey(skill))} WHERE id = ${sql(skill.versionId)};`,
-      `UPDATE marketplace_skills SET approved_version_id = ${sql(skill.versionId)}, updated_at = ${publishedAt} WHERE id = ${sql(skill.id)} AND NOT EXISTS (SELECT 1 FROM marketplace_skill_versions current WHERE current.id = marketplace_skills.approved_version_id AND current.version > ${skill.version});`,
-    );
-  }
-
-  for (const agent of publication.agents) {
-    statements.push(
-      `INSERT INTO marketplace_agents(id, owner_user_id, approved_version_id, installs, featured, show_creator_avatar, created_at, updated_at) VALUES (${sql(agent.id)}, ${sql(owner.id)}, NULL, 0, ${agent.featured ? 1 : 0}, 1, ${publishedAt}, ${publishedAt}) ON CONFLICT(id) DO UPDATE SET owner_user_id = excluded.owner_user_id, show_creator_avatar = excluded.show_creator_avatar, updated_at = excluded.updated_at;`,
-      `INSERT INTO marketplace_agent_versions(id, agent_id, version, name, title, description, avatar_seed, avatar_hue, avatar_key, skills_json, routines_json, category, status, rejection_note, created_at, reviewed_at) VALUES (${sql(agent.versionId)}, ${sql(agent.id)}, ${agent.version}, ${sql(agent.name)}, ${sql(agent.title)}, ${sql(agent.description)}, ${sql(agent.avatarSeed)}, ${agent.avatarHue}, NULL, ${sql(JSON.stringify(agent.skills))}, ${sql(JSON.stringify(agent.routines))}, ${sql(agent.category)}, 'approved', NULL, ${publishedAt}, ${publishedAt}) ON CONFLICT(id) DO NOTHING;`,
-      `UPDATE marketplace_agents SET approved_version_id = ${sql(agent.versionId)}, updated_at = ${publishedAt} WHERE id = ${sql(agent.id)} AND NOT EXISTS (SELECT 1 FROM marketplace_agent_versions current WHERE current.id = marketplace_agents.approved_version_id AND current.version > ${agent.version});`,
-    );
-  }
-
-  for (const slug of publication.retiredAgents) {
-    statements.push(
-      `UPDATE marketplace_agents SET approved_version_id = NULL, featured = 0, updated_at = ${publishedAt} WHERE id = ${sql(`codebot-curated-agent-${slug}`)} AND owner_user_id = ${sql(owner.id)};`,
-    );
-  }
-
-  return `${statements.join("\n")}\n`;
-}
 
 export async function publishProductionCatalog(
   apply: boolean,
@@ -227,120 +157,6 @@ async function verifyProductionAdmin(token: string): Promise<void> {
   if (!response.ok) {
     throw new Error(`Production admin verification failed with HTTP ${response.status}.`);
   }
-}
-
-async function readPublication(root: string): Promise<Publication> {
-  const [catalogText, agentText] = await Promise.all([
-    readFile(join(root, "catalog.json"), "utf8"),
-    readFile(join(root, "agents.json"), "utf8"),
-  ]);
-  const catalogValue = JSON.parse(catalogText);
-  const agentValue = JSON.parse(agentText);
-  if (!isDynamicRecord(catalogValue) || !isString(catalogValue.catalogVersion) || !Array.isArray(catalogValue.skills)) {
-    throw new Error("Generated production skill catalog is invalid.");
-  }
-  if (
-    !isDynamicRecord(agentValue) ||
-    agentValue.catalogVersion !== catalogValue.catalogVersion ||
-    !Array.isArray(agentValue.agents)
-  ) {
-    throw new Error("Generated production agent catalog is invalid.");
-  }
-  return {
-    catalogVersion: catalogValue.catalogVersion,
-    skills: catalogValue.skills.map(parseSkill),
-    agents: agentValue.agents.map(parseAgent),
-    retiredAgents: parseRetiredAgents(agentValue.retired),
-  };
-}
-
-function parseRetiredAgents(value: unknown): string[] {
-  if (value === undefined) return [];
-  if (!isDynamicRecord(value) || !Array.isArray(value.agents) || !value.agents.every(isString)) {
-    throw new Error("Generated production agent catalog has an invalid retired list.");
-  }
-  return value.agents;
-}
-
-function parseSkill(value: unknown): PublishedSkill {
-  if (
-    !isDynamicRecord(value) ||
-    typeof value.featured !== "boolean" ||
-    !isString(value.id) ||
-    !isString(value.versionId) ||
-    !isString(value.slug) ||
-    !isString(value.name) ||
-    !isString(value.description) ||
-    !isString(value.category) ||
-    !isNumber(value.version) ||
-    !isString(value.bundle) ||
-    !isString(value.icon) ||
-    !isString(value.bundleSha256) ||
-    !Array.isArray(value.files) ||
-    !value.files.every(isString)
-  ) {
-    throw new Error("Generated production catalog contains an invalid skill.");
-  }
-  return {
-    featured: value.featured,
-    id: value.id,
-    versionId: value.versionId,
-    slug: value.slug,
-    name: value.name,
-    description: value.description,
-    category: value.category,
-    version: value.version,
-    bundle: value.bundle,
-    icon: value.icon,
-    bundleSha256: value.bundleSha256,
-    files: value.files,
-  };
-}
-
-function parseAgent(value: unknown): PublishedAgent {
-  if (
-    !isDynamicRecord(value) ||
-    typeof value.featured !== "boolean" ||
-    !isString(value.id) ||
-    !isString(value.versionId) ||
-    !isString(value.name) ||
-    !isString(value.title) ||
-    !isString(value.category) ||
-    !isString(value.description) ||
-    !isString(value.avatarSeed) ||
-    !isNumber(value.avatarHue) ||
-    !isNumber(value.version) ||
-    !Array.isArray(value.skills) ||
-    !Array.isArray(value.routines)
-  ) {
-    throw new Error("Generated production catalog contains an invalid agent.");
-  }
-  return {
-    featured: value.featured,
-    id: value.id,
-    versionId: value.versionId,
-    name: value.name,
-    title: value.title,
-    category: value.category,
-    description: value.description,
-    avatarSeed: value.avatarSeed,
-    avatarHue: value.avatarHue,
-    version: value.version,
-    skills: value.skills,
-    routines: value.routines,
-  };
-}
-
-function remoteBundleKey(skill: PublishedSkill): string {
-  return `skills/${skill.id}/versions/${skill.versionId}.zip`;
-}
-
-function remoteIconKey(skill: PublishedSkill): string {
-  return `skills/${skill.id}/versions/${skill.versionId}.icon`;
-}
-
-function sql(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
 }
 
 async function run(command: string, args: string[]): Promise<void> {

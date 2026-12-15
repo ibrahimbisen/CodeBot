@@ -12,6 +12,8 @@ The Bun entry (`src/bun/server.ts`) is the service that CodeBot runs; see `docs/
   `AccountGuard`. Tests: `test:account-login`, `test:account-user-disabled`, `test:account-remote-access`,
   `test:account-signal`. They use `scripts/oidc-mock-server.ts`; do not call a real provider.
 - CodeBot tables go in `migrations-codebot/`, never in `migrations/`.
+- Marketplace: read routes, downloads and install receipts only (`MARKETPLACE_ROUTE_FILES`), bundles in
+  `<data>/blobs/skills`, catalog seed `src/bun/marketplace-seed.ts`, test `test:account-marketplace`.
 - The member limit is fixed at 1,000: the account service has no plans.
 
 ## Upstream Worker notes

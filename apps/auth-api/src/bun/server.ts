@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import type { Database } from "bun:sqlite";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { runApiEffect } from "../server/effect-runtime";
 import { AccountConfigError, type AccountEnvironment, parseEnvironmentFile, readAccountConfig } from "./config";
@@ -6,6 +7,7 @@ import { methodNotAllowed, notFound, Router } from "./http/router";
 import { requestSourceIp } from "./http/source-ip";
 import { createAccountLogger, type Logger, routeConsoleToLogger } from "./logging";
 import { checkSecretKey, SecretKeyMismatch } from "./login/key-check";
+import { MARKETPLACE_CATALOG_FOLDER, marketplaceBundleFolder, seedMarketplaceCatalog } from "./marketplace-seed";
 import { registerHealthRoutes } from "./routes/health";
 import { registerLoginRoutes } from "./routes/login";
 import { registerRemoteAccessRoutes } from "./routes/remote-access";
@@ -85,8 +87,10 @@ export async function startAccountService(
     logger,
     database,
     avatars: new FileBucket(join(config.dataDir, "blobs", "avatars")),
+    marketplaceBundles: new FileBucket(marketplaceBundleFolder(config.dataDir)),
     background,
   });
+  await seedMarketplaceAtStart(sqlite, config.dataDir, logger);
   const router = new Router();
   registerHealthRoutes(router, services);
   registerLoginRoutes(router, services, services.login);
@@ -150,6 +154,24 @@ export async function startAccountService(
   };
 
   return { origin: `http://${hostForUrl(config.listenHost)}:${port}`, port, services, routes: router.patterns(), stop };
+}
+
+// Seeds the Marketplace when the data folder has a built catalog. A failure leaves the old catalog and the service runs.
+async function seedMarketplaceAtStart(sqlite: Database, dataDir: string, logger: Logger): Promise<void> {
+  const catalogDir = join(dataDir, MARKETPLACE_CATALOG_FOLDER);
+  if (!existsSync(join(catalogDir, "catalog.json"))) return;
+  try {
+    const result = await seedMarketplaceCatalog({ sqlite, dataDir, catalogDir });
+    logger.info(result.changed ? "The Marketplace catalog was seeded." : "The Marketplace catalog is current.", {
+      catalogVersion: result.catalogVersion,
+      skills: result.skills,
+      agents: result.agents,
+    });
+  } catch (error) {
+    logger.error("The Marketplace catalog was not seeded.", {
+      error: error instanceof Error ? error.message : typeof error,
+    });
+  }
 }
 
 function hostForUrl(host: string): string {

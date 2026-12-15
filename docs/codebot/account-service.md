@@ -268,8 +268,8 @@ reason `key_replaced`, and each user signs in again and keeps the same account. 
 
 ## Data and backup
 
-`ACCOUNT_DATA_DIR` holds `account.sqlite` (with `-wal` and `-shm` files while the service runs) and
-`blobs/avatars`. Back up the folder, `ACCOUNT_SECRET_KEY` and the ticket key pair. Stop the service or use
+`ACCOUNT_DATA_DIR` holds `account.sqlite` (with `-wal` and `-shm` files while the service runs),
+`blobs/avatars`, the Marketplace bundles `blobs/skills` and the built catalog `marketplace-catalog`. Back up the folder, `ACCOUNT_SECRET_KEY` and the ticket key pair. Stop the service or use
 `sqlite3 account.sqlite ".backup <file>"` for a consistent copy.
 
 ## Who sees which data (PRD 11.6, service part)
@@ -288,6 +288,26 @@ The Bun router serves the kept routes of the upstream account API unchanged: the
 `/v1/auth/password/sign-up`). The phone and the desktop use the device flow when
 the app cannot open a browser.
 
+## Marketplace (Skills and Agents)
+
+The service lists the CodeBot catalog of `marketplace/production-catalog` (`MARKETPLACE_ROUTE_FILES` in
+`remote-access.ts`): the lists and filters of `/v1/skills/` and `/v1/marketplace/agents/`, details, icons, the
+bundle downloads (signed in), install receipts and the own lists (`mine`). Publishing (a submission, an edit of a
+listing) and the admin routes are not served, so only the catalog is listed. Limits for each minute, in memory:
+300 Marketplace requests for each network address and 30 install receipts for each account.
+
+To load or update the catalog, build it and copy the output into the data folder:
+
+```sh
+bun run marketplace:build                       # out/marketplace-production/<version>
+cp -R out/marketplace-production/v7 "$ACCOUNT_DATA_DIR/marketplace-catalog"
+```
+
+The service seeds it at start; `bun run --cwd apps/auth-api marketplace-seed` seeds it while the service runs
+(home stack: `docker exec codebot-home-account-1 bun src/bun/marketplace-seed.ts`). A repeat with the same catalog
+changes nothing. New listings are "Verified by CodeBot"; install counts, Featured and Verified stay on a repeat.
+`bun run test:account-marketplace` checks all of this.
+
 ## Tests
 
 All tests start the real service and a mock provider. They write `.codebot-build/<name>/report.json`.
@@ -297,6 +317,7 @@ All tests start the real service and a mock provider. They write `.codebot-build
 | `bun run test:account-login` | Sign-in with the mock provider in both modes: redirects, PKCE, device flow, faults |
 | `bun run test:account-user-disabled` | Encrypted token at rest, timer, check before a request, disabled and removed users, Signal events, grace time, secret key |
 | `bun run test:account-remote-access` | Hosts, invitations, members with no plan limit, sessions, tickets, removed routes, isolation between users |
+| `bun run test:account-marketplace` | Catalog seed (start, command, repeat), lists, filters, search, details, downloads, install receipts, publishing off, rate limit |
 | `bun run test:account-signal` | The real Signal service with the account service: tickets, TURN credentials, access ends when the user is disabled |
 | `bun run --cwd apps/auth-api test` | Migrations, including the CodeBot chain `migrations-codebot/` |
 

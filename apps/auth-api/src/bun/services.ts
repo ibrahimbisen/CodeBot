@@ -16,12 +16,17 @@ import { LoginService } from "./login/login-service";
 import { IdentityProvider } from "./login/provider";
 import { SecretBox } from "./login/secret-box";
 import type { BackgroundTasks } from "./runtime/background";
+import { MemoryRateLimit } from "./runtime/memory-rate-limit";
 import type { SqliteD1Database } from "./runtime/sqlite-d1";
 
 type AccountBindings = Pick<
   WorkerBindings,
   | "DB"
   | "AVATARS"
+  | "SKILLS"
+  | "MARKETPLACE_INGRESS_RATE_LIMITER"
+  | "MARKETPLACE_MUTATION_RATE_LIMITER"
+  | "MARKETPLACE_UPLOAD_RATE_LIMITER"
   | "REMOTE_TICKET_PRIVATE_JWK"
   | "REMOTE_TICKET_PUBLIC_JWKS"
   | "REMOTE_TICKET_KEY_ID"
@@ -54,15 +59,38 @@ export interface AccountServices {
   flushAuthEvents: () => void;
 }
 
-function accountBindings(config: AccountConfig, database: D1Database, avatars: R2Bucket): AccountBindings {
+// The limits of the Worker rate limit bindings (wrangler.jsonc), each for one minute.
+const MARKETPLACE_LIMITS = { ingress: 300, mutation: 30, upload: 5 } as const;
+
+function accountBindings(
+  config: AccountConfig,
+  database: D1Database,
+  avatars: R2Bucket,
+  marketplaceBundles: R2Bucket,
+): AccountBindings {
   const bindings: AccountBindings = {
     DB: database,
     AVATARS: avatars,
+    SKILLS: marketplaceBundles,
+    MARKETPLACE_INGRESS_RATE_LIMITER: new MemoryRateLimit({ limit: MARKETPLACE_LIMITS.ingress, periodSeconds: 60 }),
+    MARKETPLACE_MUTATION_RATE_LIMITER: new MemoryRateLimit({ limit: MARKETPLACE_LIMITS.mutation, periodSeconds: 60 }),
+    MARKETPLACE_UPLOAD_RATE_LIMITER: new MemoryRateLimit({ limit: MARKETPLACE_LIMITS.upload, periodSeconds: 60 }),
     REMOTE_TICKET_PRIVATE_JWK: config.ticket.privateJwk,
     REMOTE_TICKET_PUBLIC_JWKS: config.ticket.publicJwks,
     REMOTE_TICKET_KEY_ID: config.ticket.keyId,
   };
-  const assign = (name: Exclude<keyof AccountBindings, "DB" | "AVATARS">, value: string | null) => {
+  const assign = (
+    name: Exclude<
+      keyof AccountBindings,
+      | "DB"
+      | "AVATARS"
+      | "SKILLS"
+      | "MARKETPLACE_INGRESS_RATE_LIMITER"
+      | "MARKETPLACE_MUTATION_RATE_LIMITER"
+      | "MARKETPLACE_UPLOAD_RATE_LIMITER"
+    >,
+    value: string | null,
+  ) => {
     if (value !== null) bindings[name] = value;
   };
   assign("REMOTE_SIGNAL_URL", config.signal.url);
@@ -84,10 +112,11 @@ export function createAccountServices(input: {
   logger: Logger;
   database: SqliteD1Database;
   avatars: R2Bucket;
+  marketplaceBundles: R2Bucket;
   background: BackgroundTasks;
 }): AccountServices {
   const { config, logger, database, background } = input;
-  const bindings = accountBindings(config, database, input.avatars);
+  const bindings = accountBindings(config, database, input.avatars, input.marketplaceBundles);
   const flushAuthEvents = () =>
     background.schedule(
       deliverPendingRemoteAuthEvents(bindings, Date.now()).pipe(

@@ -1,6 +1,10 @@
 import { Effect } from "effect";
+import { AgentMarketplace, AgentMarketplaceError } from "../../server/agent-marketplace";
 import type { AuthService } from "../../server/auth-service";
+import { MarketplaceQueryError } from "../../server/marketplace-pagination";
 import { type RemoteControlPlane, verifyRemoteServiceSignature } from "../../server/remote-control-plane";
+import { SkillMarketplace, SkillMarketplaceError } from "../../server/skill-marketplace";
+import { MarketplaceRateLimited, marketplaceRateLimitResponse } from "../http/marketplace-rate-limit";
 import { apiError, bearerToken, json } from "../http/responses";
 import { routeServices } from "./route-host";
 
@@ -53,4 +57,42 @@ export function verifyRemoteServiceRequest(request: Request, body: string) {
     request.headers.get("CodeBot-Timestamp") ?? "",
     request.headers.get("CodeBot-Signature") ?? "",
   );
+}
+
+export function requestSkillMarketplace(): SkillMarketplace {
+  return new SkillMarketplace(routeServices().bindings);
+}
+
+export function requestAgentMarketplace(): AgentMarketplace {
+  return new AgentMarketplace(routeServices().bindings);
+}
+
+export function enforceMarketplaceMutationRateLimit(kind: "mutation" | "upload", principal: string) {
+  const bindings = routeServices().bindings;
+  const limiter =
+    kind === "upload" ? bindings.MARKETPLACE_UPLOAD_RATE_LIMITER : bindings.MARKETPLACE_MUTATION_RATE_LIMITER;
+  return Effect.promise(() => limiter.limit({ key: `${kind}:${principal}` })).pipe(
+    Effect.flatMap((outcome) => (outcome.success ? Effect.void : Effect.fail(new MarketplaceRateLimited()))),
+  );
+}
+
+export function publicMarketplaceJson(value: unknown): Response {
+  return Response.json(value, {
+    headers: {
+      "Cache-Control": "public, max-age=60, stale-while-revalidate=300, stale-if-error=300",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+export function skillErrorResponse(error: unknown): Response {
+  if (error instanceof MarketplaceQueryError) return apiError(400, error.code, error.message);
+  if (error instanceof MarketplaceRateLimited) return marketplaceRateLimitResponse();
+  if (error instanceof SkillMarketplaceError) return apiError(error.status, error.code, error.message);
+  return authErrorResponse(error);
+}
+
+export function marketplaceErrorResponse(error: unknown): Response {
+  if (error instanceof AgentMarketplaceError) return apiError(error.status, error.code, error.message);
+  return skillErrorResponse(error);
 }
