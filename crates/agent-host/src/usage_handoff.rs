@@ -169,20 +169,33 @@ fn window_open(window: &Value, now: f64) -> bool {
     resets.is_some_and(|at| at <= now) || used < SPENT_PERCENT
 }
 
+fn limit_open(limit: &Value, now: f64) -> bool {
+    ["primary", "secondary"]
+        .iter()
+        .filter_map(|key| limit.get(*key).filter(|window| window.is_object()))
+        .all(|window| window_open(window, now))
+}
+
+/// The other computer has usage left for `provider`: its own row says so, else one of its account rows says so. A
+/// provider with no usage row at all (an API key, a provider that reports no limits) counts as usable: a failed run
+/// there ends the wait ([`wait_for_answer`]).
 fn provider_has_usage(usage: &Value, provider: &str) -> bool {
     let now = now_ms();
-    usage
+    let rows: Vec<&Value> = usage
         .get("limits")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|limit| text(limit, "id") == Some(provider) && limit.get("accountId").is_none())
-        .any(|limit| {
-            ["primary", "secondary"]
-                .iter()
-                .filter_map(|key| limit.get(*key).filter(|window| window.is_object()))
-                .all(|window| window_open(window, now))
-        })
+        .filter(|limit| text(limit, "id") == Some(provider))
+        .collect();
+    if rows.is_empty() {
+        return true;
+    }
+    let own: Vec<&&Value> = rows.iter().filter(|limit| limit.get("accountId").is_none_or(Value::is_null)).collect();
+    if !own.is_empty() {
+        return own.iter().any(|limit| limit_open(limit, now));
+    }
+    rows.iter().any(|limit| limit_open(limit, now))
 }
 
 fn own_other_computer(server: &Value) -> bool {
@@ -387,23 +400,75 @@ fn idle(conversation: &Value) -> bool {
     conversation.get("activeTurnId").is_none_or(Value::is_null)
 }
 
-async fn wait_for_answer(host: &Arc<AgentHost>, server_id: &str, remote_id: &str, before: &HashSet<String>) -> Option<String> {
+/// The run of the sent message failed on the other computer: after the sent message, a message failed or was
+/// interrupted, or the sent message's own delivery failed or was cancelled.
+fn run_failed(conversation: &Value, before: &HashSet<String>) -> bool {
+    let added: Vec<&Value> = conversation
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|message| text(message, "id").is_some_and(|id| !before.contains(id)))
+        .collect();
+    let Some(sent) = added.iter().position(|message| text(message, "author") == Some("user")) else { return false };
+    let delivery = added[sent].get("delivery").and_then(|delivery| text(delivery, "status"));
+    matches!(delivery, Some("failed" | "cancelled"))
+        || added[sent..].iter().any(|message| matches!(text(message, "status"), Some("failed" | "interrupted")))
+}
+
+/// How the wait for the other computer ended.
+enum Wait {
+    Answer(String),
+    /// No answer: the run failed there, its usage ran out, or the time is over.
+    Failed,
+    /// The usage limit of this computer ended: the message runs here again.
+    LocalReady,
+}
+
+/// The polls between two reads of the other computer's usage while it is idle with no answer (about 1 minute).
+const USAGE_RECHECK_POLLS: u32 = 12;
+
+async fn wait_for_answer(host: &Arc<AgentHost>, agent_id: &str, target: &Handoff, remote_id: &str, before: &HashSet<String>) -> Wait {
     let deadline = now_ms() + ANSWER_TIMEOUT_MS;
     let mut settled: Option<usize> = None;
+    let mut idle_polls: u32 = 0;
     while now_ms() < deadline {
         tokio::time::sleep(POLL_INTERVAL).await;
-        let Some(snapshot) = conversation(host, server_id, remote_id).await else { continue };
+        if host.usage_limits().may_drain(agent_id) {
+            tracing::info!(agent_id, "usage handoff: the usage limit of this computer ended; the message runs here");
+            return Wait::LocalReady;
+        }
+        let Some(snapshot) = conversation(host, &target.server_id, remote_id).await else { continue };
         let answers = new_answers(&snapshot, before);
-        if answers.is_empty() || !idle(&snapshot) {
+        if !idle(&snapshot) {
             settled = None;
+            idle_polls = 0;
             continue;
         }
+        if answers.is_empty() {
+            settled = None;
+            if run_failed(&snapshot, before) {
+                tracing::info!(agent_id, server_id = target.server_id.as_str(), "usage handoff: the run failed on the other computer");
+                return Wait::Failed;
+            }
+            idle_polls += 1;
+            if idle_polls % USAGE_RECHECK_POLLS == 0 {
+                let path = "/v1/agents/usage";
+                let usage = host.services().servers().request(&target.server_id, path, RemoteRequestInit::default()).await;
+                if usage.is_ok_and(|usage| !provider_has_usage(&usage, &target.provider)) {
+                    tracing::info!(agent_id, server_id = target.server_id.as_str(), "usage handoff: the other computer reached its usage limit");
+                    return Wait::Failed;
+                }
+            }
+            continue;
+        }
+        idle_polls = 0;
         if settled == Some(answers.len()) {
-            return Some(answers.join("\n\n"));
+            return Wait::Answer(answers.join("\n\n"));
         }
         settled = Some(answers.len());
     }
-    None
+    Wait::Failed
 }
 
 fn notice(host: &Arc<AgentHost>, agent_id: &str, body: String) {
@@ -487,14 +552,22 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
     let computer = target.name.clone();
     notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffStarted", &[("computer", computer.as_str().into())]));
     let message = handoff_message(host, agent_id, &agent, &claimed, target.agent.is_none());
-    let answer = match send(host, &target, &agent, &message).await {
-        Some((remote_id, before)) => wait_for_answer(host, &target.server_id, &remote_id, &before).await,
-        None => None,
+    let waited = match send(host, &target, &agent, &message).await {
+        Some((remote_id, before)) => wait_for_answer(host, agent_id, &target, &remote_id, &before).await,
+        None => Wait::Failed,
     };
-    let Some(answer) = answer else {
-        release(host, agent_id, &claimed);
-        notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffFailed", &[("computer", computer.as_str().into())]));
-        return Outcome::Done;
+    let answer = match waited {
+        Wait::Answer(answer) => answer,
+        Wait::LocalReady => {
+            release(host, agent_id, &claimed);
+            return Outcome::Done;
+        }
+        Wait::Failed => {
+            release(host, agent_id, &claimed);
+            notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffFailed", &[("computer", computer.as_str().into())]));
+            // The pause of "no computer": the next limit event does not send the message to that computer again at once.
+            return Outcome::NoComputer;
+        }
     };
     let turn_id = format!("usage-handoff-{}", uuid::Uuid::new_v4());
     complete(host, agent_id, &claimed, &turn_id);
@@ -532,7 +605,12 @@ mod tests {
         ] });
         assert!(provider_has_usage(&usage, "claude"));
         assert!(!provider_has_usage(&usage, "codex"));
-        assert!(!provider_has_usage(&usage, "gemini"));
+        assert!(provider_has_usage(&usage, "gemini"));
+        let accounts = json!({ "limits": [
+            { "id": "codex", "accountId": "a", "primary": { "usedPercent": 100, "resetsAt": now_ms() + 60_000.0 } },
+            { "id": "codex", "accountId": "b", "primary": { "usedPercent": 10 } },
+        ] });
+        assert!(provider_has_usage(&accounts, "codex"));
         let reset = json!({ "limits": [{ "id": "codex", "primary": { "usedPercent": 100, "resetsAt": 1_000.0 } }] });
         assert!(provider_has_usage(&reset, "codex"));
     }
