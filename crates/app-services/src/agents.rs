@@ -987,6 +987,10 @@ pub trait AgentService: Send + Sync {
         Vec::new()
     }
 
+    /// `interruptAll(): void`: every running turn stops (the menu's "Stop all agents", ⌘.). A turn that does not stop
+    /// is logged. Not ready: nothing runs, nothing to stop.
+    async fn interrupt_all(&self) {}
+
     /// `holdRoutines(): void`: new routine runs wait until the restart when idle (SHELL-FEAT `update.rs`). Not
     /// ready: nothing to hold.
     fn hold_routines(&self) {}

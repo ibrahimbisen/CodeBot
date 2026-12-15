@@ -681,6 +681,20 @@ impl AgentService for AgentHost {
         .unwrap_or_default()
     }
 
+    async fn interrupt_all(&self) {
+        let _ = on_agent_thread(self, |host| async move {
+            let active = host.conversation().with(&host, |runtime| runtime.active_snapshots()).unwrap_or_default();
+            for (agent_id, snapshot) in active {
+                let Some(turn_id) = snapshot.get("activeTurnId").and_then(Value::as_str) else { continue };
+                if let Err(error) = crate::delivery::interrupt_turn(&host, &agent_id, turn_id).await {
+                    tracing::warn!(%agent_id, %error, "stop all agents: a turn did not stop");
+                }
+            }
+            Ok(())
+        })
+        .await;
+    }
+
     async fn work_before_restart(&self) -> Vec<String> {
         on_agent_thread(self, |host| async move {
             let mut reasons = Vec::new();

@@ -503,9 +503,9 @@ async fn a_workflow_handoff_reaches_the_agent_and_its_step_details_can_be_read()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_running_turn_makes_the_agent_working_and_holds_a_restart() {
+async fn a_running_turn_makes_the_agent_working_holds_a_restart_and_stop_all_ends_it() {
     let folder = tempfile::tempdir().expect("a temp folder");
-    let (host, _factory) = open(folder.path());
+    let (host, factory) = open(folder.path());
     let services = host.services().clone();
     services.install_agents(host.clone());
     let agents = services.agents();
@@ -531,6 +531,18 @@ async fn a_running_turn_makes_the_agent_working_and_holds_a_restart() {
             break;
         }
         assert!(Instant::now() < deadline, "the agent never showed as working: {working:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // The delivery shows as work before its turn starts; Stop all agents stops a running turn, so it is pressed until
+    // the turn runs.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !lock(&factory.requests).iter().any(|method| method == "turn/interrupt") {
+        assert!(Instant::now() < deadline, "stop all agents never sent turn/interrupt");
+        agents.interrupt_all().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    while !agents.work_before_restart().await.is_empty() {
+        assert!(Instant::now() < deadline, "stop all agents did not end the turn");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

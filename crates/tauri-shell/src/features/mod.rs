@@ -34,6 +34,7 @@ pub mod tray;
 pub mod update_feed;
 pub mod workflow_notices;
 pub mod window_state;
+pub mod working;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -306,6 +307,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     workflow_notices::start(app);
     // `forwardAgentEvent` -> `notifyAgentEvent`: a reply notifies when the app is not focused.
     agent_replies::start(app);
+    working::start(app);
     #[cfg(target_os = "macos")]
     keys::install(app);
     power::start(app);
@@ -329,21 +331,34 @@ pub fn set_hidden_while_working(app: &AppHandle, hidden: bool) {
     }
 }
 
-/// `workingAgents()`: the agents at work. The Tauri shell has no agent service yet (`agent:*` is not routed; the main
-/// window shows the preview mock's agents), so no agent works here; the close question and the quit guard follow the
-/// count as soon as the service answers it.
-pub fn working_agents(_app: &AppHandle) -> Vec<Value> {
-    Vec::new()
+/// `workingAgents()`: the agents at work, as the last read of the agent service left them ([`working::Working`]). The
+/// close question, the quit guard and the hidden reload read this list; the list follows each agent event.
+pub fn working_agents(app: &AppHandle) -> Vec<Value> {
+    app.try_state::<Arc<working::Working>>().map(|working| working.agents()).unwrap_or_default()
 }
 
-/// Stop all agents (`service.interruptAll()`): waits for the agent service of the Tauri shell.
-pub fn interrupt_all_agents(_app: &AppHandle) {
-    tracing::warn!("Stop all agents: the Tauri shell has no agent service yet");
+/// Stop all agents (`service.interruptAll()`): every running turn of this computer stops.
+pub fn interrupt_all_agents(app: &AppHandle) {
+    let Some(core) = app.try_state::<Arc<crate::core::Core>>().map(|core| Arc::clone(core.inner())) else {
+        tracing::warn!("Stop all agents: the core has not started");
+        return;
+    };
+    let agents = core.app_services().agents();
+    core.runtime_handle().spawn(async move { agents.interrupt_all().await });
 }
 
-/// The tray's "Stop all remote control" (`host.stopRemoteControl()`): waits for the remote desktop host service.
-pub fn stop_remote_control(_app: &AppHandle) {
-    tracing::warn!("Stop all remote control: the Tauri shell has no remote desktop host yet");
+/// The tray's "Stop all remote control" (`host.stopRemoteControl()`): every remote desktop session of this computer
+/// closes.
+pub fn stop_remote_control(app: &AppHandle) {
+    let Some(core) = app.try_state::<Arc<crate::core::Core>>().map(|core| Arc::clone(core.inner())) else {
+        tracing::warn!("Stop all remote control: the core has not started");
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = crate::core::Core::request(&core, "host:stop-remote-control", Value::Null).await {
+            tracing::warn!(?error, "Stop all remote control failed");
+        }
+    });
 }
 
 /// `updater.checkForUpdates()` of the menu.
