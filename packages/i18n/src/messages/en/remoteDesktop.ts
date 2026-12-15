@@ -89,6 +89,7 @@ export const messages = defineMessages("remoteDesktop", {
     other: "{count} computers · {online} online",
   },
   "remoteDesktop.computers.thisComputer": "This computer",
+  "remoteDesktop.computers.refresh": "Refresh",
   "remoteDesktop.computers.open": "Remote desktop",
   "remoteDesktop.computers.state.online": "Online",
   "remoteDesktop.computers.state.connecting": "Connecting",
@@ -111,7 +112,7 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.computers.off.description":
     "Turn it on to control your other computers from here. You can also change it in Settings → Advanced features.",
   "remoteDesktop.computers.off.turnOn": "Turn on",
-  "remoteDesktop.computers.usageHandoff.label": "Continue here at usage limit",
+  "remoteDesktop.computers.usageHandoff.label": "Take over chats at usage limit",
   "remoteDesktop.computers.usageHandoff.description":
-    "When an agent on this computer reaches its usage limit, its chat continues on this computer.",
+    "When an agent on {from} reaches its usage limit, its chat continues on {to}.",
 });

@@ -62,7 +62,24 @@ const fleet: { server: ServerSummary; reading?: MachineMetrics | null }[] = [
     }),
     reading: metrics(18, 11, 16),
   },
-  { server: server("mini-1", "Mac mini (office)", { platform: "darwin" }), reading: metrics(42, 9, 16) },
+  {
+    server: server("mini-1", "Mac mini (office)", { platform: "darwin", usageHandoff: true }),
+    reading: metrics(42, 9, 16),
+  },
+  {
+    server: server("mini-3", "Mac mini (home)", {
+      platform: "darwin",
+      usageHandoff: false,
+      compatibility: {
+        localAppVersion: "0.80.24",
+        hostAppVersion: "0.80.24",
+        localProtocol: { minimum: 1, maximum: 12 },
+        hostProtocol: { minimum: 1, maximum: 12 },
+        negotiatedProtocol: 12,
+        capabilities: ["remote-desktop"],
+      },
+    }),
+  },
   { server: server("mini-2", "Mac mini (studio)", { platform: "darwin", state: "offline" }) },
   { server: server("desk-1", "Gaming PC", { platform: "win32" }), reading: metrics(91, 29, 32) },
   {
@@ -100,6 +117,8 @@ function Preview(props: Partial<ComputersPageViewProps>) {
         remoteDesktopOn={on}
         canTurnOn={props.canTurnOn ?? true}
         turningOn={false}
+        checking={props.checking ?? false}
+        onCheckAgain={fn()}
         opening={props.opening ?? null}
         onBack={fn()}
         onOpen={fn()}
@@ -120,6 +139,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
+export const Checking: Story = { args: { checking: true } };
 export const Opening: Story = { args: { opening: "mini-1" } };
 export const FeatureOff: Story = { args: { remoteDesktopOn: false } };
 export const FeatureOffMember: Story = { args: { remoteDesktopOn: false, canTurnOn: false } };

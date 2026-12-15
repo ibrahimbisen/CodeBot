@@ -1,7 +1,7 @@
 import type { MachineMetric, ServerConnectionState } from "@codebot/contracts/ipc";
 import { machineMetricPercent } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
-import { Badge, Button, Monitor, Progress, SwitchField } from "@codebot/ui";
+import { Badge, Button, Monitor, Progress, RefreshCw, SwitchField } from "@codebot/ui";
 import { MACHINE_METRIC_ICONS, MACHINE_METRIC_LABELS } from "@codebot/ui/features/files/machine-metric";
 import { ServerMark } from "@codebot/ui/features/servers/ServerRail";
 import { PageHeader, type PageHeaderFrame } from "@codebot/ui/features/window/PageHeader";
@@ -20,11 +20,13 @@ export interface ComputersPageViewProps {
   remoteDesktopOn: boolean;
   canTurnOn: boolean;
   turningOn: boolean;
+  checking: boolean;
   opening: string | null;
   frame?: PageHeaderFrame | undefined;
   onBack: () => void;
   onOpen: (serverId: string, trigger: HTMLElement) => void;
   onTurnOn: () => void;
+  onCheckAgain: () => void;
   onUsageHandoff: (serverId: string, on: boolean) => void;
 }
 
@@ -86,13 +88,23 @@ function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element 
 export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
   const { t } = useText();
   const online = () => props.computers.filter((computer) => computer.server.state === "online").length;
+  const thisComputerName = () =>
+    props.computers.find((computer) => computer.thisComputer)?.server.name ?? t("remoteDesktop.computers.thisComputer");
   return (
     <section class="computers-page" aria-label={t("remoteDesktop.computers.title")}>
       <PageHeader title={t("remoteDesktop.computers.title")} onBack={props.onBack} frame={props.frame} />
       <div class="computers-page-body">
-        <p class="computers-page-summary" role="status">
-          {t("remoteDesktop.computers.summary", { count: props.computers.length, online: online() })}
-        </p>
+        <div class="computers-page-toolbar">
+          <p class="computers-page-summary" role="status">
+            {t("remoteDesktop.computers.summary", { count: props.computers.length, online: online() })}
+          </p>
+          <Button size="sm" variant="ghost" loading={props.checking} onClick={props.onCheckAgain}>
+            <Show when={!props.checking}>
+              <RefreshCw aria-hidden="true" />
+            </Show>
+            {t("remoteDesktop.computers.refresh")}
+          </Button>
+        </div>
         <Show when={!props.remoteDesktopOn}>
           <div class="computers-page-notice" role="note">
             <div class="computers-page-notice-text">
@@ -112,63 +124,68 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
               const reasonId = () => `computer-reason-${computer().server.id}`;
               return (
                 <li class="computers-page-row" data-state={computer().server.state}>
-                  <span class="computers-page-mark" aria-hidden="true">
-                    <ServerMark server={computer().server} />
-                  </span>
-                  <div class="computers-page-row-text">
-                    <span class="computers-page-row-title">
-                      <span class="computers-page-row-name">{computer().server.name}</span>
-                      <Show when={computer().thisComputer}>
-                        <Badge variant="secondary">{t("remoteDesktop.computers.thisComputer")}</Badge>
-                      </Show>
+                  <div class="computers-page-row-main">
+                    <span class="computers-page-mark" aria-hidden="true">
+                      <ServerMark server={computer().server} />
                     </span>
-                    <span class="computers-page-row-meta">
-                      <span class="computers-page-state" data-state={computer().server.state}>
-                        {t(STATE_TEXT[computer().server.state])}
+                    <div class="computers-page-row-text">
+                      <span class="computers-page-row-title">
+                        <span class="computers-page-row-name">{computer().server.name}</span>
+                        <Show when={computer().thisComputer}>
+                          <Badge variant="secondary">{t("remoteDesktop.computers.thisComputer")}</Badge>
+                        </Show>
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {(() => {
-                          const platform = computer().platform;
-                          return platform
-                            ? t(COMPUTER_PLATFORM_TEXT[platform])
-                            : t("remoteDesktop.computers.os.unknown");
-                        })()}
-                      </span>
-                    </span>
-                    <ComputerStatsView stats={computer().stats} />
-                    <Show when={!computer().thisComputer && computer().server.usageHandoff !== undefined}>
-                      <SwitchField
-                        class="computers-page-handoff"
-                        label={t("remoteDesktop.computers.usageHandoff.label")}
-                        description={t("remoteDesktop.computers.usageHandoff.description")}
-                        checked={computer().server.usageHandoff === true}
-                        onChange={(checked: boolean) => props.onUsageHandoff(computer().server.id, checked)}
-                      />
-                    </Show>
-                  </div>
-                  <div class="computers-page-row-actions">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={computer().block !== null}
-                      loading={props.opening === computer().server.id}
-                      aria-describedby={computer().block ? reasonId() : undefined}
-                      onClick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) =>
-                        props.onOpen(computer().server.id, event.currentTarget)
-                      }
-                    >
-                      <Monitor aria-hidden="true" />
-                      {t("remoteDesktop.computers.open")}
-                    </Button>
-                    <Show when={computer().block}>
-                      {(block) => (
-                        <span class="computers-page-reason" id={reasonId()}>
-                          {t(REMOTE_DESKTOP_BLOCK_TEXT[block()])}
+                      <span class="computers-page-row-meta">
+                        <span class="computers-page-state" data-state={computer().server.state}>
+                          {t(STATE_TEXT[computer().server.state])}
                         </span>
-                      )}
-                    </Show>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {(() => {
+                            const platform = computer().platform;
+                            return platform
+                              ? t(COMPUTER_PLATFORM_TEXT[platform])
+                              : t("remoteDesktop.computers.os.unknown");
+                          })()}
+                        </span>
+                      </span>
+                      <ComputerStatsView stats={computer().stats} />
+                    </div>
+                    <div class="computers-page-row-actions">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={computer().block !== null}
+                        loading={props.opening === computer().server.id}
+                        aria-describedby={computer().block ? reasonId() : undefined}
+                        onClick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) =>
+                          props.onOpen(computer().server.id, event.currentTarget)
+                        }
+                      >
+                        <Monitor aria-hidden="true" />
+                        {t("remoteDesktop.computers.open")}
+                      </Button>
+                      <Show when={computer().block}>
+                        {(block) => (
+                          <span class="computers-page-reason" id={reasonId()}>
+                            {t(REMOTE_DESKTOP_BLOCK_TEXT[block()])}
+                          </span>
+                        )}
+                      </Show>
+                    </div>
                   </div>
+                  <Show when={!computer().thisComputer && computer().server.usageHandoff !== undefined}>
+                    <SwitchField
+                      class="computers-page-setting"
+                      label={t("remoteDesktop.computers.usageHandoff.label")}
+                      description={t("remoteDesktop.computers.usageHandoff.description", {
+                        from: thisComputerName(),
+                        to: computer().server.name,
+                      })}
+                      checked={computer().server.usageHandoff === true}
+                      onChange={(checked: boolean) => props.onUsageHandoff(computer().server.id, checked)}
+                    />
+                  </Show>
                 </li>
               );
             }}

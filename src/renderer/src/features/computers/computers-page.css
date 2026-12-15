@@ -32,6 +32,13 @@
   font-size: var(--codebot-text-sm);
 }
 
+.computers-page-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--codebot-space-3);
+}
+
 .computers-page-notice {
   display: flex;
   align-items: center;
@@ -68,9 +75,14 @@
 
 .computers-page-row {
   display: flex;
+  flex-direction: column;
+  padding: var(--codebot-space-3);
+}
+
+.computers-page-row-main {
+  display: flex;
   align-items: flex-start;
   gap: var(--codebot-space-3);
-  padding: var(--codebot-space-3);
 }
 
 .computers-page-row + .computers-page-row {
@@ -171,6 +183,10 @@
   text-align: end;
 }
 
-.computers-page-handoff {
-  margin-top: var(--codebot-space-2);
+.computers-page-setting.ui-switch-field {
+  width: auto;
+  margin-top: var(--codebot-space-3);
+  margin-inline-start: calc(var(--codebot-space-8) + var(--codebot-space-3));
+  padding-top: var(--codebot-space-3);
+  border-top: 1px solid var(--codebot-border-grouped);
 }

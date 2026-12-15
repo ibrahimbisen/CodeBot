@@ -1040,7 +1040,7 @@ which can be a public IPv6 address of the computer. Sign-in and Signal messages 
 
 When an agent on this computer reaches its provider usage limit and no other account or backup model of this
 computer can take over, CodeBot can continue the chat on another computer that the same account owns
-(My computers › "Continue here at usage limit", on by default for your own computers only). It sends the
+(My computers › "Take over chats at usage limit", on by default for your own computers only). It sends the
 waiting message, the last chat messages (shortened) and, for a new agent there, the agent's name, description,
 picture settings, model and instructions file text over the Team API connection. Attached files, memories and
 workspace files stay on this computer. The answer comes back over the same connection. Messages of other team

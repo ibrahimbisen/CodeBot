@@ -72,6 +72,7 @@ export function computerStats(server: ServerSummary, metrics: MachineMetrics | n
   if (server.state !== "online") return null;
   if (!computerStatsAllowed(server)) return { kind: "admin-only" };
   if (metrics) return { kind: "reading", metrics };
+  if (!isThisComputer(server)) return null;
   return metrics === null || !computerStatsReadable(server) ? { kind: "unavailable" } : null;
 }
 

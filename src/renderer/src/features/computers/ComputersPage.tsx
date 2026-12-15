@@ -27,12 +27,13 @@ export function ComputersPage(): JSX.Element {
   const platform = usePlatform();
   const windowPage = useWindowPage();
   const advanced = useAdvancedFeatures();
-  const { servers, setServerUsageHandoff } = useServers();
+  const { servers, refreshServers, setServerUsageHandoff } = useServers();
   const { openRemoteDesktopWorkspace, remoteDesktopConnectingServerId } = useRemoteDesktop();
   const headerFrame = createPageHeaderFrame();
   const [readings, setReadings] = createStore<Record<string, MachineMetrics | null>>({});
   const [turningOn, setTurningOn] = createSignal(false);
-  const pending = new Set<string>();
+  const [checking, setChecking] = createSignal(false);
+  const pending = new Map<string, Promise<void>>();
   let lastRefreshAt = 0;
 
   const remoteDesktopOn = () => !platform.landingPreview && advanced.enabled("remoteDesktop");
@@ -43,10 +44,10 @@ export function ComputersPage(): JSX.Element {
       .map((server) => server.id),
   );
 
-  function read(serverId: string): void {
-    if (pending.has(serverId)) return;
-    pending.add(serverId);
-    computersPort()
+  function read(serverId: string): Promise<void> {
+    const running = pending.get(serverId);
+    if (running) return running;
+    const reading = computersPort()
       .storage.getMachineMetrics(serverId)
       .then(
         (metrics) => metrics,
@@ -58,16 +59,36 @@ export function ComputersPage(): JSX.Element {
           state[serverId] = metrics;
         });
       });
+    pending.set(serverId, reading);
+    return reading;
   }
 
   function refresh(): void {
     if (document.hidden) return;
     lastRefreshAt = Date.now();
-    for (const serverId of untrack(readableIds)) read(serverId);
+    for (const serverId of untrack(readableIds)) void read(serverId);
+  }
+
+  async function checkAgain(): Promise<void> {
+    if (checking()) return;
+    setChecking(true);
+    try {
+      const port = computersPort();
+      await port.auth.refreshServers().catch(() => undefined);
+      const unreachable = untrack(servers).filter(
+        (server) => !isThisComputer(server) && (server.state === "offline" || server.state === "error"),
+      );
+      await Promise.all(unreachable.map((server) => port.servers.retryConnection(server.id).catch(() => undefined)));
+      await refreshServers();
+      lastRefreshAt = Date.now();
+      await Promise.all(untrack(readableIds).map(read));
+    } finally {
+      setChecking(false);
+    }
   }
 
   createEffect(readableIds, (ids) => {
-    for (const serverId of ids) if (untrack(() => readings[serverId]) === undefined) read(serverId);
+    for (const serverId of ids) if (untrack(() => readings[serverId]) === undefined) void read(serverId);
   });
 
   onSettled(() => {
@@ -115,6 +136,8 @@ export function ComputersPage(): JSX.Element {
       remoteDesktopOn={remoteDesktopOn()}
       canTurnOn={advanced.canChange()}
       turningOn={turningOn()}
+      checking={checking()}
+      onCheckAgain={() => void checkAgain()}
       opening={remoteDesktopConnectingServerId()}
       frame={headerFrame()}
       onBack={windowPage.closeComputers}
