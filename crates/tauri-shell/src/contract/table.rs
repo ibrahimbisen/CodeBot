@@ -906,6 +906,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "servers:set-muted", kind: Request, scope: None },
     Endpoint { channel: "servers:set-notification-level", kind: Request, scope: None },
     Endpoint { channel: "servers:set-typing", kind: Request, scope: None },
+    Endpoint { channel: "servers:set-usage-handoff", kind: Request, scope: None },
     Endpoint { channel: "servers:start-owner-transfer", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "servers:take-pending-invite", kind: Request, scope: None },
     Endpoint { channel: "servers:update-member", kind: Request, scope: Some(Payload) },

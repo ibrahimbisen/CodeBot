@@ -111,4 +111,7 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.computers.off.description":
     "Turn it on to control your other computers from here. You can also change it in Settings → Advanced features.",
   "remoteDesktop.computers.off.turnOn": "Turn on",
+  "remoteDesktop.computers.usageHandoff.label": "Continue here at usage limit",
+  "remoteDesktop.computers.usageHandoff.description":
+    "When an agent on this computer reaches its usage limit, its chat continues on this computer.",
 });

@@ -289,6 +289,7 @@ function server(summary: DynamicRecord): ServerSummary {
     keyChangedAt,
     thisComputer,
     hidden,
+    usageHandoff,
     appearance,
     platform,
   } = summary;
@@ -307,6 +308,7 @@ function server(summary: DynamicRecord): ServerSummary {
   }
   if (thisComputer !== undefined && thisComputer !== true) throw new Error("Invalid thisComputer.");
   if (hidden !== undefined && !isBoolean(hidden)) throw new Error("Invalid hidden.");
+  if (usageHandoff !== undefined && !isBoolean(usageHandoff)) throw new Error("Invalid usageHandoff.");
   if (platform !== undefined && !isOneOf(SERVER_PLATFORMS, platform)) throw new Error("Invalid platform.");
   if (capabilitiesPending !== undefined && capabilitiesPending !== true) {
     throw new Error("Invalid capabilitiesPending.");
@@ -337,6 +339,7 @@ function server(summary: DynamicRecord): ServerSummary {
     ...(keyChangedAt === undefined ? {} : { keyChangedAt }),
     ...(thisComputer === undefined ? {} : { thisComputer }),
     ...(hidden === undefined ? {} : { hidden }),
+    ...(usageHandoff === undefined ? {} : { usageHandoff }),
   };
 }
 

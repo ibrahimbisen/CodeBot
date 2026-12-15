@@ -68,6 +68,7 @@ export interface ServersPort {
     | "retryConnection"
     | "select"
     | "setHidden"
+    | "setUsageHandoff"
     | "setMuted"
     | "setNotificationLevel"
   >;

@@ -27,7 +27,7 @@ export function ComputersPage(): JSX.Element {
   const platform = usePlatform();
   const windowPage = useWindowPage();
   const advanced = useAdvancedFeatures();
-  const { servers } = useServers();
+  const { servers, setServerUsageHandoff } = useServers();
   const { openRemoteDesktopWorkspace, remoteDesktopConnectingServerId } = useRemoteDesktop();
   const headerFrame = createPageHeaderFrame();
   const [readings, setReadings] = createStore<Record<string, MachineMetrics | null>>({});
@@ -120,6 +120,11 @@ export function ComputersPage(): JSX.Element {
       onBack={windowPage.closeComputers}
       onOpen={(serverId, trigger) => void openRemoteDesktopWorkspace(serverId, trigger)}
       onTurnOn={() => void turnOn()}
+      onUsageHandoff={(serverId, on) =>
+        void setServerUsageHandoff(serverId, on).catch((error: unknown) =>
+          actionToast.error(errorMessage(error, t("advanced.saveFailed"))),
+        )
+      }
     />
   );
 }

@@ -32,6 +32,7 @@ pub const GROUP: Group = Group {
         "servers:reorder",
         "servers:set-muted",
         "servers:set-hidden",
+        "servers:set-usage-handoff",
         "servers:set-notification-level",
         "servers:join",
         "servers:preview-invite",

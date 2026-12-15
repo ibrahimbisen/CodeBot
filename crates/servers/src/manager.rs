@@ -379,6 +379,24 @@ impl RemoteServerManager {
         self.0.set_hidden_webrtc(server_id, hidden).await
     }
 
+    pub async fn set_usage_handoff(&self, server_id: &str, on: bool) -> Outcome<Vec<Value>> {
+        let inner = &self.0;
+        let _operation = inner.owned()?;
+        {
+            let mut state = lock(&inner.store);
+            if !state.has(server_id) {
+                return Err(Failure::text("error.remote.serverNotFound"));
+            }
+            state.usage_handoff_off_ids.retain(|id| id != server_id);
+            if !on {
+                state.usage_handoff_off_ids.push(server_id.to_string());
+            }
+        }
+        inner.persist().await?;
+        inner.emit_changed();
+        Ok(inner.list())
+    }
+
     /// `setNotificationLevel(serverId, level)`.
     pub async fn set_notification_level(&self, server_id: &str, level: &str) -> Outcome<Vec<Value>> {
         let inner = &self.0;
@@ -1176,6 +1194,8 @@ fn summaries(
         }
         if this_computer.contains(server.id()) {
             summary.insert("thisComputer".into(), json!(true));
+        } else if server.role() == "owner" {
+            summary.insert("usageHandoff".into(), json!(state.usage_handoff_on(server.id())));
         }
         summary.insert("compatibility".into(), status.compatibility.to_value());
         summary.insert("issue".into(), status.issue.as_ref().map_or(Value::Null, |issue| issue.to_value()));
@@ -1300,6 +1320,7 @@ impl Inner {
             written.muted_server_ids = state.muted_server_ids.clone();
             written.server_notifications = state.server_notifications.clone();
             written.browser_egress_server_ids = state.browser_egress_server_ids.clone();
+            written.usage_handoff_off_ids = state.usage_handoff_off_ids.clone();
         }
         self.file.write(store::file_text(&written)).await
     }

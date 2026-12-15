@@ -95,6 +95,14 @@ pub fn set_server_hidden(value: &Value) -> Outcome<(String, bool)> {
     Ok((require_string(record.get("serverId"), "serverId", IDENTIFIER)?, hidden))
 }
 
+pub fn set_server_usage_handoff(value: &Value) -> Outcome<(String, bool)> {
+    let Some(record) = object(value) else { return refuse("Invalid usage handoff setting.") };
+    let Some(on) = record.get("on").and_then(Value::as_bool) else {
+        return refuse("Invalid usage handoff setting.");
+    };
+    Ok((require_string(record.get("serverId"), "serverId", IDENTIFIER)?, on))
+}
+
 /// `parseSetServerNotificationLevel`.
 pub fn set_server_notification_level(value: &Value) -> Outcome<(String, String)> {
     let level = object(value)

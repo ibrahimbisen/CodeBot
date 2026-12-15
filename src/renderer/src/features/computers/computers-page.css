@@ -170,3 +170,7 @@
   gap: var(--codebot-space-1);
   text-align: end;
 }
+
+.computers-page-handoff {
+  margin-top: var(--codebot-space-2);
+}

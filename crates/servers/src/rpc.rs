@@ -24,6 +24,7 @@ pub const REQUESTS: &[&str] = &[
     "servers:reorder",
     "servers:set-muted",
     "servers:set-hidden",
+    "servers:set-usage-handoff",
     "servers:set-notification-level",
     "servers:join",
     "servers:preview-invite",
@@ -162,6 +163,11 @@ async fn answer(manager: &RemoteServerManager, method: &str, params: &Value) -> 
         "servers:set-hidden" => {
             let (server_id, hidden) = inputs::set_server_hidden(params)?;
             let servers = manager.set_hidden(&server_id, hidden).await?;
+            Ok(summaries(manager, servers).await)
+        }
+        "servers:set-usage-handoff" => {
+            let (server_id, on) = inputs::set_server_usage_handoff(params)?;
+            let servers = manager.set_usage_handoff(&server_id, on).await?;
             Ok(summaries(manager, servers).await)
         }
         "servers:set-notification-level" => {

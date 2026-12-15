@@ -195,6 +195,10 @@ const Servers = createSimpleContext({
       applyServerSummaries(await serversPort().servers.setHidden({ serverId, hidden }));
     }
 
+    async function setServerUsageHandoff(serverId: string, on: boolean): Promise<void> {
+      applyServerSummaries(await serversPort().servers.setUsageHandoff({ serverId, on }));
+    }
+
     async function refreshServers(): Promise<void> {
       setServersLoadFailed(false);
       try {
@@ -332,6 +336,7 @@ const Servers = createSimpleContext({
       localServerHidden,
       setLocalServerHidden,
       setServerHidden,
+      setServerUsageHandoff,
       setServerMuted,
       setServerNotificationLevel,
       retryServerConnection,

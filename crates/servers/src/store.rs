@@ -171,6 +171,7 @@ pub struct StoreState {
     /// `serverNotifications`, in the key order of the JavaScript object.
     pub server_notifications: Vec<(String, Notifications)>,
     pub browser_egress_server_ids: Vec<String>,
+    pub usage_handoff_off_ids: Vec<String>,
     pub unreadable_servers: Vec<Preserved>,
     pub unreadable_active_server_id: Option<String>,
 }
@@ -185,6 +186,7 @@ impl Default for StoreState {
             muted_server_ids: Vec::new(),
             server_notifications: Vec::new(),
             browser_egress_server_ids: Vec::new(),
+            usage_handoff_off_ids: Vec::new(),
             unreadable_servers: Vec::new(),
             unreadable_active_server_id: None,
         }
@@ -338,6 +340,7 @@ pub fn read_stored_servers(value: &Value) -> Option<StoreState> {
         muted_server_ids: strings(record.get("mutedServerIds")),
         server_notifications: read_server_notifications(record.get("serverNotifications")),
         browser_egress_server_ids: strings(record.get("browserEgressServerIds")),
+        usage_handoff_off_ids: strings(record.get("usageHandoffOffIds")),
         unreadable_servers: unreadable,
         unreadable_active_server_id: (!selectable && preserved_active).then(|| active.to_string()),
     })
@@ -384,7 +387,7 @@ pub fn serialize_stored_servers(state: &StoreState) -> Value {
     for (server_id, entry) in &state.server_notifications {
         js::set_key(&mut notifications, server_id, entry.to_value());
     }
-    json!({
+    let mut written = json!({
         "version": 3,
         "activeServerId": state.unreadable_active_server_id.as_deref().unwrap_or(&state.active_server_id),
         "servers": servers,
@@ -392,7 +395,11 @@ pub fn serialize_stored_servers(state: &StoreState) -> Value {
         "mutedServerIds": state.muted_server_ids,
         "serverNotifications": Value::Object(notifications),
         "browserEgressServerIds": state.browser_egress_server_ids,
-    })
+    });
+    if !state.usage_handoff_off_ids.is_empty() {
+        written["usageHandoffOffIds"] = json!(state.usage_handoff_off_ids);
+    }
+    written
 }
 
 /// `withServerEntry`: the entry of `server_id` is removed and, when it is not empty, added again at the end (array
@@ -537,6 +544,10 @@ impl StoreState {
             muted_first: muted_until.is_some(),
         };
         with_server_entry(&self.server_notifications, server_id, entry)
+    }
+
+    pub fn usage_handoff_on(&self, server_id: &str) -> bool {
+        !self.usage_handoff_off_ids.iter().any(|id| id == server_id)
     }
 
     pub fn shares_browser_egress(&self, server_id: &str) -> bool {

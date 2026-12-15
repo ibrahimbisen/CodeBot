@@ -1,7 +1,7 @@
 import type { MachineMetric, ServerConnectionState } from "@codebot/contracts/ipc";
 import { machineMetricPercent } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
-import { Badge, Button, Monitor, Progress } from "@codebot/ui";
+import { Badge, Button, Monitor, Progress, SwitchField } from "@codebot/ui";
 import { MACHINE_METRIC_ICONS, MACHINE_METRIC_LABELS } from "@codebot/ui/features/files/machine-metric";
 import { ServerMark } from "@codebot/ui/features/servers/ServerRail";
 import { PageHeader, type PageHeaderFrame } from "@codebot/ui/features/window/PageHeader";
@@ -25,6 +25,7 @@ export interface ComputersPageViewProps {
   onBack: () => void;
   onOpen: (serverId: string, trigger: HTMLElement) => void;
   onTurnOn: () => void;
+  onUsageHandoff: (serverId: string, on: boolean) => void;
 }
 
 const STATE_TEXT = {
@@ -136,6 +137,15 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
                       </span>
                     </span>
                     <ComputerStatsView stats={computer().stats} />
+                    <Show when={!computer().thisComputer && computer().server.usageHandoff !== undefined}>
+                      <SwitchField
+                        class="computers-page-handoff"
+                        label={t("remoteDesktop.computers.usageHandoff.label")}
+                        description={t("remoteDesktop.computers.usageHandoff.description")}
+                        checked={computer().server.usageHandoff === true}
+                        onChange={(checked: boolean) => props.onUsageHandoff(computer().server.id, checked)}
+                      />
+                    </Show>
                   </div>
                   <div class="computers-page-row-actions">
                     <Button
