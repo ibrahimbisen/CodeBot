@@ -476,6 +476,16 @@ impl ToolEnv for HostEnv {
         Ok(self.mailbox(|mailbox| mailbox.list_stored_files()))
     }
 
+    fn set_reaction<'a>(&'a self, agent_id: &'a str, delivery_id: &'a str, actor: &'a Value, emoji: &'a str) -> Fut<'a, ()> {
+        Box::pin(async move {
+            self.mailbox(|mailbox| mailbox.set_reaction(agent_id, delivery_id, actor, Some(emoji))).map_err(failed)
+        })
+    }
+
+    fn preferred_provider(&self) -> Res<String> {
+        Ok(self.host.providers().preferred_provider())
+    }
+
     fn messaging_origin(&self, delivery_id: &str) -> Res<Option<Value>> {
         Ok(self.mailbox(|mailbox| mailbox.messaging_origin(delivery_id)))
     }
