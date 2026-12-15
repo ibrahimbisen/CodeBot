@@ -32,6 +32,11 @@ pub const USER_FILES_ROUTE: &str = "/v1/storage/user-files";
 /// `STORAGE_DISK_CAPABILITY`, `STORAGE_DISK_ROUTES.disk`.
 pub const DISK_CAPABILITY: &str = "storage-disk-v1";
 pub const DISK_ROUTE: &str = "/v1/storage/disk";
+/// The internal method of the shell's `storage:get-machine-metrics` and `:get-machine-load` for another server: its
+/// `machine-load-v1` reading, or `null` when the server does not give one.
+pub const REMOTE_MACHINE_LOAD: &str = "storage:machine.remoteLoad";
+pub const MACHINE_LOAD_CAPABILITY: &str = "machine-load-v1";
+pub const MACHINE_LOAD_ROUTE: &str = "/v1/host/machine/load";
 /// `storage:open-location`: opens the agent's workspace folder in the file manager (`shell.openPath`).
 pub const OPEN_LOCATION: &str = "storage:open-location";
 /// `storage:get-removable-runtimes`, `storage:remove-removable-runtimes`: `{ bytes, providers }` of the old runtime
@@ -274,6 +279,8 @@ fn register_rest(registry: &mut Registry, context: &Context) {
     let services = context.services.clone();
     let disk_services = services.clone();
     registry.register(GET_DISK, move |call: Call| get_disk(data.clone(), disk_services.clone(), call.params));
+    let load_services = services.clone();
+    registry.register(REMOTE_MACHINE_LOAD, move |call: Call| remote_machine_load(load_services.clone(), call.params));
     registry.register(OPEN_LOCATION, move |call: Call| open_location(services.clone(), call.params));
     let admin = super::provider_admin::provider_admin(context);
     let reader = Arc::clone(&admin);
@@ -334,6 +341,38 @@ async fn get_disk(data: PathBuf, services: AppServices, params: Value) -> Result
         return Ok(Value::Null);
     };
     Ok(servers.request_decoded(&server, route, RemoteRequestInit::post(json!({})), decode_disk).await?)
+}
+
+async fn remote_machine_load(services: AppServices, params: Value) -> Result<Value, RpcError> {
+    let server = inputs::agent_scope(&params).map_err(|text| RpcError::from(Failure::plain(text)))?;
+    let servers = services.servers();
+    if server == inputs::LOCAL_SERVER_ID || !servers.supports_capability(&server, MACHINE_LOAD_CAPABILITY).await {
+        return Ok(Value::Null);
+    }
+    Ok(servers.request_decoded(&server, MACHINE_LOAD_ROUTE, RemoteRequestInit::post(json!({})), decode_machine_load).await?)
+}
+
+/// `MACHINE_LOAD_CODECS` (`machine-load-v1.ts`): the five numbers of the reading, the percents at most 100.
+pub fn decode_machine_load(value: &Value) -> Result<Value, String> {
+    const INVALID: &str = "Invalid machine load.";
+    let load = value.as_object().ok_or(INVALID)?;
+    let nullable = |field: &str, most: Option<u64>| -> Result<Value, String> {
+        match load.get(field) {
+            None | Some(Value::Null) => Ok(Value::Null),
+            Some(value) => byte_count(value)
+                .filter(|count| most.is_none_or(|most| *count <= most))
+                .map(Value::from)
+                .ok_or_else(|| INVALID.to_owned()),
+        }
+    };
+    let cpu_millicores = load.get("cpuMillicores").and_then(byte_count).ok_or(INVALID)?;
+    Ok(json!({
+        "cpuPercent": nullable("cpuPercent", Some(100))?,
+        "cpuMillicores": cpu_millicores,
+        "memoryAvailableBytes": nullable("memoryAvailableBytes", None)?,
+        "memoryTotalBytes": nullable("memoryTotalBytes", None)?,
+        "gpuPercent": nullable("gpuPercent", Some(100))?,
+    }))
 }
 
 /// `diskSpace(path)` of `src/backend/storage-usage.ts`: `statfs(path)`, `{freeBytes: bavail * bsize, totalBytes:
@@ -404,6 +443,21 @@ mod tests {
         let total = disk["totalBytes"].as_u64().expect("total bytes");
         assert!(free <= total && total > 0, "{disk}");
         assert_eq!(disk_space(&folder.path().join("missing")), no_disk());
+    }
+
+    #[test]
+    fn the_machine_load_of_another_server_keeps_its_five_numbers() {
+        assert_eq!(
+            decode_machine_load(&json!({
+                "cpuPercent": 12, "cpuMillicores": 960.0, "memoryAvailableBytes": 4, "memoryTotalBytes": 16, "gpuPercent": null, "x": 1
+            })),
+            Ok(json!({
+                "cpuPercent": 12, "cpuMillicores": 960, "memoryAvailableBytes": 4, "memoryTotalBytes": 16, "gpuPercent": null
+            }))
+        );
+        assert!(decode_machine_load(&json!({ "cpuPercent": 101, "cpuMillicores": 1 })).is_err());
+        assert!(decode_machine_load(&json!({ "cpuPercent": 1 })).is_err());
+        assert!(decode_machine_load(&json!([])).is_err());
     }
 
     #[test]

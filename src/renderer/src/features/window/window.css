@@ -1206,6 +1206,28 @@
   padding-inline-start: calc(82px / var(--window-zoom, 1));
 }
 
+.app-window > .app-frame-tall-window-buttons {
+  --top-row-padding-block: 0 7px;
+}
+
+.app-frame-tall-window-buttons
+  :is(.sidebar-topbar, .project-left-bar:not([data-compact]) .project-left-bar-header, .project-column-header),
+.app-frame-chat-window.app-frame-tall-window-buttons .conversation-header {
+  padding-block: var(--top-row-padding-block);
+}
+
+.app-frame-tall-window-buttons .wfn-canvas[data-frame="window"] .wfn-hud-top .wfn-tab-row > :not(.tab-shape) {
+  translate: 0 -4px;
+}
+
+.app-frame-tall-window-buttons[data-window-page-kind="titled"] > .window-page > .library-panel .library-path-head,
+.app-frame-tall-window-buttons[data-window-page-kind="settings"]
+  > .window-page
+  > .settings-page
+  > .settings-page-close {
+  translate: 0 -3.5px;
+}
+
 .quit-shortcut-backdrop {
   position: fixed;
   inset: 0;

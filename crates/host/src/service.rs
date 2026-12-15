@@ -616,7 +616,8 @@ impl HostService {
     /// and on "My computers" of the other computers of the account. When this computer has no host of the signed-in
     /// account (a first sign-in, or a sign-in with another account than the one of the saved host), a new host is made
     /// for it. The host of an older account stays in the file for that account: the account service binds a server to
-    /// its owner account, so it cannot simply move. When the owner turned the switch off by hand, nothing is done.
+    /// its owner account, so it cannot simply move. When the owner turned the switch off by hand, nothing is done; this
+    /// includes a host that a release before the automatic publish left with the switch off.
     /// Without an account (and for the local server child) only a host that was published before is started again.
     pub async fn publish_for_account(self: &Arc<Self>) -> HostResult<()> {
         let republish_only = async {
@@ -640,8 +641,12 @@ impl HostService {
             if !self.configured() {
                 return Ok(());
             }
-        } else if self.store.lock().publish_turned_off() {
-            return Ok(());
+        } else {
+            let mut store = self.store.lock();
+            store.keep_earlier_publish_choice()?;
+            if store.publish_turned_off() {
+                return Ok(());
+            }
         }
         self.start(true).await?;
         Ok(())

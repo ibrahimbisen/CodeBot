@@ -414,6 +414,9 @@ fn held(host: &Arc<AgentHost>, agent_ids: &[String]) {
         if let Err(error) = settle_held_queues(&host, &settle).await {
             host.emit_error("usage_limit_hold_failed", &ReportedError::error(error.message, None), None, None, None);
         }
+        for agent_id in &settle {
+            crate::usage_handoff::maybe_start(&host, agent_id);
+        }
     });
 }
 

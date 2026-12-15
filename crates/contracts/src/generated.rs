@@ -665,6 +665,8 @@ pub struct AppInfo {
     pub above_apps_support: Option<AppInfoAboveAppsSupport>,
     #[serde(rename = "dynamicIslandUnavailable", default, skip_serializing_if = "Option::is_none")]
     pub dynamic_island_unavailable: Option<bool>,
+    #[serde(rename = "tallWindowButtons", default, skip_serializing_if = "Option::is_none")]
+    pub tall_window_buttons: Option<bool>,
 }
 
 /// TS: AboveAppsSupport | undefined

@@ -73,6 +73,7 @@ export function WorkspaceFrame(props: WorkspaceFrameProps) {
           "app-frame-with-server-rail": layout.serverRailVisible(),
           "app-frame-page-open": pageOpen(),
           "app-frame-platform-darwin": platform.appInfo()?.platform === "darwin",
+          "app-frame-tall-window-buttons": platform.appInfo()?.tallWindowButtons === true,
         },
       ]}
       aria-hidden={props.hidden ? "true" : undefined}

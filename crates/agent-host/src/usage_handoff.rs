@@ -12,6 +12,9 @@ use std::time::Duration;
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 const ANSWER_TIMEOUT_MS: f64 = 45.0 * 60_000.0;
 const NO_TARGET_PAUSE_MS: f64 = 3.0 * 60_000.0;
+const FIRST_RETRY_MS: f64 = 15_000.0;
+const MESSAGE_WAIT: Duration = Duration::from_secs(30);
+const MESSAGE_POLL: Duration = Duration::from_secs(1);
 const SPENT_PERCENT: f64 = 97.0;
 const HISTORY_MESSAGES: usize = 12;
 const HISTORY_MESSAGE_CHARS: usize = 1_500;
@@ -24,6 +27,17 @@ const EVENT_TYPE: &str = "thread.model-switched";
 struct State {
     running: HashSet<String>,
     paused_until: HashMap<String, f64>,
+    retries: HashMap<String, u32>,
+}
+
+enum Outcome {
+    Done,
+    NoComputer,
+    NotReady,
+}
+
+fn retry_pause_ms(retries: u32) -> f64 {
+    (FIRST_RETRY_MS * 2f64.powi(retries.min(8) as i32)).min(NO_TARGET_PAUSE_MS)
 }
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -67,13 +81,34 @@ pub fn maybe_start(host: &Arc<AgentHost>, agent_id: &str) {
     }
     let agent = agent_id.to_string();
     let spawned = host.spawn(move |host| async move {
-        let found_target = run(&host, &agent).await;
-        let mut state = state();
-        state.running.remove(&agent);
-        if found_target {
-            state.paused_until.remove(&agent);
-        } else {
-            state.paused_until.insert(agent, now_ms() + NO_TARGET_PAUSE_MS);
+        let outcome = run(&host, &agent).await;
+        let retry_in = {
+            let mut state = state();
+            state.running.remove(&agent);
+            match outcome {
+                Outcome::Done => {
+                    state.paused_until.remove(&agent);
+                    state.retries.remove(&agent);
+                    None
+                }
+                Outcome::NoComputer => {
+                    state.paused_until.insert(agent.clone(), now_ms() + NO_TARGET_PAUSE_MS);
+                    state.retries.remove(&agent);
+                    None
+                }
+                Outcome::NotReady => {
+                    let retries = state.retries.entry(agent.clone()).or_default();
+                    let pause = retry_pause_ms(*retries);
+                    *retries = retries.saturating_add(1);
+                    state.paused_until.insert(agent.clone(), now_ms() + pause);
+                    Some(pause)
+                }
+            }
+        };
+        if let Some(pause) = retry_in {
+            tracing::info!(agent_id = agent.as_str(), pause_ms = pause, "usage handoff: tries the other computers again soon");
+            tokio::time::sleep(Duration::from_millis(pause as u64 + 50)).await;
+            maybe_start(&host, &agent);
         }
     });
     if !spawned {
@@ -150,16 +185,22 @@ fn provider_has_usage(usage: &Value, provider: &str) -> bool {
         })
 }
 
-async fn find_target(host: &Arc<AgentHost>, agent: &Value) -> Option<Handoff> {
+fn own_other_computer(server: &Value) -> bool {
+    text(server, "kind") == Some("remote")
+        && text(server, "role") == Some("owner")
+        && server.get("thisComputer").is_none()
+        && server.get("usageHandoff") == Some(&Value::Bool(true))
+}
+
+async fn find_target(host: &Arc<AgentHost>, agent: &Value) -> Result<Handoff, Outcome> {
     let servers = host.services().servers();
     let name = text(agent, "name").unwrap_or_default();
     let local_provider = text(agent, "provider").unwrap_or_default();
+    let mut known = false;
     for server in servers.list().await {
-        let eligible = text(&server, "kind") == Some("remote")
-            && text(&server, "role") == Some("owner")
-            && text(&server, "state") == Some("online")
-            && server.get("thisComputer").is_none()
-            && server.get("usageHandoff") == Some(&Value::Bool(true));
+        let reachable = matches!(text(&server, "state"), Some("online" | "connecting"));
+        known |= own_other_computer(&server) && reachable;
+        let eligible = own_other_computer(&server) && text(&server, "state") == Some("online");
         if text(&server, "kind") == Some("remote") && !eligible {
             let handoff_on = server.get("usageHandoff") == Some(&Value::Bool(true));
             tracing::info!(
@@ -190,14 +231,27 @@ async fn find_target(host: &Arc<AgentHost>, agent: &Value) -> Option<Handoff> {
             tracing::info!(server_id, provider = provider.as_str(), "usage handoff: that computer has no usage left for the provider");
             continue;
         }
-        return Some(Handoff {
+        return Ok(Handoff {
             server_id: server_id.to_string(),
             name: text(&server, "name").unwrap_or(server_id).to_string(),
             provider,
             agent: paired,
         });
     }
-    None
+    Err(if known { Outcome::NotReady } else { Outcome::NoComputer })
+}
+
+async fn wait_for_message(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    let deadline = tokio::time::Instant::now() + MESSAGE_WAIT;
+    loop {
+        if !waiting_messages(host, agent_id).is_empty() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline || host.usage_limits().may_drain(agent_id) {
+            return false;
+        }
+        tokio::time::sleep(MESSAGE_POLL).await;
+    }
 }
 
 fn recent_chat(host: &Arc<AgentHost>, agent_id: &str) -> String {
@@ -408,24 +462,27 @@ fn complete(host: &Arc<AgentHost>, agent_id: &str, claimed: &[Waiting], turn_id:
     refresh_chat(host, agent_id);
 }
 
-async fn run(host: &Arc<AgentHost>, agent_id: &str) -> bool {
-    let Ok(store) = host.store() else { return true };
-    let Some(agent) = store.get(agent_id).map(Value::Object) else { return true };
-    if waiting_messages(host, agent_id).is_empty() {
+async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
+    let Ok(store) = host.store() else { return Outcome::Done };
+    let Some(agent) = store.get(agent_id).map(Value::Object) else { return Outcome::Done };
+    if !wait_for_message(host, agent_id).await {
         tracing::info!(agent_id, "usage handoff: no waiting message of the owner");
-        return true;
+        return Outcome::Done;
     }
-    let Some(target) = find_target(host, &agent).await else {
-        tracing::info!(agent_id, "usage handoff: no other own computer can take the chat now");
-        return false;
+    let target = match find_target(host, &agent).await {
+        Ok(target) => target,
+        Err(outcome) => {
+            tracing::info!(agent_id, "usage handoff: no other own computer can take the chat now");
+            return outcome;
+        }
     };
     tracing::info!(agent_id, server_id = target.server_id.as_str(), "usage handoff: the chat continues on another computer");
     if host.usage_limits().may_drain(agent_id) {
-        return true;
+        return Outcome::Done;
     }
     let claimed = claim(host, agent_id, waiting_messages(host, agent_id));
     if claimed.is_empty() {
-        return true;
+        return Outcome::Done;
     }
     let computer = target.name.clone();
     notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffStarted", &[("computer", computer.as_str().into())]));
@@ -437,7 +494,7 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     let Some(answer) = answer else {
         release(host, agent_id, &claimed);
         notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffFailed", &[("computer", computer.as_str().into())]));
-        return true;
+        return Outcome::Done;
     };
     let turn_id = format!("usage-handoff-{}", uuid::Uuid::new_v4());
     complete(host, agent_id, &claimed, &turn_id);
@@ -460,7 +517,7 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> bool {
         tracing::warn!(agent_id, error = %error.message, "usage handoff: the answer could not be added");
     }
     crate::engine_routes::drain::schedule_drain_following(host, agent_id, false);
-    true
+    Outcome::Done
 }
 
 #[cfg(test)]
@@ -478,6 +535,15 @@ mod tests {
         assert!(!provider_has_usage(&usage, "gemini"));
         let reset = json!({ "limits": [{ "id": "codex", "primary": { "usedPercent": 100, "resetsAt": 1_000.0 } }] });
         assert!(provider_has_usage(&reset, "codex"));
+    }
+
+    #[test]
+    fn a_known_computer_is_tried_again_soon_and_then_less_often() {
+        assert_eq!(retry_pause_ms(0), 15_000.0);
+        assert_eq!(retry_pause_ms(1), 30_000.0);
+        assert_eq!(retry_pause_ms(3), 120_000.0);
+        assert_eq!(retry_pause_ms(4), NO_TARGET_PAUSE_MS);
+        assert_eq!(retry_pause_ms(u32::MAX), NO_TARGET_PAUSE_MS);
     }
 
     #[test]

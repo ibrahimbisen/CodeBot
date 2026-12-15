@@ -19,6 +19,7 @@ export interface AppInfo {
   hourCycle?: HourCycle;
   aboveAppsSupport?: AboveAppsSupport;
   dynamicIslandUnavailable?: boolean;
+  tallWindowButtons?: boolean;
 }
 
 export const UPDATE_PHASES = [

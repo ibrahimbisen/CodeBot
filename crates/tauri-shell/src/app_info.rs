@@ -15,6 +15,8 @@
 //!   without a compositing manager, `restart` or `unsupported` for Wayland windows.
 //! - `dynamicIslandUnavailable`: the island windows are turned off with `CODEBOT_TAURI_OVERLAYS=0` or the system has
 //!   no window kind above other apps.
+//! - `tallWindowButtons` (macOS 26 and later): the system draws the window buttons in a taller frame, 4 points higher
+//!   than the top row of the app, and does not take a custom place for them. The renderer moves its top row up.
 use serde_json::{Value, json};
 use tauri::AppHandle;
 
@@ -32,6 +34,7 @@ pub struct Facts {
     pub hour_cycle: Option<&'static str>,
     pub above_apps_support: Option<&'static str>,
     pub dynamic_island_available: bool,
+    pub tall_window_buttons: bool,
 }
 
 /// The answer, with the optional fields only when they are set (as the spread objects of `getAppInfo`).
@@ -53,6 +56,9 @@ pub fn info(facts: &Facts) -> Value {
     }
     if !facts.dynamic_island_available {
         info["dynamicIslandUnavailable"] = Value::Bool(true);
+    }
+    if facts.tall_window_buttons {
+        info["tallWindowButtons"] = Value::Bool(true);
     }
     info
 }
@@ -97,6 +103,21 @@ fn system_hour_cycle() -> Option<&'static str> {
     None
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn tall_window_buttons_on(macos_major: isize) -> bool {
+    macos_major >= 26
+}
+
+#[cfg(target_os = "macos")]
+fn tall_window_buttons() -> bool {
+    tall_window_buttons_on(objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn tall_window_buttons() -> bool {
+    false
+}
+
 /// WebKitGTK draws without the GPU (Linux).
 pub fn software_rendering(os: &str, variable: impl Fn(&str) -> Option<String>) -> bool {
     let set = |name: &str| variable(name).is_some_and(|value| !value.is_empty() && value != "0");
@@ -113,6 +134,7 @@ pub fn facts(app: &AppHandle) -> Result<Facts, String> {
         hour_cycle: system_hour_cycle(),
         above_apps_support: crate::overlays::above_apps_support(),
         dynamic_island_available: crate::overlays::island_available(),
+        tall_window_buttons: tall_window_buttons(),
     })
 }
 
@@ -129,6 +151,7 @@ mod tests {
             hour_cycle: None,
             above_apps_support: None,
             dynamic_island_available: true,
+            tall_window_buttons: false,
         }
     }
 
@@ -143,6 +166,7 @@ mod tests {
             hour_cycle: Some("h23"),
             above_apps_support: Some("restart"),
             dynamic_island_available: false,
+            tall_window_buttons: true,
             ..facts()
         };
         assert_eq!(
@@ -150,7 +174,7 @@ mod tests {
             json!({
                 "name": "CodeBot", "version": "0.80.0", "platform": "darwin", "variant": "production",
                 "softwareRendering": true, "hourCycle": "h23", "aboveAppsSupport": "restart",
-                "dynamicIslandUnavailable": true
+                "dynamicIslandUnavailable": true, "tallWindowButtons": true
             })
         );
     }
@@ -164,6 +188,9 @@ mod tests {
         assert_eq!(hour_cycle(true, true), Some("h23"), "24 hours comes first");
         assert_eq!(hour_cycle(false, true), Some("h12"));
         assert_eq!(hour_cycle(false, false), None);
+        assert!(!tall_window_buttons_on(15));
+        assert!(tall_window_buttons_on(26));
+        assert!(tall_window_buttons_on(27));
         let env = |pairs: &'static [(&'static str, &'static str)]| {
             move |name: &str| pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned())
         };

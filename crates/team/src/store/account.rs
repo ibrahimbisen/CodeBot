@@ -319,7 +319,7 @@ impl TeamStore {
                 invites: Vec::new(),
                 sessions: Vec::new(),
                 pending_key_rotation: None,
-                extra: Map::new(),
+                extra: super::new_host_extra(),
             })
         })();
         let saved = created.and_then(|created| {

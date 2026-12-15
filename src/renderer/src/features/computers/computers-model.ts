@@ -1,4 +1,5 @@
 import type { MachineMetrics, ServerSummary } from "@codebot/contracts/ipc";
+import { MACHINE_LOAD_CAPABILITY } from "@codebot/contracts/team-protocol/machine-load-v1";
 import { MACHINE_RESOURCES_CAPABILITY } from "@codebot/contracts/team-protocol/machine-resources-v1";
 import type { AppTextKey } from "@codebot/i18n";
 import { serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
@@ -64,7 +65,9 @@ export function computerStatsReadable(server: ServerSummary): boolean {
   return (
     server.state === "online" &&
     computerStatsAllowed(server) &&
-    (server.kind === "local" || serverSupportsCapability(server, MACHINE_RESOURCES_CAPABILITY))
+    (server.kind === "local" ||
+      serverSupportsCapability(server, MACHINE_LOAD_CAPABILITY) ||
+      serverSupportsCapability(server, MACHINE_RESOURCES_CAPABILITY))
   );
 }
 

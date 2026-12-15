@@ -435,6 +435,30 @@ fn the_file_survives_a_restart_and_unknown_keys_stay() {
 }
 
 #[test]
+fn a_publish_choice_of_an_older_release_is_kept_once() {
+    let (mut store, io, now) = configured();
+    store.keep_earlier_publish_choice().unwrap();
+    assert!(!store.publish_turned_off(), "a host of this release is published by default");
+    for (enabled, off) in [(false, true), (true, false)] {
+        let mut file: Value = serde_json::from_str(&io.text().unwrap()).unwrap();
+        let host = file["hosts"][0].as_object_mut().unwrap();
+        host.remove("publishChoiceKept");
+        host.remove("publishTurnedOff");
+        host.insert("enabledOnLaunch".into(), json!(enabled));
+        io.write(&format!("{}\n", serde_json::to_string(&file).unwrap())).unwrap();
+        let clock = Arc::clone(&now);
+        let mut older = TeamStore::new(io.clone(), move || clock.load(Ordering::SeqCst));
+        older.initialize().unwrap();
+        older.keep_earlier_publish_choice().unwrap();
+        assert_eq!(older.publish_turned_off(), off, "enabledOnLaunch {enabled}");
+        let server_id = older.identity().unwrap().server_id;
+        older.set_enabled_on_launch(&server_id, true).unwrap();
+        older.keep_earlier_publish_choice().unwrap();
+        assert!(!older.publish_turned_off(), "the check runs once");
+    }
+}
+
+#[test]
 fn a_version_one_host_file_is_migrated_and_expired_entries_are_pruned() {
     let (mut store, io, _) = configured();
     let owner = store.owner_member_id().unwrap();

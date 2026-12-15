@@ -9,8 +9,8 @@
 //! | `notifications:open-settings` | `notificationSettingsUrl` + `shell.openExternal` | `os:notify.settingsUrl` + the opener |
 //! | `storage:get-machine-metrics`, `:get-machine-load` | storage-handlers.ts + MachineMetricsSampler | `os:machine.metrics`, `os:machine.load` |
 //!
-//! Remote servers: the shell has no remote server manager yet, so a scoped call for another server answers as the
-//! Electron handler does for a server without the capability (`null`).
+//! Another server: the core reads its `machine-load-v1` route (`storage:machine.remoteLoad`) over the team connection.
+//! The metrics of another server are that reading with no disk numbers; a server without the route answers `null`.
 use std::future::Future;
 use std::path::PathBuf;
 
@@ -43,6 +43,17 @@ pub mod text {
     pub const NOTIFICATION_SETTINGS_MISSING: &str = "This system has no notification settings page.";
     pub const EXPLORER_CLIENT_UNSUPPORTED: &str = "This CodeBot version cannot show the files of a server.";
     pub const REMOTE_SERVER_NOT_FOUND: &str = "Remote server not found.";
+}
+
+const REMOTE_MACHINE_LOAD: &str = "storage:machine.remoteLoad";
+
+fn remote_metrics(load: Value) -> Value {
+    let Value::Object(mut metrics) = load else { return Value::Null };
+    for field in ["diskUsedBytes", "diskFreeBytes", "diskTotalBytes"] {
+        metrics.insert(field.to_owned(), Value::Null);
+    }
+    metrics.insert("checkedAt".to_owned(), json!(codebot_os::machine::iso_time(std::time::SystemTime::now())));
+    Value::Object(metrics)
 }
 
 pub fn handles(channel: &str) -> bool {
@@ -102,8 +113,10 @@ impl Routes {
                 Ok(Value::Null)
             }
             "storage:get-machine-metrics" | "storage:get-machine-load" => {
-                if agent_scope(payload)? != LOCAL_SERVER_ID {
-                    return Ok(Value::Null);
+                let server_id = agent_scope(payload)?;
+                if server_id != LOCAL_SERVER_ID {
+                    let load = effects.core(REMOTE_MACHINE_LOAD, json!({ "serverId": server_id })).await?;
+                    return Ok(if channel == "storage:get-machine-metrics" { remote_metrics(load) } else { load });
                 }
                 let method =
                     if channel == "storage:get-machine-metrics" { "os:machine.metrics" } else { "os:machine.load" };
@@ -188,6 +201,12 @@ mod tests {
                     Ok(Value::Null)
                 }
                 "os:notify.isSupported" => Ok(json!({ "supported": self.supported })),
+                REMOTE_MACHINE_LOAD => Ok(match params["serverId"].as_str() {
+                    Some("srv-2") => json!({
+                        "cpuPercent": 7, "cpuMillicores": 1, "memoryAvailableBytes": 2, "memoryTotalBytes": 4, "gpuPercent": null
+                    }),
+                    _ => Value::Null,
+                }),
                 _ => self.core.request(method, params).await.map_err(|e| e.message),
             }
         }
@@ -346,11 +365,22 @@ mod tests {
         let mut keys: Vec<_> = load.as_object().unwrap().keys().cloned().collect();
         keys.sort();
         assert_eq!(keys, ["cpuMillicores", "cpuPercent", "gpuPercent", "memoryAvailableBytes", "memoryTotalBytes"]);
-        // Another server: the shell knows none, so the answer is null (no capability).
+        // Another server: the core reads its machine-load-v1 route; a server without it answers null.
         assert_eq!(
             run(routes.call(&effects, "storage:get-machine-load", &[json!({"serverId": "srv-1"})])).unwrap(),
             Value::Null
         );
+        assert_eq!(
+            run(routes.call(&effects, "storage:get-machine-metrics", &[json!({"serverId": "srv-1"})])).unwrap(),
+            Value::Null
+        );
+        let other = [json!({"serverId": "srv-2"})];
+        let remote = run(routes.call(&effects, "storage:get-machine-metrics", &other)).unwrap();
+        assert_eq!(remote["diskTotalBytes"], Value::Null);
+        assert_eq!(remote["cpuPercent"], 7);
+        assert_eq!(remote["memoryTotalBytes"], 4);
+        assert!(remote["checkedAt"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(run(routes.call(&effects, "storage:get-machine-load", &other)).unwrap()["memoryAvailableBytes"], 2);
         // The scope is checked like `agentScope`.
         assert_eq!(run(routes.call(&effects, "storage:get-machine-load", &[])).unwrap_err(), "Invalid agent request.");
         assert_eq!(

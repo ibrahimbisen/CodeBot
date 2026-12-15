@@ -55,6 +55,12 @@ pub const PERMANENT_INVITE_EXPIRES_AT_MS: i64 = 8_640_000_000_000_000;
 pub const PERMANENT_INVITE_EXPIRES_AT: &str = "+275760-09-13T00:00:00.000Z";
 /// The unknown field of a host that says that its owner turned "Publish this server" off by hand.
 const PUBLISH_TURNED_OFF_KEY: &str = "publishTurnedOff";
+const PUBLISH_CHOICE_KEPT_KEY: &str = "publishChoiceKept";
+
+/// The unknown fields of a host that this release makes: its publish choice needs no check of an older release.
+pub(crate) fn new_host_extra() -> Map<String, Value> {
+    Map::from_iter([(PUBLISH_CHOICE_KEPT_KEY.to_string(), Value::Bool(true))])
+}
 const SERVER_NAME_MIN: usize = 6;
 const SERVER_NAME_MAX: usize = 32;
 const TEAM_HOST_SLUG_MAX_LENGTH: usize = 44;
@@ -1141,7 +1147,7 @@ impl TeamStore {
             invites: Vec::new(),
             sessions: Vec::new(),
             pending_key_rotation: None,
-            extra: Map::new(),
+            extra: new_host_extra(),
         };
         self.commit(|store| {
             store.file.hosts.push(host);
@@ -1171,6 +1177,23 @@ impl TeamStore {
         self.host()
             .ok()
             .is_some_and(|host| host.extra.get(PUBLISH_TURNED_OFF_KEY).and_then(Value::as_bool) == Some(true))
+    }
+
+    /// Once for each host: a host that a release before the automatic publish left with "Publish this server" off keeps
+    /// it off ([`Self::publish_turned_off`]). A host that this release made, or already checked, does not change.
+    pub fn keep_earlier_publish_choice(&mut self) -> Result<()> {
+        let Ok(host) = self.host() else { return Ok(()) };
+        if host.extra.contains_key(PUBLISH_CHOICE_KEPT_KEY) {
+            return Ok(());
+        }
+        self.commit(|store| {
+            let host = store.host_mut()?;
+            if !host.enabled_on_launch {
+                host.extra.insert(PUBLISH_TURNED_OFF_KEY.to_string(), Value::Bool(true));
+            }
+            host.extra.insert(PUBLISH_CHOICE_KEPT_KEY.to_string(), Value::Bool(true));
+            Ok(())
+        })
     }
 
     /// Saves (or clears) [`Self::publish_turned_off`] for the active host. The flag is kept in the unknown fields of
