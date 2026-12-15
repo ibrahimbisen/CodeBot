@@ -299,6 +299,16 @@ impl RemoteServerManager {
         inner.schedule_mute_expiry();
         inner.initialize_connection_states();
         inner.start_webrtc_directory();
+        // The app's WebRTC bridge is made in the shell's setup, which can end after this start.
+        let manager = self.clone();
+        inner.background(async move {
+            for _ in 0..240 {
+                if manager.watch_account_servers() || manager.0.stopping.load(Ordering::SeqCst) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
         Ok(())
     }
 
@@ -502,7 +512,7 @@ impl RemoteServerManager {
     pub async fn sync_remote_hosts(&self) -> Outcome<()> {
         let inner = &self.0;
         let _operation = inner.owned()?;
-        self.watch_account_servers();
+        let _ = self.watch_account_servers();
         inner.sync_webrtc_hosts().await?;
         if inner.stream_enabled() {
             inner.start_stream();
@@ -1030,16 +1040,17 @@ impl RemoteServerManager {
     /// `application-services.ts`: Signal tells each signed-in socket of the account (`account-servers-changed`) when a
     /// server of the account is added, removed or changed, for example when another computer of the account publishes
     /// itself. The list of joined servers is then read again, so that computer shows on this one without a restart.
-    /// The app's bridge exists only after the shell's setup, so the listener is added at the first directory sync.
-    fn watch_account_servers(&self) {
+    /// The app's bridge exists only after the shell's setup, so the listener is added when it exists (after the start,
+    /// or at the first directory sync). True when the listener is on.
+    fn watch_account_servers(&self) -> bool {
         let inner = &self.0;
         if inner.account_servers_watched.load(Ordering::SeqCst) {
-            return;
+            return true;
         }
-        let Some(bridge) = codebot_team_webrtc::app_bridge() else { return };
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let Some(bridge) = codebot_team_webrtc::app_bridge() else { return false };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return false };
         if inner.account_servers_watched.swap(true, Ordering::SeqCst) {
-            return;
+            return true;
         }
         let weak = Arc::downgrade(inner);
         bridge.on(Arc::new(move |event: &codebot_team_webrtc::messages::BridgeEvent| {
@@ -1051,6 +1062,7 @@ impl RemoteServerManager {
             tracing::info!("The servers of the account changed: reading the server list again.");
             runtime.spawn(async move { manager.invalidate_directory().await });
         }));
+        true
     }
 
     /// `invalidateDirectory()`.

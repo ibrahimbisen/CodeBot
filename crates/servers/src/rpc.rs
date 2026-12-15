@@ -367,7 +367,7 @@ mod tests {
 
     #[test]
     fn the_channel_lists_match() {
-        assert_eq!(REQUESTS.len(), 30);
+        assert_eq!(REQUESTS.len(), 31);
         assert!(REMOTE.iter().all(|channel| REQUESTS.contains(channel)));
         assert!(!REQUESTS.contains(&"servers:take-pending-invite"));
     }
