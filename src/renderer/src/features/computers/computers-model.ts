@@ -1,8 +1,9 @@
 import type { MachineMetrics, ServerSummary } from "@codebot/contracts/ipc";
+import { ADVANCED_FEATURES_CAPABILITY } from "@codebot/contracts/team-protocol/advanced-features-v1";
 import { MACHINE_LOAD_CAPABILITY } from "@codebot/contracts/team-protocol/machine-load-v1";
 import { MACHINE_RESOURCES_CAPABILITY } from "@codebot/contracts/team-protocol/machine-resources-v1";
 import type { AppTextKey } from "@codebot/i18n";
-import { serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
+import { serverCanAdminister, serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
 
 export const COMPUTER_STATS_REFRESH_MS = 10_000;
 
@@ -28,6 +29,7 @@ export const COMPUTER_PLATFORM_TEXT = {
 export type ComputerStats =
   | { kind: "reading"; metrics: MachineMetrics }
   | { kind: "admin-only" }
+  | { kind: "read-failed" }
   | { kind: "unavailable" };
 
 export interface ComputerRow {
@@ -36,6 +38,7 @@ export interface ComputerRow {
   platform: ComputerPlatform | null;
   stats: ComputerStats | null;
   block: RemoteDesktopBlock | null;
+  settings: ComputerSettings;
 }
 
 export function isThisComputer(server: ServerSummary): boolean {
@@ -75,8 +78,39 @@ export function computerStats(server: ServerSummary, metrics: MachineMetrics | n
   if (server.state !== "online") return null;
   if (!computerStatsAllowed(server)) return { kind: "admin-only" };
   if (metrics) return { kind: "reading", metrics };
-  if (!isThisComputer(server)) return null;
+  if (!isThisComputer(server))
+    return metrics === null && computerStatsReadable(server) ? { kind: "read-failed" } : null;
   return metrics === null || !computerStatsReadable(server) ? { kind: "unavailable" } : null;
+}
+
+export interface ComputerSettings {
+  canRename: boolean;
+  remoteDesktopAllowed: boolean | null;
+  usageHandoff: boolean | null;
+  streamSettings: boolean;
+  canOpenSettings: boolean;
+  canRemove: boolean;
+}
+
+export function computerSettings(
+  server: ServerSummary,
+  remoteDesktopAllowed: boolean | undefined,
+  featureOn: boolean,
+): ComputerSettings {
+  const thisComputer = isThisComputer(server);
+  return {
+    canRename: thisComputer || (server.state === "online" && serverCanAdminister(server, "host-admin-v1")),
+    remoteDesktopAllowed: remoteDesktopAllowed ?? null,
+    usageHandoff: !thisComputer && server.usageHandoff !== undefined ? server.usageHandoff : null,
+    streamSettings: !thisComputer && featureOn && serverSupportsCapability(server, "remote-desktop"),
+    canOpenSettings: server.state === "online" || thisComputer,
+    canRemove: !thisComputer,
+  };
+}
+
+export function computerAdvancedFeaturesReadable(server: ServerSummary): boolean {
+  if (isThisComputer(server)) return server.kind === "local";
+  return server.state === "online" && serverCanAdminister(server, ADVANCED_FEATURES_CAPABILITY);
 }
 
 export function orderComputers(rows: readonly ComputerRow[]): ComputerRow[] {

@@ -2,10 +2,12 @@ import type { RemoteDesktopErrorCode, RemoteDesktopSession, ServerSummary } from
 import {
   ArrowLeft,
   Button,
+  DropdownMenu,
   IconButton,
   LabelTooltip,
   LabelTooltipTrigger,
   Monitor,
+  SlidersHorizontal,
   SlidingTabs,
   Volume2,
   VolumeX,
@@ -13,8 +15,10 @@ import {
 import { AgentAvatar } from "@codebot/ui/features/agents/AgentAvatar";
 import { useText } from "@codebot/ui/text";
 import { type JSX, Portal } from "@solidjs/web";
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { z } from "zod";
+import { RemoteStreamMenuItems } from "./RemoteStreamMenu";
+import { type RemoteStreamSettings, remoteStreamOverrides, remoteViewerSource } from "./remote-stream-settings";
 
 interface RemoteDesktopWorkspaceProps {
   mount?: HTMLElement | undefined;
@@ -32,6 +36,8 @@ interface RemoteDesktopWorkspaceProps {
   onDisconnect: () => Promise<void>;
   onRetry: () => Promise<void>;
   onSelectDisplay: (serverId: string, displayId: string) => Promise<void>;
+  streamSettings?: RemoteStreamSettings | undefined;
+  onStreamSettingsChange?: ((settings: RemoteStreamSettings) => void) | undefined;
 }
 
 type ViewerState = "idle" | "connecting" | "connected" | "error";
@@ -64,7 +70,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
 
   const viewerSource = createMemo(() => {
     const session = props.session;
-    return session ? `${session.viewerUrl}#${session.viewerGrant}` : undefined;
+    if (!session) return undefined;
+    const settings = untrack(() => props.streamSettings);
+    if (!settings) return `${session.viewerUrl}#${session.viewerGrant}`;
+    const display = session.displays.find((item) => item.id === session.selectedDisplayId) ?? session.displays[0];
+    return remoteViewerSource(session.viewerUrl, session.viewerGrant, remoteStreamOverrides(settings, display));
   });
   const effectiveState = createMemo<ViewerState>(() => {
     if (props.connectionError) return "error";
@@ -255,6 +265,29 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
               </div>
             </Show>
             <div class="no-drag remote-desktop-actions">
+              <Show when={props.streamSettings && props.onStreamSettingsChange ? props.streamSettings : undefined}>
+                {(settings) => (
+                  <DropdownMenu.Root placement="bottom-end" gutter={4}>
+                    <DropdownMenu.Trigger
+                      as={IconButton}
+                      type="button"
+                      variant="ghost"
+                      class="remote-desktop-stream-button"
+                      label={t("remoteDesktop.stream.button")}
+                    >
+                      <SlidersHorizontal size={14} aria-hidden="true" />
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Portal mount={props.mount}>
+                      <DropdownMenu.Content aria-label={t("remoteDesktop.stream.button")}>
+                        <RemoteStreamMenuItems
+                          settings={settings()}
+                          onChange={(next) => props.onStreamSettingsChange?.(next)}
+                        />
+                      </DropdownMenu.Content>
+                    </DropdownMenu.Portal>
+                  </DropdownMenu.Root>
+                )}
+              </Show>
               <Show when={soundAvailable()}>
                 <IconButton
                   type="button"

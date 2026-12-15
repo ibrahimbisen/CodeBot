@@ -1,13 +1,30 @@
-import type { MachineMetric, ServerConnectionState } from "@codebot/contracts/ipc";
+import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
+import type { MachineMetric, MachineMetrics, ServerConnectionState } from "@codebot/contracts/ipc";
 import { machineMetricPercent } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
-import { Badge, Button, Monitor, Progress, RefreshCw, SwitchField } from "@codebot/ui";
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  DropdownMenu,
+  Field,
+  Gpu,
+  IconButton,
+  Input,
+  Monitor,
+  Progress,
+  RefreshCw,
+  Settings,
+} from "@codebot/ui";
 import { MACHINE_METRIC_ICONS, MACHINE_METRIC_LABELS } from "@codebot/ui/features/files/machine-metric";
+import { RemoteStreamMenuItems } from "@codebot/ui/features/remote-desktop/RemoteStreamMenu";
+import type { RemoteStreamSettings } from "@codebot/ui/features/remote-desktop/remote-stream-settings";
 import { ServerMark } from "@codebot/ui/features/servers/ServerRail";
+import { MenuMark } from "@codebot/ui/features/sidebar/SidebarFilterMenu";
 import { PageHeader, type PageHeaderFrame } from "@codebot/ui/features/window/PageHeader";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { For, Match, Show, Switch } from "solid-js";
+import { createStore, For, Match, Show, Switch } from "solid-js";
 import {
   COMPUTER_PLATFORM_TEXT,
   type ComputerRow,
@@ -28,6 +45,13 @@ export interface ComputersPageViewProps {
   onTurnOn: () => void;
   onCheckAgain: () => void;
   onUsageHandoff: (serverId: string, on: boolean) => void;
+  onSettingsOpen: (serverId: string) => void;
+  onRename: (serverId: string, name: string) => Promise<void>;
+  onRemoteDesktopAllowed: (serverId: string, on: boolean) => void;
+  streamSettings: (serverId: string) => RemoteStreamSettings;
+  onStreamSettings: (serverId: string, settings: RemoteStreamSettings) => void;
+  onOpenSettings: (serverId: string, trigger: HTMLElement | null) => void;
+  onRemove: (serverId: string, trigger: HTMLElement | null) => void;
 }
 
 const STATE_TEXT = {
@@ -38,7 +62,67 @@ const STATE_TEXT = {
   incompatible: "remoteDesktop.computers.state.incompatible",
 } as const satisfies Record<ServerConnectionState, AppTextKey>;
 
-const STATS_METRICS = ["cpu", "memory"] as const satisfies readonly MachineMetric[];
+type StatKind = MachineMetric | "gpu";
+
+interface StatLine {
+  kind: StatKind;
+  percent: number | null;
+  detail: string | null;
+}
+
+function statLines(
+  metrics: MachineMetrics,
+  format: ReturnType<typeof useText>["format"],
+  t: ReturnType<typeof useText>["t"],
+): StatLine[] {
+  const lines: StatLine[] = [{ kind: "cpu", percent: machineMetricPercent(metrics, "cpu"), detail: null }];
+  if (metrics.gpuPercent !== undefined && metrics.gpuPercent !== null)
+    lines.push({ kind: "gpu", percent: metrics.gpuPercent, detail: null });
+  const { memoryTotalBytes: memoryTotal, memoryAvailableBytes: memoryFree } = metrics;
+  lines.push({
+    kind: "memory",
+    percent: machineMetricPercent(metrics, "memory"),
+    detail:
+      memoryTotal !== null && memoryFree !== null
+        ? t("files.machine.memoryDetail", {
+            used: format.fileSize(Math.max(0, memoryTotal - memoryFree)),
+            total: format.fileSize(memoryTotal),
+          })
+        : null,
+  });
+  const { diskFreeBytes: diskFree, diskTotalBytes: diskTotal } = metrics;
+  if (diskTotal !== null)
+    lines.push({
+      kind: "disk",
+      percent: machineMetricPercent(metrics, "disk"),
+      detail:
+        diskFree !== null
+          ? t("remoteDesktop.computers.stats.diskFree", {
+              free: format.diskSize(diskFree),
+              total: format.diskSize(diskTotal),
+            })
+          : null,
+    });
+  return lines;
+}
+
+function StatIcon(props: { kind: StatKind }): JSX.Element {
+  return (
+    <Show
+      when={props.kind !== "gpu" ? props.kind : null}
+      fallback={<Gpu class="computers-page-stat-icon" aria-hidden="true" />}
+    >
+      {(metric) => {
+        const Icon = MACHINE_METRIC_ICONS[metric()];
+        return <Icon class="computers-page-stat-icon" />;
+      }}
+    </Show>
+  );
+}
+
+function statLabel(kind: StatKind): AppTextKey {
+  return kind === "gpu" ? "remoteDesktop.computers.stats.gpu" : MACHINE_METRIC_LABELS[kind];
+}
 
 function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element {
   const { t, format } = useText();
@@ -47,27 +131,28 @@ function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element 
       <Match when={props.stats?.kind === "reading" ? props.stats.metrics : null}>
         {(metrics) => (
           <div class="computers-page-stats">
-            <For each={STATS_METRICS}>
-              {(metric) => {
-                const Icon = MACHINE_METRIC_ICONS[metric];
-                const percent = () => machineMetricPercent(metrics(), metric);
+            <For each={statLines(metrics(), format, t)}>
+              {(line) => {
                 const value = () => {
-                  const current = percent();
+                  const current = line.percent;
                   return current === null ? t("files.machine.unknown") : format.percent(current / 100);
                 };
                 return (
                   <div class="computers-page-stat">
                     <span class="computers-page-stat-label">
-                      <Icon class="computers-page-stat-icon" />
-                      {t(MACHINE_METRIC_LABELS[metric])}
+                      <StatIcon kind={line.kind} />
+                      {t(statLabel(line.kind))}
                     </span>
                     <Progress
                       class="computers-page-stat-bar"
-                      value={percent() ?? 0}
-                      aria-label={t(MACHINE_METRIC_LABELS[metric])}
+                      value={line.percent ?? 0}
+                      aria-label={t(statLabel(line.kind))}
                       getValueLabel={() => t("files.machine.used", { percent: value() })}
                     />
                     <span class="computers-page-stat-value">{value()}</span>
+                    <Show when={line.detail}>
+                      {(detail) => <span class="computers-page-stat-detail">{detail()}</span>}
+                    </Show>
                   </div>
                 );
               }}
@@ -78,6 +163,9 @@ function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element 
       <Match when={props.stats?.kind === "admin-only"}>
         <p class="computers-page-stats-note">{t("remoteDesktop.computers.stats.adminOnly")}</p>
       </Match>
+      <Match when={props.stats?.kind === "read-failed"}>
+        <p class="computers-page-stats-note">{t("remoteDesktop.computers.stats.readFailed")}</p>
+      </Match>
       <Match when={props.stats?.kind === "unavailable"}>
         <p class="computers-page-stats-note">{t("remoteDesktop.computers.stats.unavailable")}</p>
       </Match>
@@ -85,11 +173,181 @@ function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element 
   );
 }
 
-export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
+function ComputerSettingsMenu(props: {
+  computer: ComputerRow;
+  view: ComputersPageViewProps;
+  onRename: (trigger: HTMLElement | null) => void;
+}): JSX.Element {
   const { t } = useText();
+  const id = () => props.computer.server.id;
+  const triggerId = () => `computer-settings-${id()}`;
+  const trigger = () => document.getElementById(triggerId());
+  const settings = () => props.computer.settings;
+  return (
+    <DropdownMenu.Root
+      placement="bottom-end"
+      gutter={4}
+      onOpenChange={(open: boolean) => {
+        if (open) props.view.onSettingsOpen(id());
+      }}
+    >
+      <DropdownMenu.Trigger
+        as={IconButton}
+        id={triggerId()}
+        size="icon-sm"
+        variant="ghost"
+        label={t("remoteDesktop.computers.settings.button", { name: props.computer.server.name })}
+      >
+        <Settings aria-hidden="true" />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          aria-label={t("remoteDesktop.computers.settings.button", { name: props.computer.server.name })}
+        >
+          <Show when={settings().canRename}>
+            <DropdownMenu.Item onSelect={() => props.onRename(trigger())}>
+              <span>{t("remoteDesktop.computers.settings.rename")}</span>
+            </DropdownMenu.Item>
+          </Show>
+          <Show when={settings().remoteDesktopAllowed !== null}>
+            <DropdownMenu.CheckboxItem
+              checked={settings().remoteDesktopAllowed === true}
+              closeOnSelect={false}
+              onChange={(on: boolean) => props.view.onRemoteDesktopAllowed(id(), on)}
+            >
+              <MenuMark on={settings().remoteDesktopAllowed === true} />
+              <span>{t("remoteDesktop.computers.settings.remoteDesktop")}</span>
+            </DropdownMenu.CheckboxItem>
+          </Show>
+          <Show when={settings().usageHandoff !== null}>
+            <DropdownMenu.CheckboxItem
+              checked={settings().usageHandoff === true}
+              closeOnSelect={false}
+              onChange={(on: boolean) => props.view.onUsageHandoff(id(), on)}
+            >
+              <MenuMark on={settings().usageHandoff === true} />
+              <span>{t("remoteDesktop.computers.usageHandoff.label")}</span>
+            </DropdownMenu.CheckboxItem>
+          </Show>
+          <Show when={settings().streamSettings}>
+            <DropdownMenu.Separator />
+            <RemoteStreamMenuItems
+              settings={props.view.streamSettings(id())}
+              onChange={(next) => props.view.onStreamSettings(id(), next)}
+            />
+          </Show>
+          <Show when={settings().canOpenSettings || settings().canRemove}>
+            <DropdownMenu.Separator />
+          </Show>
+          <Show when={settings().canOpenSettings}>
+            <DropdownMenu.Item onSelect={() => props.view.onOpenSettings(id(), trigger())}>
+              <span>{t("remoteDesktop.computers.settings.serverSettings")}</span>
+            </DropdownMenu.Item>
+          </Show>
+          <Show when={settings().canRemove}>
+            <DropdownMenu.Item class="ui-action-menu-danger" onSelect={() => props.view.onRemove(id(), trigger())}>
+              <span>{t("remoteDesktop.computers.settings.remove")}</span>
+            </DropdownMenu.Item>
+          </Show>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+interface RenameState {
+  serverId: string | null;
+  name: string;
+  error: string | null;
+  trigger: HTMLElement | null;
+}
+
+function RenameDialog(props: {
+  state: RenameState;
+  onName: (name: string) => void;
+  onCancel: () => void;
+  onSave: () => Promise<void>;
+}): JSX.Element {
+  const { t } = useText();
+  return (
+    <ConfirmDialog
+      open={props.state.serverId !== null}
+      tone="default"
+      initialFocus="field"
+      title={t("remoteDesktop.computers.rename.title")}
+      confirmLabel={t("remoteDesktop.computers.rename.save")}
+      error={props.state.error ?? undefined}
+      restoreFocusTarget={props.state.trigger}
+      onCancel={props.onCancel}
+      onConfirm={props.onSave}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void props.onSave();
+        }}
+      >
+        <Field label={t("remoteDesktop.computers.rename.label")}>
+          <Input
+            value={props.state.name}
+            maxlength={INPUT_LIMITS.serverName}
+            autocomplete="off"
+            spellcheck={false}
+            onValueChange={props.onName}
+          />
+        </Field>
+      </form>
+    </ConfirmDialog>
+  );
+}
+
+export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
+  const { t, errorMessage } = useText();
+  const [rename, setRename] = createStore<RenameState>({ serverId: null, name: "", error: null, trigger: null });
   const online = () => props.computers.filter((computer) => computer.server.state === "online").length;
-  const thisComputerName = () =>
-    props.computers.find((computer) => computer.thisComputer)?.server.name ?? t("remoteDesktop.computers.thisComputer");
+
+  function startRename(computer: ComputerRow, trigger: HTMLElement | null): void {
+    setRename((state) => {
+      state.serverId = computer.server.id;
+      state.name = computer.server.name;
+      state.error = null;
+      state.trigger = trigger;
+    });
+  }
+
+  function closeRename(): void {
+    setRename((state) => {
+      state.serverId = null;
+      state.error = null;
+    });
+  }
+
+  async function saveRename(): Promise<void> {
+    const serverId = rename.serverId;
+    if (!serverId) return;
+    const name = rename.name.trim();
+    const problem =
+      name.length < INPUT_LIMITS.serverNameMin
+        ? t("server.settings.nameTooShort", { limit: INPUT_LIMITS.serverNameMin })
+        : name.length > INPUT_LIMITS.serverName
+          ? t("server.settings.nameTooLong", { limit: INPUT_LIMITS.serverName })
+          : null;
+    if (problem) {
+      setRename((state) => {
+        state.error = problem;
+      });
+      return;
+    }
+    try {
+      await props.onRename(serverId, name);
+      closeRename();
+    } catch (error) {
+      setRename((state) => {
+        state.error = errorMessage(error, t("remoteDesktop.computers.rename.failed"));
+      });
+    }
+  }
+
   return (
     <section class="computers-page" aria-label={t("remoteDesktop.computers.title")}>
       <PageHeader title={t("remoteDesktop.computers.title")} onBack={props.onBack} frame={props.frame} />
@@ -152,19 +410,26 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
                       <ComputerStatsView stats={computer().stats} />
                     </div>
                     <div class="computers-page-row-actions">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={computer().block !== null}
-                        loading={props.opening === computer().server.id}
-                        aria-describedby={computer().block ? reasonId() : undefined}
-                        onClick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) =>
-                          props.onOpen(computer().server.id, event.currentTarget)
-                        }
-                      >
-                        <Monitor aria-hidden="true" />
-                        {t("remoteDesktop.computers.open")}
-                      </Button>
+                      <div class="computers-page-row-buttons">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={computer().block !== null}
+                          loading={props.opening === computer().server.id}
+                          aria-describedby={computer().block ? reasonId() : undefined}
+                          onClick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) =>
+                            props.onOpen(computer().server.id, event.currentTarget)
+                          }
+                        >
+                          <Monitor aria-hidden="true" />
+                          {t("remoteDesktop.computers.open")}
+                        </Button>
+                        <ComputerSettingsMenu
+                          computer={computer()}
+                          view={props}
+                          onRename={(trigger) => startRename(computer(), trigger)}
+                        />
+                      </div>
                       <Show when={computer().block}>
                         {(block) => (
                           <span class="computers-page-reason" id={reasonId()}>
@@ -174,24 +439,23 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
                       </Show>
                     </div>
                   </div>
-                  <Show when={!computer().thisComputer && computer().server.usageHandoff !== undefined}>
-                    <SwitchField
-                      class="computers-page-setting"
-                      label={t("remoteDesktop.computers.usageHandoff.label")}
-                      description={t("remoteDesktop.computers.usageHandoff.description", {
-                        from: thisComputerName(),
-                        to: computer().server.name,
-                      })}
-                      checked={computer().server.usageHandoff === true}
-                      onChange={(checked: boolean) => props.onUsageHandoff(computer().server.id, checked)}
-                    />
-                  </Show>
                 </li>
               );
             }}
           </For>
         </ul>
       </div>
+      <RenameDialog
+        state={rename}
+        onName={(name) =>
+          setRename((state) => {
+            state.name = name;
+            state.error = null;
+          })
+        }
+        onCancel={closeRename}
+        onSave={saveRename}
+      />
     </section>
   );
 }

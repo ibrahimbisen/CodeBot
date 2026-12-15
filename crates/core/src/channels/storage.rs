@@ -340,7 +340,8 @@ async fn get_disk(data: PathBuf, services: AppServices, params: Value) -> Result
     } else {
         return Ok(Value::Null);
     };
-    Ok(servers.request_decoded(&server, route, RemoteRequestInit::post(json!({})), decode_disk).await?)
+    let init = RemoteRequestInit { timeout_ms: Some(REMOTE_MACHINE_LOAD_TIMEOUT_MS), ..RemoteRequestInit::post(json!({})) };
+    Ok(servers.request_decoded(&server, route, init, decode_disk).await?)
 }
 
 async fn remote_machine_load(services: AppServices, params: Value) -> Result<Value, RpcError> {
@@ -349,8 +350,19 @@ async fn remote_machine_load(services: AppServices, params: Value) -> Result<Val
     if server == inputs::LOCAL_SERVER_ID || !servers.supports_capability(&server, MACHINE_LOAD_CAPABILITY).await {
         return Ok(Value::Null);
     }
-    Ok(servers.request_decoded(&server, MACHINE_LOAD_ROUTE, RemoteRequestInit::post(json!({})), decode_machine_load).await?)
+    let init = RemoteRequestInit { timeout_ms: Some(REMOTE_MACHINE_LOAD_TIMEOUT_MS), ..RemoteRequestInit::post(json!({})) };
+    match servers.request_decoded(&server, MACHINE_LOAD_ROUTE, init, decode_machine_load).await {
+        Ok(load) => Ok(load),
+        Err(error) => {
+            tracing::warn!(server_id = %server, error = %error, "The use of another computer could not be read.");
+            Err(error.into())
+        }
+    }
 }
+
+/// The time limit of one reading of another computer (its use and its disk): the My computers page reads again every 10 s, so a reading
+/// that the connection lost must not hold the next ones (the WebRTC default is over 10 minutes).
+const REMOTE_MACHINE_LOAD_TIMEOUT_MS: u64 = 15_000;
 
 /// `MACHINE_LOAD_CODECS` (`machine-load-v1.ts`): the five numbers of the reading, the percents at most 100.
 pub fn decode_machine_load(value: &Value) -> Result<Value, String> {

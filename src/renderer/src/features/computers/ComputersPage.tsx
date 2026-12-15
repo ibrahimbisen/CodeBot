@@ -6,6 +6,8 @@ import { actionToast } from "../../action-toast";
 import { usePlatform } from "../../platform";
 import { useAdvancedFeatures } from "../advanced/advanced-features-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
+import { remoteStreamSettings } from "../remote-desktop/remote-stream-preference";
+import { useServerSettings } from "../servers/server-settings";
 import { useServers } from "../servers/servers-context";
 import { createPageHeaderFrame } from "../window/page-header-frame";
 import { useWindowPage } from "../window/window-page-context";
@@ -14,6 +16,8 @@ import {
   COMPUTER_STATS_REFRESH_MS,
   type ComputerPlatform,
   type ComputerRow,
+  computerAdvancedFeaturesReadable,
+  computerSettings,
   computerStats,
   computerStatsReadable,
   isThisComputer,
@@ -22,15 +26,36 @@ import {
 } from "./computers-model";
 import { computersPort } from "./computers-port";
 
+const READING_TIMEOUT_MS = 20_000;
+
+function withTimeout<T>(promise: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error("timeout")), READING_TIMEOUT_MS);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 export function ComputersPage(): JSX.Element {
   const { t, errorMessage } = useText();
   const platform = usePlatform();
   const windowPage = useWindowPage();
   const advanced = useAdvancedFeatures();
-  const { servers, refreshServers, setServerUsageHandoff } = useServers();
-  const { openRemoteDesktopWorkspace, remoteDesktopConnectingServerId } = useRemoteDesktop();
+  const { servers, activeServer, refreshServers, setServerUsageHandoff } = useServers();
+  const { openRemoteDesktopWorkspace, remoteDesktopConnectingServerId, changeRemoteStreamSettings } =
+    useRemoteDesktop();
+  const { openServerSettings, requestLeaveServer } = useServerSettings();
   const headerFrame = createPageHeaderFrame();
   const [readings, setReadings] = createStore<Record<string, MachineMetrics | null>>({});
+  const [remoteDesktopAllowed, setRemoteDesktopAllowed] = createStore<Record<string, boolean>>({});
   const [turningOn, setTurningOn] = createSignal(false);
   const [checking, setChecking] = createSignal(false);
   const pending = new Map<string, Promise<void>>();
@@ -47,8 +72,7 @@ export function ComputersPage(): JSX.Element {
   function read(serverId: string): Promise<void> {
     const running = pending.get(serverId);
     if (running) return running;
-    const reading = computersPort()
-      .storage.getMachineMetrics(serverId)
+    const reading = withTimeout(computersPort().storage.getMachineMetrics(serverId))
       .then(
         (metrics) => metrics,
         () => null,
@@ -56,7 +80,7 @@ export function ComputersPage(): JSX.Element {
       .then((metrics) => {
         pending.delete(serverId);
         setReadings((state) => {
-          state[serverId] = metrics;
+          if (metrics || !state[serverId]) state[serverId] = metrics;
         });
       });
     pending.set(serverId, reading);
@@ -94,7 +118,7 @@ export function ComputersPage(): JSX.Element {
   onSettled(() => {
     refresh();
     const refreshWhenDue = () => {
-      if (Date.now() - lastRefreshAt >= COMPUTER_STATS_REFRESH_MS) refresh();
+      if (Date.now() - lastRefreshAt >= COMPUTER_STATS_REFRESH_MS / 2) refresh();
     };
     const timer = window.setInterval(refreshWhenDue, COMPUTER_STATS_REFRESH_MS);
     document.addEventListener("visibilitychange", refreshWhenDue);
@@ -114,10 +138,25 @@ export function ComputersPage(): JSX.Element {
           platform: thisComputer ? localPlatform() : (server.platform ?? null),
           stats: computerStats(server, computerStatsReadable(server) ? readings[server.id] : undefined),
           block: remoteDesktopBlock(server, remoteDesktopOn()),
+          settings: computerSettings(server, remoteDesktopAllowed[server.id], remoteDesktopOn()),
         };
       }),
     ),
   );
+
+  function loadSettings(serverId: string): void {
+    const server = untrack(servers).find((item) => item.id === serverId);
+    if (!server || !computerAdvancedFeaturesReadable(server)) return;
+    computersPort()
+      .hostAdmin.getAdvancedFeatures(serverId)
+      .then(
+        (settings) =>
+          setRemoteDesktopAllowed((state) => {
+            state[serverId] = settings.remoteDesktop;
+          }),
+        () => undefined,
+      );
+  }
 
   async function turnOn(): Promise<void> {
     setTurningOn(true);
@@ -127,6 +166,35 @@ export function ComputersPage(): JSX.Element {
       actionToast.error(errorMessage(error, t("advanced.saveFailed")));
     } finally {
       setTurningOn(false);
+    }
+  }
+
+  async function rename(serverId: string, serverName: string): Promise<void> {
+    const server = untrack(servers).find((item) => item.id === serverId);
+    if (!server) return;
+    if (server.kind === "local") await computersPort().host.updateIdentity({ serverName });
+    else await computersPort().hostAdmin.updateIdentity({ serverName }, serverId);
+    await refreshServers();
+  }
+
+  async function allowRemoteDesktop(serverId: string, enabled: boolean): Promise<void> {
+    try {
+      if (untrack(activeServer)?.id === serverId) {
+        await advanced.change("remoteDesktop", enabled);
+        setRemoteDesktopAllowed((state) => {
+          state[serverId] = enabled;
+        });
+        return;
+      }
+      const settings = await computersPort().hostAdmin.setAdvancedFeature(
+        { feature: "remoteDesktop", enabled },
+        serverId,
+      );
+      setRemoteDesktopAllowed((state) => {
+        state[serverId] = settings.remoteDesktop;
+      });
+    } catch (error) {
+      actionToast.error(errorMessage(error, t("remoteDesktop.computers.settings.saveFailed")));
     }
   }
 
@@ -148,6 +216,13 @@ export function ComputersPage(): JSX.Element {
           actionToast.error(errorMessage(error, t("advanced.saveFailed"))),
         )
       }
+      onSettingsOpen={loadSettings}
+      onRename={rename}
+      onRemoteDesktopAllowed={(serverId, on) => void allowRemoteDesktop(serverId, on)}
+      streamSettings={remoteStreamSettings}
+      onStreamSettings={(serverId, settings) => void changeRemoteStreamSettings(serverId, settings)}
+      onOpenSettings={(serverId, trigger) => openServerSettings(serverId, trigger)}
+      onRemove={(serverId, trigger) => requestLeaveServer(serverId, trigger)}
     />
   );
 }

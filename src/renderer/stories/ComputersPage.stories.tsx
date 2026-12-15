@@ -1,9 +1,11 @@
 import type { MachineMetrics, ServerSummary } from "@codebot/contracts/ipc";
+import { DEFAULT_REMOTE_STREAM_SETTINGS } from "@codebot/ui/features/remote-desktop/remote-stream-settings";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { ComputersPageView, type ComputersPageViewProps } from "../src/features/computers/ComputersPageView";
 import {
   type ComputerRow,
+  computerSettings,
   computerStats,
   isThisComputer,
   orderComputers,
@@ -39,11 +41,12 @@ function server(id: string, name: string, change: Partial<ServerSummary>): Serve
   };
 }
 
-function metrics(cpuPercent: number, memoryUsedGb: number, memoryTotalGb: number): MachineMetrics {
+function metrics(cpuPercent: number, memoryUsedGb: number, memoryTotalGb: number, gpuPercent?: number): MachineMetrics {
   return {
-    diskUsedBytes: null,
-    diskFreeBytes: null,
-    diskTotalBytes: null,
+    diskUsedBytes: 310 * GB,
+    diskFreeBytes: 190 * GB,
+    diskTotalBytes: 500 * GB,
+    ...(gpuPercent === undefined ? {} : { gpuPercent }),
     memoryAvailableBytes: (memoryTotalGb - memoryUsedGb) * GB,
     memoryTotalBytes: memoryTotalGb * GB,
     cpuPercent,
@@ -60,7 +63,7 @@ const fleet: { server: ServerSummary; reading?: MachineMetrics | null }[] = [
       active: true,
       remoteDesktopAvailable: false,
     }),
-    reading: metrics(18, 11, 16),
+    reading: metrics(18, 11, 16, 12),
   },
   {
     server: server("mini-1", "Mac mini (office)", { platform: "darwin", usageHandoff: true }),
@@ -104,6 +107,7 @@ function rows(featureOn: boolean): ComputerRow[] {
       platform: isThisComputer(summary) ? "darwin" : (summary.platform ?? null),
       stats: computerStats(summary, reading),
       block: remoteDesktopBlock(summary, featureOn),
+      settings: computerSettings(summary, isThisComputer(summary) ? true : undefined, featureOn),
     })),
   );
 }
@@ -124,6 +128,13 @@ function Preview(props: Partial<ComputersPageViewProps>) {
         onOpen={fn()}
         onUsageHandoff={fn()}
         onTurnOn={fn()}
+        onSettingsOpen={fn()}
+        onRename={async () => {}}
+        onRemoteDesktopAllowed={fn()}
+        streamSettings={() => DEFAULT_REMOTE_STREAM_SETTINGS}
+        onStreamSettings={fn()}
+        onOpenSettings={fn()}
+        onRemove={fn()}
       />
     </div>
   );

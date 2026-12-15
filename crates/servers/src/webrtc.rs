@@ -189,9 +189,17 @@ struct Active {
     released: bool,
     waiter: Option<mpsc::UnboundedSender<Wait>>,
     expiration: Option<tokio::task::JoinHandle<()>>,
-    protocol_probe: Option<SharedProbe>,
+    /// The protocol probe of this connection and when it started. A probe that ended without a protocol (the host
+    /// did not answer `/v1/compatibility` in time, as while it starts) is made again after
+    /// [`PROTOCOL_PROBE_RETRY`].
+    protocol_probe: Option<(SharedProbe, Instant)>,
     auth: Option<Auth>,
 }
+
+/// How long after its start a failed protocol probe stands before the next request asks the host again. Without a protocol, a
+/// request carries only the bootstrap capabilities, so the host refuses every newer route (for example
+/// `machine-load-v1`) until the protocol is known.
+const PROTOCOL_PROBE_RETRY: Duration = Duration::from_secs(20);
 
 impl Active {
     fn tell(&self, wait: Wait) {
@@ -1445,7 +1453,8 @@ impl TInner {
             .map_err(|error| Failure::plain(error.message))
     }
 
-    /// `#learnHostProtocol(hostId, requestTimeoutMs)`: one `/v1/compatibility` read per connection.
+    /// `#learnHostProtocol(hostId, requestTimeoutMs)`: a `/v1/compatibility` read per connection, made again (at most
+    /// every [`PROTOCOL_PROBE_RETRY`]) while it gave no protocol.
     async fn learn_host_protocol(self: &Arc<Self>, host_id: &str, request_timeout_ms: Option<f64>) {
         let probe = {
             let mut state = self.state();
@@ -1453,24 +1462,28 @@ impl TInner {
                 return;
             }
             let Some(active) = state.active.get_mut(host_id) else { return };
-            if let Some(probe) = &active.protocol_probe {
-                probe.clone()
-            } else {
-                let read = codebot_team::client::remote_recovery::remote_workspace_read_timeout("GET", COMPATIBILITY_PATH);
-                let timeout = match (request_timeout_ms, read) {
-                    (Some(request), Some(read)) => Some(request.min(read)),
-                    (_, read) => read,
-                };
-                let this = Arc::clone(self);
-                let host = host_id.to_string();
-                let probe = async move {
-                    let options = RequestOptions { timeout_ms: timeout.map(|ms| ms as u64), ..RequestOptions::default() };
-                    let _ = this.request_response(host, COMPATIBILITY_PATH.into(), options).await;
+            match &active.protocol_probe {
+                // Still running: wait for it.
+                Some((probe, _)) if probe.peek().is_none() => probe.clone(),
+                // Ended without a protocol shortly ago: do not ask again for every request.
+                Some((_, started)) if started.elapsed() < PROTOCOL_PROBE_RETRY => return,
+                _ => {
+                    let read = codebot_team::client::remote_recovery::remote_workspace_read_timeout("GET", COMPATIBILITY_PATH);
+                    let timeout = match (request_timeout_ms, read) {
+                        (Some(request), Some(read)) => Some(request.min(read)),
+                        (_, read) => read,
+                    };
+                    let this = Arc::clone(self);
+                    let host = host_id.to_string();
+                    let probe = async move {
+                        let options = RequestOptions { timeout_ms: timeout.map(|ms| ms as u64), ..RequestOptions::default() };
+                        let _ = this.request_response(host, COMPATIBILITY_PATH.into(), options).await;
+                    }
+                    .boxed()
+                    .shared();
+                    active.protocol_probe = Some((probe.clone(), Instant::now()));
+                    probe
                 }
-                .boxed()
-                .shared();
-                active.protocol_probe = Some(probe.clone());
-                probe
             }
         };
         probe.await;

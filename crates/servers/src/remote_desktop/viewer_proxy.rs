@@ -55,6 +55,7 @@ struct State {
     port: Option<u16>,
     tokens: HashMap<String, String>,
     streams: HashMap<String, Stream>,
+    stream_settings: HashMap<String, Value>,
     stopped: bool,
 }
 
@@ -195,6 +196,14 @@ impl Inner {
         if !pathname.starts_with(&format!("{NAMESPACE}/")) {
             return text_response(404, "Not found");
         }
+        let (upstream_path, stream_settings) = take_stream_settings(&upstream_path);
+        if let Some(settings) = stream_settings {
+            let mut state = lock(&self.state);
+            match settings {
+                Some(settings) => state.stream_settings.insert(server_id.clone(), settings),
+                None => state.stream_settings.remove(&server_id),
+            };
+        }
         let port = lock(&self.state).port.unwrap_or_default();
         match self.fetch(&server_id, &upstream_path, &request).await {
             Ok((status, content_type, bytes)) => {
@@ -208,6 +217,12 @@ impl Inner {
                 }
                 let bytes = if content_type.contains("text/html") || content_type.contains("javascript") {
                     self.rewrite(&server_id, bytes)
+                } else {
+                    bytes
+                };
+                let bytes = if content_type.contains("text/html") {
+                    let settings = lock(&self.state).stream_settings.get(&server_id).cloned();
+                    settings.map_or(bytes.clone(), |settings| with_stream_settings(bytes, &settings))
                 } else {
                     bytes
                 };
@@ -439,6 +454,66 @@ fn same_bytes(given: &[u8], expected: &[u8]) -> bool {
     given.len() == expected.len() && given.iter().zip(expected).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
 }
 
+/// The query parameter of the viewer URL that carries the stream settings that the user chose for this computer:
+/// `auto`, or a JSON object of Moonlight settings (`bitrate` in kbit/s, `fps`, `videoSize` and `videoSizeCustom`).
+pub(crate) const STREAM_SETTINGS_PARAMETER: &str = "codebotStream";
+
+/// The path without [`STREAM_SETTINGS_PARAMETER`], and that parameter when the path had it: `Some(None)` for `auto`
+/// or a value that is not valid (the stream then uses the host's settings again).
+fn take_stream_settings(path: &str) -> (String, Option<Option<Value>>) {
+    let Some((pathname, query)) = path.split_once('?') else { return (path.to_owned(), None) };
+    let mut found = None;
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            if name != STREAM_SETTINGS_PARAMETER {
+                return true;
+            }
+            found = Some(codec::decode_uri_component(value).and_then(|text| stream_settings(&text)));
+            false
+        })
+        .collect();
+    let path = if kept.is_empty() { pathname.to_owned() } else { format!("{pathname}?{}", kept.join("&")) };
+    (path, found)
+}
+
+/// The Moonlight settings that a viewer may set, checked: other names and values out of range are dropped.
+fn stream_settings(text: &str) -> Option<Value> {
+    let given: Value = serde_json::from_str(text).ok()?;
+    let given = given.as_object()?;
+    let count = |name: &str, low: u64, high: u64| given.get(name).and_then(Value::as_u64).filter(|n| (low..=high).contains(n));
+    let mut settings = serde_json::Map::new();
+    if let Some(bitrate) = count("bitrate", 500, 150_000) {
+        settings.insert("bitrate".into(), bitrate.into());
+    }
+    if let Some(fps) = count("fps", 15, 120) {
+        settings.insert("fps".into(), fps.into());
+    }
+    let size = given.get("videoSizeCustom").and_then(Value::as_object);
+    let side = |name: &str| size.and_then(|size| size.get(name)).and_then(Value::as_u64).filter(|n| (240..=7680).contains(n));
+    if given.get("videoSize").and_then(Value::as_str) == Some("custom")
+        && let (Some(width), Some(height)) = (side("width"), side("height"))
+    {
+        settings.insert("videoSize".into(), "custom".into());
+        settings.insert("videoSizeCustom".into(), serde_json::json!({ "width": width, "height": height }));
+    }
+    (!settings.is_empty()).then_some(Value::Object(settings))
+}
+
+/// The page with a first script that gives Moonlight the chosen settings each time it reads `mlSettings`, also after
+/// the stream watch of the host changed them.
+fn with_stream_settings(bytes: Vec<u8>, settings: &Value) -> Vec<u8> {
+    let Ok(text) = String::from_utf8(bytes.clone()) else { return bytes };
+    let script = format!(
+        "<script>(()=>{{const overrides={settings};const read=Storage.prototype.getItem;Storage.prototype.getItem=function(key){{const value=read.call(this,key);if(key!==\"mlSettings\"||this!==window.localStorage)return value;try{{return JSON.stringify(Object.assign(JSON.parse(value||\"{{}}\"),overrides));}}catch{{return JSON.stringify(overrides);}}}};}})();</script>"
+    );
+    let at = text.to_ascii_lowercase().find("<head").and_then(|start| text[start..].find('>').map(|end| start + end + 1));
+    let mut page = text;
+    page.insert_str(at.unwrap_or(0), &script);
+    page.into_bytes()
+}
+
 fn page_policy(port: u16) -> String {
     format!(
         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:{port}; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:"
@@ -573,6 +648,29 @@ mod tests {
         assert_eq!(path, "/v1/remote-screen/sessions/s1/authorize");
         assert_eq!(options.body, Some(json!({ "grant": "g-1" })));
         assert_eq!(options.content_type.as_deref(), Some("application/json"));
+        proxy.stop();
+    }
+
+    #[tokio::test]
+    async fn the_chosen_stream_settings_go_into_each_page_of_the_computer() {
+        let (proxy, host, _received) = proxy();
+        let url = proxy.viewer_url(SERVER, "/v1/remote-screen/sessions/s1/viewer").await.expect("a viewer URL");
+        let chosen = r#"{"bitrate":10000,"fps":60,"videoSize":"custom","videoSizeCustom":{"width":1280,"height":720},"x":1}"#;
+        let with = format!("{url}?{STREAM_SETTINGS_PARAMETER}={}", crate::urls::encode_uri_component(chosen));
+        let (status, _, page) = http("GET", with, None).await;
+        assert_eq!(status, 200);
+        assert!(page.starts_with("<script>(()=>{const overrides={"));
+        for piece in ["\"bitrate\":10000", "\"fps\":60", "\"videoSize\":\"custom\"", "\"width\":1280", "\"height\":720"] {
+            assert!(page.contains(piece), "{piece}");
+        }
+        assert!(!page.contains("\"x\""));
+        assert_eq!(lock(&host.requests)[0].0, "/v1/remote-screen/sessions/s1/viewer");
+        let (_, _, again) = http("GET", url.clone(), None).await;
+        assert!(again.contains("const overrides="), "a later page of the computer keeps the settings");
+        let (_, _, auto) = http("GET", format!("{url}?{STREAM_SETTINGS_PARAMETER}=auto"), None).await;
+        assert!(!auto.contains("const overrides="));
+        assert_eq!(take_stream_settings("/a?x=1&codebotStream=auto&y=2"), ("/a?x=1&y=2".to_owned(), Some(None)));
+        assert_eq!(stream_settings(r#"{"bitrate":1,"fps":500}"#), None);
         proxy.stop();
     }
 

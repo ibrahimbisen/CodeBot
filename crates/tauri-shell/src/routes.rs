@@ -10,7 +10,8 @@
 //! | `storage:get-machine-metrics`, `:get-machine-load` | storage-handlers.ts + MachineMetricsSampler | `os:machine.metrics`, `os:machine.load` |
 //!
 //! Another server: the core reads its `machine-load-v1` route (`storage:machine.remoteLoad`) over the team connection.
-//! The metrics of another server are that reading with no disk numbers; a server without the route answers `null`.
+//! The metrics of another server are that reading with the disk of its `storage:get-disk`; a server without the
+//! route answers `null`.
 use std::future::Future;
 use std::path::PathBuf;
 
@@ -47,11 +48,18 @@ pub mod text {
 
 const REMOTE_MACHINE_LOAD: &str = "storage:machine.remoteLoad";
 
-fn remote_metrics(load: Value) -> Value {
+const REMOTE_DISK: &str = "storage:get-disk";
+
+/// The metrics of another computer: its `machine-load-v1` reading with the disk of its data folder (`storage:get-disk`,
+/// `{ freeBytes, totalBytes }`; the disk numbers are `null` when that reading failed or the server has no disk route).
+fn remote_metrics(load: Value, disk: Value) -> Value {
     let Value::Object(mut metrics) = load else { return Value::Null };
-    for field in ["diskUsedBytes", "diskFreeBytes", "diskTotalBytes"] {
-        metrics.insert(field.to_owned(), Value::Null);
-    }
+    let count = |field: &str| disk.get(field).and_then(Value::as_u64);
+    let (free, total) = (count("freeBytes"), count("totalBytes"));
+    let used = free.zip(total).map(|(free, total)| total.saturating_sub(free));
+    metrics.insert("diskUsedBytes".to_owned(), json!(used));
+    metrics.insert("diskFreeBytes".to_owned(), json!(free));
+    metrics.insert("diskTotalBytes".to_owned(), json!(total));
     metrics.insert("checkedAt".to_owned(), json!(codebot_os::machine::iso_time(std::time::SystemTime::now())));
     Value::Object(metrics)
 }
@@ -115,8 +123,13 @@ impl Routes {
             "storage:get-machine-metrics" | "storage:get-machine-load" => {
                 let server_id = agent_scope(payload)?;
                 if server_id != LOCAL_SERVER_ID {
-                    let load = effects.core(REMOTE_MACHINE_LOAD, json!({ "serverId": server_id })).await?;
-                    return Ok(if channel == "storage:get-machine-metrics" { remote_metrics(load) } else { load });
+                    let scope = json!({ "serverId": server_id });
+                    if channel == "storage:get-machine-load" {
+                        return effects.core(REMOTE_MACHINE_LOAD, scope).await;
+                    }
+                    let (load, disk) =
+                        tokio::join!(effects.core(REMOTE_MACHINE_LOAD, scope.clone()), effects.core(REMOTE_DISK, scope));
+                    return Ok(remote_metrics(load?, disk.unwrap_or(Value::Null)));
                 }
                 let method =
                     if channel == "storage:get-machine-metrics" { "os:machine.metrics" } else { "os:machine.load" };
@@ -207,6 +220,7 @@ mod tests {
                     }),
                     _ => Value::Null,
                 }),
+                REMOTE_DISK if params["serverId"] == "srv-2" => Ok(json!({ "freeBytes": 30, "totalBytes": 100 })),
                 _ => self.core.request(method, params).await.map_err(|e| e.message),
             }
         }
@@ -376,7 +390,7 @@ mod tests {
         );
         let other = [json!({"serverId": "srv-2"})];
         let remote = run(routes.call(&effects, "storage:get-machine-metrics", &other)).unwrap();
-        assert_eq!(remote["diskTotalBytes"], Value::Null);
+        assert_eq!((&remote["diskUsedBytes"], &remote["diskFreeBytes"], &remote["diskTotalBytes"]), (&json!(70), &json!(30), &json!(100)));
         assert_eq!(remote["cpuPercent"], 7);
         assert_eq!(remote["memoryTotalBytes"], 4);
         assert!(remote["checkedAt"].as_str().unwrap().ends_with('Z'));

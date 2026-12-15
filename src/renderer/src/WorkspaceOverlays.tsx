@@ -35,6 +35,7 @@ import { ModelConfirmHost } from "./features/model-confirm/ModelConfirmHost";
 import { opusAgentUpdate, opusModelChoice } from "./features/model-confirm/opus-model-choice";
 import { useSetup } from "./features/onboarding/onboarding-context";
 import { useRemoteDesktop } from "./features/remote-desktop/remote-desktop-context";
+import { remoteStreamSettings } from "./features/remote-desktop/remote-stream-preference";
 import { AddServerOverlay } from "./features/servers/AddServerOverlay";
 import { InstallServerOverlay } from "./features/servers/InstallServerOverlay";
 import { mcpToolRuntimeNote } from "./features/servers/mcp-servers";
@@ -997,6 +998,7 @@ function RemoteDesktop() {
     disconnectRemoteDesktopWorkspace,
     retryRemoteDesktopWorkspace,
     selectRemoteDesktopDisplay,
+    changeRemoteStreamSettings,
   } = useRemoteDesktop();
 
   return (
@@ -1017,6 +1019,8 @@ function RemoteDesktop() {
               onDisconnect={() => disconnectRemoteDesktopWorkspace()}
               onRetry={retryRemoteDesktopWorkspace}
               onSelectDisplay={selectRemoteDesktopDisplay}
+              streamSettings={remoteStreamSettings(server().id)}
+              onStreamSettingsChange={(settings) => void changeRemoteStreamSettings(server().id, settings)}
             />
           </Loading>
         )}
