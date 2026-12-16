@@ -211,9 +211,8 @@ impl Lifecycle {
 }
 
 /// `AgentService.sidebarChatIds()`: the channels (`channels.store.ids()`), then the agents of `listAgents()`, each once.
-/// The channel store is AGENT-TASKS' part; until the host has it, there are no channels.
 pub fn sidebar_chat_ids(host: &AgentHost) -> AgentResult<Vec<String>> {
-    let channels: Vec<String> = Vec::new();
+    let channels: Vec<String> = crate::channels::store::store(host).ids()?;
     let mut seen: HashSet<String> = HashSet::new();
     let mut ids = Vec::new();
     let agents = list_agents(host)?;
