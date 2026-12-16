@@ -1,3 +1,4 @@
+use super::inputs::decode_save_input;
 use super::csv::{ParsedCsv, parse_login_csv};
 use super::inputs::{
     ContactFields, SaveInput, SaveItem, SaveScope, SecretField, SecretRequest, VAULT_AGENT_SCOPE_LIMIT, VAULT_NOTES_LIMIT,
@@ -700,5 +701,292 @@ impl VaultService {
 
     pub fn record(&self) -> Arc<VaultRecord> {
         self.store.read()
+    }
+}
+
+// ---- The writes of an agent (`vaultItems` of `src/main/vault-service.ts`) ----
+
+fn allows_agent(agents: Option<&Vec<String>>, agent_id: &str) -> bool {
+    agents.is_none_or(|list| list.iter().any(|id| id == agent_id))
+}
+
+fn only_for(agents: Option<&Vec<String>>, agent_id: &str) -> bool {
+    agents.is_some_and(|list| list.len() == 1 && list[0] == agent_id)
+}
+
+/// `#forAgent(record, agentId)`: the items that the agent may use.
+fn for_agent(record: &VaultRecord, agent_id: &str) -> VaultRecord {
+    VaultRecord {
+        logins: record.logins.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id)).cloned().collect(),
+        cards: record.cards.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id)).cloned().collect(),
+        contacts: record.contacts.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id)).cloned().collect(),
+        api_keys: record.api_keys.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id)).cloned().collect(),
+    }
+}
+
+/// `itemName(record, id)`: `{ id, kind, name }`.
+fn item_name(record: &VaultRecord, id: &str) -> Option<Value> {
+    let named = |kind: &str, name: String| Some(json!({ "id": id, "kind": kind, "name": name }));
+    if let Some(login) = record.logins.iter().find(|item| item.id == id) {
+        return named("login", login_title(&login.website));
+    }
+    if let Some(card) = record.cards.iter().find(|item| item.id == id) {
+        let name = if card.label.is_empty() { format!("\u{2022}\u{2022}\u{2022}\u{2022} {}", js_slice_end(&card.number, 4)) } else { card.label.clone() };
+        return named("card", name);
+    }
+    if let Some(contact) = record.contacts.iter().find(|item| item.id == id) {
+        let name = [&contact.label, &contact.full_name, &contact.email].into_iter().find(|text| !text.is_empty()).cloned().unwrap_or_else(|| contact.address.clone());
+        return named("contact", name);
+    }
+    record.api_keys.iter().find(|item| item.id == id).and_then(|item| named("apiKey", item.name.clone()))
+}
+
+fn kind_of(named: &Value) -> &str {
+    named.get("kind").and_then(Value::as_str).unwrap_or_default()
+}
+
+/// `agentSaveInput(record, change)`.
+fn agent_save_input(record: &VaultRecord, change: &Value) -> Result<SaveInput, ConnError> {
+    let given = |name: &str| change.get(name).filter(|value| !value.is_null());
+    let text_of = |name: &str| given(name).and_then(Value::as_str).map(str::to_owned);
+    let id = text_of("id");
+    let input = match change.get("kind").and_then(Value::as_str) {
+        Some("contact") => {
+            let existing = id.as_deref().map(|id| find(&record.contacts, id, |item| &item.id)).transpose()?;
+            let fields = change.get("fields").cloned().unwrap_or_else(|| json!({}));
+            let pick = |name: &str, saved: Option<&String>| fields.get(name).and_then(Value::as_str).map(str::to_owned).or_else(|| saved.cloned()).unwrap_or_default();
+            json!({
+                "kind": "contact",
+                "id": existing.map(|item| item.id.clone()),
+                "label": pick("label", existing.map(|c| &c.label)),
+                "fullName": pick("fullName", existing.map(|c| &c.full_name)),
+                "address": pick("address", existing.map(|c| &c.address)),
+                "address2": pick("address2", existing.map(|c| &c.address2)),
+                "city": pick("city", existing.map(|c| &c.city)),
+                "region": pick("region", existing.map(|c| &c.region)),
+                "postalCode": pick("postalCode", existing.map(|c| &c.postal_code)),
+                "country": pick("country", existing.map(|c| &c.country)),
+                "phone": pick("phone", existing.map(|c| &c.phone)),
+                "email": pick("email", existing.map(|c| &c.email)),
+            })
+        }
+        Some("login") => {
+            let existing = find(&record.logins, id.as_deref().unwrap_or_default(), |item| &item.id)?;
+            let mut item = json!({
+                "kind": "login",
+                "id": existing.id,
+                "website": existing.website,
+                "username": text_of("username").unwrap_or_else(|| existing.username.clone()),
+                "notes": existing.notes,
+                "password": given("password").cloned().unwrap_or(Value::Null),
+            });
+            if let Some(key) = change.get("twoStepKey") {
+                item["twoStepKey"] = key.clone();
+            }
+            item
+        }
+        Some("card") => {
+            let existing = find(&record.cards, id.as_deref().unwrap_or_default(), |item| &item.id)?;
+            json!({
+                "kind": "card",
+                "id": existing.id,
+                "label": text_of("label").unwrap_or_else(|| existing.label.clone()),
+                "nameOnCard": text_of("nameOnCard").unwrap_or_else(|| existing.name_on_card.clone()),
+                "expMonth": given("expMonth").cloned().unwrap_or_else(|| number(existing.exp_month)),
+                "expYear": given("expYear").cloned().unwrap_or_else(|| number(existing.exp_year)),
+                "billingContactId": change.get("billingContactId").cloned().unwrap_or_else(|| json!(existing.billing_contact_id)),
+                "number": null,
+                "securityCode": null,
+            })
+        }
+        _ => return Err(ConnError::new("Invalid Vault item kind.")),
+    };
+    decode_save_input(&input)
+}
+
+fn same_origin_login(item: &StoredLogin, website: &str, username: &str) -> bool {
+    use codebot_catalog::password::{VaultAutofill, VaultWebsite, website_matches_origin};
+    item.username == username
+        && same_scheme(&item.website, website)
+        && website_matches_origin(&VaultWebsite { url: item.website.clone(), autofill: VaultAutofill::Anywhere }, website)
+}
+
+/// `typedLoginWebsite(website)`.
+fn typed_login_website(website: &str) -> String {
+    match website_url(website) {
+        None => website.to_owned(),
+        Some(url) if url.scheme() == "http" => url.origin().ascii_serialization(),
+        Some(url) => url_host(&url),
+    }
+}
+
+impl VaultService {
+    /// `vaultItems.save(change, agent)`: `{ id, kind, name, created }`.
+    pub async fn agent_save(&self, change: Value, agent_id: String, agent_name: Option<String>) -> Result<Value, ConnError> {
+        let outcome = Arc::new(Mutex::new(None));
+        let seen = Arc::clone(&outcome);
+        self.change(move |record| {
+            let input = agent_save_input(&for_agent(record, &agent_id), &change)?;
+            let created = input.item.id().is_none();
+            let (next, id) = put(record, &input, agent_name.as_deref())?;
+            let mut named = item_name(&next, &id).ok_or_else(|| refuse("error.vault.itemMissing"))?;
+            named["created"] = json!(created);
+            *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(named);
+            Ok(Change::Next(next))
+        })
+        .await?;
+        let saved = outcome.lock().unwrap_or_else(PoisonError::into_inner).take();
+        saved.ok_or_else(|| refuse("error.vault.itemMissing"))
+    }
+
+    /// `vaultItems.delete(id, agentId)`: the deleted item, or `None` (no such item, or an API key).
+    pub async fn agent_delete(&self, id: String, agent_id: String) -> Result<Option<Value>, ConnError> {
+        let outcome = Arc::new(Mutex::new(None));
+        let seen = Arc::clone(&outcome);
+        self.change(move |record| {
+            let named = item_name(&for_agent(record, &agent_id), &id).filter(|named| kind_of(named) != "apiKey");
+            let Some(named) = named else { return Ok(Change::Same) };
+            *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(named);
+            Ok(Change::Next(without(record, &id)))
+        })
+        .await?;
+        let deleted = outcome.lock().unwrap_or_else(PoisonError::into_inner).take();
+        Ok(deleted)
+    }
+
+    /// `vaultItems.approveCardFill(cardId, page, frames)`: the site is remembered for the card (no card number moves).
+    pub async fn approve_card_fill(&self, card_id: String, page: String, frames: Vec<String>) -> Result<(), ConnError> {
+        self.change(move |record| {
+            let card = find(&record.cards, &card_id, |item| &item.id)?;
+            let sites = card.fill_sites.clone().unwrap_or_default();
+            let mut known = sites.iter().find(|entry| entry.page == page).map(|entry| entry.frames.clone()).unwrap_or_default();
+            for frame in frames {
+                if !known.contains(&frame) {
+                    known.push(frame);
+                }
+            }
+            let mut fill_sites: Vec<_> = sites.into_iter().filter(|entry| entry.page != page).collect();
+            fill_sites.push(super::store::FillSite { page, frames: known });
+            let excess = fill_sites.len().saturating_sub(super::inputs::VAULT_FILL_SITE_LIMIT);
+            fill_sites.drain(..excess);
+            let mut next = card.clone();
+            next.fill_sites = Some(fill_sites);
+            let mut record = record.clone();
+            record.cards = replace_or_add(&record.cards, next, |item| &item.id);
+            Ok(Change::Next(record))
+        })
+        .await
+    }
+
+    /// `vaultItems.saveLogin(login, agent)`: a typed password `{ origin, username, password }`.
+    pub async fn agent_save_login(&self, login: Value, agent_id: String, agent_name: Option<String>) -> Result<Value, ConnError> {
+        let text_of = |name: &str| login.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let (origin, username, password) = (text_of("origin"), text_of("username"), text_of("password"));
+        let website = vault_website(&origin).filter(|_| js_len(&username) <= VAULT_TEXT_LIMIT).ok_or_else(|| refuse("error.vault.websiteInvalid"))?;
+        if js_trim(&password).is_empty() || js_len(&password) > VAULT_PASSWORD_LIMIT {
+            return Err(refuse("error.vault.passwordRequired"));
+        }
+        let username = js_trim(&username).to_owned();
+        let outcome = Arc::new(Mutex::new(None));
+        let seen = Arc::clone(&outcome);
+        self.change(move |record| {
+            let matches = |item: &StoredLogin| same_origin_login(item, &website, &username);
+            let usable: Vec<&StoredLogin> = record.logins.iter().filter(|item| allows_agent(item.agents.as_ref(), &agent_id) && matches(item)).collect();
+            let existing = usable
+                .iter()
+                .find(|item| login_host(&item.website) == login_host(&website))
+                .or_else(|| usable.iter().find(|item| item.password == password))
+                .copied();
+            let hidden = existing.is_none() && record.logins.iter().any(|item| !allows_agent(item.agents.as_ref(), &agent_id) && matches(item));
+            let result = |stored: &StoredLogin, created: bool, changed: bool| {
+                json!({ "id": stored.id, "kind": "login", "name": login_title(&stored.website), "created": created, "changed": changed })
+            };
+            if let Some(existing) = existing.filter(|item| item.password == password) {
+                *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(result(existing, false, false));
+                return Ok(Change::Same);
+            }
+            let stored = match existing {
+                Some(existing) => StoredLogin { password: password.clone(), ..existing.clone() },
+                None => StoredLogin {
+                    id: uuid(),
+                    website: typed_login_website(&website),
+                    username: username.clone(),
+                    password: password.clone(),
+                    notes: String::new(),
+                    two_step_key: None,
+                    added_by: agent_name.clone(),
+                    agents: hidden.then(|| vec![agent_id.clone()]),
+                },
+            };
+            *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(result(&stored, existing.is_none(), true));
+            let mut next = record.clone();
+            next.logins = replace_or_add(&record.logins, stored, |item| &item.id);
+            Ok(Change::Next(next))
+        })
+        .await?;
+        let saved = outcome.lock().unwrap_or_else(PoisonError::into_inner).take();
+        saved.ok_or_else(|| refuse("error.vault.itemMissing"))
+    }
+
+    /// `vaultItems.saveApiKey(apiKey, agent, only)`: `{ id, kind, name, created }`.
+    pub async fn agent_save_api_key(&self, api_key: Value, agent_id: String, agent_name: Option<String>, only: bool) -> Result<Value, ConnError> {
+        let text_of = move |name: &str| api_key.get(name).and_then(Value::as_str).map(str::to_owned);
+        let name = text_of("name").unwrap_or_default();
+        let outcome = Arc::new(Mutex::new(None));
+        let seen = Arc::clone(&outcome);
+        self.change(move |record| {
+            let existing = record
+                .api_keys
+                .iter()
+                .filter(|item| item.name == name)
+                .find(|item| if only { only_for(item.agents.as_ref(), &agent_id) } else { item.agents.is_none() })
+                .cloned();
+            let api_keys: Vec<StoredApiKey> = record
+                .api_keys
+                .iter()
+                .filter_map(|item| {
+                    let keep = item.name != name || Some(&item.id) == existing.as_ref().map(|found| &found.id) || !item.agents.as_ref().is_some_and(|list| list.contains(&agent_id));
+                    if keep {
+                        return Some(item.clone());
+                    }
+                    let agents: Vec<String> = item.agents.iter().flatten().filter(|id| **id != agent_id).cloned().collect();
+                    (!agents.is_empty()).then(|| StoredApiKey { agents: Some(agents), ..item.clone() })
+                })
+                .collect();
+            let base = VaultRecord { api_keys, ..record.clone() };
+            let notes = text_of("notes").or_else(|| existing.as_ref().map(|item| item.notes.clone())).unwrap_or_default();
+            let input = decode_save_input(&json!({
+                "kind": "apiKey",
+                "id": existing.as_ref().map(|item| item.id.clone()),
+                "name": name,
+                "notes": notes,
+                "key": text_of("key"),
+                "agents": only.then(|| vec![agent_id.clone()]),
+            }))?;
+            let (next, id) = put(&base, &input, agent_name.as_deref())?;
+            let mut named = item_name(&next, &id).ok_or_else(|| refuse("error.vault.itemMissing"))?;
+            named["created"] = json!(existing.is_none());
+            *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(named);
+            Ok(Change::Next(next))
+        })
+        .await?;
+        let saved = outcome.lock().unwrap_or_else(PoisonError::into_inner).take();
+        saved.ok_or_else(|| refuse("error.vault.itemMissing"))
+    }
+
+    /// `vaultItems.addEntered(item, agent)`: an item that the user typed into a form, for every agent.
+    pub async fn agent_add_entered(&self, item: Value, agent_id: String, agent_name: Option<String>) -> Result<Value, ConnError> {
+        let mut input = decode_save_input(&item)?;
+        input.scope = SaveScope::Everyone;
+        let outcome = Arc::new(Mutex::new(None));
+        let seen = Arc::clone(&outcome);
+        self.change(move |record| {
+            let (next, id) = put_new(record, &input, &|login| allows_agent(login.agents.as_ref(), &agent_id), agent_name.as_deref())?;
+            *seen.lock().unwrap_or_else(PoisonError::into_inner) = item_name(&next, &id);
+            Ok(Change::Next(next))
+        })
+        .await?;
+        let saved = outcome.lock().unwrap_or_else(PoisonError::into_inner).take();
+        saved.ok_or_else(|| refuse("error.vault.itemMissing"))
     }
 }

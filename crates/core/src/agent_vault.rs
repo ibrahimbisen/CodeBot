@@ -5,8 +5,9 @@
 //!
 //! Sources and the prefix of their login ids, as the TS router has them: 1Password (none), Bitwarden `bitwarden:`,
 //! Proton Pass `proton:` and the CodeBot Vault `codebot:`.
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use codebot_agent_host::AgentHost;
 use codebot_agent_host::attention::vault::AgentVault;
@@ -24,8 +25,17 @@ use crate::channels::Context;
 const BITWARDEN: &str = "bitwarden:";
 const PROTON: &str = "proton:";
 const VAULT: &str = "codebot:";
-/// The wait for a password manager (a CLI or a service) that an agent thread makes.
-const MANAGER_WAIT: Duration = Duration::from_secs(45);
+/// The wait for a secret of a password manager (a CLI or a service) that an agent thread makes. The registry step
+/// holds the agent thread and the registry while it waits, so the wait is short.
+const MANAGER_WAIT: Duration = Duration::from_secs(20);
+/// The wait for the logins of a password manager. A late answer goes into a cache for the next call.
+const LOGINS_WAIT: Duration = Duration::from_secs(5);
+/// How long a cached list of logins stays good.
+const LOGINS_CACHE: Duration = Duration::from_secs(60);
+/// The wait for a write to the Vault file.
+const WRITE_WAIT: Duration = Duration::from_secs(30);
+
+type LoginsCache = Mutex<HashMap<(&'static str, String), (Instant, Option<Vec<Value>>)>>;
 
 /// Gives the agent host the Vault and the password managers of the app.
 pub fn connect(host: &AgentHost, context: &Context) {
@@ -34,12 +44,14 @@ pub fn connect(host: &AgentHost, context: &Context) {
         return;
     };
     let connectors = crate::channels::vault::connectors(context);
-    host.attention().set_vault(Some(Arc::new(AppVault { connectors, runtime })));
+    host.attention().set_vault(Some(Arc::new(AppVault { connectors, runtime, logins: Arc::default() })));
 }
 
 struct AppVault {
     connectors: Arc<Connectors>,
     runtime: tokio::runtime::Handle,
+    /// The logins that a password manager listed for a page, kept for a short time (see [`LOGINS_WAIT`]).
+    logins: Arc<LoginsCache>,
 }
 
 /// `vaultItemAllows(item, agentId)`; no agent id: only the items for every agent (`#allows`).
@@ -49,6 +61,12 @@ fn allows(agents: &Option<Vec<String>>, agent_id: Option<&str>) -> bool {
         (Some(_), None) => false,
         (Some(list), Some(agent)) => list.iter().any(|id| id == agent),
     }
+}
+
+/// `{ id, name? }` of a Vault agent.
+fn agent_of(agent: &Value) -> (String, Option<String>) {
+    let text = |key: &str| agent.get(key).and_then(Value::as_str).map(str::to_owned);
+    (text("id").unwrap_or_default(), text("name"))
 }
 
 fn matches_page(login: &StoredLogin, origin: &str) -> bool {
@@ -76,11 +94,46 @@ fn with_prefix(prefix: &str, logins: Vec<Value>) -> Vec<Value> {
 impl AppVault {
     /// Runs the future on the app's runtime and waits for it here (the registry ports are not async).
     fn wait<T: Send + 'static>(&self, work: impl std::future::Future<Output = T> + Send + 'static) -> Result<T, String> {
+        self.wait_for(MANAGER_WAIT, work)
+    }
+
+    fn wait_for<T: Send + 'static>(&self, limit: Duration, work: impl std::future::Future<Output = T> + Send + 'static) -> Result<T, String> {
         let (sender, receiver) = std::sync::mpsc::channel();
         self.runtime.spawn(async move {
             let _ = sender.send(work.await);
         });
-        receiver.recv_timeout(MANAGER_WAIT).map_err(|_| "The password manager did not answer.".to_string())
+        receiver.recv_timeout(limit).map_err(|_| "The password manager did not answer.".to_string())
+    }
+
+    /// A write to the Vault. The error is the text that the agent sees.
+    fn write<T: Send + 'static>(&self, work: impl std::future::Future<Output = Result<T, codebot_connectors::error::ConnError>> + Send + 'static) -> Result<T, PortError> {
+        self.wait_for(WRITE_WAIT, work).map_err(|_| PortError::plain("The Vault did not answer.")).and_then(|done| done.map_err(|error| PortError::plain(error.message)))
+    }
+
+    /// The logins of a password manager for a page. The agent thread waits [`LOGINS_WAIT`] at most. A late answer is kept,
+    /// so that the next call has it.
+    fn listed_logins(
+        &self,
+        source: &'static str,
+        origin: &str,
+        work: impl std::future::Future<Output = Result<Option<Vec<Value>>, String>> + Send + 'static,
+    ) -> Result<Option<Vec<Value>>, String> {
+        let key = (source, origin.to_string());
+        if let Some((at, listed)) = self.logins.lock().unwrap_or_else(PoisonError::into_inner).get(&key)
+            && at.elapsed() < LOGINS_CACHE
+        {
+            return Ok(listed.clone());
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let cache = Arc::clone(&self.logins);
+        self.runtime.spawn(async move {
+            let listed = work.await;
+            if let Ok(listed) = &listed {
+                cache.lock().unwrap_or_else(PoisonError::into_inner).insert(key, (Instant::now(), listed.clone()));
+            }
+            let _ = sender.send(listed);
+        });
+        receiver.recv_timeout(LOGINS_WAIT).unwrap_or_else(|_| Err("The password manager is still answering. Try again in a moment.".to_string()))
     }
 
     fn vault_logins(&self, origin: &str, agent_id: Option<&str>) -> Option<Vec<Value>> {
@@ -201,7 +254,7 @@ impl AgentVault for AppVault {
         };
         let onepassword = Arc::clone(self.connectors.onepassword());
         let page = origin.to_string();
-        take("1Password", "", self.wait(async move { onepassword.logins_for(&page).await.map_err(|e| e.message) }).and_then(|listed| listed));
+        take("1Password", "", self.listed_logins("1Password", origin, async move { onepassword.logins_for(&page).await.map_err(|e| e.message) }));
         let bitwarden = self.connectors.bitwarden().host().logins_for(origin).map_err(|error| error.text()).map(|listed| {
             listed.map(|logins| {
                 logins
@@ -213,7 +266,7 @@ impl AgentVault for AppVault {
         take("Bitwarden", BITWARDEN, bitwarden);
         let proton = Arc::clone(self.connectors.password_managers().proton());
         let page = origin.to_string();
-        take("Proton Pass", PROTON, self.wait(async move { proton.logins_for(&page).await.map_err(|e| e.message) }).and_then(|listed| listed));
+        take("Proton Pass", PROTON, self.listed_logins("Proton Pass", origin, async move { proton.logins_for(&page).await.map_err(|e| e.message) }));
         take("the CodeBot Vault", VAULT, Ok(self.vault_logins(origin, agent_id)));
         if !unreadable.is_empty() {
             return Err(PortError {
@@ -258,6 +311,46 @@ impl AgentVault for AppVault {
         let onepassword = Arc::clone(self.connectors.onepassword());
         let (id, page, kind) = (login_id.to_string(), origin.to_string(), kind.to_string());
         self.wait(async move { onepassword.secret_for(&id, &page, &kind).await.map_err(|e| e.message) }).and_then(|secret| secret).map_err(failed)
+    }
+
+    fn save(&self, change: &Value, agent: &Value) -> Result<Value, PortError> {
+        let (id, name) = agent_of(agent);
+        let vault = Arc::clone(self.connectors.vault());
+        let change = change.clone();
+        self.write(async move { vault.agent_save(change, id, name).await })
+    }
+
+    fn save_login(&self, login: &Value, agent: &Value) -> Result<Value, PortError> {
+        let (id, name) = agent_of(agent);
+        let vault = Arc::clone(self.connectors.vault());
+        let login = login.clone();
+        self.write(async move { vault.agent_save_login(login, id, name).await })
+    }
+
+    fn save_api_key(&self, api_key: &Value, agent: &Value, only: bool) -> Result<Value, PortError> {
+        let (id, name) = agent_of(agent);
+        let vault = Arc::clone(self.connectors.vault());
+        let api_key = api_key.clone();
+        self.write(async move { vault.agent_save_api_key(api_key, id, name, only).await })
+    }
+
+    fn add_entered(&self, item: &Value, agent: &Value) -> Result<Value, PortError> {
+        let (id, name) = agent_of(agent);
+        let vault = Arc::clone(self.connectors.vault());
+        let item = item.clone();
+        self.write(async move { vault.agent_add_entered(item, id, name).await })
+    }
+
+    fn delete(&self, id: &str, agent_id: &str) -> Result<Option<Value>, PortError> {
+        let vault = Arc::clone(self.connectors.vault());
+        let (id, agent_id) = (id.to_string(), agent_id.to_string());
+        self.write(async move { vault.agent_delete(id, agent_id).await })
+    }
+
+    fn approve_card_fill(&self, card_id: &str, page: &str, frames: &[String]) -> Result<(), PortError> {
+        let vault = Arc::clone(self.connectors.vault());
+        let (card_id, page, frames) = (card_id.to_string(), page.to_string(), frames.to_vec());
+        self.write(async move { vault.approve_card_fill(card_id, page, frames).await })
     }
 
     fn reload(&self) -> BoxFuture<'_, ()> {

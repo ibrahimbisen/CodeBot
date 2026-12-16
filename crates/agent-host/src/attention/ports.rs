@@ -278,12 +278,12 @@ impl AttentionPorts for HostPorts<'_> {
         self.host.attention().vault().map_or_else(|| "unavailable".to_string(), |vault| vault.status())
     }
 
-    fn vault_save_api_key(&mut self, _api_key: &Value, _agent: &Value, _only: bool) -> Result<Value, PortError> {
-        Err(stand_in::vault_write_unavailable())
+    fn vault_save_api_key(&mut self, api_key: &Value, agent: &Value, only: bool) -> Result<Value, PortError> {
+        stand_in::vault(self.host)?.save_api_key(api_key, agent, only)
     }
 
-    fn vault_add_entered(&mut self, _item: &Value, _agent: &Value) -> Result<Value, PortError> {
-        Err(stand_in::vault_write_unavailable())
+    fn vault_add_entered(&mut self, item: &Value, agent: &Value) -> Result<Value, PortError> {
+        stand_in::vault(self.host)?.add_entered(item, agent)
     }
 
     fn vault_list_for_agent(&mut self, agent_id: &str) -> Result<Value, String> {
@@ -293,20 +293,20 @@ impl AttentionPorts for HostPorts<'_> {
         }
     }
 
-    fn vault_save(&mut self, _change: &Value, _agent: &Value) -> Result<Value, PortError> {
-        Err(stand_in::vault_write_unavailable())
+    fn vault_save(&mut self, change: &Value, agent: &Value) -> Result<Value, PortError> {
+        stand_in::vault(self.host)?.save(change, agent)
     }
 
-    fn vault_save_login(&mut self, _login: &Value, _agent: &Value) -> Result<Value, PortError> {
-        Err(stand_in::vault_write_unavailable())
+    fn vault_save_login(&mut self, login: &Value, agent: &Value) -> Result<Value, PortError> {
+        stand_in::vault(self.host)?.save_login(login, agent)
     }
 
-    fn vault_delete(&mut self, _id: &str, _agent_id: &str) -> Result<Option<Value>, PortError> {
-        Err(stand_in::vault_write_unavailable())
+    fn vault_delete(&mut self, id: &str, agent_id: &str) -> Result<Option<Value>, PortError> {
+        stand_in::vault(self.host)?.delete(id, agent_id)
     }
 
-    fn vault_approve_card_fill(&mut self, _card_id: &str, _page: &str, _frames: &[String]) -> Result<(), PortError> {
-        Err(stand_in::unavailable("card fill"))
+    fn vault_approve_card_fill(&mut self, card_id: &str, page: &str, frames: &[String]) -> Result<(), PortError> {
+        stand_in::vault(self.host)?.approve_card_fill(card_id, page, frames)
     }
 
     fn password_vault_connected(&mut self) -> bool {
@@ -466,7 +466,12 @@ pub mod stand_in {
 
     /// The Vault is open to the agent for reading; saving and deleting an item for an agent is not built yet.
     pub fn vault_write_unavailable() -> PortError {
-        PortError::plain("CodeBot cannot save or delete Vault items for an agent yet. Ask the user to use Server settings > Vault.")
+        PortError::plain("The Vault is not available. Ask the user to use Server settings > Vault.")
+    }
+
+    /// The Vault that the app gave the host (a write with no Vault fails).
+    pub fn vault(host: &Arc<AgentHost>) -> Result<Arc<dyn crate::attention::vault::AgentVault>, PortError> {
+        host.attention().vault().ok_or_else(vault_write_unavailable)
     }
 
     /// A port of an optional dependency that the app does not have (never called: the registry options say so).
@@ -498,10 +503,39 @@ pub mod stand_in {
         host.store().ok()?.get(agent_id)
     }
 
-    /// `confinedWritesAllowed(agent, sharedRoot, paths)`: false (the writable roots of a locked workspace are not in the
-    /// host yet, so the owner is asked).
-    pub fn confined_writes_allowed(_host: &Arc<AgentHost>, _agent_id: &str, _paths: &[String]) -> bool {
-        false
+    /// `confinedWritesAllowed(agent, sharedRoot, paths)`: the agent is in a locked workspace, and every path is
+    /// absolute, inside a writable root of the workspace, and outside the excluded folders.
+    pub fn confined_writes_allowed(host: &Arc<AgentHost>, agent_id: &str, paths: &[String]) -> bool {
+        use crate::engine_routes::workspace as ws;
+        use std::path::{Component, Path, PathBuf};
+        // Lexical, as `path.relative` is: `.` and `..` are folded before the prefix test.
+        let folded = |path: &Path| {
+            let mut out = PathBuf::new();
+            for part in path.components() {
+                match part {
+                    Component::ParentDir => {
+                        out.pop();
+                    }
+                    Component::CurDir => {}
+                    other => out.push(other.as_os_str()),
+                }
+            }
+            out
+        };
+        let is_path_inside = |root: &Path, target: &Path| folded(target).starts_with(folded(root));
+        let Some(agent) = stored_agent(host, agent_id).map(Value::Object) else { return false };
+        if paths.is_empty() || !ws::lock_enforced(host, &agent) {
+            return false;
+        }
+        let Ok(store) = host.store() else { return false };
+        let shared = json!(store.shared_root().to_string_lossy());
+        let roots = ws::workspace_writable_roots(host, &agent, &shared);
+        let excluded = ws::workspace_excluded_folders(host, &agent);
+        let inside = |folders: &[Value], path: &Path| folders.iter().filter_map(Value::as_str).any(|folder| is_path_inside(Path::new(folder), path));
+        paths.iter().all(|path| {
+            let path = Path::new(path);
+            path.is_absolute() && inside(&roots, path) && !inside(&excluded, path)
+        })
     }
 
     /// `approvalAutomation.autoApproves(agentId)`: the saved setting (the app's `autoApproves` option source).

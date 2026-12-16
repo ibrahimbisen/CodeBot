@@ -20,6 +20,18 @@ pub trait AgentVault: Send + Sync {
     fn logins_for(&self, origin: &str, agent_id: Option<&str>) -> Result<Option<Vec<Value>>, PortError>;
     /// `passwordVault.secretFor(loginId, origin, kind, agentId)`: the id carries the prefix of its source.
     fn secret_for(&self, login_id: &str, origin: &str, kind: &str, agent_id: Option<&str>) -> Result<Option<String>, PortError>;
+    /// `vaultItems.save(change, agent)`: `{ id, kind, name, created }`.
+    fn save(&self, change: &Value, agent: &Value) -> Result<Value, PortError>;
+    /// `vaultItems.saveLogin(login, agent)`: `{ id, kind, name, created, changed }`.
+    fn save_login(&self, login: &Value, agent: &Value) -> Result<Value, PortError>;
+    /// `vaultItems.saveApiKey(apiKey, agent, only)`: `{ id, kind, name, created }`.
+    fn save_api_key(&self, api_key: &Value, agent: &Value, only: bool) -> Result<Value, PortError>;
+    /// `vaultItems.addEntered(item, agent)`: `{ id, kind, name }`.
+    fn add_entered(&self, item: &Value, agent: &Value) -> Result<Value, PortError>;
+    /// `vaultItems.delete(id, agentId)`: the deleted item, or `None` (no such item, or an API key).
+    fn delete(&self, id: &str, agent_id: &str) -> Result<Option<Value>, PortError>;
+    /// `vaultItems.approveCardFill(cardId, page, frames)`: remembers the site; no card number leaves the Vault.
+    fn approve_card_fill(&self, card_id: &str, page: &str, frames: &[String]) -> Result<(), PortError>;
     /// `vaultItems.reload()`: opens a closed Vault again (a wait; call it from an async task).
     fn reload(&self) -> codebot_runtime::tools::net::BoxFuture<'_, ()>;
 }

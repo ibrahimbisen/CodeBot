@@ -3869,6 +3869,17 @@ impl ProviderRuntime {
         self.reload_agent_environment_for(provider).await;
     }
 
+    /// `isStopping()`.
+    pub fn app_stopping(&self) -> bool {
+        self.hooks().is_stopping()
+    }
+
+    /// After a CLI update installed a new executable: the provider process starts again with it when it is idle (else
+    /// when it stops being busy), as for a change of its variables.
+    pub async fn cli_installed(&self, provider: &str) {
+        self.reload_agent_environment_for(provider).await;
+    }
+
     /// `#reloadAgentEnvironment(provider)`.
     async fn reload_agent_environment_for(&self, provider: &str) {
         let waiting_since = {

@@ -995,6 +995,53 @@ impl AgentService for AgentHost {
         Ok(crate::providers::service::reload_custom_provider_config(self, "acp").await?)
     }
 
+    /// `refreshAllAgentRuntimes(timing)`: each agent starts its provider session again with the new MCP servers when
+    /// it is idle (`"now"`), or when its background work ends (`"after-background-work"`).
+    async fn refresh_all_agent_runtimes(&self, timing: &str) -> Result<(), ServiceError> {
+        let Some(host) = self.arc() else { return Ok(()) };
+        Ok(crate::engine_routes::thread_calls::refresh_all_agent_runtimes(&host, timing).await?)
+    }
+
+    /// `updateProviderCli(provider, install, signal, onWait)`: waits while an agent of the provider works (`on_wait` once),
+    /// installs, then starts the provider process again with the new CLI when it is idle.
+    async fn update_provider_cli(
+        &self,
+        provider: &str,
+        install: codebot_app_services::ProviderCliInstall,
+        mut cancelled: codebot_app_services::Cancelled,
+        on_wait: Box<dyn Fn() + Send + Sync>,
+    ) -> Result<(), ServiceError> {
+        let mut shown = false;
+        loop {
+            let name = provider.to_string();
+            let (stopping, busy) = on_agent_thread(self, move |host| async move {
+                Ok((host.providers().app_stopping(), host.providers().provider_busy(&name)))
+            })
+            .await?;
+            if stopping {
+                return Err(ServiceError::new(crate::texts::text("error.provider.closing")));
+            }
+            if !busy {
+                break;
+            }
+            if !shown {
+                shown = true;
+                on_wait();
+            }
+            tokio::select! {
+                () = &mut cancelled => return Err(ServiceError::new("The update was cancelled.")),
+                () = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
+            }
+        }
+        tokio::task::spawn_blocking(install).await.map_err(|error| ServiceError::new(error.to_string()))?;
+        let name = provider.to_string();
+        Ok(on_agent_thread(self, move |host| async move {
+            host.providers().cli_installed(&name).await;
+            Ok(())
+        })
+        .await?)
+    }
+
     async fn restart_provider(&self, provider: &str) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::restart_provider(self, provider).await?)
     }
