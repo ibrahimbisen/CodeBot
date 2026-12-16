@@ -30,6 +30,7 @@ import { type HiddenAgent, isHiddenAgentsSnapshot } from "./ipc-hidden-agents";
 import { isQueueSnapshot, type QueueSnapshot } from "./ipc-queue";
 import { isSidebarLayoutSnapshot, type SidebarLayoutSnapshot } from "./ipc-sidebar-layout";
 import { isSidebarPinsSnapshot, type SidebarPin } from "./ipc-sidebar-pins";
+import { isSidebarPlacementsSnapshot, type SidebarPlacements } from "./ipc-sidebar-placements";
 import type { ServerNotificationLevel } from "./ipc-team-host";
 import { isBoolean, isDynamicRecord, isNumber, isOneOf, isString } from "./runtime-values";
 
@@ -103,6 +104,7 @@ export type AgentEvent =
       agents: AgentNotificationLevelEntry[];
     }
   | { type: "sidebar-pins-changed"; items: SidebarPin[]; updatedAt: string | null }
+  | { type: "sidebar-placements-changed"; placements: SidebarPlacements; updatedAt: string | null }
   | { type: "agent-access-changed"; revision: number }
   | { type: "conversation"; snapshot: ConversationSnapshot }
   | { type: "conversation-invalidated"; agentId: string; revision: number }
@@ -267,6 +269,8 @@ export function isAgentEvent(value: unknown): value is AgentEvent {
       return isAgentNotificationLevelsSnapshot({ server: value.server, agents: value.agents });
     case "sidebar-pins-changed":
       return isSidebarPinsSnapshot({ items: value.items, updatedAt: value.updatedAt });
+    case "sidebar-placements-changed":
+      return isSidebarPlacementsSnapshot({ placements: value.placements, updatedAt: value.updatedAt });
     case "agent-access-changed":
       return isNumber(value.revision) && Number.isSafeInteger(value.revision) && value.revision >= 0;
     case "conversation":

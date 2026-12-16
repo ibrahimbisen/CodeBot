@@ -41,3 +41,30 @@ export const SIDEBAR_PLACEMENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> 
   [SIDEBAR_PLACEMENTS_ROUTES.read, adminRoute(empty, snapshot)],
   [SIDEBAR_PLACEMENTS_ROUTES.set, adminRoute(save, snapshot)],
 ]);
+
+export type SidebarPlacementsEvent = {
+  type: "sidebar-placements-changed";
+  placements: Record<string, { parentId: string | null; beforeSectionId: string | null }>;
+  updatedAt: string | null;
+};
+
+/** The event that the host sends to the other devices of a member after the places changed. */
+export function sidebarPlacementsEvent(input: unknown): SidebarPlacementsEvent | null {
+  if (!isDynamicRecord(input) || input.type !== "sidebar-placements-changed") return null;
+  const decoded = snapshot({ placements: input.placements, updatedAt: input.updatedAt });
+  if (!isDynamicRecord(decoded) || !isDynamicRecord(decoded.placements))
+    throw new Error("Invalid sidebar places event.");
+  const result: SidebarPlacementsEvent["placements"] = {};
+  for (const [id, entry] of Object.entries(decoded.placements)) {
+    if (!isDynamicRecord(entry)) throw new Error("Invalid sidebar places event.");
+    result[id] = {
+      parentId: typeof entry.parentId === "string" ? entry.parentId : null,
+      beforeSectionId: typeof entry.beforeSectionId === "string" ? entry.beforeSectionId : null,
+    };
+  }
+  return {
+    type: "sidebar-placements-changed",
+    placements: result,
+    updatedAt: typeof decoded.updatedAt === "string" ? decoded.updatedAt : null,
+  };
+}

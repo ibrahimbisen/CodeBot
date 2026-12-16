@@ -27,6 +27,7 @@ import { type QuietTurnCompletedEvent, quietTurnEvent } from "./quiet-turn-v1";
 import { type RoutineFlowsEvent, routineFlowsEvent } from "./routine-flows-v1";
 import { type SidebarFoldersEvent, sidebarFoldersEvent } from "./sidebar-folders-v1";
 import { type SidebarPinsEvent, sidebarPinsEvent } from "./sidebar-pins-v1";
+import { type SidebarPlacementsEvent, sidebarPlacementsEvent } from "./sidebar-placements-v1";
 import { type SkillsEvent, skillsEvent } from "./skills-events-v1";
 import { type UsageCreditsEvent, usageCreditsEvent } from "./usage-credits-v1";
 import { type VaultEvent, vaultEvent } from "./vault-v1";
@@ -58,6 +59,7 @@ export type OptionalTeamEvent =
   | MessagePinsEvent
   | CodeBotCreditsEvent
   | SidebarPinsEvent
+  | SidebarPlacementsEvent
   | SidebarFoldersEvent
   | SkillsEvent
   | QuietTurnCompletedEvent
@@ -98,6 +100,7 @@ export function optionalTeamEvent(value: unknown, options?: OptionalTeamEventOpt
     messagePinsEvent(value) ??
     codeBotCreditsEvent(value) ??
     sidebarPinsEvent(value) ??
+    sidebarPlacementsEvent(value) ??
     sidebarFoldersEvent(value) ??
     skillsEvent(value) ??
     quietTurnEvent(value) ??

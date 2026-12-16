@@ -154,6 +154,7 @@ pub async fn route_sidebar_pins(
 pub async fn route_sidebar_placements(
     request: &RouteRequest<'_>,
     prefs: Option<&Arc<dyn TeamMemberPrefs>>,
+    events: Option<&TeamEvents>,
 ) -> Result<Option<RouteAnswer>, HttpError> {
     let path = request.path;
     if request.method != "POST" || ![PLACEMENTS_READ, PLACEMENTS_SET].contains(&path) {
@@ -191,6 +192,14 @@ pub async fn route_sidebar_placements(
         ServiceFailure::Input(message) => HttpError::new(400, message),
         other => http(other),
     })?;
+    // The owner's other devices keep the same places (one `owner` key), so every device of the member must hear it.
+    if path == PLACEMENTS_SET
+        && let Some(events) = events
+    {
+        let mut event = json!({ "type": "sidebar-placements-changed" });
+        merge(&mut event, &saved);
+        events(EventTarget::Member { member_id: request.member.id.as_str(), capability: PLACEMENTS_CAPABILITY }, &event);
+    }
     Ok(Some(RouteAnswer::Json(200, saved)))
 }
 

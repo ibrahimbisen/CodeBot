@@ -372,6 +372,17 @@ fn sidebar_pins(value: &Value) -> EventResult {
     Ok(Some(with_type("sidebar-pins-changed", [("items", Value::Array(out)), ("updatedAt", updated)])))
 }
 
+fn sidebar_placements(value: &Value) -> EventResult {
+    if !type_is(value, "sidebar-placements-changed") {
+        return Ok(None);
+    }
+    let event = pick_typed(value, "sidebar-placements-changed", &["placements", "updatedAt"]);
+    if !crate::agent_events::is_agent_event(&event) {
+        return fail("Invalid sidebar places event.");
+    }
+    Ok(Some(event))
+}
+
 fn sidebar_folders(value: &Value) -> EventResult {
     if !type_is(value, "sidebar-folders-changed") {
         return Ok(None);
@@ -481,7 +492,7 @@ pub fn optional_team_event(value: &Value, agent_task_ui_blocks: bool) -> EventRe
 
 fn chain(value: &Value) -> EventResult {
     // The order of `optionalTeamEvent`: the first codec that answers wins (types are distinct, so only a throw matters).
-    let steps: [&dyn Fn(&Value) -> EventResult; 33] = [
+    let steps: [&dyn Fn(&Value) -> EventResult; 34] = [
         &agent_access,
         &|v| snapshot_event(v, "agent-colors-changed", "/v1/agent-colors", &["agents"]),
         &agent_hidden,
@@ -506,6 +517,7 @@ fn chain(value: &Value) -> EventResult {
         &|v| identified(v, "message-pins-changed", "agentId", "Invalid message pins event."),
         &|v| plain(v, "codebot-credits-changed"),
         &sidebar_pins,
+        &sidebar_placements,
         &sidebar_folders,
         &|v| keyed(v, "skills-changed", "agentId", "Invalid skills event."),
         &quiet_turn,

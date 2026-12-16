@@ -37,6 +37,7 @@ import { appendTurnStepLine } from "../conversation/turn-step-lines";
 import { serverCanManageMcp } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { useSettings } from "../settings/settings-context";
+import { receivePlacements } from "../sidebar/placement-events";
 import { useSidebar } from "../sidebar/sidebar-context";
 import { readDictatedReplies } from "../speech/speech-replies";
 import { isReaderAuthor } from "../team/reader-identity";
@@ -211,6 +212,9 @@ export function AgentEventBridge() {
         return;
       case "sidebar-pins-changed":
         receiveServerPins(activeServerId(), { items: event.items, updatedAt: event.updatedAt });
+        return;
+      case "sidebar-placements-changed":
+        receivePlacements(activeServerId(), { placements: event.placements, updatedAt: event.updatedAt });
         return;
       case "hidden-agents-changed":
         applyUserHiddenAgents(event.agents);

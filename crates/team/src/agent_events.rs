@@ -732,6 +732,23 @@ fn is_sidebar_pins(items: V, updated_at: V) -> bool {
     items_ok && (is_null(updated_at) || string(updated_at).is_some_and(|s| !s.is_empty() && utf16_len(s) <= 64 && jsdate::parse(s).is_some()))
 }
 
+/// The places of one member (`isSidebarPlacementsSnapshot`): at most 2000 entries, each `{ parentId, beforeSectionId }`.
+fn is_sidebar_placements(placements: V, updated_at: V) -> bool {
+    let key_ok = |value: Option<&Value>| string(value).is_some_and(|s| !s.is_empty() && utf16_len(s) <= 200);
+    let places_ok = rec(placements).is_some_and(|map| {
+        map.len() <= 2_000
+            && map.iter().all(|(key, place)| {
+                !key.is_empty()
+                    && utf16_len(key) <= 200
+                    && rec(Some(place)).is_some_and(|p| {
+                        only_keys(p, &["parentId", "beforeSectionId"])
+                            && ["parentId", "beforeSectionId"].iter().all(|name| p.get(*name).is_some_and(|v| v.is_null()) || key_ok(p.get(*name)))
+                    })
+            })
+    });
+    places_ok && (is_null(updated_at) || string(updated_at).is_some_and(|s| !s.is_empty() && utf16_len(s) <= 64 && jsdate::parse(s).is_some()))
+}
+
 // ---- isAgentEvent -----------------------------------------------------------------------------------------------------
 
 /// `isAgentEvent`.
@@ -757,6 +774,7 @@ pub fn is_agent_event(value: &Value) -> bool {
         "chat-colors-changed" => color_entries(get("agents"), 1_000, "agentId") && color_entries(get("members"), 100, "memberId"),
         "agent-notification-levels-changed" => is_notification_levels(get("server"), get("agents")),
         "sidebar-pins-changed" => is_sidebar_pins(get("items"), get("updatedAt")),
+        "sidebar-placements-changed" => is_sidebar_placements(get("placements"), get("updatedAt")),
         "agent-access-changed" => is_safe_count(get("revision")),
         "conversation" => is_conversation_snapshot(get("snapshot")),
         "conversation-invalidated" => ident(get("agentId")) && is_integer_at_least(get("revision"), 0.0),

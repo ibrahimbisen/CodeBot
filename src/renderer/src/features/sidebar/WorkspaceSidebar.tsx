@@ -51,6 +51,7 @@ import { useWindowPage } from "../window/window-page-context";
 import { archivedAgentIds, setAgentArchived } from "./archived-agents";
 import { archivedChannelIds, setChannelArchived } from "./archived-channels";
 import { DevWorktreeLabel } from "./DevWorktreeLabel";
+import { onPlacementsChanged } from "./placement-events";
 import {
   folderPlacementKey,
   mergeProjectFolders,
@@ -203,6 +204,14 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
       })
       .catch(() => undefined);
   });
+  // Another device of this person saved the places: show them here at once.
+  onSettled(() =>
+    onPlacementsChanged((serverId, saved) => {
+      if (!placementsOnServer() || (serverId !== undefined && serverId !== activeServerId())) return;
+      setPlacements(saved.placements);
+      writeLocalPlacements(saved.placements);
+    }),
+  );
   /** Saves the changed places (projects by project id, server folders in a project by `folder:<id>`). */
   const placeFolders = (changed: ReadonlyMap<string, ProjectFolderPlacement>, removedSectionIds: readonly string[]) => {
     if (changed.size === 0 && removedSectionIds.length === 0) return;

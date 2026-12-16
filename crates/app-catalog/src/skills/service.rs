@@ -601,11 +601,14 @@ impl Skills {
     /// The lock and the skill folders that an install changes, relative to the workspace.
     const SNAPSHOT_PATHS: [&'static str; 4] = [".codebot/skills-lock.json", ".agents/skills", ".claude/skills", ".codebot/skills-disabled"];
 
-    /// Copies the lock and the skill folders of an agent to a new temporary folder; the answer is its path.
+    /// Copies the lock and the skill folders of an agent to a new folder in `<userData>/backups/skills` (macOS can clear
+    /// the temporary folder); the answer is its path. Without a library root the copy goes to the temporary folder.
     pub async fn snapshot_skills(&self, agent_id: &str) -> Outcome<String> {
         let agent = self.require_agent(agent_id).await?;
+        let backups = self.library_root().and_then(|root| root.parent().map(|data| data.join("backups").join("skills")));
         blocking(move || -> std::io::Result<String> {
-            let root = std::env::temp_dir().join(format!("codebot-skills-{}", uuid::Uuid::new_v4()));
+            let base = backups.unwrap_or_else(std::env::temp_dir);
+            let root = base.join(format!("codebot-skills-{}", uuid::Uuid::new_v4()));
             for (index, relative) in Self::SNAPSHOT_PATHS.iter().enumerate() {
                 let from = agent.workspace.join(relative);
                 if from.symlink_metadata().is_ok() {

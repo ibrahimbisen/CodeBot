@@ -562,10 +562,19 @@ impl TeamMemberPrefs for MemberPrefs {
             let answer = self
                 .host
                 .run(move |host| async move {
-                    codebot_agent_host::admin::with_placements(&host, |places| {
+                    let saved = codebot_agent_host::admin::with_placements(&host, |places| {
                         places.set(&key, placements)?;
                         Ok(places.snapshot(&key))
-                    })
+                    })?;
+                    // The owner's window on this computer shares the `owner` key with the owner's other devices.
+                    if key == codebot_agent_host::admin::sidebar_placements::OWNER_KEY {
+                        let mut event = serde_json::json!({ "type": "sidebar-placements-changed" });
+                        if let (Some(event), Some(saved)) = (event.as_object_mut(), saved.as_object()) {
+                            event.extend(saved.clone());
+                        }
+                        host.forward_agent_event(event);
+                    }
+                    Ok(saved)
                 })
                 .await;
             match answer {
