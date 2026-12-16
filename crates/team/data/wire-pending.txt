@@ -1,0 +1,2 @@
+/v1/sidebar-placements
+/v1/sidebar-placements/set

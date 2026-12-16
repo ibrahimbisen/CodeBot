@@ -72,3 +72,23 @@ fn error_envelope_text_limit() {
     assert!(codec.decode_response(400, &long(100_000)).is_ok());
     assert_eq!(codec.decode_response(400, &long(100_001)).unwrap_err().0, "Invalid admin text.");
 }
+
+/// The request bodies the phone sends for Live Pages (1.4.16) and the sidebar places must pass the wire decoder.
+/// Before the table had these routes, the host refused them as "Invalid Team protocol v1 HTTP request.".
+#[test]
+fn phone_live_pages_and_sidebar_places_requests_decode() {
+    use serde_json::json;
+    for (path, body) in [
+        ("/v1/live-pages/list", json!({})),
+        ("/v1/live-pages/folders", json!({})),
+        ("/v1/live-pages/preview", json!({ "path": "a/b.html", "fileId": "f1", "version": "3" })),
+        ("/v1/live-pages/page", json!({ "path": "a/b.html" })),
+        ("/v1/sidebar-placements", json!({})),
+        ("/v1/sidebar-placements/set", json!({ "placements": { "p1": { "parentId": null, "beforeSectionId": "p2" } } })),
+    ] {
+        let codec = route_codec(path).unwrap_or_else(|| panic!("{path}: no ported codec"));
+        assert_eq!(codec.decode_request(&body).unwrap_or_else(|e| panic!("{path}: {e}")), body, "{path}");
+    }
+    let list = route_codec("/v1/live-pages/list").unwrap();
+    assert!(list.decode_response(200, &json!({ "pages": [], "complete": true })).is_ok());
+}

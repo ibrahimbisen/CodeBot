@@ -12,7 +12,7 @@ export const SIDEBAR_PLACEMENTS_ROUTES = {
 export const SIDEBAR_PLACEMENT_LIMIT = 2000;
 const KEY_LIMIT = 200;
 
-const key = (value: unknown): string => {
+const key: AdminDecoder = (value) => {
   if (typeof value !== "string" || value.length === 0 || value.length > KEY_LIMIT)
     throw new Error("Invalid sidebar places request.");
   return value;
