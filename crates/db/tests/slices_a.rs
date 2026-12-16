@@ -221,6 +221,14 @@ fn crm_reads_match_typescript() {
     run_in("crm.json", "crm-reads");
 }
 
+/// The CRM writes of the same test from an empty CRM: each `db:crm.apply|propose|sourceInsert|sourceDelete|sourceApply`
+/// call with the clock and the ids the TypeScript write used, its answer (errors and skip counts included), then every
+/// `crm_*` table.
+#[test]
+fn crm_writes_match_typescript() {
+    run_in("crm.json", "crm-writes");
+}
+
 /// `mailbox.json`: the seed rows of `db-mailbox-routing.test.ts`, then every `db:mailbox.q` statement with what the
 /// TypeScript statement returned.
 #[test]

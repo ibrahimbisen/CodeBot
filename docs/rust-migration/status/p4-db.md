@@ -164,27 +164,48 @@ Source: `grep -l "\.connection\b"` over `src` (not tests, not `src/backend/datab
 10. CLIENTS (`CLIENTS`): `acp-client.ts` [5306, 3], `acp-configuration.ts` [871, 5], `muse-client.ts` [1112, 8], `agent/muse-login.ts` [190, 4]. Reason: provider settings tables; small SQL in huge files, last.
 11. SHELL (`SHELL`): `main/application-services.ts` [4681, 3], `main/team-webrtc-host-peer.ts` [1359, 1], `codebot-database.ts` [802, 15] (the core class itself: pins, `withTransaction`, `dispatch`). Reason: they only use `.connection` for glue; they go last because they are the callers that open transactions and the lift of the guard depends on them.
 
-## CRM (P4-DB, 2026-12-10): reads routed, writes open
+## CRM (P4-DB, 2026-12-10): reads and writes routed (way A)
 The CRM was listed under MESSAGING (`crm/crm-store.ts`, plus `crm-source-store.ts` and `crm-agent-view.ts`); DB-B left it.
-- Switch `CODEBOT_RUST_DB_CRM` (off), `crates/db/src/crm.rs`: `db:crm.q` (statement catalogue: the reads of the three
-  files and `setState`; statements TS builds from parts are names with parts, e.g. `paymentsPage:open:c:a`) and
+- Switch `CODEBOT_RUST_DB_CRM` (off), `crates/db/src/crm/`. Reads: `db:crm.q` (statement catalogue: the reads of the
+  three files and `setState`; statements TS builds from parts are names with parts, e.g. `paymentsPage:open:c:a`) and
   `db:crm.find` (the agent view's customer search, built from parts by `find_sql`, the same text as TS
   `findStatement`). TS: `database/crm-route.ts` (`crmGoesToRust`), `CrmStore.sql` (`areaStatements`) and
   `CrmStore.rust()`, `rust-bridge/db-crm.ts`, `db.ts`, `db-startup.ts`.
-- Writes stay TS: every CRM write is a `CrmStore.transaction` that reads its own rows, so the guard keeps it on TS (the
-  same as any write inside a save step). The two ways to move them are in `main-db-plan.md`, "CRM writes"; A (move
-  CATALOG's Rust CRM rules into `crates/db`, one endpoint per transaction) is proposed and asked of CATALOG in
-  integration-health. Until then the CRM still uses `.connection` for its writes, so it blocks the guard lift.
-- Single SQL source: `codebot_app_catalog::crm` (CATALOG, Tauri side) has its own copy of the same read statements;
-  asked to use `codebot_db::crm::{customer_columns, payment_select, statement, find_sql}`. The agent view has no Rust
-  port yet; whoever ports it should use `find_sql` and the `customerPayments:*` and `agentPayments:*` entries.
+- Writes (manager: way A): each TS write transaction is one endpoint that runs the CRM rules whole in Rust:
+  `db:crm.apply` (with the proposal decision), `db:crm.propose`, `db:crm.sourceInsert|sourceDelete|sourceApply`
+  (`crm/writes.rs`). The rules are CATALOG's Rust port, moved here as the one copy: `crm/store.rs` (+ `propose`,
+  ported from TS), `crm/source_store.rs`, `crm/contract.rs`, with their helpers `crm/sql.rs` (`Fail`, `Defect`, the
+  `node:sqlite` row rules, `withTransaction`), `crm/js.rs` (JS value rules, `JSON.stringify`, local date) and
+  `crm/texts.rs`. No new dependency (ids: `uuid`). `crm/mod.rs` uses the store's `customer_columns`,
+  `payment_select`, `source_kind_column` (one SQL text for reads and writes).
+  - Input: the TS arguments, `now` (ms, the store's clock) and, in tests only, `ids` (`setCrmRustIds`: a pool the
+    route sends, Rust answers `idsUsed`; a call that needs more ids than it got fails). The app sends no ids: Rust makes
+    random 32-hex ids like `newCrmId`.
+  - Answer `{result}` or `{error: {code, message}}`; TS (`CrmStore.writeOnRust`) throws the same `CrmError` again,
+    also a decision's error thrown after its commit; `sourceApply` gives `skips` back (copied into the caller's object).
+    A failed call throws and never runs again on TS.
+  - The guard holds: inside a TS save step every write stays on TS. With the switch on, the CRM opens no TS
+    transaction any more (checked: `crm.ts`, `crm-source.ts`, `agent/crm-tool.ts` have no `.connection` or
+    `transaction(`; the left `.db` uses are the TS fallbacks), so it no longer blocks the guard lift.
+- app-catalog (TEAM-PROTO, ex CATALOG): `crates/app-catalog/src/crm/{contract,store,source_store}.rs` re-export
+  `codebot_db::crm::*`; `store.rs` keeps the channel side (`CrmFail` over `ChannelError`, `missing`, `refused`,
+  `channel_error`, `from_db`, the app's `system_clock`, `random_ids`, `new_crm_id`), and `Crm::with_store` turns
+  rule failures into channel failures (`from_db`: a defect keeps its message and `ERR_SQLITE_ERROR` code).
+  `crm_parity.rs` passes unchanged on the moved rules. `files.rs`, `stripe.rs`, `text.rs` and `crates/core` untouched.
 - Tests: `src/main/rust-bridge/db-crm-routing.test.ts`: (a) the reads on Rust equal the TS statements on the same
-  file, first with dates visible, then with dates private; the test requires that all 49 statements of `crm.rs` ran on
-  Rust (every name-with-parts variant, cursors included; `agentPayments:l:*:*:plain` cannot run), and each of the four
-  `setState` statements writes the same row; (b) inside a TS transaction no Rust call and rollback works; (c) off.
-  Recorded parity: the same file writes `crates/db/tests/slices_a/crm.json` (the seeded rows, then 278 calls with the
-  rows the TS statement gave, needs no helper binary) and `slices_a.rs` `crm_reads_match_typescript` replays it.
-  Unit tests in `crm.rs` (names with parts, `find_sql` numbering), `tests/crm_area.rs`.
+  file, first with dates visible, then with dates private; all 49 statements of `crm/mod.rs` ran on Rust (every
+  name-with-parts variant, cursors included; `agentPayments:l:*:*:plain` cannot run), each `setState` statement
+  writes the same row; (b) inside a TS transaction the reads, `setState`, `apply` and `sourceApply` run on TS, no Rust
+  call, rollback works; outside, `apply` is one `db:crm.apply`; (c) off; (d) the 18 seed writes plus 30 more (errors, the
+  three decisions incl. the two errors thrown after a commit, source insert, delete, three batches) on TS and on Rust:
+  same answers, same `CrmError` codes, same rows in all 13 `crm_*` tables, all five endpoints called; (e) a source
+  plan that ends today, at local 23:59:30 and 00:00:30: Rust takes the app's local date. Checked negative: a Rust
+  clock 1 s off fails (d).
+  Recorded parity: `crates/db/tests/slices_a/crm.json`: `crm-reads` (seeded rows, 278 calls) and `crm-writes` (48
+  write calls from an empty CRM with their clock, the 58 ids TS took, answers incl. 10 errors and skip counts, then
+  all 13 tables), replayed by `slices_a.rs` `crm_reads_match_typescript` and `crm_writes_match_typescript`. The
+  fixture's local dates hold in every zone from UTC-12 to UTC+11 (clock 12:00Z). Unit tests in `crm/mod.rs`,
+  `crm/js.rs`, `crm/store.rs`, `crm/contract.rs`, `tests/crm_area.rs`.
 
 ## Routine errors, schedule hook, concurrent delete (Phase 7 batch 3)
 - `codebot_db::routines::INPUT_ERROR` (`"\u{1}input\u{1}"`, same value as `crates/runtime` `INPUT_ERROR`) prefixes bad-input errors: unknown owner kind, `Invalid time value`, a new schedule that does not parse, `This routine no longer exists.`. The TS bridge strips it (`db-sync.ts`, sets `data.reason = "input"`). Stored-data errors stay unmarked (storage failures).

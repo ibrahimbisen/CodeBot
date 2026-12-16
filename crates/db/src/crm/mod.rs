@@ -1,17 +1,17 @@
 //! CRM stores (`crm/crm-store.ts`, `crm/crm-source-store.ts`, `crm/crm-agent-view.ts`; tables `crm_*`), behind
 //! `CODEBOT_RUST_DB_CRM`.
 //!
-//! Split (same as the messaging stores): TypeScript decodes rows, owns ids, the clock (`today` is an argument) and the
+//! Reads (same split as the messaging stores): TypeScript decodes rows, owns ids, the clock (`today` is an argument) and the
 //! CRM rules; Rust runs the SQL. Single statements are a named catalogue (`db:crm.q`, input `{op, args}`; `args` are
 //! the positional parameters the TypeScript code binds). The statements TypeScript builds from parts are catalogue
 //! entries whose name carries the parts (`paymentsPage:open:c:a`, see [`statement`]); the customer search of the agent
 //! view is one endpoint (`find`, input [`FindInput`]).
 //!
-//! What is here: every read, and the writes that run outside a TS save step (`sourceState`). The writes inside
-//! `CrmStore.transaction` (`apply`, `propose`, the proposal decision, the source store's `insert`, `delete`, `apply`)
-//! stay on the TypeScript connection: they read what they wrote in the same transaction, so they need the CRM rules in
-//! Rust. A Rust port of those rules exists (`codebot_app_catalog::crm`, owner CATALOG); moving it here is an open
-//! decision (`p4-db.md`, "CRM").
+//! What is here: every read, and every write. The writes that TypeScript runs inside `CrmStore.transaction` (`apply`
+//! with the proposal decision, `propose`, the source store's `insert`, `delete`, `apply`) read what they wrote in the
+//! same transaction, so they run whole here, with the CRM rules: [`store`], [`source_store`], [`contract`] (moved from
+//! `codebot_app_catalog::crm`, which now calls them). One endpoint each ([`writes`]); TypeScript sends its clock
+//! (`now`) and, in tests, its ids.
 //!
 //! A Rust caller can use the same text: [`customer_columns`], [`payment_select`], [`statement`], [`find_sql`].
 
@@ -22,47 +22,18 @@ use rusqlite::types::Value as Sql;
 use serde::Deserialize;
 use serde_json::Value;
 
-pub const METHODS: &[&str] = &["q", "find"];
+pub mod contract;
+pub mod js;
+pub mod source_store;
+pub mod sql;
+pub mod store;
+pub mod texts;
+pub mod writes;
 
-/// `crmSourceKindColumn(alias)`.
-pub fn source_kind_column(alias: &str) -> String {
-    format!("(SELECT s.kind FROM crm_sources AS s WHERE s.source_id = {alias}.source_id)")
-}
+pub const METHODS: &[&str] = &["q", "find", "apply", "propose", "sourceInsert", "sourceDelete", "sourceApply"];
 
-/// `CRM_CUSTOMER_COLUMNS` (`?1` is today's local date).
-pub fn customer_columns() -> String {
-    format!(
-        "c.*,
-  (SELECT json_group_array(tag_id) FROM (SELECT ct.tag_id FROM crm_customer_tags AS ct
-    JOIN crm_tags AS t ON t.tag_id = ct.tag_id WHERE ct.customer_id = c.customer_id ORDER BY t.label, t.tag_id)) AS tag_ids,
-  (SELECT json_group_array(json_object('plan_id', plan_id, 'customer_id', customer_id, 'name', name,
-    'amount_minor', amount_minor, 'every', every, 'starts_on', starts_on, 'ends_on', ends_on, 'source_kind', source_kind))
-    FROM (SELECT p.*, {} AS source_kind FROM crm_plans AS p WHERE p.customer_id = c.customer_id
-      ORDER BY p.starts_on, p.created_at, p.plan_id)) AS plans,
-  {} AS source_kind,
-  (SELECT coalesce(sum(amount_minor), 0) FROM crm_payments
-    WHERE customer_id = c.customer_id AND paid_at IS NOT NULL) AS paid_minor,
-  (SELECT coalesce(sum(amount_minor), 0) FROM crm_payments
-    WHERE customer_id = c.customer_id AND paid_at IS NULL) AS open_minor,
-  (SELECT coalesce(sum(amount_minor), 0) FROM crm_payments
-    WHERE customer_id = c.customer_id AND paid_at IS NULL AND due_on < ?1) AS late_minor,
-  (SELECT min(due_on) FROM crm_payments WHERE customer_id = c.customer_id AND paid_at IS NULL) AS next_due_on,
-  (SELECT max(paid_at) FROM crm_payments WHERE customer_id = c.customer_id AND paid_at IS NOT NULL) AS last_paid_at",
-        source_kind_column("p"),
-        source_kind_column("c"),
-    )
-}
+pub use store::{customer_columns, payment_select, source_kind_column};
 
-/// `CRM_PAYMENT_SELECT`.
-pub fn payment_select() -> String {
-    format!(
-        "SELECT p.*, c.currency, c.number AS customer_number, c.name AS customer_name,
-  {} AS source_kind FROM crm_payments AS p JOIN crm_customers AS c ON c.customer_id = p.customer_id",
-        source_kind_column("p")
-    )
-}
-
-/// The parts of a name like `paymentsPage:open:c:a`, each checked against its allowed values.
 fn parts<'a, const N: usize>(op: &'a str, name: &str, allowed: [&[&str]; N]) -> Option<[&'a str; N]> {
     let rest = op.strip_prefix(name)?.strip_prefix(':')?;
     let found: Vec<&str> = rest.split(':').collect();
@@ -285,6 +256,7 @@ pub fn call(db: &CodeBotDb, op: &str, input: &Value) -> Result<Value> {
     match op {
         "q" => run_catalogue(db.connection(), statement, input),
         "find" => find(db, input),
+        "apply" | "propose" | "sourceInsert" | "sourceDelete" | "sourceApply" => writes::call(db.connection(), op, input),
         other => Err(DbError::Message(format!("Unknown method db:crm.{other}"))),
     }
 }

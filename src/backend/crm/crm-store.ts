@@ -49,7 +49,7 @@ import { type SourceMessages, sourceText } from "@codebot/i18n/source";
 import type { CodeBotDatabase } from "../codebot-database";
 import type { AreaRust } from "../database/area-route";
 import { type AreaStatements, areaStatements, type Bound } from "../database/area-statements";
-import { crmGoesToRust } from "../database/crm-route";
+import { crmGoesToRust, crmRustIds, crmRustIdsUsed } from "../database/crm-route";
 import {
   checkedColumn,
   databaseRow,
@@ -60,6 +60,7 @@ import {
 } from "../database/database-rows";
 import { withTransaction } from "../database/sqlite-transaction";
 import { CrmError } from "./crm-handle";
+import type { SourceBatch, SourceSkips } from "./crm-source-store";
 
 type CrmErrorKey = Exclude<Extract<keyof SourceMessages, `error.crm.${string}`>, "error.crm.amountDecimals">;
 
@@ -109,6 +110,34 @@ export interface CrmStatusRecord extends CrmStatus {
 export interface CrmPaymentRecord extends CrmPayment {
   customerNumber: number;
   customerName: string;
+}
+
+/** The input of `propose`: a suggestion of an agent. */
+export interface CrmProposalInput {
+  agentId: string;
+  customerId: string | null;
+  threadId: string | null;
+  reason: string;
+  change: CrmProposedChange;
+}
+
+/** The input of a CRM write on Rust (`db:crm.apply`, `propose`, `sourceInsert`, `sourceDelete`, `sourceApply`) before
+ * `writeOnRust` adds the clock and the ids. */
+export type RustCrmInput =
+  | { change: CrmChange; actor: CrmActor }
+  | CrmProposalInput
+  | { kind: CrmSourceKind; testMode: boolean; accountLabel: string; keyHint: string }
+  | { sourceId: string }
+  | { sourceId: string; batch: SourceBatch; skips: SourceSkips };
+
+/** The reply of a CRM write on Rust (`db:crm.apply` and the others). */
+export interface RustCrmReply<T> {
+  result?: T;
+  error?: { code: "missing" | "refused"; message: string };
+  /** `sourceApply`: the skip counts after the batch. */
+  skips?: { currency: number; interval: number; limit: number };
+  /** When the call sent `ids`: how many it took. */
+  idsUsed?: number;
 }
 
 export function newCrmId(): string {
@@ -411,6 +440,25 @@ export class CrmStore {
     return withTransaction(this.db, work);
   }
 
+  /**
+   * One CRM write on Rust (`db:crm.<op>`, crates/db/src/crm/writes.rs) with this store's clock: its result, or its
+   * `CrmError` thrown again (also the error of a decision, which Rust gives after the commit). `answer` sees the whole
+   * reply first. A failed call throws; it never runs again on TS.
+   */
+  writeOnRust<T>(rust: AreaRust, op: string, input: RustCrmInput, answer?: (reply: RustCrmReply<T>) => void): T {
+    const ids = crmRustIds();
+    const reply = rust.call<RustCrmReply<T>>(`db:crm.${op}`, {
+      ...input,
+      now: this.#now().getTime(),
+      ...(ids === undefined ? {} : { ids }),
+    });
+    if (reply.idsUsed !== undefined) crmRustIdsUsed(reply.idsUsed);
+    answer?.(reply);
+    if (reply.error) throw new CrmError(reply.error);
+    if (reply.result === undefined) throw new Error(`db:crm.${op} gave no result.`);
+    return reply.result;
+  }
+
   customerRecord(customerId: string): CrmCustomerRecord {
     const row = this.sql.get("customerRecord", "SELECT * FROM crm_customers WHERE customer_id = ?", [customerId]);
     if (!row) throw crmMissing("error.crm.customerMissing");
@@ -616,6 +664,8 @@ export class CrmStore {
 
   apply(change: CrmChange, actor: CrmActor): CrmApplyResult {
     if (!isCrmChange(change) || actor.kind !== "person") throw crmRefused("error.crm.invalidChange");
+    const rust = this.rust();
+    if (rust) return this.writeOnRust<CrmApplyResult>(rust, "apply", { change, actor });
     const outcome = this.transaction(() =>
       change.kind === "proposal-decide"
         ? this.#decide(change.proposalId, change.approve, actor)
@@ -682,13 +732,9 @@ export class CrmStore {
     }
   }
 
-  propose(input: {
-    agentId: string;
-    customerId: string | null;
-    threadId: string | null;
-    reason: string;
-    change: CrmProposedChange;
-  }): string {
+  propose(input: CrmProposalInput): string {
+    const rust = this.rust();
+    if (rust) return this.writeOnRust<string>(rust, "propose", input);
     return this.transaction(() => {
       const count = (where: string, ...values: SQLInputValue[]) =>
         requiredNumberColumn(

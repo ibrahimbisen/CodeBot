@@ -2,24 +2,34 @@
 // biome-ignore-all lint/nursery/noUnsafeTypeAssertion: replies are plain JSON.
 // CODEBOT_RUST_DB_CRM: the CRM store, its source store and its agent view call the Rust helper only when the switch is
 // on AND the TS connection is not inside a transaction. (a) on, outside: the reads reach Rust and give what the
-// TypeScript statements give on the same file, `setState` writes the same row; (b) on, inside a TS transaction (every
-// CRM write): TS runs, no Rust call, no hang, rollback works; (c) off: nothing reaches Rust.
-// "recorded CRM reads" writes the same script as a fixture (crates/db/tests/slices_a/crm.json) that
+// TypeScript statements give on the same file, `setState` writes the same row; (b) on, inside a TS transaction: TS
+// runs (also the writes), no Rust call, no hang, rollback works; (c) off: nothing reaches Rust; (d) on, outside: each
+// write is one Rust call (the CRM rules run in Rust) and the CRM ends with the rows and answers of the TypeScript
+// writes, the same errors included; (e) the local date of a Rust write is the app's (two clocks around midnight).
+// "recorded CRM reads" writes the same scripts as a fixture (crates/db/tests/slices_a/crm.json) that
 // `crates/db/tests/slices_a.rs` replays without Node: the seeded rows, then every `db:crm.q` / `db:crm.find` call with
-// the rows the TypeScript statement gave. Run with CODEBOT_DB_WRITE_SLICE_FIXTURES=1 to write it; without it the test
-// checks the file is current (this part needs no helper binary).
+// the rows the TypeScript statement gave; and every write of (d) from an empty CRM, with the clock and the ids the
+// TypeScript write used, its answer, and the tables. Run with CODEBOT_DB_WRITE_SLICE_FIXTURES=1 to write it; without
+// it the test checks the file is current (this part needs no helper binary).
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import type { CrmChange } from "@codebot/contracts/ipc";
 import { Effect } from "effect";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { CodeBotDatabase } from "../../backend/codebot-database";
-import { CrmAgentView, type FindParts, findStatement } from "../../backend/crm/crm-agent-view";
-import { CrmSourceStore } from "../../backend/crm/crm-source-store";
-import { CrmStore, encodeCrmCursor } from "../../backend/crm/crm-store";
+import { type CrmAgentChange, CrmAgentView, type FindParts, findStatement } from "../../backend/crm/crm-agent-view";
+import { CrmError } from "../../backend/crm/crm-handle";
+import {
+  CrmSourceStore,
+  type SourceBatch,
+  type SourceCustomer,
+  type SourceSkips,
+} from "../../backend/crm/crm-source-store";
+import { CrmStore, encodeCrmCursor, newCrmId, type RustCrmInput } from "../../backend/crm/crm-store";
 import type { AreaStatements } from "../../backend/database/area-statements";
-import { setCrmRust } from "../../backend/database/crm-route";
+import { setCrmRust, setCrmRustIds } from "../../backend/database/crm-route";
 import { databaseRow, databaseRows } from "../../backend/database/database-rows";
 import { withTransaction } from "../../backend/database/sqlite-transaction";
 import { createSyncRustDb, resolveMainDbBinary, type SyncRustDb } from "./db-sync";
@@ -193,6 +203,191 @@ function reads(store: CrmStore, ids: { acme: string; beta: string; vip: string; 
   return results;
 }
 
+const STRIPE_A: SourceCustomer = {
+  ref: "stripe:cus_A",
+  externalId: "cus_A",
+  name: "Stripe A",
+  email: "ada@acme.example",
+  phone: "",
+  currency: "EUR",
+};
+const STRIPE_B: SourceCustomer = {
+  ref: "stripe:cus_B",
+  externalId: "cus_B",
+  name: "",
+  email: "bob@new.example",
+  phone: "+1 555 0100",
+  currency: "USD",
+};
+const SUB_PRO = {
+  ref: "stripe:sub_1",
+  customer: STRIPE_B,
+  name: "Pro",
+  amountMinor: 9_900,
+  currency: "USD",
+  every: "month",
+  startsOn: "2026-05-01",
+  endsOn: null,
+} as const;
+const INVOICE_SETUP = {
+  ref: "stripe:in_2",
+  customer: STRIPE_A,
+  planRef: null,
+  label: "Setup",
+  amountMinor: 20_000,
+  currency: "EUR",
+  dueOn: "2026-06-20",
+  paidAt: null,
+  removed: false,
+} as const;
+/** Links Acme by its e-mail, makes a customer, a plan, two payments; skips a plan without interval and one in the
+ * wrong currency. */
+const FIRST_BATCH: SourceBatch = {
+  customers: [STRIPE_A, STRIPE_B],
+  plans: [
+    SUB_PRO,
+    { ...SUB_PRO, ref: "stripe:sub_2", name: "Odd", amountMinor: 100, every: null },
+    { ...SUB_PRO, ref: "stripe:sub_3", customer: STRIPE_A, name: "Euro", every: "year" },
+  ],
+  payments: [
+    {
+      ref: "stripe:in_1",
+      customer: STRIPE_B,
+      planRef: "stripe:sub_1",
+      label: "Invoice 1",
+      amountMinor: 9_900,
+      currency: "USD",
+      dueOn: "2026-05-01",
+      paidAt: "2026-05-03T10:00:00.000Z",
+      removed: false,
+    },
+    INVOICE_SETUP,
+  ],
+};
+/** Ends the plan, removes the open payment. */
+const SECOND_BATCH: SourceBatch = {
+  customers: [],
+  plans: [{ ...SUB_PRO, endsOn: "2026-12-31" }],
+  payments: [{ ...INVOICE_SETUP, removed: true }],
+};
+
+/** A write's answer, or its error with the code and whether it is a `CrmError`. */
+function written<T>(run: () => T): T | { error: string; code?: string; crm: boolean } {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof CrmError) return { error: error.message, code: error.code, crm: true };
+    return { error: error instanceof Error ? error.message : String(error), crm: false };
+  }
+}
+
+/** Every write after `seed`: the person's changes and their errors, the three decisions (approve, reject, and the
+ * errors a decision throws after its commit), the source store's insert, delete and two batches. */
+function writes(store: CrmStore, ids: { acme: string; beta: string; vip: string; source: string }): unknown[] {
+  const sources = new CrmSourceStore(store);
+  const view = new CrmAgentView(store);
+  const apply = (change: CrmChange) => written(() => store.apply(change, PERSON));
+  const propose = (change: CrmAgentChange) =>
+    written(() => view.propose("agent-2", { threadId: null, reason: "From the call", change }));
+  const proposalId = (result: unknown): string => {
+    if (typeof result !== "string") throw new Error(`no proposal: ${JSON.stringify(result)}`);
+    return result;
+  };
+  const customers = store.customers({}) as { customers: { id: string; name: string }[] };
+  const named = (name: string): string => {
+    const found = customers.customers.find((customer) => customer.name === name);
+    if (!found) throw new Error(`no customer ${name}`);
+    return found.id;
+  };
+  const openOf = (customerId: string) =>
+    (store.payments({ state: "open", customerId }) as { payments: { id: string; label: string }[] }).payments;
+  const results: unknown[] = [
+    apply({ kind: "tag-create", label: "VIP" }),
+    apply({ kind: "customer-delete", customerId: "nobody" }),
+    apply({ kind: "status-rename", statusId: "lead", label: "Prospect" }),
+    apply({ kind: "proposal-decide", proposalId: "nobody", approve: true }),
+  ];
+  const seeded = (store.overview() as { proposals: { id: string }[] }).proposals[0];
+  if (!seeded) throw new Error("no seeded proposal");
+  results.push(apply({ kind: "proposal-decide", proposalId: seeded.id, approve: false }));
+  const domain = propose({ kind: "customer-update", customerId: ids.acme, patch: { domain: "acme.example" } });
+  results.push(domain, apply({ kind: "proposal-decide", proposalId: proposalId(domain), approve: true }));
+  // The customer goes before the decision: the decision rejects it and throws `missing` after its commit.
+  const gone = named("Customer 0");
+  const contact = propose({ kind: "customer-update", customerId: gone, patch: { contactName: "Cy" } });
+  results.push(contact, apply({ kind: "customer-delete", customerId: gone }));
+  results.push(apply({ kind: "proposal-decide", proposalId: proposalId(contact), approve: true }));
+  // Asked before Stripe owns Acme, decided after: rejected, `refused` after the commit.
+  const linked = propose({ kind: "customer-update", customerId: ids.acme, patch: { stripeCustomerId: "cus_other" } });
+  results.push(linked);
+  results.push(written(() => sources.insert({ kind: "stripe", testMode: false, accountLabel: "x", keyHint: "…0000" })));
+  const skips = { currency: 0, interval: 0, limit: 0 };
+  results.push(
+    written(() => sources.apply(ids.source, FIRST_BATCH, skips)),
+    { ...skips },
+  );
+  results.push(apply({ kind: "proposal-decide", proposalId: proposalId(linked), approve: true }));
+  const consulting = openOf(ids.beta).find((payment) => payment.label === "Consulting");
+  const setup = openOf(ids.acme).find((payment) => payment.label === "Setup");
+  if (!consulting || !setup) throw new Error("payments missing");
+  const june = { amountMinor: 10_000, dueOn: "2026-06-01" };
+  const july = { amountMinor: 20_000, dueOn: "2026-07-01" };
+  results.push(
+    apply({ kind: "payment-split", paymentId: consulting.id, parts: [{ ...june, amountMinor: 1 }, july] }),
+    apply({ kind: "payment-split", paymentId: consulting.id, parts: [june, july] }),
+    apply({ kind: "payment-update", paymentId: setup.id, patch: { label: "Mine now" } }),
+  );
+  const first = openOf(ids.beta)[0];
+  if (!first) throw new Error("no open payment");
+  results.push(apply({ kind: "payment-paid", paymentIds: [first.id], paidAt: "2026-06-15T09:00:00.000Z" }));
+  const hosting = apply({
+    kind: "plan-create",
+    plan: { customerId: ids.beta, name: "Hosting", amountMinor: 1_500, every: "quarter", startsOn: "2026-02-28" },
+  });
+  results.push(hosting);
+  const hostingId = id(hosting);
+  results.push(
+    apply({ kind: "plan-update", planId: hostingId, patch: { amountMinor: 2_000 } }),
+    apply({ kind: "plan-delete", planId: hostingId }),
+  );
+  results.push(
+    written(() => sources.apply(ids.source, SECOND_BATCH, skips)),
+    { ...skips },
+  );
+  const trial = store.statuses().find((status) => status.label === "Trial");
+  if (!trial) throw new Error("no Trial status");
+  results.push(
+    apply({ kind: "tag-delete", tagId: ids.vip }),
+    apply({ kind: "status-delete", statusId: trial.id, replaceWith: "lead" }),
+    written(() => sources.delete(ids.source)),
+    written(() => sources.delete(ids.source)),
+  );
+  const live = written(() =>
+    sources.insert({ kind: "stripe", testMode: false, accountLabel: "  Live account  ", keyHint: "…9999" }),
+  );
+  results.push(live);
+  const again = { currency: 0, interval: 0, limit: 0 };
+  results.push(
+    written(() => sources.apply(id(live), FIRST_BATCH, again)),
+    { ...again },
+  );
+  results.push(apply({ kind: "agent-access", agentIds: [] }), apply({ kind: "private-fields", fields: [] }));
+  return results;
+}
+
+/** Every CRM table, all its rows (ordered by all columns, as the Rust replay orders them). */
+function crmDump(connection: DatabaseSync): Record<string, unknown[]> {
+  const tables: Record<string, unknown[]> = {};
+  for (const table of CRM_TABLES) {
+    const columns = connection
+      .prepare(`PRAGMA table_info(${table})`)
+      .all()
+      .map((row) => String(row.name));
+    tables[table] = plain(connection.prepare(`SELECT * FROM ${table} ORDER BY ${columns.join(", ")}`).all());
+  }
+  return tables;
+}
+
 function attempt<T>(run: () => T): T | { error: string } {
   try {
     return run();
@@ -227,6 +422,7 @@ describe.skipIf(!existsSync(binary))("CRM routing rule (CODEBOT_RUST_DB_CRM)", (
 
   afterEach(() => {
     setCrmRust(null);
+    setCrmRustIds(null);
     calls = [];
   });
 
@@ -288,7 +484,7 @@ describe.skipIf(!existsSync(binary))("CRM routing rule (CODEBOT_RUST_DB_CRM)", (
     calls = [];
     expect(reads(store, ids)).toEqual(tsPlain);
     expect(new Set(calls)).toEqual(new Set(["db:crm.q", "db:crm.find"]));
-    // Every statement of `crates/db/src/crm.rs` ran on Rust at least once (`agentPayments:l:*:*:plain` cannot run:
+    // Every statement of `crates/db/src/crm/mod.rs` ran on Rust at least once (`agentPayments:l:*:*:plain` cannot run:
     // the view refuses a late list when the dates are private).
     const variants = (prefix: string, ...parts: string[][]): string[] =>
       parts.reduce((names, part) => names.flatMap((name) => part.map((p) => `${name}:${p}`)), [prefix]);
@@ -309,32 +505,37 @@ describe.skipIf(!existsSync(binary))("CRM routing rule (CODEBOT_RUST_DB_CRM)", (
     database.close();
   });
 
-  it("(b) on, inside a TS transaction: TypeScript runs the statements, rollback works", async () => {
+  it("(b) on, inside a TS transaction: TypeScript runs the statements and the writes, rollback works", async () => {
     const database = await open(true);
     const store = new CrmStore({ database, now: () => NOW });
     const ids = seed(store);
     const baseRevision = store.customerRecord(ids.beta).revision;
     setCrmRust(rust);
     calls = [];
-    // Every CRM write is a TS transaction that reads too: no Rust call, no wait on the lock.
+    // Outside a transaction a write is one Rust call.
     store.apply(
       { kind: "customer-update", customerId: ids.beta, baseRevision, patch: { domain: "beta.example" } },
       PERSON,
     );
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["db:crm.apply"]);
     const before = store.customerRecord(ids.beta);
+    const tags = store.tags();
     calls = [];
+    // Inside a TS save step: the reads, `setState` and the writes run on TS (no wait on the lock) and roll back.
     expect(() =>
       withTransaction(database.connection, () => {
         expect(store.customerRecord(ids.beta).domain).toBe("beta.example");
         new CrmSourceStore(store).setState(ids.source, { state: "syncing" });
+        store.apply({ kind: "tag-create", label: "Inside" }, PERSON);
+        new CrmSourceStore(store).apply(ids.source, FIRST_BATCH, { currency: 0, interval: 0, limit: 0 });
         database.connection.prepare("UPDATE crm_customers SET domain = 'x' WHERE customer_id = ?").run(ids.beta);
         throw new Error("roll back");
       }),
     ).toThrow("roll back");
     expect(calls).toEqual([]);
     expect(store.customerRecord(ids.beta)).toEqual(before);
-    expect(calls).toEqual(["db:crm.q"]);
+    expect(store.tags()).toEqual(tags);
+    expect(calls).toEqual(["db:crm.q", "db:crm.q"]);
     database.close();
   });
 
@@ -344,8 +545,74 @@ describe.skipIf(!existsSync(binary))("CRM routing rule (CODEBOT_RUST_DB_CRM)", (
     const ids = seed(store);
     reads(store, ids);
     new CrmSourceStore(store).setState(ids.source, { state: "ok" });
+    writes(store, ids);
     expect(calls).toEqual([]);
     database.close();
+  });
+
+  it("(d) on, outside a transaction: each write is one Rust call and leaves the rows TypeScript leaves", async () => {
+    crmIds.next = 0;
+    const tsDatabase = await open(false);
+    const tsStore = new CrmStore({ database: tsDatabase, now: () => NOW });
+    const tsIds = seed(tsStore);
+    const tsResults = writes(tsStore, tsIds);
+    const tsRows = crmDump(tsDatabase.connection);
+    tsDatabase.close();
+    expect(calls).toEqual([]);
+
+    const database = await open(true);
+    crmIds.next = 0;
+    setCrmRust(rust);
+    setCrmRustIds(newCrmId);
+    const store = new CrmStore({ database, now: () => NOW });
+    const ids = seed(store);
+    expect(ids).toEqual(tsIds);
+    expect(writes(store, ids)).toEqual(tsResults);
+    expect(crmDump(database.connection)).toEqual(tsRows);
+    const writeCalls = calls.filter((method) => method !== "db:crm.q" && method !== "db:crm.find");
+    expect(new Set(writeCalls)).toEqual(
+      new Set(["db:crm.apply", "db:crm.propose", "db:crm.sourceInsert", "db:crm.sourceDelete", "db:crm.sourceApply"]),
+    );
+    // The errors came back as `CrmError`s with their codes, also those thrown after a decision's commit.
+    const errors = tsResults.filter((result) => (result as { crm?: boolean }).crm === true);
+    expect(errors.map((result) => (result as { code: string }).code)).toEqual([
+      ...["refused", "missing", "refused", "missing", "missing", "refused", "refused", "refused", "refused"],
+      "missing",
+    ]);
+    database.close();
+  });
+
+  it("(e) a Rust write takes the local date of the app (a plan that ends today, just before and after midnight)", async () => {
+    // Local time: before midnight the plan is still running (Stripe's plan is kept), after it the plan has ended.
+    for (const [now, plans] of [
+      [new Date(2026, 6, 31, 23, 59, 30), 1],
+      [new Date(2026, 7, 1, 0, 0, 30), 0],
+    ] as const) {
+      const ended: SourceBatch = { customers: [], plans: [{ ...SUB_PRO, endsOn: "2026-07-31" }], payments: [] };
+      const run = (store: CrmStore) => {
+        const sources = new CrmSourceStore(store);
+        const source = sources.insert({ kind: "stripe", testMode: true, accountLabel: "Test", keyHint: "…1234" });
+        return written(() => sources.apply(source.id, ended, { currency: 0, interval: 0, limit: 0 }));
+      };
+      crmIds.next = 0;
+      const tsDatabase = await open(false);
+      const tsResult = run(new CrmStore({ database: tsDatabase, now: () => now }));
+      const tsRows = crmDump(tsDatabase.connection);
+      tsDatabase.close();
+      expect(tsRows.crm_plans).toHaveLength(plans);
+
+      const database = await open(true);
+      crmIds.next = 0;
+      setCrmRust(rust);
+      setCrmRustIds(newCrmId);
+      calls = [];
+      expect(run(new CrmStore({ database, now: () => now }))).toEqual(tsResult);
+      expect(calls).toEqual(["db:crm.sourceInsert", "db:crm.sourceApply"]);
+      expect(crmDump(database.connection)).toEqual(tsRows);
+      setCrmRust(null);
+      setCrmRustIds(null);
+      database.close();
+    }
   });
 });
 
@@ -451,9 +718,82 @@ async function recordCrmReads(): Promise<{ name: string; steps: Step[] }> {
   }
 }
 
-describe("recorded CRM reads for the Rust replay (crates/db/tests/slices_a/crm.json)", () => {
+/** The writes of (d) as a script from an empty CRM: each TS write (`seed`, then `writes`) with the input of its Rust
+ * endpoint (the clock and the ids the TS write took) and its answer; then every CRM table. */
+async function recordCrmWrites(): Promise<{ name: string; steps: Step[] }> {
+  crmIds.next = 0;
+  const dir = mkdtempSync(join(tmpdir(), "codebot-crm-record-"));
+  const database = new CodeBotDatabase(dir);
+  await Effect.runPromise(database.initialize());
+  const steps: Step[] = [];
+  const idText = (count: number): string => Buffer.from(String(count).padStart(32, "0"), "hex").toString("hex");
+  /** Runs one TS write and writes down the Rust call that does the same. */
+  const recorded = <T>(method: string, params: RustCrmInput, run: () => T, extra?: () => { skips: SourceSkips }): T => {
+    const first = crmIds.next;
+    let reply: { result: T } | { error: { code: string; message: string } };
+    const note = (): void => {
+      const ids = Array.from({ length: crmIds.next - first }, (_, index) => idText(first + index + 1));
+      steps.push({
+        kind: "call",
+        method,
+        params: plain({ ...params, now: NOW.getTime(), ids }),
+        result: plain({ ...reply, ...extra?.(), idsUsed: ids.length }),
+      });
+    };
+    try {
+      const result = run();
+      reply = { result };
+      note();
+      return result;
+    } catch (error) {
+      if (!(error instanceof CrmError)) throw error;
+      reply = { error: { code: error.code, message: error.message } };
+      note();
+      throw error;
+    }
+  };
+  const store = CrmStore.prototype;
+  const source = CrmSourceStore.prototype;
+  const original = { apply: store.apply, propose: store.propose, insert: source.insert, delete: source.delete };
+  const sourceApply = source.apply;
+  store.apply = function (this: CrmStore, change, actor) {
+    return recorded("db:crm.apply", { change, actor }, () => original.apply.call(this, change, actor));
+  };
+  store.propose = function (this: CrmStore, input) {
+    return recorded("db:crm.propose", input, () => original.propose.call(this, input));
+  };
+  source.insert = function (this: CrmSourceStore, input) {
+    return recorded("db:crm.sourceInsert", input, () => original.insert.call(this, input));
+  };
+  source.delete = function (this: CrmSourceStore, sourceId) {
+    return recorded("db:crm.sourceDelete", { sourceId }, () => original.delete.call(this, sourceId));
+  };
+  source.apply = function (this: CrmSourceStore, sourceId, batch, skips) {
+    const before = { ...skips };
+    return recorded(
+      "db:crm.sourceApply",
+      { sourceId, batch, skips: before },
+      () => sourceApply.call(this, sourceId, batch, skips),
+      () => ({ skips: { ...skips } }),
+    );
+  };
+  try {
+    const crm = new CrmStore({ database, now: () => NOW });
+    const ids = seed(crm);
+    writes(crm, ids);
+    steps.push({ kind: "dump", tables: crmDump(database.connection) });
+    return { name: "crm-writes", steps };
+  } finally {
+    Object.assign(store, { apply: original.apply, propose: original.propose });
+    Object.assign(source, { insert: original.insert, delete: original.delete, apply: sourceApply });
+    database.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("recorded CRM reads and writes for the Rust replay (crates/db/tests/slices_a/crm.json)", () => {
   it("are current (or are written with CODEBOT_DB_WRITE_SLICE_FIXTURES=1)", async () => {
-    const scenarios = [await recordCrmReads()];
+    const scenarios = [await recordCrmReads(), await recordCrmWrites()];
     const text = `${JSON.stringify(scenarios, null, 1)}\n`;
     if (process.env.CODEBOT_DB_WRITE_SLICE_FIXTURES === "1") {
       writeFileSync(FIXTURES, text);

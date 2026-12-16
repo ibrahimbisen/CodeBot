@@ -23,7 +23,7 @@ use tokio::task::JoinHandle;
 
 use self::files::{KeyStore, Settings, SharedCipher};
 use self::source_store::{Skips, SourceBatch, SourceStore, StatePatch};
-use self::store::{Actor, Clock, CrmError, CrmFail, CrmResult, Ids, Store, channel_error, missing, refused};
+use self::store::{Actor, Clock, CrmError, CrmFail, CrmResult, Ids, Store, channel_error, from_db, missing, refused};
 use self::stripe::{PullFail, Stripe, failure_text};
 use crate::error::{ChannelError, Outcome};
 use crate::js::{iso_string, js_slice_last, js_trim};
@@ -101,13 +101,17 @@ impl Crm {
         })
     }
 
-    /// Runs `work` on the CRM tables. The first call opens the app database (`db:init`: the data folder of the `MainDb`).
-    fn with_store<T>(&self, work: impl FnOnce(&Store<'_>) -> CrmResult<T>) -> CrmResult<T> {
+    /// Runs `work` on the CRM tables with the CRM rules of `codebot_db::crm` (their failures become channel failures
+    /// here). The first call opens the app database (`db:init`: the data folder of the `MainDb`).
+    fn with_store<T>(
+        &self,
+        work: impl FnOnce(&Store<'_>) -> codebot_db::crm::store::CrmResult<T>,
+    ) -> CrmResult<T> {
         self.db
             .call("db:init", &json!({}))
             .map_err(|error| defect(error.message))?;
         self.db
-            .with_db(|db| work(&Store::new(db.connection(), &self.clock, &self.ids)))
+            .with_db(|db| work(&Store::new(db.connection(), &self.clock, &self.ids)).map_err(from_db))
             .unwrap_or_else(|| Err(defect("The database is not open.")))
     }
 

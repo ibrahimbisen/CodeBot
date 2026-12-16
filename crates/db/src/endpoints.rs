@@ -299,6 +299,11 @@ pub const METHODS: &[&str] = &[
     "db:mailbox.q",
     "db:crm.q",
     "db:crm.find",
+    "db:crm.apply",
+    "db:crm.propose",
+    "db:crm.sourceInsert",
+    "db:crm.sourceDelete",
+    "db:crm.sourceApply",
 ];
 
 /// The areas of `codebot.db` that can move to Rust one at a time. Each has its own switch

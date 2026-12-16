@@ -194,7 +194,7 @@ function limitOf(limit: number | undefined): number {
   return Math.min(Math.max(Math.trunc(limit ?? DEFAULT_LIMIT), 1), MAX_LIMIT);
 }
 
-/** The input of `db:crm.find` (crates/db/src/crm.rs `FindInput`): the resolved parts of a customer search. */
+/** The input of `db:crm.find` (crates/db/src/crm/mod.rs `FindInput`): the resolved parts of a customer search. */
 export interface FindParts {
   today: string;
   query: boolean;
@@ -207,7 +207,7 @@ export interface FindParts {
   limit: number;
 }
 
-/** The statement of a customer search; `find_sql` in crates/db/src/crm.rs builds the same text. */
+/** The statement of a customer search; `find_sql` in crates/db/src/crm/mod.rs builds the same text. */
 export function findStatement(parts: FindParts): { sql: string; values: Bound[] } {
   const values: Bound[] = [parts.today];
   const param = (value: Bound) => {

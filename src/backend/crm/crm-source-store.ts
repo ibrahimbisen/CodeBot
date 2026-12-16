@@ -79,6 +79,8 @@ export class CrmSourceStore {
   }
 
   insert(input: { kind: CrmSourceKind; testMode: boolean; accountLabel: string; keyHint: string }): CrmSource {
+    const rust = this.#store.rust();
+    if (rust) return this.#store.writeOnRust<CrmSource>(rust, "sourceInsert", input);
     return this.#store.transaction(() => {
       if (databaseRow(this.#db.prepare("SELECT 1 AS found FROM crm_sources WHERE kind = ?").get(input.kind)))
         throw crmRefused("error.crm.sourceConnected");
@@ -105,6 +107,8 @@ export class CrmSourceStore {
   }
 
   delete(sourceId: string): CrmSource {
+    const rust = this.#store.rust();
+    if (rust) return this.#store.writeOnRust<CrmSource>(rust, "sourceDelete", { sourceId });
     return this.#store.transaction(() => {
       const source = this.#store.source(sourceId);
       for (const table of TABLES)
@@ -143,6 +147,11 @@ export class CrmSourceStore {
   }
 
   apply(sourceId: string, batch: SourceBatch, skips: SourceSkips): { changed: boolean } {
+    const rust = this.#store.rust();
+    if (rust)
+      return this.#store.writeOnRust<{ changed: boolean }>(rust, "sourceApply", { sourceId, batch, skips }, (reply) => {
+        if (reply.skips) Object.assign(skips, reply.skips);
+      });
     return this.#store.transaction(() => {
       const source = this.#store.source(sourceId);
       const sync = new SourceSync(this.#store, source, skips);
