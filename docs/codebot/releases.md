@@ -19,6 +19,14 @@ in the Actions tab). Only one release runs at a time; a second push waits.
 3. **Publish release.** Only when all three builds pass, the draft becomes the latest release. If one
    build fails, the draft stays a draft and the apps do not see it.
 
+Since 2026-12-15 the Mac and Windows builds are the Rust/Tauri app. `scripts/release/mac-local.sh` builds the Mac
+files on the developer's Mac (`CODEBOT_MAC_BUILD=local`), waits for the Windows files (not for Linux) and publishes
+the draft. The job **Build Windows** (`windows-latest`, with **Build Velm (Windows)** in parallel) runs `tauri build
+--bundles nsis --features updater`, signs the installer with the Tauri updater key (not with a Windows code-signing
+certificate: SmartScreen warns once) and uploads it. Both builds add their entry (`darwin-aarch64`,
+`windows-x86_64`) to the release's `tauri-latest.json` with `scripts/release/tauri-feed.ts`, which keeps the entry of
+the other build, so the build that uploads second keeps both. Linux is still the Electron build.
+
 The workflow uses the built-in `GITHUB_TOKEN`. You do not need a personal access token.
 
 `.github/workflows/ci.yml` runs the checks on each push and pull request: type checks, lint,
@@ -42,7 +50,7 @@ newer than `0.79.12`.
 | System | Files |
 | --- | --- |
 | macOS (Apple silicon) | `CodeBot-<version>-arm64.dmg`, `CodeBot-<version>-arm64.zip`, their `.blockmap` files, `latest-mac.yml` |
-| Windows (x64) | `CodeBot-<version>-x64.exe`, `CodeBot-<version>-x64.exe.blockmap`, `latest.yml` |
+| Windows (x64) | `CodeBot-<version>-x64.exe` (Tauri NSIS installer, per user), its `.sig`, `latest.yml` (download page), entry `windows-x86_64` in `tauri-latest.json` |
 | Linux (x64) | `CodeBot-<version>-x86_64.AppImage`, `latest-linux.yml` |
 
 Each build contains the remote desktop runtime (Sunshine and Moonlight Web) in
