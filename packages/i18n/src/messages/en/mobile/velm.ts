@@ -1,0 +1,26 @@
+import { defineMessages } from "../../../message";
+
+export const messages = defineMessages("mobile.velm", {
+  "mobile.velm.title": "Velm",
+  "mobile.velm.back": "Back",
+  "mobile.velm.search": "Search boards",
+  "mobile.velm.viewOnly": "View only. Change boards in Velm on your computer.",
+  "mobile.velm.starred": "Starred",
+  "mobile.velm.allBoards": "All boards",
+  "mobile.velm.itemCount": { one: "{count} item", other: "{count} items" },
+  "mobile.velm.changed": "Changed {date}",
+  "mobile.velm.emptyTitle": "No boards",
+  "mobile.velm.emptyBody": "Boards that you make in Velm on your computer show here.",
+  "mobile.velm.noMatches": "No board matches your search.",
+  "mobile.velm.unsupported": "Update CodeBot on this computer to see its Velm boards.",
+  "mobile.velm.disabled": "Velm is off on this computer.",
+  "mobile.velm.stopped": "Velm is not running on this computer.",
+  "mobile.velm.starting": "Velm is starting on this computer. Try again in a moment.",
+  "mobile.velm.failed": "Velm did not start on this computer. Open CodeBot on the computer to see why.",
+  "mobile.velm.loadFailed": "The Velm boards did not load.",
+  "mobile.velm.retry": "Try again",
+  "mobile.velm.refresh": "Refresh",
+  "mobile.velm.boardFailed": "This board did not open.",
+  "mobile.velm.boardEmpty": "This board has no items yet.",
+  "mobile.velm.boardLoading": "Loading the board",
+});
