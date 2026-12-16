@@ -25,6 +25,7 @@ pub mod agents;
 pub mod app_calls;
 pub mod browser;
 pub mod channels;
+pub mod chat_extras;
 pub mod folders;
 pub mod hidden_view;
 pub mod host_borrow;
@@ -386,6 +387,7 @@ impl RouteServices {
             served.insert(member_prefs::FOLDERS_CAPABILITY.to_string());
             served.extend(threads::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.extend(agents::QUEUE_CAPABILITIES.iter().map(|name| (*name).to_string()));
+            served.extend(chat_extras::AGENT_CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
         if let Some(app) = self.app.get() {
             if app.has("projects:list") {
@@ -425,6 +427,7 @@ impl RouteServices {
                 served.insert(slash_commands::CAPABILITY.to_string());
             }
             served.extend(agent_settings::served(app.as_ref()).into_iter().map(str::to_string));
+            served.extend(chat_extras::app_capabilities(app.as_ref()).into_iter().map(str::to_string));
         }
         if self.providers.get().is_some() {
             served.extend(providers::CAPABILITIES.iter().map(|name| (*name).to_string()));
@@ -529,6 +532,11 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = browser::route_browser(request, self.browser.get(), view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) =
+            chat_extras::route_chat_extras(request, self.chat_agents.get(), self.app.get(), view).await?
+        {
             return Ok(Some(answer));
         }
         if let Some(answer) = channels::route_channels(request, self.chat_agents.get(), view).await? {
