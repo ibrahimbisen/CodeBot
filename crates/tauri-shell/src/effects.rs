@@ -52,6 +52,74 @@ pub fn test_open_answer(value: Option<std::ffi::OsString>) -> Value {
     dialogs::open_result(paths)
 }
 
+/// `HTML_BROWSER_COPY_FOLDER`.
+const HTML_BROWSER_COPY_FOLDER: &str = "html-previews";
+/// `HTML_BROWSER_COPY_MAX_AGE_MS`: one day.
+const HTML_BROWSER_COPY_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// `CHAT_HTML_PREVIEW_POLICY` of `@codebot/contracts/chat-preview`.
+const CHAT_HTML_PREVIEW_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; \
+media-src data:; form-action 'none'; base-uri 'none'";
+
+/// `chatHtmlPreviewDocument(html)`.
+pub fn chat_html_preview_document(html: &str) -> String {
+    [
+        "<!doctype html>",
+        "<html><head><meta charset=\"utf-8\">",
+        &format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{CHAT_HTML_PREVIEW_POLICY}\">"),
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+        "<base target=\"_blank\">",
+        "<style>html{color-scheme:light;background:Canvas;color:CanvasText}body{margin:0;padding:12px;font-family:system-ui,sans-serif}</style>",
+        "</head><body>",
+        html,
+        "</body></html>",
+    ]
+    .concat()
+}
+
+/// `HTML_BROWSER_COPY_NAME`: `html-preview-<uuid>.html`.
+fn html_browser_copy_name(name: &str) -> bool {
+    name.strip_prefix("html-preview-")
+        .and_then(|rest| rest.strip_suffix(".html"))
+        .is_some_and(|id| id.len() == 36 && id.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c) || c == '-'))
+}
+
+/// `removeOld()` and the write of `open(html)`: the path of the new copy (mode 600 in a folder of mode 700).
+fn write_html_browser_copy(folder: &Path, document: &str) -> Result<PathBuf, String> {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if let Ok(entries) = std::fs::read_dir(folder) {
+        let now = std::time::SystemTime::now();
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name();
+            if !name.to_str().is_some_and(html_browser_copy_name) {
+                continue;
+            }
+            let old = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|modified| now.duration_since(modified).is_ok_and(|age| age > HTML_BROWSER_COPY_MAX_AGE));
+            if old && let Err(error) = std::fs::remove_file(entry.path()) {
+                tracing::warn!(error = %error.kind(), "An old HTML browser copy was not removed.");
+            }
+        }
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(folder).map_err(|error| error.to_string())?;
+    let file = folder.join(format!("html-preview-{}.html", uuid::Uuid::new_v4()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut out = options.open(&file).map_err(|error| error.to_string())?;
+    out.write_all(document.as_bytes()).map_err(|error| error.to_string())?;
+    Ok(file)
+}
+
 pub struct Effects {
     app: AppHandle,
     links: Arc<Links>,
@@ -152,6 +220,17 @@ impl ShellEffects for Effects {
         let app = self.app.clone();
         let path = path.to_path_buf();
         blocking(move || app.opener().reveal_item_in_dir(path).map_err(|error| error.to_string())).await
+    }
+
+    /// `htmlBrowserCopies.open(html)`: removes the copies older than one day, writes the page into a new private file
+    /// of `<userData>/html-previews` (with the preview's content policy) and opens it in the system's browser.
+    async fn open_html_in_browser(&self, html: &str) -> Result<(), ServiceError> {
+        let folder = crate::user_data_dir(&self.app).join(HTML_BROWSER_COPY_FOLDER);
+        let document = chat_html_preview_document(html);
+        let file = blocking(move || write_html_browser_copy(&folder, &document)).await?;
+        let url = url::Url::from_file_path(&file).map_err(|()| failed("The page copy has no file address."))?;
+        let links = Arc::clone(&self.links);
+        blocking(move || links.open_external(url.as_str())).await
     }
 
     /// `updater.getStatus()` for the diagnostics file.
