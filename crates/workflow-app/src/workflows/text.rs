@@ -93,7 +93,7 @@ const TEXTS: &[(&str, &str)] = &[
     ("error.workflow.outputPathMissing", "Type the path of the file for this output."),
     (
         "error.workflow.outputPathInvalid",
-        "Use a full path, or a path that starts with ~/. The path cannot have .. in it or be in the CodeBot data folder.",
+        "This path is not allowed. Use a full path, or a path that starts with ~/, in your home folder, on an external disk (/Volumes), in iCloud Drive or in a cloud sync folder. It cannot have .. in it, start a name with a dot, be in a Library folder (other than those two), be in an app, be in /tmp, or be in the CodeBot data folder.",
     ),
     ("error.workflow.outputFileFailed", "CodeBot could not write the file. Check the path and the permissions of the folder."),
     ("error.workflow.outputPlaceMissing", "Choose a messaging place for this output."),

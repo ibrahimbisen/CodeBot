@@ -580,6 +580,9 @@ impl MessagingService {
         if !detail.is_empty() {
             lines.push(format!("```\n{detail}\n```"));
         }
+        if approval.owner_only {
+            lines.push(texts::APPROVE_IN_APP.into());
+        }
         let accept = token();
         let decline = token();
         let pending = Arc::new(Mutex::new(PendingApproval {
@@ -593,6 +596,7 @@ impl MessagingService {
             accept: accept.clone(),
             decline: decline.clone(),
             posting: false,
+            owner_only: approval.owner_only,
         }));
         {
             let mut state = self.state();
@@ -619,7 +623,7 @@ impl MessagingService {
                 p.target.clone(),
                 MessageBody {
                     text: p.text.clone(),
-                    buttons: Some(vec![
+                    buttons: (!p.owner_only).then(|| vec![
                         MessageButton {
                             action: ButtonAction::Accept,
                             label: texts::APPROVE.into(),

@@ -1319,6 +1319,11 @@ pub trait AgentService: Send + Sync {
         None
     }
 
+    /// True when only the owner can answer the approval (a chat app cannot). Not ready: false.
+    async fn approval_owner_only(&self, request_id: Value) -> bool {
+        false
+    }
+
     /// The mailbox's `getDelivery(deliveryId)` as the workflows' `delivery` dependency gives it: `{ status, turnId,
     /// error }` of the delivery, or none. Not ready: none.
     async fn workflow_delivery(&self, delivery_id: &str) -> Option<Value> {

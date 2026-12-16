@@ -2,7 +2,8 @@
 //!
 //! The `path` field of the output is an absolute path or a path that starts with `~/`. A path that ends with a slash,
 //! or that is a folder, gets a new file for each run (`<workflow>-<time>.txt`). The path is not a template: text from
-//! a trigger must never choose where a file goes. A path with `..` and a path in the data folder of the app are refused.
+//! a trigger must never choose where a file goes. A path with `..`, a dot-name, an app bundle, a path outside home (except
+//! external disks, iCloud Drive and the cloud sync folders) and a path in the data folder of the app are refused.
 use std::path::{Component, Path, PathBuf};
 
 /// Why a path was refused: the key of the error text.
@@ -53,26 +54,50 @@ fn resolved(path: &Path) -> PathBuf {
     }
 }
 
+/// The names of the parts of a path below a place, refused when one is a dot-name or an app bundle.
+fn clean_below(parts: &[String]) -> bool {
+    parts.iter().all(|name| !name.starts_with('.') && !name.ends_with(".app"))
+}
+
 /// A file may be written only inside the home folder of the person, after symbolic links are followed. Dot-files and
-/// dot-folders (`.zshrc`, `.ssh`), `Library`, app bundles and the data folder of the app are refused.
+/// dot-folders (`.zshrc`, `.ssh`), `Library`, app bundles and the data folder of the app are refused. Three places are
+/// allowed on purpose: external disks (`/Volumes/<disk>/...`), iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs`)
+/// and the folders of cloud sync apps (`~/Library/CloudStorage/<app>/...`). The dot and app rules hold there too.
 fn allowed_place(path: &Path, home: Option<&Path>, data_folder: &Path) -> Result<(), PathProblem> {
+    let (real, real_data) = (resolved(path), resolved(data_folder));
+    if real.starts_with(&real_data) {
+        return Err(PathProblem::Invalid);
+    }
+    let names = |inside: &Path| -> Option<Vec<String>> {
+        inside
+            .components()
+            .map(|part| match part {
+                Component::Normal(name) => Some(name.to_string_lossy().to_lowercase()),
+                _ => None,
+            })
+            .collect()
+    };
+    // An external disk: `/Volumes/<disk>/<file>`. The disk name and the path are read after links are followed, so the
+    // start disk (`/Volumes/Macintosh HD` is a link to `/`) does not open the whole system.
+    if let Ok(inside) = real.strip_prefix(resolved(Path::new("/Volumes"))) {
+        let parts = names(inside).ok_or(PathProblem::Invalid)?;
+        return if parts.len() >= 2 && clean_below(&parts) { Ok(()) } else { Err(PathProblem::Invalid) };
+    }
     let home = home.ok_or(PathProblem::Invalid)?;
-    let (real, real_home) = (resolved(path), resolved(home));
-    if real.starts_with(resolved(data_folder)) {
+    let inside = real.strip_prefix(resolved(home)).map_err(|_| PathProblem::Invalid)?;
+    let parts = names(inside).ok_or(PathProblem::Invalid)?;
+    if parts.is_empty() {
         return Err(PathProblem::Invalid);
     }
-    let inside = real.strip_prefix(&real_home).map_err(|_| PathProblem::Invalid)?;
-    for (index, part) in inside.components().enumerate() {
-        let Component::Normal(name) = part else { return Err(PathProblem::Invalid) };
-        let name = name.to_string_lossy().to_lowercase();
-        if name.starts_with('.') || name.ends_with(".app") || (index == 0 && name == "library") {
-            return Err(PathProblem::Invalid);
-        }
-    }
-    if inside.as_os_str().is_empty() {
-        return Err(PathProblem::Invalid);
-    }
-    Ok(())
+    let below = match parts.as_slice() {
+        [library, rest @ ..] if library == "library" => match rest {
+            [documents, icloud, below @ ..] if documents == "mobile documents" && icloud == "com~apple~clouddocs" && !below.is_empty() => below,
+            [storage, _app, below @ ..] if storage == "cloudstorage" && !below.is_empty() => below,
+            _ => return Err(PathProblem::Invalid),
+        },
+        all => all,
+    };
+    if clean_below(below) { Ok(()) } else { Err(PathProblem::Invalid) }
 }
 
 /// The file to write: `raw` as the person typed it, the folder the app keeps its data in, the workflow title and the
@@ -98,15 +123,17 @@ pub fn target(raw: &str, home: Option<&Path>, data_folder: &Path, title: &str, i
     if expanded.starts_with(data_folder) {
         return Err(PathProblem::Invalid);
     }
-    allowed_place(&expanded, home, data_folder)?;
-    if is_folder_name || expanded.is_dir() {
+    let file = if is_folder_name || expanded.is_dir() {
         let time: String = iso_time.chars().take_while(|c| *c != '.').map(|c| if c == ':' { '-' } else { c }).collect();
-        return Ok(expanded.join(format!("{}-{time}.txt", file_stem(title))));
-    }
-    if expanded.file_name().is_none() {
+        expanded.join(format!("{}-{time}.txt", file_stem(title)))
+    } else if expanded.file_name().is_none() {
         return Err(PathProblem::Invalid);
-    }
-    Ok(expanded)
+    } else {
+        expanded
+    };
+    // The place is checked for the file itself, so a new file in the root of a disk or a sync folder is fine.
+    allowed_place(&file, home, data_folder)?;
+    Ok(file)
 }
 
 /// The target for the app: `~` is the home folder of the person.
@@ -161,11 +188,39 @@ mod tests {
     fn a_path_outside_home_is_refused() {
         assert_eq!(go("/tmp/out.txt"), Err(PathProblem::Invalid));
         assert_eq!(go("/etc/hosts"), Err(PathProblem::Invalid));
+        assert_eq!(go("/private/tmp/out.txt"), Err(PathProblem::Invalid));
     }
 
     #[test]
     fn dot_files_and_system_places_are_refused() {
         for raw in ["~/.zshrc", "~/.ssh/authorized_keys", "~/notes/.hidden", "~/Library/LaunchAgents/x.plist", "~/library/x", "~/Apps/My.app/x"] {
+            assert_eq!(go(raw), Err(PathProblem::Invalid), "{raw}");
+        }
+    }
+
+    #[test]
+    fn disks_and_cloud_folders_are_allowed_but_not_their_dot_files() {
+        assert!(go("~/Library/CloudStorage/Dropbox/").is_ok());
+        assert!(go("/Volumes/Backup/").is_ok());
+        for raw in [
+            "~/Library/Mobile Documents/com~apple~CloudDocs/out.txt",
+            "~/Library/CloudStorage/Dropbox/notes/out.txt",
+            "~/Library/CloudStorage/CloudSync-Work/out.txt",
+        ] {
+            assert_eq!(go(raw), Ok(PathBuf::from(raw.replacen('~', "/home/me", 1))), "{raw}");
+        }
+        for raw in [
+            "~/Library/Mobile Documents/com~apple~CloudDocs",
+            "~/Library/Mobile Documents/com~apple~CloudDocs/.hidden",
+            "~/Library/Mobile Documents/com~apple~Notes/x.txt",
+            "~/Library/CloudStorage/Dropbox",
+            "~/Library/CloudStorage/Dropbox/.config/x",
+            "~/Library/CloudStorage/Dropbox/My.app/x",
+            "~/Library/Preferences/x.plist",
+            "/Volumes/Disk/.ssh/x",
+            "/Volumes/Disk",
+            "/Volumes/Disk/My.app/x",
+        ] {
             assert_eq!(go(raw), Err(PathProblem::Invalid), "{raw}");
         }
     }

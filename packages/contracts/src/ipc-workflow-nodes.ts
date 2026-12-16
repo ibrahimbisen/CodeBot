@@ -97,7 +97,7 @@ const WORKFLOW_NODE_REGISTRY: Readonly<Record<WorkflowNodeKind, WorkflowNodeSpec
     question: TEMPLATE,
   },
   output: {
-    target: { runtime: true, values: WORKFLOW_OUTPUT_TARGETS, admin: [...CHAT_APPS, "chat-channel"] },
+    target: { runtime: true, values: WORKFLOW_OUTPUT_TARGETS, admin: [...CHAT_APPS, "chat-channel", "file"] },
     connectionId: CONNECTION,
     placeId: PLACE,
     channelId: { runtime: true, id: "channel" },

@@ -49,8 +49,13 @@ const SUBSCRIPTION_MEDIA_AT_ONCE: usize = 2;
 const GITHUB_CHAIN_RUNS: f64 = 3.0;
 /// `GITHUB_CHAIN_WINDOW_MS`.
 const GITHUB_CHAIN_WINDOW_MS: i64 = 10 * 60_000;
-/// Message trigger starts of one workflow that are allowed in `GITHUB_CHAIN_WINDOW_MS` (a loop stops after this many).
-const MESSAGE_CHAIN_RUNS: usize = 3;
+/// Safety net only: Message trigger starts of one workflow that are allowed in `GITHUB_CHAIN_WINDOW_MS`. It is far above
+/// what a person writes. A start over it is logged and shown as a notice, never dropped without a sign.
+const MESSAGE_CHAIN_RUNS: usize = 60;
+/// How many workflows a message may pass through (workflow run, agent, message, workflow run, ...) before it stops.
+const MESSAGE_ORIGIN_DEPTH: usize = 4;
+/// Most runs whose message lineage is kept in memory.
+const LINEAGE_LIMIT: usize = 2_000;
 /// `INPUT_LIMITS.attachments`.
 const ATTACHMENT_LIMIT: usize = 10;
 /// `INPUT_LIMITS.accountName`.
@@ -137,6 +142,8 @@ pub(super) struct Engine {
     subscription: Mutex<Option<Subscription>>,
     /// The times (ms) of the last Message trigger starts of each workflow, for the chain limit.
     message_starts: Mutex<HashMap<String, Vec<i64>>>,
+    /// Run id -> the workflow ids that a Message trigger run came through (the origin of its message first).
+    run_lineage: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl Engine {
@@ -150,6 +157,25 @@ impl Engine {
         }
         times.push(now);
         false
+    }
+
+    /// The workflows that a message came through: the workflow of its origin, then those of the run that made it.
+    fn message_lineage(&self, origin: &Value) -> Vec<String> {
+        let Some(workflow_id) = origin["workflowId"].as_str().filter(|id| !id.is_empty()) else { return Vec::new() };
+        let mut lineage = vec![workflow_id.to_owned()];
+        if let Some(run_id) = origin["runId"].as_str() {
+            let known = self.run_lineage.lock().unwrap_or_else(PoisonError::into_inner);
+            lineage.extend(known.get(run_id).into_iter().flatten().cloned());
+        }
+        lineage
+    }
+
+    fn remember_lineage(&self, run_id: &str, lineage: Vec<String>) {
+        let mut known = self.run_lineage.lock().unwrap_or_else(PoisonError::into_inner);
+        if known.len() >= LINEAGE_LIMIT {
+            known.clear();
+        }
+        known.insert(run_id.to_owned(), lineage);
     }
 }
 
@@ -168,6 +194,7 @@ impl Default for Engine {
             runtime: OnceLock::new(),
             subscription: Mutex::new(None),
             message_starts: Mutex::default(),
+            run_lineage: Mutex::default(),
         }
     }
 }
@@ -1936,6 +1963,8 @@ impl Workflows {
         let channel_id = message["channelId"].as_str().filter(|id| !id.is_empty());
         let message_id = message["messageId"].as_str().unwrap_or_default();
         let body: String = message["text"].as_str().unwrap_or_default().chars().take(MESSAGE_TRIGGER_TEXT_LIMIT).collect();
+        // A message that a workflow run made (an agent of the run wrote it) has an origin; a person's message has none.
+        let lineage = self.engine.message_lineage(&message["origin"]);
         let lower = js::lower(&body);
         let listed = match self.list_with_graphs().await {
             Ok(listed) => listed,
@@ -1967,13 +1996,29 @@ impl Workflows {
             }
         }
         for (workflow_id, node_id) in starts {
-            if let Err(failure) = self.start_from_message(&workflow_id, &node_id, message_id, &body).await {
+            if let Err(failure) = self.start_from_message(&workflow_id, &node_id, message_id, &body, &lineage).await {
                 tracing::warn!(workflow_id = %workflow_id, node_id = %node_id, cause = %failure.message, "A message did not start a workflow run.");
             }
         }
     }
 
-    async fn start_from_message(self: &Arc<Self>, workflow_id: &str, node_id: &str, message_id: &str, body: &str) -> Outcome<()> {
+    async fn start_from_message(
+        self: &Arc<Self>,
+        workflow_id: &str,
+        node_id: &str,
+        message_id: &str,
+        body: &str,
+        lineage: &[String],
+    ) -> Outcome<()> {
+        // A workflow never starts from a message that its own runs made, also through other workflows.
+        if lineage.iter().any(|id| id == workflow_id) {
+            tracing::info!(workflow_id = %workflow_id, "A message made by a run of this workflow did not start it again (loop guard).");
+            return Ok(());
+        }
+        if lineage.len() >= MESSAGE_ORIGIN_DEPTH {
+            tracing::warn!(workflow_id = %workflow_id, depth = lineage.len(), "A message passed through too many workflows; it did not start a run (loop guard).");
+            return Ok(());
+        }
         let _turn = self.lock.lock().await;
         let id = workflow_id.to_owned();
         let Some(detail) = self.blocking(move |this, db| this.with_store(db, |store| store.detail(&id))).await? else {
@@ -1989,7 +2034,18 @@ impl Workflows {
             return Ok(());
         }
         if self.engine.message_chain_too_long(workflow_id, js::now_ms()) {
-            tracing::warn!(workflow_id = %workflow_id, "A Message trigger started too often; the message was skipped (loop limit).");
+            tracing::warn!(workflow_id = %workflow_id, "A Message trigger started too often; the message was skipped (safety limit).");
+            let title = {
+                let id = workflow_id.to_owned();
+                self.blocking(move |this, db| Ok(this.title_of(db, &id))).await?
+            };
+            self.notify(json!({
+                "kind": "output", "workflowId": workflow_id, "workflowTitle": title,
+                "text": format!(
+                    "A message did not start this workflow: it already started {MESSAGE_CHAIN_RUNS} times in 10 minutes from messages. \
+                     Check that it does not message itself."
+                ),
+            }));
             return Ok(());
         }
         let origin = Origin {
@@ -1999,7 +2055,10 @@ impl Workflows {
             idempotency_key: format!("message:{node_id}:{message_id}"),
             payload: Some(body.to_owned()),
         };
-        self.begin(detail, Some(trigger), origin, Box::new(|_, _| Vec::new())).await?;
+        let (run, created) = self.begin(detail, Some(trigger), origin, Box::new(|_, _| Vec::new())).await?;
+        if created && !lineage.is_empty() {
+            self.engine.remember_lineage(&run.id, lineage.to_vec());
+        }
         Ok(())
     }
 
@@ -2387,14 +2446,23 @@ mod tests {
     }
 
     #[test]
-    fn message_chain_stops_after_three_starts_in_the_window() {
+    fn message_chain_stops_only_far_above_a_persons_rate() {
         let engine = Engine::default();
-        assert!(!engine.message_chain_too_long("w", 0));
-        assert!(!engine.message_chain_too_long("w", 1));
-        assert!(!engine.message_chain_too_long("w", 2));
-        assert!(engine.message_chain_too_long("w", 3));
+        for at in 0..MESSAGE_CHAIN_RUNS as i64 {
+            assert!(!engine.message_chain_too_long("w", at));
+        }
+        assert!(engine.message_chain_too_long("w", 100));
         assert!(!engine.message_chain_too_long("other", 3));
         assert!(!engine.message_chain_too_long("w", GITHUB_CHAIN_WINDOW_MS + 10));
+    }
+
+    #[test]
+    fn a_message_lineage_follows_the_runs_it_came_through() {
+        let engine = Engine::default();
+        assert!(engine.message_lineage(&Value::Null).is_empty());
+        assert_eq!(engine.message_lineage(&json!({ "workflowId": "a", "runId": "r1" })), vec!["a"]);
+        engine.remember_lineage("r2", vec!["a".into()]);
+        assert_eq!(engine.message_lineage(&json!({ "workflowId": "b", "runId": "r2" })), vec!["b", "a"]);
     }
 
     #[test]

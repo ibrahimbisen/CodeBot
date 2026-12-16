@@ -170,6 +170,9 @@ pub struct Approval {
     pub cwd: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
+    /// Only the owner may answer (a chat app never can): the post has a text and no buttons.
+    #[serde(default)]
+    pub owner_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

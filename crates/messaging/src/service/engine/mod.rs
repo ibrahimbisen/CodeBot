@@ -234,6 +234,8 @@ pub(crate) struct PendingApproval {
     pub(crate) accept: String,
     pub(crate) decline: String,
     pub(crate) posting: bool,
+    /// Only the owner can answer, in the app: the post has no buttons.
+    pub(crate) owner_only: bool,
 }
 
 struct Chain {

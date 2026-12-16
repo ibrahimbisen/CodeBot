@@ -140,6 +140,15 @@ impl Bindings {
         self.services.agents().approval_execution_thread_id(request_id.clone()).await
     }
 
+    /// True when only the owner can answer the approval: a chat answer is refused, so the post has no buttons.
+    pub(crate) async fn approval_owner_only(&self, request_id: &Value) -> bool {
+        #[cfg(test)]
+        if let Some(answer) = self.test.threads("approvalOwnerOnly", request_id) {
+            return answer.ok().and_then(|owner| owner.as_bool()).unwrap_or(false);
+        }
+        self.services.agents().approval_owner_only(request_id.clone()).await
+    }
+
     /// A call of the agent service's messaging threads (`service.messaging`): `receive`, `stop`, `mention`,
     /// `received`, `isPending`, `runningOrigin`, `teammateRequest`, `awaitsTeammate` or `noteUndelivered`, with the
     /// arguments as one JSON object (the names of `codebot_messaging::service::bridge`). Not in the registry yet: not

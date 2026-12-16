@@ -36,7 +36,11 @@ impl HostEnv {
                 .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                 .unwrap_or_default();
             let message_id = receipt.get("messageId").and_then(Value::as_str).unwrap_or_default();
-            self.host.message_received(&recipients, None, message_id, input.get("text").and_then(Value::as_str).unwrap_or_default());
+            let origin = input.get("origin").filter(|origin| origin.is_object());
+            if let Some(origin) = origin {
+                crate::host::remember_message_origin(message_id, origin);
+            }
+            self.host.message_received(&recipients, None, message_id, input.get("text").and_then(Value::as_str).unwrap_or_default(), origin);
         }
         Ok(receipt)
     }

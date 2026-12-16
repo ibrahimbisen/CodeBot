@@ -308,6 +308,15 @@ export const messages = defineMessages("workflow", {
   "workflow.output.target.file": "File",
   "workflow.output.target.notify": "Notification",
   "workflow.output.path": "File path",
+  "workflow.output.pathRefused.relative": "This path is not allowed. Start it with ~/ or with a full path.",
+  "workflow.output.pathRefused.parent": "This path is not allowed. It cannot have .. in it.",
+  "workflow.output.pathRefused.dot":
+    "This path is not allowed. A file or folder whose name starts with a dot is refused.",
+  "workflow.output.pathRefused.app": "This path is not allowed. A file cannot go inside an app (.app).",
+  "workflow.output.pathRefused.library":
+    "This path is not allowed. The Library folder is refused, except iCloud Drive and the Cloud Sync folders.",
+  "workflow.output.pathRefused.outside":
+    "This path is not allowed. Use your home folder (~/), an external disk (/Volumes), iCloud Drive or a Cloud Sync folder.",
   "workflow.output.pathPlaceholder": "~/Documents/ or ~/notes/result.txt",
   "workflow.output.sendTo": "Send to",
   "workflow.output.target.github": "GitHub",

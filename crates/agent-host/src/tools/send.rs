@@ -209,6 +209,11 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
     if let Some(origin) = messaging_return {
         input.insert("messagingReturn".into(), origin);
     }
+    // A message that the agent writes while it works for a workflow run carries the run, so a Message trigger
+    // never starts the same workflow again (also through other agents and workflows).
+    if let Some(origin) = crate::host::turn_origin(&turn_deliveries) {
+        input.insert("origin".into(), origin);
+    }
     if let Some(task) = sender_task_id {
         input.insert("senderTaskId".into(), json!(task));
     }

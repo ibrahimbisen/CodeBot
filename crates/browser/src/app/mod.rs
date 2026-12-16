@@ -48,6 +48,9 @@ pub struct WindowMetrics {
 pub trait AppShell: Send + Sync + 'static {
     /// `browser:display-state-event` to every window.
     fn display_state(&self, state: Value);
+    /// The agents' browser sessions changed (`browser-control-changed`): the local windows show the "agent uses this
+    /// tab" mark from it. The default does nothing (tests).
+    fn control_state(&self, _state: Value) {}
     /// `browser:live-view-event` (not a frame) to the window `owner`.
     fn live_view(&self, owner: &str, event: Value);
     /// A frame of `browser:live-view-event` to the window `owner`.
@@ -364,6 +367,8 @@ pub struct BrowserApp {
     room_lock: tokio::sync::Mutex<()>,
     /// The agent tool calls that run now (`getControlState().sessions`).
     calls: Mutex<Vec<agent_tabs::ActiveCall>>,
+    /// The turns that used the browser and have not ended: each is one session of `getControlState`.
+    held_turns: Mutex<Vec<agent_tabs::HeldTurn>>,
     /// Wakes the agent calls that wait for the person to give a tab back.
     control_released: tokio::sync::Notify,
     /// The secure inputs that the agents prepared and have not used yet, by handle.
@@ -472,6 +477,7 @@ impl BrowserApp {
                 closed_notes: Mutex::default(),
                 room_lock: tokio::sync::Mutex::new(()),
                 calls: Mutex::new(Vec::new()),
+                held_turns: Mutex::new(Vec::new()),
                 control_released: tokio::sync::Notify::new(),
                 secrets: Default::default(),
                 rt,
@@ -735,7 +741,7 @@ impl BrowserApp {
 
     /// `getControlState`: the agents' running browser actions.
     pub fn control_state(&self) -> Value {
-        json!({"sessions": agent_tabs::sessions_json(&lock(&self.calls))})
+        json!({"sessions": agent_tabs::sessions_json(&lock(&self.held_turns), &lock(&self.calls))})
     }
 
     /// `#emitChanged`: `browser:display-state-event` to every window. `privateTabIds` is for the Team API only; the
@@ -747,6 +753,7 @@ impl BrowserApp {
             json!({"tabs": self.list_with(&s), "activeTabId": s.active, "privateTabIds": private})
         };
         self.shell.display_state(state);
+        self.shell.control_state(self.control_state());
     }
 
     /// `#applyAttachedView`: the tab in the panel and its size for the live pane.

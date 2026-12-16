@@ -165,6 +165,12 @@ impl AppShell for Side {
         let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
     }
 
+    fn control_state(&self, state: Value) {
+        // The Team API peers get it from the display state callback; the local windows get it as an agent event.
+        let event = json!({ "serverId": "local", "event": { "type": "browser-control-changed", "state": state } });
+        let _ = shell::emit_to_all_windows(&self.0.app, "agent:event", event);
+    }
+
     fn live_view(&self, owner: &str, event: Value) {
         if !self.0.send(owner, live_view_message(&event, &[])) {
             let _ = self.0.app.emit_to(owner, shell::IPC_EVENT, json!({"channel": LIVE_VIEW_EVENT, "value": event}));

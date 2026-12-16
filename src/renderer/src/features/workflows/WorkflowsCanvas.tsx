@@ -246,6 +246,8 @@ export function WorkflowsCanvas(props: {
     const outputs = [
       ...WORKFLOW_FEATURES_V1.outputs.filter((output) => output !== "channel" || workflows.places().length > 0),
       ...(props.admin && workflows.channels().length > 0 ? (["chat-channel"] as const) : []),
+      // A File output writes to this computer; the host lets only an admin add one.
+      ...(props.admin ? (["file"] as const) : []),
     ];
     const added = [
       ...(github ? (["github"] as const) : []),

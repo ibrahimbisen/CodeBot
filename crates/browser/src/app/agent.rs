@@ -732,9 +732,5 @@ impl BrowserApp {
         }
     }
 
-    /// `endControl(threadId, turnId)`: this app keeps no browser control per turn yet.
-    /// A call holds its tabs while it runs (`calls`), and a running turn holds them through `running_agent_threads`,
-    /// so there is nothing to end here.
-    pub fn end_agent_control(&self, _thread_id: &str, _turn_id: &str) {}
 }
 

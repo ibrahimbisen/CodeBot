@@ -1,5 +1,5 @@
 import type { AppTranslate } from "@codebot/i18n";
-import { Bell, Button, CircleCheck, FileText, Hash, Play, Send, Skeleton } from "@codebot/ui";
+import { Bell, Button, CircleCheck, FileText, Hash, Play, Send, Skeleton, TriangleAlert } from "@codebot/ui";
 import { Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { AnswerProblems } from "./workflow-answer-parts";
@@ -19,6 +19,7 @@ import {
   useStepRun,
   useTextField,
 } from "./workflow-node-parts";
+import { outputPathProblem } from "./workflow-output-path";
 import { InputRow, OutputChannelRow, SettingRow, SettingRows, SettingsFoot, StaticRow } from "./workflow-setting-rows";
 import { SLACK_OUTPUT_DEFAULTS, SlackIcon, SlackOutputRows } from "./workflow-slack-parts";
 import { TELEGRAM_OUTPUT_DEFAULTS, TelegramIcon, TelegramOutputRows } from "./workflow-telegram-parts";
@@ -181,6 +182,14 @@ export function OutputNode(props: {
             disabled={locked()}
             onChange={setPath}
           />
+          <Show when={outputPathProblem(path())}>
+            {(problem) => (
+              <p class="wfn-alert" data-tone="warning">
+                <TriangleAlert aria-hidden="true" />
+                <span class="wfn-alert-text">{t(`workflow.output.pathRefused.${problem()}`)}</span>
+              </p>
+            )}
+          </Show>
         </Show>
         <Show when={target() === "notify"}>
           <InputRow

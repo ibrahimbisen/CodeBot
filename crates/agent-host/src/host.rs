@@ -815,10 +815,48 @@ pub const FAILURE_EVENT: &str = "failure";
 /// person). The workflows with a Message trigger start on it.
 pub const MESSAGE_EVENT: &str = "message-received";
 
+/// Origins of recent messages that an agent sent while it worked for a workflow run: message id -> `{ workflowId, runId }`.
+/// A later message that the receiver sends in answer keeps the origin, so a loop through agents is still found.
+static MESSAGE_ORIGINS: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
+const MESSAGE_ORIGIN_LIMIT: usize = 1_000;
+
+/// Remembers the origin of a message.
+pub fn remember_message_origin(message_id: &str, origin: &Value) {
+    let mut known = MESSAGE_ORIGINS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if known.len() >= MESSAGE_ORIGIN_LIMIT {
+        known.remove(0);
+    }
+    known.push((message_id.to_owned(), origin.clone()));
+}
+
+/// The origin of a message, if a workflow run made it.
+pub fn message_origin(message_id: &str) -> Option<Value> {
+    let known = MESSAGE_ORIGINS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    known.iter().rev().find(|(id, _)| id == message_id).map(|(_, origin)| origin.clone())
+}
+
+/// The origin of the work of an agent turn, from the deliveries of the turn: the run of a workflow that handed the
+/// work over, or the origin of a message that came from such a run.
+pub fn turn_origin(deliveries: &[Value]) -> Option<Value> {
+    deliveries.iter().find_map(|context| {
+        let delivery = context.get("delivery")?;
+        let sender = delivery.get("sender")?;
+        if sender.get("kind").and_then(Value::as_str) == Some("routine") {
+            let (workflow, run) = (sender.get("routineId")?.as_str()?, sender.get("runId")?.as_str()?);
+            return Some(json!({ "workflowId": workflow, "runId": run }));
+        }
+        message_origin(delivery.get("messageId")?.as_str()?)
+    })
+}
+
 impl AgentHost {
-    /// Tells the listeners that a message came: to `agent_ids`, or to the channel `channel_id`.
-    pub fn message_received(&self, agent_ids: &[String], channel_id: Option<&str>, message_id: &str, text: &str) {
-        let event = json!({ "agentIds": agent_ids, "channelId": channel_id, "messageId": message_id, "text": text });
+    /// Tells the listeners that a message came: to `agent_ids`, or to the channel `channel_id`. `origin` is
+    /// `{ workflowId, runId }` when a workflow run made the message (a person's message has none).
+    pub fn message_received(&self, agent_ids: &[String], channel_id: Option<&str>, message_id: &str, text: &str, origin: Option<&Value>) {
+        let event = json!({
+            "agentIds": agent_ids, "channelId": channel_id, "messageId": message_id, "text": text,
+            "origin": origin.cloned().unwrap_or(Value::Null),
+        });
         self.config.services.agent_events().publish(MESSAGE_EVENT, &json!([event]));
     }
 }
@@ -900,5 +938,21 @@ async fn send_agent_events(mut sent: tokio::sync::mpsc::UnboundedReceiver<Value>
         if let Some(target) = target {
             target.emit(AGENT_EVENT, payload).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn the_origin_of_a_turn_is_the_workflow_run_or_a_message_that_a_run_made() {
+        let routine = json!({ "delivery": { "messageId": "m1", "sender": { "kind": "routine", "routineId": "w", "runId": "r" } } });
+        assert_eq!(turn_origin(&[routine]), Some(json!({ "workflowId": "w", "runId": "r" })));
+        let person = json!({ "delivery": { "messageId": "m-person", "sender": { "kind": "user" } } });
+        assert_eq!(turn_origin(&[person]), None);
+        remember_message_origin("m-agent", &json!({ "workflowId": "w2", "runId": "r2" }));
+        let agent = json!({ "delivery": { "messageId": "m-agent", "sender": { "kind": "agent", "agentId": "a" } } });
+        assert_eq!(turn_origin(&[agent]), Some(json!({ "workflowId": "w2", "runId": "r2" })));
     }
 }

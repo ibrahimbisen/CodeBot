@@ -91,6 +91,21 @@ pub(super) struct ActiveCall {
     started_at: String,
 }
 
+/// A turn that used the browser: it holds its mark ("the agent uses this tab") until the turn ends, also between calls.
+pub(super) struct HeldTurn {
+    thread_id: String,
+    turn_id: String,
+    /// The last call of the turn.
+    call_id: u64,
+    tab_id: Option<String>,
+    tool: String,
+    started_at: String,
+    started_ms: u64,
+}
+
+/// A held turn with no call that is older than this, and whose thread runs no turn, is a leftover.
+const HELD_LEFTOVER_MS: u64 = 60_000;
+
 /// The call ends (and the tabs are free) when this drops.
 pub(super) struct CallGuard {
     app: std::sync::Arc<BrowserApp>,
@@ -128,15 +143,19 @@ fn action_of(tool: &str) -> (&'static str, Option<&'static str>) {
     }
 }
 
-/// `BrowserControlState.sessions` of the running calls.
-pub(super) fn sessions_json(calls: &[ActiveCall]) -> Vec<Value> {
-    calls
-        .iter()
-        .map(|c| {
-            let (action, detail) = action_of(&c.tool);
+/// `BrowserControlState.sessions`: one per turn that used the browser (`controlSessionId` = `<thread>:<turn>`), from its
+/// first call until the turn ends. It is `acting` while a call of the turn runs, else `waiting`.
+pub(super) fn sessions_json(held: &[HeldTurn], calls: &[ActiveCall]) -> Vec<Value> {
+    held.iter()
+        .map(|turn| {
+            let running = calls.iter().rev().find(|c| c.thread_id == turn.thread_id && c.turn_id == turn.turn_id);
+            let (action, detail) = action_of(running.map_or(&turn.tool, |c| &c.tool));
+            let tab_id = running.map_or(&turn.tab_id, |c| &c.tab_id);
+            let call_id = running.map_or(turn.call_id, |c| c.id);
             let mut v = serde_json::json!({
-                "id": format!("call-{}", c.id), "threadId": c.thread_id, "turnId": c.turn_id, "callId": format!("call-{}", c.id),
-                "tabId": c.tab_id, "action": action, "phase": "acting", "startedAt": c.started_at,
+                "id": format!("{}:{}", turn.thread_id, turn.turn_id), "threadId": turn.thread_id, "turnId": turn.turn_id,
+                "callId": format!("call-{call_id}"), "tabId": tab_id, "action": action,
+                "phase": if running.is_some() { "acting" } else { "waiting" }, "startedAt": turn.started_at,
             });
             if let Some(d) = detail {
                 v["detailAction"] = serde_json::json!(d);
@@ -210,7 +229,9 @@ impl BrowserApp {
     /// The tabs that agents hold now: the tabs of the threads with a running turn and of the running calls.
     async fn control_sessions(&self) -> Vec<ControlSession> {
         let mut sessions = call_sessions(&lock(&self.calls));
-        sessions.extend(self.shell.running_agent_threads().await.into_iter().map(|thread_id| ControlSession { tab_id: None, thread_id }));
+        let running = self.shell.running_agent_threads().await;
+        self.drop_leftover_turns(&running);
+        sessions.extend(running.into_iter().map(|thread_id| ControlSession { tab_id: None, thread_id }));
         sessions
     }
 
@@ -222,16 +243,69 @@ impl BrowserApp {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        let tab_id = call.args.get("tabId").and_then(Value::as_str).map(str::to_string);
         lock(&self.calls).push(ActiveCall {
             id,
             thread_id: call.thread_id.clone(),
             turn_id: call.turn_id.clone(),
-            tab_id: call.args.get("tabId").and_then(Value::as_str).map(str::to_string),
+            tab_id: tab_id.clone(),
             tool: call.tool.clone(),
             started_at: iso_time(started_at),
         });
+        {
+            let mut held = lock(&self.held_turns);
+            match held.iter_mut().find(|t| t.thread_id == call.thread_id && t.turn_id == call.turn_id) {
+                Some(turn) => {
+                    turn.call_id = id;
+                    turn.tab_id = tab_id;
+                    turn.tool = call.tool.clone();
+                }
+                None => held.push(HeldTurn {
+                    thread_id: call.thread_id.clone(),
+                    turn_id: call.turn_id.clone(),
+                    call_id: id,
+                    tab_id,
+                    tool: call.tool.clone(),
+                    started_at: iso_time(started_at),
+                    started_ms: started_at,
+                }),
+            }
+        }
         self.emit_changed();
         CallGuard { app: self.clone(), id }
+    }
+
+    /// `endControl(threadId, turnId)`: the turn ended, so its mark goes.
+    pub fn end_agent_control(&self, thread_id: &str, turn_id: &str) {
+        let before = {
+            let mut held = lock(&self.held_turns);
+            let before = held.len();
+            held.retain(|t| !(t.thread_id == thread_id && t.turn_id == turn_id));
+            before != held.len()
+        };
+        if before {
+            self.emit_changed();
+        }
+    }
+
+    /// Drops the turns that ended without an `end_agent_control` (a crash): no call, and the thread runs no turn.
+    fn drop_leftover_turns(&self, running: &[String]) {
+        let now = super::now_ms();
+        let calls = lock(&self.calls);
+        let changed = {
+            let mut held = lock(&self.held_turns);
+            let before = held.len();
+            held.retain(|t| {
+                calls.iter().any(|c| c.thread_id == t.thread_id && c.turn_id == t.turn_id)
+                    || running.contains(&t.thread_id)
+                    || now.saturating_sub(t.started_ms) < HELD_LEFTOVER_MS
+            });
+            before != held.len()
+        };
+        drop(calls);
+        if changed {
+            self.emit_changed();
+        }
     }
 
     async fn close_noted(&self, chosen: Vec<(String, ClosedReason)>) {
@@ -374,5 +448,24 @@ mod tests {
     #[test]
     fn the_time_is_iso() {
         assert_eq!(iso_time(1_781_000_000_123), "2026-06-09T10:13:20.123Z");
+    }
+
+    #[test]
+    fn a_turn_holds_its_session_between_calls() {
+        let held = [HeldTurn {
+            thread_id: "t".into(),
+            turn_id: "u".into(),
+            call_id: 3,
+            tab_id: Some("tab".into()),
+            tool: "click".into(),
+            started_at: "2026-12-16T10:00:00.000Z".into(),
+            started_ms: 0,
+        }];
+        let waiting = sessions_json(&held, &[]);
+        assert_eq!((waiting[0]["id"].as_str(), waiting[0]["phase"].as_str(), waiting[0]["tabId"].as_str()), (Some("t:u"), Some("waiting"), Some("tab")));
+        let call = ActiveCall { id: 4, thread_id: "t".into(), turn_id: "u".into(), tab_id: Some("other".into()), tool: "type".into(), started_at: "x".into() };
+        let acting = sessions_json(&held, &[call]);
+        assert_eq!((acting[0]["phase"].as_str(), acting[0]["tabId"].as_str(), acting[0]["action"].as_str()), (Some("acting"), Some("other"), Some("type")));
+        assert_eq!(acting[0]["startedAt"], "2026-12-16T10:00:00.000Z");
     }
 }

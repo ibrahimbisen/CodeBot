@@ -250,6 +250,11 @@ impl ApprovalRegistry {
             .map(|i| self.approvals[i].execution_thread_id.clone())
     }
 
+    /// Only the owner may answer this request (a chat app answers as a non-owner, so it cannot).
+    pub fn approval_owner_only(&self, request_id: &Value) -> bool {
+        self.find(request_id).is_some_and(|i| self.approvals[i].owner_only)
+    }
+
     /// `localAttention(agentId)` with no prompts and no takeovers: `{ prompts: [], approvals, browserTakeovers: [] }`.
     pub fn local_attention(&mut self, ports: &mut dyn ApprovalPorts, agent_id: &str) -> Value {
         let mut approvals = Vec::new();

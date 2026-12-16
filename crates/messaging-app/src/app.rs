@@ -399,7 +399,7 @@ impl MessagingApp {
             Some("approval") => {
                 let Some(raw) = event.get("approval").cloned() else { return };
                 let thread_id = raw.get("threadId").and_then(Value::as_str).unwrap_or_default().to_owned();
-                let Ok(approval) = serde_json::from_value::<Approval>(raw) else {
+                let Ok(mut approval) = serde_json::from_value::<Approval>(raw) else {
                     tracing::warn!("An approval of an agent could not be read.");
                     return;
                 };
@@ -408,6 +408,7 @@ impl MessagingApp {
                     let Some(app) = me.upgrade() else { return };
                     let thread =
                         app.bindings.approval_execution_thread_id(&approval.request_id).await.unwrap_or(thread_id);
+                    approval.owner_only = app.bindings.approval_owner_only(&approval.request_id).await;
                     app.engine.approval(approval, thread);
                 });
             }

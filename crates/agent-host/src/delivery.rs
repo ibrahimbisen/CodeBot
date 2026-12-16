@@ -634,7 +634,7 @@ async fn send_user_message(
     host.schedule_drain(&agent_id);
     if !input.welcome {
         let message_id = receipt.get("messageId").and_then(Value::as_str).unwrap_or_default();
-        host.message_received(std::slice::from_ref(&agent_id), None, message_id, &input.text);
+        host.message_received(std::slice::from_ref(&agent_id), None, message_id, &input.text, None);
     }
     Ok(receipt)
 }

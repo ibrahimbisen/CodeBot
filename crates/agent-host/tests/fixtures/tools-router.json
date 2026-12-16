@@ -2095,7 +2095,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}]}"
        }
       ]
      }
@@ -3044,7 +3044,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}]}"
        }
       ]
      }
@@ -4071,7 +4071,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\",\"mcpTools\":\"The tools of your MCP servers are not in this catalog. Find them with the separate tool named exactly tool_search. When you have exec instead, read ALL_TOOLS in an exec cell, where MCP tool names start with mcp__, and call the tool on tools.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}],\"mcpTools\":\"The tools of your MCP servers are not in this catalog. Find them with the separate tool named exactly tool_search. When you have exec instead, read ALL_TOOLS in an exec cell, where MCP tool names start with mcp__, and call the tool on tools.\"}"
        }
       ]
      }
@@ -5202,7 +5202,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}]}"
        }
       ]
      }
@@ -6151,7 +6151,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}]}"
        }
       ]
      }
@@ -7178,7 +7178,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}]}"
        }
       ]
      }
@@ -8309,7 +8309,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}]}"
        }
       ]
      }
@@ -9258,7 +9258,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}]}"
        }
       ]
      }
@@ -10285,7 +10285,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\",\"mcpTools\":\"The tools of your MCP servers are not in this catalog. They are in execute: when one is not listed there, find it with search(...) inside execute and call the path that it returns.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}],\"mcpTools\":\"The tools of your MCP servers are not in this catalog. They are in execute: when one is not listed there, find it with search(...) inside execute and call the path that it returns.\"}"
        }
       ]
      }
@@ -11416,7 +11416,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}]}"
        }
       ]
      }
@@ -12365,7 +12365,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}]}"
        }
       ]
      }
@@ -13392,7 +13392,7 @@
       "contentItems": [
        {
         "type": "inputText",
-        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"}],\"note\":\"No browser tool is in these results. A website or web app with no dedicated tool, such as mail or a calendar, is reached through codebot_browser. Call codebot_browser.list_tabs first: your signed-in tabs stay open across sessions.\",\"mcpTools\":\"The tools of your MCP servers are not in this catalog. When one is not in your tool list, read its schema in <appDataDir>/mcp/<server>/<tool>.json and run it with codebot.tool_call: {\\\"name\\\":\\\"<server>.<tool>\\\",\\\"arguments\\\":{...}}.\"}"
+        "text": "{\"tools\":[{\"name\":\"codebot.routine_no_update\",\"description\":\"Only when nothing is for the user: a scheduled, script or webhook routine run with nothing to report, or a teammate's update that wants no answer. Write no text before or with it; \"},{\"name\":\"codebot_browser.delete_vault_item\",\"description\":\"Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing addre\"}],\"mcpTools\":\"The tools of your MCP servers are not in this catalog. When one is not in your tool list, read its schema in <appDataDir>/mcp/<server>/<tool>.json and run it with codebot.tool_call: {\\\"name\\\":\\\"<server>.<tool>\\\",\\\"arguments\\\":{...}}.\"}"
        }
       ]
      }

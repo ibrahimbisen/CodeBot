@@ -641,6 +641,11 @@ impl AttentionRegistry {
         self.approvals.approval_execution_thread_id(request_id)
     }
 
+    /// Only the owner may answer this request.
+    pub fn approval_owner_only(&self, request_id: &Value) -> bool {
+        self.approvals.approval_owner_only(request_id)
+    }
+
     /// `hasAttentionFor(agentId)`.
     pub fn has_attention_for(&self, agent_id: &str) -> bool {
         self.prompts.iter().any(|p| p.agent_id == agent_id)

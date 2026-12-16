@@ -24,6 +24,8 @@ pub const APPROVAL_FILE_CHANGE: &str = "Change files";
 pub const APPROVAL_PERMISSIONS: &str = "Get more permissions";
 pub const APPROVE: &str = "Approve";
 pub const DENY: &str = "Deny";
+/// The line of an approval that only the owner can answer, in the app (a chat app has no buttons for it).
+pub const APPROVE_IN_APP: &str = "Approve this in the CodeBot app";
 const APPROVED_BY: &str = "Approved by {user}.";
 const DENIED_BY: &str = "Denied by {user}.";
 pub const ANSWERED_ON_HOST: &str = "Answered on the CodeBot host.";
