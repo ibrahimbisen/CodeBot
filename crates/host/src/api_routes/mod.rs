@@ -26,6 +26,7 @@ pub mod app_calls;
 pub mod browser;
 pub mod channels;
 pub mod chat_extras;
+pub mod chat_more;
 pub mod folders;
 pub mod hidden_view;
 pub mod host_borrow;
@@ -192,6 +193,8 @@ pub struct RouteServices {
     provider_account_pages: Arc<host_sign_in::HostSignInPages>,
     host_borrow: OnceLock<Arc<dyn host_borrow::TeamHostBorrow>>,
     sign_in_relay: Arc<sign_in_relay::SignInRelayHost>,
+    /// The agents made for each `operationId` of `POST /v1/agents` (`agent-create-operation-v1`).
+    create_operations: agents::CreateOperations,
 }
 
 impl RouteServices {
@@ -482,6 +485,7 @@ impl RouteServices {
         if self.browser.get().is_some() {
             served.extend(browser::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
+        served.extend(chat_more::capabilities(self).into_iter().map(str::to_string));
         if self.screen.get().is_some_and(|screen| screen.served()) {
             served.insert(crate::remote_screen::CAPABILITY.to_string());
             served.insert(crate::remote_screen::SETUP_CAPABILITY.to_string());
@@ -537,6 +541,9 @@ impl RouteServices {
         if let Some(answer) =
             chat_extras::route_chat_extras(request, self.chat_agents.get(), self.app.get(), view).await?
         {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = chat_more::route_chat_more(request, self, view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = channels::route_channels(request, self.chat_agents.get(), view).await? {

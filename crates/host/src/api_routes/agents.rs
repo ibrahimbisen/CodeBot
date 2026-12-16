@@ -49,6 +49,60 @@ const MIME_TYPE_LIMIT: usize = 255;
 /// `ATTACHMENT_LIMITS.fileBytes`.
 const ATTACHMENT_BYTES_LIMIT: usize = 100 * 1024 * 1024;
 
+/// How many create operations the host keeps (`agent-create-operation-v1`).
+const CREATE_OPERATIONS_LIMIT: usize = 256;
+
+/// The agents made for each `operationId` of `POST /v1/agents`, newest last. Kept in memory: a retry after a restart of
+/// the host makes a new agent.
+#[derive(Default)]
+pub struct CreateOperations(tokio::sync::Mutex<std::collections::VecDeque<(String, String, Value)>>);
+
+impl CreateOperations {
+    pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, std::collections::VecDeque<(String, String, Value)>> {
+        self.0.lock().await
+    }
+}
+
+trait MadeAgents {
+    fn made(&self, operation_id: &str, member_id: &str) -> Option<Value>;
+    fn remember(&mut self, operation_id: String, member_id: &str, agent: &Value);
+}
+
+impl MadeAgents for std::collections::VecDeque<(String, String, Value)> {
+    fn made(&self, operation_id: &str, member_id: &str) -> Option<Value> {
+        self.iter().find(|(id, member, _)| id == operation_id && member == member_id).map(|(_, _, agent)| agent.clone())
+    }
+
+    fn remember(&mut self, operation_id: String, member_id: &str, agent: &Value) {
+        if self.len() >= CREATE_OPERATIONS_LIMIT {
+            self.pop_front();
+        }
+        self.push_back((operation_id, member_id.to_string(), agent.clone()));
+    }
+}
+
+/// `decodeAgentCreateOperation(body)`: the `operationId` (a UUID v4), taken out of the create input.
+fn create_operation_id(body: &mut Map<String, Value>) -> Result<Option<String>, HttpError> {
+    let Some(value) = body.shift_remove("operationId") else { return Ok(None) };
+    let id = value.as_str().filter(|id| is_uuid_v4(id)).ok_or_else(|| HttpError::new(400, "Invalid operation id."))?;
+    Ok(Some(id.to_string()))
+}
+
+/// `isUuidV4`: `/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i`.
+fn is_uuid_v4(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let hex = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_hexdigit);
+    bytes.len() == 36
+        && [8, 13, 18, 23].iter().all(|&index| bytes[index] == b'-')
+        && hex(0..8)
+        && hex(9..13)
+        && bytes[14] == b'4'
+        && hex(15..18)
+        && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
+        && hex(20..23)
+        && hex(24..36)
+}
+
 /// The member of a request, as the agent service needs it.
 #[derive(Debug, Clone)]
 pub struct Caller {
@@ -367,12 +421,21 @@ pub async fn route_agents(
         }
         ("POST", "/v1/attachments") => return upload(request, agents).await.map(Some),
         ("POST", "/v1/agents") => {
-            let body = request.body()?;
+            let mut body = request.body()?;
+            let operation = create_operation_id(&mut body)?;
+            // `agent-create-operation-v1`: a retry of the same operation answers the agent that the first call made.
+            let mut operations = routes.create_operations.lock().await;
+            if let Some(agent) = operation.as_ref().and_then(|id| operations.made(id, &caller.id)) {
+                return Ok(Some(RouteAnswer::Json(201, agent)));
+            }
             let welcome = request.has("agent-welcome-v1");
             let input = json!({ "input": Value::Object(body), "welcome": welcome });
             let agent = call_as("agent:create", input).await?;
             if let Some(agent_id) = agent.get("id").and_then(Value::as_str) {
                 routes.claim_agents(&caller.id, &[agent_id.to_string()]);
+            }
+            if let Some(id) = operation {
+                operations.remember(id, &caller.id, &agent);
             }
             return Ok(Some(RouteAnswer::Json(201, agent)));
         }

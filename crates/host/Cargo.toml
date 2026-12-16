@@ -27,6 +27,8 @@ codebot-db = { path = "../db" }
 codebot-workflows = { path = "../workflows" }
 # The WebRTC host gateway of the phone and desktop clients (`team-webrtc-host-gateway.ts`).
 codebot-team-webrtc = { path = "../team-webrtc" }
+# `redactText` of the agent template preview (`route-agent-publish.ts`).
+codebot-runtime = { path = "../runtime" }
 futures-util = "0.3"
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
