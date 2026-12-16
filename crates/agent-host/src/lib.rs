@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn the_contract_scope_is_the_agent_group_and_background_processes() {
         let scope = scope();
-        assert_eq!(scope.len(), 102, "{scope:?}");
+        assert_eq!(scope.len(), 104, "{scope:?}");
         for name in ["agent:create", "agent:event", "host:get-analytics", "agent:tasks:mark-read", "background-processes:stop"] {
             assert!(scope.contains(name), "{name}");
         }

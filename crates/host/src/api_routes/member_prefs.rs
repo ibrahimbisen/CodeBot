@@ -224,28 +224,61 @@ pub async fn route_sidebar_archive(
         ));
     };
     let body = request.body()?;
-    let member_id = request.member.id.as_str();
+    // The owner's window on the Mac keeps the archive under `owner`; the owner's phone and other computers use the same key.
+    let is_owner = request.member.role == codebot_team::auth::TeamRole::Owner;
+    let own_id = request.member.id.as_str();
+    let store_key = if is_owner { OWNER_PLACEMENTS_KEY } else { own_id };
+    if is_owner {
+        move_owner_archive(prefs, own_id, store_key).await.map_err(failure_to_http)?;
+    }
     let answer = if path == ARCHIVE_READ {
         if !body.is_empty() {
             return Err(HttpError::new(400, "Invalid sidebar archive request."));
         }
-        prefs.archive(member_id).await
+        prefs.archive(store_key).await
     } else {
-        prefs.set_archive(member_id, Value::Object(body)).await
+        prefs.set_archive(store_key, Value::Object(body)).await
     };
-    let saved = answer.map_err(|failure| match failure {
-        ServiceFailure::Input(message) => HttpError::new(400, message),
-        other => http(other),
-    })?;
-    // Each device of the member keeps the same list, so every device hears it.
+    let saved = answer.map_err(failure_to_http)?;
+    // Each device of the member keeps the same list, so every device hears it (sockets use the member id, not the store key).
     if path == ARCHIVE_SET
         && let Some(events) = events
     {
         let mut event = json!({ "type": "sidebar-archive-changed" });
         merge(&mut event, &saved);
-        events(EventTarget::Member { member_id, capability: ARCHIVE_CAPABILITY }, &event);
+        events(EventTarget::Member { member_id: own_id, capability: ARCHIVE_CAPABILITY }, &event);
     }
     Ok(Some(RouteAnswer::Json(200, saved)))
+}
+
+fn failure_to_http(failure: ServiceFailure) -> HttpError {
+    match failure {
+        ServiceFailure::Input(message) => HttpError::new(400, message),
+        other => http(other),
+    }
+}
+
+/// One time move: an older version saved the owner's archive under the owner's member id. Add those ids to the
+/// `owner` list, then empty the old one.
+async fn move_owner_archive(prefs: &Arc<dyn TeamMemberPrefs>, old_key: &str, store_key: &str) -> Result<(), ServiceFailure> {
+    if old_key == store_key {
+        return Ok(());
+    }
+    let old = prefs.archive(old_key).await?;
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    for (list, kind) in [("agents", "agent"), ("channels", "channel")] {
+        for id in old.get(list).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            add.push(json!({ "kind": kind, "id": id, "archived": true }));
+            remove.push(json!({ "kind": kind, "id": id, "archived": false }));
+        }
+    }
+    if add.is_empty() {
+        return Ok(());
+    }
+    prefs.set_archive(store_key, json!({ "changes": add })).await?;
+    prefs.set_archive(old_key, json!({ "changes": remove })).await?;
+    Ok(())
 }
 
 /// `routeSidebarFolders`: the host's sidebar layout (`agent:get-sidebar-layout`, `agent:mutate-sidebar-layout`).
@@ -278,4 +311,79 @@ pub async fn route_sidebar_folders(
         other => http(other),
     })?;
     Ok(Some(RouteAnswer::Json(200, layout)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ports::BoxFuture;
+    use std::collections::{BTreeSet, HashMap, HashSet};
+    use std::sync::Mutex;
+
+    /// Only the archive is real: a list of agent ids per key.
+    #[derive(Default)]
+    struct Archive(Mutex<HashMap<String, BTreeSet<String>>>);
+
+    impl TeamMemberPrefs for Archive {
+        fn levels(&self, _: &str, _: &HashSet<String>) -> Value {
+            unimplemented!()
+        }
+        fn set_level<'a>(&'a self, _: &'a str, _: &'a str, _: Option<&'a str>) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+            unimplemented!()
+        }
+        fn set_server_level<'a>(&'a self, _: &'a str, _: Option<&'a str>) -> BoxFuture<'a, Result<(), ServiceFailure>> {
+            unimplemented!()
+        }
+        fn pins<'a>(&'a self, _: &'a str, _: &'a HashSet<String>) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            unimplemented!()
+        }
+        fn set_pins<'a>(&'a self, _: &'a str, _: Value, _: &'a HashSet<String>, _: bool) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            unimplemented!()
+        }
+        fn placements<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            unimplemented!()
+        }
+        fn set_placements<'a>(&'a self, _: &'a str, _: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            unimplemented!()
+        }
+        fn archive<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            Box::pin(async move {
+                let ids = self.0.lock().unwrap().get(key).cloned().unwrap_or_default();
+                Ok(json!({ "agents": ids, "channels": [], "updatedAt": null }))
+            })
+        }
+        fn set_archive<'a>(&'a self, key: &'a str, body: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            Box::pin(async move {
+                let mut all = self.0.lock().unwrap();
+                let ids = all.entry(key.to_string()).or_default();
+                for change in body["changes"].as_array().unwrap() {
+                    let id = change["id"].as_str().unwrap().to_string();
+                    if change["archived"] == true {
+                        ids.insert(id);
+                    } else {
+                        ids.remove(&id);
+                    }
+                }
+                Ok(json!({ "agents": ids, "channels": [], "updatedAt": null }))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn archive_saved_under_the_owner_member_id_moves_to_the_owner_key() {
+        let fake = Arc::new(Archive::default());
+        let owner_uuid = "6f1c0c1e-0000-4000-8000-000000000001";
+        fake.0.lock().unwrap().insert(owner_uuid.into(), ["phone-a".to_string(), "both".to_string()].into());
+        fake.0.lock().unwrap().insert("owner".into(), ["mac-a".to_string(), "both".to_string()].into());
+        let prefs: Arc<dyn TeamMemberPrefs> = fake.clone();
+        move_owner_archive(&prefs, owner_uuid, OWNER_PLACEMENTS_KEY).await.unwrap();
+        let all = fake.0.lock().unwrap();
+        assert_eq!(all["owner"], BTreeSet::from(["both".to_string(), "mac-a".to_string(), "phone-a".to_string()]));
+        assert!(all[owner_uuid].is_empty());
+        drop(all);
+        // A second run changes nothing, and the owner key is its own key.
+        move_owner_archive(&prefs, owner_uuid, OWNER_PLACEMENTS_KEY).await.unwrap();
+        move_owner_archive(&prefs, "owner", OWNER_PLACEMENTS_KEY).await.unwrap();
+        assert_eq!(fake.0.lock().unwrap()["owner"].len(), 3);
+    }
 }

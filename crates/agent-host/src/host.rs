@@ -782,6 +782,11 @@ impl AgentHost {
         sent
     }
 
+    /// The owner's member id in the team (none when there is no team).
+    pub fn owner_member_id(&self) -> Option<String> {
+        (self.hooks.owner_member_id)()
+    }
+
     /// `leftoverEventForLocal(event, memberId, ownerMemberId)`.
     fn leftover_event_for_local(&self, event: &Value, member_id: Option<&str>) -> bool {
         event.get("type").and_then(Value::as_str) != Some("leftover-reminder")

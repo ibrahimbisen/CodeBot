@@ -329,6 +329,16 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
                 store.set(OWNER_PLACEMENT_KEY, places)?;
                 Ok(store.snapshot(OWNER_PLACEMENT_KEY))
             })
+            .inspect(|saved| {
+                // The owner's phone listens under the owner's member id, not under the `owner` store key.
+                if let Some(owner) = host.owner_member_id() {
+                    let mut event = json!({ "type": "sidebar-placements-changed" });
+                    if let (Some(event), Some(saved)) = (event.as_object_mut(), saved.as_object()) {
+                        event.extend(saved.clone());
+                    }
+                    host.emit_event(event, Some(&owner));
+                }
+            })
         })
     });
     channel(registry, host, GET_SIDEBAR_ARCHIVE, |_| Ok(()), |host, ()| {
@@ -340,9 +350,10 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
                 let changed = archive.apply(OWNER_ARCHIVE_KEY, &changes)?;
                 Ok((changed, archive.snapshot(OWNER_ARCHIVE_KEY)))
             })?;
-            // The owner's phone and other windows keep the same list (one `owner` key).
+            // The owner's phone and other windows keep the same list (one `owner` key). Their sockets use the owner's member id.
             if changed {
-                host.emit_event(archive_event(&saved), Some(OWNER_ARCHIVE_KEY));
+                let owner = host.owner_member_id();
+                host.emit_event(archive_event(&saved), Some(owner.as_deref().unwrap_or(OWNER_ARCHIVE_KEY)));
             }
             Ok(saved)
         })
