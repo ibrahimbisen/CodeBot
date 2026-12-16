@@ -654,7 +654,7 @@ export const messages = defineMessages("server", {
   "server.update.path.container":
     "On the Docker host, pull the new CodeBot image and create the container again with the same data volumes. Wait for active work to finish first. Keep the existing volumes to preserve your data.",
   "server.update.path.manual":
-    "This installation cannot replace itself. Ask the host administrator to install the compatible release from github.com/your-org/codebot/releases. Keep the existing CodeBot data.",
+    "This installation cannot replace itself. Ask the host administrator to install the compatible release from github.com/ibrahimbisen/CodeBot/releases. Keep the existing CodeBot data.",
   "server.update.path.unavailable":
     "This is a development build. Use an installed CodeBot release to check for updates.",
   "server.update.check": "Check for updates",

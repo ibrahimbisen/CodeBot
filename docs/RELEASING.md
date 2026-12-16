@@ -38,7 +38,7 @@ newest version that is not blocked, also when that version is older. A CLI that 
 
 ## One-time GitHub setup
 
-Create the `release` environment in `your-org/codebot`, then add these environment secrets:
+Create the `release` environment in `ibrahimbisen/CodeBot`, then add these environment secrets:
 
 - `CSC_LINK` — a base64-encoded Developer ID Application `.p12` file.
 - `MAC_PROVISIONING_PROFILE` — the base64-encoded Developer ID provisioning profile for
@@ -60,16 +60,16 @@ The Docker image needs no secret: the `docker-publish` job pushes with `GITHUB_T
 even when the source repository is public. A successful push does not confirm public access.
 
 After the first push, a package administrator must open the
-[CodeBot package](https://github.com/orgs/your-org/packages/container/package/codebot):
+[CodeBot package](https://github.com/users/ibrahimbisen/packages/container/package/codebot):
 
 1. Open **Package settings** and set **Change visibility** to **Public**.
-2. Check that the package is linked to `your-org/codebot`. The Dockerfile sets the
+2. Check that the package is linked to `ibrahimbisen/CodeBot`. The Dockerfile sets the
    `org.opencontainers.image.source` label for this link.
-3. Under **Manage Actions access**, check that `your-org/codebot` has write access.
+3. Under **Manage Actions access**, check that `ibrahimbisen/CodeBot` has write access.
 
 If **Public** is disabled by organization administrators, an organization owner must enable
 **Public** under **Package creation** in the
-[organization package settings](https://github.com/organizations/your-org/settings/packages).
+[organization package settings](https://github.com/settings/packages).
 Make CodeBot public, then restore the previous organization policy. Existing public packages stay
 public when this creation permission is disabled again.
 
@@ -81,8 +81,8 @@ Check access with an empty Docker configuration, so a saved login cannot hide th
 
 ```sh
 anonymous_config=$(mktemp -d)
-docker --config "$anonymous_config" manifest inspect ghcr.io/your-org/codebot:latest
-docker --config "$anonymous_config" manifest inspect ghcr.io/your-org/codebot:0.30.0
+docker --config "$anonymous_config" manifest inspect ghcr.io/ibrahimbisen/codebot:latest
+docker --config "$anonymous_config" manifest inspect ghcr.io/ibrahimbisen/codebot:0.30.0
 rm -rf "$anonymous_config"
 ```
 
@@ -633,13 +633,13 @@ The workflow:
 10. builds a Docker image (`docker/Dockerfile`) from each Linux AppImage on a runner of that
     architecture, after it checks the AppImage against its `SHA256SUMS` file. It starts each image
     with `docker/seccomp.json`, waits for `codebot status`, and stops it, which must exit with 0;
-11. after the GitHub Release is published, pushes both images to `ghcr.io/your-org/codebot`
+11. after the GitHub Release is published, pushes both images to `ghcr.io/ibrahimbisen/codebot`
     with the tags `<version>-amd64` and `<version>-arm64`, joins them under `<version>`, `v<version>`,
     `latest` and `sha-<commit>`, and attests the build provenance of that image. It then checks
     anonymous access to both architectures. See [Docker](docker.md).
 
 Users can verify a downloaded artifact with
-`gh attestation verify <file> --repo your-org/codebot`.
+`gh attestation verify <file> --repo ibrahimbisen/CodeBot`.
 
 Before a tag, run the release path without publishing:
 
@@ -798,7 +798,7 @@ To stop a bad release on each path at once, before the patch is ready, make the 
 the latest one:
 
 ```sh
-gh release edit vX.Y.(Z-1) --latest --repo your-org/codebot
+gh release edit vX.Y.(Z-1) --latest --repo ibrahimbisen/CodeBot
 ```
 
 electron-updater then sees an older version and offers no update. The update script of hosted and

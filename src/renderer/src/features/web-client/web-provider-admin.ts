@@ -147,11 +147,11 @@ const CODE_LOGIN_POLL_MS = 3000;
 
 const WEB_EXTERNAL_DESTINATIONS: Partial<Record<ExternalDestination, string>> = {
   "opencode-auth": "https://opencode.ai/auth",
-  feedback: "https://github.com/your-org/codebot/discussions",
+  feedback: "https://github.com/ibrahimbisen/CodeBot/issues",
   "report-problem": bugReportFormUrl({ platform: "Web client" }),
   changelog: RELEASES_PAGE_URL,
-  guides: "https://github.com/your-org/codebot/tree/main/docs",
-  discord: "https://github.com/your-org/codebot/discussions",
+  guides: "https://github.com/ibrahimbisen/CodeBot/tree/main/docs",
+  discord: "https://github.com/ibrahimbisen/CodeBot/issues",
 };
 
 export function openWebDestination(destination: ExternalDestination): Promise<void> {

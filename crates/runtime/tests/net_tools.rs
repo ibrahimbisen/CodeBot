@@ -231,7 +231,7 @@ impl AgentFeedback for FakeFeedback {
         } else {
             Ok(match send.get("status").and_then(Value::as_str) {
                 None => SendResult::Sent {
-                    url: "https://github.com/your-org/codebot/issues/12".into(),
+                    url: "https://github.com/ibrahimbisen/CodeBot/issues/12".into(),
                     number: 12.0,
                     comment: false,
                 },

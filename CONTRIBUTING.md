@@ -25,7 +25,7 @@ These need an issue with the `approved` label before you write code:
 - Large refactors, new dependencies, and changes to migrations, IPC contracts, the Team API,
   security boundaries, or CI.
 
-To propose one, open a [feature request](https://github.com/your-org/codebot/issues/new?template=feature_request.yml)
+To propose one, open a [feature request](https://github.com/ibrahimbisen/CodeBot/issues/new?template=feature_request.yml)
 and wait. A maintainer adds `approved` when the change fits CodeBot. Then link the issue in your
 pull request with `Closes #<number>`.
 
@@ -54,7 +54,7 @@ A maintainer who reopens a closed pull request starts a new 7-day period.
 ## Development setup
 
 ```bash
-git clone https://github.com/your-org/codebot.git
+git clone https://github.com/ibrahimbisen/CodeBot.git
 cd codebot
 bun install --frozen-lockfile
 bun run check

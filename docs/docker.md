@@ -2,7 +2,7 @@
 
 The CodeBot image is the Linux release, run as a [self-hosted server](self-hosted-server.md) in a
 container. It is a normal Remote host of your account. You use it from the desktop app, the iPhone
-app or `codebot.example/app`. The image is `ghcr.io/your-org/codebot`, for `linux/amd64` and
+app or `codebot.example/app`. The image is `ghcr.io/ibrahimbisen/codebot`, for `linux/amd64` and
 `linux/arm64`.
 
 ## Run
@@ -10,8 +10,8 @@ app or `codebot.example/app`. The image is `ghcr.io/your-org/codebot`, for `linu
 With Docker Compose:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/your-org/codebot/main/docker/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/your-org/codebot/main/docker/seccomp.json
+curl -fsSLO https://raw.githubusercontent.com/ibrahimbisen/CodeBot/main/docker/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/ibrahimbisen/CodeBot/main/docker/seccomp.json
 docker compose up -d
 docker compose exec codebot codebot login
 ```
@@ -19,12 +19,12 @@ docker compose exec codebot codebot login
 With `docker run`:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/your-org/codebot/main/docker/seccomp.json
+curl -fsSLO https://raw.githubusercontent.com/ibrahimbisen/CodeBot/main/docker/seccomp.json
 docker run -d --name codebot --restart unless-stopped \
   --security-opt seccomp=seccomp.json --security-opt no-new-privileges:true \
   --shm-size 1g --stop-timeout 60 \
   -v codebot-data:/data \
-  ghcr.io/your-org/codebot:latest
+  ghcr.io/ibrahimbisen/codebot:latest
 docker exec -it codebot codebot login
 ```
 
@@ -32,12 +32,12 @@ These commands get the files from `main` and run `latest`. To pin a release (see
 get the files of the same release tag, and use its version in the image. For example, for 0.76.1:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/your-org/codebot/v0.76.1/docker/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/your-org/codebot/v0.76.1/docker/seccomp.json
+curl -fsSLO https://raw.githubusercontent.com/ibrahimbisen/CodeBot/v0.76.1/docker/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/ibrahimbisen/CodeBot/v0.76.1/docker/seccomp.json
 ```
 
-Then set `image: ghcr.io/your-org/codebot:0.76.1` in `compose.yaml`, or use
-`ghcr.io/your-org/codebot:0.76.1` in `docker run`.
+Then set `image: ghcr.io/ibrahimbisen/codebot:0.76.1` in `compose.yaml`, or use
+`ghcr.io/ibrahimbisen/codebot:0.76.1` in `docker run`.
 
 `codebot login` asks for your email and the code that CodeBot sends to it. An operator who sets up
 the container for somebody else can use `codebot login --claim` instead (see
@@ -407,7 +407,7 @@ is the machine-readable source for the newest full release. For example, this re
 prints its tag:
 
 ```sh
-gh api repos/your-org/codebot/releases/latest --jq '.tag_name'
+gh api repos/ibrahimbisen/CodeBot/releases/latest --jq '.tag_name'
 ```
 
 Automation can poll that metadata and download an image. Installation needs these checks:
@@ -493,9 +493,9 @@ environment of CodeBot, so they can read these values.
   release:
 
   ```sh
-  gh attestation verify oci://ghcr.io/your-org/codebot:<version> \
-    --repo your-org/codebot \
-    --signer-workflow your-org/codebot/.github/workflows/release.yml \
+  gh attestation verify oci://ghcr.io/ibrahimbisen/codebot:<version> \
+    --repo ibrahimbisen/CodeBot \
+    --signer-workflow ibrahimbisen/CodeBot/.github/workflows/release.yml \
     --source-ref refs/tags/v<version>
   ```
 

@@ -234,16 +234,16 @@ async fn save_setup(folder: PathBuf, services: AppServices, params: Value) -> Re
 /// (the installer address of the update feed) and an error for another value.
 pub fn external_destination(input: &Value, report_problem: impl FnOnce() -> String) -> Result<Option<String>, String> {
     let page = match input.as_str() {
-        Some("agent-setup") => "https://github.com/your-org/codebot/blob/main/docs/TROUBLESHOOTING.md",
+        Some("agent-setup") => "https://github.com/ibrahimbisen/CodeBot/blob/main/docs/TROUBLESHOOTING.md",
         Some("opencode-install") => "https://opencode.ai/docs/",
         Some("opencode-auth") => "https://opencode.ai/auth",
         Some("claude-install") => "https://code.claude.com/docs",
         Some("hermes-install") => "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
-        Some("feedback" | "discord") => "https://github.com/your-org/codebot/discussions",
+        Some("feedback" | "discord") => "https://github.com/ibrahimbisen/CodeBot/issues",
         Some("report-problem") => return Ok(Some(report_problem())),
         Some("changelog") => "https://github.com/ibrahimbisen/CodeBot/releases",
-        Some("guides") => "https://github.com/your-org/codebot/tree/main/docs",
-        Some("github") => "https://github.com/your-org/codebot",
+        Some("guides") => "https://github.com/ibrahimbisen/CodeBot/tree/main/docs",
+        Some("github") => "https://github.com/ibrahimbisen/CodeBot",
         Some("grok-bot-export") => "https://x.ai/bot/pOUBH2kQK8CKvM7nW8stG",
         Some("mac-screen-recording") => {
             "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture"

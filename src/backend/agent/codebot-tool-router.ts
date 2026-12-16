@@ -1479,7 +1479,7 @@ export class CodeBotToolRouter {
     if (!feedback) return codeBotToolFailure("title and text must not be empty.");
     if (!this.#requestedByPerson(senderAgentId, params.turnId, params.threadId))
       return codeBotToolFailure(
-        "Only a person's message, in your CodeBot chat or a thread they opened, can send feedback. Describe the problem in your reply instead. Do not open an CodeBot issue with GitHub tools, gh, or a browser: the repository closes issues that do not use its forms. A person can report it at https://github.com/your-org/codebot/issues/new/choose.",
+        "Only a person's message, in your CodeBot chat or a thread they opened, can send feedback. Describe the problem in your reply instead. Do not open an CodeBot issue with GitHub tools, gh, or a browser: the repository closes issues that do not use its forms. A person can report it at https://github.com/ibrahimbisen/CodeBot/issues/new/choose.",
       );
     if (!sender.signedIn()) return form(FEEDBACK_SIGNED_OUT_NEXT);
     const searchKey = `${senderAgentId}\n${params.turnId}`;
@@ -1642,15 +1642,15 @@ export class CodeBotToolRouter {
         );
       case "notYours":
         return codeBotToolFailure(
-          "This account did not send a report on that issue, or the report was sent before CodeBot could remove reports. Tell the user that only the CodeBot team can remove it now, at https://github.com/your-org/codebot/discussions.",
+          "This account did not send a report on that issue, or the report was sent before CodeBot could remove reports. Tell the user that only the CodeBot team can remove it now, at https://github.com/ibrahimbisen/CodeBot/issues.",
         );
       case "unavailable":
         return codeBotToolFailure(
-          "CodeBot cannot remove a whole issue now. Tell the user to try again later, or to ask the CodeBot team at https://github.com/your-org/codebot/discussions.",
+          "CodeBot cannot remove a whole issue now. Tell the user to try again later, or to ask the CodeBot team at https://github.com/ibrahimbisen/CodeBot/issues.",
         );
       case "moved":
         return codeBotToolFailure(
-          "The issue moved to another public repository, so CodeBot cannot remove the report. Tell the user to ask the CodeBot team at https://github.com/your-org/codebot/discussions.",
+          "The issue moved to another public repository, so CodeBot cannot remove the report. Tell the user to ask the CodeBot team at https://github.com/ibrahimbisen/CodeBot/issues.",
         );
       case "limited":
         return codeBotToolFailure("Too many tries. Wait one minute, then try again once.");

@@ -34,8 +34,8 @@ releaseNotes: ""
 developer: Synthetify Labs
 website: https://codebot.example
 dependencies: []
-repo: https://github.com/your-org/codebot
-support: https://github.com/your-org/codebot/issues
+repo: https://github.com/ibrahimbisen/CodeBot
+support: https://github.com/ibrahimbisen/CodeBot/issues
 
 port: 4180
 gallery: []

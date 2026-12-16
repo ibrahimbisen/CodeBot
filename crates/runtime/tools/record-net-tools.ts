@@ -441,7 +441,7 @@ function makeRouter(state: any) {
         },
         send: (report: any) => {
           log("send", report);
-          return f.send?.fail ? Effect.fail(fail(f.send.fail)) : Effect.succeed(f.send ?? { status: "sent", url: "https://github.com/your-org/codebot/issues/12", number: 12, comment: false });
+          return f.send?.fail ? Effect.fail(fail(f.send.fail)) : Effect.succeed(f.send ?? { status: "sent", url: "https://github.com/ibrahimbisen/CodeBot/issues/12", number: 12, comment: false });
         },
         withdraw: (number: number) => {
           log("withdraw", number);
@@ -670,12 +670,12 @@ await runScenario("feedback not requested", { ...fbState(), requestedByPerson: f
 await runScenario("feedback signed out", fbState({ signedIn: false }), "send_feedback", bug);
 await runScenario(
   "feedback similar",
-  fbState({ similar: [{ number: 3, title: "Crash", url: "https://github.com/your-org/codebot/issues/3", summary: "s" }] }),
+  fbState({ similar: [{ number: 3, title: "Crash", url: "https://github.com/ibrahimbisen/CodeBot/issues/3", summary: "s" }] }),
   "send_feedback",
   bug,
 );
 await runScenario("feedback sent", fbState(), "send_feedback", { ...bug, same_as: 3, found_by: "agent" });
-await runScenario("feedback sent as comment", fbState({ send: { status: "sent", url: "https://github.com/your-org/codebot/issues/3", number: 3, comment: true } }), "send_feedback", { ...bug, same_as: 3 });
+await runScenario("feedback sent as comment", fbState({ send: { status: "sent", url: "https://github.com/ibrahimbisen/CodeBot/issues/3", number: 3, comment: true } }), "send_feedback", { ...bug, same_as: 3 });
 await runScenario("feedback declined", { ...fbState(), approvals: ["decline"] }, "send_feedback", { ...bug, same_as: 3 });
 await runScenario("feedback cancelled", { ...fbState(), approvals: ["cancel"] }, "send_feedback", { ...bug, same_as: 3 });
 await runScenario("feedback limited", fbState({ send: { status: "limited", daily: true, retryAfterSeconds: 7300 } }), "send_feedback", { ...bug, same_as: 3 });

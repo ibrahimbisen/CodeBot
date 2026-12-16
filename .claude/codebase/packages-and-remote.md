@@ -115,7 +115,7 @@ Connector code that uses this package: `src/backend/messaging/whatsapp/` (9 file
 | Path | What it owns |
 | --- | --- |
 | `docker/Dockerfile` | Image build. Base `ubuntu:24.04` pinned by digest (ARG `BASE`). Extracts `CodeBot.AppImage` from the build context, reads `packages.txt` and `optional-packages.txt` from the AppImage's `resources/hosting/`, and copies the app to `/opt/CodeBot/app`. User `codebot` (UID 1000), home `/data`. `tini` is PID 1. |
-| `docker/compose.yaml` | Single-container Compose: image `ghcr.io/your-org/codebot:latest`, `seccomp=./seccomp.json`, `no-new-privileges`, `shm_size: 1g`, `stop_grace_period: 60s`, volume `codebot-data:/data`. |
+| `docker/compose.yaml` | Single-container Compose: image `ghcr.io/ibrahimbisen/codebot:latest`, `seccomp=./seccomp.json`, `no-new-privileges`, `shm_size: 1g`, `stop_grace_period: 60s`, volume `codebot-data:/data`. |
 | `docker/seccomp.json` | Docker default seccomp profile plus a rule that allows `clone` and `unshare` flags (for the Electron sandbox). |
 | `docker/instances/codebot-instance` | Bash script (about 880 lines). Commands: `setup`, `create`, `list`, `up`, `down`, `restart`, `logs`, `upgrade [--all]`, `update-request`, `backup`, `verify`, `restore`, `backups`, `run`. |
 | `docker/instances/compose.yaml` | Instance Compose with `CODEBOT_NAME`, `CODEBOT_CPUS`, `CODEBOT_MEM` (required), `CODEBOT_TAG` (default `latest`), `CODEBOT_TMP` (default `8g`). Read-only root, tmpfs folders, syslog log driver. |
@@ -279,7 +279,7 @@ Follow `docs/self-hosted-server.md`, section Install: `curl -fsSL .../scripts/in
 
 1. Get `docker/compose.yaml` and `docker/seccomp.json` (from `main` or from a release tag).
 2. `docker compose up -d`, then `docker compose exec codebot codebot login`.
-3. Pin a version: change `image:` to `ghcr.io/your-org/codebot:<version>`.
+3. Pin a version: change `image:` to `ghcr.io/ibrahimbisen/codebot:<version>`.
 
 ### Run several instances on one host
 

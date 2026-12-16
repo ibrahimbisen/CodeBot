@@ -154,7 +154,7 @@ export function macHostOperations(): HostManagerOperations {
       await verifySharedAppParent();
       await verifyBundleTree(SHARED_APP, true);
       await verifySignature(SHARED_APP);
-      const response = await fetch("https://api.github.com/repos/your-org/codebot/releases/latest", {
+      const response = await fetch("https://api.github.com/repos/ibrahimbisen/CodeBot/releases/latest", {
         signal: AbortSignal.timeout(30_000),
         headers: { Accept: "application/vnd.github+json" },
       });
@@ -167,7 +167,7 @@ export function macHostOperations(): HostManagerOperations {
       await ensureHostDirectory(STAGING, 0o700);
       const dmg = join(PRIVATE, "release.dmg");
       await rm(dmg, { force: true });
-      const url = `https://github.com/your-org/codebot/releases/download/${release.tag_name}/CodeBot-${version}-arm64.dmg`;
+      const url = `https://github.com/ibrahimbisen/CodeBot/releases/download/${release.tag_name}/CodeBot-${version}-arm64.dmg`;
       await command(
         "/usr/bin/curl",
         [

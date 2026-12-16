@@ -11,12 +11,12 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/your-org/codebot.git"
+    "url": "git+https://github.com/ibrahimbisen/CodeBot.git"
   },
   "bugs": {
-    "url": "https://github.com/your-org/codebot/issues"
+    "url": "https://github.com/ibrahimbisen/CodeBot/issues"
   },
-  "homepage": "https://github.com/your-org/codebot#readme",
+  "homepage": "https://github.com/ibrahimbisen/CodeBot#readme",
   "keywords": [
     "ai-agents",
     "bun",

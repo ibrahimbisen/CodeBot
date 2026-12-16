@@ -93,7 +93,7 @@ if (parsed.values.manifests) {
     "download",
     RELEASE_TAG,
     "--repo",
-    "your-org/codebot",
+    "ibrahimbisen/CodeBot",
     "--pattern",
     "*.yml",
     "--dir",

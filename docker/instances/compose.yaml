@@ -1,6 +1,6 @@
 services:
   codebot:
-    image: ghcr.io/your-org/codebot:${CODEBOT_TAG:-latest}
+    image: ghcr.io/ibrahimbisen/codebot:${CODEBOT_TAG:-latest}
     container_name: codebot-${CODEBOT_NAME:?}
     restart: unless-stopped
     security_opt:

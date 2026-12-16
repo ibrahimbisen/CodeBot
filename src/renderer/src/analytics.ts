@@ -245,7 +245,7 @@ interface DesktopAnalyticsEvents {
   };
   computer_use_action: { action: "permission_opened"; permission: "screen-recording" | "accessibility" };
   help_link_opened: {
-    destination: "discord" | "feedback" | "report-problem" | "guides" | "changelog";
+    destination: "feedback" | "report-problem" | "guides" | "changelog";
   };
   channel_action: {
     action: "created" | "archived" | "member_added";

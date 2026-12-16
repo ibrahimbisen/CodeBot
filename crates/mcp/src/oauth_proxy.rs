@@ -765,7 +765,7 @@ fn with_client_info(body: &[u8], content_type: Option<&str>, version: &str, agen
             "name": "codebot",
             "title": name.map_or_else(|| "CodeBot".to_owned(), |name| format!("{name} (CodeBot)")),
             "version": version,
-            "websiteUrl": "https://github.com/your-org/codebot",
+            "websiteUrl": "https://github.com/ibrahimbisen/CodeBot",
         }),
     );
     parsed.insert("params".to_owned(), Value::Object(params));

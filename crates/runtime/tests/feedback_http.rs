@@ -198,7 +198,7 @@ async fn send_posts_the_report_and_reads_the_issue() {
         (
             200,
             vec![],
-            r#"{"url":"https://github.com/your-org/codebot/issues/12","number":12,"comment":true}"#,
+            r#"{"url":"https://github.com/ibrahimbisen/CodeBot/issues/12","number":12,"comment":true}"#,
         ),
         (
             429,
@@ -221,7 +221,7 @@ async fn send_posts_the_report_and_reads_the_issue() {
     assert_eq!(
         sent,
         SendResult::Sent {
-            url: "https://github.com/your-org/codebot/issues/12".into(),
+            url: "https://github.com/ibrahimbisen/CodeBot/issues/12".into(),
             number: 12.0,
             comment: true
         }
