@@ -6,8 +6,7 @@
 //! (AGENT-PROV's [`crate::providers::model_choice::new_agent_model_update`]), and a failure removes the agent again
 //! ([`removal::delete_agent_data`]).
 //!
-//! The model is assigned in `endpoints.runExclusive`. Seam: `#prepareAgentWorkspace` (the app's `managedSkills`,
-//! `skillCreator` and `dataSkill` `syncAgent`, CATALOG; TS's default is to do nothing). The `operationId` retry of `createAgent` (a mailbox receipt per `agentCreateKey`) is only
+//! The model is assigned in `endpoints.runExclusive`. `#prepareAgentWorkspace` writes the 3 built-in skills. The `operationId` retry of `createAgent` (a mailbox receipt per `agentCreateKey`) is only
 //! reached from the team API, which sends `operationId`; the renderer's `parseCreateAgent` never keeps it.
 //!
 //! Owner: AGENT-STORE.
@@ -34,10 +33,6 @@ pub fn configure_step<'a>(work: impl Future<Output = AgentResult<Agent>> + Send 
     Box::pin(work)
 }
 
-fn seam(name: &str) {
-    tracing::debug!(seam = name, "This step of the agent creation has no Rust part yet. CodeBot skips it.");
-}
-
 fn text_of(input: &Map<String, Value>, key: &str) -> String {
     input.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
@@ -54,9 +49,62 @@ fn new_agent_input(input: &Map<String, Value>) -> NewAgentInput {
     }
 }
 
-/// `#prepareAgentWorkspace(agent)`.
-fn prepare_agent_workspace(_agent: &Agent) {
-    seam("prepareAgentWorkspace");
+/// The built-in skills every agent gets (`resources/managed-skills`), as `ManagedSkillService.syncAgent` of the old app.
+const MANAGED_SKILLS: [(&str, &str); 3] = [
+    ("codebot-site-hosting", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/managed-skills/codebot-site-hosting/SKILL.md"))),
+    ("codebot-skill-creator", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/managed-skills/codebot-skill-creator/SKILL.md"))),
+    ("codebot-data", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/managed-skills/codebot-data/SKILL.md"))),
+];
+const MANAGED_SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
+const SKILL_OWNERSHIP_MARKER: &str = ".codebot-managed.json";
+
+/// `#prepareAgentWorkspace(agent)`: writes the built-in skills into the workspace. A failure is logged, not raised.
+fn prepare_agent_workspace(agent: &Agent) {
+    let workspace = crate::store::agent::text(agent, "workspacePath").unwrap_or_default();
+    for (slug, content) in MANAGED_SKILLS {
+        if let Err(error) = sync_managed_skill(std::path::Path::new(workspace), slug, content) {
+            tracing::warn!(slug, %error, "CodeBot could not write a built-in skill into the new agent workspace.");
+        }
+    }
+}
+
+/// `syncTargets`: writes `SKILL.md` and the ownership marker in each skill folder. A file that has no marker is kept.
+fn sync_managed_skill(workspace: &std::path::Path, slug: &str, content: &str) -> std::io::Result<()> {
+    let root = std::fs::canonicalize(workspace)?;
+    let marker_text = format!("{}\n", serde_json::json!({ "managedBy": "codebot", "slug": slug, "version": 1 }));
+    for folder in MANAGED_SKILL_FOLDERS {
+        let mut dir = root.clone();
+        for part in folder.split('/').chain([slug]) {
+            dir.push(part);
+            match std::fs::symlink_metadata(&dir) {
+                Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                    return Err(std::io::Error::other(format!("Managed skill path must be a real directory: {}", dir.display())));
+                }
+                Ok(_) => {}
+                Err(_) => std::fs::create_dir(&dir)?,
+            }
+        }
+        let (target, marker) = (dir.join("SKILL.md"), dir.join(SKILL_OWNERSHIP_MARKER));
+        for path in [&target, &marker] {
+            if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                return Err(std::io::Error::other(format!("Managed skill path cannot be a symlink: {}", path.display())));
+            }
+        }
+        if target.exists() {
+            if std::fs::read_to_string(&marker).ok().as_deref() != Some(marker_text.as_str()) {
+                tracing::warn!(target = %target.display(), "CodeBot kept a skill file that it does not own.");
+            } else if std::fs::read_to_string(&target).ok().as_deref() != Some(content) {
+                std::fs::write(&target, content)?;
+            }
+            continue;
+        }
+        std::fs::write(&target, content)?;
+        if let Err(error) = std::fs::write(&marker, &marker_text) {
+            let _ = std::fs::remove_file(&target);
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 /// `#assignNewAgentModel(agent, input, needsModel, startOnRunnableProvider)`: the agent with its model.
@@ -206,5 +254,26 @@ mod tests {
         let long = "x".repeat(crate::contracts::MESSAGE_TEXT_LIMIT + 1);
         let too_long = initial_message(&input(json!({ "initialMessage": long }))).unwrap_err();
         assert_eq!(too_long.message, crate::texts::text("error.agent.initialMessageTooLong"));
+    }
+}
+
+#[cfg(test)]
+mod managed_skill_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_workspace_gets_the_built_in_skills_and_keeps_a_foreign_file() {
+        let dir = std::env::temp_dir().join(format!("codebot-skill-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".claude/skills/codebot-data")).unwrap();
+        std::fs::write(dir.join(".claude/skills/codebot-data/SKILL.md"), "mine").unwrap();
+        let mut agent = Agent::new();
+        agent.insert("workspacePath".into(), Value::String(dir.to_string_lossy().into_owned()));
+        prepare_agent_workspace(&agent);
+        for (slug, content) in MANAGED_SKILLS {
+            assert_eq!(std::fs::read_to_string(dir.join(".agents/skills").join(slug).join("SKILL.md")).unwrap(), content);
+        }
+        assert_eq!(std::fs::read_to_string(dir.join(".claude/skills/codebot-data/SKILL.md")).unwrap(), "mine");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
