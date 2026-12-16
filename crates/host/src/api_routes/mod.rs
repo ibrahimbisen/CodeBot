@@ -32,6 +32,7 @@ pub mod hidden_view;
 pub mod host_borrow;
 pub mod markers;
 pub mod host_identity;
+pub mod host_more;
 pub mod host_settings;
 pub mod host_update;
 pub mod host_sign_in;
@@ -390,6 +391,7 @@ impl RouteServices {
         }
         if self.host_identity.get().is_some() {
             served.insert(host_identity::CAPABILITY.to_string());
+            served.insert(host_identity::APPEARANCE_CAPABILITY.to_string());
         }
         if let Some(update) = self.host_update.get() {
             served.extend(host_update::capabilities(update.as_ref()).into_iter().map(str::to_string));
@@ -496,6 +498,7 @@ impl RouteServices {
             served.extend(browser::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
         served.extend(chat_more::capabilities(self).into_iter().map(str::to_string));
+        served.extend(host_more::capabilities(self).into_iter().map(str::to_string));
         if self.screen.get().is_some_and(|screen| screen.served()) {
             served.insert(crate::remote_screen::CAPABILITY.to_string());
             served.insert(crate::remote_screen::SETUP_CAPABILITY.to_string());
@@ -549,6 +552,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = host_update::route_host_update(request, self.host_update.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = host_more::route_host_more(request, self).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = browser::route_browser(request, self.browser.get(), view).await? {

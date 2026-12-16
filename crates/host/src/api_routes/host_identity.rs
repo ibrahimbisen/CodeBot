@@ -14,6 +14,10 @@ use crate::texts::text;
 pub const CAPABILITY: &str = "host-admin-v1";
 /// `HOST_ADMIN_ROUTES.identity`.
 pub const ROUTE: &str = "/v1/admin/host/identity";
+/// `HOST_APPEARANCE_CAPABILITY`, `HOST_APPEARANCE_ROUTES.appearance` (`route-host-appearance.ts`): the same
+/// `admin.identity`, with only the appearance.
+pub const APPEARANCE_CAPABILITY: &str = "host-appearance-v1";
+pub const APPEARANCE_ROUTE: &str = "/v1/admin/host/appearance";
 
 /// `admin.identity` of the app.
 pub trait TeamApiHostIdentity: Send + Sync {
@@ -72,14 +76,25 @@ pub async fn route_host_identity(
     request: &RouteRequest<'_>,
     identity: Option<&Arc<dyn TeamApiHostIdentity>>,
 ) -> Result<Option<RouteAnswer>, HttpError> {
-    if request.method != "POST" || request.path != ROUTE {
+    if request.method != "POST" || (request.path != ROUTE && request.path != APPEARANCE_ROUTE) {
         return Ok(None);
     }
-    let Some(identity) = identity.filter(|_| request.has(CAPABILITY)) else {
+    let appearance = request.path == APPEARANCE_ROUTE;
+    let capability = if appearance { APPEARANCE_CAPABILITY } else { CAPABILITY };
+    let Some(identity) = identity.filter(|_| request.has(capability)) else {
         return Err(HttpError::new(400, text("error.team.hostIdentityUnsupported")));
     };
     require_admin(request.member)?;
-    let input = identity_input(&request.body()?);
+    let body = request.body()?;
+    let input = if appearance {
+        // `parsedAppearance(body.appearance)`: `null` clears it; the app parser refuses a shape that is not valid.
+        match body.get("appearance") {
+            Some(value) => json!({ "appearance": value }),
+            None => return Err(HttpError::new(400, "Invalid server appearance.")),
+        }
+    } else {
+        identity_input(&body)
+    };
     match identity.update_identity(input).await {
         Ok(()) => Ok(Some(RouteAnswer::Json(200, json!({})))),
         Err(ServiceFailure::Input(message)) => Err(HttpError::new(400, message)),

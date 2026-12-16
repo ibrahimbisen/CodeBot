@@ -406,7 +406,8 @@ async fn call_local(context: &Context, channel: &str, payload: Value) -> Result<
         }
     });
     let mut params = json!({ "serverId": "local" });
-    if !payload.is_null() {
+    // The Claude compaction size takes `null` as a value (the default size), so its payload stays.
+    if !payload.is_null() || channel == "host-admin:set-claude-compact-window" {
         params["payload"] = payload;
     }
     registry.call_in_process(channel, params, events).await.map_err(rpc_failure)
