@@ -157,7 +157,11 @@ export function WorkflowsCanvas(props: {
     get imageModels() {
       if (!props.host.mediaSupported()) return [];
       const fixed = WORKFLOW_MEDIA_MODELS.flatMap((model) => {
-        if (model.provider !== "codex" && model.provider !== "grok") return [];
+        if (
+          (model.provider !== "codex" && model.provider !== "grok") ||
+          !props.host.mediaProviders().includes(model.provider)
+        )
+          return [];
         if (providerTurnedOff(props.status, model.provider)) return [];
         const status = providerAvailability(props.status, props.models, model.provider, currentText().t);
         if (status.state !== "available") return [];

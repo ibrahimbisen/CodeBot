@@ -820,6 +820,13 @@ impl AgentService for AgentHost {
         .await?)
     }
 
+    async fn generate_workflow_media(&self, request: Value) -> Result<String, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::profile::workflow::generate_workflow_media(&host, &request).await
+        })
+        .await?)
+    }
+
     async fn generate_workflow_text(&self, request: Value) -> Result<String, ServiceError> {
         Ok(on_agent_thread(self, move |host| async move {
             crate::profile::workflow::generate_workflow_text(&host, &request).await

@@ -71,6 +71,11 @@ export const messages = defineMessages("error.workflow", {
   "error.workflow.notRetryable": "Only a step that failed or stopped can run again.",
   "error.workflow.noDecision": "This step does not wait for a decision.",
   "error.workflow.outputPlaceMissing": "Choose a messaging place for this output.",
+  "error.workflow.outputPathMissing": "Type the path of the file for this output.",
+  "error.workflow.outputPathInvalid":
+    "Use a full path, or a path that starts with ~/. The path cannot have .. in it or be in the CodeBot data folder.",
+  "error.workflow.outputFileFailed":
+    "CodeBot could not write the file. Check the path and the permissions of the folder.",
   "error.workflow.outputChannelMissing": "Choose a channel for this output.",
   "error.workflow.outputChannelFailed": "CodeBot could not post the result in the channel. Run the step again.",
   "error.workflow.discordNoMessage":

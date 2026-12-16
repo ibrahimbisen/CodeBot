@@ -464,9 +464,21 @@ changed, on this computer and on a joined host.
   mailbox. The first pass fails a model step that was running, and ends a run that was stopping. An
   agent step fails with `agentMissing` when its agent is deleted. A post that did not start is sent; a
   post that was on its way fails as uncertain, and the user retries the step.
-- An asset node with no file, a file output node and a message trigger node are kept in the graph but
-  do not run yet (`unsupportedNode` in `workflow-walk.ts`); a run that reaches one fails with
-  `nodeUnsupported`.
+- An asset node with no file is kept in the graph but does not run (`unsupportedNode` in
+  `workflow-walk.ts`); a run that reaches one fails with `nodeUnsupported`.
+- The app on this computer (Rust) runs the Message trigger and the File output, which the TypeScript app never
+  ran. A person's message to an agent, another agent's message to an agent, and a person's message in a
+  channel make the agent host publish `message-received` (`AgentHost::message_received`). Each workflow with
+  a Message trigger for that agent or channel (fields `agentId` or `channelId`, and `text`: the words that the
+  message must have) starts a run with the message as the trigger text (`start_message` in
+  `crates/workflow-app/src/workflows/engine.rs`). The run has the source `manual`, because the run table has
+  no `message` source. A paused workflow, or one with an open run, does not start. The File output writes
+  the step text to its `path` (`file_output.rs`): a full path or `~/...`; a folder path gets a new file for
+  each run; `..` and the CodeBot data folder are refused; the path is not a template.
+- The image step runs on Codex only (`generate_workflow_media` in `crates/agent-host/src/profile/workflow.rs`):
+  a tool-less Codex thread with its image tool, on the ChatGPT sign-in of the person. Videos, Grok, Sunra and
+  Higgsfield pictures fail with `modelUnavailable`; the editor offers the image step and no video step, and
+  Grok models only on a server that is not this computer (`mediaProviders` of the workflows port).
 - Copied steps record the server of the canvas (`copied` in `workflow-clipboard.ts`, the `server` prop
   of `WorkflowCanvas`). A paste on another server clears every id field of the node registry
   (`workflowFieldsWithoutIds`) except a connection or place that follows the trigger. Each paste and

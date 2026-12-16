@@ -9,6 +9,7 @@
 //! - the step errors given to the plan are not redacted (`redactText`; no redaction registry in this crate);
 //! - a plan the engine declines (a store failure inside the plan) is logged and the pass ends (no TypeScript pass);
 //! - a worker stopped by a panic is not settled (Effect's defect branch); an aborted output post is marked uncertain.
+use super::file_output;
 use super::github;
 use super::media;
 use super::outputs::{self, ChatPlan, GitHubPlan};
@@ -193,6 +194,11 @@ impl Drop for PostGuard {
 }
 
 /// How a run starts (`RunOrigin`).
+/// The event of the agent host for a message that came to an agent or a channel.
+pub const MESSAGE_EVENT: &str = "message-received";
+/// The text of a message that a Message trigger gives to its run.
+const MESSAGE_TRIGGER_TEXT_LIMIT: usize = 20_000;
+
 struct Origin {
     source: &'static str,
     scheduled_for: Option<String>,
@@ -403,6 +409,13 @@ impl Workflows {
                 && let Some(workflows) = weak.upgrade()
             {
                 workflows.request_sweep();
+            }
+            if name == MESSAGE_EVENT
+                && let Some(workflows) = weak.upgrade()
+                && let Some(runtime) = workflows.runtime()
+            {
+                let message = args[0].clone();
+                runtime.spawn(async move { workflows.start_message(&message).await });
             }
         });
         *self.engine.subscription.lock().unwrap_or_else(PoisonError::into_inner) = Some(subscription);
@@ -893,6 +906,7 @@ impl Workflows {
             "output" => match field_text(&node, "target").as_str() {
                 "channel" => self.send_output(step, &node).await?,
                 "chat-channel" => self.send_channel_note(step, &node).await?,
+                "file" => self.write_file(step, &node).await?,
                 "github" => self.send_github(step, &node, run.as_ref(), context.as_ref()).await?,
                 "discord" | "telegram" | "slack" => {
                     let (plan, send) = Self::chat_plan(&step, &node, run.as_ref());
@@ -1383,6 +1397,39 @@ impl Workflows {
         Ok(())
     }
 
+    /// The File output: the text of the step goes to the file of the `path` field (`file_output`).
+    async fn write_file(self: &Arc<Self>, step: Step, node: &Node) -> Outcome<()> {
+        let workflow_id = step.workflow_id.clone();
+        let title = self.blocking(move |this, db| Ok(this.title_of(db, &workflow_id))).await?;
+        let path = match file_output::target_here(&field_text(node, "path"), self.user_data(), &title, &js::iso(js::now_ms())) {
+            Ok(path) => path,
+            Err(problem) => {
+                self.settle_async(&step, StepEnd::failed(text(problem.key()))).await?;
+                return Ok(());
+            }
+        };
+        if js::trim(&step.input).is_empty() {
+            self.settle_async(&step, StepEnd::done("")).await?;
+            return Ok(());
+        }
+        let body = step.input.clone();
+        let target = path.clone();
+        let written = tokio::task::spawn_blocking(move || file_output::write(&target, &body)).await;
+        let end = match written {
+            Ok(Ok(())) => StepEnd::done(step.input.clone()),
+            Ok(Err(error)) => {
+                tracing::warn!(step_id = %step.id, path = %path.display(), cause = %error, "A workflow file output could not be written.");
+                StepEnd::failed(text("error.workflow.outputFileFailed"))
+            }
+            Err(error) => {
+                tracing::warn!(step_id = %step.id, cause = %error, "A workflow file output did not finish.");
+                StepEnd::failed(text("error.workflow.outputFileFailed"))
+            }
+        };
+        self.settle_async(&step, end).await?;
+        Ok(())
+    }
+
     /// `sendOutput(step, node)`: a message to a connected place.
     async fn send_output(self: &Arc<Self>, step: Step, node: &Node) -> Outcome<()> {
         let connection_id = field_text(node, "connectionId");
@@ -1857,6 +1904,77 @@ impl Workflows {
             scheduled_for: Some(scheduled_for.clone()),
             idempotency_key: format!("workflow:{node_id}:{scheduled_for}"),
             payload: None,
+        };
+        self.begin(detail, Some(trigger), origin, Box::new(|_, _| Vec::new())).await?;
+        Ok(())
+    }
+
+    /// A message came to an agent or a channel (the event of the agent host, `message-received`): each workflow with a
+    /// Message trigger for that agent or channel, and with the words of the trigger in the text, starts a run. The run
+    /// has the text of the message as its payload. Nothing starts for a paused workflow or one with a run that is open.
+    pub async fn start_message(self: &Arc<Self>, message: &Value) {
+        let agent_ids: Vec<&str> = message["agentIds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let channel_id = message["channelId"].as_str().filter(|id| !id.is_empty());
+        let message_id = message["messageId"].as_str().unwrap_or_default();
+        let body: String = message["text"].as_str().unwrap_or_default().chars().take(MESSAGE_TRIGGER_TEXT_LIMIT).collect();
+        let lower = js::lower(&body);
+        let listed = match self.list_with_graphs().await {
+            Ok(listed) => listed,
+            Err(failure) => {
+                tracing::warn!(cause = %failure.message, "The workflows could not be read for a new message.");
+                return;
+            }
+        };
+        let mut starts = Vec::new();
+        for item in &listed {
+            if item["needsNewerApp"] == Value::Bool(true) || item["summary"]["paused"] == Value::Bool(true) {
+                continue;
+            }
+            for node in item["graph"]["nodes"].as_array().into_iter().flatten() {
+                let fields = &node["fields"];
+                if node["kind"] != "trigger" || fields["trigger"] != "message" {
+                    continue;
+                }
+                let field = |name: &str| fields[name].as_str().map(js::trim).filter(|value| !value.is_empty());
+                let listens = match (channel_id, field("channelId"), field("agentId")) {
+                    (Some(channel), Some(chosen), _) => chosen == channel,
+                    (None, _, Some(agent)) => agent_ids.contains(&agent),
+                    _ => false,
+                };
+                let words_match = field("text").is_none_or(|words| lower.contains(&js::lower(words)));
+                if listens && words_match {
+                    starts.push((item["summary"]["id"].as_str().unwrap_or_default().to_owned(), node["id"].as_str().unwrap_or_default().to_owned()));
+                }
+            }
+        }
+        for (workflow_id, node_id) in starts {
+            if let Err(failure) = self.start_from_message(&workflow_id, &node_id, message_id, &body).await {
+                tracing::warn!(workflow_id = %workflow_id, node_id = %node_id, cause = %failure.message, "A message did not start a workflow run.");
+            }
+        }
+    }
+
+    async fn start_from_message(self: &Arc<Self>, workflow_id: &str, node_id: &str, message_id: &str, body: &str) -> Outcome<()> {
+        let _turn = self.lock.lock().await;
+        let id = workflow_id.to_owned();
+        let Some(detail) = self.blocking(move |this, db| this.with_store(db, |store| store.detail(&id))).await? else {
+            return Ok(());
+        };
+        let Some(trigger) = find_node(&detail["graph"], node_id) else { return Ok(()) };
+        if trigger["kind"] != "trigger" || trigger["fields"]["trigger"] != "message" || detail["summary"]["paused"] == Value::Bool(true) {
+            return Ok(());
+        }
+        let id = workflow_id.to_owned();
+        let open = self.blocking(move |_, db| Ok(Self::runs(db).open_runs()?.iter().any(|run| run.workflow_id == id))).await?;
+        if open {
+            return Ok(());
+        }
+        let origin = Origin {
+            // The run table has no source for a message; a person can start the run again by hand, so it is `manual`.
+            source: "manual",
+            scheduled_for: None,
+            idempotency_key: format!("message:{node_id}:{message_id}"),
+            payload: Some(body.to_owned()),
         };
         self.begin(detail, Some(trigger), origin, Box::new(|_, _| Vec::new())).await?;
         Ok(())

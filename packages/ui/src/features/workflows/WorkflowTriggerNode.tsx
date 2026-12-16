@@ -4,7 +4,19 @@ import {
   routineScheduleFromDraft,
   routineScheduleToDraft,
 } from "@codebot/team-client/routine-schedule-draft";
-import { Button, CalendarClock, CopyButton, MousePointerClick, Play, toast, Webhook, Zap } from "@codebot/ui";
+import {
+  Bot,
+  Button,
+  CalendarClock,
+  CopyButton,
+  Hash,
+  MessageSquare,
+  MousePointerClick,
+  Play,
+  toast,
+  Webhook,
+  Zap,
+} from "@codebot/ui";
 import { createSignal, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { RoutineSchedulePicker } from "../conversation/RoutineSchedulePicker";
@@ -14,8 +26,18 @@ import { useBoard } from "./workflow-board";
 import { DISCORD_TRIGGER_DEFAULTS, DiscordIcon, DiscordTriggerRows } from "./workflow-discord-parts";
 import { GITHUB_TRIGGER_DEFAULTS, GitHubIcon, GitHubTriggerRows, useGitHubTriggerReady } from "./workflow-github-parts";
 import { knownTimeZone, localTimeZone, newTriggerSchedule, stableJson } from "./workflow-history";
-import { type Choice, NodeShell, NodeToolbar, oneOf, useField, useLocked, useStepRun } from "./workflow-node-parts";
-import { PlaceRow, SettingRow, SettingRows, SettingsFoot, StaticRow } from "./workflow-setting-rows";
+import {
+  asString,
+  type Choice,
+  NodeShell,
+  NodeToolbar,
+  oneOf,
+  useField,
+  useLocked,
+  useStepRun,
+  useTextField,
+} from "./workflow-node-parts";
+import { InputRow, SettingRow, SettingRows, SettingsFoot, StaticRow } from "./workflow-setting-rows";
 import { SLACK_TRIGGER_DEFAULTS, SlackIcon, SlackTriggerRows } from "./workflow-slack-parts";
 import { TELEGRAM_TRIGGER_DEFAULTS, TelegramIcon, TelegramTriggerRows } from "./workflow-telegram-parts";
 
@@ -33,6 +55,11 @@ const TRIGGERS = (t: AppTranslate): readonly Choice<TriggerType>[] => [
     icon: () => <MousePointerClick aria-hidden="true" />,
   },
   { value: "webhook", label: t("workflow.trigger.type.webhook"), icon: () => <Webhook aria-hidden="true" /> },
+  {
+    value: "message",
+    label: t("workflow.trigger.type.message"),
+    icon: () => <MessageSquare aria-hidden="true" />,
+  },
   { value: "github", label: t("workflow.trigger.type.github"), icon: () => <GitHubIcon /> },
   { value: "discord", label: t("workflow.trigger.type.discord"), icon: () => <DiscordIcon /> },
   { value: "telegram", label: t("workflow.trigger.type.telegram"), icon: () => <TelegramIcon /> },
@@ -58,6 +85,63 @@ const TRIGGER_DEFAULTS: Partial<Record<TriggerType, Record<string, string>>> = {
   telegram: TELEGRAM_TRIGGER_DEFAULTS,
   slack: SLACK_TRIGGER_DEFAULTS,
 };
+
+const agentKey = (id: string) => JSON.stringify(["agent", id]);
+const channelKey = (id: string) => JSON.stringify(["channel", id]);
+
+function MessageTriggerRows(props: { id: string; locked: boolean }) {
+  const board = useBoard();
+  const { t } = useText();
+  const [agentId] = useField<string>(() => props.id, "agentId", "", asString);
+  const [channelId] = useField<string>(() => props.id, "channelId", "", asString);
+  const [words, setWords] = useTextField(() => props.id, "text", "");
+  const agents = (): Choice<string>[] =>
+    board.catalogs().agents.map((agent) => ({
+      value: agentKey(agent.id),
+      label: agent.name,
+      icon: () => <Bot aria-hidden="true" />,
+    }));
+  const channels = (): Choice<string>[] =>
+    (board.catalogs().channels ?? []).map((channel) => ({
+      value: channelKey(channel.id),
+      label: channel.name,
+      icon: () => <Hash aria-hidden="true" />,
+    }));
+  const groups = () => [
+    ...(agents().length > 0 ? [{ label: t("workflow.trigger.message.agents"), choices: agents() }] : []),
+    ...(channels().length > 0 ? [{ label: t("workflow.trigger.message.channels"), choices: channels() }] : []),
+  ];
+  const value = () => (channelId() ? channelKey(channelId()) : agentId() ? agentKey(agentId()) : "");
+  const choose = (key: string) => {
+    if (agents().some((choice) => choice.value === key)) {
+      const agent = board.catalogs().agents.find((candidate) => agentKey(candidate.id) === key);
+      if (agent) board.setFields(props.id, { agentId: agent.id, channelId: "" });
+      return;
+    }
+    const channel = board.catalogs().channels?.find((candidate) => channelKey(candidate.id) === key);
+    if (channel) board.setFields(props.id, { channelId: channel.id, agentId: "" });
+  };
+  return (
+    <>
+      <SettingRow
+        name={t("workflow.trigger.message.gets")}
+        value={value()}
+        choices={groups().flatMap((group) => group.choices)}
+        groups={groups()}
+        placeholder={t("workflow.trigger.message.choose")}
+        disabled={props.locked}
+        onChange={choose}
+      />
+      <InputRow
+        name={t("workflow.trigger.message.contains")}
+        value={words()}
+        placeholder={t("workflow.trigger.message.containsPlaceholder")}
+        disabled={props.locked}
+        onChange={setWords}
+      />
+    </>
+  );
+}
 
 export function TriggerNode(props: {
   id: string;
@@ -241,12 +325,7 @@ export function TriggerNode(props: {
           <AnswerProblems id={props.id} />
         </Show>
         <Show when={trigger() === "message"}>
-          <PlaceRow
-            id={props.id}
-            connectionId={untrack(() => props.connectionId)}
-            placeId={untrack(() => props.placeId)}
-            disabled={locked()}
-          />
+          <MessageTriggerRows id={props.id} locked={locked()} />
         </Show>
         <Show when={isGitHub()}>
           <GitHubTriggerRows id={props.id} locked={locked()} />

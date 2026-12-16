@@ -346,11 +346,11 @@ impl StepRunner for PlanRunner {
     }
 }
 
-/// An output that goes to a connected place instead of the app notice.
+/// An output that goes to a connected place or to a file instead of the app notice.
 fn is_channel_target(node: &Node) -> bool {
     matches!(
         field_text(node, "target").as_str(),
-        "channel" | "chat-channel" | "github" | "discord" | "telegram" | "slack"
+        "channel" | "chat-channel" | "file" | "github" | "discord" | "telegram" | "slack"
     )
 }
 

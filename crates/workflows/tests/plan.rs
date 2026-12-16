@@ -385,9 +385,11 @@ fn a_field_of_a_failed_source_ends_the_join_step() {
 #[test]
 fn unsupported_nodes_fail_the_step_and_the_run() {
     let mut value = graph(json!([]));
-    value["nodes"][3]["fields"]["target"] = json!("file");
+    // An asset with no file cannot run.
+    value["nodes"][3]["kind"] = json!("asset");
+    value["nodes"][3]["fields"] = json!({});
     let (mut host, run) = run_in_store(&value);
-    // Run the prompt and the agent by hand, so that only the file output is left.
+    // Run the prompt and the agent by hand, so that only the empty asset is left.
     let first = plan(&run, &[], "x", "UTC", NOW);
     assert_eq!(first.dispatches.len(), 1);
     for op in &first.ops {

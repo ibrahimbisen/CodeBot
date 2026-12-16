@@ -85,3 +85,115 @@ pub async fn generate_workflow_text(host: &Arc<AgentHost>, input: &Value) -> Age
             }
         })
 }
+
+/// The item of the picture that the provider made (`generatedMediaKind(item) === "image"` on `item/completed`).
+fn made_image(observed: &std::sync::Mutex<Option<Value>>, method: &str, params: &Value) {
+    if method != "item/completed" {
+        return;
+    }
+    let Some(item) = params.get("item").filter(|item| item.is_object()) else { return };
+    if crate::images::media_kind(item) == Some(crate::images::Kind::Image) {
+        *observed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(item.clone());
+    }
+}
+
+fn item_text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
+    item.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
+}
+
+/// `generateWorkflowMedia(...)` for a picture of Codex, on the sign-in of the person (the ChatGPT plan, no API key): a
+/// tool-less Codex thread with only its image tool. The picture becomes an attachment; the answer is its id. A video
+/// and the other providers are not made here: they fail with `modelUnavailable`.
+pub async fn generate_workflow_media(host: &Arc<AgentHost>, input: &Value) -> AgentResult<String> {
+    let provider = text_of(input, "provider").unwrap_or_default().to_string();
+    if provider != "codex" || text_of(input, "kind") != Some("image") {
+        return Err(AgentError::text("error.workflow.modelUnavailable"));
+    }
+    stopping(host)?;
+    let mut references: Vec<(String, String)> = Vec::new();
+    for image in input.get("images").and_then(Value::as_array).into_iter().flatten() {
+        let role = text_of(image, "role").unwrap_or_default();
+        if role == "file" {
+            continue;
+        }
+        let id = text_of(image, "attachmentId").unwrap_or_default();
+        let file = crate::mailbox::service::resolve_attachment(host, id)
+            .await
+            .map_err(|_| AgentError::text("error.workflow.mediaInputMissing"))?
+            .ok_or_else(|| AgentError::text("error.workflow.mediaInputMissing"))?;
+        if !text_of(&file, "mimeType").is_some_and(|mime| mime.starts_with("image/")) {
+            return Err(AgentError::text("error.workflow.mediaInputNotImage"));
+        }
+        references.push((role.to_string(), text_of(&file, "path").unwrap_or_default().to_string()));
+    }
+    let prompt = [
+        text_of(input, "prompt").unwrap_or_default().to_string(),
+        codebot_workflows::graph::media_input_text(&provider, "image", &references, None),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n");
+    let mut paths: Vec<String> = references.into_iter().map(|(_, path)| path).collect();
+    paths.sort();
+    paths.dedup();
+    busy(host)?;
+    let providers = host.providers();
+    providers.ensure_provider(&provider).await.map_err(|error| AgentError::new(error.message()))?;
+    busy(host)?;
+    let model = crate::tools::web_search::side_codex_model(host).ok_or_else(|| AgentError::text("error.provider.noModel"))?;
+    let account = text_of(input, "account").map(str::to_string);
+    let client = providers.create_profile_client(&provider, account.as_deref()).map_err(|_| AgentError::text("error.workflow.mediaFailed"))?;
+    let run = providers.profile_clients().begin(&provider);
+    let made = Arc::new(std::sync::Mutex::new(None));
+    let seen = Arc::clone(&made);
+    let observe = move |method: &str, params: &Value| made_image(&seen, method, params);
+    let answer = generation::generate_media(&client, &model, &prompt, &paths, &|| run.cancelled(), &observe)
+        .await
+        .map_err(|failure| match failure {
+            GenerationFailure::UsageLimit { .. } => AgentError::text("error.provider.usageLimitReached"),
+            GenerationFailure::Failed(message) => {
+                tracing::warn!(%provider, error = %host.redact_mcp(&message), "Could not make workflow media.");
+                AgentError::text("error.workflow.mediaFailed")
+            }
+        })?;
+    let item = made.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let Some(item) = item else {
+        let said = host.redact_mcp(&answer);
+        let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+        if said.is_empty() {
+            return Err(AgentError::text("error.workflow.mediaFailed"));
+        }
+        let said: String = if said.chars().count() > 500 { format!("{}…", said.chars().take(499).collect::<String>()) } else { said };
+        return Err(AgentError::new(crate::texts::text_with("error.workflow.mediaNotMade", &[("answer", crate::texts::Param::Text(&said))])));
+    };
+    if item.get("status").and_then(Value::as_str) == Some("failed") {
+        return Err(AgentError::text("error.workflow.mediaFailed"));
+    }
+    let stored = if let Some(path) = item_text(&item, "saved_path") {
+        let input = crate::mailbox::files::GeneratedInput {
+            source_path: Some(path.to_string()),
+            kind: Some("image".into()),
+            name: Some(crate::images::generated_image_name(path)),
+            ..crate::mailbox::files::GeneratedInput::default()
+        };
+        host.mailbox().store_generated_attachment(input, crate::mailbox::Io::Spawn).await.ok()
+    } else {
+        None
+    };
+    let stored = match (stored, item_text(&item, "result")) {
+        (Some(attachment), _) => attachment,
+        (None, Some(result)) => {
+            let bytes = crate::images::decode_generated_image(result).map_err(|_| AgentError::text("error.workflow.mediaFailed"))?;
+            let input = crate::mailbox::files::GeneratedInput {
+                bytes: Some(bytes),
+                name: Some("generated-image.png".into()),
+                mime_type: Some("image/png".into()),
+                ..crate::mailbox::files::GeneratedInput::default()
+            };
+            host.mailbox().store_generated_attachment(input, crate::mailbox::Io::Spawn).await.map_err(|_| AgentError::text("error.workflow.mediaFailed"))?
+        }
+        (None, None) => return Err(AgentError::text("error.workflow.mediaFailed")),
+    };
+    stored.get("id").and_then(Value::as_str).map(str::to_string).ok_or_else(|| AgentError::text("error.workflow.mediaFailed"))
+}

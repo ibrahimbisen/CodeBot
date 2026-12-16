@@ -67,6 +67,8 @@ const WORKFLOW_NODE_REGISTRY: Readonly<Record<WorkflowNodeKind, WorkflowNodeSpec
     branch: RUNTIME,
     connectionId: CONNECTION,
     placeId: PLACE,
+    agentId: { runtime: true, id: "agent" },
+    channelId: { runtime: true, id: "channel" },
     roles: RUNTIME,
     text: RUNTIME,
     answer: RUNTIME,
@@ -115,6 +117,7 @@ const WORKFLOW_NODE_REGISTRY: Readonly<Record<WorkflowNodeKind, WorkflowNodeSpec
     person: TEMPLATE,
     reason: { runtime: true, values: WORKFLOW_GITHUB_CLOSE_REASONS },
     title: TEMPLATE,
+    path: RUNTIME,
     message: TEMPLATE,
     emoji: {
       runtime: true,

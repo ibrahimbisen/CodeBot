@@ -680,8 +680,6 @@ pub fn step_record(graph: &Graph, node: &Node, latest: &HashMap<String, Step>) -
 pub fn unsupported_node(node: &Node) -> bool {
     match node.kind.as_str() {
         "asset" => field_text(node, "fileId").is_empty(),
-        "trigger" => node.fields.get("trigger").and_then(Value::as_str) == Some("message"),
-        "output" => node.fields.get("target").and_then(Value::as_str) == Some("file"),
         _ => false,
     }
 }

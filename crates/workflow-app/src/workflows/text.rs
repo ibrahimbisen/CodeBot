@@ -90,6 +90,12 @@ const TEXTS: &[(&str, &str)] = &[
         "The messaging connection of this output is off or removed. Choose a place again.",
     ),
     ("error.workflow.outputNotRunning", "The messaging connection does not run now. Try again when it runs."),
+    ("error.workflow.outputPathMissing", "Type the path of the file for this output."),
+    (
+        "error.workflow.outputPathInvalid",
+        "Use a full path, or a path that starts with ~/. The path cannot have .. in it or be in the CodeBot data folder.",
+    ),
+    ("error.workflow.outputFileFailed", "CodeBot could not write the file. Check the path and the permissions of the folder."),
     ("error.workflow.outputPlaceMissing", "Choose a messaging place for this output."),
     ("error.workflow.outputRefused", "The place refused the post. Make sure that CodeBot can post there."),
     (

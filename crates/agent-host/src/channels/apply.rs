@@ -516,6 +516,10 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
         dispatch.retry(s(&current, "leadAgentId"));
     }
     publish(host, &current_id)?;
+    let sender = actor["id"].as_str().unwrap_or_default();
+    if !sender.starts_with("routine:") && !sender.starts_with("agent:") {
+        host.message_received(&[], Some(&current_id), &id, s(command, "text"));
+    }
     let queued_for: HashSet<String> = tasks
         .iter()
         .filter(|item| !s(item, "ownerAgentId").is_empty() && !continued.iter().any(|entry| entry["id"] == item["id"]))

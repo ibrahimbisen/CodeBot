@@ -7,6 +7,7 @@ pub mod agent_tools;
 pub mod contract;
 pub mod engine;
 pub mod file_export;
+pub mod file_output;
 pub mod folders;
 pub mod github;
 pub mod media;

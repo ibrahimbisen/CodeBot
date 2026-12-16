@@ -811,6 +811,18 @@ impl AgentHost {
 /// The service event of a reported failure (`this.emit("failure", ...)`).
 pub const FAILURE_EVENT: &str = "failure";
 
+/// The service event of a message that came to an agent (from a person or another agent) or to a channel (from a
+/// person). The workflows with a Message trigger start on it.
+pub const MESSAGE_EVENT: &str = "message-received";
+
+impl AgentHost {
+    /// Tells the listeners that a message came: to `agent_ids`, or to the channel `channel_id`.
+    pub fn message_received(&self, agent_ids: &[String], channel_id: Option<&str>, message_id: &str, text: &str) {
+        let event = json!({ "agentIds": agent_ids, "channelId": channel_id, "messageId": message_id, "text": text });
+        self.config.services.agent_events().publish(MESSAGE_EVENT, &json!([event]));
+    }
+}
+
 /// `DIAGNOSTIC_TEXT_LIMIT` of `shortenDiagnostic`.
 const DIAGNOSTIC_TEXT_LIMIT: usize = 2_000;
 

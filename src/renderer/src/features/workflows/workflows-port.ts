@@ -59,6 +59,8 @@ export interface WorkflowHost {
   mediaAccountSupported(): boolean;
   mediaTransparentSupported(): boolean;
   mediaSizeSupported(): boolean;
+  /** The providers of the fixed model list that this server makes pictures with (the app on this computer: Codex only). */
+  mediaProviders(): readonly string[];
   agentFilesSupported(): boolean;
   answersSupported(): boolean;
   stepSettingsSupported(): boolean;
@@ -145,8 +147,9 @@ export function desktopWorkflowHost(serverId: string, server: () => ServerSummar
     mediaSupported() && (local() || serverSupportsCapability(server(), WORKFLOWS_MEDIA_ACCOUNT_CAPABILITY));
   const mediaTransparentSupported = () =>
     mediaSupported() && (local() || serverSupportsCapability(server(), WORKFLOWS_MEDIA_TRANSPARENT_CAPABILITY));
+  // The app on this computer makes pictures with Codex only, and it does not cut a picture to a size yet.
   const mediaSizeSupported = () =>
-    mediaSupported() && (local() || serverSupportsCapability(server(), WORKFLOWS_MEDIA_SIZE_CAPABILITY));
+    mediaSupported() && !local() && serverSupportsCapability(server(), WORKFLOWS_MEDIA_SIZE_CAPABILITY);
   const agentFilesSupported = () => local() || serverSupportsCapability(server(), WORKFLOWS_AGENT_FILES_CAPABILITY);
   const foldersSupported = () => local() || serverSupportsCapability(server(), WORKFLOW_FOLDERS_CAPABILITY);
   const hostGitHub = hostGitHubConnectorPort(() => (githubSupported() ? serverId : undefined));
@@ -305,6 +308,7 @@ export function desktopWorkflowHost(serverId: string, server: () => ServerSummar
     mediaAccountSupported,
     mediaTransparentSupported,
     mediaSizeSupported,
+    mediaProviders: () => (local() ? ["codex"] : ["codex", "grok"]),
     agentFilesSupported,
     answersSupported: () => local() || serverSupportsCapability(server(), WORKFLOWS_ANSWERS_CAPABILITY),
     stepSettingsSupported: () => local() || serverSupportsCapability(server(), WORKFLOWS_STEP_SETTINGS_CAPABILITY),

@@ -628,6 +628,10 @@ async fn send_user_message(
     crate::mailbox::sync::emit_queue(host, &agent_id);
     host.usage_limits().retry(&agent_id);
     host.schedule_drain(&agent_id);
+    if !input.welcome {
+        let message_id = receipt.get("messageId").and_then(Value::as_str).unwrap_or_default();
+        host.message_received(std::slice::from_ref(&agent_id), None, message_id, &input.text);
+    }
     Ok(receipt)
 }
 

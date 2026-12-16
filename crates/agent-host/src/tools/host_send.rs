@@ -27,7 +27,18 @@ fn owned_by(deliveries: &[Value], caller: &str) -> bool {
 impl HostEnv {
     /// `mailbox.enqueue(input)`: the receipt.
     pub(super) async fn enqueue_message(&self, input: &Value) -> Res<Value> {
-        self.host.mailbox().enqueue(EnqueueInput::from_value(input), Io::Spawn).await.map_err(failed)
+        let receipt = self.host.mailbox().enqueue(EnqueueInput::from_value(input), Io::Spawn).await.map_err(failed)?;
+        // An agent wrote to other agents: a Message trigger of a workflow can listen to them.
+        if input.pointer("/sender/kind").and_then(Value::as_str) == Some("agent") && input.get("channelId").is_none_or(Value::is_null) {
+            let recipients: Vec<String> = input
+                .get("recipientAgentIds")
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default();
+            let message_id = receipt.get("messageId").and_then(Value::as_str).unwrap_or_default();
+            self.host.message_received(&recipients, None, message_id, input.get("text").and_then(Value::as_str).unwrap_or_default());
+        }
+        Ok(receipt)
     }
 
     /// `#steerAgentMessage(recipientAgentId, deliveryId, wait: true)`: a message to an agent whose turn runs joins that

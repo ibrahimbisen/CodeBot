@@ -230,42 +230,6 @@ export function SettingsFoot(props: { children: JSX.Element }) {
   return <div class="wfn-settings-foot">{props.children}</div>;
 }
 
-export function PlaceRow(props: {
-  id: string;
-  connectionId?: string | undefined;
-  placeId?: string | undefined;
-  disabled: boolean;
-}) {
-  const board = useBoard();
-  const { t } = useText();
-  const place = usePlace(
-    () => props.id,
-    untrack(() => ({ connectionId: props.connectionId, placeId: props.placeId })),
-  );
-  const choices = () =>
-    board.catalogs().places.map((entry) => ({
-      value: placeKey(entry.connectionId, entry.placeId),
-      label: entry.label,
-      icon: () => <Hash aria-hidden="true" />,
-    }));
-  const choose = (key: string) => {
-    const entry = board
-      .catalogs()
-      .places.find((candidate) => placeKey(candidate.connectionId, candidate.placeId) === key);
-    if (entry) place.set(entry);
-  };
-  return (
-    <SettingRow
-      name={t("workflow.node.place.channel")}
-      value={placeKey(place.connectionId(), place.placeId())}
-      choices={choices()}
-      placeholder={t("workflow.node.place.choose")}
-      disabled={props.disabled}
-      onChange={choose}
-    />
-  );
-}
-
 const PLATFORM_MARKS: Record<MessagingPlatform, (props: { class?: string }) => JSX.Element> = {
   slack: SlackMark,
   discord: DiscordMark,

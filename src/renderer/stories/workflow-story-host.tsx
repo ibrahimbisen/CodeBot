@@ -153,6 +153,7 @@ function storyWorkflowHost(workflows: readonly StoryWorkflow[]): WorkflowHost {
     mediaAccountSupported: () => true,
     mediaTransparentSupported: () => true,
     mediaSizeSupported: () => true,
+    mediaProviders: () => ["codex", "grok"],
     agentFilesSupported: () => true,
     answersSupported: () => true,
     stepSettingsSupported: () => true,
