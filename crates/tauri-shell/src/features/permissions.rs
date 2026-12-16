@@ -107,7 +107,7 @@ mod tests {
             assert!(plist.contains(&format!("<key>{key}</key>\n    <string>{text}</string>")), "{key}");
             checked += 1;
         }
-        assert_eq!(checked, 11);
+        assert_eq!(checked, 17);
         let keys = |text: &str| -> Vec<String> {
             text.lines().filter_map(|line| line.trim().strip_prefix("<key>")?.strip_suffix("</key>").map(str::to_owned)).collect()
         };

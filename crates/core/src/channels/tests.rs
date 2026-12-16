@@ -94,8 +94,12 @@ fn every_module_is_in_the_table_once_in_the_order_of_the_contract() {
     assert_eq!(modules, files, "one module file per entry of GROUPS");
     let names: Vec<&str> = GROUPS.iter().map(|group| group.name).collect();
     let (order, _) = contract_groups();
-    let in_order: Vec<&str> = order.iter().map(String::as_str).filter(|name| names.contains(name)).collect();
-    assert_eq!(names, in_order, "GROUPS is in the order of IPC_ENDPOINTS, each group once");
+    // `leftover` is the one exception: it must come after `agent`, whose service its first check reads.
+    let in_order: Vec<&str> = order.iter().map(String::as_str).filter(|name| names.contains(name) && *name != "leftover").collect();
+    let without_leftover: Vec<&str> = names.iter().copied().filter(|name| *name != "leftover").collect();
+    assert_eq!(without_leftover, in_order, "GROUPS is in the order of IPC_ENDPOINTS, each group once");
+    let place = |name: &str| names.iter().position(|each| *each == name).unwrap();
+    assert!(place("leftover") > place("agent"), "leftover registers after agent");
     assert_eq!(order.len(), 76, "the contract has {} groups; check the groups without a module", order.len());
 }
 
