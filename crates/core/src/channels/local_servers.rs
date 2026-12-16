@@ -143,13 +143,15 @@ impl ServersPort for Servers {
     fn set_registered_this_computer_servers(&self, server_ids: Vec<String>) {
         app_servers(&self.0).manager.set_registered_this_computer_servers(server_ids);
     }
-    fn attach_local_server(&self, _input: Value) -> Fut<'_, Result<Value, String>> {
-        // SRV1: `RemoteServerManager::attach_local_server` (remote-server-manager.ts `attachLocalServer`).
-        Box::pin(async { Err("The remote server manager cannot join a server on this computer yet.".to_owned()) })
+    fn attach_local_server(&self, input: Value) -> Fut<'_, Result<Value, String>> {
+        Box::pin(async move {
+            app_servers(&self.0).manager.attach_local_server(&input).await.map_err(|failure| failure.message())
+        })
     }
-    fn detach_local_server(&self, _server_id: String, _forget: bool) -> Fut<'_, Result<(), String>> {
-        // SRV1: `RemoteServerManager::detach_local_server`; nothing is attached until then.
-        Box::pin(async { Ok(()) })
+    fn detach_local_server(&self, server_id: String, forget: bool) -> Fut<'_, Result<(), String>> {
+        Box::pin(async move {
+            app_servers(&self.0).manager.detach_local_server(&server_id, forget).await.map_err(|failure| failure.message())
+        })
     }
 }
 

@@ -132,9 +132,8 @@ glue in `crates/tauri-shell/src/ws_groups/`, `shell:process-memory`), RP-013 `ex
   `<user data>/local-servers`, `~/CodeBot/Servers`, the provider runtime root; executable = this binary.
 
 Open (asked in integration-health.md, WS 05:30 and 07:20):
-1. SRV1: `attach_local_server` / `detach_local_server` on the Rust `RemoteServerManager`. Until then the glue's
-   attach fails, so every start ends "did not start" right after READY. The channels are parity-tested against fakes,
-   not served end to end.
+1. Done on 2026-12-15: `attach_local_server` / `detach_local_server` on the Rust `RemoteServerManager`
+   (`crates/servers/src/manager.rs`). Not tested end to end.
 2. CORE3-INT: commit the `Cargo.lock` lines of `codebot-workspace-app` (local-server, team, base64, getrandom, uuid,
    url).
 3. Windows: the child reads control on descriptor 3; `std::process::Command` cannot pass it, so a Windows child quits

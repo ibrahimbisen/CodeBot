@@ -40,6 +40,8 @@ pub const FOCUS_USE_CAPABILITY: &str = "focus-use-v1";
 pub const REMOTE_DESKTOP_SETUP_CAPABILITY: &str = "remote-desktop-setup";
 /// `FOCUS_USE_INTERVAL_MS`.
 const FOCUS_USE_INTERVAL_MS: f64 = 4.0 * 60_000.0;
+/// `STOPPED_LOCAL_SERVER_URL`: the address of a server on this computer that does not run.
+const STOPPED_LOCAL_SERVER_URL: &str = "http://127.0.0.1:0";
 /// The longest `setTimeout` delay.
 const TIMER_LIMIT_MS: f64 = 2_147_483_647.0;
 
@@ -704,6 +706,88 @@ impl RemoteServerManager {
             inner.set_active_server_id(LOCAL_SERVER_ID);
         }
         inner.persist().await?;
+        inner.emit_changed();
+        Ok(())
+    }
+
+    /// `attachLocalServer(input)`: signs in to a server that runs on this computer (as its owner, with the password
+    /// of the child process) and keeps it in the list. Input: `{ serverId, apiUrl, fingerprint, publicKey, username,
+    /// password }`. Returns the `ServerSummary`.
+    pub async fn attach_local_server(&self, input: &Value) -> Outcome<Value> {
+        let inner = &self.0;
+        let _operation = inner.owned()?;
+        let field = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        let (server_id, api_url, fingerprint, public_key) =
+            (field("serverId"), field("apiUrl"), field("fingerprint"), field("publicKey"));
+        let (username, password) = (field("username"), field("password"));
+        let identity = inner.verify_identity(&api_url, &server_id, &fingerprint).await?;
+        if identity.public_key != public_key {
+            return Err(Failure::text("error.remote.identityNotVerified"));
+        }
+        let (role, session_token) = http::request_json(
+            &api_url,
+            "/v1/auth/login",
+            &decode::decoder(|value| decode::join_result(value).map(|(role, token)| json!([role, token]))),
+            &inner.request_protocol(&identity.compatibility, http::JsonRequest {
+                method: Some("POST".into()),
+                body: Some(json!({ "username": username, "password": password })),
+                ..Default::default()
+            }),
+        )
+        .await
+        .map(join_parts)?;
+        let sealed = inner.seal_token(&session_token)?;
+        let stored = StoredServer::joined(
+            &server_id,
+            &identity.server_name,
+            &api_url,
+            &fingerprint,
+            &public_key,
+            &username,
+            &sealed,
+            identity.logo_version.as_deref(),
+            &role,
+        );
+        {
+            let mut connections = lock(&inner.connections);
+            connections.set_compatibility(&server_id, identity.compatibility.clone());
+            connections.clear_issue(&server_id);
+            connections.set_state(&server_id, "online");
+        }
+        inner.attach_local(stored).await?;
+        inner.sync_scopes();
+        inner.emit_changed();
+        inner.restart(&server_id, true);
+        required_summary(inner.list(), &server_id)
+    }
+
+    /// `detachLocalServer(serverId, forget)`: a server on this computer stopped. With `forget` it leaves the list;
+    /// else it stays, offline, with no session and an address that does not answer.
+    pub async fn detach_local_server(&self, server_id: &str, forget: bool) -> Outcome<()> {
+        let inner = &self.0;
+        let _operation = inner.owned()?;
+        let Some(current) = lock(&inner.store).find(server_id).cloned() else { return Ok(()) };
+        inner.clear_server_connection_state(server_id);
+        if forget {
+            inner.forget_pictures(server_id);
+            {
+                let mut state = lock(&inner.store);
+                state.forget_unreadable(server_id);
+                state.servers.retain(|server| server.id() != server_id);
+                state.browser_egress_server_ids.retain(|id| id != server_id);
+            }
+            if lock(&inner.store).active_server_id == server_id {
+                inner.set_active_server_id(LOCAL_SERVER_ID);
+            }
+            inner.persist().await?;
+        } else {
+            let mut patch = Map::new();
+            patch.insert("apiUrl".into(), json!(STOPPED_LOCAL_SERVER_URL));
+            patch.insert("encryptedToken".into(), json!(inner.seal_token("")?));
+            inner.attach_local(current.patched(&patch)).await?;
+            lock(&inner.connections).set_state(server_id, "offline");
+            inner.suspend_reconnect(server_id);
+        }
         inner.emit_changed();
         Ok(())
     }
@@ -1382,6 +1466,19 @@ impl Inner {
             written.usage_handoff_off_ids = state.usage_handoff_off_ids.clone();
         }
         self.file.write(store::file_text(&written)).await
+    }
+
+    /// `store.attachLocal(server)`: puts the server in place of the entry with its id, or at the end.
+    pub(crate) async fn attach_local(&self, server: StoredServer) -> Outcome<()> {
+        {
+            let mut state = lock(&self.store);
+            state.forget_unreadable(server.id());
+            match state.servers.iter().position(|candidate| candidate.id() == server.id()) {
+                Some(index) => state.servers[index] = server,
+                None => state.servers.push(server),
+            }
+        }
+        self.persist().await
     }
 
     /// `#writeNotificationsEffect(serverId, change)`.
