@@ -141,6 +141,7 @@ pub fn live_page_preview_input(value: &Value) -> Result<crate::live::previews::P
         path: require_string(input.get("path"), "path", MAX_PATH_LENGTH)?,
         file_id: file_id.to_owned(),
         version: require_string(input.get("version"), "version", MAX_VERSION_LENGTH)?,
+        retry: input.get("retry").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -179,6 +180,8 @@ mod live_page_tests {
         assert_eq!(live_page_open_input(&json!({ "path": "x".repeat(4097) })), Err("path is too long.".to_owned()));
         let preview = live_page_preview_input(&json!({ "path": "/a.live", "fileId": "", "version": "v" })).unwrap();
         assert_eq!((preview.path.as_str(), preview.file_id.as_str(), preview.version.as_str()), ("/a.live", "", "v"));
+        assert!(!preview.retry);
+        assert!(live_page_preview_input(&json!({ "path": "/a.live", "fileId": "", "version": "v", "retry": true })).unwrap().retry);
         for bad in [json!({ "path": "/a", "version": "v" }), json!({ "path": "/a", "fileId": "x".repeat(201), "version": "v" }), json!(null)] {
             assert_eq!(live_page_preview_input(&bad).err(), Some("Invalid live page preview input.".to_owned()));
         }

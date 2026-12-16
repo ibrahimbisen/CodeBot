@@ -352,7 +352,7 @@ impl NativeViews for TauriViews {
         let label = format!("{PREVIEW_LABEL_PREFIX}{host}");
         let address = url::Url::parse(page.url()).map_err(|error| error.to_string())?;
         registry().previews.insert(host.clone(), (label.clone(), Arc::clone(&page)));
-        let drawn = self.draw(&label, address).await;
+        let drawn = self.draw(&label, address, Arc::clone(&page)).await;
         registry().previews.remove(&host);
         self.cancel_preview();
         drawn
@@ -381,7 +381,7 @@ impl NativeViews for TauriViews {
 }
 
 impl TauriViews {
-    async fn draw(&self, label: &str, address: url::Url) -> Result<Option<Picture>, String> {
+    async fn draw(&self, label: &str, address: url::Url, page: Arc<PreviewPage>) -> Result<Option<Picture>, String> {
         let (loaded, load) = tokio::sync::oneshot::channel::<()>();
         let loaded = Mutex::new(Some(loaded));
         let started = Arc::new(AtomicBool::new(false));
@@ -395,7 +395,8 @@ impl TauriViews {
             .incognito(true)
             .devtools(false)
             .background_color(tauri::window::Color(255, 255, 255, 255))
-            .on_navigation(|url| PreviewPage::allows_navigation(url.as_str(), true))
+            // The native side asks for the first load too: the page's own address, once, must pass, or nothing loads.
+            .on_navigation(move |url| preview_navigation_allowed(&page, url.as_str()))
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
             .on_download(|_webview, _event| false)
             .on_permission_request(|_webview, _kind| PermissionResponse::Deny)
@@ -422,6 +423,12 @@ impl TauriViews {
         tokio::time::sleep(SETTLE).await;
         capture(&window).await
     }
+}
+
+/// A preview web view may load its own address while that is not yet answered; every other main frame navigation is
+/// refused (`PreviewPage::allows_navigation`).
+fn preview_navigation_allowed(page: &PreviewPage, url: &str) -> bool {
+    page.allows_request(url, true) || PreviewPage::allows_navigation(url, true)
 }
 
 #[cfg(target_os = "macos")]
@@ -516,6 +523,17 @@ mod tests {
         assert!(!is_live_page("chat-1"));
         assert_eq!(host_of("codebot-live://abc123/1").as_deref(), Some("abc123"));
         assert_eq!(host_of("https://abc123/1"), None);
+    }
+
+    #[test]
+    fn a_preview_loads_its_own_address_once_and_nothing_else() {
+        let page = PreviewPage::new("<p>x</p>".into());
+        let own = url::Url::parse(page.url()).unwrap();
+        assert!(preview_navigation_allowed(&page, own.as_str()), "the first load of the page must pass");
+        assert!(!preview_navigation_allowed(&page, "https://example.com/"));
+        assert!(!preview_navigation_allowed(&page, "codebot-live://other/"));
+        let _ = page.respond("GET", page.url());
+        assert!(!preview_navigation_allowed(&page, own.as_str()), "a reload after the answer is refused");
     }
 
     #[test]

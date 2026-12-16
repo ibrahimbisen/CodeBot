@@ -53,6 +53,8 @@ export interface LivePagePreviewInput {
   path: string;
   fileId: string;
   version: string;
+  /** The user asked again: a failed preview is drawn again now, not after its pause. */
+  retry?: boolean;
 }
 
 export const LIVE_PAGE_PREVIEW_LINE_KINDS = ["heading", "text", "item"] as const;

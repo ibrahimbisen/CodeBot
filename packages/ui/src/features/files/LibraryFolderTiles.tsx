@@ -25,6 +25,8 @@ interface LibraryFolderTilesProps {
   folderCount: (folderId: string) => number;
   peek: (folderId: string) => readonly StoredFileRow[];
   pictureUrl: (file: StoredFileRow) => string | null;
+  /** Draws the art of a folder card in place of `peek`: `.library-folder-card-sheet` children fan out like the peek. */
+  art?: ((folderId: string) => JSX.Element) | undefined;
   newTarget: LibraryNewFolderTarget | null;
   newMark: (agentId: string, parentId: string | undefined) => "into" | undefined;
   dropMark: (agentId: string, folderId: string | null) => LibraryDropMark | undefined;
@@ -88,9 +90,16 @@ function FolderCard(props: { tiles: LibraryFolderTilesProps; folder: LibraryFold
   const front = (name: () => JSX.Element) => (
     <>
       <span class="library-folder-card-art" aria-hidden="true">
-        <For each={peek()} keyed={(file) => file.id}>
-          {(file) => <PeekFile file={file()} pictureUrl={tiles().pictureUrl} />}
-        </For>
+        <Show
+          when={tiles().art}
+          fallback={
+            <For each={peek()} keyed={(file) => file.id}>
+              {(file) => <PeekFile file={file()} pictureUrl={tiles().pictureUrl} />}
+            </For>
+          }
+        >
+          {(art) => art()(props.folder.id)}
+        </Show>
       </span>
       <span class="library-folder-card-front">
         <span class="library-folder-card-text">

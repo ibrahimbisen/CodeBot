@@ -214,6 +214,8 @@ pub struct PreviewInput {
     pub path: String,
     pub file_id: String,
     pub version: String,
+    /// The user asked again: a failed page is drawn again now, not after its pause.
+    pub retry: bool,
 }
 
 pub struct Previews {
@@ -284,6 +286,9 @@ impl Previews {
         let file = if input.file_id.is_empty() { input.path.clone() } else { input.file_id.clone() };
         let key = PreviewKey { account: account_of(&record), file, version: input.version.clone() };
         let request = Request { key, path: input.path.clone(), record, epoch: self.cache.epoch() };
+        if input.retry {
+            self.forgive(&request.key);
+        }
         let cached = self.cache.read(&request.key).await;
         if !self.is_current(&request) {
             return SIGNED_OUT;
@@ -413,6 +418,16 @@ impl Previews {
         let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
         let (preview, until) = refused.get(&refused_key(key))?;
         ((js::now_ms() as f64) < *until).then(|| preview.clone())
+    }
+
+    /// A retry: the pause of a failed or offline page ends. A page that has no preview or is too large stays refused.
+    fn forgive(&self, key: &PreviewKey) {
+        self.offline_until.store(0, Ordering::SeqCst);
+        let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        let name = refused_key(key);
+        if matches!(refused.get(&name), Some((Preview::Unavailable("failed"), _))) {
+            refused.remove(&name);
+        }
     }
 
     fn refuse(&self, key: &PreviewKey, preview: Preview, until: f64) {
@@ -625,7 +640,11 @@ mod tests {
         }
 
         fn input(path: &str, version: &str) -> PreviewInput {
-            PreviewInput { path: path.into(), file_id: String::new(), version: version.into() }
+            PreviewInput { path: path.into(), file_id: String::new(), version: version.into(), retry: false }
+        }
+
+        fn retry(path: &str, version: &str) -> PreviewInput {
+            PreviewInput { retry: true, ..input(path, version) }
         }
 
         const DOC: &str = "<div id=\"cloudsync-live-state\" hidden></div><h1>Plan</h1><p>Steps</p>";
@@ -693,6 +712,7 @@ mod tests {
             assert_eq!(setup.previews.preview(&input("/app.live", "1")).await, Preview::Unavailable("failed"));
             setup.views.fail.store(false, Ordering::SeqCst);
             assert_eq!(setup.previews.preview(&input("/app.live", "1")).await, Preview::Unavailable("failed"));
+            assert_eq!(setup.previews.preview(&retry("/app.live", "1")).await, Preview::Image(format!("{PREVIEW_URL_PREFIX}AQID")));
             setup.cloud_sync.disconnect().await.unwrap();
             assert!(setup.views.cancels.load(Ordering::SeqCst) >= 1);
             assert_eq!(setup.previews.preview(&input("/app.live", "1")).await, Preview::Unavailable("signed-out"));

@@ -14,6 +14,7 @@ export interface LivePagePreviewsController {
   entry: (page: LivePage) => LivePagePreviewEntry | undefined;
   show: (page: LivePage) => () => void;
   refresh: (pages: readonly LivePage[]) => void;
+  retry: (page: LivePage) => void;
   dispose: () => void;
 }
 
@@ -49,12 +50,13 @@ export function createLivePagePreviews(request: CodeBotDesktopApi["livePages"]["
     }
   }
 
-  async function load(page: LivePage): Promise<void> {
+  async function load(page: LivePage, retry = false): Promise<void> {
     const version = livePageVersion(page);
     requested.set(page.path, version);
     let preview: LivePagePreview;
     try {
-      preview = await request({ path: page.path, fileId: page.fileId, version: page.version });
+      const input = { path: page.path, fileId: page.fileId, version: page.version };
+      preview = await request(retry ? { ...input, retry } : input);
     } catch {
       preview = { kind: "unavailable", reason: "failed" };
     }
@@ -91,6 +93,13 @@ export function createLivePagePreviews(request: CodeBotDesktopApi["livePages"]["
         if (paths.has(path) && entry.preview.kind !== "unavailable") next.set(path, entry);
       if (next.size !== current.size) publish(next);
       schedule();
+    },
+    retry: (page) => {
+      if (disposed || requested.has(page.path)) return;
+      const next = new Map(current);
+      next.delete(page.path);
+      publish(next);
+      void load(page, true);
     },
     dispose: () => {
       disposed = true;

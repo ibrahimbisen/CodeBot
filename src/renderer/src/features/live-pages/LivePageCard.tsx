@@ -8,6 +8,7 @@ import {
   CircleAlert,
   DropdownMenu,
   FolderInput,
+  RefreshCw,
   Skeleton,
   UserRoundPlus,
   WifiOff,
@@ -69,6 +70,11 @@ export function LivePageCard(props: LivePageCardProps): JSX.Element {
     if (preview.kind === "image") return preview.url === brokenUrl() ? "failed" : null;
     return "none";
   });
+  const failed = () => note() === "failed";
+  const retry = () => {
+    setBrokenUrl(null);
+    props.previews.retry(props.page);
+  };
   const noteLabel = (shown: Note) => t(shown === "none" ? "livePages.preview.none" : PROBLEM_LABEL[shown]);
 
   const noteText = () => {
@@ -165,6 +171,22 @@ export function LivePageCard(props: LivePageCardProps): JSX.Element {
         <span id={`${id}-state`} class="sr-only">
           {[props.page.canEdit ? "" : t("livePages.readOnly"), noteText()].filter(Boolean).join(", ")}
         </span>
+        <Show when={failed()}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            class="live-pages-card-retry"
+            tabindex={tabindex()}
+            aria-label={t("livePages.preview.retry", { name: props.page.name })}
+            title={t("livePages.preview.retry", { name: props.page.name })}
+            onFocus={() => props.onFocus()}
+            onKeyDown={(event: KeyboardEvent) => props.onKeyDown(event)}
+            onClick={() => retry()}
+          >
+            <RefreshCw aria-hidden="true" />
+          </Button>
+        </Show>
         <DropdownMenu.Root placement="bottom-end" gutter={4}>
           <DropdownMenu.Trigger
             class={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} live-pages-card-move`}

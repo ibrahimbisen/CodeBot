@@ -318,12 +318,14 @@
   opacity: 0.4;
 }
 
+.live-pages-card-retry.ui-button,
 .live-pages-card-move.ui-button {
   z-index: 1;
   flex: none;
   color: var(--codebot-text-muted);
 }
 
+.live-pages-card-retry.ui-button:is(:hover, :focus-visible),
 .live-pages-card-move.ui-button:is(:hover, :focus-visible, [data-expanded]) {
   color: var(--codebot-text-primary);
 }
@@ -399,4 +401,54 @@
   min-height: 0;
   flex: 1;
   place-items: center;
+}
+
+/* Folder cards: the thumbnails of the newest pages, fanned out by `.library-folder-card-sheet`. */
+.library-folder-card-sheet.live-pages-folder-sheet {
+  box-shadow:
+    0 6px 14px -4px var(--codebot-shadow-popover-ambient),
+    0 2px 4px -2px var(--codebot-shadow-popover-ambient);
+}
+
+.live-pages-folder-sheet > img {
+  object-position: top;
+}
+
+.live-pages-folder-sheet-icon,
+.live-pages-folder-empty > svg {
+  width: var(--codebot-icon-lg);
+  height: var(--codebot-icon-lg);
+  stroke-width: var(--codebot-icon-stroke-lg);
+  color: var(--codebot-text-muted);
+}
+
+.live-pages-folder-sheet:has(> .live-pages-folder-paper) {
+  place-items: start;
+  background: var(--codebot-paper);
+}
+
+/* A small copy of the page card's paper: drawn at twice the size, then shrunk to the sheet. */
+.live-pages-folder-paper {
+  display: flex;
+  overflow: hidden;
+  width: 200%;
+  height: 200%;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  color: var(--codebot-paper-text);
+  font-size: var(--codebot-text-sm);
+  line-height: 1.3;
+  transform: scale(0.5);
+  transform-origin: top left;
+}
+
+.live-pages-folder-paper > .live-pages-paper-line[data-kind="heading"] {
+  font-size: var(--codebot-text-md);
+  font-weight: var(--codebot-weight-semibold);
+}
+
+.library-folder-card-sheet.live-pages-folder-empty {
+  border: 1.5px dashed var(--codebot-border-strong);
+  background: transparent;
 }

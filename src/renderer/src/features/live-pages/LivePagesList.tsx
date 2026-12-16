@@ -34,6 +34,7 @@ import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Sw
 import { actionToast } from "../../action-toast";
 import { createPageHeaderFrame } from "../window/page-header-frame";
 import { LivePageCard } from "./LivePageCard";
+import { LivePageFolderArt, newestLivePages } from "./LivePageFolderArt";
 import { LivePageFolderPath } from "./LivePageFolderPath";
 import { LivePageShare } from "./LivePageShare";
 import { createLivePageDrag, type LivePageDragItem } from "./live-page-drag";
@@ -258,14 +259,18 @@ function LivePagesResults(
       : childFolders(all, LIVE_PAGE_FOLDER_OWNER, current());
     return [...listed].sort((a, b) => folderNames().compare(a.name, b.name) || a.id.localeCompare(b.id));
   });
-  const pagesInFolder = createMemo(() => {
-    const counts = new Map<string, number>();
+  const folderPages = createMemo(() => {
+    const pages = new Map<string, LivePage[]>();
     for (const page of props.all) {
       const id = folderOf(page);
-      if (id !== undefined) counts.set(id, (counts.get(id) ?? 0) + 1);
+      if (id !== undefined) pages.set(id, [...(pages.get(id) ?? []), page]);
     }
-    return counts;
+    return pages;
   });
+  const pagesInFolder = createMemo(() => new Map([...folderPages()].map(([id, pages]) => [id, pages.length])));
+  const folderArtPages = createMemo(
+    () => new Map([...folderPages()].map(([id, pages]) => [id, newestLivePages(pages)])),
+  );
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const counts = createMemo(() => {
     const mine = found().reduce((count, page) => count + (page.mine ? 1 : 0), 0);
@@ -584,6 +589,7 @@ function LivePagesResults(
             countLabel={(count) => t("livePages.count", { count })}
             peek={() => []}
             pictureUrl={() => null}
+            art={(folderId) => <LivePageFolderArt pages={folderArtPages().get(folderId) ?? []} previews={previews} />}
             newTarget={null}
             newMark={() => undefined}
             dropMark={(_, folderId) => drag.dropMark(folderId)}
