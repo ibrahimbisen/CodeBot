@@ -56,6 +56,8 @@ export interface EngineProjectsPort {
   setChatArchived(input: SetProjectChatArchivedInput): Promise<ProjectChat>;
   setChatPinned(input: SetProjectChatPinnedInput): Promise<ProjectChat>;
   markChatShown(input: MarkAgentTaskReadInput): Promise<void>;
+  /** The engine keeps the model of a project chat. A port without it keeps the model in local storage. */
+  setChatRuntime?(input: SetProjectChatRuntimeInput): Promise<ProjectChat>;
   listActivity(): Promise<ProjectActivity[]>;
   onChanged(listener: (event: ProjectsChangedEvent) => void): () => void;
   onChatsChanged(listener: (event: ProjectChatsChangedEvent) => void): () => void;
@@ -69,6 +71,9 @@ interface SetProjectChatRuntimeInput extends ProjectChatRef {
 export interface ProjectsPort extends EngineProjectsPort {
   setChatRuntime(input: SetProjectChatRuntimeInput): Promise<ProjectChat>;
 }
+
+/** The chosen port has no `setChatRuntime`: the model is kept in local storage. */
+class ChatRuntimeNotServed extends Error {}
 
 export function projectChatKey(ref: ProjectChatRef): string {
   return `${ref.agentId}\u0000${ref.taskId}`;
@@ -113,6 +118,7 @@ function ipcProjectsPort(serverId: string): EngineProjectsPort {
     markChatShown: async (input) => {
       await window.codebot.agent.markTaskRead(input, serverId);
     },
+    setChatRuntime: (input) => projects().setChatRuntime(plain(input), serverId),
     listActivity: () => projects().listActivity(serverId),
     onChanged: (listener) => projects().onChanged(own(listener)),
     onChatsChanged: (listener) => projects().onChatsChanged(own(listener)),
@@ -169,6 +175,11 @@ function deferredPort(resolve: () => Promise<EngineProjectsPort>): EngineProject
     setChatArchived: (input) => resolve().then((port) => port.setChatArchived(input)),
     setChatPinned: (input) => resolve().then((port) => port.setChatPinned(input)),
     markChatShown: (input) => resolve().then((port) => port.markChatShown(input)),
+    setChatRuntime: (input) =>
+      resolve().then((port) => {
+        if (!port.setChatRuntime) throw new ChatRuntimeNotServed();
+        return port.setChatRuntime(input);
+      }),
     listActivity: () => resolve().then((port) => port.listActivity()),
     onChanged: subscribe((port) => port.onChanged),
     onChatsChanged: subscribe((port) => port.onChatsChanged),
@@ -231,6 +242,17 @@ function withStoredChatRuntimes(port: EngineProjectsPort, serverId: string): Pro
     setChatPinned: async (input) => withRuntime(await port.setChatPinned(input)),
     setChatRuntime: async (input) => {
       const { [projectChatKey(input)]: _previous, ...rest } = runtimes;
+      try {
+        if (!port.setChatRuntime) throw new ChatRuntimeNotServed();
+        const saved = await port.setChatRuntime(input);
+        if (_previous) {
+          runtimes = rest;
+          writeChatRuntimes(serverId, runtimes);
+        }
+        return withRuntime(saved);
+      } catch (error) {
+        if (!(error instanceof ChatRuntimeNotServed)) throw error;
+      }
       runtimes = input.runtime ? { ...rest, [projectChatKey(input)]: input.runtime } : rest;
       writeChatRuntimes(serverId, runtimes);
       const chat = withRuntime(await port.getChat({ agentId: input.agentId, taskId: input.taskId }));
