@@ -23,6 +23,7 @@ pub mod diagnostics;
 pub mod drivers;
 pub mod agent_update;
 pub mod failover;
+pub mod mcp_bridge;
 pub mod host_hooks;
 pub mod model_choice;
 pub mod ports;
@@ -130,6 +131,16 @@ pub trait ProviderContext: Send + Sync {
     /// `application-services.ts`). The shell sets them (CORE3, CONN); none until then.
     fn agent_environment(&self) -> Vec<(String, String)> {
         Vec::new()
+    }
+    /// `providerAccounts.account(provider, accountId) != null`: the provider has this added account. ProviderAccounts
+    /// is not in the host yet (none until then; the shell or the accounts port answers it).
+    fn has_provider_account(&self, _provider: &str, _account_id: &str) -> bool {
+        false
+    }
+    /// `toolGate()`: the advanced features and the browser gate that shape the tool catalog (the channel and catalog
+    /// tools that a facade agent gets through the MCP bridge). The defaults of a new app until the shell sets them.
+    fn tool_gate(&self) -> codebot_runtime::tool_catalog::Gate {
+        crate::tools::default_gate()
     }
     /// `providerEnvironment(provider)`: the variables the user set for the provider.
     fn provider_environment(&self, _provider: &str) -> Vec<(String, String)> {

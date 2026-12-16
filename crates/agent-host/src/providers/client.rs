@@ -30,6 +30,15 @@ pub enum RuntimeEvent {
     Exit { message: String, detail: Option<String>, process_exit: bool },
 }
 
+/// `detachAfterMs`, `answerBeforeMs` and `subagent` of a server request (`AppServerRequest`): the client keeps them
+/// per request id and the handle reads them once, when it forwards the request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RequestOptions {
+    pub detach_after_ms: Option<u64>,
+    pub answer_before_ms: Option<u64>,
+    pub subagent: bool,
+}
+
 /// A failed client call, with what the TS error classes tell apart.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientFailure {
@@ -43,6 +52,9 @@ pub enum ClientFailure {
     TurnActive(String),
     /// `AgentProcessExitError(message, detail)`.
     ProcessExit { message: String, detail: Option<String> },
+    /// `MissingPiSessionError` (and the other "this session is gone" errors of a client): the engine resumes or
+    /// starts the thread again. Until the engine's `ClientError` has the kind, it goes as `Other(message)`.
+    MissingSession(String),
     /// Any other failure (`Error` with this message).
     Other(String),
 }
@@ -55,6 +67,7 @@ impl ClientFailure {
             | ClientFailure::Stopped(message)
             | ClientFailure::TurnActive(message)
             | ClientFailure::ProcessExit { message, .. }
+            | ClientFailure::MissingSession(message)
             | ClientFailure::Other(message) => message.clone(),
         }
     }
@@ -92,6 +105,31 @@ pub trait RuntimeClient: Send + Sync {
         false
     }
     /// `imageInput?(externalThreadId)`.
+    /// The [`RequestOptions`] of the server request `id` that this client sent, taken (asked once per request).
+    fn take_request_options(&self, _id: &Value) -> RequestOptions {
+        RequestOptions::default()
+    }
+    /// `promptCacheTtlMs?(externalThreadId)`.
+    fn prompt_cache_ttl_ms(&self, _external_thread_id: &str) -> Option<u64> {
+        None
+    }
+    /// `contextWindow?(externalThreadId)`.
+    fn context_window(&self, _external_thread_id: &str) -> Option<u64> {
+        None
+    }
+    /// `deferredMcpTools?(externalThreadId)`.
+    fn deferred_mcp_tools(&self, _external_thread_id: &str) -> bool {
+        false
+    }
+    /// `mcpToolsFixedAtStart?(externalThreadId)`.
+    fn mcp_tools_fixed_at_start(&self, _external_thread_id: &str) -> bool {
+        false
+    }
+    /// `releaseIdleThreads?()`: the memory hold's "idle" release (not forwarded to the engine client: the hold's hook
+    /// calls it).
+    async fn release_idle_threads(&self) -> Result<(), ClientFailure> {
+        Ok(())
+    }
     fn image_input(&self, _external_thread_id: &str) -> bool {
         false
     }
@@ -273,14 +311,17 @@ impl ClientHandle {
                 method: method.clone(),
                 params: params.clone(),
             })),
-            RuntimeEvent::Request { id, method, params } => ReaderEvent::Event(ClientEvent::Request(ServerRequest {
-                method: method.clone(),
-                id: request_id(id),
-                params: params.clone(),
-                detach_after_ms: None,
-                subagent: false,
-                answer_before_ms: None,
-            })),
+            RuntimeEvent::Request { id, method, params } => {
+                let options = self.client.take_request_options(id);
+                ReaderEvent::Event(ClientEvent::Request(ServerRequest {
+                    method: method.clone(),
+                    id: request_id(id),
+                    params: params.clone(),
+                    detach_after_ms: options.detach_after_ms,
+                    subagent: options.subagent,
+                    answer_before_ms: options.answer_before_ms,
+                }))
+            }
             RuntimeEvent::RequestCancelled { id, provider_stopped_waiting } => ReaderEvent::RequestCancelled {
                 id: request_id(id),
                 provider_stopped_waiting: *provider_stopped_waiting,
@@ -386,7 +427,9 @@ pub(crate) fn engine_error(provider: &str, failure: ClientFailure) -> engine::Cl
         ClientFailure::Rpc { code, message, .. } => engine::ClientError::Rpc(code, message),
         ClientFailure::Stopped(message) => engine::ClientError::Stopped { provider: provider.to_string(), message },
         ClientFailure::TurnActive(_) => engine::ClientError::TurnActive { provider: provider.to_string() },
-        ClientFailure::ProcessExit { message, .. } | ClientFailure::Other(message) => engine::ClientError::Other(message),
+        ClientFailure::ProcessExit { message, .. }
+        | ClientFailure::MissingSession(message)
+        | ClientFailure::Other(message) => engine::ClientError::Other(message),
     }
 }
 
@@ -457,6 +500,22 @@ impl engine::AgentClient for EngineClient {
 
     fn image_input(&self, external_thread_id: &str) -> bool {
         self.client.image_input(external_thread_id)
+    }
+
+    fn prompt_cache_ttl_ms(&self, external_thread_id: &str) -> Option<u64> {
+        self.client.prompt_cache_ttl_ms(external_thread_id)
+    }
+
+    fn context_window(&self, external_thread_id: &str) -> Option<u64> {
+        self.client.context_window(external_thread_id)
+    }
+
+    fn deferred_mcp_tools(&self, external_thread_id: &str) -> bool {
+        self.client.deferred_mcp_tools(external_thread_id)
+    }
+
+    fn mcp_tools_fixed_at_start(&self, external_thread_id: &str) -> bool {
+        self.client.mcp_tools_fixed_at_start(external_thread_id)
     }
 
     fn can_release_process(&self) -> bool {

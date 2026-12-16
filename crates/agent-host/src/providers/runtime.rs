@@ -956,9 +956,9 @@ impl ProviderRuntime {
         self.hooks().is_provider_busy(provider)
     }
 
-    /// `hasProviderAccount(provider, accountId)`: no added account is known yet.
-    pub fn has_provider_account(&self, _provider: &str, _account_id: &str) -> bool {
-        false
+    /// `hasProviderAccount(provider, accountId)`: the context answers it (ProviderAccounts is not in the host yet).
+    pub fn has_provider_account(&self, provider: &str, account_id: &str) -> bool {
+        self.context().has_provider_account(provider, account_id)
     }
 
     /// `configRevision(client)`.
@@ -3909,6 +3909,9 @@ fn error_record(error: &ProviderError) -> Value {
             json!({ "name": "AgentProcessExitError", "message": error.message() })
         }
         ProviderError::SignIn(message) => json!({ "name": "ProviderSignInError", "message": message }),
+        ProviderError::Client(ClientFailure::MissingSession(message)) => {
+            json!({ "name": "MissingPiSessionError", "message": message })
+        }
         _ => json!({ "name": "Error", "message": error.message() }),
     }
 }

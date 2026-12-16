@@ -27,7 +27,7 @@ codebot-runtime = { path = "../runtime", features = ["rpc", "memory-db"] }
 codebot-workspace = { path = "../workspace" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
-tokio = { version = "1", features = ["rt", "sync", "time", "macros", "process", "io-util"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "process", "io-util", "net"] }
 tracing = "0.1"
 regex = "1"
 # `markdownPreviewText`: the `marked` lexer rules with look-around (AGENT-TASKS), as runtime, messaging and providers.
@@ -54,6 +54,11 @@ unicode-normalization = "0.1"
 url = "2"
 # The home skill folders of the thread lifecycle (`homeSkills.*` ports, `home_skills.rs`; RT-WIRE3).
 codebot-catalog = { path = "../catalog" }
+# The CodeBot MCP bridge of the ACP facade (`local-mcp-bridge.ts`: streamable HTTP on 127.0.0.1) (AGENT-PROV).
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
 
 [target.'cfg(unix)'.dependencies]
 # `kill` and `getuid` of the background processes, without `unsafe` (AGENT-ATTN).

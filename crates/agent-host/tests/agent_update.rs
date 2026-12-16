@@ -8,8 +8,8 @@
 //! stays the fallback list, as in the recorder). The runtime's own `status` events are left out (the recorder's
 //! providers stand-in has none), and the runtime snapshot is compared by its type. The `reach`, `fail` and `complete`
 //! steps call the host's usage-limit gate as the recorder calls the TypeScript `UsageLimitGate` (a hold, a spent
-//! balance or a provider error, the end of a limit). The scenarios with provider `accounts` need ProviderAccounts,
-//! which the host does not have yet: an ignored test replays them.
+//! balance or a provider error, the end of a limit). The scenarios with provider `accounts` run in their own test:
+//! the host has no ProviderAccounts yet, so the provider context answers `hasProviderAccount` from the scenario.
 //!
 //! Then the agent's identity across provider switches and restarts: the same agent id, the same main thread, the old
 //! provider sessions kept (inactive), after an idle switch, a queued switch, a provider exit and a new host on the same
@@ -433,6 +433,7 @@ async fn replay(scenario: &Value) -> Vec<String> {
     let off = texts(&scenario["off"]);
     let world = open(folder.path(), &off);
     let host = Arc::clone(&world.host);
+    host.providers().set_context(Arc::new(Accounts(scenario.get("accounts").cloned().unwrap_or(Value::Null))));
     host.run(|host| async move { host.store().map(drop) }).await.expect("the agent thread runs").expect("the store starts");
     for provider in texts(&scenario["ready"]) {
         start_provider(&host, &provider).await;
@@ -490,6 +491,18 @@ async fn replay(scenario: &Value) -> Vec<String> {
     failures
 }
 
+/// The recorder's ProviderAccounts stand-in: `hasProviderAccount` answers from the scenario's `accounts`.
+struct Accounts(Value);
+
+impl ProviderContext for Accounts {
+    fn has_provider_account(&self, provider: &str, account_id: &str) -> bool {
+        self.0
+            .get(provider)
+            .and_then(Value::as_array)
+            .is_some_and(|accounts| accounts.iter().any(|account| account["id"] == json!(account_id)))
+    }
+}
+
 /// A scenario whose providers have added accounts (the recorder's ProviderAccounts stand-in).
 fn has_accounts(scenario: &Value) -> bool {
     scenario.get("accounts").and_then(Value::as_object).is_some_and(|accounts| !accounts.is_empty())
@@ -508,9 +521,9 @@ async fn agent_updates_match_the_electron_app() {
 }
 
 /// The account changes (an added account, an unknown one, back to the default while busy, leaving a limited
-/// account). The host has no ProviderAccounts yet (`has_provider_account` is always false, `status/agent-prov.md`).
+/// account). The host has no ProviderAccounts yet: the context answers `hasProviderAccount` from the scenario's
+/// accounts, as the recorder's stand-in does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "ProviderAccounts is not in the host yet: an added account is refused"]
 async fn account_changes_match_the_electron_app() {
     let fixture = fixture();
     let mut failures = Vec::new();

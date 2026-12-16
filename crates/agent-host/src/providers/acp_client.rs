@@ -9,13 +9,17 @@
 //! TS sends only the built-in Kimi provider and the custom agents (`acp`) to the facade; the custom agents need the
 //! multi-agent client (`CustomAcpAgentsClient`), which is not in Rust, so only Kimi is served here.
 //!
-//! Not here (no Rust part yet; see `docs/rust-migration/status/agent-prov.md`): the app's own MCP bridge
-//! (`LocalMcpBridge`, `#prepare`: a facade agent gets no CodeBot tools), the per-thread MCP servers
-//! (`codebotMcpServers`), the history store (`history.append`/`read`/`complete`), `servesModel`, the image fitter,
-//! confinement and the private temp folder, `redactValues`.
+//! The app's tools reach the agent through the CodeBot MCP bridge (`#prepare`, [`super::mcp_bridge`]): each thread with
+//! dynamic tools gets a bridge session, its servers go to the facade as `codebotBridgeServers`, and each tool call
+//! comes to the app as an `item/tool/call` server request (`#callTool`, `#toolRequests`).
+//!
+//! Not here (no Rust part yet; see `docs/rust-migration/status/agent-prov.md`): the per-thread MCP servers of the
+//! user (`codebotMcpServers`, `mcpServers` and the stdio relays), the history store (`history.append`/`read`/
+//! `complete`), `servesModel`, the image fitter, confinement and the private temp folder, `redactValues`.
 //!
 //! Owner: AGENT-PROV.
-use super::client::{ClientFailure, RuntimeClient, RuntimeEvent};
+use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
+use super::mcp_bridge::{ActiveTurn, BridgeCall, BridgeSession, CallSignal, McpBridge, ToolCaller, ToolNamespace};
 use super::{ProviderContext, cli};
 use crate::texts::{Param, text, text_with};
 use async_trait::async_trait;
@@ -25,12 +29,18 @@ use codebot_providers::acp_flavor::{Flavor, flavor_flag, flavor_from_key, flavor
 use codebot_providers::codex::ClientError;
 use codebot_providers::rpc::RpcError;
 use codebot_runtime::agent_client::{Capabilities, ClientMembers, ContextCompaction};
+use codebot_runtime::tool_catalog::{Gate, with_catalog_tools, with_channel_tools};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
+
+/// The answer of a tool request whose signal aborted (`PendingServerRequests`).
+const PROVIDER_CANCELLED: &str = "The provider cancelled the request.";
+/// `rejectAll` of `#closeBridge`.
+const SESSION_STOPPED: &str = "ACP session stopped.";
 
 /// `KIMI_ENV` of `provider-drivers.ts`.
 const KIMI_ENV: [(&str, &str); 1] = [("KIMI_CLI_NO_AUTO_UPDATE", "1")];
@@ -55,6 +65,8 @@ pub struct FacadeSpec {
     /// The built-in Kimi account readers (`extras.kimi`).
     pub kimi: Option<KimiReaders>,
     pub profile_generation: bool,
+    /// `toolGate()` when the client was made: the channel and catalog tools of the bridge.
+    pub tool_gate: Gate,
 }
 
 /// `extras.kimi` of the TS facade client: how the Kimi account readers run.
@@ -110,6 +122,7 @@ pub fn facade_spec(
                 sign_in_message: text("error.provider.kimiSignIn"),
                 kimi: Some(KimiReaders { python, sign_in_check: python, agent_environment }),
                 profile_generation: false,
+                tool_gate: context.tool_gate(),
             })
         }
         _ => None,
@@ -189,8 +202,10 @@ impl Turns {
 pub struct AcpFacadeRuntimeClient {
     spec: FacadeSpec,
     flavor: Flavor,
-    facade: Mutex<Option<AcpFacade>>,
+    facade: Arc<Mutex<Option<AcpFacade>>>,
     sender: Mutex<Option<mpsc::UnboundedSender<RuntimeEvent>>>,
+    /// The stream's sender for the bridge's tool requests (set by `start`).
+    requests_out: Arc<Mutex<Option<mpsc::UnboundedSender<RuntimeEvent>>>>,
     events: Mutex<Option<mpsc::UnboundedReceiver<RuntimeEvent>>>,
     running: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
@@ -198,6 +213,90 @@ pub struct AcpFacadeRuntimeClient {
     reopens: AtomicBool,
     open_threads: Mutex<HashSet<String>>,
     turns: Arc<Mutex<Turns>>,
+    /// `#bridge`, `#bridgeSessions` (by thread id) and `#computerUse`.
+    bridge: McpBridge,
+    bridge_sessions: Mutex<HashMap<String, BridgeSession>>,
+    computer_use: Mutex<HashMap<String, bool>>,
+    /// `#toolRequests` and `#bridgeRequests`: the tool calls that wait for the app's answer.
+    tool_requests: Arc<Mutex<ToolRequests>>,
+}
+
+/// The tool calls of the agent that wait for the app's answer, and the options of each request.
+#[derive(Default)]
+struct ToolRequests {
+    waiting: HashMap<String, oneshot::Sender<Result<Value, String>>>,
+    options: HashMap<String, RequestOptions>,
+}
+
+impl ToolRequests {
+    fn forget(&mut self, id: &str) {
+        self.waiting.remove(id);
+        self.options.remove(id);
+    }
+}
+
+/// What `#prepare` made for a `thread/start`, `thread/resume` or `codebot/historyFragments`.
+struct Prepared {
+    params: Value,
+    history: bool,
+    requested: Option<String>,
+    computer_use: bool,
+    created: Option<BridgeSession>,
+    /// The thread id that the session's active-turn reader looks up (`threadId` of `#prepare`).
+    thread: Arc<Mutex<Option<String>>>,
+}
+
+/// `isDynamicToolNamespace`.
+fn is_dynamic_namespace(value: &Value) -> bool {
+    value.get("type").and_then(Value::as_str) == Some("namespace")
+        && value.get("name").is_some_and(Value::is_string)
+        && value.get("tools").and_then(Value::as_array).is_some_and(|tools| {
+            tools.iter().all(|tool| {
+                tool.get("type").and_then(Value::as_str) == Some("function")
+                    && tool.get("name").is_some_and(Value::is_string)
+                    && tool.get("inputSchema").is_some_and(Value::is_object)
+            })
+        })
+}
+
+/// A tool call through the bridge as an `item/tool/call` server request (`PendingServerRequests.call`): the app's
+/// answer, or the cancellation when the bridge's signal aborts first.
+async fn call_app(
+    requests: &Mutex<ToolRequests>,
+    out: &Mutex<Option<mpsc::UnboundedSender<RuntimeEvent>>>,
+    params: Value,
+    signal: &CallSignal,
+    options: RequestOptions,
+) -> Result<Value, String> {
+    if signal.is_aborted() {
+        return Err(PROVIDER_CANCELLED.into());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let (answer, answered) = oneshot::channel();
+    {
+        let mut requests = lock(requests);
+        requests.waiting.insert(id.clone(), answer);
+        requests.options.insert(id.clone(), options);
+    }
+    let request = RuntimeEvent::Request { id: json!(id), method: "item/tool/call".into(), params };
+    if !lock(out).as_ref().is_some_and(|out| out.send(request).is_ok()) {
+        lock(requests).forget(&id);
+        return Err(SESSION_STOPPED.into());
+    }
+    tokio::select! {
+        answer = answered => answer.unwrap_or_else(|_| Err(SESSION_STOPPED.into())),
+        () = signal.aborted() => {
+            lock(requests).forget(&id);
+            // The request's own signal aborts with it: the app stops waiting too.
+            if let Some(out) = lock(out).as_ref() {
+                let _ = out.send(RuntimeEvent::RequestCancelled {
+                    id: json!(id),
+                    provider_stopped_waiting: signal.provider_stopped_waiting(),
+                });
+            }
+            Err(PROVIDER_CANCELLED.into())
+        }
+    }
 }
 
 impl AcpFacadeRuntimeClient {
@@ -206,8 +305,9 @@ impl AcpFacadeRuntimeClient {
         Self {
             flavor: flavor_from_key(&spec.flavor),
             spec,
-            facade: Mutex::new(None),
+            facade: Arc::default(),
             sender: Mutex::new(Some(sender)),
+            requests_out: Arc::default(),
             events: Mutex::new(Some(events)),
             running: Arc::default(),
             stopping: Arc::default(),
@@ -215,7 +315,166 @@ impl AcpFacadeRuntimeClient {
             reopens: AtomicBool::new(false),
             open_threads: Mutex::default(),
             turns: Arc::default(),
+            bridge: McpBridge::new(),
+            bridge_sessions: Mutex::default(),
+            computer_use: Mutex::default(),
+            tool_requests: Arc::default(),
         }
+    }
+
+    /// `#callTool`: a tool call of the agent through the bridge; the app answers it like any `item/tool/call`. A call
+    /// of the thread's own turn reports its start and end to the facade (`codebot/toolCall`).
+    fn tool_caller(&self) -> ToolCaller {
+        let (requests, out) = (Arc::clone(&self.tool_requests), Arc::clone(&self.requests_out));
+        let (turns, facade) = (Arc::clone(&self.turns), Arc::clone(&self.facade));
+        Arc::new(move |call: BridgeCall, signal: CallSignal, detach_after_ms: Option<u64>, subagent: bool| {
+            let (requests, out) = (Arc::clone(&requests), Arc::clone(&out));
+            let own = lock(&turns).active.get(&call.thread_id) == Some(&call.turn_id);
+            let facade = if own { lock(&facade).clone() } else { None };
+            Box::pin(async move {
+                let report = |phase: &str| {
+                    let Some(facade) = facade.clone() else { return };
+                    let params = json!({ "threadId": call.thread_id, "turnId": call.turn_id, "phase": phase });
+                    tokio::spawn(async move {
+                        let _ = facade.request("codebot/toolCall", &params).await;
+                    });
+                };
+                report("start");
+                let options = RequestOptions { detach_after_ms, answer_before_ms: None, subagent };
+                let result = call_app(&requests, &out, call.to_value(), &signal, options).await;
+                report("end");
+                result
+            })
+        })
+    }
+
+    /// `#prepare` of `thread/start`, `thread/resume` and `codebot/historyFragments`: the bridge session of the thread
+    /// (kept, or made for its dynamic tools), its servers as `codebotBridgeServers`, and the redacted instructions
+    /// file.
+    async fn prepare(&self, method: &str, params: Value) -> Result<Prepared, ClientFailure> {
+        let history = method == "codebot/historyFragments";
+        let listed: Vec<Value> = params
+            .get("dynamicTools")
+            .and_then(Value::as_array)
+            .map(|tools| tools.iter().filter(|tool| is_dynamic_namespace(tool)).cloned().collect())
+            .unwrap_or_default();
+        let given = if params.get("channelTools") == Some(&Value::Bool(true)) {
+            with_channel_tools(&listed, &self.spec.tool_gate)
+        } else {
+            listed
+        };
+        let tools = if flavor_flag(self.flavor, "catalogAsMcpTools") == Value::Bool(true) {
+            with_catalog_tools(&given, &self.spec.provider, &self.spec.tool_gate)
+        } else {
+            given
+        };
+        let requested = params.get("threadId").and_then(Value::as_str).map(str::to_string);
+        // `computerUseParam`: on unless the params turn it off.
+        let computer_use = params.get("computerUse") != Some(&Value::Bool(false));
+        if let Some(id) = &requested
+            && lock(&self.bridge_sessions).contains_key(id)
+            && lock(&self.computer_use).get(id) != Some(&computer_use)
+            && !lock(&self.turns).active.contains_key(id)
+        {
+            // The host closes an idle thread whose computer use changed; its bridge session goes with it.
+            self.close_thread_bridge(id);
+        }
+        let kept = requested.as_ref().and_then(|id| lock(&self.bridge_sessions).get(id).map(BridgeSession::servers));
+        let thread = Arc::new(Mutex::new(requested.clone()));
+        let mut created = None;
+        if !tools.is_empty() && kept.is_none() {
+            let namespaces = tools.iter().filter_map(ToolNamespace::from_value).collect();
+            let (turns, reader) = (Arc::clone(&self.turns), Arc::clone(&thread));
+            let active: ActiveTurn = Arc::new(move || {
+                let thread = lock(&reader).clone()?;
+                lock(&turns).active.get(&thread).cloned()
+            });
+            let per_directory = flavor_flag(self.flavor, "mcpServersPerDirectory") == Value::Bool(true);
+            let directory = params.get("cwd").and_then(Value::as_str).filter(|_| per_directory);
+            let session = self
+                .bridge
+                .create_session(
+                    &requested.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                    namespaces,
+                    active,
+                    self.tool_caller(),
+                    directory,
+                )
+                .await
+                .map_err(ClientFailure::Other)?;
+            created = Some(session);
+        }
+        let servers = kept.or_else(|| created.as_ref().map(BridgeSession::servers)).unwrap_or_default();
+        let mut record = match params {
+            Value::Object(record) => record,
+            _ => serde_json::Map::new(),
+        };
+        // The app's `redactText` runs here; the facade only escapes the tags.
+        if let Some(file) = record.get_mut("instructionsFile").and_then(Value::as_object_mut)
+            && let Some(text) = file.get("text").and_then(Value::as_str)
+        {
+            let redacted = codebot_runtime::redaction::redact_text(text);
+            file.insert("text".into(), Value::String(redacted));
+        }
+        record.insert("dynamicTools".into(), Value::Array(tools));
+        record.insert("codebotBridgeServers".into(), Value::Array(servers));
+        Ok(Prepared { params: Value::Object(record), history, requested, computer_use, created, thread })
+    }
+
+    /// `done` and `failed` of `#prepare`: the opened thread keeps the new bridge session; else it closes.
+    fn settle(&self, prepared: Prepared, result: Option<&Value>) {
+        let Some(result) = result else {
+            if let Some(session) = prepared.created {
+                session.close();
+            }
+            return;
+        };
+        let id = if prepared.history {
+            if result.get("opened") == Some(&Value::Bool(true)) { prepared.requested.clone() } else { None }
+        } else {
+            result.get("thread").and_then(|thread| thread.get("id")).and_then(Value::as_str).map(str::to_string)
+        };
+        let Some(id) = id else {
+            if prepared.history
+                && let Some(session) = prepared.created
+            {
+                session.close();
+            }
+            return;
+        };
+        *lock(&prepared.thread) = Some(id.clone());
+        lock(&self.open_threads).insert(id.clone());
+        lock(&self.computer_use).insert(id.clone(), prepared.computer_use);
+        if let Some(session) = prepared.created {
+            session.set_thread_id(&id);
+            lock(&self.bridge_sessions).insert(id, session);
+        }
+    }
+
+    /// `#closeThreadBridge`.
+    fn close_thread_bridge(&self, thread_id: &str) {
+        if let Some(session) = lock(&self.bridge_sessions).remove(thread_id) {
+            session.close();
+        }
+        lock(&self.computer_use).remove(thread_id);
+    }
+
+    /// `#closeBridge`: the waiting tool calls fail, every session closes and the bridge stops listening.
+    async fn close_bridge(&self) {
+        let waiting: Vec<_> = {
+            let mut requests = lock(&self.tool_requests);
+            requests.options.clear();
+            requests.waiting.drain().map(|(_, answer)| answer).collect()
+        };
+        for answer in waiting {
+            let _ = answer.send(Err(SESSION_STOPPED.into()));
+        }
+        let sessions: Vec<BridgeSession> = lock(&self.bridge_sessions).drain().map(|(_, session)| session).collect();
+        for session in sessions {
+            session.close();
+        }
+        lock(&self.computer_use).clear();
+        self.bridge.close().await;
     }
 
     fn facade(&self) -> Option<AcpFacade> {
@@ -361,6 +620,7 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         let Some(out) = lock(&self.sender).take() else {
             return Err(format!("{} cannot start again.", self.spec.label));
         };
+        *lock(&self.requests_out) = Some(out.clone());
         let spec = &self.spec;
         let config = AcpConfig {
             executable: spec.executable.clone(),
@@ -391,11 +651,20 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         };
         let turn_thread =
             if method == "turn/start" { params.get("threadId").and_then(Value::as_str).map(str::to_string) } else { None };
-        let params = self.with_agent_environment(params);
-        let result = facade
-            .request_with_timeout(method, &params, timeout)
-            .await
-            .map_err(|error| facade_failure(error, method, &self.spec.label))?;
+        let prepared = if matches!(method, "thread/start" | "thread/resume" | "codebot/historyFragments") {
+            Some(self.prepare(method, params.clone()).await?)
+        } else {
+            None
+        };
+        let params = match &prepared {
+            Some(prepared) => self.with_agent_environment(prepared.params.clone()),
+            None => self.with_agent_environment(params),
+        };
+        let answer = facade.request_with_timeout(method, &params, timeout).await;
+        if let Some(prepared) = prepared {
+            self.settle(prepared, answer.as_ref().ok());
+        }
+        let result = answer.map_err(|error| facade_failure(error, method, &self.spec.label))?;
         if let Some(thread) = turn_thread
             && let Some(turn) = result.get("turn").and_then(|turn| turn.get("id")).map(id_text)
         {
@@ -416,14 +685,29 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
     fn notify(&self, _method: &str, _params: Option<Value>) {}
 
     fn respond(&self, id: &Value, result: Value) {
+        let waiting = lock(&self.tool_requests).waiting.remove(&id_text(id));
+        if let Some(answer) = waiting {
+            let _ = answer.send(Ok(result));
+            return;
+        }
         if let Some(facade) = self.facade() {
             let _ = facade.respond(&id_text(id), &result);
         }
     }
 
-    /// A question that the app cannot answer is declined.
-    fn respond_error(&self, id: &Value, _code: i64, _message: &str, _data: Option<Value>) {
+    /// A tool call through the bridge fails with the app's message; a question that the app cannot answer is
+    /// declined.
+    fn respond_error(&self, id: &Value, _code: i64, message: &str, _data: Option<Value>) {
+        let waiting = lock(&self.tool_requests).waiting.remove(&id_text(id));
+        if let Some(answer) = waiting {
+            let _ = answer.send(Err(message.to_string()));
+            return;
+        }
         self.respond(id, json!({}));
+    }
+
+    fn take_request_options(&self, id: &Value) -> RequestOptions {
+        lock(&self.tool_requests).options.remove(&id_text(id)).unwrap_or_default()
     }
 
     /// `stop()`: the open threads are forgotten, then the facade closes (its agent stops and its event stream ends).
@@ -431,10 +715,12 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         self.stopping.store(true, Ordering::SeqCst);
         self.running.store(false, Ordering::SeqCst);
         lock(&self.open_threads).clear();
+        self.close_bridge().await;
         let facade = lock(&self.facade).take();
         if let Some(facade) = facade {
             facade.close().await;
         }
+        *lock(&self.requests_out) = None;
     }
 
     fn take_events(&self) -> Option<mpsc::UnboundedReceiver<RuntimeEvent>> {
@@ -463,6 +749,7 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
 
     /// `releaseThread`: the facade ends the thread's turn context and its ACP session.
     async fn release_thread(&self, thread_id: &str, _resumes: bool) -> Result<(), ClientFailure> {
+        self.close_thread_bridge(thread_id);
         lock(&self.open_threads).remove(thread_id);
         if !self.running() {
             return Ok(());

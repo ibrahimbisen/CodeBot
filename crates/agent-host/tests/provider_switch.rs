@@ -527,13 +527,60 @@ async fn the_host_hooks_answer_from_the_agents_and_act_on_them() {
     flush(&host).await;
     assert_eq!(count(&world.events, "runtime-snapshot"), snapshots + 1, "a held agent: one snapshot");
 
+    // `clearLoadedThreads`: the thread registry forgets which client has each thread loaded (the next turn resumes
+    // the thread); the running turn of the conversation stays.
+    let loaded_client = |host: &Arc<AgentHost>, thread: &str| {
+        let thread = thread.to_string();
+        host.conversation()
+            .with(host, move |runtime| runtime.registry.loaded_client_for(&thread).map(str::to_string))
+            .expect("the conversation is open")
+    };
+    host.conversation()
+        .with(&host, |runtime| runtime.registry.mark_thread_loaded(&thread_1, "client-1"))
+        .expect("the conversation is open");
+    assert_eq!(loaded_client(&host, &thread_1).as_deref(), Some("client-1"));
+    hooks.clear_loaded_threads();
+    assert_eq!(loaded_client(&host, &thread_1), None, "the loaded threads are gone");
+    assert!(hooks.is_agent_busy(&a1), "the running turn stays");
+
+    // A queued message for a1 (busy, so no drain starts it): `onProviderHeld` and `onProviderResumed` send the queue
+    // of every agent of the provider that has queued deliveries, and of no other agent.
+    {
+        let id = a1.clone();
+        on_thread(&host, move |host| {
+            host.mailbox().with(|store| {
+                store.enqueue_now(codebot_agent_host::mailbox::ops::EnqueueInput {
+                    sender: json!({ "kind": "user" }),
+                    recipient_agent_ids: vec![id],
+                    text: "Queued while busy".into(),
+                    ..Default::default()
+                })
+            })
+        })
+        .await;
+    }
+    flush(&host).await;
+    let queues = |agent: &str| {
+        lock(&world.events)
+            .iter()
+            .filter(|event| event["type"] == json!("queue-changed") && event["snapshot"]["agentId"] == json!(agent))
+            .count()
+    };
+    let (queued_a1, queued_a2) = (queues(&a1), queues(&a2));
+    hooks.on_provider_held("codex");
+    flush(&host).await;
+    assert_eq!((queues(&a1), queues(&a2)), (queued_a1 + 1, queued_a2), "a held provider sends a1's queue");
+    hooks.on_provider_held("claude");
+    flush(&host).await;
+    assert_eq!((queues(&a1), queues(&a2)), (queued_a1 + 1, queued_a2), "another provider sends no queue");
+    hooks.on_provider_resumed("codex");
+    flush(&host).await;
+    assert_eq!((queues(&a1), queues(&a2)), (queued_a1 + 2, queued_a2), "a resumed provider sends a1's queue");
+
     // `onProvidersReady` settles the deliveries and drains every queue without an error.
     let ready = hooks.on_providers_ready().await;
     assert_eq!(ready, Ok(()));
-    hooks.on_provider_resumed("codex");
-    hooks.on_provider_held("codex");
     hooks.on_accounts_changed();
-    hooks.clear_loaded_threads();
     flush(&host).await;
     assert_eq!(errors(&world.events), Vec::<Value>::new(), "the hooks run without an error event");
 
@@ -648,4 +695,90 @@ async fn a_queued_switch_waiting_for_its_provider_does_not_stall_the_agent_threa
     assert_eq!(agent, json!({ "id": id, "threadId": thread_id, "provider": "claude", "model": "claude-sonnet-5" }));
     assert_eq!(sessions, owned(&[("codex", "codex-thread-1", "inactive")]));
     assert_eq!(error_codes(&world.events), ["claude_exited"], "the only error event is Claude's exit");
+}
+
+// ---------- 4: the app's tools through the MCP bridge ----------
+
+/// The next event of the facade client within 10 s that `pick` takes.
+#[cfg(unix)]
+async fn next_event<T>(
+    events: &mut mpsc::UnboundedReceiver<RuntimeEvent>,
+    what: &str,
+    mut pick: impl FnMut(RuntimeEvent) -> Option<T>,
+) -> T {
+    loop {
+        let event = within(what, events.recv()).await.unwrap_or_else(|| panic!("the stream ended: {what}"));
+        if let Some(found) = pick(event) {
+            return found;
+        }
+    }
+}
+
+/// A facade agent calls an app tool through the CodeBot MCP bridge: `thread/start` gives the agent the bridge server
+/// of its dynamic tools, the call comes to the app as an `item/tool/call` request (with the bridge's detach time),
+/// and the app's answer goes back to the agent (`RustAcpFacadeClient#prepare`, `#callTool`, `#toolRequests`).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_facade_agent_calls_the_apps_tools_through_the_mcp_bridge() {
+    use codebot_agent_host::providers::acp_client::{AcpFacadeRuntimeClient, FacadeSpec};
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let Some(agent) = fake_kimi(folder.path()) else { return };
+    let cwd = folder.path().to_string_lossy().into_owned();
+    let client = AcpFacadeRuntimeClient::new(FacadeSpec {
+        provider: "kimi".into(),
+        label: "kimi".into(),
+        flavor: "kimi".into(),
+        executable: agent.to_string_lossy().into_owned(),
+        args: vec!["acp".into()],
+        env: vec![("FAKE_TOOL".into(), "echo".into())],
+        discovery_cwd: cwd.clone(),
+        request_timeout: Duration::from_secs(10),
+        turn_stall: None,
+        allow_no_models: false,
+        no_models_when_signed_out: false,
+        sign_in_message: String::new(),
+        // No Kimi account readers: nothing reads the real home folder.
+        kimi: None,
+        profile_generation: false,
+        tool_gate: codebot_agent_host::tools::default_gate(),
+    });
+    client.start().expect("the fake agent starts");
+    let mut events = client.take_events().expect("the event stream");
+    let info = json!({ "clientInfo": { "name": "codebot", "title": "CodeBot", "version": "0.1.0" } });
+    within("initialize", client.request("initialize", info, None)).await.expect("initialize");
+    let tools = json!([{
+        "type": "namespace",
+        "name": "codebot",
+        "description": "CodeBot tools.",
+        "tools": [{ "type": "function", "name": "echo", "description": "Says it back.", "inputSchema": { "type": "object" } }],
+    }]);
+    let started = within("thread/start", client.request("thread/start", json!({ "cwd": cwd, "dynamicTools": tools }), None))
+        .await
+        .expect("the thread starts");
+    let thread = started["thread"]["id"].as_str().expect("a thread id").to_string();
+    let input = json!([{ "type": "text", "text": "Use the tool.", "text_elements": [] }]);
+    within("turn/start", client.request("turn/start", json!({ "threadId": thread, "input": input }), None))
+        .await
+        .expect("the turn starts");
+
+    let (id, params) = next_event(&mut events, "the tool request", |event| match event {
+        RuntimeEvent::Request { id, method, params } if method == "item/tool/call" => Some((id, params)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(params["threadId"], json!(thread));
+    assert_eq!((params["namespace"].clone(), params["tool"].clone()), (json!("codebot"), json!("echo")));
+    assert_eq!(params["arguments"], json!({ "text": "from the agent" }));
+    assert!(params["turnId"].as_str().is_some_and(|turn| !turn.is_empty()) && params["callId"].is_string());
+    let options = client.take_request_options(&id);
+    assert_eq!((options.detach_after_ms, options.subagent), (Some(45_000), false), "no progress token: it detaches");
+    assert_eq!(client.take_request_options(&id), Default::default(), "the options are read once");
+    client.respond(&id, json!({ "success": true, "contentItems": [{ "type": "inputText", "text": "echoed" }] }));
+
+    next_event(&mut events, "the agent's answer with the tool's text", |event| match event {
+        RuntimeEvent::Notification { params, .. } if params.to_string().contains("Tool said: echoed") => Some(()),
+        _ => None,
+    })
+    .await;
+    within("stop", client.stop()).await;
 }
