@@ -9,10 +9,12 @@ import {
   type LivePageFoldersSave,
   normalizeLibraryFolders,
 } from "@codebot/contracts/ipc";
-import { createEffect, createSignal, untrack } from "solid-js";
+import { createEffect, createSignal, onSettled, untrack } from "solid-js";
 import { z } from "zod";
 
 export const LIVE_PAGE_FOLDER_OWNER = "live-pages";
+
+const LIVE_PAGE_FOLDERS_POLL_MS = 10_000;
 
 const LIVE_PAGE_FOLDERS_STORAGE_KEY = "codebot:live-page-folders:v1";
 
@@ -169,6 +171,26 @@ export function createLivePageFolders(
       return;
     }
     queue = queue.then(() => load(key));
+  });
+
+  async function poll(key: string): Promise<void> {
+    if (loadedFor !== key || server === null) return;
+    try {
+      const read = await readServer();
+      if (loadedFor !== key || server === null || read.etag === server.etag) return;
+      server = read;
+      setSnapshot(read.snapshot);
+      keepLocal(key, read.snapshot);
+    } catch {}
+  }
+
+  onSettled(() => {
+    const timer = setInterval(() => {
+      const key = untrack(account);
+      if (key === null || document.hidden) return;
+      queue = queue.then(() => poll(key));
+    }, LIVE_PAGE_FOLDERS_POLL_MS);
+    return () => clearInterval(timer);
   });
 
   async function store(key: string, action: LibraryFolderAction, shown: LibraryFoldersSnapshot): Promise<void> {
