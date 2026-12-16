@@ -36,7 +36,7 @@ function publicKey(base64Text: string): { keyId: Buffer; key: ReturnType<typeof 
   return { keyId: raw.subarray(2, 10), key };
 }
 
-function verifyMinisign(sigFileText: string, data: Buffer, pubkey: string): string {
+export function verifyMinisign(sigFileText: string, data: Buffer, pubkey: string): string {
   const { keyId, key } = publicKey(pubkey);
   const lines = minisignLines(Buffer.from(sigFileText.trim(), "base64").toString("utf8"));
   const sig = Buffer.from(lines[1] ?? "", "base64");
@@ -98,4 +98,4 @@ function main(): void {
   process.stdout.write("latest-mac.yml: version, file name, size and SHA-512 match the ZIP.\n");
 }
 
-main();
+if (import.meta.main) main();

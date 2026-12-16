@@ -1,0 +1,244 @@
+// The Tauri updater feed (`tauri-latest.json`) of a release, shared by the Mac build (scripts/release/mac-local.sh,
+// on the developer's Mac) and the Windows build (release.yml `build-windows`, on GitHub). Each build adds only its own
+// platform entry and keeps the entries of the other one, so the build that uploads second keeps both.
+//
+//   bun scripts/release/tauri-feed.ts package-windows --installer <CodeBot_x.y.z_x64-setup.exe> --version <x.y.z>
+//       --out <dir> --pubkey <base64 public key text> [--notes <text>] [--repository <owner/name>]
+//     Writes CodeBot-<version>-x64.exe (+ .sig), latest.yml (for the download page and old Electron apps) and
+//     tauri-latest.json (windows-x86_64 only). Verifies the minisign signature against the updater public key first.
+//   bun scripts/release/tauri-feed.ts publish --tag v<x.y.z> --file <tauri-latest.json> [--repository <owner/name>]
+//     Merges the platform entries of <file> into the tauri-latest.json of the release and uploads it. Then reads it
+//     back after a pause and repeats when another upload removed an entry of <file> in between (5 attempts).
+//   bun scripts/release/tauri-feed.ts check --tag v<x.y.z> --require darwin-aarch64,windows-x86_64 [--repository ...]
+//     Exit code 0 when the tauri-latest.json of the release has the version of the tag and every named platform.
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { isDynamicRecord } from "@codebot/contracts/runtime-values";
+import { DEFAULT_REPOSITORY, latestMacYml, releaseAssetUrl, sha512Base64 } from "../package-tauri-mac";
+import { verifyMinisign } from "./verify-mac-update";
+
+export const FEED_NAME = "tauri-latest.json";
+export const WINDOWS_PLATFORM = "windows-x86_64";
+
+export interface PlatformEntry {
+  readonly signature: string;
+  readonly url: string;
+}
+
+export interface Feed {
+  readonly version: string;
+  readonly notes: string;
+  readonly pub_date: string;
+  readonly platforms: Readonly<Record<string, PlatformEntry>>;
+}
+
+export function windowsInstallerName(version: string): string {
+  return `CodeBot-${version}-x64.exe`;
+}
+
+/** A feed with a version and only valid platform entries, or undefined. */
+export function parseFeed(text: string | undefined): Feed | undefined {
+  if (text === undefined) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isDynamicRecord(value) || typeof value.version !== "string" || !isDynamicRecord(value.platforms))
+    return undefined;
+  const platforms: Record<string, PlatformEntry> = {};
+  for (const [name, entry] of Object.entries(value.platforms)) {
+    if (isDynamicRecord(entry) && typeof entry.url === "string" && typeof entry.signature === "string") {
+      platforms[name] = { signature: entry.signature, url: entry.url };
+    }
+  }
+  return {
+    version: value.version,
+    notes: typeof value.notes === "string" ? value.notes : "",
+    pub_date: typeof value.pub_date === "string" ? value.pub_date : "",
+    platforms,
+  };
+}
+
+/** The entries of `add` over those of `base`. A base of another version is dropped (it belongs to no build of this release). */
+export function mergeFeeds(base: Feed | undefined, add: Feed): Feed {
+  const kept = base && base.version === add.version ? base.platforms : {};
+  const platforms: Record<string, PlatformEntry> = {};
+  for (const name of [...Object.keys(kept), ...Object.keys(add.platforms)].sort()) {
+    const entry = add.platforms[name] ?? kept[name];
+    if (entry) platforms[name] = entry;
+  }
+  return { version: add.version, notes: add.notes, pub_date: add.pub_date, platforms };
+}
+
+/** The platforms of `want` that `feed` lacks or has with another URL or signature. */
+export function missingEntries(feed: Feed | undefined, want: Feed): string[] {
+  return Object.entries(want.platforms)
+    .filter(([name, entry]) => {
+      const have = feed?.version === want.version ? feed.platforms[name] : undefined;
+      return !have || have.url !== entry.url || have.signature.trim() !== entry.signature.trim();
+    })
+    .map(([name]) => name);
+}
+
+export function feedText(feed: Feed): string {
+  return `${JSON.stringify(feed, null, 2)}\n`;
+}
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+function gh(args: string[]): { ok: boolean; stderr: string } {
+  const result = spawnSync("gh", args, { encoding: "utf8", stdio: ["ignore", "inherit", "pipe"] });
+  return { ok: result.status === 0, stderr: result.stderr ?? "" };
+}
+
+/** The tauri-latest.json of the release, or undefined when the release has none. */
+function downloadFeed(tag: string, repository: string): Feed | undefined {
+  const dir = mkdtempSync(join(tmpdir(), "tauri-feed-"));
+  try {
+    const result = gh(["release", "download", tag, "--repo", repository, "--pattern", FEED_NAME, "--dir", dir]);
+    if (!result.ok) {
+      if (/no assets match/iu.test(result.stderr)) return undefined;
+      fail(`gh release download ${tag} ${FEED_NAME} failed: ${result.stderr.trim()}`);
+    }
+    return parseFeed(readFileSync(join(dir, FEED_NAME), "utf8"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function uploadFeed(tag: string, repository: string, feed: Feed): void {
+  const dir = mkdtempSync(join(tmpdir(), "tauri-feed-"));
+  try {
+    writeFileSync(join(dir, FEED_NAME), feedText(feed));
+    const result = gh(["release", "upload", tag, join(dir, FEED_NAME), "--repo", repository, "--clobber"]);
+    if (!result.ok) fail(`gh release upload ${tag} ${FEED_NAME} failed: ${result.stderr.trim()}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function checkVersion(version: string): string {
+  if (!/^\d+\.\d+\.\d+$/u.test(version)) fail(`The version ${version} is not major.minor.patch.`);
+  return version;
+}
+
+function packageWindows(argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      installer: { type: "string" },
+      version: { type: "string" },
+      out: { type: "string" },
+      pubkey: { type: "string" },
+      notes: { type: "string", default: "" },
+      repository: { type: "string", default: DEFAULT_REPOSITORY },
+    },
+    strict: true,
+  });
+  if (!values.installer || !values.version || !values.out || !values.pubkey) {
+    fail("Usage: package-windows --installer <setup.exe> --version <x.y.z> --out <dir> --pubkey <key>");
+  }
+  const version = checkVersion(values.version);
+  const repository = values.repository ?? DEFAULT_REPOSITORY;
+  const out = resolve(values.out);
+  mkdirSync(out, { recursive: true });
+  const name = windowsInstallerName(version);
+  const installer = join(out, name);
+  copyFileSync(resolve(values.installer), installer);
+  copyFileSync(`${resolve(values.installer)}.sig`, `${installer}.sig`);
+  const bytes = readFileSync(installer);
+  const signature = readFileSync(`${installer}.sig`, "utf8").trim();
+  const comment = verifyMinisign(signature, bytes, values.pubkey);
+  process.stdout.write(`${name}: minisign signature verified (${comment}).\n`);
+  const date = new Date().toISOString();
+  writeFileSync(
+    join(out, "latest.yml"),
+    latestMacYml({
+      version,
+      fileName: name,
+      sha512: sha512Base64(bytes),
+      size: statSync(installer).size,
+      releaseDate: date,
+    }),
+  );
+  const feed: Feed = {
+    version,
+    notes: values.notes ?? "",
+    pub_date: date,
+    platforms: { [WINDOWS_PLATFORM]: { signature, url: releaseAssetUrl(repository, version, name) } },
+  };
+  writeFileSync(join(out, FEED_NAME), feedText(feed));
+  process.stdout.write(`Wrote ${name}, ${name}.sig, latest.yml and ${FEED_NAME} in ${out}.\n`);
+}
+
+function publish(argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      tag: { type: "string" },
+      file: { type: "string" },
+      repository: { type: "string", default: DEFAULT_REPOSITORY },
+      attempts: { type: "string", default: "5" },
+    },
+    strict: true,
+  });
+  if (!values.tag || !values.file) fail("Usage: publish --tag v<x.y.z> --file <tauri-latest.json>");
+  const { tag } = values;
+  const repository = values.repository ?? DEFAULT_REPOSITORY;
+  const want = parseFeed(readFileSync(values.file, "utf8")) ?? fail(`${values.file} is not a Tauri feed.`);
+  if (`v${want.version}` !== tag) fail(`${values.file} has version ${want.version}, not the version of ${tag}.`);
+  const attempts = Number(values.attempts);
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const merged = mergeFeeds(downloadFeed(tag, repository), want);
+    uploadFeed(tag, repository, merged);
+    // Another build can read the old feed before this upload and write after it. Read back after a pause.
+    Bun.sleepSync(10_000 + Math.floor(Math.random() * 5_000));
+    const back = downloadFeed(tag, repository);
+    const missing = missingEntries(back, want);
+    if (missing.length === 0) {
+      process.stdout.write(`${tag} ${FEED_NAME}: ${Object.keys(back?.platforms ?? {}).join(", ")}\n`);
+      return;
+    }
+    process.stderr.write(`Attempt ${attempt}: ${FEED_NAME} of ${tag} lacks ${missing.join(", ")}; uploading again.\n`);
+  }
+  fail(`${FEED_NAME} of ${tag} still lacks an entry after ${attempts} attempts.`);
+}
+
+function check(argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      tag: { type: "string" },
+      require: { type: "string" },
+      repository: { type: "string", default: DEFAULT_REPOSITORY },
+    },
+    strict: true,
+  });
+  if (!values.tag || !values.require) fail("Usage: check --tag v<x.y.z> --require <platform,...>");
+  const feed = downloadFeed(values.tag, values.repository ?? DEFAULT_REPOSITORY);
+  const lacking = values.require
+    .split(",")
+    .filter((name) => !feed || `v${feed.version}` !== values.tag || !feed.platforms[name]);
+  if (lacking.length > 0) {
+    process.stdout.write(`${FEED_NAME} of ${values.tag} lacks: ${lacking.join(", ")}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`${FEED_NAME} of ${values.tag} has: ${Object.keys(feed?.platforms ?? {}).join(", ")}\n`);
+}
+
+function main(): void {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === "package-windows") packageWindows(rest);
+  else if (command === "publish") publish(rest);
+  else if (command === "check") check(rest);
+  else fail("Usage: bun scripts/release/tauri-feed.ts package-windows|publish|check ...");
+}
+
+if (import.meta.main) main();
