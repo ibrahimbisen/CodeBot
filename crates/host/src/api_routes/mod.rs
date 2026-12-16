@@ -514,6 +514,9 @@ impl RouteServices {
         session_id: Option<&str>,
     ) -> Result<Option<RouteAnswer>, HttpError> {
         let request = RouteRequest::new(front, request, path, query, member).with_session(session_id);
+        if let Some(answer) = host_borrow::route_machine_load(&request, self.host_borrow.get()).await? {
+            return Ok(Some(answer));
+        }
         let view = agent_view::AgentView::new(&request, self.agents.get()).await;
         require_visible_target(&request, &view)?;
         let answer = self.route_groups(&request, &view).await?;
@@ -605,9 +608,6 @@ impl RouteServices {
         let borrow = self.host_borrow.get();
         let sign_in = host_borrow::BorrowSignIn { relay: Some(relay).filter(|relay| relay.served()), accounts };
         if let Some(answer) = host_borrow::route_host_borrow(request, borrow, sign_in).await? {
-            return Ok(Some(answer));
-        }
-        if let Some(answer) = host_borrow::route_machine_load(request, borrow).await? {
             return Ok(Some(answer));
         }
         let storage_views = admin_tools::StorageViews {

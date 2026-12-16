@@ -519,22 +519,33 @@ fn create_agent(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {
         input.insert("operationId".into(), json!(uuid::Uuid::new_v4().to_string()));
     }
     let mut agent = remote.post(route::AGENTS, Value::Object(input), decode_agent)?;
-    if let Some(account) = account.as_ref().and_then(Value::as_str).filter(|id| *id != DEFAULT_PROVIDER_ACCOUNT_ID)
-        && remote.supports(capability::PROVIDER_ACCOUNTS)
-    {
-        let agent_id = string_of(&agent, "id");
-        let body = json!({ "agentId": agent_id, "accountId": account });
-        if remote.post(route::PROVIDER_ACCOUNT_AGENT, body, nothing).is_ok() {
-            agent["providerAccountId"] = json!(account);
-        }
-    }
-    let Some(color) = avatar_color.filter(|color| !color.is_null()) else { return Ok(agent) };
-    if !remote.supports(capability::AGENT_COLORS) {
-        return Ok(agent);
-    }
     let agent_id = string_of(&agent, "id");
-    let _ = remote.post(route::AGENT_COLORS_SET, json!({ "agentId": agent_id, "color": color }), any);
-    Ok(colored(remote, agent))
+    let account = account
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|id| *id != DEFAULT_PROVIDER_ACCOUNT_ID)
+        .map(str::to_string)
+        .filter(|_| remote.supports(capability::PROVIDER_ACCOUNTS));
+    let color = avatar_color.filter(|color| !color.is_null()).filter(|_| remote.supports(capability::AGENT_COLORS));
+    let (servers, server) = (remote.servers, remote.server);
+    let account_set = async {
+        let account = account.as_ref()?;
+        let body = json!({ "agentId": agent_id, "accountId": account });
+        Some(servers.request_decoded(server, route::PROVIDER_ACCOUNT_AGENT, RemoteRequestInit::post(body), nothing).await.is_ok())
+    };
+    let color_set = async {
+        let color = color.as_ref()?;
+        let body = json!({ "agentId": agent_id, "color": color });
+        Some(servers.request_decoded(server, route::AGENT_COLORS_SET, RemoteRequestInit::post(body), any).await.is_ok())
+    };
+    let (account_set, color_set) = wait(async { tokio::join!(account_set, color_set) });
+    if let (Some(true), Some(account)) = (account_set, &account) {
+        agent["providerAccountId"] = json!(account);
+    }
+    if let (Some(true), Some(color)) = (color_set, color) {
+        agent["avatarColor"] = color;
+    }
+    Ok(agent)
 }
 
 fn send_message(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {

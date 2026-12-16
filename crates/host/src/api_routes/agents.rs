@@ -55,11 +55,32 @@ const CREATE_OPERATIONS_LIMIT: usize = 256;
 /// The agents made for each `operationId` of `POST /v1/agents`, newest last. Kept in memory: a retry after a restart of
 /// the host makes a new agent.
 #[derive(Default)]
-pub struct CreateOperations(tokio::sync::Mutex<std::collections::VecDeque<(String, String, Value)>>);
+pub struct CreateOperations {
+    made: std::sync::Mutex<std::collections::VecDeque<(String, String, Value)>>,
+    running: std::sync::Mutex<std::collections::HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>>,
+}
 
 impl CreateOperations {
-    pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, std::collections::VecDeque<(String, String, Value)>> {
-        self.0.lock().await
+    fn made(&self, operation_id: &str, member_id: &str) -> Option<Value> {
+        self.made.lock().unwrap_or_else(std::sync::PoisonError::into_inner).made(operation_id, member_id)
+    }
+
+    fn remember(&self, operation_id: String, member_id: &str, agent: &Value) {
+        self.made.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remember(operation_id, member_id, agent);
+    }
+
+    fn turn(&self, operation_id: &str, member_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let key = (operation_id.to_string(), member_id.to_string());
+        Arc::clone(running.entry(key).or_default())
+    }
+
+    fn finish(&self, operation_id: &str, member_id: &str, turn: &Arc<tokio::sync::Mutex<()>>) {
+        let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let key = (operation_id.to_string(), member_id.to_string());
+        if running.get(&key).is_some_and(|current| Arc::ptr_eq(current, turn) && Arc::strong_count(current) <= 2) {
+            running.remove(&key);
+        }
     }
 }
 
@@ -423,21 +444,34 @@ pub async fn route_agents(
         ("POST", "/v1/agents") => {
             let mut body = request.body()?;
             let operation = create_operation_id(&mut body)?;
-            // `agent-create-operation-v1`: a retry of the same operation answers the agent that the first call made.
-            let mut operations = routes.create_operations.lock().await;
-            if let Some(agent) = operation.as_ref().and_then(|id| operations.made(id, &caller.id)) {
-                return Ok(Some(RouteAnswer::Json(201, agent)));
+            let operations = &routes.create_operations;
+            let turn = operation.as_ref().map(|id| operations.turn(id, &caller.id));
+            let running = match &turn {
+                Some(turn) => Some(turn.lock().await),
+                None => None,
+            };
+            let result = match operation.as_ref().and_then(|id| operations.made(id, &caller.id)) {
+                Some(agent) => Ok(agent),
+                None => {
+                    let welcome = request.has("agent-welcome-v1");
+                    let input = json!({ "input": Value::Object(body), "welcome": welcome });
+                    let created = call_as("agent:create", input).await;
+                    if let Ok(agent) = &created {
+                        if let Some(agent_id) = agent.get("id").and_then(Value::as_str) {
+                            routes.claim_agents(&caller.id, &[agent_id.to_string()]);
+                        }
+                        if let Some(id) = &operation {
+                            operations.remember(id.clone(), &caller.id, agent);
+                        }
+                    }
+                    created
+                }
+            };
+            drop(running);
+            if let (Some(id), Some(turn)) = (&operation, &turn) {
+                operations.finish(id, &caller.id, turn);
             }
-            let welcome = request.has("agent-welcome-v1");
-            let input = json!({ "input": Value::Object(body), "welcome": welcome });
-            let agent = call_as("agent:create", input).await?;
-            if let Some(agent_id) = agent.get("id").and_then(Value::as_str) {
-                routes.claim_agents(&caller.id, &[agent_id.to_string()]);
-            }
-            if let Some(id) = operation {
-                operations.remember(id, &caller.id, &agent);
-            }
-            return Ok(Some(RouteAnswer::Json(201, agent)));
+            return Ok(Some(RouteAnswer::Json(201, result?)));
         }
         ("POST", MEMORIES_PAGE_ROUTE | MEMORY_SELECTION_PAGE_ROUTE | MEMORY_INCLUSION_ROUTE)
             if request.has(MEMORIES_CAPABILITY) =>

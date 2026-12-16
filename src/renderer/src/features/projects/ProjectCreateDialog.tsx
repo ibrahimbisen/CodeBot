@@ -34,6 +34,7 @@ export function ProjectCreateDialog(props: { onClose: () => void }) {
   const { t, errorMessage } = useText();
   const projects = useProjects();
   const agents = useAgents();
+  const operationId = crypto.randomUUID();
   const [name, setName] = createSignal("");
   const [nameTouched, setNameTouched] = createSignal(false);
   const [folder, setFolder] = createSignal("");
@@ -83,6 +84,7 @@ export function ProjectCreateDialog(props: { onClose: () => void }) {
         defaultRuntime: runtime(),
         instructions: instructions(),
         agents: [{ name: role().trim(), role: role().trim() }],
+        operationId,
       });
       props.onClose();
     } catch (cause) {

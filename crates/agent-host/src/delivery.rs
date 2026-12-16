@@ -61,6 +61,7 @@ pub struct SendMessageInput {
     /// renderer input.
     pub welcome: bool,
     pub plan_mode: bool,
+    pub provider_starts_later: bool,
 }
 
 impl SendMessageInput {
@@ -82,6 +83,7 @@ impl SendMessageInput {
             relayed: None, // RT-WIRE3-B
             welcome: false, // GAPS2
             plan_mode: value.get("planMode").and_then(Value::as_bool) == Some(true),
+            provider_starts_later: false,
         }
     }
 }
@@ -221,6 +223,7 @@ pub fn parse_send_message(value: &Value) -> AgentResult<SendMessageInput> {
             Some(Value::Bool(plan)) => *plan,
             Some(_) => return Err(AgentError::invalid("Invalid plan mode.")),
         },
+        provider_starts_later: false,
     })
 }
 
@@ -537,7 +540,11 @@ async fn send_user_message(
     let agent = store.get_or_create(&input.agent_id, None, None).await?;
     let agent_id = crate::store::agent::id(&agent).to_string();
     let provider = crate::providers::runtime::provider_for_agent(&Value::Object(agent.clone()));
-    ensure_provider(host, &provider).await?;
+    if input.provider_starts_later && crate::providers::model_choice::provider_available(host, &provider) {
+        start_provider_later(host, &provider)?;
+    } else {
+        ensure_provider(host, &provider).await?;
+    }
     host.mailbox().with(|mailbox| mailbox.validate_delivery(&prepared))?;
     let task = match &input.task_id {
         Some(task_id) => Some(find_task(host, &agent, &agent_id, task_id)?),
@@ -622,6 +629,17 @@ async fn send_user_message(
     host.usage_limits().retry(&agent_id);
     host.schedule_drain(&agent_id);
     Ok(receipt)
+}
+
+fn start_provider_later(host: &Arc<AgentHost>, provider: &str) -> AgentResult<()> {
+    host.providers().require_provider_on(provider).map_err(|error| AgentError::new(error.message()))?;
+    let provider = provider.to_string();
+    host.spawn(move |host| async move {
+        if let Err(error) = host.providers().ensure_provider(&provider).await {
+            tracing::warn!(provider, error = %error.message(), "The provider of a new agent did not start.");
+        }
+    });
+    Ok(())
 }
 
 /// `#providers.ensureProvider(provider)`, where a sign-in that waits for its recheck does not fail the send (the
@@ -911,6 +929,7 @@ mod tests {
                 relayed: None, // RT-WIRE3-B
                 welcome: false, // GAPS2
                 plan_mode: false,
+                provider_starts_later: false,
             }
         );
         let replied = parse_send_message(&json!({ "agentId": "a", "text": "hi", "replyToMessageId": " m1 " })).unwrap();

@@ -298,7 +298,6 @@ const Projects = createSimpleContext({
         if (!current.projects.some((entry) => entry.id === detail.project.id)) current.projects.push(detail.project);
       });
       setActiveProject(detail.project.id);
-      void refreshProjects();
       return detail.project;
     }
 

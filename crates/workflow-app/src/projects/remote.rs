@@ -96,7 +96,13 @@ pub async fn call(servers: &dyn RemoteServers, server_id: &str, channel: &str, p
     if !servers.supports_capability(server_id, PROJECTS_V1_CAPABILITY).await {
         return Err(too_old());
     }
-    servers.request_decoded(server_id, path, RemoteRequestInit::post(body(parsed)), decoder).await.map_err(Failure::from)
+    let mut body = body(parsed);
+    if channel == "projects:create"
+        && let Some(input) = body.get_mut("input").and_then(Value::as_object_mut)
+    {
+        input.entry("operationId").or_insert_with(|| json!(uuid::Uuid::new_v4().to_string()));
+    }
+    servers.request_decoded(server_id, path, RemoteRequestInit::post(body), decoder).await.map_err(Failure::from)
 }
 
 // ---- the guards of ipc-projects.ts -----------------------------------------------------------------------------
