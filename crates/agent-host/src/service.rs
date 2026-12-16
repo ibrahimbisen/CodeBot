@@ -833,6 +833,14 @@ impl AgentService for AgentHost {
         .await?)
     }
 
+    async fn size_workflow_picture(&self, attachment_id: &str, size: Value) -> Result<String, ServiceError> {
+        let id = attachment_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::profile::workflow::size_workflow_picture(&host, &id, &size).await
+        })
+        .await?)
+    }
+
     async fn generate_workflow_text(&self, request: Value) -> Result<String, ServiceError> {
         Ok(on_agent_thread(self, move |host| async move {
             crate::profile::workflow::generate_workflow_text(&host, &request).await

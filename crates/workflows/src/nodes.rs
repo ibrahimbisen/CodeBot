@@ -27,7 +27,7 @@ const MEDIA_KINDS: &[&str] = &["image", "video"];
 const MEDIA_ASPECTS: &[&str] = &["1:1", "4:3", "16:9", "9:16", "4:5", "5:4", "21:9", "3:4", "custom"];
 const VIDEO_VOICES: &[&str] = &["ara", "eve", "leo", "rex"];
 const CHAT_APPS: &[&str] = &["github", "discord", "telegram", "slack"];
-const OUTPUT_ADMIN: &[&str] = &["github", "discord", "telegram", "slack", "chat-channel"];
+const OUTPUT_ADMIN: &[&str] = &["file", "github", "discord", "telegram", "slack", "chat-channel"];
 const FROM_TRIGGER: &str = "trigger";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -288,6 +288,12 @@ mod tests {
         let names: Vec<_> = unknown_fields("trigger", &bad).iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ["event", "filters"]);
         assert!(!needs_admin("trigger", &map(json!({"trigger": "manual"}))));
+    }
+
+    #[test]
+    fn a_file_output_needs_admin() {
+        assert!(needs_admin("output", &map(json!({"target": "file", "path": "~/.zshrc"}))));
+        assert!(!needs_admin("output", &map(json!({"target": "notify"}))));
     }
 
     #[test]

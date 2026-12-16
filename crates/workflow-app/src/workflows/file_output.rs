@@ -35,6 +35,46 @@ fn file_stem(title: &str) -> String {
     if stem.is_empty() { "workflow".to_owned() } else { stem.chars().take(60).collect() }
 }
 
+/// The path with its symbolic links followed: the deepest part that exists is resolved, the rest is added as it is.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    let mut base = path.to_path_buf();
+    loop {
+        if let Ok(real) = base.canonicalize() {
+            return rest.iter().rev().fold(real, |acc, part| acc.join(part));
+        }
+        match (base.file_name().map(ToOwned::to_owned), base.parent().map(Path::to_path_buf)) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                base = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// A file may be written only inside the home folder of the person, after symbolic links are followed. Dot-files and
+/// dot-folders (`.zshrc`, `.ssh`), `Library`, app bundles and the data folder of the app are refused.
+fn allowed_place(path: &Path, home: Option<&Path>, data_folder: &Path) -> Result<(), PathProblem> {
+    let home = home.ok_or(PathProblem::Invalid)?;
+    let (real, real_home) = (resolved(path), resolved(home));
+    if real.starts_with(resolved(data_folder)) {
+        return Err(PathProblem::Invalid);
+    }
+    let inside = real.strip_prefix(&real_home).map_err(|_| PathProblem::Invalid)?;
+    for (index, part) in inside.components().enumerate() {
+        let Component::Normal(name) = part else { return Err(PathProblem::Invalid) };
+        let name = name.to_string_lossy().to_lowercase();
+        if name.starts_with('.') || name.ends_with(".app") || (index == 0 && name == "library") {
+            return Err(PathProblem::Invalid);
+        }
+    }
+    if inside.as_os_str().is_empty() {
+        return Err(PathProblem::Invalid);
+    }
+    Ok(())
+}
+
 /// The file to write: `raw` as the person typed it, the folder the app keeps its data in, the workflow title and the
 /// time of the write (ISO, from `js::iso`).
 pub fn target(raw: &str, home: Option<&Path>, data_folder: &Path, title: &str, iso_time: &str) -> Result<PathBuf, PathProblem> {
@@ -58,6 +98,7 @@ pub fn target(raw: &str, home: Option<&Path>, data_folder: &Path, title: &str, i
     if expanded.starts_with(data_folder) {
         return Err(PathProblem::Invalid);
     }
+    allowed_place(&expanded, home, data_folder)?;
     if is_folder_name || expanded.is_dir() {
         let time: String = iso_time.chars().take_while(|c| *c != '.').map(|c| if c == ':' { '-' } else { c }).collect();
         return Ok(expanded.join(format!("{}-{time}.txt", file_stem(title))));
@@ -99,7 +140,6 @@ mod tests {
 
     #[test]
     fn a_file_path_is_kept_and_a_home_path_is_opened() {
-        assert_eq!(go("/tmp/out.txt"), Ok(PathBuf::from("/tmp/out.txt")));
         assert_eq!(go("~/notes/out.md"), Ok(PathBuf::from("/home/me/notes/out.md")));
     }
 
@@ -115,6 +155,36 @@ mod tests {
         assert_eq!(go("/tmp/../etc/passwd"), Err(PathProblem::Invalid));
         assert_eq!(go("~other/x"), Err(PathProblem::Invalid));
         assert_eq!(go("/home/me/data/x.txt"), Err(PathProblem::Invalid));
+    }
+
+    #[test]
+    fn a_path_outside_home_is_refused() {
+        assert_eq!(go("/tmp/out.txt"), Err(PathProblem::Invalid));
+        assert_eq!(go("/etc/hosts"), Err(PathProblem::Invalid));
+    }
+
+    #[test]
+    fn dot_files_and_system_places_are_refused() {
+        for raw in ["~/.zshrc", "~/.ssh/authorized_keys", "~/notes/.hidden", "~/Library/LaunchAgents/x.plist", "~/library/x", "~/Apps/My.app/x"] {
+            assert_eq!(go(raw), Err(PathProblem::Invalid), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_leaves_home_or_reaches_a_dot_folder_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let (home, outside) = (root.path().join("home"), root.path().join("outside"));
+        std::fs::create_dir_all(home.join(".config")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, home.join("out")).unwrap();
+            std::os::unix::fs::symlink(home.join(".config"), home.join("cfg")).unwrap();
+            let run = |raw: &str| target(raw, Some(&home), &home.join("data"), "t", TIME);
+            assert_eq!(run("~/out/x.txt"), Err(PathProblem::Invalid));
+            assert_eq!(run("~/cfg/x.txt"), Err(PathProblem::Invalid));
+            assert!(run("~/fine/x.txt").is_ok());
+        }
     }
 
     #[test]

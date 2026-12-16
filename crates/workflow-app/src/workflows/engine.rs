@@ -49,6 +49,8 @@ const SUBSCRIPTION_MEDIA_AT_ONCE: usize = 2;
 const GITHUB_CHAIN_RUNS: f64 = 3.0;
 /// `GITHUB_CHAIN_WINDOW_MS`.
 const GITHUB_CHAIN_WINDOW_MS: i64 = 10 * 60_000;
+/// Message trigger starts of one workflow that are allowed in `GITHUB_CHAIN_WINDOW_MS` (a loop stops after this many).
+const MESSAGE_CHAIN_RUNS: usize = 3;
 /// `INPUT_LIMITS.attachments`.
 const ATTACHMENT_LIMIT: usize = 10;
 /// `INPUT_LIMITS.accountName`.
@@ -133,6 +135,22 @@ pub(super) struct Engine {
     messaging: RwLock<Arc<dyn WorkflowMessaging>>,
     runtime: OnceLock<tokio::runtime::Handle>,
     subscription: Mutex<Option<Subscription>>,
+    /// The times (ms) of the last Message trigger starts of each workflow, for the chain limit.
+    message_starts: Mutex<HashMap<String, Vec<i64>>>,
+}
+
+impl Engine {
+    /// True when the workflow has started `MESSAGE_CHAIN_RUNS` times from messages in the window; else records a start.
+    fn message_chain_too_long(&self, workflow_id: &str, now: i64) -> bool {
+        let mut starts = self.message_starts.lock().unwrap_or_else(PoisonError::into_inner);
+        let times = starts.entry(workflow_id.to_owned()).or_default();
+        times.retain(|time| now - *time < GITHUB_CHAIN_WINDOW_MS);
+        if times.len() >= MESSAGE_CHAIN_RUNS {
+            return true;
+        }
+        times.push(now);
+        false
+    }
 }
 
 impl Default for Engine {
@@ -149,6 +167,7 @@ impl Default for Engine {
             messaging: RwLock::new(Arc::new(NoMessaging)),
             runtime: OnceLock::new(),
             subscription: Mutex::new(None),
+            message_starts: Mutex::default(),
         }
     }
 }
@@ -1969,6 +1988,10 @@ impl Workflows {
         if open {
             return Ok(());
         }
+        if self.engine.message_chain_too_long(workflow_id, js::now_ms()) {
+            tracing::warn!(workflow_id = %workflow_id, "A Message trigger started too often; the message was skipped (loop limit).");
+            return Ok(());
+        }
         let origin = Origin {
             // The run table has no source for a message; a person can start the run again by hand, so it is `manual`.
             source: "manual",
@@ -2361,6 +2384,17 @@ mod tests {
             created_at: "2026-01-01T00:00:00.000Z".into(),
             sequence: attempt,
         }
+    }
+
+    #[test]
+    fn message_chain_stops_after_three_starts_in_the_window() {
+        let engine = Engine::default();
+        assert!(!engine.message_chain_too_long("w", 0));
+        assert!(!engine.message_chain_too_long("w", 1));
+        assert!(!engine.message_chain_too_long("w", 2));
+        assert!(engine.message_chain_too_long("w", 3));
+        assert!(!engine.message_chain_too_long("other", 3));
+        assert!(!engine.message_chain_too_long("w", GITHUB_CHAIN_WINDOW_MS + 10));
     }
 
     #[test]

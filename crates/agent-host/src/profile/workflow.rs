@@ -104,6 +104,49 @@ fn item_text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
 /// `generateWorkflowMedia(...)` for a picture of Codex, on the sign-in of the person (the ChatGPT plan, no API key): a
 /// tool-less Codex thread with only its image tool. The picture becomes an attachment; the answer is its id. A video
 /// and the other providers are not made here: they fail with `modelUnavailable`.
+/// The picture cut to `width` x `height`: it is scaled to cover the size, then the middle part is kept (PNG bytes).
+fn crop_to_size(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let picture = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    let sized = picture.resize_to_fill(width, height, image::imageops::FilterType::Lanczos3);
+    let mut out = std::io::Cursor::new(Vec::new());
+    sized.write_to(&mut out, image::ImageFormat::Png).map_err(|error| error.to_string())?;
+    Ok(out.into_inner())
+}
+
+/// The workflows' `sizePicture`: the stored picture cut to the size of the step and kept as a new generated picture.
+/// The id of the new picture is returned. The first picture stays in the store.
+pub async fn size_workflow_picture(host: &Arc<AgentHost>, attachment_id: &str, size: &Value) -> AgentResult<String> {
+    const LIMIT: f64 = 8192.0;
+    let dimension = |name: &str| size.get(name).and_then(Value::as_f64).filter(|v| v.is_finite() && *v >= 1.0 && *v <= LIMIT);
+    let (Some(width), Some(height)) = (dimension("width"), dimension("height")) else {
+        return Err(AgentError::text("error.workflow.mediaFailed"));
+    };
+    let file = crate::mailbox::service::resolve_attachment(host, attachment_id)
+        .await?
+        .ok_or_else(|| AgentError::text("error.workflow.mediaInputMissing"))?;
+    let path = text_of(&file, "path").unwrap_or_default().to_string();
+    let (width, height) = (width.round() as u32, height.round() as u32);
+    let bytes = tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+        crop_to_size(&bytes, width, height)
+    })
+    .await
+    .map_err(|_| AgentError::text("error.workflow.mediaFailed"))?
+    .map_err(|_| AgentError::text("error.workflow.mediaFailed"))?;
+    let input = crate::mailbox::files::GeneratedInput {
+        bytes: Some(bytes),
+        name: Some("generated-image.png".into()),
+        mime_type: Some("image/png".into()),
+        ..crate::mailbox::files::GeneratedInput::default()
+    };
+    let stored = host
+        .mailbox()
+        .store_generated_attachment(input, crate::mailbox::Io::Spawn)
+        .await
+        .map_err(|_| AgentError::text("error.workflow.mediaFailed"))?;
+    stored.get("id").and_then(Value::as_str).map(str::to_string).ok_or_else(|| AgentError::text("error.workflow.mediaFailed"))
+}
+
 pub async fn generate_workflow_media(host: &Arc<AgentHost>, input: &Value) -> AgentResult<String> {
     let provider = text_of(input, "provider").unwrap_or_default().to_string();
     if provider != "codex" || text_of(input, "kind") != Some("image") {
@@ -196,4 +239,20 @@ pub async fn generate_workflow_media(host: &Arc<AgentHost>, input: &Value) -> Ag
         (None, None) => return Err(AgentError::text("error.workflow.mediaFailed")),
     };
     stored.get("id").and_then(Value::as_str).map(str::to_string).ok_or_else(|| AgentError::text("error.workflow.mediaFailed"))
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::crop_to_size;
+
+    #[test]
+    fn a_picture_is_cut_to_the_size() {
+        let source = image::RgbaImage::from_pixel(40, 20, image::Rgba([10, 20, 30, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(source).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let out = crop_to_size(png.get_ref(), 10, 10).unwrap();
+        let back = image::load_from_memory(&out).unwrap();
+        assert_eq!((back.width(), back.height()), (10, 10));
+        assert!(crop_to_size(b"not a picture", 10, 10).is_err());
+    }
 }
