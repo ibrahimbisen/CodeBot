@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: ${{ inputs.dry_run && format('release-dry-run-{0}', github.run_id) || format('release-{0}', github.repository) }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ !inputs.dry_run }}
 
 jobs:
   create-release:
