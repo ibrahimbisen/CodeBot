@@ -401,11 +401,25 @@ export function FolderRow(props: {
       <span class="agent-folders-text">
         <span class="agent-folders-name">{name()}</span>
         <span class="agent-folders-path" title={props.path}>
-          <Show when={props.missing} fallback={where()}>
+          <Show
+            when={props.missing}
+            fallback={
+              <>
+                <span class="agent-folders-path-head">{pathParts(where()).head}</span>
+                <span class="agent-folders-path-tail">{pathParts(where()).tail}</span>
+              </>
+            }
+          >
             {t("agentSettings.folders.notFound", { path: where() })}
           </Show>
         </span>
-        <Show when={props.note}>{(note) => <span class="agent-folders-note">{note()}</span>}</Show>
+        <Show when={props.note}>
+          {(note) => (
+            <span class="agent-folders-note" title={note()}>
+              {note()}
+            </span>
+          )}
+        </Show>
       </span>
       <Show when={props.missing && props.onLocate}>
         {(locate) => (
@@ -430,6 +444,12 @@ export function FolderRow(props: {
       </Show>
     </div>
   );
+}
+
+// Splits a path so the CSS can cut the middle: the head shrinks, the last part always shows.
+function pathParts(path: string): { head: string; tail: string } {
+  const tail = 14;
+  return path.length <= tail ? { head: "", tail: path } : { head: path.slice(0, -tail), tail: path.slice(-tail) };
 }
 
 function ExclusionRow(props: {
@@ -512,13 +532,6 @@ export function AgentFoldersPage(props: {
             </Button>
           )}
         </Show>
-        <Show when={project.onOpenSettings}>
-          {(open) => (
-            <Button variant="outline" size="sm" onClick={() => open()()}>
-              {t("agentSettings.folders.projectSettings")}
-            </Button>
-          )}
-        </Show>
       </>
     );
   };
@@ -535,15 +548,17 @@ export function AgentFoldersPage(props: {
         {(access) => (
           <SettingsLinkGroup inset>
             <div class="agent-folders-access" role="status">
-              <span class="settings-link-icon">
-                <ShieldCheck aria-hidden="true" />
-              </span>
-              <span class="agent-folders-access-text">
-                {t("agentSettings.folders.wideAccess", {
-                  access: access(),
-                  agent: props.agentName,
-                  workspace: props.workspaceAccess,
-                })}
+              <span class="agent-folders-access-body">
+                <span class="settings-link-icon">
+                  <ShieldCheck aria-hidden="true" />
+                </span>
+                <span class="agent-folders-access-text">
+                  {t("agentSettings.folders.wideAccess", {
+                    access: access(),
+                    agent: props.agentName,
+                    workspace: props.workspaceAccess,
+                  })}
+                </span>
               </span>
               <Button variant="outline" size="sm" onClick={props.onChangeAccess}>
                 {t("agentSettings.folders.changeAccess")}
@@ -556,11 +571,20 @@ export function AgentFoldersPage(props: {
         {(project) => (
           <SettingsLinkGroup inset>
             <div class="agent-folders-access" role="status">
-              <span class="settings-link-icon">
-                <BriefcaseBusiness aria-hidden="true" />
-              </span>
-              <span class="agent-folders-access-text">
-                {t("agentSettings.folders.projectNote", { agent: props.agentName, project: project().name })}
+              <span class="agent-folders-access-body">
+                <span class="settings-link-icon">
+                  <BriefcaseBusiness aria-hidden="true" />
+                </span>
+                <span class="agent-folders-access-text">
+                  {t("agentSettings.folders.projectNote", { agent: props.agentName, project: project().name })}
+                  <Show when={project().onOpenSettings}>
+                    {(open) => (
+                      <Button variant="link" size="sm" onClick={() => open()()}>
+                        {t("agentSettings.folders.projectSettings")}
+                      </Button>
+                    )}
+                  </Show>
+                </span>
               </span>
             </div>
           </SettingsLinkGroup>

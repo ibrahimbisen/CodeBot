@@ -81,16 +81,29 @@
 }
 
 .agent-folders-path {
-  overflow: hidden;
+  display: flex;
+  min-width: 0;
   color: var(--codebot-text-muted);
-  font-size: var(--codebot-text-sm);
-  text-overflow: ellipsis;
+  font-size: calc(var(--codebot-text-sm) - 1px);
   white-space: nowrap;
 }
 
+.agent-folders-path-head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-folders-path-tail {
+  flex: none;
+}
+
 .agent-folders-note {
-  color: var(--codebot-text-muted);
-  font-size: var(--codebot-text-xs);
+  overflow: hidden;
+  color: var(--codebot-text-dim);
+  font-size: calc(var(--codebot-text-sm) - 1px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-folders-row[data-missing] .settings-link-icon,
@@ -99,18 +112,38 @@
 }
 
 .agent-folders-access {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--codebot-space-2);
   padding-block: var(--codebot-space-2);
   padding-inline: var(--codebot-space-3) var(--codebot-space-2);
 }
 
+.agent-folders-access-body {
+  display: flex;
+  flex: 1 1 14rem;
+  align-items: flex-start;
+  gap: var(--codebot-space-2);
+  min-width: 0;
+}
+
+.agent-folders-access-body > .settings-link-icon {
+  margin-top: 1px;
+}
+
 .agent-folders-access-text {
+  display: grid;
+  justify-items: start;
+  gap: var(--codebot-space-1);
+  min-width: 0;
   color: var(--codebot-text-secondary);
   font-size: var(--codebot-text-sm);
   text-wrap: pretty;
+}
+
+.agent-folders-access > button {
+  margin-inline-start: auto;
 }
 
 .agent-folders-remove {
@@ -269,4 +302,12 @@
   justify-content: flex-end;
   gap: var(--codebot-space-2);
   padding: var(--codebot-space-2) var(--codebot-space-1) var(--codebot-space-1);
+}
+
+.agent-folders-access-text > button {
+  height: auto;
+  min-height: 0;
+  padding-inline: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
