@@ -464,6 +464,9 @@ export class SkillMarketplace {
         const now = Date.now();
         const skillId = input.skillId ?? crypto.randomUUID();
         let version = 1;
+        // A new skill, or an update that changes the name, must pass the name rules. An update that keeps the name of
+        // the last version passes: skills published before the rules (accents, other scripts) can still publish.
+        let nameIsNew = true;
         let prunedVersions: { id: string; bundle_key: string; icon_key: string | null; card_key: string | null }[] = [];
         if (input.skillId) {
           const owned = yield* marketplaceCall(() =>
@@ -487,11 +490,14 @@ export class SkillMarketplace {
               ),
             );
           const latest = yield* marketplaceCall(() =>
-            bindings.DB.prepare("SELECT max(version) AS version FROM marketplace_skill_versions WHERE skill_id = ?")
+            bindings.DB.prepare(
+              "SELECT version, name FROM marketplace_skill_versions WHERE skill_id = ? ORDER BY version DESC LIMIT 1",
+            )
               .bind(skillId)
-              .first<{ version: number | null }>(),
+              .first<{ version: number | null; name: string | null }>(),
           );
           version = (latest?.version ?? 0) + 1;
+          nameIsNew = latest?.name !== preview.name;
           // Keep at most MAX_VERSIONS_PER_SKILL versions: the oldest one that no skill or agent listing uses goes first.
           const kept = yield* marketplaceCall(() =>
             bindings.DB.prepare(
@@ -552,7 +558,7 @@ export class SkillMarketplace {
             .bind(CATALOG_OWNER_ID, skillId)
             .all<{ slug: string; name: string }>(),
         );
-        if (!/^[A-Za-z0-9][A-Za-z0-9 -]*$/u.test(preview.name))
+        if (nameIsNew && !/^[A-Za-z0-9][A-Za-z0-9 -]*$/u.test(preview.name))
           return yield* Effect.fail(
             marketplaceError(
               new SkillMarketplaceError(
@@ -563,7 +569,7 @@ export class SkillMarketplace {
             ),
           );
         const wanted = looseName(preview.name);
-        if (reserved.results.some((row) => nameTooClose(wanted, looseName(row.name), looseName(row.slug))))
+        if (nameIsNew && reserved.results.some((row) => nameTooClose(wanted, looseName(row.name), looseName(row.slug))))
           return yield* Effect.fail(
             marketplaceError(
               new SkillMarketplaceError(

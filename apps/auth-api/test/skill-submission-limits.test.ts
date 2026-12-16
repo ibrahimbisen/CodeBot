@@ -104,6 +104,23 @@ describe("skill publishing limits", () => {
     expect((await submit("u1", "Daily Planner"))._tag).toBe("Success");
   });
 
+  it("lets a skill published with an accented name publish updates, but not a new or changed such name", async () => {
+    const { database, submit } = setup();
+    // A skill published before the ASCII rule.
+    database.exec(
+      "INSERT INTO marketplace_skills(id, slug, owner_user_id, approved_version_id, verified, created_at, updated_at) VALUES ('old1', 'cafe-notes', 'u1', 'old1-1', 0, 1, 1)",
+    );
+    database.exec(
+      "INSERT INTO marketplace_skill_versions(id, skill_id, version, name, description, category, status, bundle_key, bundle_sha256, files_json, created_at) VALUES ('old1-1', 'old1', 1, 'Caf\u00e9 Notes', 'x', 'other', 'approved', 'k', 'h', '[]', 1)",
+    );
+    expect((await submit("u1", "Caf\u00e9 Notes", "old1", "v2"))._tag).toBe("Success");
+    expect((await submit("u1", "Caf\u00e9 Notes", "old1", "v3"))._tag).toBe("Success");
+    // A different accent is a name change: it must be plain ASCII.
+    expect(failureText(await submit("u1", "Caf\u00e8 Notes", "old1", "v4"))).toContain("English letters");
+    // A new skill must be plain ASCII.
+    expect(failureText(await submit("u1", "Caf\u00e9 Other"))).toContain("English letters");
+  });
+
   it("keeps a version that an agent listing uses", async () => {
     const { database, submit } = setup();
     await submit("u1", "Tool");
