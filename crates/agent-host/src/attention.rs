@@ -582,6 +582,25 @@ pub fn list_pending_prompts(host: &Arc<AgentHost>) -> AgentResult<Value> {
     Ok(Value::Array(pending_prompts_within_limits(prompts)))
 }
 
+/// `AgentService.attentionThreadIds()`: the threads with a pending prompt (not detached), approval or browser takeover.
+pub fn attention_thread_ids(host: &Arc<AgentHost>) -> AgentResult<Vec<String>> {
+    let attention = step(host, |registry, _| registry.runtime_attention())?;
+    let mut ids: Vec<String> = Vec::new();
+    for (key, skip_detached) in [("pendingPrompts", true), ("pendingApprovals", false), ("pendingBrowserTakeovers", false)] {
+        for entry in attention.get(key).and_then(Value::as_array).into_iter().flatten() {
+            if skip_detached && entry.get("detached").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            if let Some(id) = entry.get("threadId").and_then(Value::as_str)
+                && !ids.iter().any(|known| known == id)
+            {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    Ok(ids)
+}
+
 /// `service.respondToBrowserSecret(parsed)`.
 pub fn respond_to_browser_secret(
     host: &Arc<AgentHost>,

@@ -577,6 +577,28 @@ impl AgentService for AgentHost {
         Ok(crate::threads::service::service_mark_task_read(self, input, member_id, options).await?)
     }
 
+    async fn attention_thread_ids(&self) -> Result<Vec<String>, ServiceError> {
+        Ok(on_agent_thread(self, |host| async move { crate::attention::attention_thread_ids(&host) }).await?)
+    }
+
+    async fn task_read_states(
+        &self,
+        member_id: &str,
+        thread_ids: Vec<String>,
+        options: Value,
+    ) -> Result<serde_json::Map<String, Value>, ServiceError> {
+        let member_id = member_id.to_string();
+        Ok(on_agent_thread(self, move |host| async move {
+            let mut states = serde_json::Map::new();
+            for thread_id in thread_ids {
+                let state = crate::reads::read_thread(&host, &member_id, &thread_id, &options)?;
+                states.insert(thread_id, Value::Object(state));
+            }
+            Ok(states)
+        })
+        .await?)
+    }
+
     // ---------- the mailbox (AGENT-MAILBOX, `crate::mailbox::service`) ----------
 
     async fn prepare_attachments(&self, paths: Vec<String>) -> Result<Vec<Value>, ServiceError> {
