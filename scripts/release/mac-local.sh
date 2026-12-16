@@ -7,7 +7,9 @@
 #       Build and check only. Files go to $OBC/build/out/<version>/. Nothing is uploaded.
 #   scripts/release/mac-local.sh --publish v0.80.123 [--commit <sha>] [--no-wait-timeout]
 #       Build (or reuse the checked files of the same commit), upload the Mac files to the draft release of that tag,
-#       wait until its Windows and Linux files are there, then publish the draft. The version is the tag without "v".
+#       wait until its Windows files are there (Linux is not waited for), then publish the draft. The version is the tag
+#       without "v". tauri-latest.json is merged, not replaced (scripts/release/tauri-feed.ts): the Windows CI job adds
+#       its windows-x86_64 entry the same way, so the build that uploads second keeps both entries.
 #       The commit defaults to the commit the draft release points to.
 #   scripts/release/mac-local.sh --clean [--all]
 #       Delete the worktrees, the cargo target dirs and the temp files in $OBC/build. --all also deletes build/out.
@@ -450,28 +452,38 @@ fi
 # ---- publish ----------------------------------------------------------------------------------------------------
 step "Upload the Mac files"
 shopt -s nullglob
-files=("$OUT"/*.zip "$OUT"/latest-mac.yml "$OUT"/tauri-latest.json "$OUT"/*.app.tar.gz "$OUT"/*.app.tar.gz.sig)
-[ "${#files[@]}" -eq 5 ] || die "Expected 5 Mac files (without the DMG) in $OUT, found ${#files[@]}."
+[ -f "$OUT/tauri-latest.json" ] || die "No tauri-latest.json in $OUT."
+files=("$OUT"/*.zip "$OUT"/latest-mac.yml "$OUT"/*.app.tar.gz "$OUT"/*.app.tar.gz.sig)
+[ "${#files[@]}" -eq 4 ] || die "Expected 4 Mac files (without the DMG and tauri-latest.json) in $OUT, found ${#files[@]}."
 dmgs=("$OUT"/*.dmg)
 if [ "${#dmgs[@]}" -eq 1 ] && [ -f "${dmgs[0]}" ]; then files+=("${dmgs[0]}")
 else echo "WARNING: no DMG in $OUT (built before the DMG step existed); uploading without it." >&2; fi
 gh release upload "$tag" "${files[@]}" --repo "$REPOSITORY" --clobber
-# The files are uploaded: free the lock, so other builds need not wait for the Windows and Linux files.
+# Merge the darwin-aarch64 entry into the release's tauri-latest.json; never replace the windows-x86_64 entry.
+FEED=(bun "$REPO_ROOT/scripts/release/tauri-feed.ts")
+"${FEED[@]}" publish --tag "$tag" --file "$OUT/tauri-latest.json" --repository "$REPOSITORY" \
+  || die "Could not merge the Mac entry into tauri-latest.json of $tag."
+# The files are uploaded: free the lock, so other builds need not wait for the Windows files.
 lock_release
 
-step "Wait for the Windows and Linux files"
+step "Wait for the Windows files"
 deadline=$(( $(date +%s) + WAIT_LIMIT_MIN * 60 ))
 while :; do
   names="$(gh release view "$tag" --repo "$REPOSITORY" --json assets --jq '.assets[].name')"
-  have_win=0; have_linux=0
-  echo "$names" | grep -q '\.exe$' && echo "$names" | grep -qx 'latest.yml' && have_win=1
-  echo "$names" | grep -q '\.AppImage$' && echo "$names" | grep -qx 'latest-linux.yml' && have_linux=1
-  [ "$have_win" = 1 ] && [ "$have_linux" = 1 ] && break
-  [ "$(date +%s)" -lt "$deadline" ] || die "Windows/Linux files still missing after $WAIT_LIMIT_MIN min (windows=$have_win linux=$have_linux). The draft stays unpublished; run --publish again."
-  echo "  waiting (windows=$have_win linux=$have_linux) $(date +%H:%M:%S)"; sleep 60
+  have_win=0
+  echo "$names" | grep -q '\.exe$' && echo "$names" | grep -qx 'latest.yml' \
+    && "${FEED[@]}" check --tag "$tag" --require windows-x86_64 --repository "$REPOSITORY" >/dev/null && have_win=1
+  [ "$have_win" = 1 ] && break
+  [ "$(date +%s)" -lt "$deadline" ] || die "Windows files still missing after $WAIT_LIMIT_MIN min. The draft stays unpublished; run --publish again."
+  echo "  waiting for the Windows files $(date +%H:%M:%S)"; sleep 60
 done
 
 step "Publish the release"
+# Merge once more (a late Windows upload can race the first merge), then require both entries.
+"${FEED[@]}" publish --tag "$tag" --file "$OUT/tauri-latest.json" --repository "$REPOSITORY" \
+  || die "Could not merge the Mac entry into tauri-latest.json of $tag."
+"${FEED[@]}" check --tag "$tag" --require darwin-aarch64,windows-x86_64 --repository "$REPOSITORY" \
+  || die "tauri-latest.json of $tag lacks an entry. The draft stays unpublished."
 gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest
 report
 echo "Published $tag."

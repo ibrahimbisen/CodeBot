@@ -262,7 +262,9 @@ export function InitialSetup(props: InitialSetupProps) {
                 menuMount={dialogElement()}
               />
 
-              <ComputerUseSetup variant="compact" />
+              <Show when={props.platform === "darwin"}>
+                <ComputerUseSetup variant="compact" />
+              </Show>
             </div>
           </Show>
 

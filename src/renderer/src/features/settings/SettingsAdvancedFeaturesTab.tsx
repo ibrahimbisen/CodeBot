@@ -14,6 +14,7 @@ import {
 import { useText } from "@codebot/ui/text";
 import { createSignal, For, Show } from "solid-js";
 import { useI18n } from "../../i18n-context";
+import { usePlatform } from "../../platform";
 import { ADVANCED_FEATURE_TEXT } from "../advanced/advanced-feature-text";
 import { useAdvancedFeatures } from "../advanced/advanced-features-context";
 import { useServers } from "../servers/servers-context";
@@ -25,6 +26,7 @@ export function SettingsAdvancedFeaturesTab() {
   const { errorMessage } = useText();
   const advanced = useAdvancedFeatures();
   const { activeServer } = useServers();
+  const platform = usePlatform();
   const { setPendingPluginConnect, setPendingPluginSlug, setSkillsMarketplaceOpen } = useSettings();
   const [pending, setPending] = createSignal<AdvancedFeatureId | "browser" | null>(null);
 
@@ -47,6 +49,9 @@ export function SettingsAdvancedFeaturesTab() {
 
   const unavailable = () => advanced.settings() === undefined;
   const locked = () => unavailable() || !advanced.canChange();
+  // The Computer Use driver ships for macOS only: hide its switch for this computer when it is not a Mac.
+  const featureShown = (feature: AdvancedFeatureId) =>
+    feature !== "computerUse" || activeServer()?.kind === "remote" || platform.appInfo()?.platform === "darwin";
 
   return (
     <SettingsSection
@@ -75,7 +80,7 @@ export function SettingsAdvancedFeaturesTab() {
         <Show when={activeServer()?.kind === "remote"}>
           <BrowserTabLimitRow settings={advanced} />
         </Show>
-        <For each={ADVANCED_FEATURE_IDS}>
+        <For each={ADVANCED_FEATURE_IDS.filter(featureShown)}>
           {(feature) => (
             <>
               <SwitchField

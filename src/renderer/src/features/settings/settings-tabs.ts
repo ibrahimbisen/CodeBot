@@ -310,7 +310,8 @@ export function settingsTabShown(
 ): boolean {
   if (tab === "velm") return window.velm === true;
   if (tab === "claude-code") return !window.chatWindow;
-  if (tab === "computer-use") return window.advanced?.computerUse === true;
+  // The Computer Use driver ships for macOS only: on Windows and Linux the tab could only say "driver missing".
+  if (tab === "computer-use") return window.advanced?.computerUse === true && window.platform === "darwin";
   if (tab === "dynamic-island") return dynamicIslandSettingsShown(window.platform, window.chatWindow);
   if (tab === "agent-dock") return window.platform !== undefined && !window.chatWindow;
   return true;
