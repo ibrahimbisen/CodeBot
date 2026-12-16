@@ -141,6 +141,7 @@ import { LEFTOVER_LIMITS_CAPABILITY } from "./leftover-limits-v1";
 import { LIBRARY_FOLDERS_EVENTS_CAPABILITY } from "./library-folders-events-v1";
 import { LIBRARY_FOLDERS_CAPABILITY } from "./library-folders-v1";
 import { LIVE_ACTIVITY_PUSH_CAPABILITY } from "./live-activity-push-v1";
+import { LIVE_PAGES_CAPABILITY } from "./live-pages-v1";
 import { LIVE_VOICE_ACCOUNT_CAPABILITY } from "./live-voice-account-v1";
 import { LIVE_VOICE_CAPABILITY } from "./live-voice-v1";
 import { LOCAL_SERVERS_CAPABILITY } from "./local-servers-v1";
@@ -439,6 +440,7 @@ export {
   LIBRARY_FOLDERS_CAPABILITY,
   LIBRARY_FOLDERS_EVENTS_CAPABILITY,
   LIVE_ACTIVITY_PUSH_CAPABILITY,
+  LIVE_PAGES_CAPABILITY,
   LOCAL_SERVERS_CAPABILITY,
   MAC_APPS_LIMIT_CAPABILITY,
   MACHINE_RESOURCES_CAPABILITY,
@@ -925,6 +927,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [LEFTOVER_LIMITS_CAPABILITY, V10],
   [MACHINE_LOAD_CAPABILITY, V10],
   [PROJECT_SCAFFOLD_CAPABILITY, V10],
+  [LIVE_PAGES_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

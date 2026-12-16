@@ -35,6 +35,7 @@ pub mod host_identity;
 pub mod host_more;
 pub mod host_settings;
 pub mod host_update;
+pub mod live_pages;
 pub mod host_sign_in;
 pub mod member_prefs;
 pub mod message_cut;
@@ -189,6 +190,7 @@ pub struct RouteServices {
     session_use: Arc<crate::client_use::SessionUse>,
     live_activity: OnceLock<Arc<dyn push::TeamLiveActivity>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
+    live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
     mcp_sign_ins: Arc<host_sign_in::HostSignInPages>,
     host_sign_ins: OnceLock<Arc<dyn host_sign_in::TeamHostSignIns>>,
@@ -342,6 +344,11 @@ impl RouteServices {
         let _ = self.folders.set(folders);
     }
 
+    /// The Live Pages of the host's Cloud Sync account, for the phone (`live-pages-v1`).
+    pub fn set_live_pages(&self, pages: Arc<dyn live_pages::TeamLivePages>) {
+        let _ = self.live_pages.set(pages);
+    }
+
     /// `options.libraryFolders`.
     pub fn set_library_folders(&self, library: Arc<dyn folders::TeamLibraryFolders>) {
         let _ = self.library.set(library);
@@ -486,6 +493,9 @@ impl RouteServices {
         }
         if self.library.get().is_some() {
             served.insert(folders::LIBRARY_FOLDERS_CAPABILITY.to_string());
+        }
+        if self.live_pages.get().is_some() {
+            served.insert(live_pages::CAPABILITY.to_string());
         }
         if self.member_prefs.get().is_some() {
             served.insert(member_prefs::LEVELS_CAPABILITY.to_string());
@@ -644,6 +654,9 @@ impl RouteServices {
         }
         let shown_workflows = async || admin_tools::visible_workflow_ids(self.workflows.get(), request, view).await;
         if let Some(answer) = folders::route_library_folders(request, self.library.get(), view, shown_workflows).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = live_pages::route_live_pages(request, self.live_pages.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = slash_commands::route_slash_commands(request, app, view).await? {

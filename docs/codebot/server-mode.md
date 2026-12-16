@@ -27,6 +27,7 @@ the Team API). Server mode uses this path and adds no second one.
 | File explorer: roots, list, stat, read, save, create, rename, trash, Git status, log, diff | `explorer-v1` | `route-explorer.ts` | `explorer-handlers.ts` |
 | Slash commands, saved chats, resume | `slash-commands-v1` | `route-slash-commands.ts` | `slash-command-handlers.ts` |
 | Reply rule and step details of a reply | `reply-rule-v1`, `turn-step-details-v1` | `route-replies.ts` | `reply-handlers.ts` |
+| Live Pages of the host's Cloud Sync account (read-only: list, folders, pictures, page) | `live-pages-v1` | `crates/host/src/api_routes/live_pages.rs` | none (the phone app) |
 | Working style | `working-style-v1` | `route-working-style.ts` | `reply-handlers.ts` |
 | Folder lock level | `projects-v1` (access level of the project) | enforced by the engine on the server | none needed |
 | Status of the engine and usage | existing `/v1/agents/status` and usage routes | existing | existing |

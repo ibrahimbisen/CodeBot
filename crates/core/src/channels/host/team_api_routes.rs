@@ -61,6 +61,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     routes.set_storage(crate::channels::storage::team_storage(context));
     routes.set_providers(Arc::new(Providers(crate::channels::provider_admin::provider_admin(context))));
     routes.set_provider_settings(Arc::new(ProviderSettings(context.clone())));
+    routes.set_live_pages(Arc::new(LivePageRoutes(crate::channels::cloud_sync::app(context))));
     routes.set_library_folders(crate::channels::storage::team_library_folders(context));
     routes.set_folders(Arc::new(Folders {
         agents: crate::channels::agent_folders::agent_folders(context),
@@ -1839,6 +1840,54 @@ impl codebot_host::api_routes::host_borrow::TeamHostBorrow for HostBorrowRoutes 
         Box::pin(async move {
             let metrics = machine.0.read().await;
             serde_json::to_value(codebot_os::machine::load_reading(&metrics)).unwrap_or(Value::Null)
+        })
+    }
+}
+
+/// The Live Pages of the host's Cloud Sync account, for the phone (`live-pages-v1`).
+struct LivePageRoutes(Arc<codebot_cloud_sync::App>);
+
+fn live_failure(error: impl std::fmt::Display) -> ServiceFailure {
+    ServiceFailure::Failed(error.to_string())
+}
+
+impl codebot_host::api_routes::live_pages::TeamLivePages for LivePageRoutes {
+    fn list(&self) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            self.0.ready().await;
+            let found = self.0.live_pages.list().await.map_err(|error| live_failure(error.message))?;
+            Ok(found.json())
+        })
+    }
+
+    fn folders(&self) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            self.0.ready().await;
+            let file = self.0.dav.read_folders().await.map_err(|error| live_failure(error.message))?;
+            Ok(match file {
+                Some(file) => json!({ "text": String::from_utf8_lossy(&file.bytes), "etag": file.etag }),
+                None => json!({ "text": null, "etag": null }),
+            })
+        })
+    }
+
+    fn preview<'a>(&'a self, input: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let input = codebot_cloud_sync::inputs::live_page_preview_input(&input).map_err(ServiceFailure::Input)?;
+            self.0.ready().await;
+            Ok(self.0.previews.preview(&input).await.json())
+        })
+    }
+
+    fn page<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            self.0.ready().await;
+            let file = self.0.dav.get(path, 8 * 1024 * 1024).await.map_err(|error| live_failure(error.message))?;
+            let text = codebot_cloud_sync::live::text::decode_live_text(&file.bytes);
+            match codebot_cloud_sync::live::previews::viewer_page(&text) {
+                Some((kind, html)) => Ok(json!({ "kind": kind, "html": html })),
+                None => Err(ServiceFailure::Input("This page cannot be shown.".to_string())),
+            }
         })
     }
 }

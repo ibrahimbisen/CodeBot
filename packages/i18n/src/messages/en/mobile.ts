@@ -8,6 +8,7 @@ import { messages as mobileChannel } from "./mobile/channel";
 import { messages as mobileChat } from "./mobile/chat";
 import { messages as mobileLink } from "./mobile/link";
 import { messages as mobileLiveActivity } from "./mobile/liveActivity";
+import { messages as mobileLivePages } from "./mobile/livePages";
 import { messages as mobileMarketplace } from "./mobile/marketplace";
 import { messages as mobileOnboarding } from "./mobile/onboarding";
 import { messages as mobileSearch } from "./mobile/search";
@@ -35,6 +36,7 @@ export const enMobile = {
   ...mobileSettings,
   ...mobileLink,
   ...mobileLiveActivity,
+  ...mobileLivePages,
   ...mobileMarketplace,
   ...mobileOnboarding,
   ...mobileWorkspace,

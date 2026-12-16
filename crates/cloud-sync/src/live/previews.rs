@@ -112,6 +112,20 @@ pub fn preview_html(html: &str, storage: &Storage) -> String {
     format!("{}<script>({MEMORY_STORAGE})({entries})</script>{}", &html[..doctype], &html[doctype..])
 }
 
+/// The page for a read-only viewer (the phone): `("app", html)` is a live app with its saved values in a memory-only
+/// `localStorage`; `("doc", html)` is a live doc with its scripts blocked. `None` is a file that is not a page.
+pub fn viewer_page(text: &str) -> Option<(&'static str, String)> {
+    match parse_live_app(text) {
+        Contents::App { html, storage } => Some(("app", preview_html(&html, &storage))),
+        Contents::Page if is_live_html(text) => Some(("app", preview_html(text, &Storage::new()))),
+        Contents::Page if is_live_doc(text) => {
+            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; connect-src 'none'\">";
+            Some(("doc", format!("{policy}{text}")))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
     Image(String),
@@ -455,6 +469,21 @@ impl Previews {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_viewer_page_is_an_app_with_its_values_or_a_doc_without_scripts() {
+        let app = crate::live::file::encode_live_app("<!doctype html><p>hi</p>", &Storage::from([("k".to_owned(), "v".to_owned())]));
+        let (kind, html) = viewer_page(&app).expect("an app");
+        assert_eq!(kind, "app");
+        assert!(html.starts_with("<!doctype html><script>") && html.contains("hi"));
+        let (kind, html) = viewer_page("<html><body>plain</body></html>").expect("a plain html page is an app");
+        assert_eq!((kind, html.contains("plain")), ("app", true));
+        let doc = "<div id=\"cloudsync-live-state\"></div><p>words</p>";
+        let (kind, html) = viewer_page(doc).expect("a doc");
+        assert_eq!(kind, "doc");
+        assert!(html.starts_with("<meta http-equiv=\"Content-Security-Policy\"") && html.contains("script-src 'none'"));
+        assert!(viewer_page("").is_none());
+    }
 
     #[test]
     fn the_preview_page_keeps_the_doctype_first_and_escapes_the_values() {

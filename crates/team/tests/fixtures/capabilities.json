@@ -1649,6 +1649,11 @@
       "name": "project-scaffold-v1",
       "since": 10,
       "bootstrap": false
+    },
+    {
+      "name": "live-pages-v1",
+      "since": 10,
+      "bootstrap": false
     }
   ],
   "limits": {
@@ -3345,7 +3350,8 @@
         "host-borrow-v1",
         "leftover-limits-v1",
         "machine-load-v1",
-        "project-scaffold-v1"
+        "project-scaffold-v1",
+        "live-pages-v1"
       ]
     },
     {
@@ -3681,7 +3687,8 @@
         "host-borrow-v1",
         "leftover-limits-v1",
         "machine-load-v1",
-        "project-scaffold-v1"
+        "project-scaffold-v1",
+        "live-pages-v1"
       ]
     },
     {
@@ -4017,7 +4024,8 @@
         "host-borrow-v1",
         "leftover-limits-v1",
         "machine-load-v1",
-        "project-scaffold-v1"
+        "project-scaffold-v1",
+        "live-pages-v1"
       ]
     },
     {
@@ -4353,7 +4361,8 @@
         "host-borrow-v1",
         "leftover-limits-v1",
         "machine-load-v1",
-        "project-scaffold-v1"
+        "project-scaffold-v1",
+        "live-pages-v1"
       ]
     }
   ],
@@ -4471,6 +4480,7 @@
         "working-style-v1",
         "project-provider-use-v1",
         "leftover-limits-v1",
+        "live-pages-v1",
         "unknown-future-cap",
         "agent-runtime-snapshots"
       ],
@@ -4636,6 +4646,7 @@
         "working-style-v1",
         "project-provider-use-v1",
         "leftover-limits-v1",
+        "live-pages-v1",
         "unknown-future-cap",
         "agent-runtime-snapshots"
       ],
@@ -4801,6 +4812,7 @@
         "working-style-v1",
         "project-provider-use-v1",
         "leftover-limits-v1",
+        "live-pages-v1",
         "unknown-future-cap",
         "agent-runtime-snapshots"
       ],
@@ -5008,6 +5020,7 @@
         "working-style-v1",
         "project-provider-use-v1",
         "leftover-limits-v1",
+        "live-pages-v1",
         "unknown-future-cap",
         "agent-runtime-snapshots"
       ],
@@ -5122,6 +5135,7 @@
         "working-style-v1",
         "project-provider-use-v1",
         "leftover-limits-v1",
+        "live-pages-v1",
         "unknown-future-cap",
         "agent-runtime-snapshots"
       ]
@@ -5239,6 +5253,7 @@
         "working-style-v1",
         "project-provider-use-v1",
         "leftover-limits-v1",
+        "live-pages-v1",
         "unknown-future-cap",
         "agent-runtime-snapshots"
       ],
@@ -5353,6 +5368,7 @@
         "working-style-v1",
         "project-provider-use-v1",
         "leftover-limits-v1",
+        "live-pages-v1",
         "unknown-future-cap",
         "agent-runtime-snapshots"
       ]
