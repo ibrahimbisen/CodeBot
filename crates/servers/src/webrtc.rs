@@ -328,6 +328,18 @@ impl Transport {
         bridge.send(host_id, Channel::Desktop, data).await.map_err(|error| Failure::plain(error.message))
     }
 
+    pub(crate) fn post_desktop(&self, host_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
+        let connected = self.0.state().active.get(host_id).is_some_and(|active| active.connected);
+        let bridge = lock(&self.0.wired).as_ref().map(|wired| wired.bridge.clone());
+        match bridge.filter(|_| connected) {
+            Some(bridge) => Ok(bridge
+                .send_ordered(host_id, Channel::Desktop, data)
+                .map(|sent| sent.map_err(|error| Failure::plain(error.message)))
+                .boxed()),
+            None => Err(data),
+        }
+    }
+
     /// Whether this process has the hidden page (the shell set the app bridge).
     pub(crate) fn available(&self) -> bool {
         lock(&self.0.wired).is_some() || codebot_team_webrtc::app_bridge().is_some()

@@ -15,6 +15,7 @@
 
 mod keyboard;
 mod stream;
+mod video;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use codebot_host::ports::BoxFuture;
-use codebot_host::remote_screen::{CapturedFrame, FrameSink, ScreenPort, StreamGuard};
+use codebot_host::remote_screen::{CapturedFrame, FrameSink, ScreenPort, StreamGuard, VideoOptions, VideoSink, VideoStream};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
@@ -228,6 +229,22 @@ impl ScreenPort for MacScreen {
                 (width, height)
             };
             stream::start(display.id, scaled, fps, sink).await
+        })
+    }
+
+    fn video(&self, display_id: String, options: VideoOptions, sink: VideoSink) -> BoxFuture<'_, Result<VideoStream, String>> {
+        Box::pin(async move {
+            let display = self.display(&display_id).await?;
+            let (width, height) = pixels(&display);
+            if width == 0 || height == 0 {
+                return Err("The display has no size.".into());
+            }
+            let scaled = if width > options.max_width {
+                (options.max_width, ((u64::from(height) * u64::from(options.max_width)) / u64::from(width)).max(2) as u32)
+            } else {
+                (width, height)
+            };
+            stream::start_video(display.id, scaled, options.fps, options.bitrate_kbps, sink).await
         })
     }
 

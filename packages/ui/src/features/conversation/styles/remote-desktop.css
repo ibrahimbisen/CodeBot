@@ -126,6 +126,22 @@
   object-fit: contain;
 }
 
+.remote-desktop-stats {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  padding: 3px 8px;
+  border-radius: var(--codebot-radius-sm);
+  background: var(--codebot-bg-overlay);
+  color: var(--codebot-text-primary);
+  font-family: var(--codebot-font-mono);
+  font-size: var(--codebot-text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .remote-desktop-overlay {
   position: absolute;
   inset: 0;

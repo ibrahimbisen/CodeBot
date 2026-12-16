@@ -1,5 +1,8 @@
 import type { RemoteDesktopConnectResult, RemoteDesktopErrorCode, RemoteDesktopSession } from "@codebot/contracts/ipc";
-import type { RemoteStreamSettings } from "@codebot/ui/features/remote-desktop/remote-stream-settings";
+import {
+  type RemoteStreamSettings,
+  sameRemoteStream,
+} from "@codebot/ui/features/remote-desktop/remote-stream-settings";
 import { currentText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, flush, onSettled } from "solid-js";
 import { desktopAnalytics } from "../../analytics";
@@ -8,7 +11,7 @@ import { createSimpleContext } from "../../simple-context";
 import { serverSupportsCapability } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { remoteDesktopPort } from "./remote-desktop-port";
-import { saveRemoteStreamSettings } from "./remote-stream-preference";
+import { remoteStreamSettings, saveRemoteStreamSettings } from "./remote-stream-preference";
 
 const RemoteDesktop = createSimpleContext({
   name: "Remote desktop",
@@ -226,7 +229,9 @@ const RemoteDesktop = createSimpleContext({
       else remoteDesktopRestoreTarget = null;
     }
     async function changeRemoteStreamSettings(serverId: string, settings: RemoteStreamSettings): Promise<void> {
+      const before = remoteStreamSettings(serverId);
       saveRemoteStreamSettings(serverId, settings);
+      if (sameRemoteStream(before, settings)) return;
       if (remoteDesktopWorkspaceServerId() === serverId && latestRemoteDesktopSession(serverId)) {
         await retryRemoteDesktopWorkspace();
       }

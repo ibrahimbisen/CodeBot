@@ -53,7 +53,7 @@ use crate::codec::{self, DesktopControl};
 use crate::error::{ErrorKind, RtcError, RtcResult};
 use crate::files::{FileTransfer, ReceivedFile};
 use crate::hooks::{HostHooks, VerifiedTicket};
-use crate::messages::{Binding, BridgeEvent, Channel, IncomingConnection, Role};
+use crate::messages::{Binding, BridgeEvent, Channel, IncomingConnection, PathKind, Role};
 use crate::page::Payload;
 use crate::{js, texts};
 
@@ -146,6 +146,7 @@ struct State {
     session_binding: Option<Binding>,
     authentication_completion: Option<Completion>,
     disposing: bool,
+    path: Option<(String, PathKind)>,
 }
 
 struct Inner {
@@ -517,6 +518,7 @@ impl HostPeer {
                 BridgeEvent::Disconnected { peer_id } => peer.on_disconnected(peer_id),
                 BridgeEvent::PathLost { peer_id } => peer.on_path(peer_id, true),
                 BridgeEvent::PathRestored { peer_id } => peer.on_path(peer_id, false),
+                BridgeEvent::Path { peer_id, path } => peer.state().path = Some((peer_id.clone(), *path)),
                 _ => {}
             }
         }));
@@ -1700,6 +1702,10 @@ impl HostPeer {
                 "X-CodeBot-WebRTC-Session",
                 session_id.parse().map_err(|_| "Invalid session.".to_string())?,
             );
+            let path = self.state().path.as_ref().filter(|(peer, _)| *peer == peer_id).map(|(_, path)| path.as_str());
+            if let Some(path) = path.and_then(|path| path.parse().ok()) {
+                request.headers_mut().insert("X-CodeBot-WebRTC-Path", path);
+            }
             tokio_tungstenite::connect_async(request).await.map_err(|error| error.to_string())
         };
         let mut close_code: u16 = 1006;

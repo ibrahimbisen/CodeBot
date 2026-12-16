@@ -25,6 +25,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) trait ViewerLink: Send + Sync {
     fn request(&self, server_id: &str, path: &str, options: RequestOptions) -> BoxFuture<'static, Outcome<Response>>;
     fn send(&self, server_id: &str, data: Payload) -> BoxFuture<'static, Outcome<()>>;
+    fn post(&self, server_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
+        let _ = server_id;
+        Err(data)
+    }
 }
 
 impl ViewerLink for Transport {
@@ -36,6 +40,10 @@ impl ViewerLink for Transport {
     fn send(&self, server_id: &str, data: Payload) -> BoxFuture<'static, Outcome<()>> {
         let (transport, server_id) = (self.clone(), server_id.to_string());
         async move { transport.send_desktop(&server_id, data).await }.boxed()
+    }
+
+    fn post(&self, server_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
+        self.post_desktop(server_id, data)
     }
 }
 
@@ -310,9 +318,30 @@ impl Inner {
         let forward_server = server_id.clone();
         let forward_sender = sender.clone();
         let forward_queued = Arc::clone(&queued);
+        let (posted, mut completions) = mpsc::unbounded_channel::<(BoxFuture<'static, Outcome<()>>, usize)>();
+        let completion_sender = sender.clone();
+        let completion_queued = Arc::clone(&queued);
+        tokio::spawn(async move {
+            while let Some((sent, size)) = completions.recv().await {
+                let sent = sent.await;
+                completion_queued.fetch_sub(size, Ordering::SeqCst);
+                if sent.is_err() {
+                    completion_sender.close(1011, "Remote desktop signal failed");
+                    break;
+                }
+            }
+        });
         tokio::spawn(async move {
             while let Some((payload, size)) = outgoing.recv().await {
-                let sent = link.send(&forward_server, payload).await;
+                let sent = match link.post(&forward_server, payload) {
+                    Ok(sent) => {
+                        if posted.send((sent, size)).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(payload) => link.send(&forward_server, payload).await,
+                };
                 forward_queued.fetch_sub(size, Ordering::SeqCst);
                 if sent.is_err() {
                     forward_sender.close(1011, "Remote desktop signal failed");

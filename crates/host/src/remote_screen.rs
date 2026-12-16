@@ -39,6 +39,9 @@ use crate::ports::{
 };
 use crate::texts::text;
 
+mod video;
+use video::StreamChoice;
+
 /// The capability of the remote screen routes.
 pub const CAPABILITY: &str = "remote-desktop";
 /// The capability of the setup check and the live test.
@@ -81,6 +84,8 @@ pub struct CapturedFrame {
     pub jpeg: Vec<u8>,
 }
 
+pub use video::{VideoControl, VideoFrame, VideoOptions, VideoSink, VideoStream};
+
 /// Where a display stream puts its newest frame; the stream ends when every receiver is gone or its guard is dropped.
 pub type FrameSink = tokio::sync::watch::Sender<Option<Arc<CapturedFrame>>>;
 
@@ -102,6 +107,10 @@ pub trait ScreenPort: Send + Sync {
     /// Starts a stream of the display (JPEG frames at most `max_width` pixels wide, at most `fps` a second) into
     /// `sink`. `Err`: no stream now; the host then captures frame by frame.
     fn stream(&self, display_id: String, max_width: u32, fps: u32, sink: FrameSink) -> BoxFuture<'_, Result<StreamGuard, String>>;
+    fn video(&self, display_id: String, options: VideoOptions, sink: VideoSink) -> BoxFuture<'_, Result<VideoStream, String>> {
+        let _ = (display_id, options, sink);
+        Box::pin(std::future::ready(Err("This computer has no video stream.".to_string())))
+    }
     /// The change count of the clipboard (it changes with each copy).
     fn clipboard_count(&self) -> BoxFuture<'_, i64>;
     /// The text on the clipboard.
@@ -700,6 +709,7 @@ impl RemoteScreenGateway {
         if !allowed {
             return HttpResponse::refused_upgrade(401);
         }
+        let path = header(headers, "x-codebot-webrtc-path").filter(|path| matches!(*path, "p2p" | "relay")).map(str::to_string);
         let protocol = header(headers, "sec-websocket-protocol")
             .and_then(|value| value.split(',').map(str::trim).find(|value| !value.is_empty()))
             .map(str::to_string);
@@ -710,7 +720,8 @@ impl RemoteScreenGateway {
             Arc::new(move |socket| {
                 let gateway = Arc::clone(&gateway);
                 let id = id.clone();
-                tokio::spawn(async move { gateway.connect(id, socket).await });
+                let path = path.clone();
+                tokio::spawn(async move { gateway.connect(id, socket, path).await });
             }),
         )
     }
@@ -723,7 +734,7 @@ impl RemoteScreenGateway {
     }
 
     /// The stream of one viewer: frames out while the viewer keeps up, input in, the clipboard both ways.
-    async fn connect(self: Arc<Self>, id: String, socket: EventSocket) {
+    async fn connect(self: Arc<Self>, id: String, socket: EventSocket, path: Option<String>) {
         let Some(port) = self.port.get().cloned() else { return };
         let number = self.connections.fetch_add(1, Ordering::SeqCst) + 1;
         let (control_tx, mut control) = mpsc::unbounded_channel();
@@ -739,7 +750,10 @@ impl RemoteScreenGateway {
         }
         let sender = socket.sender.clone();
         let acks = Arc::new(Acks::default());
-        let frames = tokio::spawn(capture_loop(Arc::clone(&self), Arc::clone(&port), id.clone(), sender.clone(), Arc::clone(&acks)));
+        let keys = Arc::new(tokio::sync::Notify::new());
+        let (choose, choices) = tokio::sync::watch::channel(None::<StreamChoice>);
+        let out = FrameOut { gateway: Arc::clone(&self), id: id.clone(), sender: sender.clone(), acks: Arc::clone(&acks), sequence: 0, path };
+        let frames = tokio::spawn(stream_loop(Arc::clone(&self), Arc::clone(&port), out, choices, Arc::clone(&keys)));
         let (jobs, queue) = mpsc::unbounded_channel();
         let inputs = tokio::spawn(input_worker(Arc::clone(&self), Arc::clone(&port), id.clone(), queue));
         let clipboard = Arc::new(ClipboardSync::default());
@@ -758,6 +772,18 @@ impl RemoteScreenGateway {
                             Some("ack") => {
                                 if let Some(sequence) = value.get("sequence").and_then(Value::as_u64).and_then(|s| u32::try_from(s).ok()) {
                                     acks.note(sequence);
+                                }
+                            }
+                            Some("hello") => {
+                                let _ = choose.send(Some(StreamChoice::from_hello(&value)));
+                            }
+                            Some("video") if value.get("codec").and_then(Value::as_str) == Some("jpeg") => {
+                                choose.send_modify(|choice| *choice = Some(StreamChoice::jpeg()));
+                            }
+                            Some("keyframe") => keys.notify_one(),
+                            Some("ping") => {
+                                if let Some(sent) = value.get("t").and_then(Value::as_f64).filter(|t| t.is_finite()) {
+                                    sender.send_text(json!({ "type": "pong", "t": sent }).to_string());
                                 }
                             }
                             Some("clipboard") => {
@@ -799,29 +825,62 @@ impl RemoteScreenGateway {
     }
 }
 
-/// The frames the viewer acknowledged.
 #[derive(Default)]
 struct Acks {
     acked: AtomicU32,
     changed: tokio::sync::Notify,
+    sent: Mutex<std::collections::VecDeque<(u32, tokio::time::Instant)>>,
+    delays: Mutex<Vec<Duration>>,
 }
+
+const TIMED_FRAMES: usize = 240;
 
 impl Acks {
     fn note(&self, sequence: u32) {
         self.acked.fetch_max(sequence, Ordering::SeqCst);
+        {
+            let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut newest = None;
+            while sent.front().is_some_and(|(number, _)| *number <= sequence) {
+                newest = sent.pop_front();
+            }
+            if let Some((number, at)) = newest.filter(|(number, _)| *number == sequence) {
+                let _ = number;
+                let mut delays = self.delays.lock().unwrap_or_else(PoisonError::into_inner);
+                if delays.len() < TIMED_FRAMES {
+                    delays.push(at.elapsed());
+                }
+            }
+        }
         self.changed.notify_waiters();
+    }
+
+    fn sent(&self, sequence: u32) {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if sent.len() >= TIMED_FRAMES {
+            sent.pop_front();
+        }
+        sent.push_back((sequence, tokio::time::Instant::now()));
+    }
+
+    fn take_delays(&self) -> Vec<Duration> {
+        std::mem::take(&mut *self.delays.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Waits until fewer than [`MAX_FRAMES_IN_FLIGHT`] frames after `sent` wait (at most [`ACK_PATIENCE`]).
     async fn room(&self, sent: u32) {
-        let deadline = tokio::time::Instant::now() + ACK_PATIENCE;
+        self.room_within(sent, MAX_FRAMES_IN_FLIGHT, ACK_PATIENCE).await;
+    }
+
+    async fn room_within(&self, sent: u32, window: u32, patience: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + patience;
         loop {
             let waiting = self.changed.notified();
-            if sent.saturating_sub(self.acked.load(Ordering::SeqCst)) < MAX_FRAMES_IN_FLIGHT {
-                return;
+            if sent.saturating_sub(self.acked.load(Ordering::SeqCst)) < window {
+                return true;
             }
             if tokio::time::timeout_at(deadline, waiting).await.is_err() {
-                return;
+                return false;
             }
         }
     }
@@ -834,6 +893,7 @@ struct FrameOut {
     sender: SocketSender,
     acks: Arc<Acks>,
     sequence: u32,
+    path: Option<String>,
 }
 
 impl FrameOut {
@@ -845,14 +905,19 @@ impl FrameOut {
         self.acks.room(self.sequence).await;
         let next = self.sequence.wrapping_add(1).max(1);
         let Some(bytes) = encode_frame(next, frame) else { return true };
+        self.acks.sent(next);
         if !self.sender.send_binary(bytes) {
             return false;
         }
+        self.mark_connected();
+        self.sequence = next;
+        true
+    }
+
+    fn mark_connected(&self) {
         if self.sequence == 0 {
             self.gateway.set_phase(&self.id, "connected", Some(text("status.remote.controlConnected")));
         }
-        self.sequence = next;
-        true
     }
 
     fn fail(&self, message: String) {
@@ -862,9 +927,46 @@ impl FrameOut {
     }
 }
 
+const HELLO_PATIENCE: Duration = Duration::from_secs(2);
+
+async fn stream_loop(
+    gateway: Arc<RemoteScreenGateway>,
+    port: Arc<dyn ScreenPort>,
+    mut out: FrameOut,
+    mut choices: tokio::sync::watch::Receiver<Option<StreamChoice>>,
+    keys: Arc<tokio::sync::Notify>,
+) {
+    let _ = tokio::time::timeout(HELLO_PATIENCE, choices.wait_for(Option::is_some)).await;
+    let mut video_failed = false;
+    while out.sender.is_open() {
+        let mut choice = choices.borrow_and_update().clone().unwrap_or_else(StreamChoice::jpeg);
+        if video_failed {
+            choice = StreamChoice::jpeg();
+        }
+        let run = async {
+            if choice.video {
+                return video::video_loop(&gateway, &port, &mut out, &choice, &keys).await;
+            }
+            out.tell_stream("jpeg", &choice, None);
+            capture_loop(&gateway, &port, &mut out).await;
+            video::VideoEnd::Closed
+        };
+        tokio::select! {
+            end = run => match end {
+                video::VideoEnd::Unavailable => video_failed = true,
+                video::VideoEnd::Closed => return,
+            },
+            changed = choices.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// The frames of the selected display: from a display stream while the app gives one, else captured one by one.
-async fn capture_loop(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPort>, id: String, sender: SocketSender, acks: Arc<Acks>) {
-    let mut out = FrameOut { gateway: Arc::clone(&gateway), id, sender, acks, sequence: 0 };
+async fn capture_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<dyn ScreenPort>, out: &mut FrameOut) {
     let mut restarts = 0u32;
     while out.sender.is_open() && restarts < MAX_STREAM_RESTARTS {
         let Some(display) = gateway.display_id().await else {
@@ -919,7 +1021,7 @@ async fn capture_loop(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     }
-    poll_loop(&gateway, &port, &mut out).await;
+    poll_loop(gateway, port, out).await;
 }
 
 /// Captures the display frame by frame while the viewer acknowledges the frames.
@@ -1171,7 +1273,7 @@ const SESSION = __SESSION_PATH__;
 const ID = __SESSION_ID__;
 const canvas = document.querySelector("canvas");
 const status = document.getElementById("status");
-const context = canvas.getContext("2d");
+const context = canvas.getContext("2d", { alpha: false, desynchronized: true });
 const show = (text) => { status.textContent = text || ""; };
 const report = (state, message) => {
   const update = { source: "codebot-moonlight", type: "viewer-state", sessionId: ID, state };
@@ -1187,6 +1289,14 @@ if (grant) {
 }
 let socket = null;
 let connected = false;
+const STREAM_SETTINGS = (() => {
+  try { const value = JSON.parse(localStorage.getItem("mlSettings") || "{}"); return value && typeof value === "object" ? value : {}; } catch { return {}; }
+})();
+const videoReady = (async () => {
+  if (typeof VideoDecoder !== "function" || typeof EncodedVideoChunk !== "function") return false;
+  try { const support = await VideoDecoder.isConfigSupported({ codec: "avc1.640028", optimizeForLatency: true }); return Boolean(support && support.supported); } catch { return false; }
+})();
+const stats = { codec: "", path: "", bitrate: 0, painted: 0, bytes: 0, rtt: null, width: 0, height: 0 };
 const send = (value) => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
 const modifiers = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
 const point = (event) => {
@@ -1286,6 +1396,14 @@ const receiveCopy = (message) => {
 };
 const input = { sendText(text) { if (text) sendClipboard(text); }, onTouchCancel() {}, getLocalCursorState() { return null; } };
 window.app = window.app || { stream: { getInput: () => input }, getStreamRect: () => canvas.getBoundingClientRect() };
+const painted = (image, width, height) => {
+  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+  context.drawImage(image, 0, 0, width, height);
+  stats.painted += 1;
+  stats.width = width;
+  stats.height = height;
+  if (!connected) { connected = true; show(""); report("connected"); }
+};
 const draw = async (data) => {
   const bytes = new Uint8Array(data);
   if (bytes.length <= 12 || bytes[0] !== 0x4f || bytes[1] !== 0x42 || bytes[2] !== 0x56 || bytes[3] !== 0x31) return;
@@ -1295,21 +1413,128 @@ const draw = async (data) => {
   const height = view.getUint16(10);
   try {
     const image = await createImageBitmap(new Blob([bytes.subarray(12)], { type: "image/jpeg" }));
-    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-    context.drawImage(image, 0, 0, width, height);
+    painted(image, width, height);
     image.close?.();
   } catch {}
   send({ type: "ack", sequence });
-  if (!connected) { connected = true; show(""); report("connected"); }
 };
+let decoder = null;
+let decoderId = "";
+let needKey = true;
+let keyAskedAt = 0;
+let decodeErrors = 0;
+let videoBroken = false;
+let lastVideo = 0;
+const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+const closeDecoder = () => {
+  if (decoder && decoder.state !== "closed") { try { decoder.close(); } catch {} }
+  decoder = null;
+  decoderId = "";
+};
+const askKey = () => {
+  needKey = true;
+  const now = performance.now();
+  if (now - keyAskedAt < 300) return;
+  keyAskedAt = now;
+  send({ type: "keyframe" });
+};
+const giveUpVideo = () => {
+  closeDecoder();
+  videoBroken = true;
+  send({ type: "video", codec: "jpeg" });
+};
+const openDecoder = (description) => {
+  closeDecoder();
+  decoder = new VideoDecoder({
+    output: (frame) => {
+      const sequence = frame.timestamp;
+      try { painted(frame, frame.displayWidth, frame.displayHeight); } catch {}
+      frame.close();
+      decodeErrors = 0;
+      send({ type: "ack", sequence });
+    },
+    error: () => {
+      closeDecoder();
+      decodeErrors += 1;
+      if (decodeErrors >= 3) giveUpVideo(); else askKey();
+    },
+  });
+  decoder.configure({ codec: "avc1." + hex(description.subarray(1, 4)), description, optimizeForLatency: true });
+  decoderId = hex(description);
+};
+const decodeVideo = (data) => {
+  if (data.byteLength < 16) return;
+  const view = new DataView(data);
+  const sequence = view.getUint32(4);
+  const key = (view.getUint8(12) & 1) === 1;
+  const length = view.getUint16(14);
+  if (16 + length > data.byteLength) return;
+  if (videoBroken) { send({ type: "ack", sequence }); return; }
+  const gap = lastVideo !== 0 && sequence !== lastVideo + 1;
+  lastVideo = sequence;
+  if (gap && !key) needKey = true;
+  try {
+    if (key && length > 0) {
+      const description = new Uint8Array(data, 16, length).slice();
+      if (!decoder || hex(description) !== decoderId) openDecoder(description);
+    }
+    if (!decoder || (needKey && !key)) {
+      send({ type: "ack", sequence });
+      askKey();
+      return;
+    }
+    needKey = false;
+    decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: sequence, data: new Uint8Array(data, 16 + length) }));
+  } catch {
+    send({ type: "ack", sequence });
+    decodeErrors += 1;
+    if (decodeErrors >= 3) giveUpVideo(); else { closeDecoder(); askKey(); }
+  }
+};
+const receiveFrame = (data) => {
+  stats.bytes += data.byteLength;
+  const bytes = new Uint8Array(data, 0, Math.min(4, data.byteLength));
+  if (bytes.length === 4 && bytes[0] === 0x4f && bytes[1] === 0x42 && bytes[2] === 0x48 && bytes[3] === 0x31) decodeVideo(data);
+  else void draw(data);
+};
+const hello = async () => {
+  const message = { type: "hello", video: (await videoReady) && !videoBroken ? ["h264"] : [] };
+  const fps = Math.round(Number(STREAM_SETTINGS.fps));
+  if (fps > 0) message.fps = fps;
+  const bitrate = Math.round(Number(STREAM_SETTINGS.bitrate));
+  if (bitrate > 0) message.bitrate = bitrate;
+  const size = STREAM_SETTINGS.videoSize === "custom" ? STREAM_SETTINGS.videoSizeCustom : null;
+  const width = Math.round(Number(size && size.width));
+  if (width > 0) message.width = width;
+  send(message);
+};
+const receiveText = (message) => {
+  if (message.type === "clipboard") receiveCopy(message);
+  else if (message.type === "pong" && typeof message.t === "number") stats.rtt = Math.max(0, performance.now() - message.t);
+  else if (message.type === "stream") {
+    stats.codec = message.codec === "h264" ? "H.264" : "JPEG";
+    stats.path = message.path === "p2p" || message.path === "relay" ? message.path : "";
+    stats.bitrate = typeof message.bitrate === "number" ? message.bitrate : 0;
+  }
+};
+setInterval(() => {
+  send({ type: "ping", t: performance.now() });
+  if (!connected) return;
+  const update = { source: "codebot-moonlight", type: "viewer-stats", sessionId: ID, codec: stats.codec, fps: stats.painted, kbps: Math.round((stats.bytes * 8) / 1000), width: stats.width, height: stats.height, path: stats.path };
+  if (stats.rtt !== null) update.rttMs = Math.round(stats.rtt);
+  stats.painted = 0;
+  stats.bytes = 0;
+  try { parent.postMessage(update, "*"); } catch {}
+}, 1000);
 const open = () => {
   const url = new URL(SESSION + "/stream", location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
+  socket.onopen = () => { void hello(); };
   socket.onmessage = (event) => {
-    if (event.data instanceof ArrayBuffer) { void draw(event.data); return; }
-    try { const message = JSON.parse(event.data); if (message && message.type === "clipboard") receiveCopy(message); } catch {}
+    if (event.data instanceof ArrayBuffer) { receiveFrame(event.data); return; }
+    try { const message = JSON.parse(event.data); if (message && typeof message === "object") receiveText(message); } catch {}
   };
   socket.onclose = (event) => {
     connected = false;

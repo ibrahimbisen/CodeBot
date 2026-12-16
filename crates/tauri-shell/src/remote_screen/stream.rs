@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use block2::RcBlock;
-use codebot_host::remote_screen::{CapturedFrame, FrameSink, StreamGuard};
+use codebot_host::remote_screen::{CapturedFrame, FrameSink, StreamGuard, VideoSink, VideoStream};
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::{Allocated, Retained};
@@ -23,6 +23,7 @@ const QUALITY: f32 = 0.6;
 const START_TIMEOUT: Duration = Duration::from_secs(8);
 /// `kCVPixelFormatType_32BGRA`.
 const BGRA: u32 = 0x4247_5241;
+const YUV_420_VIDEO_RANGE: u32 = 0x3432_3076;
 /// `kCMVideoCodecType_JPEG`.
 const JPEG_CODEC: u32 = 0x6A70_6567;
 /// `SCStreamOutputTypeScreen`.
@@ -32,11 +33,11 @@ const FRAME_COMPLETE: isize = 0;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct CmTime {
-    value: i64,
-    timescale: i32,
-    flags: u32,
-    epoch: i64,
+pub(super) struct CmTime {
+    pub value: i64,
+    pub timescale: i32,
+    pub flags: u32,
+    pub epoch: i64,
 }
 
 // SAFETY: the layout and the encoding of `CMTime` (`{?=qiIq}`).
@@ -143,7 +144,7 @@ unsafe extern "C" {
 }
 
 /// A CoreFoundation object released on drop.
-struct Cf(*mut c_void);
+pub(super) struct Cf(pub *mut c_void);
 
 impl Drop for Cf {
     fn drop(&mut self) {
@@ -179,10 +180,11 @@ impl Encoder {
 }
 
 /// What the stream's callbacks share.
-struct Context {
+pub(super) struct Context {
     sink: Mutex<Option<FrameSink>>,
     encoder: Mutex<Encoder>,
-    stopped: AtomicBool,
+    pub video: Option<super::video::Video>,
+    pub stopped: AtomicBool,
 }
 
 impl Context {
@@ -198,6 +200,9 @@ impl Context {
     fn end(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         self.sink.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(video) = &self.video {
+            video.end();
+        }
     }
 }
 
@@ -242,7 +247,7 @@ extern "C" fn encoded(refcon: *mut c_void, _frame: *mut c_void, status: i32, _fl
     }
 }
 
-fn sample_bytes(sample: *mut c_void) -> Option<Vec<u8>> {
+pub(super) fn sample_bytes(sample: *mut c_void) -> Option<Vec<u8>> {
     // SAFETY: `sample` is the encoded sample buffer of the callback; the block buffer belongs to it.
     unsafe {
         let block = CMSampleBufferGetDataBuffer(sample);
@@ -344,6 +349,11 @@ fn on_frame(context: &Context, refcon: *mut c_void, sample: *mut c_void) {
     }
     // SAFETY: `pixels` is a pixel buffer.
     let size = unsafe { (CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels)) };
+    if let Some(video) = &context.video {
+        let time = unsafe { CMSampleBufferGetPresentationTimeStamp(sample) };
+        video.frame(pixels, time, size);
+        return;
+    }
     {
         let mut encoder = context.encoder.lock().unwrap_or_else(PoisonError::into_inner);
         if !encoder.software {
@@ -500,14 +510,19 @@ fn build(
         let _: () = msg_send![&*config, setHeight: size.1 as usize];
         let interval = CmTime { value: 1, timescale: i32::try_from(fps.max(1)).unwrap_or(30), flags: 1, epoch: 0 };
         let _: () = msg_send![&*config, setMinimumFrameInterval: interval];
-        let _: () = msg_send![&*config, setPixelFormat: BGRA];
+        let format = if context.video.is_some() { YUV_420_VIDEO_RANGE } else { BGRA };
+        let _: () = msg_send![&*config, setPixelFormat: format];
         let _: () = msg_send![&*config, setShowsCursor: true];
         let _: () = msg_send![&*config, setQueueDepth: 5isize];
         let output_class = output_class().ok_or("The screen stream output was not made.")?;
         let output: Option<Retained<AnyObject>> = msg_send![output_class, new];
         let output = output.ok_or("The screen stream output was not made.")?;
         if let Some(ivar) = output_class.instance_variable(c"codebotContext") {
-            *ivar.load_ptr::<*const c_void>(&output) = Arc::into_raw(Arc::clone(context)).cast();
+            let pointer: *const c_void = Arc::into_raw(Arc::clone(context)).cast();
+            *ivar.load_ptr::<*const c_void>(&output) = pointer;
+            if let Some(video) = &context.video {
+                video.set_refcon(pointer.cast_mut());
+            }
         }
         let stream: Allocated<AnyObject> = msg_send![class(c"SCStream")?, alloc];
         let stream: Option<Retained<AnyObject>> =
@@ -563,12 +578,35 @@ fn request_content(
 
 /// Starts the stream of `display` at `size` pixels (at most `fps` frames a second) into `sink`.
 pub async fn start(display: u32, size: (u32, u32), fps: u32, sink: FrameSink) -> Result<StreamGuard, String> {
-    let size = ((size.0.max(2) / 2) * 2, (size.1.max(2) / 2) * 2);
     let context = Arc::new(Context {
         sink: Mutex::new(Some(sink)),
         encoder: Mutex::new(Encoder { session: std::ptr::null_mut(), size: (0, 0), software: false }),
+        video: None,
         stopped: AtomicBool::new(false),
     });
+    Ok(Box::new(launch(display, size, fps, &context).await?))
+}
+
+pub async fn start_video(
+    display: u32,
+    size: (u32, u32),
+    fps: u32,
+    bitrate_kbps: u32,
+    sink: VideoSink,
+) -> Result<VideoStream, String> {
+    let context = Arc::new(Context {
+        sink: Mutex::new(None),
+        encoder: Mutex::new(Encoder { session: std::ptr::null_mut(), size: (0, 0), software: true }),
+        video: Some(super::video::Video::new(fps, bitrate_kbps, sink)),
+        stopped: AtomicBool::new(false),
+    });
+    let guard = launch(display, size, fps, &context).await?;
+    Ok(VideoStream { guard: Box::new(guard), control: Arc::new(super::video::Control(context)) })
+}
+
+async fn launch(display: u32, size: (u32, u32), fps: u32, context: &Arc<Context>) -> Result<Guard, String> {
+    let size = ((size.0.max(2) / 2) * 2, (size.1.max(2) / 2) * 2);
+    let context = Arc::clone(context);
     let (built_tx, built) = tokio::sync::oneshot::channel::<Result<Guard, String>>();
     let (started_tx, started) = tokio::sync::oneshot::channel::<Result<(), String>>();
     request_content(display, size, fps, &context, built_tx, started_tx)?;
@@ -577,7 +615,7 @@ pub async fn start(display: u32, size: (u32, u32), fps: u32, sink: FrameSink) ->
         _ => return Err("The screen stream did not start in time.".into()),
     };
     match tokio::time::timeout(START_TIMEOUT, started).await {
-        Ok(Ok(Ok(()))) => Ok(Box::new(guard)),
+        Ok(Ok(Ok(()))) => Ok(guard),
         Ok(Ok(Err(error))) => Err(error),
         _ => Err("The screen stream did not start in time.".into()),
     }

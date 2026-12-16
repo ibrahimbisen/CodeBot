@@ -10,6 +10,7 @@ import {
   REMOTE_STREAM_QUALITY_TEXT,
   REMOTE_STREAM_RESOLUTION_TEXT,
   REMOTE_STREAM_RESOLUTIONS,
+  type RemoteStreamChoiceField,
   type RemoteStreamSettings,
   type RemoteStreamTextKey,
 } from "./remote-stream-settings";
@@ -23,9 +24,9 @@ const STREAM_CHOICE_TITLE = {
   quality: "remoteDesktop.stream.quality",
   resolution: "remoteDesktop.stream.resolution",
   frameRate: "remoteDesktop.stream.frameRate",
-} as const satisfies Record<keyof RemoteStreamSettings, AppTextKey>;
+} as const satisfies Record<RemoteStreamChoiceField, AppTextKey>;
 
-function StreamChoice<K extends keyof RemoteStreamSettings>(props: {
+function StreamChoice<K extends RemoteStreamChoiceField>(props: {
   field: K;
   options: readonly RemoteStreamSettings[K][];
   labels: Record<RemoteStreamSettings[K], RemoteStreamTextKey>;
@@ -33,7 +34,7 @@ function StreamChoice<K extends keyof RemoteStreamSettings>(props: {
 }) {
   const { t } = useText();
   const label = (value: RemoteStreamSettings[K]): RemoteStreamTextKey => props.labels[value];
-  const title = (): (typeof STREAM_CHOICE_TITLE)[keyof RemoteStreamSettings] => STREAM_CHOICE_TITLE[props.field];
+  const title = (): (typeof STREAM_CHOICE_TITLE)[RemoteStreamChoiceField] => STREAM_CHOICE_TITLE[props.field];
   return (
     <DropdownMenu.Sub overlap gutter={4}>
       <DropdownMenu.SubTrigger>
@@ -67,6 +68,7 @@ function StreamChoice<K extends keyof RemoteStreamSettings>(props: {
 }
 
 export function RemoteStreamMenuItems(props: RemoteStreamMenuProps) {
+  const { t } = useText();
   return (
     <>
       <StreamChoice
@@ -87,6 +89,14 @@ export function RemoteStreamMenuItems(props: RemoteStreamMenuProps) {
         labels={REMOTE_STREAM_FRAME_RATE_TEXT}
         menu={props}
       />
+      <DropdownMenu.CheckboxItem
+        checked={props.settings.stats}
+        closeOnSelect={false}
+        onChange={() => props.onChange({ ...props.settings, stats: !props.settings.stats })}
+      >
+        <MenuMark on={props.settings.stats} />
+        <span>{t("remoteDesktop.stream.stats")}</span>
+      </DropdownMenu.CheckboxItem>
     </>
   );
 }

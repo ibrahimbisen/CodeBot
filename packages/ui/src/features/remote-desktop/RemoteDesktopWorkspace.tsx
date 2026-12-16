@@ -50,6 +50,19 @@ const viewerMessageSchema = z.object({
   transport: z.enum(["p2p", "relay"]).optional(),
   message: z.string().optional(),
 });
+const viewerStatsSchema = z.object({
+  source: z.literal("codebot-moonlight"),
+  type: z.literal("viewer-stats"),
+  sessionId: z.string().min(1),
+  codec: z.string().max(16),
+  fps: z.number().int().min(0).max(1000),
+  kbps: z.number().int().min(0),
+  width: z.number().int().min(0),
+  height: z.number().int().min(0),
+  path: z.enum(["p2p", "relay", ""]),
+  rttMs: z.number().int().min(0).optional(),
+});
+type ViewerStats = z.infer<typeof viewerStatsSchema>;
 const viewerAudioMessageSchema = z.object({
   source: z.literal("codebot-moonlight"),
   type: z.literal("viewer-audio"),
@@ -64,6 +77,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
   const [viewerError, setViewerError] = createSignal<string | null>(null);
   const [actionBusy, setActionBusy] = createSignal<"retry" | "disconnect" | "display" | null>(null);
   const [soundAvailable, setSoundAvailable] = createSignal(false);
+  const [viewerStats, setViewerStats] = createSignal<ViewerStats | null>(null);
   let workspaceElement: HTMLElement | undefined;
   let viewerFrame: HTMLIFrameElement | undefined;
   let activeSessionId = "";
@@ -107,6 +121,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
       if (session.id !== activeSessionId) {
         activeSessionId = session.id;
         setSoundAvailable(false);
+        setViewerStats(null);
         setViewerError(null);
         setViewerState(
           session.phase === "connected" ? "connected" : session.phase === "error" ? "error" : "connecting",
@@ -149,6 +164,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     if (!session || event.source !== viewerFrame?.contentWindow || event.origin !== new URL(session.viewerUrl).origin) {
       return;
     }
+    const stats = viewerStatsSchema.safeParse(event.data);
+    if (stats.success) {
+      if (stats.data.sessionId === session.id) setViewerStats(stats.data);
+      return;
+    }
     const audio = viewerAudioMessageSchema.safeParse(event.data);
     if (audio.success) {
       if (audio.data.sessionId !== session.id) return;
@@ -169,6 +189,25 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     window.addEventListener("message", receiveViewerState);
     return () => window.removeEventListener("message", receiveViewerState);
   });
+
+  const statsLine = (stats: ViewerStats) =>
+    t("remoteDesktop.stats.line", {
+      codec: stats.codec,
+      fps: String(stats.fps),
+      width: String(stats.width),
+      height: String(stats.height),
+      bitrate: (stats.kbps / 1000).toFixed(1),
+      rtt:
+        stats.rttMs === undefined
+          ? t("remoteDesktop.stats.roundTripUnknown")
+          : t("remoteDesktop.stats.roundTrip", { ms: String(stats.rttMs) }),
+      path:
+        stats.path === "p2p"
+          ? t("remoteDesktop.stats.direct")
+          : stats.path === "relay"
+            ? t("remoteDesktop.stats.relay")
+            : t("remoteDesktop.stats.pathUnknown"),
+    });
 
   async function retry() {
     if (actionBusy()) return;
@@ -347,6 +386,13 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                   props.onViewerState?.("error");
                 }}
               />
+            )}
+          </Show>
+          <Show when={props.streamSettings?.stats && effectiveState() === "connected" ? viewerStats() : null}>
+            {(stats) => (
+              <div class="remote-desktop-stats" role="status">
+                {statsLine(stats())}
+              </div>
             )}
           </Show>
           <Show when={props.server.state !== "online"}>

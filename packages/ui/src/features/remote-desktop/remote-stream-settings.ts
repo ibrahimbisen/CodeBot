@@ -13,13 +13,21 @@ export interface RemoteStreamSettings {
   quality: RemoteStreamQuality;
   resolution: RemoteStreamResolution;
   frameRate: RemoteStreamFrameRate;
+  stats: boolean;
 }
 
 export const DEFAULT_REMOTE_STREAM_SETTINGS: RemoteStreamSettings = {
   quality: "auto",
   resolution: "auto",
   frameRate: "auto",
+  stats: false,
 };
+
+export function sameRemoteStream(first: RemoteStreamSettings, second: RemoteStreamSettings): boolean {
+  return (
+    first.quality === second.quality && first.resolution === second.resolution && first.frameRate === second.frameRate
+  );
+}
 
 export const REMOTE_STREAM_QUALITY_TEXT = {
   auto: "remoteDesktop.stream.quality.auto",
@@ -42,6 +50,8 @@ export const REMOTE_STREAM_FRAME_RATE_TEXT = {
   "60": "remoteDesktop.stream.frameRate.60",
 } as const satisfies Record<RemoteStreamFrameRate, AppTextKey>;
 
+export type RemoteStreamChoiceField = Exclude<keyof RemoteStreamSettings, "stats">;
+
 export type RemoteStreamTextKey =
   | (typeof REMOTE_STREAM_QUALITY_TEXT)[RemoteStreamQuality]
   | (typeof REMOTE_STREAM_RESOLUTION_TEXT)[RemoteStreamResolution]
@@ -62,6 +72,7 @@ const remoteStreamSettingsSchema = z.object({
   quality: z.enum(REMOTE_STREAM_QUALITIES).catch("auto"),
   resolution: z.enum(REMOTE_STREAM_RESOLUTIONS).catch("auto"),
   frameRate: z.enum(REMOTE_STREAM_FRAME_RATES).catch("auto"),
+  stats: z.boolean().catch(false),
 });
 
 export function parseRemoteStreamSettings(value: unknown): RemoteStreamSettings {
