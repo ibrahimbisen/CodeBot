@@ -429,6 +429,9 @@ impl Supervisor {
         let deadline = tokio::time::Instant::now() + o.ready_timeout;
         let mut last = String::new();
         while tokio::time::Instant::now() < deadline {
+            if !self.running() {
+                return Err(format!("It stopped before it accepted a connection. {last}").trim_end().to_owned());
+            }
             match tokio::time::timeout(o.poll.max(Duration::from_millis(50)), crate::daemon::open(path)).await {
                 Ok(Ok(_)) => return Ok(()),
                 Ok(Err(e)) => last = e.to_string(),

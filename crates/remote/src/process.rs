@@ -77,6 +77,7 @@ impl Supervised {
         let (tx, rx) = watch::channel(None);
         let task_stop = stop.clone();
         let owned = name.to_string();
+        let mut lifetime_pipe = child.stdin.take();
         let task = tokio::spawn(async move {
             let mut pipes = JoinSet::new();
             if let Some(out) = stdout {
@@ -88,8 +89,7 @@ impl Supervised {
             let code = tokio::select! {
                 status = child.wait() => status.ok().and_then(|s| s.code()),
                 () = task_stop.cancelled() => {
-                    // A piped stdin means "exit when I close": give the child a moment to leave on its own.
-                    if child.stdin.take().is_some() {
+                    if lifetime_pipe.take().is_some() {
                         let _ = tokio::time::timeout(Duration::from_millis(1_500), child.wait()).await;
                     }
                     let _ = child.start_kill();
