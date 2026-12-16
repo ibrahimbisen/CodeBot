@@ -26,7 +26,7 @@ import { playActionSound } from "../../../action-sounds";
 import { claimDictatedSend, forgetDictatedMessage } from "../../speech/speech-replies";
 import { rememberAttachmentKinds } from "../attachment-analytics";
 import { chatModelConfirm } from "../chat-model-confirm";
-import { type PastedComposerCopy, rememberComposerFile } from "../composer-clipboard";
+import { localImagePreviews, type PastedComposerCopy, rememberComposerFile } from "../composer-clipboard";
 import {
   copyComposerDraft,
   draftAfterEndedEdit,
@@ -875,6 +875,11 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     const dictatedSent = claimDictatedSend(target);
     deps.pendingSends.add(target, { draft, text, retrySafe, voiceRecordingDraftId, queued }, async (pending) => {
       rememberAttachmentKinds(pending.draft.attachments);
+      deps.pendingSends.showPreviews(
+        target,
+        pending.clientMessageId,
+        await localImagePreviews(pending.draft.attachments.filter((item) => !pending.previewUrls[item.id])),
+      );
       const result = await send(
         pending.text,
         pending.draft.attachments.map((item) => item.id),

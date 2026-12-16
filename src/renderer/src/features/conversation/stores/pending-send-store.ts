@@ -23,6 +23,11 @@ export interface PendingSend {
   queued: boolean;
   late: boolean;
   starting: boolean;
+  previewUrls: Readonly<Record<string, string>>;
+}
+
+function revokePreviews(send: PendingSend): void {
+  for (const url of Object.values(send.previewUrls)) URL.revokeObjectURL(url);
 }
 
 export type DeliverPendingSend = (send: PendingSend) => Promise<SendMessageResult>;
@@ -105,6 +110,7 @@ export function createPendingSendStore() {
       ...input,
       starting: false,
       late: false,
+      previewUrls: {},
       clientMessageId: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       state: "waiting",
@@ -145,6 +151,7 @@ export function createPendingSendStore() {
     const send = find(key, clientMessageId);
     if (send?.state !== "failed") return undefined;
     deliverers.delete(clientMessageId);
+    revokePreviews(send);
     queues.set(
       key,
       (queues.get(key) ?? []).filter((item) => item !== send),
@@ -160,10 +167,26 @@ export function createPendingSendStore() {
     const drawn = (send: PendingSend) =>
       send.state === "sent" && send.messageId !== null && drawnIds.has(send.messageId);
     if (!queue.some(drawn)) return;
+    for (const send of queue) if (drawn(send)) revokePreviews(send);
     queues.set(
       key,
       queue.filter((send) => !drawn(send)),
     );
+    publish(key);
+  }
+
+  function showPreviews(
+    target: ConversationTarget,
+    clientMessageId: string,
+    previewUrls: Readonly<Record<string, string>>,
+  ): void {
+    const key = composerDraftKey(target);
+    const send = find(key, clientMessageId);
+    if (!send) {
+      for (const url of Object.values(previewUrls)) URL.revokeObjectURL(url);
+      return;
+    }
+    send.previewUrls = { ...send.previewUrls, ...previewUrls };
     publish(key);
   }
 
@@ -185,6 +208,7 @@ export function createPendingSendStore() {
     retry,
     remove,
     settle,
+    showPreviews,
   };
 }
 
@@ -198,7 +222,10 @@ export function pendingSendMessage(send: PendingSend): AgentMessage {
     time: formatMessageTime(send.createdAt),
     createdAt: send.createdAt,
     replyToMessageId: send.draft.replyToMessageId,
-    attachments: send.draft.attachments,
+    attachments: send.draft.attachments.map((attachment) => {
+      const previewUrl = send.previewUrls[attachment.id];
+      return previewUrl ? { ...attachment, previewUrl } : attachment;
+    }),
     animate: true,
   };
 }

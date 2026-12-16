@@ -62,6 +62,24 @@ function attachmentFile(attachment: AttachmentSummary, preview?: PreviewAttachme
   return file;
 }
 
+const LOCAL_ATTACHMENT_URL = /^codebot-attachment:/;
+
+export async function localImagePreviews(attachments: readonly AttachmentSummary[]): Promise<Record<string, string>> {
+  const previews = await Promise.all(
+    attachments
+      .filter(
+        (attachment) =>
+          attachment.previewKind === "image" &&
+          (attachmentFiles.has(attachment) || LOCAL_ATTACHMENT_URL.test(attachment.previewUrl ?? "")),
+      )
+      .map(async (attachment) => {
+        const file = await attachmentFile(attachment).catch(() => undefined);
+        return file ? ([attachment.id, URL.createObjectURL(file)] as const) : undefined;
+      }),
+  );
+  return Object.fromEntries(previews.filter((preview) => preview !== undefined));
+}
+
 function createCopy(text: string, attachments: AttachmentSummary[], preview?: PreviewAttachment): ComposerCopy {
   const referenced = attachmentReferenceIds(text);
   const extra = attachments
