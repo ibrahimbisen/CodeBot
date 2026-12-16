@@ -188,7 +188,9 @@ const Servers = createSimpleContext({
       void serversPort()
         .servers.setHidden({ serverId: local.id, hidden: true })
         .then(applyServerSummaries)
-        .catch(() => undefined);
+        .catch(() => {
+          localServerHiddenMoveStarted = false;
+        });
     }
 
     async function setServerHidden(serverId: string, hidden: boolean): Promise<void> {

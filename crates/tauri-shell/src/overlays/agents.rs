@@ -8,8 +8,7 @@
 //! shell calls the core's method of that channel with the renderer's scoped payload (`{serverId, payload}`). The
 //! calls work as soon as the core has the method (the Rust agent service, RT-WIRE3 and REV-THREADS); before that they
 //! fail with `error.app.notReady`, as Electron's do before its services start. Calls for another server are refused
-//! with the text of every other scoped channel of the shell (`Remote server not found.`): the shell has no remote
-//! server client yet.
+//! go the same way: the core routes the channel to the other server (or refuses an unknown one).
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -20,7 +19,6 @@ use serde_json::{Value, json};
 
 use super::TEXT_NOT_READY;
 use super::contract::{DockAction, IslandAction};
-use crate::routes::{LOCAL_SERVER_ID, text};
 
 /// One agent service call: the channel whose core method does the work, the server and the payload.
 #[derive(Debug, Clone, PartialEq)]
@@ -134,11 +132,8 @@ impl AgentService for Arc<crate::core::Core> {
     }
 }
 
-/// Runs one call: another server is refused, a missing service or method is "not ready".
+/// Runs one call: a missing service or method is "not ready". The core routes a call for another server itself.
 pub async fn run(service: Option<&dyn AgentService>, call: AgentCall) -> Result<Value, String> {
-    if call.server_id != LOCAL_SERVER_ID {
-        return Err(text::REMOTE_SERVER_NOT_FOUND.into());
-    }
     let Some(service) = service.filter(|service| service.has_method(call.channel)) else {
         return Err(TEXT_NOT_READY.into());
     };
@@ -281,15 +276,20 @@ mod tests {
         let without = Fake { methods: vec!["agent:list"], calls: Arc::clone(&calls), answer: Ok(Value::Null) };
         assert_eq!(block_on(run(Some(&without), call("local"))), Err(TEXT_NOT_READY.to_owned()));
         let with = Fake { methods: vec!["agent:interrupt"], calls: Arc::clone(&calls), answer: Ok(json!({ "ok": 1 })) };
-        assert_eq!(block_on(run(Some(&with), call("remote-1"))), Err(text::REMOTE_SERVER_NOT_FOUND.to_owned()));
-        assert!(calls.lock().unwrap().is_empty());
         assert_eq!(block_on(run(Some(&with), call("local"))), Ok(json!({ "ok": 1 })));
+        assert_eq!(block_on(run(Some(&with), call("remote-1"))), Ok(json!({ "ok": 1 })));
         assert_eq!(
             calls.lock().unwrap().as_slice(),
-            &[(
-                "agent:interrupt".to_owned(),
-                json!({ "serverId": "local", "payload": { "agentId": "a1", "turnId": "t1" } })
-            )]
+            &[
+                (
+                    "agent:interrupt".to_owned(),
+                    json!({ "serverId": "local", "payload": { "agentId": "a1", "turnId": "t1" } })
+                ),
+                (
+                    "agent:interrupt".to_owned(),
+                    json!({ "serverId": "remote-1", "payload": { "agentId": "a1", "turnId": "t1" } })
+                ),
+            ]
         );
         let failing = Fake { methods: vec!["agent:interrupt"], calls, answer: Err("Agent not found.".into()) };
         assert_eq!(block_on(run(Some(&failing), call("local"))), Err("Agent not found.".to_owned()));

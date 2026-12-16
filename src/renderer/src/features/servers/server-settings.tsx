@@ -264,10 +264,11 @@ const ServerSettings = createSimpleContext({
         if (published && !hostStatus().configured)
           setHostStatus(await serversPort().host.configure({ serverName: generatedServerName(signedInAccount()) }));
         const status = published ? await serversPort().host.start() : await serversPort().host.stop();
-        if (published && status.phase !== "online") throw new Error("publish_failed");
+        setHostStatus(status);
+        if (published && status.phase !== "online" && status.phase !== "starting")
+          throw new Error(status.message?.trim() || "publish_failed");
         analytics.track("team_action", { action, result: "succeeded", server_kind: "local" });
         operationSucceeded = true;
-        setHostStatus(status);
         setServers(await serversPort().servers.list());
         if (serverSettingsTargetId() === server.id) await refreshServerSettings(server.id);
       } catch (error) {
