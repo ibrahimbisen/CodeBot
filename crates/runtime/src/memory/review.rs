@@ -3,9 +3,10 @@
 //! or forget. This module is the state machine around that call: the turn counters, the read cursors, the idle timer,
 //! the one review that runs at a time, the waiting queue and the lines that are held while a turn runs.
 //!
-//! What it leaves out: the learning of skills (`skills`, `skillLearner`, `saveSuggestion`) and the user browsing log.
-//! A host that turns skill learning on keeps the TypeScript review. Here `learnsSkills()` is always false, so a review
-//! only changes memories.
+//! The skill part: a host that answers [`ReviewHost::skill_input`] gets the skill rules in the prompt, and
+//! [`MemoryReview::complete`] returns the accepted skill suggestion ([`SkillFound`]). The host learns the skill
+//! (automatic mode) or shows the question ([`skill_suggestion_message`]) with [`MemoryReview::show_line`]. What it
+//! leaves out: the user browsing log.
 //!
 //! The TypeScript runs on effects and fibers; this port has no clock and no threads. It returns [`Step`]s that the
 //! driver carries out, and the driver calls back:
@@ -21,7 +22,7 @@ use super::backend::MemoryBackend;
 use super::changes::memory_changes_message;
 use super::cursors::{CursorFile, MemoryReviewCursors, conversation_key};
 use crate::js_text::{js_trim, utf16_len};
-use crate::memory_review::memory_review_prompt;
+use crate::memory_review::{accepted_suggestion, memory_review_prompt};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
@@ -35,6 +36,9 @@ const AGENT_MEMORY_TEXT: usize = 500;
 const IDENTIFIER_MAX: usize = 128;
 const SITE_MAX: usize = 2048;
 const CONTEXT_RESET_ITEM_TYPE: &str = "context-reset";
+const SKILL_NAME_CHARACTERS: usize = 80;
+const SKILL_SUGGESTION_CHARACTERS: usize = 600;
+const SKILL_SUGGESTION_NAME_CHARACTERS: usize = 200;
 
 /// How the review fails (the TypeScript logs `Could not review the agent's memories.` unless the usage limit was hit).
 #[derive(Debug, Clone, PartialEq)]
@@ -76,6 +80,28 @@ pub trait ReviewHost {
     fn now_iso(&mut self) -> String;
     /// The logger of the TypeScript (`logger.warn`).
     fn warn(&mut self, _message: &str, _detail: Option<&str>) {}
+    /// `#skillLearningOn()`: the host lists skills and the skill learning setting is not `off`.
+    fn skill_learning_on(&mut self) -> bool {
+        false
+    }
+    /// `#skillInput(agentId, messages)`: `{ skills, earlierSuggestions, automatic, canCreate }`, or `None`.
+    fn skill_input(&mut self, _agent_id: &str, _messages: &[Value]) -> Option<Value> {
+        None
+    }
+}
+
+/// The skill suggestion of a review: the host learns it (`automatic`) or shows it as a question.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillFound {
+    pub key: String,
+    pub id: u64,
+    pub agent_id: String,
+    pub thread_id: Option<String>,
+    pub turn_id: String,
+    /// `SkillReviewSuggestion`: `{ action, skillId?, name, message }`.
+    pub suggestion: Value,
+    pub excerpt: Vec<Value>,
+    pub automatic: bool,
 }
 
 /// What the driver has to do.
@@ -142,6 +168,9 @@ struct Pending {
     thread_id: Option<String>,
     base: ReviewBase,
     hidden: HashSet<String>,
+    memory_enabled: bool,
+    skill_input: Option<Value>,
+    excerpt: Vec<Value>,
 }
 
 pub struct MemoryReview<F: CursorFile> {
@@ -273,7 +302,9 @@ impl<F: CursorFile> MemoryReview<F> {
         self.flush(index, host);
         if counts && memory_committed {
             self.conversations[index].turns = 0;
-            // learnsSkills() is false here: the cursor moves to the end of the chat.
+            if host.skill_learning_on() {
+                return steps;
+            }
             let messages = host.chat(agent_id, thread_id).unwrap_or_default();
             self.move_cursor(index, &messages);
             let (key, id) = (
@@ -507,8 +538,8 @@ impl<F: CursorFile> MemoryReview<F> {
         if host.stopping() {
             return Begin::Done;
         }
-        // agentMemoryEnabled(agent): memory is on unless it is false
-        if agent.get("memory").and_then(Value::as_bool) == Some(false) {
+        let memory_enabled = agent.get("memory").and_then(Value::as_bool) != Some(false);
+        if !memory_enabled && !host.skill_learning_on() {
             self.save_cursor(&request.key, id);
             return Begin::Done;
         }
@@ -549,9 +580,17 @@ impl<F: CursorFile> MemoryReview<F> {
             }
             entry.memory.text = text;
         }
-        let base_json = serde_json::to_value(&shown).unwrap_or(Value::Null);
+        let skill_input = host.skill_input(agent_id, &messages);
+        if !memory_enabled && skill_input.is_none() {
+            self.save_cursor(&request.key, id);
+            return Begin::Done;
+        }
+        let mut base_json = serde_json::to_value(&shown).unwrap_or(Value::Null);
+        if !memory_enabled && let Some(memories) = base_json.get_mut("memories") {
+            *memories = json!([]);
+        }
         let lines: Vec<Value> = excerpt.iter().map(|m| redacted_message(m, host)).collect();
-        let prompt = memory_review_prompt(&agent, &base_json, &lines, &Value::Null, &[]);
+        let prompt = memory_review_prompt(&agent, &base_json, &lines, skill_input.as_ref().unwrap_or(&Value::Null), &[]);
         self.pending = Some(Pending {
             key: request.key.clone(),
             id,
@@ -559,6 +598,9 @@ impl<F: CursorFile> MemoryReview<F> {
             thread_id: request.thread_id.clone(),
             base,
             hidden,
+            memory_enabled,
+            skill_input,
+            excerpt,
         });
         Begin::Model {
             agent,
@@ -567,55 +609,84 @@ impl<F: CursorFile> MemoryReview<F> {
         }
     }
 
-    /// The part of `#review` after the model call. `answer` is the text of the model, or why the call failed.
+    /// The part of `#review` after the model call. `answer` is the text of the model, or why the call failed. The
+    /// accepted skill suggestion, if any, is returned for the host to learn or to show.
     pub fn complete<H, B, MH>(
         &mut self,
         host: &mut H,
         memories: &mut AgentMemories<B, MH>,
         request: &ReviewRequest,
         answer: Result<String, ReviewFailure>,
-    ) where
+    ) -> Option<SkillFound>
+    where
         H: ReviewHost,
         B: MemoryBackend,
         MH: MemoryHost,
     {
-        let Some(pending) = self.pending.take().filter(|p| p.key == request.key) else {
-            return;
-        };
+        let pending = self.pending.take().filter(|p| p.key == request.key)?;
         let id = pending.id;
         let answer = match answer {
             Ok(a) => a,
-            Err(failure) => return self.fail(host, request, id, failure),
+            Err(failure) => {
+                self.fail(host, request, id, failure);
+                return None;
+            }
         };
-        let operations =
-            match extract_json_object(&answer).and_then(|json| decode_operations(&json)) {
-                Ok(o) => o,
-                Err(e) => return self.fail(host, request, id, ReviewFailure::Other(e)),
-            };
+        let decoded = extract_json_object(&answer).and_then(|json| decode_operations(&json).map(|ops| (json, ops)));
+        let (json, operations) = match decoded {
+            Ok(decoded) => decoded,
+            Err(e) => {
+                self.fail(host, request, id, ReviewFailure::Other(e));
+                return None;
+            }
+        };
         let operations: Vec<ReviewOperation> = operations
             .into_iter()
-            .filter(|op| match op {
-                ReviewOperation::Add { .. } => true,
-                ReviewOperation::Update { memory_id, .. }
-                | ReviewOperation::Forget { memory_id } => !pending.hidden.contains(memory_id),
+            .filter(|op| {
+                pending.memory_enabled
+                    && match op {
+                        ReviewOperation::Add { .. } => true,
+                        ReviewOperation::Update { memory_id, .. } | ReviewOperation::Forget { memory_id } => {
+                            !pending.hidden.contains(memory_id)
+                        }
+                    }
             })
             .collect();
+        let suggestion = pending
+            .skill_input
+            .as_ref()
+            .and_then(|input| reviewed_suggestion(&json, input, &pending.excerpt));
         if host.stopping() {
-            return;
+            return None;
         }
-        if operations.is_empty() {
-            return self.save_cursor(&request.key, id);
+        if operations.is_empty() && suggestion.is_none() {
+            self.save_cursor(&request.key, id);
+            return None;
         }
-        if host.agent(&pending.agent_id).is_none() {
-            return;
-        }
+        host.agent(&pending.agent_id)?;
         let turn_id = format!("{REVIEW_TURN_PREFIX}{}", host.new_id());
-        let changes =
+        let changes = if operations.is_empty() {
+            Vec::new()
+        } else {
             match memories.apply_review(&pending.agent_id, &pending.base, &operations, &turn_id) {
                 Ok(c) => c,
-                Err(e) => return self.fail(host, request, id, ReviewFailure::Other(e.message)),
-            };
+                Err(e) => {
+                    self.fail(host, request, id, ReviewFailure::Other(e.message));
+                    return None;
+                }
+            }
+        };
         self.save_cursor(&request.key, id);
+        let found = suggestion.map(|suggestion| SkillFound {
+            key: request.key.clone(),
+            id,
+            agent_id: pending.agent_id.clone(),
+            thread_id: pending.thread_id.clone(),
+            turn_id: turn_id.clone(),
+            suggestion,
+            excerpt: pending.excerpt.clone(),
+            automatic: pending.skill_input.as_ref().and_then(|input| input.get("automatic")).and_then(Value::as_bool) == Some(true),
+        });
         let now = host.now_iso();
         let redact_all = |text: &str| text.to_string();
         let mut lines = Vec::new();
@@ -640,16 +711,107 @@ impl<F: CursorFile> MemoryReview<F> {
             {
                 self.conversations[index].held_lines.extend(lines);
             }
-            return;
+            return found;
         }
         for line in lines {
             if let Err(e) =
                 host.append_system_message(&pending.agent_id, pending.thread_id.as_deref(), &line)
             {
-                return self.fail(host, request, id, ReviewFailure::Other(e));
+                self.fail(host, request, id, ReviewFailure::Other(e));
+                return found;
             }
         }
+        found
     }
+
+    /// Shows a line of the review of `found`: held while a turn of its conversation runs, else appended.
+    pub fn show_line<H: ReviewHost>(&mut self, host: &mut H, found: &SkillFound, line: Value) {
+        if host.turn_active(&found.agent_id, found.thread_id.as_deref()) {
+            if let Some(index) = self.index(&found.key).filter(|i| self.conversations[*i].id == found.id) {
+                self.conversations[index].held_lines.push(line);
+            }
+            return;
+        }
+        if let Err(error) = host.append_system_message(&found.agent_id, found.thread_id.as_deref(), &line) {
+            host.warn("Could not show the memory review's changes.", Some(&error));
+        }
+    }
+}
+
+fn trimmed_within(value: Option<&Value>, limit: usize) -> Option<String> {
+    let text = js_trim(value?.as_str()?);
+    (!text.is_empty() && utf16_len(text) <= limit).then(|| text.to_string())
+}
+
+/// `Schema.decodeUnknownEffect(SkillReviewResult)(json)` and `acceptedSuggestion(skill, skills, canCreate)`; an update
+/// of a skill that the excerpt already shows as saved is dropped.
+fn reviewed_suggestion(json: &Map<String, Value>, input: &Value, excerpt: &[Value]) -> Option<Value> {
+    let skill = json.get("skill").filter(|skill| !skill.is_null())?;
+    let action = skill.get("action").and_then(Value::as_str).filter(|a| matches!(*a, "create" | "update"))?;
+    skill
+        .get("signal")
+        .and_then(Value::as_str)
+        .filter(|signal| matches!(*signal, "correction" | "technique" | "outdated_skill"))?;
+    let skill_id = match skill.get("skillId") {
+        None => None,
+        Some(Value::String(id)) => Some(id.clone()),
+        Some(_) => return None,
+    };
+    let mut decoded = json!({
+        "action": action,
+        "name": trimmed_within(skill.get("name"), SKILL_NAME_CHARACTERS)?,
+        "message": trimmed_within(skill.get("message"), SKILL_SUGGESTION_CHARACTERS)?,
+    });
+    if let Some(skill_id) = skill_id {
+        decoded["skillId"] = json!(skill_id);
+    }
+    let skills = input.get("skills").and_then(Value::as_array).cloned().unwrap_or_default();
+    let can_create = input.get("canCreate").and_then(Value::as_bool) == Some(true);
+    let accepted = accepted_suggestion(&decoded, &skills, can_create);
+    if !accepted.is_object() {
+        return None;
+    }
+    let saved_in_excerpt = accepted.get("action").and_then(Value::as_str) == Some("update")
+        && excerpt.iter().any(|message| {
+            !is_review_turn(message.get("turnId").and_then(Value::as_str))
+                && skill_event_id(message) == accepted.get("skillId").and_then(Value::as_str)
+        });
+    (!saved_in_excerpt).then_some(accepted)
+}
+
+/// The skill id of a `skillConversationEvent(message)` line.
+fn skill_event_id(message: &Value) -> Option<&str> {
+    let is = |key: &str, value: &str| message.get(key).and_then(Value::as_str) == Some(value);
+    if !(is("author", "system") && is("source", "system") && is("status", "completed")) {
+        return None;
+    }
+    let rest = message.get("itemType").and_then(Value::as_str)?.strip_prefix("skill-event:")?;
+    let parts: Vec<&str> = rest.split(':').collect();
+    match parts[..] {
+        ["created" | "revised" | "installed", skill_id, _] if !skill_id.is_empty() => Some(skill_id),
+        _ => None,
+    }
+}
+
+/// `skillSuggestionMessage(turnId, suggestion, redact)`: the question to save the skill.
+pub fn skill_suggestion_message(turn_id: &str, suggestion: &Value, created_at: &str, redact: &mut dyn FnMut(&str) -> String) -> Value {
+    let text = |key: &str| suggestion.get(key).and_then(Value::as_str).unwrap_or_default();
+    let item_type = match (text("action"), text("skillId")) {
+        ("update", skill_id) if !skill_id.is_empty() => format!("skill-suggestion:update:{skill_id}"),
+        _ => "skill-suggestion:create".to_string(),
+    };
+    let name = String::from_utf16_lossy(&redact(text("name")).encode_utf16().take(SKILL_SUGGESTION_NAME_CHARACTERS).collect::<Vec<u16>>());
+    json!({
+        "id": format!("{turn_id}:skill-suggestion"),
+        "turnId": turn_id,
+        "author": "system",
+        "source": "system",
+        "status": "completed",
+        "createdAt": created_at,
+        "itemType": item_type,
+        "text": redact(text("message")),
+        "skillSuggestion": { "name": name },
+    })
 }
 
 /// `redactedMessage(message, redact)`.

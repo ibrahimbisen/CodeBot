@@ -4,13 +4,15 @@
 //! updates or forgets memories of the agent. The chat shows a line that says what changed.
 //!
 //! The state machine is the runtime's ([`codebot_runtime::memory::review::MemoryReview`]); this module carries out its
-//! steps: the model call on a profile client, the idle timers and the interrupts. Not here (as in the runtime's port):
-//! the skill suggestions of the review and the user's browsing steps; a suggestion card that the chat already shows is
-//! still saved by [`crate::skill_suggestion`].
+//! steps: the model call on a profile client, the idle timers and the interrupts. With skill learning on (Server
+//! settings > Skill learning, `codebot-skill-learning-v1.json`), the review also looks for a skill: in `automatic` mode
+//! it learns the skill ([`crate::skill_learning::learn`]) and the chat says so; in `ask` mode the chat shows the
+//! question, which [`crate::skill_suggestion`] saves when the user agrees. Not here: the user's browsing steps.
 use crate::host::AgentHost;
 use codebot_runtime::memory::cursors::{FsCursorFile, MemoryReviewCursors};
 use codebot_runtime::memory::review::{
-    Begin, MEMORY_REVIEW_INTERVAL, MEMORY_REVIEW_MESSAGES, MemoryReview, ReviewFailure, ReviewHost, ReviewRequest, Step,
+    Begin, MEMORY_REVIEW_INTERVAL, MEMORY_REVIEW_MESSAGES, MemoryReview, ReviewFailure, ReviewHost, ReviewRequest, SkillFound, Step,
+    skill_suggestion_message,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -25,6 +27,10 @@ const INTERVALS: [i64; 4] = [0, 10, 20, 40];
 /// The file of the read cursors, next to the app data (`memory-review-cursors.json`).
 const CURSORS_FILE: &str = "memory-review-cursors.json";
 const EVENT_TYPE: &str = "thread.memory-reviewed";
+/// `SKILL_LEARNING_PREFERENCE_FILE` (`{ version: 1, mode }`).
+const SKILL_LEARNING_FILE: &str = "codebot-skill-learning-v1.json";
+/// `INPUT_LIMITS.agentSkills`.
+const AGENT_SKILLS_LIMIT: usize = 32;
 
 struct State {
     review: MemoryReview<FsCursorFile>,
@@ -73,13 +79,78 @@ fn interval(host: &AgentHost) -> i64 {
     }
 }
 
+/// `skillLearning.get().mode`: `automatic` (the default), `ask` or `off`.
+fn skill_learning_mode(host: &AgentHost) -> String {
+    let path = host.user_data().join(SKILL_LEARNING_FILE);
+    let parsed = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    parsed
+        .filter(|parsed| parsed.get("version").and_then(Value::as_f64) == Some(1.0))
+        .and_then(|parsed| parsed.get("mode").and_then(Value::as_str).map(str::to_string))
+        .filter(|mode| matches!(mode.as_str(), "automatic" | "ask" | "off"))
+        .unwrap_or_else(|| "automatic".to_string())
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-/// The app side of the review (`MemoryReviewOptions` of `agent-service.ts`, without the skill and browsing parts).
+/// What the review reads of the skills of the agent before it starts (`skills`, `skillsFull`, `skillLearning`).
+struct Skills {
+    mode: String,
+    /// `None` when the skills could not be listed.
+    listed: Option<(Vec<Value>, bool)>,
+}
+
+/// `skills(agentId)` and `skillsFull(agentId)`: the agent's skills (`{ skillId, name, description }`) and whether it
+/// can get a new one.
+async fn read_skills(host: &Arc<AgentHost>, agent_id: &str) -> Skills {
+    let mode = skill_learning_mode(host);
+    if mode == "off" {
+        return Skills { mode, listed: None };
+    }
+    let services = host.services();
+    let skills = services.skills();
+    let listed = match skills.list_installed_for_chat_tags(agent_id, false).await {
+        Ok(list) => list,
+        Err(error) => {
+            tracing::warn!(error = %error, "Could not list the agent's skills for its memory review.");
+            return Skills { mode, listed: None };
+        }
+    };
+    let full = skills.list_installed(agent_id).await.map(|locked| locked.len() >= AGENT_SKILLS_LIMIT).unwrap_or(false);
+    let reviewed = listed
+        .iter()
+        .filter_map(|skill| {
+            let skill_id = text(skill, "skillId")?;
+            let mut entry = json!({ "skillId": skill_id, "name": host.redact_mcp(text(skill, "name").unwrap_or_default()) });
+            if let Some(description) = text(skill, "description") {
+                entry["description"] = json!(host.redact_mcp(description));
+            }
+            Some(entry)
+        })
+        .collect();
+    Skills { mode, listed: Some((reviewed, !full)) }
+}
+
+/// `earlierSkillLines(messages)`: the skill questions and the saved skill changes that the chat shows.
+fn earlier_skill_lines(messages: &[Value]) -> Vec<Value> {
+    messages
+        .iter()
+        .filter_map(|message| {
+            if crate::skill_suggestion::suggestion_target(message).is_some() {
+                return Some(text(message, "text").unwrap_or_default().to_string());
+            }
+            let (action, _, name) = crate::skill_suggestion::conversation_event(message)?;
+            (action != "installed").then(|| format!("Saved a change to the skill \"{name}\"."))
+        })
+        .map(Value::String)
+        .collect()
+}
+
+/// The app side of the review (`MemoryReviewOptions` of `agent-service.ts`, without the browsing part).
 struct Host<'a> {
     host: &'a Arc<AgentHost>,
+    skills: Option<&'a Skills>,
 }
 
 impl Host<'_> {
@@ -164,13 +235,34 @@ impl ReviewHost for Host<'_> {
     fn warn(&mut self, message: &str, detail: Option<&str>) {
         tracing::warn!(error = detail.unwrap_or_default(), "{message}");
     }
+    fn skill_learning_on(&mut self) -> bool {
+        self.skills.map_or_else(|| skill_learning_mode(self.host) != "off", |skills| skills.mode != "off")
+    }
+    fn skill_input(&mut self, _agent_id: &str, messages: &[Value]) -> Option<Value> {
+        let skills = self.skills.filter(|skills| skills.mode != "off")?;
+        let (listed, can_create) = skills.listed.as_ref()?;
+        let earlier: Vec<Value> = earlier_skill_lines(messages)
+            .into_iter()
+            .map(|line| json!(self.host.redact_mcp(line.as_str().unwrap_or_default())))
+            .collect();
+        Some(json!({
+            "skills": listed,
+            "earlierSuggestions": earlier,
+            "automatic": skills.mode == "automatic",
+            "canCreate": can_create,
+        }))
+    }
 }
 
 /// Runs `work` on the review with the app side.
 fn with_review<R>(host: &Arc<AgentHost>, work: impl FnOnce(&mut State, &mut Host<'_>) -> R) -> R {
+    with_review_skills(host, None, work)
+}
+
+fn with_review_skills<R>(host: &Arc<AgentHost>, skills: Option<&Skills>, work: impl FnOnce(&mut State, &mut Host<'_>) -> R) -> R {
     let state = state(host);
     let mut state = lock(&state);
-    work(&mut state, &mut Host { host })
+    work(&mut state, &mut Host { host, skills })
 }
 
 /// Carries out the steps of the review.
@@ -223,13 +315,19 @@ async fn review(host: &Arc<AgentHost>, request: ReviewRequest, cancelled: Arc<At
     if let Some(provider) = provider {
         let _ = host.providers().ensure_provider(&provider).await;
     }
-    let begin = host.memories().with(host, |memories| with_review(host, |state, app| state.review.begin(app, memories, &request)));
+    let skills = read_skills(host, &request.agent_id).await;
+    let begin = host
+        .memories()
+        .with(host, |memories| with_review_skills(host, Some(&skills), |state, app| state.review.begin(app, memories, &request)));
     if let Begin::Model { agent, model, prompt } = begin {
         let answer = generate(host, &agent, &model, &prompt, &cancelled).await;
         if !cancelled.load(Ordering::SeqCst) {
-            host.memories().with(host, |memories| {
-                with_review(host, |state, app| state.review.complete(app, memories, &request, answer));
-            });
+            let found = host
+                .memories()
+                .with(host, |memories| with_review(host, |state, app| state.review.complete(app, memories, &request, answer)));
+            if let Some(found) = found {
+                show_skill(host, &agent, &model, found).await;
+            }
         }
     }
     let steps = with_review(host, |state, app| {
@@ -239,6 +337,27 @@ async fn review(host: &Arc<AgentHost>, request: ReviewRequest, cancelled: Arc<At
         state.review.finished(app, &request.key)
     });
     run_steps(host, steps);
+}
+
+/// The skill line of a review: the learned skill (automatic mode), else the question to save it.
+async fn show_skill(host: &Arc<AgentHost>, agent: &Value, model: &Value, found: SkillFound) {
+    let learned = if found.automatic {
+        let lesson = crate::skill_learning::Lesson {
+            skill_id: (text(&found.suggestion, "action") == Some("update"))
+                .then(|| text(&found.suggestion, "skillId").map(str::to_string))
+                .flatten(),
+            name: text(&found.suggestion, "name").unwrap_or_default().to_string(),
+            message: text(&found.suggestion, "message").unwrap_or_default().to_string(),
+        };
+        let ports = crate::skill_learning::HostPorts { host: Arc::clone(host) };
+        crate::skill_learning::learn(&ports, agent, model, &lesson, &found.excerpt, &found.turn_id, false).await
+    } else {
+        None
+    };
+    let line = learned.unwrap_or_else(|| {
+        skill_suggestion_message(&found.turn_id, &found.suggestion, &codebot_db::schema::now_iso(), &mut |text| host.redact_mcp(text))
+    });
+    with_review(host, |state, app| state.review.show_line(app, &found, line));
 }
 
 /// `generateTextWithoutTools(client, withBackgroundEffort(model), prompt, cancelled)` on a profile client.

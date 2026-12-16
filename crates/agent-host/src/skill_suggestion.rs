@@ -69,7 +69,7 @@ pub fn suggestion_target(message: &Value) -> Option<Target> {
 }
 
 /// `skillConversationEvent(message)`: `(action, skillId, skillName)`.
-fn conversation_event(message: &Value) -> Option<(&str, &str, &str)> {
+pub fn conversation_event(message: &Value) -> Option<(&str, &str, &str)> {
     if !is_system(message) || text(message, "status") != Some("completed") {
         return None;
     }
