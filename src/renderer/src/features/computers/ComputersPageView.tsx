@@ -124,6 +124,8 @@ function statLabel(kind: StatKind): AppTextKey {
   return kind === "gpu" ? "remoteDesktop.computers.stats.gpu" : MACHINE_METRIC_LABELS[kind];
 }
 
+const LOADING_STATS: readonly StatKind[] = ["cpu", "gpu", "memory", "disk"];
+
 function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element {
   const { t, format } = useText();
   return (
@@ -159,6 +161,30 @@ function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element 
             </For>
           </div>
         )}
+      </Match>
+      <Match when={props.stats?.kind === "loading"}>
+        <div
+          class="computers-page-stats"
+          data-loading=""
+          role="status"
+          aria-label={t("remoteDesktop.computers.stats.loading")}
+        >
+          <For each={LOADING_STATS}>
+            {(kind) => (
+              <div class="computers-page-stat" aria-hidden="true">
+                <span class="computers-page-stat-label">
+                  <StatIcon kind={kind} />
+                  {t(statLabel(kind))}
+                </span>
+                <Progress class="computers-page-stat-bar" value={0} />
+                <span class="computers-page-stat-value">–</span>
+              </div>
+            )}
+          </For>
+        </div>
+      </Match>
+      <Match when={props.stats?.kind === "update"}>
+        <p class="computers-page-stats-note">{t("remoteDesktop.computers.stats.update")}</p>
       </Match>
       <Match when={props.stats?.kind === "admin-only"}>
         <p class="computers-page-stats-note">{t("remoteDesktop.computers.stats.adminOnly")}</p>

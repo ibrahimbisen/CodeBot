@@ -4,6 +4,7 @@ import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { ComputersPageView, type ComputersPageViewProps } from "../src/features/computers/ComputersPageView";
 import {
+  type ComputerReading,
   type ComputerRow,
   computerSettings,
   computerStats,
@@ -55,7 +56,7 @@ function metrics(cpuPercent: number, memoryUsedGb: number, memoryTotalGb: number
   };
 }
 
-const fleet: { server: ServerSummary; reading?: MachineMetrics | null }[] = [
+const fleet: { server: ServerSummary; reading?: ComputerReading }[] = [
   {
     server: server("local", "MacBook Pro", {
       kind: "local",

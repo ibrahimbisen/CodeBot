@@ -10,8 +10,9 @@
 //! | `storage:get-machine-metrics`, `:get-machine-load` | storage-handlers.ts + MachineMetricsSampler | `os:machine.metrics`, `os:machine.load` |
 //!
 //! Another server: the core reads its `machine-load-v1` route (`storage:machine.remoteLoad`) over the team connection.
-//! The metrics of another server are that reading with the disk of its `storage:get-disk`; a server without the
-//! route answers `null`.
+//! The metrics of another server are that reading with the disk of its `storage:get-disk`. An older server without
+//! that route gives its metrics through `machine-resources-v1` (`storage:machine.remoteResources`); a server with
+//! neither answers `null`.
 use std::future::Future;
 use std::path::PathBuf;
 
@@ -47,6 +48,7 @@ pub mod text {
 }
 
 const REMOTE_MACHINE_LOAD: &str = "storage:machine.remoteLoad";
+const REMOTE_MACHINE_RESOURCES: &str = "storage:machine.remoteResources";
 
 const REMOTE_DISK: &str = "storage:get-disk";
 
@@ -128,8 +130,12 @@ impl Routes {
                         return effects.core(REMOTE_MACHINE_LOAD, scope).await;
                     }
                     let (load, disk) =
-                        tokio::join!(effects.core(REMOTE_MACHINE_LOAD, scope.clone()), effects.core(REMOTE_DISK, scope));
-                    return Ok(remote_metrics(load?, disk.unwrap_or(Value::Null)));
+                        tokio::join!(effects.core(REMOTE_MACHINE_LOAD, scope.clone()), effects.core(REMOTE_DISK, scope.clone()));
+                    let load = load?;
+                    if load.is_null() {
+                        return effects.core(REMOTE_MACHINE_RESOURCES, scope).await;
+                    }
+                    return Ok(remote_metrics(load, disk.unwrap_or(Value::Null)));
                 }
                 let method =
                     if channel == "storage:get-machine-metrics" { "os:machine.metrics" } else { "os:machine.load" };
@@ -221,6 +227,10 @@ mod tests {
                     _ => Value::Null,
                 }),
                 REMOTE_DISK if params["serverId"] == "srv-2" => Ok(json!({ "freeBytes": 30, "totalBytes": 100 })),
+                REMOTE_MACHINE_RESOURCES => Ok(match params["serverId"].as_str() {
+                    Some("srv-3") => json!({ "cpuPercent": 9, "diskTotalBytes": 10 }),
+                    _ => Value::Null,
+                }),
                 _ => self.core.request(method, params).await.map_err(|e| e.message),
             }
         }
@@ -387,6 +397,11 @@ mod tests {
         assert_eq!(
             run(routes.call(&effects, "storage:get-machine-metrics", &[json!({"serverId": "srv-1"})])).unwrap(),
             Value::Null
+        );
+        // An older server: its machine-resources-v1 metrics as they are.
+        assert_eq!(
+            run(routes.call(&effects, "storage:get-machine-metrics", &[json!({"serverId": "srv-3"})])).unwrap(),
+            json!({ "cpuPercent": 9, "diskTotalBytes": 10 })
         );
         let other = [json!({"serverId": "srv-2"})];
         let remote = run(routes.call(&effects, "storage:get-machine-metrics", &other)).unwrap();

@@ -5,7 +5,7 @@ import { MACHINE_RESOURCES_CAPABILITY } from "@codebot/contracts/team-protocol/m
 import type { AppTextKey } from "@codebot/i18n";
 import { serverCanAdminister, serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
 
-export const COMPUTER_STATS_REFRESH_MS = 10_000;
+export const COMPUTER_STATS_REFRESH_MS = 5_000;
 
 export type ComputerPlatform = NonNullable<ServerSummary["platform"]>;
 
@@ -28,9 +28,17 @@ export const COMPUTER_PLATFORM_TEXT = {
 
 export type ComputerStats =
   | { kind: "reading"; metrics: MachineMetrics }
+  | { kind: "loading" }
   | { kind: "admin-only" }
   | { kind: "read-failed" }
+  | { kind: "update" }
   | { kind: "unavailable" };
+
+/**
+ * The last reading of one computer: its metrics, `"unsupported"` when it answered without metrics (an app too old to
+ * give them), or `"failed"` when the reading failed or timed out. `undefined` while no reading has ended.
+ */
+export type ComputerReading = MachineMetrics | "unsupported" | "failed";
 
 export interface ComputerRow {
   server: ServerSummary;
@@ -74,13 +82,23 @@ export function computerStatsReadable(server: ServerSummary): boolean {
   );
 }
 
-export function computerStats(server: ServerSummary, metrics: MachineMetrics | null | undefined): ComputerStats | null {
+/** The capabilities of another computer are not known yet (its connection is still being checked). */
+function capabilitiesUnknown(server: ServerSummary): boolean {
+  return server.kind === "remote" && (!server.compatibility || server.capabilitiesPending === true);
+}
+
+export function computerStats(server: ServerSummary, reading: ComputerReading | undefined): ComputerStats | null {
   if (server.state !== "online") return null;
   if (!computerStatsAllowed(server)) return { kind: "admin-only" };
-  if (metrics) return { kind: "reading", metrics };
-  if (!isThisComputer(server))
-    return metrics === null && computerStatsReadable(server) ? { kind: "read-failed" } : null;
-  return metrics === null || !computerStatsReadable(server) ? { kind: "unavailable" } : null;
+  const thisComputer = isThisComputer(server);
+  if (!computerStatsReadable(server)) {
+    if (thisComputer) return { kind: "unavailable" };
+    return capabilitiesUnknown(server) ? { kind: "loading" } : { kind: "update" };
+  }
+  if (reading === undefined) return { kind: "loading" };
+  if (reading === "unsupported") return thisComputer ? { kind: "unavailable" } : { kind: "update" };
+  if (reading === "failed") return thisComputer ? { kind: "unavailable" } : { kind: "read-failed" };
+  return { kind: "reading", metrics: reading };
 }
 
 export interface ComputerSettings {

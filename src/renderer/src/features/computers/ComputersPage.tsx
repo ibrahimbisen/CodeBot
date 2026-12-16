@@ -1,4 +1,3 @@
-import type { MachineMetrics } from "@codebot/contracts/ipc";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, onSettled, untrack } from "solid-js";
@@ -15,6 +14,7 @@ import { ComputersPageView } from "./ComputersPageView";
 import {
   COMPUTER_STATS_REFRESH_MS,
   type ComputerPlatform,
+  type ComputerReading,
   type ComputerRow,
   computerAdvancedFeaturesReadable,
   computerSettings,
@@ -54,7 +54,7 @@ export function ComputersPage(): JSX.Element {
     useRemoteDesktop();
   const { openServerSettings, requestLeaveServer } = useServerSettings();
   const headerFrame = createPageHeaderFrame();
-  const [readings, setReadings] = createStore<Record<string, MachineMetrics | null>>({});
+  const [readings, setReadings] = createStore<Record<string, ComputerReading>>({});
   const [remoteDesktopAllowed, setRemoteDesktopAllowed] = createStore<Record<string, boolean>>({});
   const [turningOn, setTurningOn] = createSignal(false);
   const [checking, setChecking] = createSignal(false);
@@ -74,13 +74,15 @@ export function ComputersPage(): JSX.Element {
     if (running) return running;
     const reading = withTimeout(computersPort().storage.getMachineMetrics(serverId))
       .then(
-        (metrics) => metrics,
-        () => null,
+        (metrics) => metrics ?? "unsupported",
+        () => "failed" as const,
       )
-      .then((metrics) => {
+      .then((next: ComputerReading) => {
         pending.delete(serverId);
         setReadings((state) => {
-          if (metrics || !state[serverId]) state[serverId] = metrics;
+          // A failed reading keeps the last bars: the next reading comes in a few seconds.
+          const last = state[serverId];
+          if (next !== "failed" || last === undefined || typeof last === "string") state[serverId] = next;
         });
       });
     pending.set(serverId, reading);
@@ -136,7 +138,7 @@ export function ComputersPage(): JSX.Element {
           server,
           thisComputer,
           platform: thisComputer ? localPlatform() : (server.platform ?? null),
-          stats: computerStats(server, computerStatsReadable(server) ? readings[server.id] : undefined),
+          stats: computerStats(server, readings[server.id]),
           block: remoteDesktopBlock(server, remoteDesktopOn()),
           settings: computerSettings(server, remoteDesktopAllowed[server.id], remoteDesktopOn()),
         };

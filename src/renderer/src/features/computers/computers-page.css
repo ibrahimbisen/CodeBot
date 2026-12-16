@@ -198,3 +198,19 @@
   gap: var(--codebot-space-1);
   text-align: end;
 }
+
+.computers-page-stats[data-loading] {
+  animation: computers-page-stats-loading 1.4s ease-in-out infinite;
+}
+
+@keyframes computers-page-stats-loading {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .computers-page-stats[data-loading] {
+    animation: none;
+  }
+}

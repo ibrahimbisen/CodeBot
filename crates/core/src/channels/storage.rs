@@ -37,6 +37,11 @@ pub const DISK_ROUTE: &str = "/v1/storage/disk";
 pub const REMOTE_MACHINE_LOAD: &str = "storage:machine.remoteLoad";
 pub const MACHINE_LOAD_CAPABILITY: &str = "machine-load-v1";
 pub const MACHINE_LOAD_ROUTE: &str = "/v1/host/machine/load";
+/// The internal method of the shell's `storage:get-machine-metrics` for another server without `machine-load-v1`: the
+/// whole metrics of its older `machine-resources-v1` admin route, or `null` when the server gives neither.
+pub const REMOTE_MACHINE_RESOURCES: &str = "storage:machine.remoteResources";
+pub const MACHINE_RESOURCES_CAPABILITY: &str = "machine-resources-v1";
+pub const MACHINE_RESOURCES_ROUTE: &str = "/v1/admin/host/machine/metrics";
 /// `storage:open-location`: opens the agent's workspace folder in the file manager (`shell.openPath`).
 pub const OPEN_LOCATION: &str = "storage:open-location";
 /// `storage:get-removable-runtimes`, `storage:remove-removable-runtimes`: `{ bytes, providers }` of the old runtime
@@ -286,6 +291,10 @@ fn register_rest(registry: &mut Registry, context: &Context) {
     registry.register(GET_DISK, move |call: Call| get_disk(data.clone(), disk_services.clone(), call.params));
     let load_services = services.clone();
     registry.register(REMOTE_MACHINE_LOAD, move |call: Call| remote_machine_load(load_services.clone(), call.params));
+    let resources_services = services.clone();
+    registry.register(REMOTE_MACHINE_RESOURCES, move |call: Call| {
+        remote_machine_resources(resources_services.clone(), call.params)
+    });
     registry.register(OPEN_LOCATION, move |call: Call| open_location(services.clone(), call.params));
     let admin = super::provider_admin::provider_admin(context);
     let reader = Arc::clone(&admin);
@@ -363,6 +372,52 @@ async fn remote_machine_load(services: AppServices, params: Value) -> Result<Val
             Err(error.into())
         }
     }
+}
+
+/// `getMachineMetrics` of an older host (`machine-resources-v1`, before `machine-load-v1`): its admin metrics route.
+async fn remote_machine_resources(services: AppServices, params: Value) -> Result<Value, RpcError> {
+    let server = inputs::agent_scope(&params).map_err(|text| RpcError::from(Failure::plain(text)))?;
+    let servers = services.servers();
+    if server == inputs::LOCAL_SERVER_ID || !servers.supports_capability(&server, MACHINE_RESOURCES_CAPABILITY).await {
+        return Ok(Value::Null);
+    }
+    let init = RemoteRequestInit { timeout_ms: Some(REMOTE_MACHINE_LOAD_TIMEOUT_MS), ..RemoteRequestInit::post(json!({})) };
+    match servers.request_decoded(&server, MACHINE_RESOURCES_ROUTE, init, decode_machine_metrics).await {
+        Ok(metrics) => Ok(metrics),
+        Err(error) => {
+            tracing::warn!(server_id = %server, error = %error, "The use of another computer could not be read.");
+            Err(error.into())
+        }
+    }
+}
+
+/// `MACHINE_RESOURCES_CODECS` metrics (`machine-resources-v1.ts`): the counts of the disk, the memory and the CPU, the
+/// optional GPU percent and `checkedAt`.
+pub fn decode_machine_metrics(value: &Value) -> Result<Value, String> {
+    const INVALID: &str = "Invalid machine metrics.";
+    let metrics = value.as_object().ok_or(INVALID)?;
+    let nullable = |field: &str, most: Option<u64>, required: bool| -> Result<Value, String> {
+        match metrics.get(field) {
+            None if required => Err(INVALID.to_owned()),
+            None | Some(Value::Null) => Ok(Value::Null),
+            Some(value) => byte_count(value)
+                .filter(|count| most.is_none_or(|most| *count <= most))
+                .map(Value::from)
+                .ok_or_else(|| INVALID.to_owned()),
+        }
+    };
+    let checked_at = metrics.get("checkedAt").and_then(Value::as_str).filter(|text| text.len() <= 64).ok_or(INVALID)?;
+    Ok(json!({
+        "diskUsedBytes": nullable("diskUsedBytes", None, true)?,
+        "diskFreeBytes": nullable("diskFreeBytes", None, true)?,
+        "diskTotalBytes": nullable("diskTotalBytes", None, true)?,
+        "memoryAvailableBytes": nullable("memoryAvailableBytes", None, true)?,
+        "memoryTotalBytes": nullable("memoryTotalBytes", None, true)?,
+        "cpuPercent": nullable("cpuPercent", Some(100), true)?,
+        "cpuMillicores": metrics.get("cpuMillicores").and_then(byte_count).ok_or(INVALID)?,
+        "gpuPercent": nullable("gpuPercent", Some(100), false)?,
+        "checkedAt": checked_at,
+    }))
 }
 
 /// The time limit of one reading of another computer (its use and its disk): the My computers page reads again every 10 s, so a reading
@@ -475,6 +530,31 @@ mod tests {
         assert!(decode_machine_load(&json!({ "cpuPercent": 101, "cpuMillicores": 1 })).is_err());
         assert!(decode_machine_load(&json!({ "cpuPercent": 1 })).is_err());
         assert!(decode_machine_load(&json!([])).is_err());
+    }
+
+    #[test]
+    fn the_metrics_of_an_older_server_keep_their_numbers() {
+        let answer = json!({
+            "diskUsedBytes": 70, "diskFreeBytes": 30, "diskTotalBytes": 100, "memoryAvailableBytes": 2,
+            "memoryTotalBytes": 4, "cpuPercent": 7, "cpuMillicores": 8000, "checkedAt": "2026-12-15T10:00:00.000Z", "x": 1
+        });
+        assert_eq!(
+            decode_machine_metrics(&answer),
+            Ok(json!({
+                "diskUsedBytes": 70, "diskFreeBytes": 30, "diskTotalBytes": 100, "memoryAvailableBytes": 2,
+                "memoryTotalBytes": 4, "cpuPercent": 7, "cpuMillicores": 8000, "gpuPercent": null,
+                "checkedAt": "2026-12-15T10:00:00.000Z"
+            }))
+        );
+        let mut gpu = answer.clone();
+        gpu["gpuPercent"] = json!(40);
+        assert_eq!(decode_machine_metrics(&gpu).unwrap()["gpuPercent"], 40);
+        gpu["gpuPercent"] = json!(101);
+        assert!(decode_machine_metrics(&gpu).is_err());
+        let mut missing = answer.clone();
+        missing.as_object_mut().unwrap().remove("diskFreeBytes");
+        assert!(decode_machine_metrics(&missing).is_err());
+        assert!(decode_machine_metrics(&json!([])).is_err());
     }
 
     #[test]

@@ -103,6 +103,8 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.computers.stats.adminOnly": "Only owners and admins see CPU and memory use.",
   "remoteDesktop.computers.stats.unavailable": "CPU and memory use are not available.",
   "remoteDesktop.computers.stats.readFailed": "Could not read the use of this computer. CodeBot tries again.",
+  "remoteDesktop.computers.stats.update": "Update CodeBot on this computer to see its usage.",
+  "remoteDesktop.computers.stats.loading": "Reading the use of this computer",
   "remoteDesktop.computers.stats.gpu": "GPU",
   "remoteDesktop.computers.stats.diskFree": "{free} free of {total}",
   "remoteDesktop.computers.settings.button": "Settings for {name}",
