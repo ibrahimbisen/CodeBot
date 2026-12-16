@@ -104,7 +104,7 @@ function downloadFeed(tag: string, repository: string): Feed | undefined {
   try {
     const result = gh(["release", "download", tag, "--repo", repository, "--pattern", FEED_NAME, "--dir", dir]);
     if (!result.ok) {
-      if (/no assets match/iu.test(result.stderr)) return undefined;
+      if (/no assets (match|to download)/iu.test(result.stderr)) return undefined;
       fail(`gh release download ${tag} ${FEED_NAME} failed: ${result.stderr.trim()}`);
     }
     return parseFeed(readFileSync(join(dir, FEED_NAME), "utf8"));
@@ -196,11 +196,18 @@ function publish(argv: string[]): void {
   if (`v${want.version}` !== tag) fail(`${values.file} has version ${want.version}, not the version of ${tag}.`);
   const attempts = Number(values.attempts);
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    const merged = mergeFeeds(downloadFeed(tag, repository), want);
-    uploadFeed(tag, repository, merged);
-    // Another build can read the old feed before this upload and write after it. Read back after a pause.
-    Bun.sleepSync(10_000 + Math.floor(Math.random() * 5_000));
-    const back = downloadFeed(tag, repository);
+    let back: Feed | undefined;
+    try {
+      uploadFeed(tag, repository, mergeFeeds(downloadFeed(tag, repository), want));
+      // Another build can read the old feed before this upload and write after it. Read back after a pause.
+      Bun.sleepSync(10_000 + Math.floor(Math.random() * 5_000));
+      back = downloadFeed(tag, repository);
+    } catch (error) {
+      // Two `--clobber` uploads at the same time can fail (HTTP 404 or 422): wait and merge again.
+      process.stderr.write(`Attempt ${attempt}: ${error instanceof Error ? error.message : String(error)}\n`);
+      Bun.sleepSync(5_000 + Math.floor(Math.random() * 10_000));
+      continue;
+    }
     const missing = missingEntries(back, want);
     if (missing.length === 0) {
       process.stdout.write(`${tag} ${FEED_NAME}: ${Object.keys(back?.platforms ?? {}).join(", ")}\n`);
