@@ -19,12 +19,21 @@ import {
   useStepRun,
   useTextField,
 } from "./workflow-node-parts";
-import { outputPathProblem } from "./workflow-output-path";
+import { type OutputPathProblem, outputPathProblem } from "./workflow-output-path";
 import { InputRow, OutputChannelRow, SettingRow, SettingRows, SettingsFoot, StaticRow } from "./workflow-setting-rows";
 import { SLACK_OUTPUT_DEFAULTS, SlackIcon, SlackOutputRows } from "./workflow-slack-parts";
 import { TELEGRAM_OUTPUT_DEFAULTS, TelegramIcon, TelegramOutputRows } from "./workflow-telegram-parts";
 
 type OutputTarget = "channel" | "file" | "notify" | "github" | "discord" | "telegram" | "slack" | "chat-channel";
+
+const OUTPUT_PATH_REFUSED = {
+  relative: "workflow.output.pathRefused.relative",
+  parent: "workflow.output.pathRefused.parent",
+  dot: "workflow.output.pathRefused.dot",
+  app: "workflow.output.pathRefused.app",
+  library: "workflow.output.pathRefused.library",
+  outside: "workflow.output.pathRefused.outside",
+} as const satisfies Record<OutputPathProblem, string>;
 
 const TARGETS = (t: AppTranslate): readonly Choice<OutputTarget>[] => [
   { value: "channel", label: t("workflow.node.place.channel"), icon: () => <Hash aria-hidden="true" /> },
@@ -186,7 +195,7 @@ export function OutputNode(props: {
             {(problem) => (
               <p class="wfn-alert" data-tone="warning">
                 <TriangleAlert aria-hidden="true" />
-                <span class="wfn-alert-text">{t(`workflow.output.pathRefused.${problem()}`)}</span>
+                <span class="wfn-alert-text">{t(OUTPUT_PATH_REFUSED[problem()])}</span>
               </p>
             )}
           </Show>
