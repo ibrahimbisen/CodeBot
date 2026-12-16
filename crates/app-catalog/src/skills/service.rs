@@ -472,7 +472,7 @@ impl Skills {
             let agent = self.require_agent(&input.agent_id).await?;
             let github = self.require_github()?;
             let download = blocking(move || github.download(&address)).await??;
-            return self.install_resolved(agent, download.detail, download.bundle, input.replace_modified).await;
+            return self.install_resolved(agent, download.detail, download.bundle, input.replace_modified, input.accept_update).await;
         }
         if skill_lock::is_github_skill_id(&input.skill_id) {
             return Err(failure("error.skill.notFound"));
@@ -481,7 +481,7 @@ impl Skills {
             if input.skill_id.starts_with(LOCAL_PREFIX) {
                 return Err(failure("error.skill.localHasNoVersion"));
             }
-            return self.install_version(&input.agent_id, &input.skill_id, version_id, input.replace_modified).await;
+            return self.install_version(&input.agent_id, &input.skill_id, version_id, input.replace_modified, input.accept_update).await;
         }
         let agent = self.require_agent(&input.agent_id).await?;
         let detail = self.get(&input.skill_id).await?;
@@ -495,7 +495,7 @@ impl Skills {
         if !input.skill_id.starts_with(LOCAL_PREFIX) {
             self.set_cached_version(&input.skill_id, version_of(&detail));
         }
-        self.install_resolved(agent, detail, bundle, input.replace_modified).await
+        self.install_resolved(agent, detail, bundle, input.replace_modified, input.accept_update).await
     }
 
     /// `installVersion({ agentId, skillId, versionId, replaceModified })`.
@@ -505,6 +505,7 @@ impl Skills {
         skill_id: &str,
         version_id: &str,
         replace_modified: bool,
+        accept_update: bool,
     ) -> Outcome<Value> {
         let agent = self.require_agent(agent_id).await?;
         let path =
@@ -517,7 +518,7 @@ impl Skills {
             .download_authorized(&format!("{path}/content"), None)
             .await
             .map_err(app_error)?;
-        self.install_resolved(agent, detail, bundle, replace_modified).await
+        self.install_resolved(agent, detail, bundle, replace_modified, accept_update).await
     }
 
     /// `installLocal({ agentId, skillId, revision })`.
@@ -527,7 +528,7 @@ impl Skills {
         let id = skill_id.to_owned();
         let bundle = self.library_read(move |library| library.bundle(&id, revision)).await?;
         let agent = self.require_agent(agent_id).await?;
-        self.install_resolved(agent, detail, bundle, false).await
+        self.install_resolved(agent, detail, bundle, false, false).await
     }
 
     /// `serialize(agentId, operation)`: one write at a time for an agent, and the write runs to its end even when the
@@ -568,21 +569,21 @@ impl Skills {
     }
 
     /// `installResolved(agent, detail, bundle, replaceModified)`.
-    async fn install_resolved(&self, agent: Agent, detail: Value, bundle: Vec<u8>, replace: bool) -> Outcome<Value> {
+    async fn install_resolved(&self, agent: Agent, detail: Value, bundle: Vec<u8>, replace: bool, accept: bool) -> Outcome<Value> {
         let this = self.clone();
         let agent_id = agent.id.clone();
-        self.serialize(&agent_id, async move { this.write_resolved(agent, detail, bundle, replace).await }).await
+        self.serialize(&agent_id, async move { this.write_resolved(agent, detail, bundle, replace, accept).await }).await
     }
 
     /// `writeResolvedEffect`: the files and the lock, the install receipt of a catalog skill (its failures are
     /// ignored) and the runtime refresh.
-    async fn write_resolved(&self, agent: Agent, detail: Value, bundle: Vec<u8>, replace: bool) -> Outcome<Value> {
+    async fn write_resolved(&self, agent: Agent, detail: Value, bundle: Vec<u8>, replace: bool, accept: bool) -> Outcome<Value> {
         let resolved = ResolvedSkill::from_detail(&detail).map_err(services_error)?;
         let library = self.0.library.clone();
         let workspace = agent.workspace.clone();
         let installed = blocking(move || {
             let options =
-                InstallOptions { replace_modified: replace, library: library.as_deref(), limit: AGENT_SKILLS_LIMIT };
+                InstallOptions { replace_modified: replace, accept_update: accept, library: library.as_deref(), limit: AGENT_SKILLS_LIMIT };
             skill_lock::install(&workspace, &resolved, &bundle, &options)
         })
         .await?
@@ -998,8 +999,8 @@ impl codebot_app_services::SkillService for Skills {
         Skills::list_template_skills(self, agent_id).await.map_err(to_service_error)
     }
 
-    async fn install_version(&self, agent_id: &str, skill_id: &str, version_id: &str) -> Result<Value, ServiceError> {
-        Skills::install_version(self, agent_id, skill_id, version_id, false).await.map_err(to_service_error)
+    async fn install_version(&self, agent_id: &str, skill_id: &str, version_id: &str, accept_update: bool) -> Result<Value, ServiceError> {
+        Skills::install_version(self, agent_id, skill_id, version_id, false, accept_update).await.map_err(to_service_error)
     }
 
     async fn snapshot_skills(&self, agent_id: &str) -> Result<String, ServiceError> {

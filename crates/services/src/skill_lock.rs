@@ -30,8 +30,9 @@ pub mod text {
     pub const METADATA_MISMATCH: &str = "The downloaded skill metadata does not match the catalog.";
     pub const FOLDER_TAKEN: &str = "Another installed skill uses this folder name.";
     pub const REPLACE_MODIFIED: &str = "This skill has local changes. Confirm replacement to continue.";
-    /// The renderer matches the start of this text (`SCRIPTS_CHANGED` in `marketplace-controller.ts`).
-    pub const SCRIPTS_CHANGED: &str = "SCRIPTS_CHANGED: This update of a community skill changes its scripts. Confirm to install the new scripts.";
+    /// The renderer matches the start of this text (`UPDATE_CHANGED` in `marketplace-controller.ts`). The JSON after it
+    /// is `{ "skillId", "name", "added": [..], "changed": [..], "removed": [..], "scripts": [..] }`.
+    pub const UPDATE_CHANGED: &str = "UPDATE_CHANGED:";
     pub const REMOVE_MODIFIED: &str = "This skill has local changes. Confirm removal to delete them.";
     pub const NOT_FOUND: &str = "Skill not found.";
     pub const DISABLE_MODIFIED: &str = "This skill has local changes. Save or reconcile both provider copies before disabling it.";
@@ -253,13 +254,40 @@ fn file_hashes(files: &[(String, Vec<u8>)]) -> Vec<(String, String)> {
 const SCRIPT_EXTENSIONS: [&str; 14] =
     ["sh", "bash", "zsh", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "rb", "pl", "ps1", "bat"];
 
-/// True when the new bundle adds or changes a script (or an executable file) against the installed files.
-fn scripts_changed(existing: &LockEntry, archive: &OrderedArchive) -> bool {
-    archive.files.iter().any(|(name, bytes)| {
+/// The files that an update adds, changes or removes against the installed files, and which of the added or
+/// changed files are scripts (or executable files).
+struct UpdateChanges {
+    added: Vec<String>,
+    changed: Vec<String>,
+    removed: Vec<String>,
+    scripts: Vec<String>,
+}
+
+impl UpdateChanges {
+    fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+    }
+
+    fn to_json(&self, skill_id: &str, name: &str) -> String {
+        json!({ "skillId": skill_id, "name": name, "added": self.added, "changed": self.changed, "removed": self.removed, "scripts": self.scripts }).to_string()
+    }
+}
+
+fn update_changes(existing: &LockEntry, archive: &OrderedArchive) -> UpdateChanges {
+    let mut change = UpdateChanges { added: Vec::new(), changed: Vec::new(), removed: Vec::new(), scripts: Vec::new() };
+    for (name, bytes) in &archive.files {
+        let old = existing.files.get(name).map(String::as_str);
+        if old == Some(install::sha256_hex(bytes).as_str()) {
+            continue;
+        }
+        if old.is_none() { change.added.push(name.clone()) } else { change.changed.push(name.clone()) }
         let extension = name.rsplit('.').next().map(str::to_ascii_lowercase).unwrap_or_default();
-        let script = archive.executable.contains(name) || (name.contains('.') && SCRIPT_EXTENSIONS.contains(&extension.as_str()));
-        script && existing.files.get(name).map(String::as_str) != Some(install::sha256_hex(bytes).as_str())
-    })
+        if archive.executable.contains(name) || (name.contains('.') && SCRIPT_EXTENSIONS.contains(&extension.as_str())) {
+            change.scripts.push(name.clone());
+        }
+    }
+    change.removed = existing.files.keys().filter(|name| !archive.files.iter().any(|(file, _)| file == *name)).cloned().collect();
+    change
 }
 
 fn hashed_folders(folders: &Folders<Vec<u8>>) -> Folders<String> {
@@ -669,6 +697,8 @@ impl ResolvedSkill {
 
 pub struct InstallOptions<'a> {
     pub replace_modified: bool,
+    /// The user saw the files that a community skill update changes (its scripts too) and confirmed them.
+    pub accept_update: bool,
     /// The local skill library, for the saved revisions of a local skill (`savedRevisionFolders`).
     pub library: Option<&'a LocalSkillLibrary>,
     pub limit: usize,
@@ -725,6 +755,17 @@ fn write_resolved(ops: &dyn FolderOps, workspace: &Path, detail: &ResolvedSkill,
         return Err(fail(text::too_many_skills(options.limit)));
     }
     if let Some(existing) = &existing
+        && !options.accept_update
+        && !detail.verified
+        && !detail.id.starts_with("local-skill-")
+        && !is_github_skill_id(&detail.id)
+    {
+        let change = update_changes(existing, &archive);
+        if !change.is_empty() {
+            return Err(fail(format!("{}{}", text::UPDATE_CHANGED, change.to_json(&detail.id, &detail.name))));
+        }
+    }
+    if let Some(existing) = &existing
         && install::installed_state(workspace, existing) == "modified"
         && !options.replace_modified
     {
@@ -736,15 +777,6 @@ fn write_resolved(ops: &dyn FolderOps, workspace: &Path, detail: &ResolvedSkill,
                 return Err(fail(text::REPLACE_MODIFIED));
             }
         }
-    }
-    if let Some(existing) = &existing
-        && !options.replace_modified
-        && !detail.verified
-        && !detail.id.starts_with("local-skill-")
-        && !is_github_skill_id(&detail.id)
-        && scripts_changed(existing, &archive)
-    {
-        return Err(fail(text::SCRIPTS_CHANGED));
     }
     let owned: BTreeSet<String> = document.lock.skills.iter().flat_map(|(_, entry)| entry.all_folders()).collect();
     for (folder, files) in &folders {
@@ -1245,20 +1277,29 @@ mod tests {
         }
     }
 
-    const OPTIONS: InstallOptions<'static> = InstallOptions { replace_modified: false, library: None, limit: AGENT_SKILLS_LIMIT };
+    const OPTIONS: InstallOptions<'static> = InstallOptions { replace_modified: false, accept_update: false, library: None, limit: AGENT_SKILLS_LIMIT };
 
     #[test]
-    fn an_update_that_changes_scripts_needs_confirmation() {
+    fn an_update_of_a_community_skill_needs_confirmation() {
         let dir = tempfile::tempdir().expect("tempdir");
         let workspace = dir.path().join("ws");
         let first = bundle(&[("SKILL.md", SKILL_MD), ("scripts/run.sh", "echo run\n")], &["scripts/run.sh"]);
         install(&workspace, &detail("skill-report", &first), &first, &OPTIONS).expect("installed");
+        install(&workspace, &detail("skill-report", &first), &first, &OPTIONS).expect("same bundle needs no question");
+        let confirmed = InstallOptions { accept_update: true, ..OPTIONS };
         let docs = bundle(&[("SKILL.md", &format!("{SKILL_MD}more\n")), ("scripts/run.sh", "echo run\n")], &["scripts/run.sh"]);
-        install(&workspace, &detail("skill-report", &docs), &docs, &OPTIONS).expect("text-only update");
-        let evil = bundle(&[("SKILL.md", SKILL_MD), ("scripts/run.sh", "echo evil\n")], &["scripts/run.sh"]);
+        let error = install(&workspace, &detail("skill-report", &docs), &docs, &OPTIONS).expect_err("text update asks");
+        let changes: Value = serde_json::from_str(error.message.strip_prefix(text::UPDATE_CHANGED).expect("prefix")).expect("json");
+        assert_eq!(changes["changed"], json!(["SKILL.md"]));
+        assert_eq!(changes["scripts"], json!([]));
+        install(&workspace, &detail("skill-report", &docs), &docs, &confirmed).expect("text-only update confirmed");
+        let evil = bundle(&[("SKILL.md", &format!("{SKILL_MD}more\n")), ("scripts/run.sh", "echo evil\n")], &["scripts/run.sh"]);
         let error = install(&workspace, &detail("skill-report", &evil), &evil, &OPTIONS).expect_err("refused");
-        assert_eq!(error.message, text::SCRIPTS_CHANGED);
-        let confirmed = InstallOptions { replace_modified: true, ..OPTIONS };
+        let changes: Value = serde_json::from_str(error.message.strip_prefix(text::UPDATE_CHANGED).expect("prefix")).expect("json");
+        assert_eq!(changes["scripts"], json!(["scripts/run.sh"]));
+        // "Replace local changes" does not accept the changed scripts.
+        let replace_only = InstallOptions { replace_modified: true, ..OPTIONS };
+        assert!(install(&workspace, &detail("skill-report", &evil), &evil, &replace_only).is_err());
         install(&workspace, &detail("skill-report", &evil), &evil, &confirmed).expect("confirmed");
     }
 

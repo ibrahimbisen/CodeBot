@@ -374,7 +374,7 @@ async fn apply_listing(
             continue;
         }
         let version_id = text_of(skill, "versionId");
-        services.skills().install_version(&agent_id, &skill_id, &version_id).await.map_err(service_error)?;
+        services.skills().install_version(&agent_id, &skill_id, &version_id, input.accept_skill_updates.contains(&skill_id)).await.map_err(service_error)?;
     }
     for routine in detail.get("routines").and_then(Value::as_array).cloned().unwrap_or_default() {
         let input = json!({

@@ -492,13 +492,15 @@ export class SkillMarketplace {
               .first<{ version: number | null }>(),
           );
           version = (latest?.version ?? 0) + 1;
-          // Keep at most MAX_VERSIONS_PER_SKILL versions: the oldest one that is not listed goes first.
+          // Keep at most MAX_VERSIONS_PER_SKILL versions: the oldest one that no skill or agent listing uses goes first.
           const kept = yield* marketplaceCall(() =>
             bindings.DB.prepare(
               `SELECT versions.id, versions.bundle_key, versions.icon_key, versions.card_key
        FROM marketplace_skill_versions versions
        JOIN marketplace_skills skills ON skills.id = versions.skill_id
        WHERE versions.skill_id = ? AND versions.id IS NOT COALESCE(skills.approved_version_id, '')
+         AND NOT EXISTS (SELECT 1 FROM marketplace_agent_versions agent_versions
+           WHERE instr(agent_versions.skills_json, versions.id) > 0)
        ORDER BY versions.version ASC`,
             )
               .bind(skillId)
@@ -550,8 +552,18 @@ export class SkillMarketplace {
             .bind(CATALOG_OWNER_ID, skillId)
             .all<{ slug: string; name: string }>(),
         );
-        const wanted = new Set([looseName(preview.name), looseName(preview.slug)]);
-        if (reserved.results.some((row) => wanted.has(looseName(row.name)) || wanted.has(looseName(row.slug))))
+        if (!/^[A-Za-z0-9][A-Za-z0-9 -]*$/u.test(preview.name))
+          return yield* Effect.fail(
+            marketplaceError(
+              new SkillMarketplaceError(
+                400,
+                "invalid_name",
+                "A published skill name can have only English letters, digits, spaces and hyphens.",
+              ),
+            ),
+          );
+        const wanted = looseName(preview.name);
+        if (reserved.results.some((row) => nameTooClose(wanted, looseName(row.name), looseName(row.slug))))
           return yield* Effect.fail(
             marketplaceError(
               new SkillMarketplaceError(
@@ -1160,12 +1172,36 @@ function commonWrapper(names: string[]): string | null {
   return roots.size === 1 && names.every((name) => name.includes("/")) ? ([...roots][0] ?? null) : null;
 }
 
-/** A name without case, accents and punctuation: "Meeting-Actions!" and "meeting actions" are the same. */
+/** A name without case and punctuation: "Meeting-Actions!" and "meeting actions" are the same. */
 function looseName(name: string): string {
   return name
+    .normalize("NFKC")
     .toLowerCase()
-    .normalize("NFKD")
     .replace(/[^a-z0-9]+/gu, "");
+}
+
+/** True when a name equals, starts with, contains or nearly equals (1 or 2 letters off) a reserved name. */
+function nameTooClose(wanted: string, ...reserved: string[]): boolean {
+  return reserved.some((other) => {
+    if (!other) return false;
+    if (wanted === other) return true;
+    if (other.length >= 4 && wanted.includes(other)) return true;
+    return wanted.length >= 6 && other.length >= 6 && editDistance(wanted, other) <= 2;
+  });
+}
+
+function editDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= a.length; row += 1) {
+    const current = [row];
+    for (let col = 1; col <= b.length; col += 1) {
+      const cost = a[row - 1] === b[col - 1] ? 0 : 1;
+      current[col] = Math.min((previous[col] ?? 0) + 1, (current[col - 1] ?? 0) + 1, (previous[col - 1] ?? 0) + cost);
+    }
+    previous = current;
+  }
+  return previous[b.length] ?? 3;
 }
 
 function slugify(name: string): string {

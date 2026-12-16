@@ -109,6 +109,8 @@ export interface InstallMarketplaceAgentInput {
   agentId?: string;
   timezone: string;
   receiptId: string;
+  /** The ids of the community skills whose file changes the user saw and confirmed. */
+  acceptSkillUpdates?: string[];
 }
 
 export interface InstallMarketplaceAgentResult {

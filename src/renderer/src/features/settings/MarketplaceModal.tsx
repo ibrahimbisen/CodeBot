@@ -9,6 +9,7 @@ import { McpSignInPageDialog, McpSignInRelayDialog } from "@codebot/ui/features/
 import { PluginUninstallDialog } from "@codebot/ui/features/settings/PluginUninstallDialog";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, Show, untrack } from "solid-js";
+import { SkillUpdateChangesList } from "../../components/SkillUpdateChanges";
 import { ClaudeMcpServers } from "../servers/ClaudeMcpServers";
 import { McpServerControls } from "../servers/McpServerControls";
 import { McpServerForm } from "../servers/McpServerForm";
@@ -36,26 +37,23 @@ export function MarketplaceModal(props: MarketplaceModalProps) {
   }));
   const skillConfirmTitle = (confirm: PendingSkillConfirm) =>
     t(
-      confirm.kind === "scripts"
-        ? "skill.confirm.scriptsTitle"
+      confirm.kind === "update"
+        ? "skill.confirm.updateTitle"
         : confirm.kind === "replace"
           ? "skill.confirm.replaceTitle"
           : "skill.confirm.removeTitle",
     );
   const skillConfirmBody = (confirm: PendingSkillConfirm) =>
     `${t(
-      confirm.kind === "scripts"
-        ? "skill.confirm.scriptsBody"
+      confirm.kind === "update"
+        ? "skill.confirm.updateBody"
         : confirm.kind === "replace"
           ? "skill.confirm.replaceBody"
           : "skill.confirm.removeModifiedBody",
-    )} ${t(
-      "skill.marketplace.confirmAgents",
-      { agents: confirm.agents },
-    )}`;
+    )} ${t("skill.marketplace.confirmAgents", { agents: confirm.agents })}`;
   const skillConfirmLabel = (confirm: PendingSkillConfirm) =>
     t(
-      confirm.kind === "scripts"
+      confirm.kind === "update"
         ? "skill.confirm.scripts"
         : confirm.kind === "replace"
           ? "skill.confirm.replace"
@@ -201,7 +199,9 @@ export function MarketplaceModal(props: MarketplaceModalProps) {
             tone={skillConfirmTone(confirm)}
             confirmLabel={skillConfirmLabel(confirm)}
             initialFocus="cancel"
-          />
+          >
+            <Show when={confirm.changes}>{(changes) => <SkillUpdateChangesList changes={changes()} />}</Show>
+          </ConfirmDialog>
         )}
       </Show>
       <Show when={controller.serverReplace()} keyed>

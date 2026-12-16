@@ -244,7 +244,7 @@ impl SkillService for Skills {
         self.0.list("templateSkills", agent_id).ok_or_else(|| failed("Template skills failed."))
     }
 
-    async fn install_version(&self, agent_id: &str, skill_id: &str, version_id: &str) -> Result<Value, ServiceError> {
+    async fn install_version(&self, agent_id: &str, skill_id: &str, version_id: &str, _accept_update: bool) -> Result<Value, ServiceError> {
         self.0.push(json!(["installVersion", { "agentId": agent_id, "skillId": skill_id, "versionId": version_id }]));
         if skill_id == "s-fail" {
             return Err(failed("Skill install failed."));

@@ -53,6 +53,9 @@ pub fn install_skill(value: &Value) -> Outcome<Value> {
     if input.get("replaceModified") == Some(&Value::Bool(true)) {
         out.insert("replaceModified".into(), json!(true));
     }
+    if input.get("acceptUpdate") == Some(&Value::Bool(true)) {
+        out.insert("acceptUpdate".into(), json!(true));
+    }
     Ok(Value::Object(out))
 }
 

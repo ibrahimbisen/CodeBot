@@ -33,8 +33,9 @@ pub trait SkillService: Send + Sync {
         not_ready()
     }
 
-    /// `installVersion({ agentId, skillId, versionId }): InstalledSkill`.
-    async fn install_version(&self, agent_id: &str, skill_id: &str, version_id: &str) -> Result<Value, ServiceError> {
+    /// `installVersion({ agentId, skillId, versionId }): InstalledSkill`. `accept_update` is true when the user saw the
+    /// file changes of a community skill update and confirmed them.
+    async fn install_version(&self, agent_id: &str, skill_id: &str, version_id: &str, accept_update: bool) -> Result<Value, ServiceError> {
         not_ready()
     }
 

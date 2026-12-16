@@ -412,8 +412,8 @@ fn skills_install_state(params: &Value) -> Result<Value, ServiceError> {
         }
         known.get(id).and_then(Value::as_f64)
     };
-    let install = |detail: &Value, bytes: &[u8], replace_modified: bool| -> Result<Value, ServiceError> {
-        let options = InstallOptions { replace_modified, library: Some(&library), limit: skill_lock::AGENT_SKILLS_LIMIT };
+    let install = |detail: &Value, bytes: &[u8], replace_modified: bool, accept_update: bool| -> Result<Value, ServiceError> {
+        let options = InstallOptions { replace_modified, accept_update, library: Some(&library), limit: skill_lock::AGENT_SKILLS_LIMIT };
         skill_lock::install(&workspace, &ResolvedSkill::from_detail(detail)?, bytes, &options).map(|installed| installed.skill)
     };
     let results: Vec<Value> = ops_of(params)
@@ -430,11 +430,11 @@ fn skills_install_state(params: &Value) -> Result<Value, ServiceError> {
                 Some("install") => base64::engine::general_purpose::STANDARD
                     .decode(op["b64"].as_str().unwrap_or_default())
                     .map_err(|_| invalid("Bad base64."))
-                    .and_then(|bytes| install(&op["detail"], &bytes, op["replaceModified"].as_bool().unwrap_or(false))),
+                    .and_then(|bytes| install(&op["detail"], &bytes, op["replaceModified"].as_bool().unwrap_or(false), op["acceptUpdate"].as_bool().unwrap_or(false))),
                 Some("installLocal") => {
                     let id = op["skillId"].as_str().unwrap_or_default();
                     let revision = op["revision"].as_i64().unwrap_or(0);
-                    library.get(id, Some(revision)).and_then(|detail| library.bundle(id, revision).and_then(|bytes| install(&detail, &bytes, false)))
+                    library.get(id, Some(revision)).and_then(|detail| library.bundle(id, revision).and_then(|bytes| install(&detail, &bytes, false, false)))
                 }
                 Some("uninstall") => skill_lock::uninstall(&workspace, op["skillId"].as_str().unwrap_or_default(), op["removeModified"].as_bool().unwrap_or(false))
                     .map(|_| Value::Null),
@@ -561,7 +561,7 @@ fn skills_real(method: &str, params: &Value) -> Result<Value, ServiceError> {
                 None => None,
             };
             let limit = params.get("limit").and_then(Value::as_u64).map_or(skill_lock::AGENT_SKILLS_LIMIT, |n| n as usize);
-            let options = InstallOptions { replace_modified: bool_field(params, "replaceModified"), library: library.as_ref(), limit };
+            let options = InstallOptions { replace_modified: bool_field(params, "replaceModified"), accept_update: bool_field(params, "acceptUpdate"), library: library.as_ref(), limit };
             skill_lock::install(&workspace, &detail, &bundle, &options).map(|installed| json!({ "skill": installed.skill, "receiptId": installed.receipt_id }))
         }
         "services:skills.uninstall" => {

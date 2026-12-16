@@ -520,6 +520,7 @@ export function parseInstallSkill(input: unknown): InstallSkillInput {
     skillId: requireSkillId(input.skillId),
     ...(input.versionId === undefined ? {} : { versionId: requireString(input.versionId, "versionId") }),
     ...(input.replaceModified === true ? { replaceModified: true } : {}),
+    ...(input.acceptUpdate === true ? { acceptUpdate: true } : {}),
   };
 }
 
@@ -564,6 +565,13 @@ export function parseInstallMarketplaceAgent(input: unknown): InstallMarketplace
       : { agentId: requireString(input.agentId, "agentId", INPUT_LIMITS.identifier) }),
     timezone: requireString(input.timezone, "timezone", 255),
     receiptId: requireString(input.receiptId, "receiptId", INPUT_LIMITS.identifier),
+    ...(Array.isArray(input.acceptSkillUpdates)
+      ? {
+          acceptSkillUpdates: input.acceptSkillUpdates
+            .filter((id): id is string => typeof id === "string")
+            .slice(0, 100),
+        }
+      : {}),
   };
 }
 

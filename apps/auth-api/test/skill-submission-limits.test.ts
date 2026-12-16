@@ -1,4 +1,4 @@
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { Effect } from "effect";
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
@@ -23,10 +23,27 @@ function archive(name: string, body = "Do the work."): Uint8Array {
   });
 }
 
+function failureText(result: { _tag: string; failure?: unknown }): string {
+  return result._tag === "Failure" ? String(result.failure) : "";
+}
+
+function firstId(database: DatabaseSync, query: string): string {
+  const id = database.prepare(query).get()?.id;
+  if (typeof id !== "string") throw new Error("No row");
+  return id;
+}
+
+function count(database: DatabaseSync, query: string): number {
+  const n = database.prepare(query).get()?.n;
+  return typeof n === "number" ? n : -1;
+}
+
 function setup() {
   const database = migratedDatabase();
   for (const id of ["u1", "u2"])
-    database.prepare("INSERT INTO users(id, identity_key, email, name, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)").run(id, id, `${id}@example.com`, id);
+    database
+      .prepare("INSERT INTO users(id, identity_key, email, name, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)")
+      .run(id, id, `${id}@example.com`, id);
   const store = new Map<string, Uint8Array>();
   const bucket = {
     async put(key: string, value: Uint8Array) {
@@ -38,40 +55,81 @@ function setup() {
     async get(key: string) {
       return store.get(key) ?? null;
     },
+    // biome-ignore lint/nursery/noUnsafeTypeAssertion: a partial bucket fake for the test
   } as unknown as R2Bucket;
   const market = new SkillMarketplace({ DB: d1(database), SKILLS: bucket }, { autoApprove: true });
   const submit = (owner: string, name: string, skillId?: string, body?: string) =>
     runApiEffect(
-      market.submit({ user: user(owner), archive: archive(name, body), category: "other", icon: null, ...(skillId ? { skillId } : {}) }).pipe(Effect.result),
+      market
+        .submit({
+          user: user(owner),
+          archive: archive(name, body),
+          category: "other",
+          icon: null,
+          ...(skillId ? { skillId } : {}),
+        })
+        .pipe(Effect.result),
     );
-  return { database, market, store, submit };
+  const verified = (name: string) => {
+    database.exec(
+      `INSERT INTO marketplace_skills(id, slug, owner_user_id, approved_version_id, verified, created_at, updated_at) VALUES ('v1', '${name.toLowerCase().replaceAll(" ", "-")}', 'u2', 'v1-1', 1, 1, 1)`,
+    );
+    database.exec(
+      `INSERT INTO marketplace_skill_versions(id, skill_id, version, name, description, category, status, bundle_key, bundle_sha256, files_json, created_at) VALUES ('v1-1', 'v1', 1, '${name}', 'x', 'other', 'approved', 'k', 'h', '[]', 1)`,
+    );
+  };
+  return { database, market, store, submit, verified };
 }
 
 describe("skill publishing limits", () => {
   it("refuses a rename on update and the name of a Verified skill", async () => {
-    const { database, submit } = setup();
-    database.exec("INSERT INTO marketplace_skills(id, slug, owner_user_id, approved_version_id, verified, created_at, updated_at) VALUES ('v1', 'meeting-actions', 'u2', 'v1-1', 1, 1, 1)");
-    database.exec("INSERT INTO marketplace_skill_versions(id, skill_id, version, name, description, category, status, bundle_key, bundle_sha256, files_json, created_at) VALUES ('v1-1', 'v1', 1, 'Meeting Actions', 'x', 'other', 'approved', 'k', 'h', '[]', 1)");
-    const taken = await submit("u1", "meeting_actions!");
-    expect(String((taken as { failure?: unknown }).failure)).toMatch(/already exists|too close/u);
-    const lookalike = await submit("u1", "MeetingActions");
-    expect(String((lookalike as { failure?: unknown }).failure)).toContain("too close");
+    const { database, submit, verified } = setup();
+    verified("Meeting Actions");
+    expect(failureText(await submit("u1", "meeting_actions!"))).toMatch(/already exists|too close|English/u);
+    expect(failureText(await submit("u1", "MeetingActions"))).toContain("too close");
     const first = await submit("u1", "My Tool");
     expect(first._tag).toBe("Success");
-    const id = database.prepare("SELECT id FROM marketplace_skills WHERE owner_user_id = 'u1'").get()?.id as string;
-    const renamed = await submit("u1", "Other Name", id);
-    expect(String((renamed as { failure?: unknown }).failure)).toContain("keeps its name");
-    const reserved = await submit("u1", "Meeting Actions", id);
-    expect(String((reserved as { failure?: unknown }).failure)).toMatch(/keeps its name|too close/u);
+    const id = firstId(database, "SELECT id FROM marketplace_skills WHERE owner_user_id = 'u1'");
+    expect(failureText(await submit("u1", "Other Name", id))).toContain("keeps its name");
+    expect(failureText(await submit("u1", "Meeting Actions", id))).toMatch(/keeps its name|too close/u);
+  });
+
+  it("refuses look-alike names of a Verified skill", async () => {
+    const { submit, verified } = setup();
+    verified("Meeting Actions");
+    expect(failureText(await submit("u1", "Meeting Acti\u043Ens"))).toContain("English letters");
+    expect(failureText(await submit("u1", "Meeting Actions Pro"))).toContain("too close");
+    expect(failureText(await submit("u1", "Meeting Actons"))).toContain("too close");
+    expect(failureText(await submit("u1", "Meetng Actons"))).toContain("too close");
+    expect((await submit("u1", "Daily Planner"))._tag).toBe("Success");
+  });
+
+  it("keeps a version that an agent listing uses", async () => {
+    const { database, submit } = setup();
+    await submit("u1", "Tool");
+    const id = firstId(database, "SELECT id FROM marketplace_skills");
+    const pinned = firstId(database, "SELECT id FROM marketplace_skill_versions WHERE version = 1");
+    database
+      .prepare("INSERT INTO marketplace_agents(id, owner_user_id, created_at, updated_at) VALUES ('a1', 'u1', 1, 1)")
+      .run();
+    database
+      .prepare(
+        "INSERT INTO marketplace_agent_versions(id, agent_id, version, name, title, description, avatar_seed, skills_json, routines_json, status, created_at) VALUES ('av1', 'a1', 1, 'A', 'T', 'D', 's', ?, '[]', 'approved', 1)",
+      )
+      .run(JSON.stringify([{ versionId: pinned }]));
+    for (let index = 0; index < 8; index += 1)
+      expect((await submit("u1", "Tool", id, `v${index}`))._tag).toBe("Success");
+    expect(count(database, `SELECT count(*) AS n FROM marketplace_skill_versions WHERE id = '${pinned}'`)).toBe(1);
   });
 
   it("allows many updates and keeps at most 5 versions", async () => {
     const { database, submit } = setup();
     await submit("u1", "Tool");
-    const id = database.prepare("SELECT id FROM marketplace_skills").get()?.id as string;
-    for (let index = 0; index < 8; index += 1) expect((await submit("u1", "Tool", id, `v${index}`))._tag).toBe("Success");
-    expect(database.prepare("SELECT count(*) AS n FROM marketplace_skill_versions").get()?.n).toBe(5);
-    expect(database.prepare("SELECT count(*) AS n FROM marketplace_skill_submissions").get()?.n).toBe(9);
+    const id = firstId(database, "SELECT id FROM marketplace_skills");
+    for (let index = 0; index < 8; index += 1)
+      expect((await submit("u1", "Tool", id, `v${index}`))._tag).toBe("Success");
+    expect(count(database, "SELECT count(*) AS n FROM marketplace_skill_versions")).toBe(5);
+    expect(count(database, "SELECT count(*) AS n FROM marketplace_skill_submissions")).toBe(9);
   });
 
   it("keeps the daily and skill limits after an unpublish, and deletes the card", async () => {
@@ -79,14 +137,13 @@ describe("skill publishing limits", () => {
     for (let index = 0; index < 5; index += 1) {
       expect((await submit("u1", `Skill ${String.fromCharCode(97 + index)}`))._tag).toBe("Success");
     }
-    const row = database.prepare("SELECT id FROM marketplace_skills WHERE slug = 'skill-a'").get() as { id: string };
-    database.prepare("UPDATE marketplace_skill_versions SET card_key = 'card-key' WHERE skill_id = ?").run(row.id);
+    const row = firstId(database, "SELECT id FROM marketplace_skills WHERE slug = 'skill-a'");
+    database.prepare("UPDATE marketplace_skill_versions SET card_key = 'card-key' WHERE skill_id = ?").run(row);
     store.set("card-key", new Uint8Array([1]));
-    await runApiEffect(market.remove("u1", row.id));
+    await runApiEffect(market.remove("u1", row));
     expect(store.has("card-key")).toBe(false);
-    const again = await submit("u1", "Skill f");
-    expect(String((again as { failure?: unknown }).failure)).toContain("up to 5 skills");
-    expect(database.prepare("SELECT count(*) AS n FROM marketplace_skill_submissions").get()?.n).toBe(5);
+    expect(failureText(await submit("u1", "Skill f"))).toContain("up to 5 skills");
+    expect(count(database, "SELECT count(*) AS n FROM marketplace_skill_submissions")).toBe(5);
   });
 });
 
@@ -153,4 +210,3 @@ function result<T>(results: T[], changes: number): D1Result<T> {
     },
   };
 }
-

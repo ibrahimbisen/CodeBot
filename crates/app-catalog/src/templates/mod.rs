@@ -313,7 +313,7 @@ async fn install_steps(
     for skill in detail.get("skills").and_then(Value::as_array).into_iter().flatten() {
         if skill.get("kind").and_then(Value::as_str) == Some("marketplace") {
             let (skill_id, version_id) = (text_of(skill, "skillId"), text_of(skill, "versionId"));
-            skills_service.install_version(&agent_id, &skill_id, &version_id).await.map_err(service_error)?;
+            skills_service.install_version(&agent_id, &skill_id, &version_id, false).await.map_err(service_error)?;
             continue;
         }
         let markdown = text_of(skill, "markdown");

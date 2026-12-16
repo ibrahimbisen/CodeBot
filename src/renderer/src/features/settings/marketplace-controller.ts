@@ -5,6 +5,8 @@ import type {
   ClientAgentSummary,
   GithubSkillSource,
   InstalledSkill,
+  InstallMarketplaceAgentInput,
+  InstallSkillInput,
   MacAutomationResult,
   MacAutomationTarget,
   MarketplaceAgentDetail,
@@ -76,6 +78,7 @@ import { createEffect, createMemo, createSignal, createStore, onCleanup, untrack
 import { actionToast } from "../../action-toast";
 import { desktopAnalytics } from "../../analytics";
 import { writeClipboardText } from "../../clipboard";
+import { type SkillUpdateChanges, skillUpdateChanges } from "../../skill-update-changes";
 import type { AgentSkillCalls } from "../../skills-port";
 import type { ConnectorRegistry } from "../connectors/connector-registry";
 import type { McpServerSignIn, McpServerTools } from "../servers/mcp-server-tools";
@@ -146,8 +149,10 @@ export interface PendingConnect {
 }
 
 export interface PendingSkillConfirm {
-  kind: "replace" | "remove" | "scripts";
+  kind: "replace" | "remove" | "update";
   agents: string;
+  /** The file changes of a community skill update (kind "update"). */
+  changes?: SkillUpdateChanges;
   settle: (confirmed: boolean) => void;
 }
 
@@ -177,12 +182,6 @@ interface ChangeRemoval {
   agentId: string;
   modified: boolean;
   removal: HeldRemoval;
-}
-
-/** The Rust skill installer refuses an update of a community skill that adds or changes scripts, until confirmed. */
-const SCRIPTS_CHANGED = "SCRIPTS_CHANGED:";
-export function isScriptsChanged(cause: unknown): boolean {
-  return (cause instanceof Error ? cause.message : String(cause)).includes(SCRIPTS_CHANGED);
 }
 
 function takesUpdate(skill: InstalledSkill): boolean {
@@ -311,6 +310,38 @@ export function createMarketplaceController(
     return replaceIds && changed.filter((skill) => replaceIds.includes(skill.skillId));
   }
 
+  /** The Rust skill installer refuses an update of a community skill until the user saw its file changes. */
+  async function installSkillConfirmed(input: InstallSkillInput, agentLabel: string): Promise<boolean> {
+    try {
+      await skillCalls().install(input);
+      return true;
+    } catch (cause) {
+      const changes = skillUpdateChanges(cause);
+      if (!changes) throw cause;
+      if (!(await confirmSkill("update", [agentLabel], changes))) return false;
+      await skillCalls().install({ ...input, acceptUpdate: true });
+      return true;
+    }
+  }
+
+  /** The same for the skills of a marketplace agent: the user confirms each community skill update that it holds. */
+  async function addAgentConfirmed(input: InstallMarketplaceAgentInput, serverId: string | undefined, label: string) {
+    const accepted: string[] = [];
+    for (;;) {
+      try {
+        return await calls().addAgent(
+          accepted.length > 0 ? { ...input, acceptSkillUpdates: [...accepted] } : input,
+          serverId,
+        );
+      } catch (cause) {
+        const changes = skillUpdateChanges(cause);
+        if (!changes?.skillId || accepted.includes(changes.skillId) || accepted.length >= 100) throw cause;
+        if (!(await confirmSkill("update", [changes.name ?? label], changes))) return null;
+        accepted.push(changes.skillId);
+      }
+    }
+  }
+
   async function addAgent(listing: MarketplaceAgentDetail | MarketplaceAgentSummary, update = false) {
     const copy = update ? installation(listing) : undefined;
     if (copy && "versionId" in listing && copy.marketplaceSource?.versionId === listing.versionId) return true;
@@ -327,7 +358,7 @@ export function createMarketplaceController(
     const agent =
       replace &&
       (await run(() =>
-        calls().addAgent(
+        addAgentConfirmed(
           {
             listingId: listing.id,
             ...(copy ? { agentId: copy.id } : {}),
@@ -335,6 +366,7 @@ export function createMarketplaceController(
             receiptId: crypto.randomUUID(),
           },
           serverId,
+          listing.name,
         ),
       ));
     analytics.track("marketplace_action", {
@@ -347,12 +379,10 @@ export function createMarketplaceController(
     if (agent && copy && replace?.length) {
       await run(async () => {
         for (const skill of replace)
-          await skillCalls().install({
-            agentId: copy.id,
-            skillId: skill.skillId,
-            versionId: skill.versionId,
-            replaceModified: true,
-          });
+          await installSkillConfirmed(
+            { agentId: copy.id, skillId: skill.skillId, versionId: skill.versionId, replaceModified: true },
+            copy.name,
+          );
       });
       await readInstalled(copy.id);
     }
@@ -477,12 +507,17 @@ export function createMarketplaceController(
   const skillBusy = (skillId: string) => Boolean(busy[`skill:${skillId}`]) || (settling[skillId] ?? 0) > 0;
 
   const [skillConfirm, setSkillConfirm] = createSignal<PendingSkillConfirm | null>(null);
-  function confirmSkill(kind: PendingSkillConfirm["kind"], agentNames: readonly string[]): Promise<boolean> {
+  function confirmSkill(
+    kind: PendingSkillConfirm["kind"],
+    agentNames: readonly string[],
+    changes?: SkillUpdateChanges,
+  ): Promise<boolean> {
     untrack(skillConfirm)?.settle(false);
     return new Promise((resolve) => {
       setSkillConfirm({
         kind,
         agents: format.list(agentNames),
+        ...(changes ? { changes } : {}),
         settle: (confirmed) => {
           setSkillConfirm(null);
           resolve(confirmed);
@@ -712,15 +747,13 @@ export function createMarketplaceController(
     const failed: string[] = [];
     const reasons = new Set<string>();
     let lastCause: unknown;
+    let declined = 0;
     for (const { agentId, modified: replaceModified } of targets) {
       const analytics = desktopAnalytics.scope();
       try {
-        try {
-          await skillCalls().install({ agentId, skillId: skill.id, replaceModified });
-        } catch (cause) {
-          if (!isScriptsChanged(cause)) throw cause;
-          if (!(await confirmSkill("scripts", [agentName(agentId)]))) continue;
-          await skillCalls().install({ agentId, skillId: skill.id, replaceModified: true });
+        if (!(await installSkillConfirmed({ agentId, skillId: skill.id, replaceModified }, agentName(agentId)))) {
+          declined += 1;
+          continue;
         }
         analytics.track("marketplace_action", {
           entity: "skill",
@@ -743,7 +776,7 @@ export function createMarketplaceController(
       await readInstalled(agentId);
     }
     mark(key, false);
-    const changed = targets.length - failed.length;
+    const changed = targets.length - failed.length - declined;
     if (changed > 0) setNotice(t("skill.marketplace.updated", { name: skill.name, count: changed }));
     if (failed.length > 0) setError(skillFailure(skill.name, failed, reasons, targets.length), lastCause);
   }

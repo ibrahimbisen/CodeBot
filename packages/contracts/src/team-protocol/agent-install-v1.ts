@@ -1,4 +1,4 @@
-import { adminRoute, fields, identifier, type OptionalRouteCodec, string } from "./admin-wire";
+import { adminRoute, fields, identifier, list, type OptionalRouteCodec, string } from "./admin-wire";
 
 export const AGENT_INSTALL_CAPABILITY = "agent-install-v1";
 
@@ -13,7 +13,10 @@ const installedAgent = fields({ agentId: identifier, name: string(256) });
 export const AGENT_INSTALL_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   [
     AGENT_INSTALL_ROUTES.marketplace,
-    adminRoute(fields({ listingId: identifier, timezone, receiptId: identifier }), installedAgent),
+    adminRoute(
+      fields({ listingId: identifier, timezone, receiptId: identifier }, { acceptSkillUpdates: list(identifier, 100) }),
+      installedAgent,
+    ),
   ],
   [
     AGENT_INSTALL_ROUTES.template,

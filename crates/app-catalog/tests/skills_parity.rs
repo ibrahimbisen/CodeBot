@@ -307,7 +307,7 @@ async fn service_call(skills: &Skills, channel: &str, payload: &Value) -> Result
         "service:readGithub" => skills.read_github(&text(payload)).await,
         "service:listPublishable" => skills.list_publishable(&text(payload)).await.map(Value::Array),
         "service:listTemplateSkills" => skills.list_template_skills(&text(payload)).await.map(Value::Array),
-        "service:installVersion" => skills.install_version(&item(0), &item(1), &item(2), false).await,
+        "service:installVersion" => skills.install_version(&item(0), &item(1), &item(2), false, false).await,
         "service:libraryWithdraw" => {
             skills.library_withdraw(&item(0), item(1).parse().unwrap()).await.map(|()| Value::Null)
         }

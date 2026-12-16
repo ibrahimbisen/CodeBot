@@ -173,6 +173,7 @@ pub struct Installation {
     pub skill_id: String,
     pub version_id: Option<String>,
     pub replace_modified: bool,
+    pub accept_update: bool,
 }
 
 /// `parseInstallSkill(input)`.
@@ -185,7 +186,8 @@ pub fn parse_installation(value: Option<&Value>) -> Result<Installation, Channel
         Some(version_id) => Some(require_string(Some(version_id), "versionId", IDENTIFIER_LIMIT)?),
     };
     let replace_modified = input.get("replaceModified") == Some(&Value::Bool(true));
-    Ok(Installation { agent_id, skill_id, version_id, replace_modified })
+    let accept_update = input.get("acceptUpdate") == Some(&Value::Bool(true));
+    Ok(Installation { agent_id, skill_id, version_id, replace_modified, accept_update })
 }
 
 /// `UninstallSkillInput`.

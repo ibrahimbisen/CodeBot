@@ -45,7 +45,10 @@ export const SKILLS_ADMIN_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new 
   [
     SKILLS_ADMIN_ROUTES.install,
     adminRoute(
-      fields({ agentId: identifier, skillId }, { versionId: identifier, replaceModified: boolean }),
+      fields(
+        { agentId: identifier, skillId },
+        { versionId: identifier, replaceModified: boolean, acceptUpdate: boolean },
+      ),
       installedSkill,
     ),
   ],

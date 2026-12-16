@@ -203,6 +203,8 @@ pub struct Installation {
     pub agent_id: Option<String>,
     pub timezone: String,
     pub receipt_id: String,
+    /// The ids of the community skills whose file changes the user saw and confirmed.
+    pub accept_skill_updates: Vec<String>,
 }
 
 /// `parseInstallMarketplaceAgent(input)`.
@@ -215,7 +217,12 @@ pub fn parse_installation(value: Option<&Value>) -> Result<Installation, Channel
     };
     let timezone = require_string(input.get("timezone"), "timezone", 255)?;
     let receipt_id = require_string(input.get("receiptId"), "receiptId", IDENTIFIER_LIMIT)?;
-    Ok(Installation { listing_id, agent_id, timezone, receipt_id })
+    let accept_skill_updates = match input.get("acceptSkillUpdates") {
+        None => Vec::new(),
+        Some(Value::Array(ids)) => ids.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        Some(_) => return Err(bad("Invalid agent installation.")),
+    };
+    Ok(Installation { listing_id, agent_id, timezone, receipt_id, accept_skill_updates })
 }
 
 /// `isMarketplaceAgentSummary(value)`.

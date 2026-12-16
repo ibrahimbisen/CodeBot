@@ -161,6 +161,8 @@ export interface InstallSkillInput {
   skillId: string;
   versionId?: string;
   replaceModified?: boolean;
+  /** The user saw the file changes of a community skill update and confirmed them (scripts too). */
+  acceptUpdate?: boolean;
 }
 
 export interface UninstallSkillInput {

@@ -29,6 +29,8 @@ import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { desktopAnalytics } from "../../analytics";
 import { SkillPreview } from "../../components/SkillPreview";
+import { SkillUpdateChangesList } from "../../components/SkillUpdateChanges";
+import { type SkillUpdateChanges, skillUpdateChanges } from "../../skill-update-changes";
 import { type AgentSkillCalls, agentSkillCalls, type SkillCatalogCalls, skillsPort } from "../../skills-port";
 import { LocalSkillsLibrary } from "./LocalSkillsLibrary";
 
@@ -57,11 +59,12 @@ export type SkillDetail = Pick<
   "id" | "name" | "description" | "iconUrl" | "instructions" | "examplePrompt" | "version"
 >;
 
-type ConfirmKind = "remove" | "replace" | "scripts";
+type ConfirmKind = "remove" | "replace" | "update";
 
 interface ConfirmRequest {
   kind: ConfirmKind;
   skill: InstalledSkill;
+  changes?: SkillUpdateChanges;
 }
 
 export function AgentSkillsModal(props: AgentSkillsModalProps) {
@@ -301,7 +304,7 @@ export function AgentSkillsModal(props: AgentSkillsModalProps) {
     }
   }
 
-  async function install(skill: InstalledSkill, replaceModified: boolean): Promise<void> {
+  async function install(skill: InstalledSkill, replaceModified: boolean, acceptUpdate = false): Promise<void> {
     const analytics = desktopAnalytics.scope();
     let operationSucceeded = false;
     setSavingId(skill.skillId);
@@ -311,6 +314,7 @@ export function AgentSkillsModal(props: AgentSkillsModalProps) {
         agentId: props.agentId,
         skillId: skill.skillId,
         ...(replaceModified ? { replaceModified: true } : {}),
+        ...(acceptUpdate ? { acceptUpdate: true } : {}),
       });
       analytics.track("marketplace_action", { entity: "skill", action: "update", result: "succeeded" });
       operationSucceeded = true;
@@ -319,9 +323,10 @@ export function AgentSkillsModal(props: AgentSkillsModalProps) {
       const updated = skills().find((item) => item.skillId === skill.skillId);
       if (selectedId() === skill.skillId && updated) await openDetail(updated);
     } catch (caught) {
-      // The installer refuses an update that adds or changes scripts until the user confirms it.
-      if (!replaceModified && (caught instanceof Error ? caught.message : String(caught)).includes("SCRIPTS_CHANGED:")) {
-        setConfirm({ kind: "scripts", skill });
+      // The installer refuses an update of a community skill until the user saw the file changes.
+      const changes = acceptUpdate ? null : skillUpdateChanges(caught);
+      if (changes) {
+        setConfirm({ kind: "update", skill, changes });
         return;
       }
       if (!operationSucceeded) {
@@ -342,7 +347,7 @@ export function AgentSkillsModal(props: AgentSkillsModalProps) {
     const request = confirm();
     if (!request) return;
     if (request.kind === "remove") return uninstall(request.skill, request.skill.state === "modified");
-    return install(request.skill, request.kind === "scripts" || request.skill.state === "modified");
+    return install(request.skill, request.skill.state === "modified", request.kind === "update");
   }
 
   function cancelConfirm(): void {
@@ -675,7 +680,9 @@ export function AgentSkillsModal(props: AgentSkillsModalProps) {
         pending={savingId() !== null}
         error={error()}
         initialFocus="cancel"
-      />
+      >
+        <Show when={confirm()?.changes}>{(changes) => <SkillUpdateChangesList changes={changes()} />}</Show>
+      </ConfirmDialog>
     </>
   );
 }
@@ -773,21 +780,21 @@ function skillMeta(skill: InstalledSkill, t: AppTranslate): string {
 
 function confirmTitle(request: ConfirmRequest | null, t: AppTranslate) {
   if (!request) return "";
-  if (request.kind === "scripts") return t("skill.confirm.scriptsTitle");
+  if (request.kind === "update") return t("skill.confirm.updateTitle");
   if (request.kind === "replace") return t("skill.confirm.replaceTitle");
   return t("skill.confirm.removeTitle");
 }
 
 function confirmBody(request: ConfirmRequest | null, t: AppTranslate) {
   if (!request) return "";
-  if (request.kind === "scripts") return t("skill.confirm.scriptsBody");
+  if (request.kind === "update") return t("skill.confirm.updateBody");
   if (request.kind === "replace") return t("skill.confirm.replaceBody");
   if (request.skill.state === "modified") return t("skill.confirm.removeModifiedBody");
   return t("skill.confirm.removeBody");
 }
 
 function confirmConfirm(request: ConfirmRequest | null, t: AppTranslate) {
-  if (request?.kind === "scripts") return t("skill.confirm.scripts");
+  if (request?.kind === "update") return t("skill.confirm.scripts");
   if (request?.kind === "replace") return t("skill.confirm.replace");
   return t("skill.confirm.remove");
 }
