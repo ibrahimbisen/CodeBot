@@ -148,10 +148,16 @@ impl ProviderHooks for HostProviderHooks {
         let host = self.host();
         Box::pin(async move {
             let Some(host) = host else { return Ok(()) };
-            match host.run(|host| async move { providers_ready(&host).await }).await {
-                Ok(done) => done.map_err(|error| error.message),
-                Err(error) => Err(error.message),
-            }
+            // Not awaited: a drain request holds the agent engine lock while it starts a provider client, and the
+            // start calls this hook; `providers_ready` asks boot recovery for that same lock. Waiting here made
+            // the drain and the recovery wait for each other until the lock wait ended (180 s, log 2026-12-15
+            // 21:53:55 to 21:56:55). Its errors are reported inside (`delivery_reconcile_failed`).
+            host.spawn(|host| async move {
+                if let Err(failure) = providers_ready(&host).await {
+                    tracing::warn!(error = %failure.message, "The work after the providers were ready failed.");
+                }
+            });
+            Ok(())
         })
     }
 
