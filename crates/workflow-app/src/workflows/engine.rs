@@ -1756,7 +1756,8 @@ impl Workflows {
             return Err(refused_error("error.workflow.nodeUnsupported"));
         }
         let zone = || self.zone();
-        let store = self.store(db, &zone);
+        let problem = |key: &str| self.has_schedule_problem(key);
+        let store = self.store(db, &zone, &problem);
         let revision = detail["revision"].clone();
         let follow = |run_id: &str, started_at: &str| -> Vec<Value> {
             let at = js::now_ms();

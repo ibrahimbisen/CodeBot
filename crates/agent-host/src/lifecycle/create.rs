@@ -59,8 +59,11 @@ const MANAGED_SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
 const SKILL_OWNERSHIP_MARKER: &str = ".codebot-managed.json";
 
 /// `#prepareAgentWorkspace(agent)`: writes the built-in skills into the workspace. A failure is logged, not raised.
-fn prepare_agent_workspace(agent: &Agent) {
+pub(crate) fn prepare_agent_workspace(agent: &Agent) {
     let workspace = crate::store::agent::text(agent, "workspacePath").unwrap_or_default();
+    if workspace.is_empty() {
+        return;
+    }
     for (slug, content) in MANAGED_SKILLS {
         if let Err(error) = sync_managed_skill(std::path::Path::new(workspace), slug, content) {
             tracing::warn!(slug, %error, "CodeBot could not write a built-in skill into the new agent workspace.");

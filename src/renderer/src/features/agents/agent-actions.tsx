@@ -29,7 +29,7 @@ import { useConversation } from "../conversation/conversation-context";
 import { agentConversationKey } from "../conversation/conversation-keys";
 import { useServers } from "../servers/servers-context";
 import { useSidebar } from "../sidebar/sidebar-context";
-import { type NewAgentDraft, newAgentInput } from "./agent-create-input";
+import { createWithOperationId, type NewAgentDraft, newAgentInput } from "./agent-create-input";
 import { attentionAgentId, withoutAttention } from "./agent-runtime-snapshot";
 import { useAgents } from "./agents-context";
 import { agentsPort } from "./agents-port";
@@ -78,8 +78,11 @@ const AgentActions = createSimpleContext({
       const local = activeServer()?.kind !== "remote";
       const createModelSupported = local || activeServerSupportsCapability(TEAM_AGENT_CREATE_MODEL_CAPABILITY);
       const welcomeSupported = local || activeServerSupportsCapability(AGENT_WELCOME_CAPABILITY);
-      return agentsPort().agent.createAgent(
+      return createWithOperationId(
+        (input) => agentsPort().agent.createAgent(input),
         newAgentInput(draft, createModelSupported, welcomeSupported, welcomeLanguage()),
+        activeServerId(),
+        !local,
       );
     }
 

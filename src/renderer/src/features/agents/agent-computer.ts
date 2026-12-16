@@ -26,7 +26,7 @@ import { machinePreference, newAgentComputerChoice, setNewAgentComputerChoice } 
 import { serverSupportsCapability } from "../servers/server-capabilities";
 import { useServerSelection } from "../servers/server-selection";
 import { useServers } from "../servers/servers-context";
-import { newAgentInput } from "./agent-create-input";
+import { createWithOperationId, newAgentInput } from "./agent-create-input";
 import { useAgents } from "./agents-context";
 
 const PREVIEW_REFRESH_MS = 10_000;
@@ -140,7 +140,12 @@ export function createAgentComputer(deps: {
       local || serverSupportsCapability(target, AGENT_WELCOME_CAPABILITY),
       preferredLanguageName(i18n.language(), navigator.language),
     );
-    const created = await agentComputerPort().createAgent(input, target.id);
+    const created = await createWithOperationId(
+      (withId) => agentComputerPort().createAgent(withId, target.id),
+      input,
+      target.id,
+      local === false,
+    );
     toast.success(t("agent.setup.computerCreated", { name: target.name }), {
       ...(reason ? { description: reason } : {}),
     });

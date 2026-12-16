@@ -516,7 +516,12 @@ fn create_agent(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {
     let avatar_color = input.shift_remove("avatarColor");
     let account = input.shift_remove("providerAccountId");
     if remote.supports(capability::CREATE_OPERATION) {
-        input.insert("operationId".into(), json!(uuid::Uuid::new_v4().to_string()));
+        // The create dialog sends one ID per request and reuses it on a retry, so a retry returns the first agent.
+        let given = input.get("operationId").and_then(Value::as_str).filter(|id| !id.is_empty() && id.len() <= 128);
+        let id = given.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
+        input.insert("operationId".into(), json!(id));
+    } else {
+        input.shift_remove("operationId");
     }
     let mut agent = remote.post(route::AGENTS, Value::Object(input), decode_agent)?;
     let agent_id = string_of(&agent, "id");

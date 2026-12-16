@@ -242,6 +242,8 @@ export const messages = defineMessages("workflow", {
   "workflow.trigger.runLastEvent": "Run with last event",
   "workflow.trigger.webhook.address": "Address",
   "workflow.trigger.nextRunName": "Next run",
+  "workflow.trigger.scheduleProblemName": "Problem",
+  "workflow.trigger.scheduleProblem": "The next run time could not be worked out. CodeBot tries again in 1 hour.",
 
   "workflow.condition.title": "Condition",
   "workflow.condition.name": "condition",

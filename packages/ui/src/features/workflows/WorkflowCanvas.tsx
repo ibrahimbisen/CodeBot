@@ -526,6 +526,7 @@ function CanvasNodeView(props: { node: CanvasItem; trigger: WorkflowTriggerState
           id={node.id}
           webhookUrl={props.trigger?.webhookUrl ?? undefined}
           nextRun={props.trigger?.nextDueAt ?? undefined}
+          scheduleProblem={props.trigger?.scheduleProblem === true}
         />
       );
     case "condition":

@@ -664,6 +664,8 @@ export interface WorkflowTriggerState {
   type: WorkflowTriggerType;
   nextDueAt: string | null;
   webhookUrl: string | null;
+  /** The next time of the schedule could not be computed; the app tries again later. */
+  scheduleProblem?: true;
 }
 
 export interface WorkflowDetail {
@@ -936,7 +938,8 @@ function isTriggerState(value: unknown): value is WorkflowTriggerState {
     isIdentifier(value.nodeId) &&
     isOneOf(WORKFLOW_TRIGGER_TYPES, value.type) &&
     isNullableString(value.nextDueAt) &&
-    isNullableString(value.webhookUrl)
+    isNullableString(value.webhookUrl) &&
+    (value.scheduleProblem === undefined || value.scheduleProblem === true)
   );
 }
 

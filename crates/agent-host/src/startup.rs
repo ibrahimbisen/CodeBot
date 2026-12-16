@@ -91,6 +91,18 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
         tracing::error!(error = %error.message, "The overdue routines could not be settled at the start.");
     }
     host.providers().start().await.map_err(|error| failed("start providers")(AgentError::from(error)))?;
+    // `managedSkills.syncAll(store.list())` and the other 2 built-in skills: installs the missing ones for the agents that
+    // exist; a skill file that has no ownership marker is kept. A failure is logged inside, the start goes on.
+    let agents = store.list();
+    if let Err(error) = tokio::task::spawn_blocking(move || {
+        for agent in &agents {
+            crate::lifecycle::create::prepare_agent_workspace(agent);
+        }
+    })
+    .await
+    {
+        tracing::warn!(%error, "The built-in skills could not be synced for the existing agents.");
+    }
     // `publish queues`.
     for agent in store.list() {
         crate::mailbox::sync::emit_queue(host, crate::store::agent::id(&agent));

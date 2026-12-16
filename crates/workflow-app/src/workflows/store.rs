@@ -281,6 +281,8 @@ pub struct StoreOptions<'a> {
     pub create_id: &'a dyn Fn() -> String,
     /// The app's time zone (`serverTimezone.effective()`), for a trigger without its own zone.
     pub timezone: &'a dyn Fn() -> String,
+    /// Whether the schedule trigger `workflowId/nodeId` has no computable next time (it retries later).
+    pub schedule_problem: &'a dyn Fn(&str) -> bool,
 }
 
 impl StoreOptions<'_> {
@@ -588,12 +590,17 @@ impl<'a> Store<'a> {
         self.rows("triggers", &json!({ "workflowId": workflow_id }))?
             .iter()
             .map(|row| {
-                Ok(json!({
-                    "nodeId": required_string(row, "node_id")?,
+                let node_id = required_string(row, "node_id")?;
+                let mut trigger = json!({
+                    "nodeId": node_id,
                     "type": checked(row, "kind", STORED_TRIGGER_KINDS)?,
                     "nextDueAt": optional_string(row, "next_due_at")?,
                     "webhookUrl": optional_string(row, "url")?,
-                }))
+                });
+                if (self.options.schedule_problem)(&format!("{workflow_id}/{node_id}")) {
+                    trigger["scheduleProblem"] = Value::Bool(true);
+                }
+                Ok(trigger)
             })
             .collect()
     }

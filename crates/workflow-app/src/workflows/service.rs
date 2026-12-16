@@ -126,6 +126,8 @@ pub struct Workflows {
     pub(super) github: RwLock<Arc<dyn WorkflowGitHub>>,
     /// `queuedSteps`: agent steps shown as waiting in their agent's queue.
     pub(super) queued_steps: Mutex<HashSet<String>>,
+    /// Schedule triggers (`workflowId/nodeId`) whose next time could not be computed; the pass retries them later.
+    pub(super) schedule_problems: Mutex<HashSet<String>>,
     /// `lock`: one engine change at a time (`locked`).
     pub(super) lock: tokio::sync::Mutex<()>,
     /// The run engine's own state (engine.rs).
@@ -145,6 +147,7 @@ impl Workflows {
             timezone: RwLock::new(Arc::new(system_timezone)),
             github: RwLock::new(Arc::new(NoGitHub)),
             queued_steps: Mutex::default(),
+            schedule_problems: Mutex::default(),
             lock: tokio::sync::Mutex::new(()),
             engine: Engine::default(),
             export_side: RwLock::new(None),
@@ -185,13 +188,33 @@ impl Workflows {
             .unwrap_or_else(|_| Err(Failure::text(text("error.app.notReady"))))
     }
 
-    pub(super) fn store<'a>(&'a self, db: &'a CodeBotDb, zone: &'a dyn Fn() -> String) -> Store<'a> {
-        Store::new(db, StoreOptions { create_id: &new_id, timezone: zone })
+    pub(super) fn store<'a>(
+        &'a self,
+        db: &'a CodeBotDb,
+        zone: &'a dyn Fn() -> String,
+        problem: &'a dyn Fn(&str) -> bool,
+    ) -> Store<'a> {
+        Store::new(db, StoreOptions { create_id: &new_id, timezone: zone, schedule_problem: problem })
+    }
+
+    /// Marks or clears the problem of a schedule trigger (`workflowId/nodeId`).
+    pub(super) fn set_schedule_problem(&self, key: &str, problem: bool) {
+        let mut set = self.schedule_problems.lock().unwrap_or_else(PoisonError::into_inner);
+        if problem {
+            set.insert(key.to_owned());
+        } else {
+            set.remove(key);
+        }
+    }
+
+    pub(super) fn has_schedule_problem(&self, key: &str) -> bool {
+        self.schedule_problems.lock().unwrap_or_else(PoisonError::into_inner).contains(key)
     }
 
     pub(super) fn with_store<T>(&self, db: &CodeBotDb, work: impl FnOnce(&Store<'_>) -> Outcome<T>) -> Outcome<T> {
         let zone = || self.zone();
-        work(&self.store(db, &zone))
+        let problem = |key: &str| self.has_schedule_problem(key);
+        work(&self.store(db, &zone, &problem))
     }
 
     pub(super) fn runs<'a>(db: &'a CodeBotDb) -> Runs<'a> {

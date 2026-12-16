@@ -66,6 +66,7 @@ export function TriggerNode(props: {
   placeId?: string;
   webhookUrl?: string | undefined;
   nextRun?: string | undefined;
+  scheduleProblem?: boolean | undefined;
 }) {
   const board = useBoard();
   const { t, format, errorMessage } = useText();
@@ -185,6 +186,13 @@ export function TriggerNode(props: {
               onEditEnd={board.endScheduleEdit}
             />
           </div>
+          <Show when={props.scheduleProblem}>
+            <SettingsFoot>
+              <StaticRow name={t("workflow.trigger.scheduleProblemName")}>
+                <span class="wfn-row-text">{t("workflow.trigger.scheduleProblem")}</span>
+              </StaticRow>
+            </SettingsFoot>
+          </Show>
           <Show when={nextRun()}>
             {(time) => (
               <SettingsFoot>

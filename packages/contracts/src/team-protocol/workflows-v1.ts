@@ -141,12 +141,19 @@ export const workflowSummaryCodec = fields(
   { paused },
 );
 const summary = workflowSummaryCodec;
-const trigger = fields({
-  nodeId: identifier,
-  type: token,
-  nextDueAt: nullable(timestamp),
-  webhookUrl: nullable(string(2_048)),
-});
+const scheduleProblem: AdminDecoder = (value) => {
+  if (value !== true) throw new Error("Invalid workflow schedule problem flag.");
+  return value;
+};
+const trigger = fields(
+  {
+    nodeId: identifier,
+    type: token,
+    nextDueAt: nullable(timestamp),
+    webhookUrl: nullable(string(2_048)),
+  },
+  { scheduleProblem },
+);
 const detail = fields(
   { summary, graph, revision: count, triggers: list(trigger, 200) },
   { format: count, hostFormat: count },
