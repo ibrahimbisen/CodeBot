@@ -1320,6 +1320,7 @@
   "other": "Connection lost. Retrying in {count}s.\n{detail}"
  },
  "status.remote.controlConnected": "Remote control connected.",
+ "status.remote.screenLocked": "The screen on {name} is locked",
  "status.remote.controlFailed": "Remote control failed.",
  "status.remote.cooldown": "Connection failed after {limit} attempts. Retrying in {minutes}:{seconds}.",
  "status.remote.cooldownDetail": "Connection failed after {limit} attempts. Retrying in {minutes}:{seconds}.\n{detail}",

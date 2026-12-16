@@ -14,6 +14,8 @@ import { iceCandidateRoute } from "@codebot/team-client/ice-diagnostics";
 import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "./team-webrtc-framing";
 import { isPrivateNetworkCandidate, privateNetworkSdp } from "./team-webrtc-private-network";
 
+type DataChannelKind = "rpc" | "events" | "files" | "desktop" | "input";
+
 export interface BridgeCommand {
   commandId: string;
   type:
@@ -37,7 +39,7 @@ export interface BridgeCommand {
   iceTransportPolicy?: "all" | "relay";
   privateNetwork?: boolean;
   waitForHost?: boolean;
-  channel?: "rpc" | "events" | "files" | "desktop";
+  channel?: DataChannelKind;
   data?: string | ArrayBuffer;
 }
 
@@ -46,7 +48,7 @@ interface MainBridgeMessage {
   commandId?: string;
   peerId?: string;
   hostId?: string;
-  channel?: "rpc" | "events" | "files" | "desktop";
+  channel?: DataChannelKind;
   data?: string | ArrayBuffer;
   path?: "p2p" | "relay";
   route?: string;
@@ -84,8 +86,10 @@ interface PeerState {
   iceTransportPolicy: "all" | "relay";
   privateNetwork: boolean;
   waitForHost: boolean;
-  channels: Partial<Record<"rpc" | "events" | "files" | "desktop", RTCDataChannel>>;
-  payloadDecoders: Partial<Record<"rpc" | "events" | "files" | "desktop", TeamWebRtcPayloadDecoder>>;
+  channels: Partial<Record<DataChannelKind, RTCDataChannel>>;
+  payloadDecoders: Partial<Record<DataChannelKind, TeamWebRtcPayloadDecoder>>;
+  /** The other peer answered on the input lane, so it reads that lane. */
+  inputReady: boolean;
   egress: RTCDataChannel | null;
   egressChain: Promise<void>;
   reconnectAttempt: number;
@@ -124,7 +128,12 @@ interface PreparedSignal {
 }
 const PREPARED_SIGNAL_LIFETIME_MS = 30_000;
 const preparedSignals = new Map<string, PreparedSignal>();
+/** The channels that must be open before the peer counts as connected. `input` is extra: an older peer lacks it. */
 const dataChannelNames = ["rpc", "events", "files", "desktop"] as const;
+/** The label of the input lane of the remote screen (mouse, keys), so a large video frame does not delay it. */
+const INPUT_CHANNEL_LABEL = "codebot.remote-desktop.input.v1";
+/** The first message that a peer with the input lane sends on it. A peer that does not send it has no input lane. */
+const INPUT_READY_MARKER = "codebot-input-ready";
 const DATA_CHANNEL_QUEUE_BYTES = 256 * 1024;
 const DATA_CHANNEL_LOW_BYTES = 64 * 1024;
 const EGRESS_QUEUE_BYTES = 4 * 1024 * 1024;
@@ -176,6 +185,7 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         waitForHost: command.peer === "client" && command.waitForHost === true,
         channels: {},
         payloadDecoders: {},
+        inputReady: false,
         egress: null,
         egressChain: Promise.resolve(),
         reconnectAttempt: 0,
@@ -207,7 +217,12 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
       else disconnectPeerConnection(state);
     } else if (command.type === "send") {
       const state = requirePeer(command.peerId);
-      const channel = command.channel ? state.channels[command.channel] : null;
+      // Input goes on its own lane when the other peer has one; else on the desktop lane (an older app).
+      const lane =
+        command.channel === "input" && !(state.inputReady && state.channels.input?.readyState === "open")
+          ? "desktop"
+          : command.channel;
+      const channel = lane ? state.channels[lane] : null;
       if (channel?.readyState !== "open" || command.data === undefined)
         throw new Error(sourceText("error.remote.channelNotOpen"));
       await sendChannelPayload(state, channel, command.data);
@@ -485,6 +500,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       createDataChannel(state, connection, "events");
       createDataChannel(state, connection, "files");
       createDataChannel(state, connection, "desktop");
+      createDataChannel(state, connection, "input");
       const offer = await connection.createOffer();
       await connection.setLocalDescription(offer);
       sendSignal(state, {
@@ -573,6 +589,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
     state.peerConnection = null;
     state.connectionId = null;
     state.channels = {};
+    state.inputReady = false;
     for (const decoder of Object.values(state.payloadDecoders)) decoder?.reset();
     state.payloadDecoders = {};
     post({ type: "peer-disconnected", peerId: state.id });
@@ -695,27 +712,30 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
   return connection;
 }
 
-function createDataChannel(
-  state: PeerState,
-  connection: RTCPeerConnection,
-  channel: "rpc" | "events" | "files" | "desktop",
-): void {
+function createDataChannel(state: PeerState, connection: RTCPeerConnection, channel: DataChannelKind): void {
+  if (channel === "input") {
+    // Reliable and ordered: a lost key-up would leave a key pressed. It is a lane of its own, so video does not delay it.
+    bindDataChannel(state, channel, connection.createDataChannel(INPUT_CHANNEL_LABEL, { ordered: true }));
+    return;
+  }
   const label = channel === "desktop" ? "codebot.remote-desktop.signal.v1" : TEAM_PROTOCOL_V2_CHANNELS[channel];
   bindDataChannel(state, channel, connection.createDataChannel(label, { ordered: true }));
 }
 
-function bindDataChannel(
-  state: PeerState,
-  kind: "rpc" | "events" | "files" | "desktop",
-  channel: RTCDataChannel,
-): void {
+function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDataChannel): void {
   channel.binaryType = "arraybuffer";
   channel.bufferedAmountLowThreshold = DATA_CHANNEL_LOW_BYTES;
   state.channels[kind] = channel;
   state.payloadDecoders[kind]?.reset();
   const decoder = new TeamWebRtcPayloadDecoder();
   state.payloadDecoders[kind] = decoder;
+  if (kind === "input") state.inputReady = false;
+  const announceInputLane = () => {
+    if (kind !== "input" || state.role !== "host" || state.channels.input !== channel) return;
+    void sendChannelPayload(state, channel, INPUT_READY_MARKER).catch(() => undefined);
+  };
   channel.onopen = () => {
+    announceInputLane();
     if (dataChannelNames.every((name) => state.channels[name]?.readyState === "open")) {
       try {
         post({
@@ -730,10 +750,15 @@ function bindDataChannel(
       }
     }
   };
+  if (channel.readyState === "open") announceInputLane();
   channel.onmessage = (event) => {
     if (state.channels[kind] !== channel) return;
     try {
       const data = decoder.push(event.data);
+      if (kind === "input" && state.role === "client" && data === INPUT_READY_MARKER) {
+        state.inputReady = true;
+        return;
+      }
       if (data !== undefined) post({ type: "data", peerId: state.id, channel: kind, data });
     } catch {
       failPeer(state);
@@ -742,7 +767,7 @@ function bindDataChannel(
     }
   };
   channel.onerror = () => {
-    if (state.closed || state.channels[kind] !== channel) return;
+    if (kind === "input" || state.closed || state.channels[kind] !== channel) return;
     post({
       type: "peer-error",
       peerId: state.id,
@@ -751,6 +776,11 @@ function bindDataChannel(
     });
   };
   channel.onclose = () => {
+    if (kind === "input") {
+      // Losing the input lane does not end the connection: input goes on the desktop lane again.
+      if (state.channels.input === channel) state.inputReady = false;
+      return;
+    }
     if (state.closed || state.channels[kind] !== channel) return;
     dropConnection(state);
   };
@@ -1073,6 +1103,7 @@ function disconnectPeerConnection(state: PeerState): void {
   state.peerConnection = null;
   state.connectionId = null;
   state.channels = {};
+  state.inputReady = false;
   for (const decoder of Object.values(state.payloadDecoders)) decoder?.reset();
   state.payloadDecoders = {};
 }
@@ -1118,11 +1149,12 @@ function requirePeer(peerId: string): PeerState {
   return state;
 }
 
-function channelKind(label: string): "rpc" | "events" | "files" | "desktop" | null {
+function channelKind(label: string): DataChannelKind | null {
   if (label === TEAM_PROTOCOL_V2_CHANNELS.rpc) return "rpc";
   if (label === TEAM_PROTOCOL_V2_CHANNELS.events) return "events";
   if (label === TEAM_PROTOCOL_V2_CHANNELS.files) return "files";
   if (label === "codebot.remote-desktop.signal.v1") return "desktop";
+  if (label === INPUT_CHANNEL_LABEL) return "input";
   return null;
 }
 

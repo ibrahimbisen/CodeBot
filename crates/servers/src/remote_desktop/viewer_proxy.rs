@@ -29,6 +29,10 @@ pub(crate) trait ViewerLink: Send + Sync {
         let _ = server_id;
         Err(data)
     }
+    /// `post` on the input lane (mouse and keys), which video frames do not delay. Without a separate lane it is `post`.
+    fn post_input(&self, server_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
+        self.post(server_id, data)
+    }
 }
 
 impl ViewerLink for Transport {
@@ -45,7 +49,14 @@ impl ViewerLink for Transport {
     fn post(&self, server_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
         self.post_desktop(server_id, data)
     }
+
+    fn post_input(&self, server_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
+        Transport::post_input(self, server_id, data)
+    }
 }
+
+/// A message to the host: the payload, its size in the queue and whether it goes on the input lane.
+type Outgoing = (Payload, usize, bool);
 
 struct Stream {
     server_id: String,
@@ -53,7 +64,7 @@ struct Stream {
     opened: bool,
     pending: Vec<String>,
     pending_bytes: usize,
-    out: mpsc::UnboundedSender<(Payload, usize)>,
+    out: mpsc::UnboundedSender<Outgoing>,
     queued: Arc<AtomicUsize>,
 }
 
@@ -291,7 +302,7 @@ impl Inner {
     fn open_stream(self: &Arc<Self>, server_id: String, upstream_path: String, socket: EventSocket) {
         let EventSocket { mut incoming, sender } = socket;
         let stream_id = uuid::Uuid::new_v4().to_string();
-        let (out, mut outgoing) = mpsc::unbounded_channel::<(Payload, usize)>();
+        let (out, mut outgoing) = mpsc::unbounded_channel::<Outgoing>();
         let queued = Arc::new(AtomicUsize::new(0));
         {
             let mut state = lock(&self.state);
@@ -313,7 +324,7 @@ impl Inner {
             );
         }
         let open = DesktopControl::Open { stream_id: stream_id.clone(), path: upstream_path };
-        let _ = out.send((Payload::Text(codec::encode_desktop_control(&open)), 0));
+        let _ = out.send((Payload::Text(codec::encode_desktop_control(&open)), 0, false));
         let link = Arc::clone(&self.link);
         let forward_server = server_id.clone();
         let forward_sender = sender.clone();
@@ -332,8 +343,10 @@ impl Inner {
             }
         });
         tokio::spawn(async move {
-            while let Some((payload, size)) = outgoing.recv().await {
-                let sent = match link.post(&forward_server, payload) {
+            while let Some((payload, size, input)) = outgoing.recv().await {
+                let posted_now =
+                    if input { link.post_input(&forward_server, payload) } else { link.post(&forward_server, payload) };
+                let sent = match posted_now {
                     Ok(sent) => {
                         if posted.send((sent, size)).is_err() {
                             break;
@@ -360,7 +373,7 @@ impl Inner {
             let removed = lock(&inner.state).streams.remove(&stream_id);
             if let Some(stream) = removed {
                 let close = DesktopControl::Close { stream_id, code: Some(1000), reason: Some(String::new()) };
-                let _ = stream.out.send((Payload::Text(codec::encode_desktop_control(&close)), 0));
+                let _ = stream.out.send((Payload::Text(codec::encode_desktop_control(&close)), 0, false));
             }
         });
     }
@@ -455,10 +468,20 @@ fn queue_text(stream_id: &str, stream: &Stream, data: String) {
         return;
     }
     stream.queued.fetch_add(size, Ordering::SeqCst);
+    let input = is_input_message(&data);
     let control = DesktopControl::Text { stream_id: stream_id.to_string(), data };
-    if stream.out.send((Payload::Text(codec::encode_desktop_control(&control)), size)).is_err() {
+    if stream.out.send((Payload::Text(codec::encode_desktop_control(&control)), size, input)).is_err() {
         stream.queued.fetch_sub(size, Ordering::SeqCst);
     }
+}
+
+/// Mouse, key and text input of the viewer: small messages that must not wait behind video frames.
+fn is_input_message(data: &str) -> bool {
+    data.len() <= 4096
+        && serde_json::from_str::<Value>(data)
+            .ok()
+            .and_then(|value| value.get("type").and_then(Value::as_str).map(|kind| matches!(kind, "pointer" | "key" | "text")))
+            .unwrap_or(false)
 }
 
 struct ProxyHandler(Weak<Inner>);
@@ -643,6 +666,20 @@ mod tests {
             .expect("the link is open");
         let Payload::Text(text) = payload else { panic!("a text signal") };
         codec::decode_desktop_control(&text).expect("a desktop control")
+    }
+
+    #[test]
+    fn only_input_goes_on_the_input_lane() {
+        for text in [
+            r#"{"type":"pointer","action":"move","x":0.5,"y":0.5}"#,
+            r#"{"type":"key","action":"down","key":"a"}"#,
+            r#"{"type":"text","text":"x"}"#,
+        ] {
+            assert!(is_input_message(text), "{text}");
+        }
+        for text in [r#"{"type":"ack","sequence":3}"#, r#"{"type":"clipboard","text":"x"}"#, r#"{"type":"hello"}"#, "nope"] {
+            assert!(!is_input_message(text), "{text}");
+        }
     }
 
     #[tokio::test]

@@ -329,11 +329,20 @@ impl Transport {
     }
 
     pub(crate) fn post_desktop(&self, host_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
+        self.post_on(host_id, Channel::Desktop, data)
+    }
+
+    /// Like [`Self::post_desktop`] on the input lane (the page uses the desktop lane when the host has no input lane).
+    pub(crate) fn post_input(&self, host_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
+        self.post_on(host_id, Channel::Input, data)
+    }
+
+    fn post_on(&self, host_id: &str, channel: Channel, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
         let connected = self.0.state().active.get(host_id).is_some_and(|active| active.connected);
         let bridge = lock(&self.0.wired).as_ref().map(|wired| wired.bridge.clone());
         match bridge.filter(|_| connected) {
             Some(bridge) => Ok(bridge
-                .send_ordered(host_id, Channel::Desktop, data)
+                .send_ordered(host_id, channel, data)
                 .map(|sent| sent.map_err(|error| Failure::plain(error.message)))
                 .boxed()),
             None => Err(data),

@@ -298,6 +298,7 @@ mod tests {
     struct FakePort {
         keys: Arc<AtomicU32>,
         videos: Arc<AtomicU32>,
+        locked: Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl ScreenPort for FakePort {
@@ -311,6 +312,9 @@ mod tests {
             true
         }
         fn ask_permissions(&self) {}
+        fn screen_locked(&self) -> bool {
+            self.locked.load(Ordering::SeqCst)
+        }
         fn capture(&self, _display_id: String, _max_width: u32) -> BoxFuture<'_, Result<CapturedFrame, String>> {
             Box::pin(async { Ok(CapturedFrame { width: 2, height: 2, jpeg: vec![0xFF, 0xD8, 1, 2] }) })
         }
@@ -363,7 +367,7 @@ mod tests {
     async fn a_viewer_gets_h264_with_the_path_and_falls_back_to_jpeg() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let keys = Arc::new(AtomicU32::new(0));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)) }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)), locked: Arc::default() }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -411,6 +415,40 @@ mod tests {
                 jpeg = &bytes[..4] == b"OBV1";
             }
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_locked_screen_is_told_to_the_viewer_and_the_stream_goes_on_after_the_unlock() {
+        let gateway = RemoteScreenGateway::new("darwin", None);
+        let locked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::clone(&locked) }));
+        let member = MemberSummary {
+            id: "m1".into(),
+            username: "owner".into(),
+            email: None,
+            name: None,
+            avatar_url: None,
+            chat_color: None,
+            role: TeamRole::Owner,
+            created_at: "2026-01-02T03:04:05.000Z".into(),
+            disabled: false,
+        };
+        let session = gateway.create_session(&member, "team-1", Some("server".into()), "http://host").await.expect("a session");
+        let id = session["id"].as_str().expect("an id").to_string();
+        let server = listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
+        let mut request = format!("ws://127.0.0.1:{}/v1/remote-screen/sessions/{id}/stream", server.port()).into_client_request().expect("a request");
+        request.headers_mut().insert("X-CodeBot-WebRTC-Session", "team-1".parse().expect("a header"));
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("the stream socket");
+        socket.send(Message::text(json!({ "type": "hello", "video": ["h264"], "fps": 30, "width": 1920 }).to_string())).await.expect("hello");
+        let mut next = async || tokio::time::timeout(Duration::from_secs(5), socket.next()).await.expect("a message in time").expect("open").expect("a message");
+        let told: Value = serde_json::from_str(next().await.to_text().expect("text")).expect("json");
+        assert_eq!(told, json!({ "type": "locked", "locked": true, "message": "The screen on Mac is locked" }));
+        locked.store(false, Ordering::SeqCst);
+        let open: Value = serde_json::from_str(next().await.to_text().expect("text")).expect("json");
+        assert_eq!(open, json!({ "type": "locked", "locked": false }));
+        let stream: Value = serde_json::from_str(next().await.to_text().expect("text")).expect("json");
+        assert_eq!(stream["type"].as_str(), Some("stream"));
+        assert_eq!(&next().await.into_data()[..4], b"OBH1");
     }
 
     #[test]

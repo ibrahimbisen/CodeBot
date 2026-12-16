@@ -68,6 +68,13 @@ const viewerStatsSchema = z.object({
   rttMs: z.number().int().min(0).optional(),
 });
 type ViewerStats = z.infer<typeof viewerStatsSchema>;
+/** The other computer shows its lock screen (`locked`), or it is unlocked again. The viewer streams again by itself. */
+const viewerLockedSchema = z.object({
+  source: z.literal("codebot-moonlight"),
+  type: z.literal("viewer-locked"),
+  sessionId: z.string().min(1),
+  locked: z.boolean(),
+});
 const viewerAudioMessageSchema = z.object({
   source: z.literal("codebot-moonlight"),
   type: z.literal("viewer-audio"),
@@ -81,6 +88,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
   const [viewerState, setViewerState] = createSignal<ViewerState>("idle");
   const [viewerError, setViewerError] = createSignal<string | null>(null);
   const [actionBusy, setActionBusy] = createSignal<"retry" | "disconnect" | "display" | null>(null);
+  const [hostLocked, setHostLocked] = createSignal(false);
   const [soundAvailable, setSoundAvailable] = createSignal(false);
   const [viewerStats, setViewerStats] = createSignal<ViewerStats | null>(null);
   let workspaceElement: HTMLElement | undefined;
@@ -127,6 +135,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
         activeSessionId = session.id;
         setSoundAvailable(false);
         setViewerStats(null);
+        setHostLocked(false);
         setViewerError(null);
         setViewerState(
           session.phase === "connected" ? "connected" : session.phase === "error" ? "error" : "connecting",
@@ -138,7 +147,8 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
   );
 
   createEffect(
-    () => (props.session && !props.connecting && viewerState() === "connecting" ? props.session.id : null),
+    () =>
+      props.session && !props.connecting && viewerState() === "connecting" && !hostLocked() ? props.session.id : null,
     (sessionId) => {
       if (!sessionId) return;
       const timer = setTimeout(() => {
@@ -172,6 +182,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     const stats = viewerStatsSchema.safeParse(event.data);
     if (stats.success) {
       if (stats.data.sessionId === session.id) setViewerStats(stats.data);
+      return;
+    }
+    const lock = viewerLockedSchema.safeParse(event.data);
+    if (lock.success) {
+      if (lock.data.sessionId === session.id) setHostLocked(lock.data.locked);
       return;
     }
     const audio = viewerAudioMessageSchema.safeParse(event.data);
@@ -426,7 +441,13 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
               message={t("remoteDesktop.hostOfflineMessage")}
             />
           </Show>
-          <Show when={!props.reconnecting && effectiveState() === "connecting"}>
+          <Show when={!props.reconnecting && hostLocked() && effectiveState() !== "error"}>
+            <div class="remote-desktop-overlay" role="status" aria-live="polite">
+              <strong>{t("remoteDesktop.lockedTitle", { name: props.server.name })}</strong>
+              <span>{t("remoteDesktop.lockedMessage")}</span>
+            </div>
+          </Show>
+          <Show when={!props.reconnecting && !hostLocked() && effectiveState() === "connecting"}>
             <div class="remote-desktop-overlay" role="status">
               <AgentAvatar
                 seed={`${props.server.id}:remote-desktop-connecting`}

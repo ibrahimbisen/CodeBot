@@ -715,7 +715,7 @@ impl HostPeer {
             self.dispatch(async move { peer.fail_protocol(&peer_id).await });
             return;
         }
-        if channel == Channel::Desktop {
+        if matches!(channel, Channel::Desktop | Channel::Input) {
             self.dispatch(async move {
                 if peer.handle_desktop_signal(data).await.is_err() {
                     peer.close_desktop_sockets();

@@ -37,7 +37,7 @@ use tokio::sync::mpsc;
 use crate::ports::{
     BoxFuture, HostResult, LockedScreenAccess, REMOTE_DESKTOP_MAX_SESSIONS, RemoteScreen, ScreenCapabilities,
 };
-use crate::texts::text;
+use crate::texts::{text, text_with};
 
 mod video;
 use video::StreamChoice;
@@ -113,6 +113,12 @@ pub trait ScreenPort: Send + Sync {
     }
     /// The change count of the clipboard (it changes with each copy).
     fn clipboard_count(&self) -> BoxFuture<'_, i64>;
+    /// The login session of this computer shows the lock screen now, so the screen cannot be captured. The host then
+    /// tells the viewer, and it streams again when the session unlocks. It never tries to pass the lock screen. A
+    /// platform that cannot tell answers false.
+    fn screen_locked(&self) -> bool {
+        false
+    }
     /// The text on the clipboard.
     fn clipboard_text(&self) -> BoxFuture<'_, Option<String>>;
     /// Puts the text on the clipboard: the new change count, `None` when it failed.
@@ -966,6 +972,12 @@ async fn stream_loop(
     let _ = tokio::time::timeout(HELLO_PATIENCE, choices.wait_for(Option::is_some)).await;
     let mut video_failed = false;
     while out.sender.is_open() {
+        if port.screen_locked() {
+            if !wait_unlocked(&port, &out).await {
+                return;
+            }
+            continue;
+        }
         let mut choice = choices.borrow_and_update().clone().unwrap_or_else(StreamChoice::jpeg);
         if video_failed {
             choice = StreamChoice::jpeg();
@@ -980,9 +992,11 @@ async fn stream_loop(
         };
         tokio::select! {
             end = run => match end {
-                video::VideoEnd::Unavailable => video_failed = true,
+                // A locked screen also ends a start without a frame; the video is fine then.
+                video::VideoEnd::Unavailable => video_failed = video_failed || !port.screen_locked(),
                 video::VideoEnd::Closed => return,
             },
+            () = locked_screen(&port) => {}
             changed = choices.changed() => {
                 if changed.is_err() {
                     return;
@@ -990,6 +1004,31 @@ async fn stream_loop(
             }
         }
     }
+}
+
+const LOCK_POLL: Duration = Duration::from_millis(500);
+
+/// Ends when the screen of the computer is locked.
+async fn locked_screen(port: &Arc<dyn ScreenPort>) {
+    while !port.screen_locked() {
+        tokio::time::sleep(LOCK_POLL).await;
+    }
+}
+
+/// Tells the viewer that the screen is locked and waits until it unlocks (then tells the viewer). False: the viewer
+/// closed.
+async fn wait_unlocked(port: &Arc<dyn ScreenPort>, out: &FrameOut) -> bool {
+    let name = port.names().0;
+    let message = text_with("status.remote.screenLocked", &[("name", name.as_str().into())]);
+    out.sender.send_text(json!({ "type": "locked", "locked": true, "message": message }).to_string());
+    while port.screen_locked() {
+        if !out.sender.is_open() {
+            return false;
+        }
+        tokio::time::sleep(LOCK_POLL).await;
+    }
+    out.sender.send_text(json!({ "type": "locked", "locked": false }).to_string());
+    out.sender.is_open()
 }
 
 /// The frames of the selected display: from a display stream while the app gives one, else captured one by one.
@@ -1538,6 +1577,12 @@ const hello = async () => {
 const receiveText = (message) => {
   if (message.type === "clipboard") receiveCopy(message);
   else if (message.type === "pong" && typeof message.t === "number") stats.rtt = Math.max(0, performance.now() - message.t);
+  else if (message.type === "locked") {
+    const locked = message.locked === true;
+    show(locked && typeof message.message === "string" ? message.message : "");
+    if (!locked) connected = false;
+    try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-locked", sessionId: ID, locked }, "*"); } catch {}
+  }
   else if (message.type === "stream") {
     stats.codec = message.codec === "h264" ? "H.264" : "JPEG";
     stats.path = message.path === "p2p" || message.path === "relay" ? message.path : "";

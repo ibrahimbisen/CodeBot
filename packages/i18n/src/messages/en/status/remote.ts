@@ -11,6 +11,7 @@ export const messages = defineMessages("status.remote", {
   "status.remote.connectingSunshine": "Connecting through Sunshine…",
   "status.remote.switchingMonitor": "Switching the shared monitor…",
   "status.remote.controlConnected": "Remote control connected.",
+  "status.remote.screenLocked": "The screen on {name} is locked",
   "status.remote.controlFailed": "Remote control failed.",
   "status.remote.stagePreferences": "Loading local chat preferences: {reason}",
   "status.remote.stageConnection": "Connecting to the desktop: {reason}",

@@ -13,6 +13,9 @@ pub enum Channel {
     Events,
     Files,
     Desktop,
+    /// Input of the remote screen (mouse, keys) on its own lane, so a large video frame on `Desktop` does not delay it.
+    /// The page sends it on `Desktop` when the other side has no input lane.
+    Input,
 }
 
 impl Channel {
@@ -22,6 +25,7 @@ impl Channel {
             Channel::Events => "events",
             Channel::Files => "files",
             Channel::Desktop => "desktop",
+            Channel::Input => "input",
         }
     }
 
@@ -31,6 +35,7 @@ impl Channel {
             "events" => Some(Channel::Events),
             "files" => Some(Channel::Files),
             "desktop" => Some(Channel::Desktop),
+            "input" => Some(Channel::Input),
             _ => None,
         }
     }

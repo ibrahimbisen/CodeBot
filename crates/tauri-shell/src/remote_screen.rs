@@ -176,6 +176,10 @@ impl ScreenPort for MacScreen {
         input::trusted()
     }
 
+    fn screen_locked(&self) -> bool {
+        session::screen_locked()
+    }
+
     fn ask_permissions(&self) {
         if self.asked.swap(true, Ordering::SeqCst) {
             return;
@@ -449,6 +453,43 @@ pub(super) fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
         at += 2 + length;
     }
     None
+}
+
+/// The state of the login session. A Windows build needs its own `screen_locked` (the session is locked or
+/// disconnected); the host only calls [`ScreenPort::screen_locked`].
+mod session {
+    use std::ffi::c_void;
+
+    use objc2_foundation::NSString;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGSessionCopyCurrentDictionary() -> *const c_void;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
+        fn CFBooleanGetValue(boolean: *const c_void) -> bool;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// The login session shows the lock screen (`CGSSessionScreenIsLocked`; the key is only there while locked).
+    pub fn screen_locked() -> bool {
+        // SAFETY: the dictionary is ours (a Copy function) and we release it; the key `NSString` is toll-free
+        // bridged to `CFString` and lives for the call; the value is a `CFBoolean` that the dictionary owns.
+        unsafe {
+            let dictionary = CGSessionCopyCurrentDictionary();
+            if dictionary.is_null() {
+                return false;
+            }
+            let key = NSString::from_str("CGSSessionScreenIsLocked");
+            let value = CFDictionaryGetValue(dictionary, (&*key as *const NSString).cast());
+            let locked = !value.is_null() && CFBooleanGetValue(value);
+            CFRelease(dictionary);
+            locked
+        }
+    }
 }
 
 /// The CoreGraphics input events and the Accessibility check.
