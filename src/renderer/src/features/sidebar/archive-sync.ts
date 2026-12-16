@@ -36,3 +36,19 @@ export async function loadArchive(
     saved = await server.write({ changes: changes.slice(start, start + SIDEBAR_ARCHIVE_CHANGE_LIMIT) });
   return saved;
 }
+
+/**
+ * The list to show after another device changed the archive. Until this computer has moved its own list to the
+ * server, the lists are merged, so a change from another device cannot wipe the ids that only this computer has.
+ */
+export function archiveAfterRemoteChange(
+  saved: SidebarArchiveSnapshot,
+  local: ArchiveLists,
+  migrated: boolean,
+): { agents: string[]; channels: string[] } {
+  if (migrated) return { agents: [...saved.agents], channels: [...saved.channels] };
+  return {
+    agents: [...new Set([...saved.agents, ...local.agents])],
+    channels: [...new Set([...saved.channels, ...local.channels])],
+  };
+}

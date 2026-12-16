@@ -50,7 +50,7 @@ import { usePresence } from "../team/team-context";
 import { SidebarUpdateIsland } from "../updates/SidebarUpdateIsland";
 import { useWindowPage } from "../window/window-page-context";
 import { onArchiveChanged } from "./archive-events";
-import { type ArchiveServer, loadArchive } from "./archive-sync";
+import { type ArchiveServer, archiveAfterRemoteChange, loadArchive } from "./archive-sync";
 import { archivedAgentIds, replaceArchivedAgents, setAgentArchived } from "./archived-agents";
 import { archivedChannelIds, replaceArchivedChannels, setChannelArchived } from "./archived-channels";
 import { DevWorktreeLabel } from "./DevWorktreeLabel";
@@ -198,36 +198,46 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     saveArchiveChange("agent", agentId, archived);
   };
   const migratedKey = (serverId: string) => `codebot:archive-on-server:${serverId}`;
-  createEffect(activeServerId, (serverId) => {
-    if (!archiveOnServer()) return;
-    const migrated = (() => {
-      try {
-        return window.localStorage.getItem(migratedKey(serverId)) === "1";
-      } catch {
-        return false;
-      }
-    })();
-    void loadArchive(
-      archiveServer(serverId),
-      { agents: archivedAgentIds(serverId), channels: archivedChannelIds(serverId) },
-      migrated,
-    )
-      .then((saved) => {
-        replaceArchivedAgents(serverId, saved.agents);
-        replaceArchivedChannels(serverId, saved.channels);
-        try {
-          window.localStorage.setItem(migratedKey(serverId), "1");
-        } catch {}
-      })
-      .catch(() => undefined);
-  });
+  const archiveMigrated = (serverId: string) => {
+    try {
+      return window.localStorage.getItem(migratedKey(serverId)) === "1";
+    } catch {
+      return false;
+    }
+  };
+  // A remote server shows its capabilities late: run again when the archive becomes available.
+  createEffect(
+    () => (archiveOnServer() ? activeServerId() : null),
+    (serverId) => {
+      if (serverId === null) return;
+      const migrated = archiveMigrated(serverId);
+      void loadArchive(
+        archiveServer(serverId),
+        { agents: archivedAgentIds(serverId), channels: archivedChannelIds(serverId) },
+        migrated,
+      )
+        .then((saved) => {
+          replaceArchivedAgents(serverId, saved.agents);
+          replaceArchivedChannels(serverId, saved.channels);
+          try {
+            window.localStorage.setItem(migratedKey(serverId), "1");
+          } catch {}
+        })
+        .catch(() => undefined);
+    },
+  );
   // Another device of this person archived or restored a chat: show it here at once.
   onSettled(() =>
     onArchiveChanged((serverId, saved) => {
       const target = serverId ?? activeServerId();
       if (!archiveOnServer() || target !== activeServerId()) return;
-      replaceArchivedAgents(target, saved.agents);
-      replaceArchivedChannels(target, saved.channels);
+      const next = archiveAfterRemoteChange(
+        saved,
+        { agents: archivedAgentIds(target), channels: archivedChannelIds(target) },
+        archiveMigrated(target),
+      );
+      replaceArchivedAgents(target, next.agents);
+      replaceArchivedChannels(target, next.channels);
     }),
   );
   const archivedAgents = createMemo(() => agentList().filter((agent) => archivedIds().has(agent.id)));

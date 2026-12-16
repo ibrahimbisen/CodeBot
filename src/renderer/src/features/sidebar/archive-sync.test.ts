@@ -1,6 +1,6 @@
 import type { SidebarArchiveSnapshot } from "@codebot/contracts/ipc";
 import { describe, expect, it } from "vitest";
-import { loadArchive } from "./archive-sync";
+import { archiveAfterRemoteChange, loadArchive } from "./archive-sync";
 
 function fake(start: { agents: string[]; channels: string[] }) {
   const state = { agents: new Set(start.agents), channels: new Set(start.channels) };
@@ -49,5 +49,19 @@ describe("loadArchive", () => {
     const saved = await loadArchive(server, { agents: many, channels: new Set() }, false);
     expect(saved.agents).toHaveLength(1201);
     expect(writes).toEqual([500, 500, 201]);
+  });
+});
+
+describe("archiveAfterRemoteChange", () => {
+  const saved = { agents: ["server"], channels: [], updatedAt: "2026-12-16T00:00:00.000Z" };
+  const local = { agents: new Set(["local"]), channels: new Set(["c-local"]) };
+  it("keeps the local ids until they moved to the server", () => {
+    expect(archiveAfterRemoteChange(saved, local, false)).toEqual({
+      agents: ["server", "local"],
+      channels: ["c-local"],
+    });
+  });
+  it("lets the server win after the move", () => {
+    expect(archiveAfterRemoteChange(saved, local, true)).toEqual({ agents: ["server"], channels: [] });
   });
 });
