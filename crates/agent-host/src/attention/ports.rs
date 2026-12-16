@@ -457,11 +457,11 @@ pub mod stand_in {
         thread_id.to_string()
     }
 
-    /// `lockEnforced(store.get(agentId))`: an unknown agent is not sandboxed.
+    /// `lockEnforced(store.get(agentId))`: the level of the agent's project when it has one, else
+    /// `access === "workspace"`. An unknown agent is not sandboxed.
     pub fn workspace_sandboxed(host: &Arc<AgentHost>, agent_id: &str) -> bool {
-        // `lockEnforced`: the level of the agent's project when it has one (RT-WIRE3's project context, not in the host
-        // yet: no project), else `access === "workspace"`.
-        stored_agent(host, agent_id).is_some_and(|agent| agent.get("access").and_then(Value::as_str) == Some("workspace"))
+        stored_agent(host, agent_id)
+            .is_some_and(|agent| crate::engine_routes::workspace::lock_enforced(host, &Value::Object(agent)))
     }
 
     /// `store.get(agentId)` (none while the store is not ready).

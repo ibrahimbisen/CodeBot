@@ -16,10 +16,6 @@ use std::sync::Arc;
 /// `CONTEXT_RESET_ITEM_TYPE`.
 const CONTEXT_RESET_ITEM_TYPE: &str = "context-reset";
 
-fn seam(name: &str) {
-    tracing::debug!(seam = name, "This step has no Rust part yet. CodeBot skips it.");
-}
-
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
@@ -173,7 +169,7 @@ pub async fn clear_agent_context(host: &Arc<AgentHost>, agent_id: &str, queued_r
         })
         .map_err(AgentError::new)??;
     thread_calls::end_thread_context(host, &thread_id).await?;
-    seam("memoryReview.chatCleared");
+    crate::memory_review::chat_cleared(host, agent_id);
     Ok(())
 }
 
@@ -264,7 +260,7 @@ pub async fn delete_agent_history(host: &Arc<AgentHost>, agent_id: &str) -> Agen
     super::emit_agents_changed(host)?;
     crate::pins::messages_deleted(host, agent_id);
     thread_calls::end_thread_context(host, &target_thread).await?;
-    seam("memoryReview.chatCleared");
+    crate::memory_review::chat_cleared(host, agent_id);
     Ok(())
 }
 

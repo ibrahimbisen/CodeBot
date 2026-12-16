@@ -60,14 +60,15 @@ pub fn assert_agent_idle(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<(
     assert_quiet(host, agent_id)
 }
 
-/// `#sourceSignature(agentId)`: the profile signature and the memories (and the routines, none in the host).
+/// `#sourceSignature(agentId)`: the profile signature and the memories and the routines.
 fn source_signature(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<String> {
     let agent = context::require_known_agent(host, agent_id)?;
     let memories = host.memories().with(host, |memories| memories.list_for(agent_id)).map_err(memory_failure)?;
+    let routines = crate::routine_crud::list(host, agent_id)?;
     Ok(json!({
         "agent": crate::store::agent::duplication_profile_signature(&agent),
         "memories": memories,
-        "routines": [],
+        "routines": routines,
     })
     .to_string())
 }

@@ -202,7 +202,7 @@ impl SteerPorts for HostQueuePorts<'_> {
     }
 
     fn config_revision(&mut self, client: &Value) -> Value {
-        read(self.host, "providers.configRevision", vec![json!(client["name"])])
+        read(self.host, "providers.configRevision", vec![json!({ "$client": client["name"] })])
     }
 
     fn serves_client(&mut self, model: &str, provider: &str, revision: &Value) -> bool {

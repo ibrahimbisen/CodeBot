@@ -286,7 +286,7 @@ async fn delete_session_files(host: &Arc<AgentHost>, session: &Value) -> AgentRe
 async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), RemovalFailure> {
     let agent_id = crate::store::agent::id(agent).to_string();
     let thread_id = agent.get("threadId").and_then(Value::as_str).filter(|thread| !thread.is_empty()).map(str::to_string);
-    seam("memoryReview.cancel");
+    crate::memory_review::cancel(host, &agent_id);
     let sessions = provider_sessions(host, thread_id.as_deref())?;
     let recorded: Vec<Value> = sessions
         .iter()
@@ -351,7 +351,7 @@ async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), R
         return Err(AgentError::text("error.agent.deleteIncomplete").into());
     }
     super::close_browser_tabs(host, agent);
-    seam("memoryReview.cancel");
+    crate::memory_review::cancel(host, &agent_id);
     clear_agent_browser_session(host, &agent_id);
     let external_ids: Vec<String> = sessions.iter().map(|session| text(session, "externalSessionId").to_string()).collect();
     host.conversation().with(host, |runtime| runtime.forget_agent(&agent_id)).map_err(AgentError::new)?;

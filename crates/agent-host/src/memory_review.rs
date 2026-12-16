@@ -399,3 +399,15 @@ pub fn forget_thread(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) {
     let steps = with_review(host, |state, _| state.review.forget_thread(agent_id, thread_id));
     run_steps(host, steps);
 }
+
+/// `memoryReview.chatCleared(agentId)`: the last turns before a clear are reviewed.
+pub fn chat_cleared(host: &Arc<AgentHost>, agent_id: &str) {
+    let steps = with_review(host, |state, app| state.review.chat_cleared(app, agent_id));
+    run_steps(host, steps);
+}
+
+/// `memoryReview.cancel(agentId)`: a running review of a deleted agent stops.
+pub fn cancel(host: &Arc<AgentHost>, agent_id: &str) {
+    let steps = with_review(host, |state, _| state.review.cancel(agent_id));
+    run_steps(host, steps);
+}
