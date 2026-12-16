@@ -645,8 +645,8 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
     let computer_use_ready = mcp_servers.iter().any(|server| s(server, "id") == Some(codebot_runtime::tools::net::mcp::COMPUTER_USE_MCP_SERVER_ID));
     let skills = host.services().skills().list_installed(&agent_id).await;
     let access = if workspace_access(&agent) { "workspace" } else { "full" };
-    // `approvalAutomation.autoApproves(agentId)`: the host has no approval automation yet (it approves nothing).
-    let auto_approve = false;
+    // `approvalAutomation.autoApproves(agentId)`: the saved auto-approve setting.
+    let auto_approve = crate::engine_routes::thread_ports::auto_approves(host, &agent_id);
     let permissions = if access == "workspace" { "workspace" } else if auto_approve { "full" } else { "ask" };
     let levels: Vec<&str> = if s(&agent, "provider") != Some("claude") || permissions == "ask" {
         vec!["workspace", "ask", "full"]

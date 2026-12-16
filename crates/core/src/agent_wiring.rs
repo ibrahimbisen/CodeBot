@@ -28,6 +28,18 @@ pub fn connect(host: &AgentHost, context: &Context) {
     let reply = Arc::clone(&prefs);
     set_option_source(host, "replyRule", Arc::new(move |_| value(reply.reply_rule(), "replyRule")));
     let defaults = Arc::clone(&prefs);
+    // `approvalAutomation.autoApproves(agentId)`: the saved "auto-approve" setting, for the agents the store knows.
+    match host.store() {
+        Ok(store) => {
+            let approvals = Arc::clone(&prefs);
+            set_option_source(host, "autoApproves", Arc::new(move |args| {
+                let id = args.first().and_then(Value::as_str).unwrap_or("");
+                let known: Vec<String> = store.list().iter().filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_owned)).collect();
+                Value::Bool(approvals.approval().auto_approves(id, &known).unwrap_or(false))
+            }));
+        }
+        Err(error) => tracing::warn!(%error, "The approval setting has no agent store."),
+    }
     set_option_source(host, "workingStyle", Arc::new(move |_| value(prefs.working_style(), "workingStyle")));
     match host.store() {
         Ok(store) => store.set_agent_defaults_source(Arc::new(move || agent_defaults(&defaults))),
@@ -227,6 +239,11 @@ impl ProviderContext for AppProviderContext {
 
     fn agent_environment(&self) -> Vec<(String, String)> {
         crate::channels::vault::connectors(&self.0).agent_environment(None, GitConfigForm::Parameters)
+    }
+
+    /// `providerEnvironment.resolve(provider)`: the variables of Settings > Providers, read at each provider start.
+    fn provider_environment(&self, provider: &str) -> Vec<(String, String)> {
+        crate::channels::host_admin::host_admin(&self.0).resolve_provider_environment(provider)
     }
 
     /// `credentials.apiKey(provider)`: `providerCredentials.get(provider)`.

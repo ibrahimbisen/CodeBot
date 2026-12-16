@@ -475,9 +475,9 @@ pub mod stand_in {
         false
     }
 
-    /// `approvalAutomation.autoApproves(agentId)`: `NO_APPROVAL_AUTOMATION` approves nothing.
-    pub fn auto_approves(_host: &Arc<AgentHost>, _agent_id: &str) -> bool {
-        false
+    /// `approvalAutomation.autoApproves(agentId)`: the saved setting (the app's `autoApproves` option source).
+    pub fn auto_approves(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+        crate::engine_routes::thread_ports::auto_approves(host, agent_id)
     }
 
     /// `routines.markNeedsAttention(turnId)`: no routine run has this turn.

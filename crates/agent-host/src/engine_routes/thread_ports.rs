@@ -43,6 +43,7 @@ pub struct OptionSources {
 /// - `sectionTeammates` `(agentId)`: the section teammates or null (`AgentService.sectionTeammates`);
 /// - `mcpServers` `(agentId)`, `mcpToolRuntimes` `()`, `mcpProxiedServerIds` `(configs)`, `mcpProxyFingerprint`
 ///   `(configs)`: the MCP part (AGENT-ATTN);
+/// - `autoApproves` `(agentId)`: a boolean (`approvalAutomation.autoApproves(agentId)`, the approval preference);
 /// - `turnLimit` `()`: the chosen turn limit, a number, `"unlimited"` or null (`hostTurnLimits?.turnLimit()`, for the
 ///   drain's `memory.turnLimit`).
 pub const OPTION_SOURCES: &[&str] = &[
@@ -62,6 +63,7 @@ pub const OPTION_SOURCES: &[&str] = &[
     "mcpProxiedServerIds",
     "mcpProxyFingerprint",
     "turnLimit",
+    "autoApproves",
 ];
 
 /// Sets the app value behind an option (one of [`OPTION_SOURCES`]; a later source replaces an earlier one).
@@ -77,6 +79,11 @@ pub fn set_option_source(host: &AgentHost, name: &'static str, source: OptionSou
 fn source(host: &AgentHost, name: &str, args: &[Value]) -> Option<Value> {
     let source = host.engine_routes().options().sources.read().unwrap_or_else(PoisonError::into_inner).get(name).cloned();
     source.map(|source| source(args))
+}
+
+/// `approvalAutomation.autoApproves(agentId)`: the saved setting; false while the app gives no source.
+pub fn auto_approves(host: &AgentHost, agent_id: &str) -> bool {
+    source(host, "autoApproves", &[json!(agent_id)]).and_then(|value| value.as_bool()).unwrap_or(false)
 }
 
 /// The answer of the source of an option, `None` when no source is set.
@@ -281,7 +288,7 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
     }));
     ports.answer(scope, "options.asksFirst", port_now(&weak, move |host, request| {
         // `!approvalAutomation.autoApproves(agentId)` (the app always has its approval automation).
-        Ok(json!(!crate::attention::ports::stand_in::auto_approves(host, &arg_text(request, 0))))
+        Ok(json!(!auto_approves(host, &arg_text(request, 0))))
     }));
     ports.answer(scope, "options.computerUseInputRefused", port_now(&weak, |host, _| {
         Ok(json!(source(host, "computerUseInputRefused", &[]).is_some_and(|value| workspace::truthy(&value))))
