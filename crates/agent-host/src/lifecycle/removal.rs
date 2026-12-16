@@ -350,7 +350,7 @@ async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), R
         }
         return Err(AgentError::text("error.agent.deleteIncomplete").into());
     }
-    super::close_browser_tabs(host, agent);
+    super::close_browser_tabs(host, agent).await;
     crate::memory_review::cancel(host, &agent_id);
     clear_agent_browser_session(host, &agent_id);
     let external_ids: Vec<String> = sessions.iter().map(|session| text(session, "externalSessionId").to_string()).collect();

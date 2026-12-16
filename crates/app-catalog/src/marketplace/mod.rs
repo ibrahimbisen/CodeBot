@@ -286,6 +286,8 @@ pub async fn install(services: &AppServices, input: &Installation) -> Outcome<Va
         }
     }
     let mut created = Vec::new();
+    // An update of an installed agent can fail after some skills have changed: keep a copy to put back.
+    let snapshot = if existing.is_some() { services.skills().snapshot_skills(&agent_id).await.ok() } else { None };
     let outcome = apply_listing(services, input, &detail, existing.as_ref(), &mut agent, &modified, avatar, &mut created).await;
     if let Err(error) = outcome {
         if existing.is_some() {
@@ -294,10 +296,19 @@ pub async fn install(services: &AppServices, input: &Installation) -> Outcome<Va
                 agents.delete_routine(input, json!({ "recordConversationEvent": false }))
             });
             let _ = futures_join(deletes).await;
+            if let Some(token) = &snapshot
+                && let Err(restore) = services.skills().restore_skills(&agent_id, token).await
+            {
+                tracing::warn!(error = %restore.message, "The skills of an agent were not put back after a failed update.");
+                services.skills().discard_skills_snapshot(token).await;
+            }
         } else {
             let _ = agents.delete_agent(&agent_id).await;
         }
         return Err(error);
+    }
+    if let Some(token) = &snapshot {
+        services.skills().discard_skills_snapshot(token).await;
     }
     if existing.is_none() {
         let path = format!("/v1/marketplace/agents/{}/install", encode_uri_component(&text_of(&detail, "id")));

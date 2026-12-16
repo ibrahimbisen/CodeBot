@@ -99,6 +99,16 @@ impl AgentBrowser for AgentPort {
             service.end_agent_control(thread_id, turn_id);
         }
     }
+
+    async fn close_tab(&self, tab_id: &str) -> Result<(), ServiceError> {
+        let Some(service) = self.0.service.get().cloned() else { return Ok(()) };
+        let tab_id = tab_id.to_string();
+        let task = tauri::async_runtime::spawn(async move { service.close(&tab_id).await });
+        match task.await {
+            Ok(result) => result.map_err(|error| ServiceError::new(error.message)),
+            Err(error) => Err(ServiceError::new(error.to_string())),
+        }
+    }
 }
 
 /// Runs the future on the app's runtime and waits for it on this thread (the attention ports are not async). The wait

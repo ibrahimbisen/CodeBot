@@ -38,6 +38,20 @@ pub trait SkillService: Send + Sync {
         not_ready()
     }
 
+    /// Saves the installed skills of an agent (the lock and the skill folders) before a change that may fail. The answer
+    /// is a token for [`restore_skills`](Self::restore_skills) or [`discard_skills_snapshot`](Self::discard_skills_snapshot).
+    async fn snapshot_skills(&self, agent_id: &str) -> Result<String, ServiceError> {
+        not_ready()
+    }
+
+    /// Puts the saved skills back and deletes the snapshot.
+    async fn restore_skills(&self, agent_id: &str, token: &str) -> Result<(), ServiceError> {
+        not_ready()
+    }
+
+    /// Deletes a snapshot that is not needed.
+    async fn discard_skills_snapshot(&self, token: &str) {}
+
     /// `uninstall({ agentId, skillId })`.
     async fn uninstall(&self, agent_id: &str, skill_id: &str) -> Result<(), ServiceError> {
         not_ready()

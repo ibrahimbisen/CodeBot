@@ -96,6 +96,11 @@ pub trait AgentBrowser: Send + Sync {
     fn submit_secret(&self, handle: &str, secret: &str, vault: bool, code: Option<&str>) -> Result<String, String> {
         Err(String::new())
     }
+
+    /// `close(tabId)`: closes one tab. A tab that is not there is not an error.
+    async fn close_tab(&self, tab_id: &str) -> Result<(), ServiceError> {
+        Err(ServiceError::not_ready())
+    }
 }
 
 /// No browser in this process.

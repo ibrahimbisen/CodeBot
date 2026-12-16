@@ -221,7 +221,7 @@ struct AgentToolsMessaging {
 
 /// The folder of the plugin catalog: `<resources>/plugin-catalog` (Electron's `process.resourcesPath`), or the
 /// repository's `resources/plugin-catalog` in a development run.
-fn plugin_catalog_root(context: &Context) -> Option<std::path::PathBuf> {
+pub(super) fn plugin_catalog_root(context: &Context) -> Option<std::path::PathBuf> {
     let bundled = context.resources.as_ref().map(|resources| resources.join("plugin-catalog"));
     let development = (!context.packaged)
         .then(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/plugin-catalog"));

@@ -253,19 +253,25 @@ pub fn set_avatar(host: &Arc<AgentHost>, input: &inputs::SetAgentAvatarInput) ->
 
 /// `AgentRemoval.closeBrowserTabs(agent)`: closes the browser tabs that the agent owns (`ownerAgentId`), or, for a tab
 /// with no owner agent, that its main thread owns (`ownerThreadId`). A tab that does not close is logged, not an
-/// error. The host has no browser yet (`attention::ports::stand_in::list_tabs` lists no tab), so this closes nothing
-/// until the browser host replaces the stand-in.
-pub fn close_browser_tabs(host: &Arc<AgentHost>, agent: &Agent) {
+/// error. The tabs come from the app's browser (`AppServices::browser`); with no browser nothing is open.
+pub async fn close_browser_tabs(host: &Arc<AgentHost>, agent: &Agent) {
     let agent_id = crate::store::agent::id(agent);
     let thread_id = agent.get("threadId").and_then(Value::as_str).filter(|thread| !thread.is_empty());
     let text = |tab: &Value, key: &str| tab.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_string);
-    let owned = crate::attention::ports::stand_in::list_tabs(host).into_iter().filter(|tab| match text(tab, "ownerAgentId") {
-        Some(owner) => owner == agent_id,
-        None => thread_id.is_some_and(|thread| text(tab, "ownerThreadId").as_deref() == Some(thread)),
-    });
-    for _tab in owned {
-        // `browser.close(tab.id)`: no browser host to close it.
-        tracing::warn!(code = "unknown", "Could not close an agent's browser tab.");
+    let browser = host.services().browser();
+    let owned: Vec<String> = browser
+        .list_tabs()
+        .into_iter()
+        .filter(|tab| match text(tab, "ownerAgentId") {
+            Some(owner) => owner == agent_id,
+            None => thread_id.is_some_and(|thread| text(tab, "ownerThreadId").as_deref() == Some(thread)),
+        })
+        .filter_map(|tab| text(&tab, "id"))
+        .collect();
+    for tab_id in owned {
+        if let Err(error) = browser.close_tab(&tab_id).await {
+            tracing::warn!(code = "unknown", error = %error.message, "Could not close an agent's browser tab.");
+        }
     }
 }
 

@@ -846,7 +846,7 @@ pub async fn apply_agent_update(
     if let Some(previous) = previous.as_ref()
         && browser_profile(previous) != browser_profile(&agent)
     {
-        crate::lifecycle::close_browser_tabs(host, &agent);
+        crate::lifecycle::close_browser_tabs(host, &agent).await;
     }
     if moved && (leaving || returning) {
         let reason = if leaving {

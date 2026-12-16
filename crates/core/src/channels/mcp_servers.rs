@@ -12,7 +12,8 @@ use crate::agent_groups::mcp_servers::{McpServers, McpToolRuntimes, TOOL_RUNTIME
 use codebot_bridge::protocol::RpcError;
 use codebot_bridge::server::Call;
 use codebot_mcp::js::JsRecord;
-use codebot_mcp::shapes::{McpToolRuntimes as ShapeRuntimes, Platform, needs_managed_runtime};
+use codebot_catalog::plugins::CatalogPluginServer;
+use codebot_mcp::shapes::{CatalogCommand, CatalogCommandSource, McpToolRuntimes as ShapeRuntimes, Platform, needs_managed_runtime};
 use codebot_provider_admin::admin::ProviderAdmin;
 use codebot_provider_admin::manager::BoxFuture;
 use codebot_runtime::tools::net::mcp::McpServerConfig;
@@ -85,22 +86,60 @@ pub fn mcp_access_store(context: &Context) -> Arc<McpAccessStore> {
     })
 }
 
-/// `providerRuntimes.mcpToolRuntimes()`: the folder of the app's Bun and `npx` as its `bunx`, once Bun is ready. The
-/// catalog apps (`setCatalogNpxApps`) are not known here, so no server is a catalog app (`catalogCommand` answers
-/// `null`).
-fn shape_runtimes(bin_directory: Option<&Path>, bunx: Option<&Path>) -> ShapeRuntimes {
-    let (Some(directory), Some(bunx)) = (bin_directory, bunx) else { return ShapeRuntimes::none() };
+/// `isCatalogNpxApp` of `setCatalogNpxApps`: an `npx` stdio server that matches an app of the plugin catalog.
+fn catalog_npx_app(config: &McpServerConfig, servers: &[CatalogPluginServer], home: &str) -> bool {
+    config.transport == "stdio"
+        && config.command == "npx"
+        && codebot_catalog::plugins::catalog_plugin_slug(
+            &codebot_catalog::plugins::McpServerConfig {
+                name: config.name.clone(),
+                transport: config.transport.clone(),
+                command: config.command.clone(),
+                args: config.args.clone(),
+                url: config.url.clone(),
+            },
+            servers,
+            home,
+        )
+        .is_some()
+}
+
+/// `providerRuntimes.mcpToolRuntimes()`: the folder of the app's Bun and `npx` as its `bunx`, once Bun is ready. A
+/// catalog app (`catalog`) runs with `bunx --bun`, or is `Pending` until Bun is ready.
+fn shape_runtimes(bin_directory: Option<&Path>, bunx: Option<&Path>, catalog: Option<Arc<CatalogApps>>) -> ShapeRuntimes {
+    let bunx_command = bunx.map(|path| path.to_string_lossy().into_owned());
+    let catalog_command: Option<CatalogCommandSource> = catalog.map(|catalog| {
+        let source: CatalogCommandSource = Arc::new(move |config: &McpServerConfig| {
+            if !catalog_npx_app(config, &catalog.servers, &catalog.home) {
+                return None;
+            }
+            Some(match &bunx_command {
+                Some(command) => CatalogCommand::Command { command: command.clone(), args: vec!["--bun".into()] },
+                None => CatalogCommand::Pending,
+            })
+        });
+        source
+    });
+    let (Some(directory), Some(bunx)) = (bin_directory, bunx) else {
+        return ShapeRuntimes { catalog_command, ..ShapeRuntimes::none() };
+    };
     let mut aliases = JsRecord::new();
     aliases.set("npx", &bunx.to_string_lossy());
     ShapeRuntimes {
         bin_directories: vec![directory.to_string_lossy().into_owned()],
         command_aliases: aliases,
-        catalog_command: None,
+        catalog_command,
     }
 }
 
+/// The catalog apps and the home folder that decide which server is a catalog app.
+struct CatalogApps {
+    servers: Vec<CatalogPluginServer>,
+    home: String,
+}
+
 /// The app's tool runtimes (`providerRuntimes` of Electron) as the MCP channels use them.
-struct ProviderToolRuntimes(Arc<ProviderAdmin>);
+struct ProviderToolRuntimes(Arc<ProviderAdmin>, Option<Arc<CatalogApps>>);
 
 impl McpToolRuntimes for ProviderToolRuntimes {
     /// `Effect.runFork(providerRuntimes.ensureToolRuntimes())`.
@@ -113,16 +152,26 @@ impl McpToolRuntimes for ProviderToolRuntimes {
     /// time limit is ignored.
     fn prepare_for_test(&self, config: Value) -> BoxFuture<()> {
         let admin = Arc::clone(&self.0);
+        let catalog = self.1.clone();
         Box::pin(async move {
             let Some(config) = McpServerConfig::from_json(&config) else { return };
             let runtimes = admin.runtimes().tool_runtimes();
-            let tools = shape_runtimes(runtimes.bin_directory.as_deref(), runtimes.bunx.as_deref());
+            let tools = shape_runtimes(runtimes.bin_directory.as_deref(), runtimes.bunx.as_deref(), catalog);
             if !matches!(needs_managed_runtime(&config, &tools, &Platform::current()).await, Ok(true)) {
                 return;
             }
             let _ = tokio::time::timeout(TOOL_RUNTIME_TEST_WAIT, admin.runtimes().ensure_tool_runtimes_ready()).await;
         })
     }
+}
+
+/// The plugin catalog's npx servers, read once.
+fn catalog_apps(context: &Context) -> Arc<CatalogApps> {
+    let servers = super::messaging::plugin_catalog_root(context)
+        .map(|root| codebot_catalog::plugins::load_catalog_plugin_servers(&root))
+        .unwrap_or_default();
+    let home = std::env::home_dir().unwrap_or_default().display().to_string();
+    Arc::new(CatalogApps { servers, home })
 }
 
 pub const RECEIVE_AUTHORIZATION_CODE: &str = "mcp:oauth.receiveAuthorizationCode";
@@ -154,7 +203,7 @@ fn register(registry: &mut Registry, context: &Context) {
     let channels = Arc::new(McpServers::new(
         context.services.clone(),
         mcp_access_store(context),
-        Arc::new(ProviderToolRuntimes(provider_admin(context))),
+        Arc::new(ProviderToolRuntimes(provider_admin(context), Some(catalog_apps(context)))),
         sign_in_relay(context),
     ));
     let services = context.services.clone();
@@ -185,9 +234,9 @@ mod tests {
 
     #[test]
     fn the_tool_runtimes_alias_npx_once_bun_is_ready() {
-        assert!(shape_runtimes(None, None).bin_directories.is_empty());
-        assert!(shape_runtimes(Some(Path::new("/r/bin")), None).command_aliases.get("npx").is_none());
-        let ready = shape_runtimes(Some(Path::new("/r/bin")), Some(Path::new("/r/bin/bunx")));
+        assert!(shape_runtimes(None, None, None).bin_directories.is_empty());
+        assert!(shape_runtimes(Some(Path::new("/r/bin")), None, None).command_aliases.get("npx").is_none());
+        let ready = shape_runtimes(Some(Path::new("/r/bin")), Some(Path::new("/r/bin/bunx")), None);
         assert_eq!(ready.bin_directories, ["/r/bin"]);
         assert_eq!(ready.command_aliases.get("npx"), Some("/r/bin/bunx"));
         assert!(ready.catalog_command.is_none());

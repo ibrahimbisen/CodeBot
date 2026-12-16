@@ -589,6 +589,56 @@ impl Skills {
         Ok(installed.skill)
     }
 
+    /// The lock and the skill folders that an install changes, relative to the workspace.
+    const SNAPSHOT_PATHS: [&'static str; 4] = [".codebot/skills-lock.json", ".agents/skills", ".claude/skills", ".codebot/skills-disabled"];
+
+    /// Copies the lock and the skill folders of an agent to a new temporary folder; the answer is its path.
+    pub async fn snapshot_skills(&self, agent_id: &str) -> Outcome<String> {
+        let agent = self.require_agent(agent_id).await?;
+        blocking(move || -> std::io::Result<String> {
+            let root = std::env::temp_dir().join(format!("codebot-skills-{}", uuid::Uuid::new_v4()));
+            for (index, relative) in Self::SNAPSHOT_PATHS.iter().enumerate() {
+                let from = agent.workspace.join(relative);
+                if from.symlink_metadata().is_ok() {
+                    copy_tree(&from, &root.join(index.to_string()))?;
+                }
+            }
+            std::fs::create_dir_all(&root)?;
+            Ok(root.to_string_lossy().into_owned())
+        })
+        .await?
+        .map_err(|error| services_error(error.into()))
+    }
+
+    /// Puts a snapshot back (`snapshot_skills`), deletes it and refreshes the agent's runtime.
+    pub async fn restore_skills(&self, agent_id: &str, token: &str) -> Outcome<()> {
+        let agent = self.require_agent(agent_id).await?;
+        let root = PathBuf::from(token);
+        let this = self.clone();
+        self.serialize(agent_id, async move {
+            let workspace = agent.workspace.clone();
+            let saved = root.clone();
+            blocking(move || -> std::io::Result<()> {
+                for (index, relative) in Self::SNAPSHOT_PATHS.iter().enumerate() {
+                    let target = workspace.join(relative);
+                    if let Ok(meta) = target.symlink_metadata() {
+                        if meta.is_dir() { std::fs::remove_dir_all(&target)? } else { std::fs::remove_file(&target)? }
+                    }
+                    let source = saved.join(index.to_string());
+                    if source.symlink_metadata().is_ok() {
+                        copy_tree(&source, &target)?;
+                    }
+                }
+                let _ = std::fs::remove_dir_all(&saved);
+                Ok(())
+            })
+            .await?
+            .map_err(|error| services_error(error.into()))?;
+            this.refresh(&agent.id).await
+        })
+        .await
+    }
+
     /// `uninstall(input)`.
     pub async fn uninstall(&self, input: &Removal) -> Outcome<()> {
         let this = self.clone();
@@ -888,6 +938,27 @@ fn learned_bundle(fields: &[(&str, String)], instructions: &str, old: Option<&[u
     codebot_services::skill_source::zip_files(&files, &executable).map_err(services_error)
 }
 
+/// Copies a file, a link or a folder with its content.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    let meta = from.symlink_metadata()?;
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else if meta.file_type().is_symlink() {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
+    } else {
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
 fn revision_number(revision: u64) -> i64 {
     i64::try_from(revision).unwrap_or(i64::MAX)
 }
@@ -908,6 +979,18 @@ impl codebot_app_services::SkillService for Skills {
 
     async fn install_version(&self, agent_id: &str, skill_id: &str, version_id: &str) -> Result<Value, ServiceError> {
         Skills::install_version(self, agent_id, skill_id, version_id, false).await.map_err(to_service_error)
+    }
+
+    async fn snapshot_skills(&self, agent_id: &str) -> Result<String, ServiceError> {
+        Skills::snapshot_skills(self, agent_id).await.map_err(to_service_error)
+    }
+
+    async fn restore_skills(&self, agent_id: &str, token: &str) -> Result<(), ServiceError> {
+        Skills::restore_skills(self, agent_id, token).await.map_err(to_service_error)
+    }
+
+    async fn discard_skills_snapshot(&self, token: &str) {
+        let _ = std::fs::remove_dir_all(token);
     }
 
     async fn uninstall(&self, agent_id: &str, skill_id: &str) -> Result<(), ServiceError> {

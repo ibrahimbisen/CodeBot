@@ -103,8 +103,11 @@ struct HostTags {
 }
 
 impl TagSource for HostTags {
-    fn tab(&self, _tab_id: &str) -> Option<TabInfo> {
-        None
+    fn tab(&self, tab_id: &str) -> Option<TabInfo> {
+        let host = self.host.upgrade()?;
+        let tab = host.services().browser().list_tabs().into_iter().find(|tab| tab.get("id").and_then(Value::as_str) == Some(tab_id))?;
+        let text = |key: &str| tab.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        Some(TabInfo { title: text("title"), url: text("url") })
     }
 
     fn thread(&self, task_id: &str) -> Option<ThreadInfo> {
