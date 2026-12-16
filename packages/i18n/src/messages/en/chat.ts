@@ -299,6 +299,7 @@ export const messages = defineMessages("chat", {
   "chat.file.openAttached": "Open attached file {name}",
   "chat.file.openFailed": "Could not open {name}",
   "chat.file.openFailedDetail": "The file or folder is not there, or no app on this computer opens it.",
+  "chat.file.notFound": "File not found: {path}",
   "chat.reference.kind.agent": "Agent",
   "chat.reference.kind.mcp": "MCP server",
   "chat.reference.kind.plugin": "Plugin",

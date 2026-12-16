@@ -573,7 +573,7 @@ export function createPanelsStore(deps: PanelsStoreDeps) {
             if (fallback) {
               if (conversationOwnerId(deps.props) === ownerAgentId) openFileFromThread(threadId, fallback);
             } else {
-              deps.setComposerError(filePreviewError(error, path), target);
+              showFileOpenError(error, path, target);
               fileTabReadFailed(place);
             }
           };
@@ -584,6 +584,12 @@ export function createPanelsStore(deps: PanelsStoreDeps) {
           void conversationRuntime(deps.props).agent.openSharedFile({ path, action: "reveal" }).catch(showError);
         },
       );
+  }
+
+  // A missing file shows a toast, so that a click on a file link in any chat view gives an answer.
+  function showFileOpenError(error: unknown, path: string, target: ConversationTarget) {
+    if (isMissingFileError(error)) toast.error(t("chat.file.notFound", { path: decodedPath(path) }));
+    else deps.setComposerError(filePreviewError(error, path), target);
   }
 
   function openWorkspaceFile(
@@ -630,7 +636,7 @@ export function createPanelsStore(deps: PanelsStoreDeps) {
               if (next) {
                 if (current()) openFileFromThread(threadId, next);
               } else {
-                deps.setComposerError(filePreviewError(error, path), target);
+                showFileOpenError(error, path, target);
                 fileTabReadFailed(place);
               }
               return;
@@ -990,6 +996,11 @@ export function filePreviewKey(source: SidebarFilePreview["source"]): string {
   if (source.kind === "attachment") return `attachment\u0000${source.attachment.id}`;
   if (source.kind === "shared") return `shared\u0000${source.path}`;
   return `${source.kind}\u0000${source.agentId}\u0000${source.path}`;
+}
+
+function isMissingFileError(error: unknown): boolean {
+  if (error instanceof Error && /\bENOENT\b/u.test(error.message)) return true;
+  return matchingSourceKeys(normalizeMessage(error)).some((key) => MISSING_PATH_KEYS.has(key));
 }
 
 function filePreviewError(error: unknown, path: string): string {
