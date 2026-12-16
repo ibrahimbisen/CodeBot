@@ -26,6 +26,7 @@ export const messages = defineMessages("livePages", {
   "livePages.folder.deleted": "Folder deleted. Its pages are back in Live Pages.",
   "livePages.folder.empty": "This folder is empty",
   "livePages.folder.emptyDetail": "Drag a live page here, or use the folder button on a page.",
+  "livePages.folder.signInFirst": "Sign in to Cloud Sync to use folders.",
   "livePages.incomplete": "Cloud Sync could not list all live pages. Some may be missing here.",
   "livePages.signedOut": "Sign in to Cloud Sync to see your live pages",
   "livePages.signedOutDetail": "The sign-in is in Settings.",

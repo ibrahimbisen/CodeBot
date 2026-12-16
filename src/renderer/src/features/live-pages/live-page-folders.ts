@@ -66,17 +66,18 @@ export function writeLivePageFolders(
   snapshot: LibraryFoldersSnapshot,
   storage: LivePageFolderStorage = window.localStorage,
 ): void {
-  try {
-    const accounts = readAccounts(storage);
-    accounts[account] = {
-      folders: snapshot.folders.map(({ id, name, parentId }) =>
-        parentId === undefined ? { id, name } : { id, name, parentId },
-      ),
-      placement: snapshot.placement,
-    };
-    storage.setItem(LIVE_PAGE_FOLDERS_STORAGE_KEY, JSON.stringify(accounts));
-  } catch {}
+  const accounts = readAccounts(storage);
+  accounts[account] = {
+    folders: snapshot.folders.map(({ id, name, parentId }) =>
+      parentId === undefined ? { id, name } : { id, name, parentId },
+    ),
+    placement: snapshot.placement,
+  };
+  storage.setItem(LIVE_PAGE_FOLDERS_STORAGE_KEY, JSON.stringify(accounts));
 }
+
+/** A folder change with no Cloud Sync account: the folders are kept per account. */
+export class LivePageFoldersSignedOut extends Error {}
 
 export interface LivePageFolders {
   snapshot: () => LibraryFoldersSnapshot;
@@ -96,7 +97,10 @@ export function createLivePageFolders(
 
   function change(action: LibraryFolderAction): boolean {
     const key = untrack(account);
-    if (key === null) return false;
+    if (key === null) {
+      onRefused(new LivePageFoldersSignedOut());
+      return false;
+    }
     try {
       const next = applyLibraryFolderAction(untrack(snapshot), action, ownedContext);
       writeLivePageFolders(key, next);

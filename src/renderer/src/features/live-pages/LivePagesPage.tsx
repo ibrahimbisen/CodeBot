@@ -6,7 +6,7 @@ import { useSettings } from "../settings/settings-context";
 import { useWindowPage } from "../window/window-page-context";
 import { LivePagesList } from "./LivePagesList";
 import { LivePageView } from "./LivePageView";
-import { createLivePageFolders } from "./live-page-folders";
+import { createLivePageFolders, LivePageFoldersSignedOut } from "./live-page-folders";
 import { createLivePagesController } from "./live-pages-controller";
 import { livePagesPort } from "./live-pages-port";
 import type { LivePageQuery } from "./live-pages-view";
@@ -19,7 +19,11 @@ export function LivePagesPage() {
     actionToast.error(errorMessage(error, t("livePages.refreshFailed"))),
   );
   const folders = createLivePageFolders(pages.accountKey, (error) =>
-    actionToast.error(errorMessage(error, t("files.folder.changeFailed"))),
+    actionToast.error(
+      error instanceof LivePageFoldersSignedOut
+        ? t("livePages.folder.signInFirst")
+        : errorMessage(error, t("files.folder.changeFailed")),
+    ),
   );
   const [query, setQuery] = createStore<LivePageQuery>({ search: "", filter: "all", sort: "newest", folder: null });
   const [activePath, setActivePath] = createSignal<string | null>(null);
