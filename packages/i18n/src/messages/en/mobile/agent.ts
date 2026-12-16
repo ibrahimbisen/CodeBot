@@ -586,6 +586,8 @@ export const messages = defineMessages("mobile.agent", {
   "mobile.agent.sectionForm.unavailable": "This folder is unavailable. Reconnect to the server or close this form.",
   "mobile.agent.hidden.title": "Hidden chats",
   "mobile.agent.hidden.group.title": "Hidden",
+  "mobile.agent.archived.group.title": "Archived",
+  "mobile.agent.archived.group.label": { one: "Archived, {count} agent", other: "Archived, {count} agents" },
   "mobile.agent.hidden.group.count": { one: "({count})", other: "({count})" },
   "mobile.agent.hidden.group.label": { one: "Hidden, {count} agent", other: "Hidden, {count} agents" },
   "mobile.agent.hidden.body": "Hidden chats keep working. They're just not shown on the home screen.",

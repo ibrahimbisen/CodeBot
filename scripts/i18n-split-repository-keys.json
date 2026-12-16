@@ -451,6 +451,8 @@
   "mobile.agent.appearance.styleFlat",
   "mobile.agent.appearance.styleHeading",
   "mobile.agent.appearance.stylePlush",
+  "mobile.agent.archived.group.label",
+  "mobile.agent.archived.group.title",
   "mobile.agent.backupModels.add",
   "mobile.agent.backupModels.ask",
   "mobile.agent.backupModels.empty",
