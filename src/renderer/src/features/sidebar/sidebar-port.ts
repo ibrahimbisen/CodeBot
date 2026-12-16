@@ -10,6 +10,8 @@ export interface SidebarPort {
     | "seedSidebarPins"
     | "getSidebarPlacements"
     | "setSidebarPlacements"
+    | "getSidebarArchive"
+    | "setSidebarArchive"
   >;
   storage: Pick<CodeBotDesktopApi["storage"], "getDisk" | "getMachineMetrics">;
   hostAdmin: Pick<CodeBotDesktopApi["hostAdmin"], "getMachineAlerts">;

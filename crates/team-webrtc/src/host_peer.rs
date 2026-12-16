@@ -393,8 +393,13 @@ fn event_options(capabilities: &IndexSet<String>) -> EventOptions {
 /// The v2 event frame of a local Team API event for this peer (the `message` listener of `#connectLocalEvents`).
 fn encode_event(capabilities: &IndexSet<String>, sequence: u64, text: &str) -> Result<String, String> {
     let event: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    let channel = codebot_team::events::optional_team_event(&event, has(capabilities, AGENT_TASK_UI_BLOCKS_CAPABILITY))
-        .map_err(|error| error.to_string())?;
+    // The project events go to a peer that has `projects-v1` (the host chose the sockets), so the phone sees a project
+    // change at once.
+    let channel = match codebot_team::events::projects_event(&event).map_err(|error| error.to_string())? {
+        Some(projects) => Some(projects),
+        None => codebot_team::events::optional_team_event(&event, has(capabilities, AGENT_TASK_UI_BLOCKS_CAPABILITY))
+            .map_err(|error| error.to_string())?,
+    };
     let value = match channel {
         Some(channel) => {
             let frame = json!({ "version": 2, "type": "event", "sequence": sequence, "payload": channel });

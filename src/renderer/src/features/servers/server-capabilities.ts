@@ -150,6 +150,7 @@ export function serverSupportsCapability(
       capability === "agent-notification-levels-v1" ||
       capability === "sidebar-pins-v1" ||
       capability === "sidebar-placements-v1" ||
+      capability === "sidebar-archive-v1" ||
       capability === "agent-new-chat-v1" ||
       capability === "agent-folders-v1" ||
       capability === "agent-fast-mode-v1" ||

@@ -82,6 +82,7 @@ import {
   saveRemoteWorkspaceFrame,
 } from "../servers/remote-workspace-frame";
 import { followsServerUpdate } from "../servers/server-update-flow";
+import { receiveArchive } from "../sidebar/archive-events";
 import { receivePlacements } from "../sidebar/placement-events";
 import { createSidebarPreferences } from "../sidebar/sidebar-preferences";
 import { defaultSidebarLayout } from "../sidebar/sidebar-sections";
@@ -720,6 +721,8 @@ export function createWebWorkspace(
             draft.agentColors = event.agents;
           });
         if (event.type === "chat-colors-changed") receiveChatColors({ agents: event.agents, members: event.members });
+        if (event.type === "sidebar-archive-changed")
+          receiveArchive(undefined, { agents: event.agents, channels: event.channels, updatedAt: event.updatedAt });
         if (event.type === "sidebar-placements-changed")
           receivePlacements(undefined, { placements: event.placements, updatedAt: event.updatedAt });
         if (event.type === "sidebar-pins-changed")

@@ -19,6 +19,8 @@ pub const LEVELS_CAPABILITY: &str = "agent-notification-levels-v1";
 pub const PINS_CAPABILITY: &str = "sidebar-pins-v1";
 /// The places of projects and folders in the sidebar, per member.
 pub const PLACEMENTS_CAPABILITY: &str = "sidebar-placements-v1";
+/// The archived agents and channels, per member.
+pub const ARCHIVE_CAPABILITY: &str = "sidebar-archive-v1";
 /// `SIDEBAR_FOLDERS_CAPABILITY`.
 pub const FOLDERS_CAPABILITY: &str = "sidebar-folders-v1";
 
@@ -32,6 +34,8 @@ const PINS_SET: &str = "/v1/sidebar-pins/set";
 const PINS_SEED: &str = "/v1/sidebar-pins/seed";
 const PLACEMENTS_READ: &str = "/v1/sidebar-placements";
 const PLACEMENTS_SET: &str = "/v1/sidebar-placements/set";
+const ARCHIVE_READ: &str = "/v1/sidebar-archive";
+const ARCHIVE_SET: &str = "/v1/sidebar-archive/set";
 const FOLDERS_READ: &str = "/v1/sidebar-folders";
 const FOLDERS_ACTIONS: &str = "/v1/sidebar-folders/actions";
 /// `SERVER_NOTIFICATION_LEVELS`.
@@ -199,6 +203,47 @@ pub async fn route_sidebar_placements(
         let mut event = json!({ "type": "sidebar-placements-changed" });
         merge(&mut event, &saved);
         events(EventTarget::Member { member_id: request.member.id.as_str(), capability: PLACEMENTS_CAPABILITY }, &event);
+    }
+    Ok(Some(RouteAnswer::Json(200, saved)))
+}
+
+/// The archived agents and channels that each member keeps (`sidebar-archive-v1`).
+pub async fn route_sidebar_archive(
+    request: &RouteRequest<'_>,
+    prefs: Option<&Arc<dyn TeamMemberPrefs>>,
+    events: Option<&TeamEvents>,
+) -> Result<Option<RouteAnswer>, HttpError> {
+    let path = request.path;
+    if request.method != "POST" || ![ARCHIVE_READ, ARCHIVE_SET].contains(&path) {
+        return Ok(None);
+    }
+    let Some(prefs) = prefs.filter(|_| request.has(ARCHIVE_CAPABILITY)) else {
+        return Err(HttpError::new(
+            400,
+            "This server cannot keep your archived agents and channels. Update CodeBot on the computer that runs it.",
+        ));
+    };
+    let body = request.body()?;
+    let member_id = request.member.id.as_str();
+    let answer = if path == ARCHIVE_READ {
+        if !body.is_empty() {
+            return Err(HttpError::new(400, "Invalid sidebar archive request."));
+        }
+        prefs.archive(member_id).await
+    } else {
+        prefs.set_archive(member_id, Value::Object(body)).await
+    };
+    let saved = answer.map_err(|failure| match failure {
+        ServiceFailure::Input(message) => HttpError::new(400, message),
+        other => http(other),
+    })?;
+    // Each device of the member keeps the same list, so every device hears it.
+    if path == ARCHIVE_SET
+        && let Some(events) = events
+    {
+        let mut event = json!({ "type": "sidebar-archive-changed" });
+        merge(&mut event, &saved);
+        events(EventTarget::Member { member_id, capability: ARCHIVE_CAPABILITY }, &event);
     }
     Ok(Some(RouteAnswer::Json(200, saved)))
 }

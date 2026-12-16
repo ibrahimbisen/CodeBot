@@ -749,6 +749,16 @@ fn is_sidebar_placements(placements: V, updated_at: V) -> bool {
     places_ok && (is_null(updated_at) || string(updated_at).is_some_and(|s| !s.is_empty() && utf16_len(s) <= 64 && jsdate::parse(s).is_some()))
 }
 
+/// The archived agents and channels of one member (`isSidebarArchiveSnapshot`): at most 5000 ids each.
+fn is_sidebar_archive(agents: V, channels: V, updated_at: V) -> bool {
+    let ids_ok = |value: V| {
+        value.and_then(Value::as_array).is_some_and(|ids| ids.len() <= 5_000 && ids.iter().all(|id| ident(Some(id))))
+    };
+    ids_ok(agents)
+        && ids_ok(channels)
+        && (is_null(updated_at) || string(updated_at).is_some_and(|s| !s.is_empty() && utf16_len(s) <= 64 && jsdate::parse(s).is_some()))
+}
+
 // ---- isAgentEvent -----------------------------------------------------------------------------------------------------
 
 /// `isAgentEvent`.
@@ -774,6 +784,7 @@ pub fn is_agent_event(value: &Value) -> bool {
         "chat-colors-changed" => color_entries(get("agents"), 1_000, "agentId") && color_entries(get("members"), 100, "memberId"),
         "agent-notification-levels-changed" => is_notification_levels(get("server"), get("agents")),
         "sidebar-pins-changed" => is_sidebar_pins(get("items"), get("updatedAt")),
+        "sidebar-archive-changed" => is_sidebar_archive(get("agents"), get("channels"), get("updatedAt")),
         "sidebar-placements-changed" => is_sidebar_placements(get("placements"), get("updatedAt")),
         "agent-access-changed" => is_safe_count(get("revision")),
         "conversation" => is_conversation_snapshot(get("snapshot")),

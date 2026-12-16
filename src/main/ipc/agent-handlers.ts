@@ -36,6 +36,7 @@ import {
   parseSetAgentHiddenInput,
   parseSetAgentNotificationLevelInput,
   parseSetAgentSessionSetting,
+  parseSetSidebarArchiveInput,
   parseSetSidebarPinsInput,
   parseSetSidebarPlacementsInput,
   parseUpdateAgentGoal,
@@ -192,6 +193,10 @@ import {
   SIDE_QUESTION_THREADS_CAPABILITY,
 } from "@codebot/contracts/team-protocol/side-question-v1";
 import {
+  SIDEBAR_ARCHIVE_CAPABILITY,
+  SIDEBAR_ARCHIVE_ROUTES,
+} from "@codebot/contracts/team-protocol/sidebar-archive-v1";
+import {
   SIDEBAR_FOLDERS_CAPABILITY,
   SIDEBAR_FOLDERS_ROUTES,
 } from "@codebot/contracts/team-protocol/sidebar-folders-v1";
@@ -242,6 +247,7 @@ import {
   decodeRemoteTaskReadState,
   decodeRemoteTaskReadStates,
   decodeRemoteTaskWindow,
+  decodeSidebarArchiveFromHost,
   decodeSidebarLayoutSnapshot,
   decodeSidebarPinsFromHost,
   decodeSidebarPlacementsFromHost,
@@ -391,6 +397,13 @@ export function agentIpcHandlers({
       throw new Error("This server cannot keep where you put projects and folders.");
     return runCauseEffect(
       remoteServers.request(serverId, path, decodeSidebarPlacementsFromHost, { method: "POST", body }),
+    );
+  };
+  const requestSidebarArchive = (serverId: string, path: string, body: object) => {
+    if (!remoteServers.supportsCapability(serverId, SIDEBAR_ARCHIVE_CAPABILITY))
+      throw new Error("This server cannot keep your archived agents and channels.");
+    return runCauseEffect(
+      remoteServers.request(serverId, path, decodeSidebarArchiveFromHost, { method: "POST", body }),
     );
   };
   const saveRemoteSidebarPins = (serverId: string, path: string, body: SetSidebarPinsInput) => {
@@ -821,6 +834,16 @@ export function agentIpcHandlers({
         remote: (input, serverId) => saveRemoteSidebarPins(serverId, SIDEBAR_PINS_ROUTES.seed, input),
       }),
       // The old Electron backend does not keep the places of projects (only the Tauri app does); another server does.
+      getSidebarArchive: scopedQueryHandler({
+        local: () => ({ agents: [], channels: [], updatedAt: null }),
+        remote: (serverId) => requestSidebarArchive(serverId, SIDEBAR_ARCHIVE_ROUTES.read, {}),
+      }),
+      setSidebarArchive: scopedHandler(parseSetSidebarArchiveInput, {
+        local: () => {
+          throw new Error("The old backend does not keep the archive.");
+        },
+        remote: (input, serverId) => requestSidebarArchive(serverId, SIDEBAR_ARCHIVE_ROUTES.set, input),
+      }),
       getSidebarPlacements: scopedQueryHandler({
         local: () => ({ placements: {}, updatedAt: null }),
         remote: (serverId) => requestSidebarPlacements(serverId, SIDEBAR_PLACEMENTS_ROUTES.read, {}),

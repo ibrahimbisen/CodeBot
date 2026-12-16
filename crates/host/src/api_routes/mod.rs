@@ -721,6 +721,9 @@ impl RouteServices {
         if let Some(answer) = member_prefs::route_sidebar_placements(request, prefs, events).await? {
             return Ok(Some(answer));
         }
+        if let Some(answer) = member_prefs::route_sidebar_archive(request, prefs, events).await? {
+            return Ok(Some(answer));
+        }
         if let Some(answer) = threads::route_threads(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }

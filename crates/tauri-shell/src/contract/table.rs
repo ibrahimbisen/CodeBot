@@ -209,6 +209,8 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "agent:set-memory-inclusion", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:set-message-pinned", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:set-message-reaction", kind: Request, scope: Some(Payload) },
+    Endpoint { channel: "agent:sidebar-archive:get", kind: Request, scope: Some(Empty) },
+    Endpoint { channel: "agent:sidebar-archive:set", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:sidebar-pins:get", kind: Request, scope: Some(Empty) },
     Endpoint { channel: "agent:sidebar-pins:seed", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:sidebar-pins:set", kind: Request, scope: Some(Payload) },

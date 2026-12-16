@@ -551,6 +551,48 @@ impl TeamMemberPrefs for MemberPrefs {
         })
     }
 
+    fn archive<'a>(&'a self, member_id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let key = member_id.to_string();
+            let answer = self
+                .host
+                .run(move |host| async move {
+                    codebot_agent_host::admin::with_archive(&host, |archive| Ok(archive.snapshot(&key)))
+                })
+                .await;
+            match answer {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) | Err(error) => Err(ServiceFailure::Failed(error.message)),
+            }
+        })
+    }
+
+    fn set_archive<'a>(&'a self, member_id: &'a str, body: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            use codebot_agent_host::admin::sidebar_archive::{OWNER_KEY, parse_set_sidebar_archive_input};
+            let changes = parse_set_sidebar_archive_input(&body).map_err(|error| ServiceFailure::Input(error.message))?;
+            let key = member_id.to_string();
+            let answer = self
+                .host
+                .run(move |host| async move {
+                    let saved = codebot_agent_host::admin::with_archive(&host, |archive| {
+                        archive.apply(&key, &changes)?;
+                        Ok(archive.snapshot(&key))
+                    })?;
+                    // The owner's window on this computer shares the `owner` key with the owner's other devices.
+                    if key == OWNER_KEY {
+                        host.forward_agent_event(codebot_agent_host::admin::archive_event(&saved));
+                    }
+                    Ok(saved)
+                })
+                .await;
+            match answer {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) | Err(error) => Err(ServiceFailure::Failed(error.message)),
+            }
+        })
+    }
+
     fn set_placements<'a>(
         &'a self,
         member_id: &'a str,

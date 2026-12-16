@@ -108,3 +108,35 @@ fn phone_velm_requests_decode() {
     let boards = route_codec("/v1/velm/boards").unwrap();
     assert!(boards.decode_response(200, &json!({ "state": "running", "boards": [], "spaces": [] })).is_ok());
 }
+
+/// The sidebar archive routes (the phone reads them) must pass the wire decoder; before the table had them, the host
+/// refused them as "Invalid Team protocol v1 HTTP request.".
+#[test]
+fn sidebar_archive_requests_and_events_decode() {
+    use serde_json::json;
+    for (path, body) in [
+        ("/v1/sidebar-archive", json!({})),
+        (
+            "/v1/sidebar-archive/set",
+            json!({ "changes": [{ "kind": "agent", "id": "a1", "archived": true }, { "kind": "channel", "id": "c1", "archived": false }] }),
+        ),
+    ] {
+        let codec = route_codec(path).unwrap_or_else(|| panic!("{path}: no ported codec"));
+        assert_eq!(codec.decode_request(&body).unwrap_or_else(|e| panic!("{path}: {e}")), body, "{path}");
+    }
+    let set = route_codec("/v1/sidebar-archive/set").unwrap();
+    assert!(set.decode_request(&json!({ "changes": [{ "kind": "team", "id": "a1", "archived": true }] })).is_err());
+    assert!(set.decode_request(&json!({ "changes": [], "extra": 1 })).is_err());
+    let read = route_codec("/v1/sidebar-archive").unwrap();
+    let snapshot = json!({ "agents": ["a1"], "channels": [], "updatedAt": "2026-12-16T10:00:00.000Z" });
+    assert_eq!(read.decode_response(200, &snapshot).unwrap(), snapshot);
+    assert!(read.decode_response(200, &json!({ "agents": [1], "channels": [], "updatedAt": null })).is_err());
+
+    // The change event reaches a peer, and so does a project event.
+    let event = json!({ "type": "sidebar-archive-changed", "agents": ["a1"], "channels": [], "updatedAt": null });
+    assert_eq!(codebot_team::events::optional_team_event(&event, false).unwrap(), Some(event));
+    let projects = json!({ "type": "projects-changed", "projectId": null, "projects": [] });
+    assert_eq!(codebot_team::events::projects_event(&projects).unwrap(), Some(projects.clone()));
+    assert_eq!(codebot_team::events::optional_team_event(&projects, false).unwrap(), None);
+    assert!(codebot_team::events::projects_event(&json!({ "type": "projects-changed", "projects": "x" })).is_err());
+}

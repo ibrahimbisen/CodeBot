@@ -38,6 +38,16 @@ export function createArchivedChatIds(storagePrefix: string) {
     } catch {}
   };
 
+  /** The server sent the whole list: it replaces the list of this computer (and its saved copy). */
+  const replace = (serverId: string, chatIds: readonly string[]): void => {
+    const next = chatIds.length > 0 ? new Set(chatIds) : NO_IDS;
+    archivedByServer.set(serverId, next);
+    setArchivedRevision((revision) => revision + 1);
+    try {
+      window.localStorage.setItem(storageKey(serverId), JSON.stringify([...next]));
+    } catch {}
+  };
+
   const readStorage = (event: StorageEvent): void => {
     if (event.key !== null && !event.key.startsWith(storagePrefix)) return;
     archivedByServer.clear();
@@ -51,5 +61,5 @@ export function createArchivedChatIds(storagePrefix: string) {
     });
   }
 
-  return { ids, setArchived };
+  return { ids, setArchived, replace };
 }

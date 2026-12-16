@@ -160,6 +160,7 @@ const PASSIVE_ROUTES: &[&str] = &[
     "/v1/routine-pause-reasons",
     "/v1/routine-run-places",
     "/v1/routines-once/list",
+    "/v1/sidebar-archive",
     "/v1/sidebar-folders",
     "/v1/sidebar-pins",
     "/v1/sidebar-placements",

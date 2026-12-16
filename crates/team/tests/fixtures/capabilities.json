@@ -1664,6 +1664,11 @@
    "name": "sidebar-placements-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "sidebar-archive-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3363,7 +3368,8 @@
     "project-scaffold-v1",
     "live-pages-v1",
     "velm-v1",
-    "sidebar-placements-v1"
+    "sidebar-placements-v1",
+    "sidebar-archive-v1"
    ]
   },
   {
@@ -3702,7 +3708,8 @@
     "project-scaffold-v1",
     "live-pages-v1",
     "velm-v1",
-    "sidebar-placements-v1"
+    "sidebar-placements-v1",
+    "sidebar-archive-v1"
    ]
   },
   {
@@ -4041,7 +4048,8 @@
     "project-scaffold-v1",
     "live-pages-v1",
     "velm-v1",
-    "sidebar-placements-v1"
+    "sidebar-placements-v1",
+    "sidebar-archive-v1"
    ]
   },
   {
@@ -4380,7 +4388,8 @@
     "project-scaffold-v1",
     "live-pages-v1",
     "velm-v1",
-    "sidebar-placements-v1"
+    "sidebar-placements-v1",
+    "sidebar-archive-v1"
    ]
   }
  ],
@@ -4499,6 +4508,7 @@
     "project-provider-use-v1",
     "leftover-limits-v1",
     "live-pages-v1",
+    "sidebar-archive-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4665,6 +4675,7 @@
     "project-provider-use-v1",
     "leftover-limits-v1",
     "live-pages-v1",
+    "sidebar-archive-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4831,6 +4842,7 @@
     "project-provider-use-v1",
     "leftover-limits-v1",
     "live-pages-v1",
+    "sidebar-archive-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5039,6 +5051,7 @@
     "project-provider-use-v1",
     "leftover-limits-v1",
     "live-pages-v1",
+    "sidebar-archive-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5154,6 +5167,7 @@
     "project-provider-use-v1",
     "leftover-limits-v1",
     "live-pages-v1",
+    "sidebar-archive-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]
@@ -5272,6 +5286,7 @@
     "project-provider-use-v1",
     "leftover-limits-v1",
     "live-pages-v1",
+    "sidebar-archive-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5387,6 +5402,7 @@
     "project-provider-use-v1",
     "leftover-limits-v1",
     "live-pages-v1",
+    "sidebar-archive-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]

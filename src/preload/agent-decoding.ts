@@ -41,6 +41,7 @@ import {
   isRoutineRun,
   isRuntimePrompt,
   isSharedTable,
+  isSidebarArchiveSnapshot,
   isSidebarLayoutSnapshot,
   isSidebarPinsSnapshot,
   isSidebarPlacementsSnapshot,
@@ -50,6 +51,7 @@ import {
   type ProviderUsageResetOutcome,
   type ProviderUsageResets,
   type SharedTable,
+  type SidebarArchiveSnapshot,
   type SidebarLayoutSnapshot,
   type SidebarPinsSnapshot,
   type SidebarPlacementsSnapshot,
@@ -246,6 +248,11 @@ export function decodeHiddenAgentsFromMain(value: unknown): HiddenAgentsSnapshot
 
 export function decodeSidebarPinsFromMain(value: unknown): SidebarPinsSnapshot {
   if (!isSidebarPinsSnapshot(value)) throw new Error("Invalid pinned chats response.");
+  return value;
+}
+
+export function decodeSidebarArchiveFromMain(value: unknown): SidebarArchiveSnapshot {
+  if (!isSidebarArchiveSnapshot(value)) throw new Error("Invalid sidebar archive response.");
   return value;
 }
 

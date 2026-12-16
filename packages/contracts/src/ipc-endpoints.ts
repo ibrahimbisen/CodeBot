@@ -684,6 +684,7 @@ import type {
 } from "./ipc-routines";
 import type { ServerAuditLog } from "./ipc-server-audit";
 import type { DeleteSharedTableInput, SharedTable } from "./ipc-shared-tables";
+import type { SetSidebarArchiveInput, SidebarArchiveSnapshot } from "./ipc-sidebar-archive";
 import type { SidebarLayoutAction, SidebarLayoutSnapshot } from "./ipc-sidebar-layout";
 import type { SetSidebarPinsInput, SidebarPinsSnapshot } from "./ipc-sidebar-pins";
 import type { SetSidebarPlacementsInput, SidebarPlacementsSnapshot } from "./ipc-sidebar-placements";
@@ -1753,6 +1754,8 @@ export const IPC_ENDPOINTS = {
     getSidebarPins: scopedQuery<SidebarPinsSnapshot>()("agent:sidebar-pins:get"),
     setSidebarPins: scopedRequest<SetSidebarPinsInput, SidebarPinsSnapshot>()("agent:sidebar-pins:set"),
     seedSidebarPins: scopedRequest<SetSidebarPinsInput, SidebarPinsSnapshot>()("agent:sidebar-pins:seed"),
+    getSidebarArchive: scopedQuery<SidebarArchiveSnapshot>()("agent:sidebar-archive:get"),
+    setSidebarArchive: scopedRequest<SetSidebarArchiveInput, SidebarArchiveSnapshot>()("agent:sidebar-archive:set"),
     getSidebarPlacements: scopedQuery<SidebarPlacementsSnapshot>()("agent:sidebar-placements:get"),
     setSidebarPlacements: scopedRequest<SetSidebarPlacementsInput, SidebarPlacementsSnapshot>()(
       "agent:sidebar-placements:set",

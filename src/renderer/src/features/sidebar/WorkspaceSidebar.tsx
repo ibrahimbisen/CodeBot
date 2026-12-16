@@ -8,6 +8,7 @@ import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@codebot/contracts/team-pr
 import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "@codebot/contracts/team-protocol/conversation-unread-from-v1";
 import { AGENT_HIDDEN_CAPABILITY } from "@codebot/contracts/team-protocol/current";
 import { PROJECT_AGENT_PLACEMENT_CAPABILITY } from "@codebot/contracts/team-protocol/projects-v1";
+import { SIDEBAR_ARCHIVE_CAPABILITY } from "@codebot/contracts/team-protocol/sidebar-archive-v1";
 import { SIDEBAR_PLACEMENTS_CAPABILITY } from "@codebot/contracts/team-protocol/sidebar-placements-v1";
 import { BriefcaseBusiness, MessageCirclePlus, Settings, Trash2 } from "@codebot/ui";
 import { MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
@@ -48,8 +49,10 @@ import { useSettings } from "../settings/settings-context";
 import { usePresence } from "../team/team-context";
 import { SidebarUpdateIsland } from "../updates/SidebarUpdateIsland";
 import { useWindowPage } from "../window/window-page-context";
-import { archivedAgentIds, setAgentArchived } from "./archived-agents";
-import { archivedChannelIds, setChannelArchived } from "./archived-channels";
+import { onArchiveChanged } from "./archive-events";
+import { type ArchiveServer, loadArchive } from "./archive-sync";
+import { archivedAgentIds, replaceArchivedAgents, setAgentArchived } from "./archived-agents";
+import { archivedChannelIds, replaceArchivedChannels, setChannelArchived } from "./archived-channels";
 import { DevWorktreeLabel } from "./DevWorktreeLabel";
 import { onPlacementsChanged } from "./placement-events";
 import {
@@ -178,7 +181,55 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     }
   };
   const archivedIds = () => archivedAgentIds(activeServerId());
-  const setArchived = (agentId: string, archived: boolean) => setAgentArchived(activeServerId(), agentId, archived);
+  /** The server keeps the archive per person (the phone shows it too). This computer keeps a copy as a fallback. */
+  const archiveOnServer = () => activeServerSupportsCapability(SIDEBAR_ARCHIVE_CAPABILITY);
+  const archiveServer = (serverId: string): ArchiveServer => ({
+    read: () => sidebarPort().agent.getSidebarArchive(serverId),
+    write: (input) => sidebarPort().agent.setSidebarArchive(input, serverId),
+  });
+  const saveArchiveChange = (kind: "agent" | "channel", id: string, archived: boolean) => {
+    if (!archiveOnServer()) return;
+    void archiveServer(activeServerId())
+      .write({ changes: [{ kind, id, archived }] })
+      .catch(() => undefined);
+  };
+  const setArchived = (agentId: string, archived: boolean) => {
+    setAgentArchived(activeServerId(), agentId, archived);
+    saveArchiveChange("agent", agentId, archived);
+  };
+  const migratedKey = (serverId: string) => `codebot:archive-on-server:${serverId}`;
+  createEffect(activeServerId, (serverId) => {
+    if (!archiveOnServer()) return;
+    const migrated = (() => {
+      try {
+        return window.localStorage.getItem(migratedKey(serverId)) === "1";
+      } catch {
+        return false;
+      }
+    })();
+    void loadArchive(
+      archiveServer(serverId),
+      { agents: archivedAgentIds(serverId), channels: archivedChannelIds(serverId) },
+      migrated,
+    )
+      .then((saved) => {
+        replaceArchivedAgents(serverId, saved.agents);
+        replaceArchivedChannels(serverId, saved.channels);
+        try {
+          window.localStorage.setItem(migratedKey(serverId), "1");
+        } catch {}
+      })
+      .catch(() => undefined);
+  });
+  // Another device of this person archived or restored a chat: show it here at once.
+  onSettled(() =>
+    onArchiveChanged((serverId, saved) => {
+      const target = serverId ?? activeServerId();
+      if (!archiveOnServer() || target !== activeServerId()) return;
+      replaceArchivedAgents(target, saved.agents);
+      replaceArchivedChannels(target, saved.channels);
+    }),
+  );
   const archivedAgents = createMemo(() => agentList().filter((agent) => archivedIds().has(agent.id)));
   const writeLocalPlacements = (next: ProjectFolderPlacements) => {
     try {
@@ -380,8 +431,10 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
           ? channels.state.channels
           : [];
   const archivedChannelIdSet = () => archivedChannelIds(activeServerId());
-  const setChannelArchivedHere = (channelId: string, archived: boolean) =>
+  const setChannelArchivedHere = (channelId: string, archived: boolean) => {
     setChannelArchived(activeServerId(), channelId, archived);
+    saveArchiveChange("channel", channelId, archived);
+  };
   const visibleChannels = createMemo(() =>
     sidebarChannels().filter((channel) => !channel.archived && !archivedChannelIdSet().has(channel.id)),
   );

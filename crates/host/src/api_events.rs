@@ -310,6 +310,19 @@ impl Inner {
         if kind == "crm-changed" {
             return;
         }
+        // The archive of one member goes only to that member's devices, as a route event (not through the adapters).
+        if kind == "sidebar-archive-changed" {
+            if let Some(member_id) = member_id {
+                self.send_route_event(
+                    &crate::api_routes::app_calls::EventTarget::Member {
+                        member_id,
+                        capability: crate::api_routes::member_prefs::ARCHIVE_CAPABILITY,
+                    },
+                    event,
+                );
+            }
+            return;
+        }
         let conversation =
             matches!(kind, "conversation" | "agent-task-conversation" | "agent-task-conversation-delta");
         let views: std::collections::HashMap<String, Option<Value>> = self

@@ -27,6 +27,8 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:sidebar-pins:seed",
     "agent:sidebar-placements:get",
     "agent:sidebar-placements:set",
+    "agent:sidebar-archive:get",
+    "agent:sidebar-archive:set",
     "agent:hidden:list",
     "agent:hidden:set",
     "agent:notification-levels:list",
@@ -129,6 +131,7 @@ pub mod capability {
     pub const SIDEBAR_FOLDERS: &str = "sidebar-folders-v1";
     pub const SIDEBAR_PINS: &str = "sidebar-pins-v1";
     pub const SIDEBAR_PLACEMENTS: &str = "sidebar-placements-v1";
+    pub const SIDEBAR_ARCHIVE: &str = "sidebar-archive-v1";
     pub const AGENT_HIDDEN: &str = "agent-hidden-v1";
     pub const AGENT_WAITS: &str = "agent-waits-v1";
     pub const AGENT_TASKS: &str = "agent-tasks-v1";
@@ -161,6 +164,8 @@ pub mod route {
     pub const SIDEBAR_PINS_SEED: &str = "/v1/sidebar-pins/seed";
     pub const SIDEBAR_PLACEMENTS: &str = "/v1/sidebar-placements";
     pub const SIDEBAR_PLACEMENTS_SET: &str = "/v1/sidebar-placements/set";
+    pub const SIDEBAR_ARCHIVE: &str = "/v1/sidebar-archive";
+    pub const SIDEBAR_ARCHIVE_SET: &str = "/v1/sidebar-archive/set";
     /// `AGENT_HIDDEN_ROUTES`.
     pub const HIDDEN_AGENTS: &str = "/v1/hidden-agents";
     pub const HIDDEN_AGENTS_SET: &str = "/v1/hidden-agents/set";
@@ -220,6 +225,9 @@ pub mod texts {
     /// `error.team.sidebarPlacementsUnsupported`.
     pub const SIDEBAR_PLACEMENTS_UNSUPPORTED: &str =
         "This server cannot keep where you put projects and folders. Update CodeBot on the computer that runs it.";
+    /// `error.team.sidebarArchiveUnsupported`.
+    pub const SIDEBAR_ARCHIVE_UNSUPPORTED: &str =
+        "This server cannot keep your archived agents and channels. Update CodeBot on the computer that runs it.";
     /// `error.team.agentHideUnsupported`.
     pub const AGENT_HIDE_UNSUPPORTED: &str = "Hiding agents is not supported by this connection.";
     /// `error.team.agentWaitsUnsupported`.
@@ -262,6 +270,7 @@ pub fn answer(services: &AppServices, method: &str, params: &Value) -> Option<Ou
         parse_set_agent_hidden, parse_set_agent_notification_level, parse_sidebar_folder_action,
     };
     use codebot_agent_host::admin::sidebar_pins::parse_set_sidebar_pins_input;
+    use codebot_agent_host::admin::sidebar_archive::parse_set_sidebar_archive_input;
     use codebot_agent_host::admin::sidebar_placements::parse_set_sidebar_placements_input;
     use codebot_agent_host::mailbox::channels as queue_channels;
     use codebot_agent_host::reads::message_deletion;
@@ -331,6 +340,23 @@ pub fn answer(services: &AppServices, method: &str, params: &Value) -> Option<Ou
                 route::SIDEBAR_PLACEMENTS_SET,
                 body,
                 decode_sidebar_placements,
+            )
+        }),
+        "agent:sidebar-archive:get" => remote.checked(
+            capability::SIDEBAR_ARCHIVE,
+            texts::SIDEBAR_ARCHIVE_UNSUPPORTED,
+            route::SIDEBAR_ARCHIVE,
+            json!({}),
+            decode_sidebar_archive,
+        ),
+        "agent:sidebar-archive:set" => decoded(parse_set_sidebar_archive_input, &payload).and_then(|_| {
+            let body = json!({ "changes": payload["changes"] });
+            remote.checked(
+                capability::SIDEBAR_ARCHIVE,
+                texts::SIDEBAR_ARCHIVE_UNSUPPORTED,
+                route::SIDEBAR_ARCHIVE_SET,
+                body,
+                decode_sidebar_archive,
             )
         }),
         "agent:hidden:list" => {
@@ -710,6 +736,11 @@ fn decode_sidebar_placements(value: &Value) -> Decoded {
             && (snapshot.get("updatedAt") == Some(&Value::Null) || is_hidden_at(snapshot.get("updatedAt")))
     });
     guarded(value, ok, "Invalid sidebar places response.")
+}
+
+/// A snapshot of the archived agents and channels: `{ agents, channels, updatedAt }`.
+fn decode_sidebar_archive(value: &Value) -> Decoded {
+    guarded(value, codebot_agent_host::admin::sidebar_archive::is_snapshot(value), "Invalid sidebar archive response.")
 }
 
 /// `isHiddenAgentsSnapshot`: at most `INPUT_LIMITS.agents` agents, each `{ agentId, hiddenAt }` once.

@@ -210,6 +210,12 @@ export function createWebHostConnections(options: {
         },
         async onTeamEvent(_hostId, event) {
           if (entries.get(host.hostId) !== entry) return;
+          if (
+            event.type === "projects-changed" ||
+            event.type === "project-chats-changed" ||
+            event.type === "project-activity-changed"
+          )
+            return;
           if (event.type === "agents-changed") {
             entry.agents = event.agents;
             entry.agentsRevision += 1;

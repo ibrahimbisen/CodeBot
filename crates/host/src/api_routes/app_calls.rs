@@ -65,6 +65,11 @@ pub trait TeamMemberPrefs: Send + Sync {
         member_id: &'a str,
         body: Value,
     ) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    /// `{ agents, channels, updatedAt }` of the agents and channels that this member archived.
+    fn archive<'a>(&'a self, member_id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    /// Applies the changes of this member (`body` is `{ changes }`, checked by the store): the new snapshot. The host
+    /// tells the other devices of the member.
+    fn set_archive<'a>(&'a self, member_id: &'a str, body: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
 }
 
 /// Who gets an event of a route group.

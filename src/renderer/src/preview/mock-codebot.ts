@@ -194,6 +194,7 @@ import {
   type SharedTable,
   SIDEBAR_PEOPLE_SECTION_ID,
   SIDEBAR_UNASSIGNED_SECTION_ID,
+  type SidebarArchiveSnapshot,
   type SidebarLayoutSnapshot,
   type SidebarPinsSnapshot,
   type SidebarPlacementsSnapshot,
@@ -754,6 +755,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
   });
   let sidebarPins: SidebarPinsSnapshot = { items: [], updatedAt: null };
   let sidebarPlacements: SidebarPlacementsSnapshot = { placements: {}, updatedAt: null };
+  let sidebarArchive: SidebarArchiveSnapshot = { agents: [], channels: [], updatedAt: null };
   let sidebarLayout: SidebarLayoutSnapshot = clone(
     options.sidebarLayout ?? {
       revision: 0,
@@ -2730,6 +2732,19 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         mcpSignInApps = rest;
         forgetMcpSignIn(mcpServerId);
         return mcpSignInAppState(mcpServerId);
+      },
+      getSidebarArchive: async () => clone(sidebarArchive),
+      setSidebarArchive: async ({ changes }) => {
+        const agents = new Set(sidebarArchive.agents);
+        const channels = new Set(sidebarArchive.channels);
+        for (const change of changes) {
+          const list = change.kind === "agent" ? agents : channels;
+          if (change.archived) list.add(change.id);
+          else list.delete(change.id);
+        }
+        sidebarArchive = { agents: [...agents], channels: [...channels], updatedAt: new Date().toISOString() };
+        emitAgentEvent({ type: "sidebar-archive-changed", ...clone(sidebarArchive) });
+        return clone(sidebarArchive);
       },
       getSidebarPlacements: async () => clone(sidebarPlacements),
       setSidebarPlacements: async ({ placements }) => {

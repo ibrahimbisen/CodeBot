@@ -383,6 +383,37 @@ fn sidebar_placements(value: &Value) -> EventResult {
     Ok(Some(event))
 }
 
+fn sidebar_archive(value: &Value) -> EventResult {
+    if !type_is(value, "sidebar-archive-changed") {
+        return Ok(None);
+    }
+    let event = pick_typed(value, "sidebar-archive-changed", &["agents", "channels", "updatedAt"]);
+    if !crate::agent_events::is_agent_event(&event) {
+        return fail("Invalid sidebar archive event.");
+    }
+    Ok(Some(event))
+}
+
+/// The project events of the host (`projectsWireEvent`): sent to the clients with `projects-v1`, so the phone sees a
+/// project change at once. They are not in [`optional_team_event`]: a desktop that reads a remote host handles them
+/// apart. The lists are checked as lists only; the client decodes each entry.
+pub fn projects_event(value: &Value) -> EventResult {
+    let Some(kind) = field(value, "type").and_then(Value::as_str) else { return Ok(None) };
+    let (keys, lists): (&[&str], &[&str]) = match kind {
+        "projects-changed" => (&["projectId", "projects"], &["projects"]),
+        "project-chats-changed" => (&["projectId", "chats", "removedTaskIds"], &["chats", "removedTaskIds"]),
+        "project-activity-changed" => (&["activity"], &["activity"]),
+        _ => return Ok(None),
+    };
+    let project_id_ok = kind == "project-activity-changed"
+        || matches!(field(value, "projectId"), Some(Value::String(_)))
+        || (kind == "projects-changed" && matches!(field(value, "projectId"), None | Some(Value::Null)));
+    if !project_id_ok || lists.iter().any(|name| !field(value, name).is_some_and(Value::is_array)) {
+        return fail("Invalid projects event.");
+    }
+    Ok(Some(pick_typed(value, kind, keys)))
+}
+
 fn sidebar_folders(value: &Value) -> EventResult {
     if !type_is(value, "sidebar-folders-changed") {
         return Ok(None);
@@ -492,7 +523,7 @@ pub fn optional_team_event(value: &Value, agent_task_ui_blocks: bool) -> EventRe
 
 fn chain(value: &Value) -> EventResult {
     // The order of `optionalTeamEvent`: the first codec that answers wins (types are distinct, so only a throw matters).
-    let steps: [&dyn Fn(&Value) -> EventResult; 34] = [
+    let steps: [&dyn Fn(&Value) -> EventResult; 35] = [
         &agent_access,
         &|v| snapshot_event(v, "agent-colors-changed", "/v1/agent-colors", &["agents"]),
         &agent_hidden,
@@ -518,6 +549,7 @@ fn chain(value: &Value) -> EventResult {
         &|v| plain(v, "codebot-credits-changed"),
         &sidebar_pins,
         &sidebar_placements,
+        &sidebar_archive,
         &sidebar_folders,
         &|v| keyed(v, "skills-changed", "agentId", "Invalid skills event."),
         &quiet_turn,

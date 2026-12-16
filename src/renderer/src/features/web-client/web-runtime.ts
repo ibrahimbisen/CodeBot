@@ -628,7 +628,16 @@ export function createWebWorkspaceRuntime(
       events.connection(update);
     },
     onHostStreamData: (data) => browserView.receive(data),
-    onTeamEvent: async (id, event) => events.event(id, event),
+    onTeamEvent: async (id, event) => {
+      // The web client does not show projects.
+      if (
+        event.type === "projects-changed" ||
+        event.type === "project-chats-changed" ||
+        event.type === "project-activity-changed"
+      )
+        return;
+      events.event(id, event);
+    },
     onAccountProfileChanged: events.accountChanged,
     onAccountServersChanged: async () => events.serversChanged?.(),
     onDownloadProgress: async ({ commandId, received, total }) => downloadProgress.get(commandId)?.(received, total),

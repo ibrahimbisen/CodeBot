@@ -67,6 +67,7 @@ import {
   isQueueSnapshot,
   isRoutine,
   isRoutineRun,
+  isSidebarArchiveSnapshot,
   isSidebarLayoutSnapshot,
   isSidebarPinsSnapshot,
   isSidebarPlacementsSnapshot,
@@ -84,6 +85,7 @@ export const decodeRemoteAgentColors = guardedDecoder(isAgentColors, "agent colo
 export const decodeRemoteChatColors = guardedDecoder(isChatColors, "chat colors response");
 export const decodeHiddenAgentsFromHost = guardedDecoder(isHiddenAgentsSnapshot, "hidden agents response");
 export const decodeSidebarPinsFromHost = guardedDecoder(isSidebarPinsSnapshot, "pinned chats response");
+export const decodeSidebarArchiveFromHost = guardedDecoder(isSidebarArchiveSnapshot, "sidebar archive response");
 export const decodeSidebarPlacementsFromHost = guardedDecoder(isSidebarPlacementsSnapshot, "sidebar places response");
 export const decodeAgentNotificationLevelsFromHost = guardedDecoder(
   isAgentNotificationLevelsSnapshot,
