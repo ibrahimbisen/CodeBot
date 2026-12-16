@@ -68,6 +68,19 @@ pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
                 let route = super::app::network_route(context);
                 Arc::new(move || route.get().is_ok_and(|value| value["route"] == "private"))
             }),
+            // `preferredSignalHome` and `signalHomeAnswers`: the choice of Server settings > Signal server.
+            signal_home: Some({
+                let (preferred, answers) = (super::host_admin::host_admin(context), super::host_admin::host_admin(context));
+                codebot_host::webrtc::SignalHomeChoice {
+                    preferred: Arc::new(move || {
+                        preferred.signal_home_service().preferred().ok().and_then(|home| home.as_str().map(str::to_owned))
+                    }),
+                    answers: Arc::new(move |home| {
+                        let admin = Arc::clone(&answers);
+                        Box::pin(async move { admin.signal_home_service().answers(&home).await })
+                    }),
+                }
+            }),
         };
         let app = HostApp::with_options(&context.user_data, context.services.clone(), Some(on_status), options);
         app.bind();

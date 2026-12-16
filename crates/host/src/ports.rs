@@ -295,6 +295,12 @@ pub trait WebRtcGateway: Send + Sync {
     fn has_active_transfers(&self) -> bool {
         false
     }
+    /// `signalHome()`: the Signal home that the host connection uses.
+    fn signal_home(&self) -> Option<String> {
+        None
+    }
+    /// `scheduleSignalHomeFollow()`: the host moves to the Signal home of the account in about a second.
+    fn schedule_signal_home_follow(&self) {}
 }
 
 // ------------------------------------------------------------------------------------------------------ browser

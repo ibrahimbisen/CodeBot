@@ -120,6 +120,8 @@ struct Shared {
     picture_in_picture: Mutex<Option<String>>,
     /// The Team API's `browser-changed` (the peers of this computer's server).
     team: std::sync::OnceLock<codebot_core::channels::host::BrowserChanged>,
+    /// The app data folder: the browsing memory setting and the steps file of the user are in it.
+    user_data: PathBuf,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -223,6 +225,29 @@ impl AppShell for Side {
         let window = self.0.app.get_webview_window(&label)?;
         let scale = window.scale_factor().ok()?;
         Some(WindowMetrics { zoom: window_zoom(&self.0.app, &label), scale })
+    }
+
+    fn user_browsing_enabled(&self) -> bool {
+        codebot_host_admin::browsing::enabled(&self.0.user_data)
+    }
+
+    /// `userBrowsing.record` of `application-services.ts`: only when the agent has memory on (`agentMemoryOn`).
+    fn record_user_step(&self, agent_id: &str, step: Value) {
+        let (shared, agent_id) = (Arc::clone(&self.0), agent_id.to_string());
+        tauri::async_runtime::spawn(async move {
+            let Some(core) = shared.app.try_state::<Arc<crate::core::Core>>() else { return };
+            let agents = core.app_services().agents().list_agents().await.unwrap_or_default();
+            let memory_on = agents
+                .iter()
+                .find(|agent| agent.get("id").and_then(Value::as_str) == Some(agent_id.as_str()))
+                .is_none_or(|agent| agent.get("memory").and_then(Value::as_bool) != Some(false));
+            if memory_on {
+                let _ = tokio::task::spawn_blocking(move || {
+                    codebot_host_admin::browsing::shared(&shared.user_data).record(&agent_id, &step);
+                })
+                .await;
+            }
+        });
     }
 
     fn redact(&self, text: &str) -> String {
@@ -690,6 +715,7 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
             frames: Mutex::default(),
             picture_in_picture: Mutex::default(),
             team: std::sync::OnceLock::new(),
+            user_data: config.user_data.clone(),
         }),
         config,
         service: tokio::sync::OnceCell::new(),

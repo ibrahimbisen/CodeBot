@@ -88,6 +88,12 @@ pub trait ReviewHost {
     fn skill_input(&mut self, _agent_id: &str, _messages: &[Value]) -> Option<Value> {
         None
     }
+    /// `options.browsing.pending(agentId)`: the steps of the user in the agent's browser that no review has read.
+    fn browsing_pending(&mut self, _agent_id: &str) -> Vec<Value> {
+        Vec::new()
+    }
+    /// `options.browsing.reviewed(agentId, through)`.
+    fn browsing_reviewed(&mut self, _agent_id: &str, _through: f64) {}
 }
 
 /// The skill suggestion of a review: the host learns it (`automatic`) or shows it as a question.
@@ -171,6 +177,8 @@ struct Pending {
     memory_enabled: bool,
     skill_input: Option<Value>,
     excerpt: Vec<Value>,
+    /// The time of the last browsing step in the prompt.
+    browsing_through: Option<f64>,
 }
 
 pub struct MemoryReview<F: CursorFile> {
@@ -590,7 +598,10 @@ impl<F: CursorFile> MemoryReview<F> {
             *memories = json!([]);
         }
         let lines: Vec<Value> = excerpt.iter().map(|m| redacted_message(m, host)).collect();
-        let prompt = memory_review_prompt(&agent, &base_json, &lines, skill_input.as_ref().unwrap_or(&Value::Null), &[]);
+        let browsing: Vec<Value> = if memory_enabled { host.browsing_pending(agent_id) } else { Vec::new() };
+        let browsing_through = browsing.last().and_then(|step| step.get("at")).and_then(Value::as_f64);
+        let steps: Vec<Value> = browsing.iter().map(|step| redacted_step(step, host)).collect();
+        let prompt = memory_review_prompt(&agent, &base_json, &lines, skill_input.as_ref().unwrap_or(&Value::Null), &steps);
         self.pending = Some(Pending {
             key: request.key.clone(),
             id,
@@ -601,6 +612,7 @@ impl<F: CursorFile> MemoryReview<F> {
             memory_enabled,
             skill_input,
             excerpt,
+            browsing_through,
         });
         Begin::Model {
             agent,
@@ -640,6 +652,9 @@ impl<F: CursorFile> MemoryReview<F> {
                 return None;
             }
         };
+        if let Some(through) = pending.browsing_through {
+            host.browsing_reviewed(&pending.agent_id, through);
+        }
         let operations: Vec<ReviewOperation> = operations
             .into_iter()
             .filter(|op| {
@@ -812,6 +827,20 @@ pub fn skill_suggestion_message(turn_id: &str, suggestion: &Value, created_at: &
         "text": redact(text("message")),
         "skillSuggestion": { "name": name },
     })
+}
+
+/// `redactedStep(step, redact)`: the path, the title and the name of a browsing step.
+fn redacted_step<H: ReviewHost>(step: &Value, host: &mut H) -> Value {
+    let mut out = step.clone();
+    if let Some(map) = out.as_object_mut() {
+        for key in ["path", "title", "name"] {
+            if let Some(text) = map.get(key).and_then(Value::as_str) {
+                let redacted = host.redact(text);
+                map.insert(key.into(), Value::String(redacted));
+            }
+        }
+    }
+    out
 }
 
 /// `redactedMessage(message, redact)`.

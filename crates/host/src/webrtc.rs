@@ -44,8 +44,27 @@ fn account_error(error: ServiceError) -> RtcError {
     }
 }
 
+/// The host admin's Signal home choice, as the host reads it (`hostSignalHome.preferred()` and `.answers(home)` of
+/// `application-services.ts`).
+#[derive(Clone)]
+pub struct SignalHomeChoice {
+    /// `preferred()`: the id of the chosen Signal home, none for "automatic".
+    pub preferred: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    /// `answers(home)`: the home is listed and its health check answers.
+    pub answers: Arc<dyn Fn(String) -> RtcFuture<'static, bool> + Send + Sync>,
+}
+
+/// `{ ...home, preferredSignalHome: hostSignalHome.preferred() }`: the home of a ticket request with the choice.
+pub fn with_preferred_home(choice: Option<&SignalHomeChoice>, mut home: Value) -> Value {
+    if let (Some(choice), Some(fields)) = (choice, home.as_object_mut()) {
+        fields.insert("preferredSignalHome".into(), (choice.preferred)().map_or(Value::Null, Value::String));
+    }
+    home
+}
+
 /// The callbacks of the gateway.
 pub struct AppHooks {
+    signal_home: Option<SignalHomeChoice>,
     services: AppServices,
     host: OnceLock<Weak<HostService>>,
     /// `privateNetwork: () => remoteNetworkRoute.get().route === "private"`.
@@ -85,17 +104,34 @@ impl HostHooks for AppHooks {
         true
     }
 
+    fn has_preferred_signal_home(&self) -> bool {
+        self.signal_home.is_some()
+    }
+
+    fn preferred_signal_home(&self) -> Option<String> {
+        self.signal_home.as_ref().and_then(|choice| (choice.preferred)())
+    }
+
+    fn signal_home_answers(&self, home: String) -> RtcFuture<'static, bool> {
+        match &self.signal_home {
+            Some(choice) => (choice.answers)(home),
+            None => Box::pin(async { true }),
+        }
+    }
+
     fn renew_signal(
         &self,
         host_id: String,
         failed_signal_url: Option<String>,
     ) -> RtcFuture<'static, RtcResult<SignalBootstrap>> {
         let account = self.services.account();
+        let choice = self.signal_home.clone();
         Box::pin(async move {
             let home = match failed_signal_url {
                 Some(url) => json!({ "failedSignalUrl": url }),
                 None => json!({}),
             };
+            let home = with_preferred_home(choice.as_ref(), home);
             let bootstrap = account.issue_remote_host_ticket(&host_id, Some(home)).await.map_err(account_error)?;
             let text = |key: &str| bootstrap.get(key).and_then(Value::as_str).map(str::to_string);
             match (text("signalUrl"), text("ticket")) {
@@ -140,9 +176,10 @@ impl AppGateway {
         store: &SharedTeamStore,
         app_version: Option<&str>,
         private_network: Option<crate::app::PrivateNetwork>,
+        signal_home: Option<SignalHomeChoice>,
     ) -> Option<Arc<Self>> {
         let bridge = codebot_team_webrtc::app_bridge()?;
-        let hooks = Arc::new(AppHooks { services: services.clone(), host: OnceLock::new(), private_network });
+        let hooks = Arc::new(AppHooks { services: services.clone(), host: OnceLock::new(), private_network, signal_home });
         let gateway = HostGateway::new(HostPeerConfig {
             bridge,
             store: store.clone(),
@@ -199,5 +236,13 @@ impl WebRtcGateway for AppGateway {
 
     fn has_active_transfers(&self) -> bool {
         self.gateway.has_active_transfers()
+    }
+
+    fn signal_home(&self) -> Option<String> {
+        self.gateway.signal_home()
+    }
+
+    fn schedule_signal_home_follow(&self) {
+        self.gateway.schedule_signal_home_follow();
     }
 }

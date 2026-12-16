@@ -37,6 +37,9 @@ pub struct HostAppOptions {
     /// `privateNetwork`: the remote network route preference is `private` (the WebRTC gateway uses only private
     /// network routes). Without it the gateway uses every route.
     pub private_network: Option<PrivateNetwork>,
+    /// The host admin's Signal home choice (`hostSignalHome`): the gateway returns to the chosen home, and every
+    /// ticket request names it. Without it the account picks the home.
+    pub signal_home: Option<crate::webrtc::SignalHomeChoice>,
 }
 
 /// `() => remoteNetworkRoute.get().route === "private"`.
@@ -115,6 +118,7 @@ impl HostApp {
                 &store,
                 options.app_version.as_deref(),
                 options.private_network.clone(),
+                options.signal_home.clone(),
             )
         };
         let ports = HostPorts {
@@ -134,6 +138,9 @@ impl HostApp {
             on_status,
         });
         api.attach(&service);
+        if let Some(choice) = options.signal_home.clone() {
+            service.set_signal_home_choice(choice);
+        }
         remote_screen.attach(&service);
         api.install_routes(|routes| routes.set_remote_screen(Arc::clone(&remote_screen)));
         if let Some(gateway) = &gateway {
@@ -211,6 +218,7 @@ impl HostApp {
             events: Arc::clone(&self.events),
             api: Arc::clone(&self.api),
             access_levels: Arc::clone(&self.access_levels),
+            api_started_for_test: std::sync::atomic::AtomicBool::new(false),
         }));
         let this = Arc::clone(self);
         self.services
@@ -306,9 +314,18 @@ pub struct SharedHost {
     events: Arc<OnceLock<Arc<EventsApp>>>,
     api: Arc<LoopbackTeamApi>,
     access_levels: Arc<OnceLock<AgentAccessLevels>>,
+    /// The Team API was started for a live test of this computer (the host was not running).
+    api_started_for_test: std::sync::atomic::AtomicBool,
 }
 
 impl SharedHost {
+    /// Stops the Team API that a live test started, unless the host runs now.
+    async fn stop_test_api(&self) {
+        if self.api_started_for_test.swap(false, Ordering::SeqCst) && !self.service.api_online() {
+            let _ = crate::ports::TeamApi::stop(&*self.api).await;
+        }
+    }
+
     fn events(&self) -> Option<&Arc<EventsApp>> {
         self.events.get()
     }
@@ -345,6 +362,50 @@ impl codebot_app_services::HostService for SharedHost {
     /// in the Finder (`reveal`). The remote screen of this app runs in the app itself, so the app gets the access.
     async fn open_remote_desktop_setup(&self, action: &str) -> Result<(), ServiceError> {
         open_remote_desktop_setup(action).map_err(ServiceError::new)
+    }
+
+    /// `testLocalRemoteDesktop(sessionId, action)`: the live test of this computer's own session.
+    async fn test_local_remote_desktop(&self, session_id: &str, action: &str) -> Result<Value, ServiceError> {
+        let Some(screen) = self.api.routes().remote_screen() else {
+            return Err(ServiceError::new(crate::texts::text("error.remote.desktopTestUnavailable")));
+        };
+        screen.test_local_session(session_id, action).await.map_err(|error| ServiceError::new(error.message))
+    }
+
+    /// `createLocalRemoteDesktopTestSession()`: a session of this computer's screen, shown by the Team API's loopback
+    /// address. The Team API starts for the test when the host is not running, and stops after it.
+    async fn create_local_remote_desktop_test_session(&self) -> Result<Value, ServiceError> {
+        let unavailable = || ServiceError::new(crate::texts::text("error.remote.localTestListenerUnavailable"));
+        let Some(screen) = self.api.routes().remote_screen().filter(|screen| screen.served()) else {
+            return Err(ServiceError::new(crate::texts::text("error.remote.desktopTestUnavailable")));
+        };
+        let was_running = crate::ports::TeamApi::port(&*self.api).is_some();
+        let port = crate::ports::TeamApi::start(&*self.api)
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        let session = screen
+            .create_local_test_session(&uuid::Uuid::new_v4().to_string(), &format!("http://127.0.0.1:{port}"))
+            .await
+            .map_err(|error| ServiceError::new(error.message));
+        if !was_running {
+            if session.is_ok() {
+                self.api_started_for_test.store(true, Ordering::SeqCst);
+            } else {
+                self.stop_test_api().await;
+            }
+        }
+        session
+    }
+
+    /// `closeLocalRemoteDesktopTestSession(sessionId)`.
+    async fn close_local_remote_desktop_test_session(&self, session_id: &str) -> Result<(), ServiceError> {
+        let Some(screen) = self.api.routes().remote_screen() else { return Ok(()) };
+        screen.close_local_test_session(session_id);
+        if !screen.has_local_tests() {
+            self.stop_test_api().await;
+        }
+        Ok(())
     }
 
     fn agent_visible_to_members(&self, agent_id: &str) -> bool {
@@ -425,6 +486,14 @@ impl codebot_app_services::HostService for SharedHost {
 
     async fn team_members(&self) -> Vec<Value> {
         self.service.team_members()
+    }
+
+    async fn signal_home(&self) -> Option<String> {
+        self.service.signal_home()
+    }
+
+    async fn follow_signal_home(&self) {
+        self.service.follow_signal_home();
     }
 
     async fn agent_access_levels(&self, server_id: &str) -> Value {

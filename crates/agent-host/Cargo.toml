@@ -18,6 +18,8 @@ path = "src/lib.rs"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 base64 = "0.22"
 codebot-app-services = { path = "../app-services" }
+# The browsing steps of the user (`browsing::shared`) for the memory review.
+codebot-host-admin = { path = "../host-admin" }
 codebot-bridge = { path = "../bridge" }
 # The UI block rules of the router's cards (AGENT-TOOLS: `tools`).
 codebot-claude = { path = "../claude" }

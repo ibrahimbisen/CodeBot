@@ -22,7 +22,7 @@
 //! advertise `remote-desktop`.
 //!
 //! Not served: audio, file transfer and the locked screen.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -321,7 +321,12 @@ pub struct RemoteScreenGateway {
     selected: Mutex<Option<String>>,
     connections: AtomicU64,
     test: Mutex<Option<LiveTest>>,
+    /// The ids of the sessions that the app made for the live test of this computer (`#localTestServers`).
+    local_tests: Mutex<HashSet<String>>,
 }
+
+/// `LOCAL_TEST_MEMBER_ID`: the owner of the test sessions of this computer.
+const LOCAL_TEST_MEMBER_ID: &str = "local-setup";
 
 /// The live test of one session: the code it shows and the input that reached this computer.
 struct LiveTest {
@@ -362,6 +367,7 @@ impl RemoteScreenGateway {
             selected: Mutex::default(),
             connections: AtomicU64::new(0),
             test: Mutex::default(),
+            local_tests: Mutex::default(),
         })
     }
 
@@ -461,7 +467,66 @@ impl RemoteScreenGateway {
         public_base_url: &str,
     ) -> Result<Value, ScreenError> {
         self.require_control_role(member)?;
-        let (Some(port), Some(server_id)) = (self.port.get().cloned(), server_id) else { return Err(Self::unavailable()) };
+        let Some(server_id) = server_id else { return Err(Self::unavailable()) };
+        let name = member.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&member.username).to_string();
+        let who = (member.id.as_str(), name);
+        let (_, ask) = self.policy();
+        let confirm = (ask && member.role != TeamRole::Owner)
+            .then(|| member.name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| member.username.clone()));
+        self.open_session(who, team_session_id, server_id, public_base_url, confirm).await
+    }
+
+    /// `createLocalTestSession()`: a session of this computer's own screen for the live test of the setup page. Its
+    /// viewer is served from `public_base_url` (the loopback address of the Team API), and its cookie is `Secure;
+    /// SameSite=None` because the page that shows it is another origin.
+    pub async fn create_local_test_session(
+        self: &Arc<Self>,
+        team_session_id: &str,
+        public_base_url: &str,
+    ) -> Result<Value, ScreenError> {
+        let who = (LOCAL_TEST_MEMBER_ID, LOCAL_TEST_MEMBER_ID.to_string());
+        let session = self.open_session(who, team_session_id, "local".to_string(), public_base_url, None).await?;
+        if let Some(id) = session.get("id").and_then(Value::as_str) {
+            self.local_tests.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_string());
+        }
+        Ok(session)
+    }
+
+    /// `testLocalSession(sessionId, action)`.
+    pub async fn test_local_session(&self, session_id: &str, action: &str) -> Result<Value, ScreenError> {
+        if !self.is_local_test(session_id) {
+            return Err(ScreenError { status: 404, code: None, message: text("error.remote.localTestNotFound") });
+        }
+        self.test(session_id, LOCAL_TEST_MEMBER_ID, action).await
+    }
+
+    /// `closeLocalTestSession(sessionId)`: nothing for a session that is not a local test.
+    pub fn close_local_test_session(&self, session_id: &str) {
+        if self.is_local_test(session_id) {
+            self.close_where(|id, _| id == session_id, "session_revoked");
+        }
+    }
+
+    /// Whether any local test session is open.
+    pub fn has_local_tests(&self) -> bool {
+        !self.local_tests.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
+    }
+
+    fn is_local_test(&self, session_id: &str) -> bool {
+        self.local_tests.lock().unwrap_or_else(PoisonError::into_inner).contains(session_id)
+    }
+
+    /// `#createSession`: the checks that every session has (capacity, permissions, the question to the person at this
+    /// computer when `confirm` names who asks), then the session. `who` is the id and the name of the owner.
+    async fn open_session(
+        self: &Arc<Self>,
+        who: (&str, String),
+        team_session_id: &str,
+        server_id: String,
+        public_base_url: &str,
+        confirm: Option<String>,
+    ) -> Result<Value, ScreenError> {
+        let Some(port) = self.port.get().cloned() else { return Err(Self::unavailable()) };
         if self.sessions().len() >= REMOTE_DESKTOP_MAX_SESSIONS as usize {
             return Err(ScreenError::new(429, "session_capacity_reached", "error.remote.sessionCapacity"));
         }
@@ -471,16 +536,15 @@ impl RemoteScreenGateway {
         if !port.screen_allowed() {
             return Err(ScreenError::new(503, "host_permissions_required", "error.remote.screenRecordingDenied"));
         }
-        let (_, ask) = self.policy();
-        if ask && member.role != TeamRole::Owner {
-            let who = member.name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| member.username.clone());
-            if !port.confirm(who).await {
-                return Err(ScreenError { status: 403, code: None, message: text("error.remote.controlDeclined") });
-            }
+        if let Some(name) = confirm
+            && !port.confirm(name).await
+        {
+            return Err(ScreenError { status: 403, code: None, message: text("error.remote.controlDeclined") });
         }
         if self.sessions().len() >= REMOTE_DESKTOP_MAX_SESSIONS as usize {
             return Err(ScreenError::new(429, "session_capacity_reached", "error.remote.sessionCapacity"));
         }
+        let (member_id, member_name) = who;
         let id = uuid::Uuid::new_v4().to_string();
         let grant = random_token();
         let now = now_ms();
@@ -508,14 +572,8 @@ impl RemoteScreenGateway {
             id.clone(),
             Session {
                 snapshot: stored,
-                member_id: member.id.clone(),
-                member_name: member
-                    .name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or(&member.username)
-                    .to_string(),
+                member_id: member_id.to_string(),
+                member_name,
                 team_session_id: team_session_id.to_string(),
                 grant_hash: sha(&grant),
                 grant_used: false,
@@ -660,6 +718,7 @@ impl RemoteScreenGateway {
             let ids: Vec<String> = sessions.iter().filter(|(id, s)| test(id, s)).map(|(id, _)| id.clone()).collect();
             ids.into_iter().filter_map(|id| sessions.remove(&id).map(|session| (id, session))).collect()
         };
+        self.local_tests.lock().unwrap_or_else(PoisonError::into_inner).retain(|id| !removed.iter().any(|(gone, _)| gone == id));
         {
             let mut live = self.test.lock().unwrap_or_else(PoisonError::into_inner);
             if live.as_ref().is_some_and(|test| removed.iter().any(|(id, _)| *id == test.session_id)) {
@@ -698,7 +757,7 @@ impl RemoteScreenGateway {
                 let cookie = random_token();
                 session.grant_used = true;
                 session.cookie_hash = Some(sha(&cookie));
-                let secure = header(&request.headers, "x-forwarded-proto") == Some("https");
+                let secure = header(&request.headers, "x-forwarded-proto") == Some("https") || self.is_local_test(id);
                 let policy = if secure { "; Secure; SameSite=None" } else { "; SameSite=Strict" };
                 no_content(vec![(
                     "set-cookie".into(),

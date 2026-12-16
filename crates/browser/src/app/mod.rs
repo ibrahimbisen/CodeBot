@@ -58,6 +58,12 @@ pub trait AppShell: Send + Sync + 'static {
     fn ask_browser_download(&self) -> BoxFuture<bool>;
     /// The window that shows the panel of `target`, if there is one.
     fn view_window(&self, target: ViewTarget) -> Option<WindowMetrics>;
+    /// `userBrowsing.enabled()`: the server setting "browsing memory" is on.
+    fn user_browsing_enabled(&self) -> bool {
+        false
+    }
+    /// `userBrowsing.record(agentId, step)`: a step of the person on a tab of this agent.
+    fn record_user_step(&self, _agent_id: &str, _step: Value) {}
     /// `redactText` of the runtime.
     fn redact(&self, text: &str) -> String;
     fn log(&self, what: &str, error: &str);
@@ -1456,16 +1462,35 @@ impl BrowserApp {
         }
     }
 
+    /// `#userBrowsingAgent`: the agent whose browsing log gets the steps of the person on this tab. None when the switch
+    /// is off, the tab has no agent, is private, or the person does not hold it.
+    fn user_browsing_agent(&self, s: &State, tab: &AppTab) -> Option<String> {
+        let agent = tab.owner_agent_id.clone()?;
+        if tab.private.is_some() || !s.user_control.contains(&tab.id) {
+            return None;
+        }
+        self.shell.user_browsing_enabled().then_some(agent)
+    }
+
+    /// `#recordUserStep`: a teach recording of the tab takes the step; else the agent's browsing log does.
+    fn put_step(&self, tab_id: &str, agent: Option<String>, step: Value) {
+        match agent {
+            Some(agent) => self.shell.record_user_step(&agent, step),
+            None => self.push_step(tab_id, step),
+        }
+    }
+
     /// A page step of a recording tab (load end, title, in-page navigation).
     fn record_page(&self, tab_id: &str) {
-        let (url, title, host_id) = {
+        let (url, title, host_id, agent) = {
             let s = lock(&self.state);
-            if !s.teach.contains_key(tab_id) {
+            let Some(tab) = s.tab(tab_id) else { return };
+            let agent = if s.teach.contains_key(tab_id) { None } else { self.user_browsing_agent(&s, tab) };
+            if agent.is_none() && !s.teach.contains_key(tab_id) {
                 return;
             }
-            let Some(tab) = s.tab(tab_id) else { return };
             let Some((url, title)) = tab.info.clone() else { return };
-            (url, title, tab.host_id.clone())
+            (url, title, tab.host_id.clone(), agent)
         };
         let me = self.me.clone();
         let tab_id = tab_id.to_string();
@@ -1474,19 +1499,20 @@ impl BrowserApp {
             let url = app.scrub(host_id.as_deref(), &url).await;
             let Some((host, path)) = step_place(&url) else { return };
             let title = step_text(&app.scrub(host_id.as_deref(), &title).await, None);
-            app.push_step(&tab_id, page_step(host, path, title));
+            app.put_step(&tab_id, agent, page_step(host, path, title));
         });
     }
 
     /// `#recordClick`: the element under a press of a recording tab, read before the page gets the press.
     async fn record_click(&self, tab_id: &str, x: f64, y: f64) {
-        let (url, host_id) = {
+        let (url, host_id, agent) = {
             let s = lock(&self.state);
-            if !s.teach.contains_key(tab_id) {
+            let Some(tab) = s.tab(tab_id) else { return };
+            let agent = if s.teach.contains_key(tab_id) { None } else { self.user_browsing_agent(&s, tab) };
+            if agent.is_none() && !s.teach.contains_key(tab_id) {
                 return;
             }
-            let Some(tab) = s.tab(tab_id) else { return };
-            (tab.current_url(), tab.host_id.clone())
+            (tab.current_url(), tab.host_id.clone(), agent)
         };
         let Some(host_id) = host_id else { return };
         let url = self.scrub(Some(&host_id), &url).await;
@@ -1498,7 +1524,7 @@ impl BrowserApp {
         if let Some(name) = target["name"].as_str() {
             step["name"] = json!(self.scrub(Some(&host_id), name).await);
         }
-        self.push_step(tab_id, step);
+        self.put_step(tab_id, agent, step);
     }
 
     // ---------- questions of the page ----------

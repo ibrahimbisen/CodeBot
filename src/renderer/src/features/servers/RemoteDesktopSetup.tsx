@@ -365,50 +365,47 @@ export function RemoteDesktopSetup(props: { server: ServerSummary; platform: "da
               </ItemActions>
             </Show>
           </Item>
-          {/* The live test of this computer needs a test session of its own remote screen, which this version does not make. */}
-          <Show when={!local()}>
-            <Item>
-              <ItemContent>
-                <ItemTitle>{t("remoteDesktop.setup.liveTest")}</ItemTitle>
+          <Item>
+            <ItemContent>
+              <ItemTitle>{t("remoteDesktop.setup.liveTest")}</ItemTitle>
+              <ItemDescription>
+                {local() ? t("remoteDesktop.setup.liveTestLocal") : t("remoteDesktop.setup.liveTestRemote")}
+              </ItemDescription>
+              <Show when={state.test || state.videoOnly}>
                 <ItemDescription>
-                  {local() ? t("remoteDesktop.setup.liveTestLocal") : t("remoteDesktop.setup.liveTestRemote")}
+                  {t("remoteDesktop.setup.testSummary", {
+                    video: t(state.video ? "remoteDesktop.setup.received" : "remoteDesktop.setup.notReceived"),
+                    picture: t(state.picture ? "remoteDesktop.setup.confirmed" : "remoteDesktop.setup.notConfirmed"),
+                    mouse: t(
+                      state.videoOnly
+                        ? "remoteDesktop.setup.notTested"
+                        : state.test?.mouse
+                          ? "remoteDesktop.setup.received"
+                          : "remoteDesktop.setup.notReceived",
+                    ),
+                    keyboard: t(
+                      state.videoOnly
+                        ? "remoteDesktop.setup.notTested"
+                        : state.test?.keyboard
+                          ? "remoteDesktop.setup.received"
+                          : "remoteDesktop.setup.notReceived",
+                    ),
+                  })}
                 </ItemDescription>
-                <Show when={state.test || state.videoOnly}>
-                  <ItemDescription>
-                    {t("remoteDesktop.setup.testSummary", {
-                      video: t(state.video ? "remoteDesktop.setup.received" : "remoteDesktop.setup.notReceived"),
-                      picture: t(state.picture ? "remoteDesktop.setup.confirmed" : "remoteDesktop.setup.notConfirmed"),
-                      mouse: t(
-                        state.videoOnly
-                          ? "remoteDesktop.setup.notTested"
-                          : state.test?.mouse
-                            ? "remoteDesktop.setup.received"
-                            : "remoteDesktop.setup.notReceived",
-                      ),
-                      keyboard: t(
-                        state.videoOnly
-                          ? "remoteDesktop.setup.notTested"
-                          : state.test?.keyboard
-                            ? "remoteDesktop.setup.received"
-                            : "remoteDesktop.setup.notReceived",
-                      ),
-                    })}
-                  </ItemDescription>
-                </Show>
-              </ItemContent>
-              <ItemActions>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={(!local() && !canTest()) || state.checking}
-                  loading={state.busy}
-                  onClick={() => void start()}
-                >
-                  {local() ? t("remoteDesktop.setup.testLocal") : t("remoteDesktop.setup.testRemote")}
-                </Button>
-              </ItemActions>
-            </Item>
-          </Show>
+              </Show>
+            </ItemContent>
+            <ItemActions>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={(!local() && !canTest()) || state.checking}
+                loading={state.busy}
+                onClick={() => void start()}
+              >
+                {local() ? t("remoteDesktop.setup.testLocal") : t("remoteDesktop.setup.testRemote")}
+              </Button>
+            </ItemActions>
+          </Item>
         </ItemGroup>
         <Show when={state.error}>
           <Alert tone="warning" role="alert">

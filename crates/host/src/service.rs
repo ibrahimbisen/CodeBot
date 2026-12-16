@@ -103,6 +103,8 @@ pub struct HostService {
     /// The signed-in account as last read (`getSignedInUser()` is synchronous in TS): set by every read of the account
     /// and by `apply_signed_in_account`, for the synchronous checks of the channels and the tool router.
     signed_in: Mutex<Option<CentralUser>>,
+    /// The host admin's Signal home choice (`hostSignalHome`), set by the app.
+    signal_home: std::sync::OnceLock<crate::webrtc::SignalHomeChoice>,
 }
 
 /// An operation of `#provide`: counted until it ends, so `shutdown` waits for it.
@@ -294,7 +296,31 @@ impl HostService {
             operations_done: tokio::sync::Notify::new(),
             control_plane_url: tokio::sync::OnceCell::new(),
             signed_in: Mutex::new(None),
+            signal_home: std::sync::OnceLock::new(),
         })
+    }
+
+    /// The Signal home choice of the host admin: every ticket request names it (`preferredSignalHome`).
+    pub fn set_signal_home_choice(&self, choice: crate::webrtc::SignalHomeChoice) {
+        let _ = self.signal_home.set(choice);
+    }
+
+    /// `signalHome()`: the Signal home that the host connection uses; none while the host is not online.
+    pub fn signal_home(&self) -> Option<String> {
+        if !self.state().web_rtc_online {
+            return None;
+        }
+        self.ports.webrtc.as_ref().and_then(|gateway| gateway.signal_home())
+    }
+
+    /// `followSignalHome()`: the host moves to the chosen Signal home in about a second, while it is online.
+    pub fn follow_signal_home(&self) {
+        if !self.state().web_rtc_online {
+            return;
+        }
+        if let Some(gateway) = &self.ports.webrtc {
+            gateway.schedule_signal_home_follow();
+        }
     }
 
     pub fn store(&self) -> &SharedTeamStore {
@@ -1063,10 +1089,13 @@ impl HostService {
             self.sync_remote_directory(&server_id, &members, None).await
         };
         let failed_signal_url = self.state().unreached_signal_url.clone();
-        let home = Some(match &failed_signal_url {
-            Some(url) => json!({ "failedSignalUrl": url }),
-            None => json!({}),
-        });
+        let home = Some(crate::webrtc::with_preferred_home(
+            self.signal_home.get(),
+            match &failed_signal_url {
+                Some(url) => json!({ "failedSignalUrl": url }),
+                None => json!({}),
+            },
+        ));
         let account = self.services.account();
         let ticket = async { account.issue_remote_host_ticket(&server_id, home).await.map_err(from_service) };
         let ((), bootstrap) = futures_util::try_join!(sync_members, ticket)?;
@@ -1145,10 +1174,13 @@ impl HostService {
             self.state().web_rtc_online = false;
             gateway.stop().await?;
         }
-        let home = match self.state().unreached_signal_url.clone() {
-            Some(url) => json!({ "failedSignalUrl": url }),
-            None => json!({}),
-        };
+        let home = crate::webrtc::with_preferred_home(
+            self.signal_home.get(),
+            match self.state().unreached_signal_url.clone() {
+                Some(url) => json!({ "failedSignalUrl": url }),
+                None => json!({}),
+            },
+        );
         let bootstrap = self
             .services
             .account()

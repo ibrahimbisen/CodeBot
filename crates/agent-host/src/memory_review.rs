@@ -7,7 +7,7 @@
 //! steps: the model call on a profile client, the idle timers and the interrupts. With skill learning on (Server
 //! settings > Skill learning, `codebot-skill-learning-v1.json`), the review also looks for a skill: in `automatic` mode
 //! it learns the skill ([`crate::skill_learning::learn`]) and the chat says so; in `ask` mode the chat shows the
-//! question, which [`crate::skill_suggestion`] saves when the user agrees. Not here: the user's browsing steps.
+//! question, which [`crate::skill_suggestion`] saves when the user agrees. The user's browsing steps come from [`codebot_host_admin::browsing`] when Server settings > Browsing memory is on.
 use crate::host::AgentHost;
 use codebot_runtime::memory::cursors::{FsCursorFile, MemoryReviewCursors};
 use codebot_runtime::memory::review::{
@@ -147,7 +147,7 @@ fn earlier_skill_lines(messages: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// The app side of the review (`MemoryReviewOptions` of `agent-service.ts`, without the browsing part).
+/// The app side of the review (`MemoryReviewOptions` of `agent-service.ts`, with the browsing steps).
 struct Host<'a> {
     host: &'a Arc<AgentHost>,
     skills: Option<&'a Skills>,
@@ -237,6 +237,15 @@ impl ReviewHost for Host<'_> {
     }
     fn skill_learning_on(&mut self) -> bool {
         self.skills.map_or_else(|| skill_learning_mode(self.host) != "off", |skills| skills.mode != "off")
+    }
+    fn browsing_pending(&mut self, agent_id: &str) -> Vec<Value> {
+        if !codebot_host_admin::browsing::enabled(self.host.user_data()) {
+            return Vec::new();
+        }
+        codebot_host_admin::browsing::shared(self.host.user_data()).pending(agent_id)
+    }
+    fn browsing_reviewed(&mut self, agent_id: &str, through: f64) {
+        codebot_host_admin::browsing::shared(self.host.user_data()).reviewed(agent_id, through);
     }
     fn skill_input(&mut self, _agent_id: &str, messages: &[Value]) -> Option<Value> {
         let skills = self.skills.filter(|skills| skills.mode != "off")?;
@@ -408,6 +417,7 @@ pub fn chat_cleared(host: &Arc<AgentHost>, agent_id: &str) {
 
 /// `memoryReview.cancel(agentId)`: a running review of a deleted agent stops.
 pub fn cancel(host: &Arc<AgentHost>, agent_id: &str) {
+    codebot_host_admin::browsing::shared(host.user_data()).forget_agent(agent_id);
     let steps = with_review(host, |state, _| state.review.cancel(agent_id));
     run_steps(host, steps);
 }
