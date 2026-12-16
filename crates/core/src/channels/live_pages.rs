@@ -10,7 +10,7 @@ use super::cloud_sync::{app, failure};
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
 use codebot_cloud_sync::inputs;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// The live page types for the shell's web views (`crates/tauri-shell/src/live_pages/`), which has no direct
@@ -26,6 +26,8 @@ pub const GROUP: Group = Group {
         "live-pages:close",
         "live-pages:reload",
         "live-pages:place",
+        "live-pages:folders",
+        "live-pages:save-folders",
     ],
     remote: &[],
     events: &["live-pages:changed"],
@@ -78,6 +80,28 @@ fn register(registry: &mut Registry, context: &Context) {
             app.ready().await;
             app.live_pages.reload().await;
             Ok(Value::Null)
+        }
+    });
+    let folders = Arc::clone(&app);
+    registry.register("live-pages:folders", move |_call| {
+        let app = Arc::clone(&folders);
+        async move {
+            app.ready().await;
+            let file = app.dav.read_folders().await.map_err(|error| failure(error.message))?;
+            Ok(match file {
+                Some(file) => json!({ "text": String::from_utf8_lossy(&file.bytes), "etag": file.etag }),
+                None => json!({ "text": null, "etag": null }),
+            })
+        }
+    });
+    let save_folders = Arc::clone(&app);
+    registry.register("live-pages:save-folders", move |call| {
+        let app = Arc::clone(&save_folders);
+        async move {
+            let (text, etag) = inputs::live_page_folders_save(&call.params).map_err(failure)?;
+            app.ready().await;
+            let written = app.dav.write_folders(&text, etag.as_deref()).await.map_err(|error| failure(error.message))?;
+            Ok(json!({ "text": text, "etag": written }))
         }
     });
     registry.register("live-pages:place", move |call| {

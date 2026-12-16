@@ -1,8 +1,10 @@
-import type {
-  LivePageBounds,
-  LivePageOpenInput,
-  LivePagePlacement,
-  LivePagePreviewInput,
+import {
+  LIVE_PAGE_FOLDERS_MAX_BYTES,
+  type LivePageBounds,
+  type LivePageFoldersSave,
+  type LivePageOpenInput,
+  type LivePagePlacement,
+  type LivePagePreviewInput,
 } from "@codebot/contracts/ipc";
 import { isNumber, isString } from "@codebot/contracts/runtime-values";
 import { Effect } from "effect";
@@ -19,7 +21,7 @@ const MAX_VERSION_LENGTH = 1024;
 const MAX_COORDINATE = 100_000;
 
 export interface LivePagesIpcDependencies {
-  livePages: Pick<LivePagesService, "list" | "open" | "close" | "reload" | "place">;
+  livePages: Pick<LivePagesService, "list" | "open" | "close" | "reload" | "place" | "folders" | "saveFolders">;
   previews: Pick<LivePagePreviews, "preview" | "listed">;
   requireMainRenderer: AuthorizeSender;
 }
@@ -63,6 +65,14 @@ function decodePlacement(value: unknown): LivePagePlacement {
   return { bounds: decodeBounds(value.bounds) };
 }
 
+function decodeFoldersSave(value: unknown): LivePageFoldersSave {
+  if (!isObject(value) || !isString(value.text) || (value.etag !== null && !isString(value.etag)))
+    throw new Error("Invalid Live Pages folders.");
+  if (new TextEncoder().encode(value.text).byteLength > LIVE_PAGE_FOLDERS_MAX_BYTES || (value.etag?.length ?? 0) > 512)
+    throw new Error("Invalid Live Pages folders.");
+  return { text: value.text, etag: value.etag };
+}
+
 export function livePagesIpcHandlers({
   livePages,
   previews,
@@ -82,6 +92,10 @@ export function livePagesIpcHandlers({
       close: authorizedHandler(requireMainRenderer, decodeNothing, () => Effect.runPromise(livePages.close())),
       reload: authorizedHandler(requireMainRenderer, decodeNothing, () => Effect.runPromise(livePages.reload())),
       place: authorizedHandler(requireMainRenderer, decodePlacement, (_event, { bounds }) => livePages.place(bounds)),
+      folders: authorizedHandler(requireMainRenderer, decodeNothing, () => runCauseEffect(livePages.folders())),
+      saveFolders: authorizedHandler(requireMainRenderer, decodeFoldersSave, (_event, input) =>
+        runCauseEffect(livePages.saveFolders(input)),
+      ),
     },
   };
 }

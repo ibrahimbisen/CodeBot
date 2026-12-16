@@ -234,13 +234,13 @@ mod tests {
                 .contains("const fromMainWindow = requireMainRenderer(getMainWindow);")
         );
         for (file, guard, count) in [
-            ("live-pages-handlers.ts", "authorizedHandler(requireMainRenderer,", 6),
+            ("live-pages-handlers.ts", "authorizedHandler(requireMainRenderer,", 8),
             ("live-page-shares-handlers.ts", "authorizedHandler(fromMainRenderer,", 5),
         ] {
             assert_eq!(read(&format!("src/main/ipc/{file}")).matches(guard).count(), count, "{file}");
         }
         let live = ENDPOINTS.iter().filter(|e| e.kind == Kind::Request && e.channel.starts_with("live-page"));
-        assert_eq!(live.count(), 11, "every live page request of the contract is guarded");
+        assert_eq!(live.count(), 13, "every live page request of the contract is guarded");
     }
 
     #[test]

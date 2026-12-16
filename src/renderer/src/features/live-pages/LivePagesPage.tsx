@@ -15,10 +15,11 @@ export function LivePagesPage() {
   const { t, errorMessage } = useText();
   const windowPage = useWindowPage();
   const settings = useSettings();
-  const pages = createLivePagesController(livePagesPort(), (error) =>
+  const port = livePagesPort();
+  const pages = createLivePagesController(port, (error) =>
     actionToast.error(errorMessage(error, t("livePages.refreshFailed"))),
   );
-  const folders = createLivePageFolders(pages.accountKey, (error) =>
+  const folders = createLivePageFolders(pages.accountKey, port.livePages, (error) =>
     actionToast.error(
       error instanceof LivePageFoldersSignedOut
         ? t("livePages.folder.signInFirst")

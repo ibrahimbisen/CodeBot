@@ -18,6 +18,9 @@ const MAX_SEARCH_BYTES: usize = 32 * 1024 * 1024;
 const SEARCH_PAGE_SIZE: usize = 500;
 const MAX_SEARCH_PAGES: usize = 40;
 const EXTENSION: &str = ".live";
+/// The file of the Live Pages folders, in the root of the Cloud Sync account.
+pub const FOLDERS_PATH: &str = "/.codebot-live-page-folders.json";
+pub const MAX_FOLDERS_BYTES: usize = 512 * 1024;
 const PROPFIND_BODY: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop>"#,
     "<d:getetag/><d:resourcetype/><oc:permissions/></d:prop></d:propfind>"
@@ -359,6 +362,42 @@ impl Dav {
                     path: file_path(&record, path),
                     headers: vec![("Content-Type", "text/html; charset=utf-8".to_owned()), condition],
                     body: Some(body),
+                    accept: &[200, 201, 204],
+                    timeout: REQUEST_TIMEOUT,
+                    max_bytes: MAX_HEAD_BYTES,
+                },
+            )
+            .await?;
+        Ok(etag_of(&answer.headers))
+    }
+
+    /// The text and the ETag of the folders file; `None` when the account has none yet.
+    pub async fn read_folders(&self) -> Result<Option<LiveFile>, Failure> {
+        let record = self.record()?;
+        match self.read(&record, FOLDERS_PATH, MAX_FOLDERS_BYTES).await {
+            Ok(file) => Ok(Some(file)),
+            Err(error) if error.reason == Reason::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Writes the folders file when its ETag is still `if_match` (none: the file must not exist yet). Answers the new
+    /// ETag.
+    pub async fn write_folders(&self, text: &str, if_match: Option<&str>) -> Result<String, Failure> {
+        let record = self.record()?;
+        if text.len() > MAX_FOLDERS_BYTES {
+            return Err(failure(Reason::TooLarge, "The folders are too large to save."));
+        }
+        let etag = normalize_etag(if_match);
+        let condition = if etag.is_empty() { ("If-None-Match", "*".to_owned()) } else { ("If-Match", format!("\"{etag}\"")) };
+        let answer = self
+            .send(
+                &record,
+                DavRequest {
+                    method: "PUT",
+                    path: file_path(&record, FOLDERS_PATH),
+                    headers: vec![("Content-Type", "application/json; charset=utf-8".to_owned()), condition],
+                    body: Some(text.as_bytes().to_vec()),
                     accept: &[200, 201, 204],
                     timeout: REQUEST_TIMEOUT,
                     max_bytes: MAX_HEAD_BYTES,

@@ -479,6 +479,8 @@ import type {
   LivePageSharesInput,
 } from "./ipc-live-page-shares";
 import type {
+  LivePageFoldersFile,
+  LivePageFoldersSave,
   LivePageOpenInput,
   LivePagePlacement,
   LivePagePreview,
@@ -1532,6 +1534,8 @@ export const IPC_ENDPOINTS = {
     close: request<undefined, void>()("live-pages:close"),
     reload: request<undefined, void>()("live-pages:reload"),
     place: request<LivePagePlacement, void>()("live-pages:place"),
+    folders: request<undefined, LivePageFoldersFile>()("live-pages:folders"),
+    saveFolders: request<LivePageFoldersSave, LivePageFoldersFile>()("live-pages:save-folders"),
     changed: event<LivePageState>()("live-pages:changed"),
   },
   livePageShares: {

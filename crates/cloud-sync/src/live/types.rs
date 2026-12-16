@@ -24,6 +24,14 @@ pub trait LiveDav: Send + Sync {
     async fn get(&self, path: &str, max_bytes: usize) -> Result<LiveFile, Failure>;
     async fn head(&self, path: &str) -> Result<Head, Failure>;
     async fn put(&self, path: &str, text: &str, if_match: Option<&str>) -> Result<String, Failure>;
+    /// The folders file of the account ([`crate::dav::FOLDERS_PATH`]); `None` when there is none yet.
+    async fn read_folders(&self) -> Result<Option<LiveFile>, Failure> {
+        Err(Failure { reason: crate::dav::Reason::Unexpected, message: "The Live Pages folders are not available.".into() })
+    }
+    /// Writes the folders file when its ETag is still `if_match`; answers the new ETag.
+    async fn write_folders(&self, _text: &str, _if_match: Option<&str>) -> Result<String, Failure> {
+        Err(Failure { reason: crate::dav::Reason::Unexpected, message: "The Live Pages folders are not available.".into() })
+    }
 }
 
 #[async_trait]
@@ -65,5 +73,13 @@ impl LiveDav for crate::dav::Dav {
 
     async fn put(&self, path: &str, text: &str, if_match: Option<&str>) -> Result<String, Failure> {
         crate::dav::Dav::put(self, path, text, if_match).await
+    }
+
+    async fn read_folders(&self) -> Result<Option<LiveFile>, Failure> {
+        crate::dav::Dav::read_folders(self).await
+    }
+
+    async fn write_folders(&self, text: &str, if_match: Option<&str>) -> Result<String, Failure> {
+        crate::dav::Dav::write_folders(self, text, if_match).await
     }
 }

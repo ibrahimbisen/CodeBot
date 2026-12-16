@@ -111,6 +111,23 @@ pub fn live_page_open_input(value: &Value) -> Result<String, String> {
     require_string(input.get("path"), "path", MAX_PATH_LENGTH)
 }
 
+/// `decodeFoldersSave`: `{ text, etag }`, the text of the folders file (at most `MAX_FOLDERS_BYTES`) and the ETag
+/// that it replaces (`null` for a new file).
+pub fn live_page_folders_save(value: &Value) -> Result<(String, Option<String>), String> {
+    let invalid = || "Invalid Live Pages folders.".to_owned();
+    let input = object(value, "Invalid Live Pages folders.")?;
+    let text = input.get("text").and_then(Value::as_str).filter(|text| text.len() <= crate::dav::MAX_FOLDERS_BYTES).ok_or_else(invalid)?;
+    if !serde_json::from_str::<Value>(text).is_ok_and(|parsed| parsed.is_object()) {
+        return Err(invalid());
+    }
+    let etag = match input.get("etag") {
+        Some(Value::Null) => None,
+        Some(Value::String(etag)) if js::length(etag) <= 512 => Some(etag.clone()),
+        _ => return Err(invalid()),
+    };
+    Ok((text.to_owned(), etag))
+}
+
 /// `decodePreviewInput`.
 pub fn live_page_preview_input(value: &Value) -> Result<crate::live::previews::PreviewInput, String> {
     let file_id = value

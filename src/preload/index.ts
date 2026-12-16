@@ -214,6 +214,7 @@ import {
   decodeGitHubConnectorStatus,
   decodeHiddenReloadRequest,
   decodeInstalledFonts,
+  decodeLivePageFoldersFile,
   decodeLivePagePeople,
   decodeLivePagePreview,
   decodeLivePageShares,
@@ -1224,6 +1225,8 @@ const codebotApi: CodeBotDesktopApi = {
     close: decodeVoid,
     reload: decodeVoid,
     place: decodeVoid,
+    folders: decodeLivePageFoldersFile,
+    saveFolders: decodeLivePageFoldersFile,
     changed: decodeLivePageState,
   }),
   livePageShares: bridgeGroup(IPC_ENDPOINTS.livePageShares, {

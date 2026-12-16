@@ -1,4 +1,11 @@
-import type { LivePageBounds, LivePagePhase, LivePageState, LivePagesList } from "@codebot/contracts/ipc";
+import type {
+  LivePageBounds,
+  LivePageFoldersFile,
+  LivePageFoldersSave,
+  LivePagePhase,
+  LivePageState,
+  LivePagesList,
+} from "@codebot/contracts/ipc";
 import { createCodeBotLogger } from "@codebot/logging";
 import { Effect, Exit, Result, Scope, Semaphore } from "effect";
 import type { CloudSyncService } from "../cloud-sync-service";
@@ -7,14 +14,14 @@ import { createLiveAppSession } from "./live-app-session";
 import { createLiveDocSession } from "./live-doc-session";
 import type { LivePageHost } from "./live-page-host";
 import type { LivePageAccount, LivePageLocalKeys } from "./live-page-local-keys";
-import type {
-  LiveAppSession,
-  LiveDocSession,
-  LiveFile,
-  LivePagesDav,
+import {
+  type LiveAppSession,
+  type LiveDocSession,
+  type LiveFile,
+  type LivePagesDav,
   LivePagesError,
-  LiveSession,
-  LiveSessionStatus,
+  type LiveSession,
+  type LiveSessionStatus,
 } from "./live-page-types";
 import { livePhaseOfFailure } from "./live-pages-dav";
 
@@ -71,6 +78,22 @@ export class LivePagesService {
 
   list(): Effect.Effect<LivePagesList, LivePagesError> {
     return this.#options.dav.search();
+  }
+
+  folders(): Effect.Effect<LivePageFoldersFile, LivePagesError> {
+    const read = this.#options.dav.readFolders;
+    if (!read) return Effect.fail(new LivePagesError({ reason: "unexpected", cause: new Error("No folders.") }));
+    return read().pipe(
+      Effect.map((file) =>
+        file ? { text: new TextDecoder().decode(file.bytes), etag: file.etag } : { text: null, etag: null },
+      ),
+    );
+  }
+
+  saveFolders({ text, etag }: LivePageFoldersSave): Effect.Effect<LivePageFoldersFile, LivePagesError> {
+    const write = this.#options.dav.writeFolders;
+    if (!write) return Effect.fail(new LivePagesError({ reason: "unexpected", cause: new Error("No folders.") }));
+    return write(text, etag).pipe(Effect.map((written) => ({ text, etag: written })));
   }
 
   readonly open = Effect.fn("LivePages.open")(function* (

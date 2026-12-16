@@ -1,4 +1,4 @@
-import type { LivePage, LivePagePhase } from "@codebot/contracts/ipc";
+import { LIVE_PAGE_FOLDERS_MAX_BYTES, type LivePage, type LivePagePhase } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 import { Effect } from "effect";
 import { type CloudSyncFetch, cloudSyncAuthorization } from "../cloud-sync-login";
@@ -12,6 +12,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const REFUSED_RETRY_MS = 5 * 60_000;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_HEAD_BYTES = 256 * 1024;
+const LIVE_PAGE_FOLDERS_PATH = "/.codebot-live-page-folders.json";
 const MAX_SEARCH_BYTES = 32 * 1024 * 1024;
 const SEARCH_PAGE_SIZE = 500;
 const MAX_SEARCH_PAGES = 40;
@@ -337,6 +338,43 @@ class LivePagesDavClient implements LivePagesDav {
       path: filePath(record, path),
       headers: {
         "Content-Type": "text/html; charset=utf-8",
+        ...(etag === "" ? { "If-None-Match": "*" } : { "If-Match": `"${etag}"` }),
+      },
+      body,
+      accept: [200, 201, 204],
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      maxBytes: MAX_HEAD_BYTES,
+    });
+    return etagOf(answer.headers);
+  }).bind(this);
+
+  readonly readFolders = Effect.fn("LivePages.readFolders")(function* (
+    this: LivePagesDavClient,
+  ): Effect.fn.Return<LiveFile | null, LivePagesError> {
+    const record = yield* this.#record();
+    return yield* this.#read(record, LIVE_PAGE_FOLDERS_PATH, LIVE_PAGE_FOLDERS_MAX_BYTES).pipe(
+      Effect.catchIf(
+        (error) => error.reason === "not-found",
+        () => Effect.succeed(null),
+      ),
+    );
+  }).bind(this);
+
+  readonly writeFolders = Effect.fn("LivePages.writeFolders")(function* (
+    this: LivePagesDavClient,
+    text: string,
+    ifMatch: string | null,
+  ): Effect.fn.Return<string, LivePagesError> {
+    const record = yield* this.#record();
+    const body = new TextEncoder().encode(text);
+    if (body.byteLength > LIVE_PAGE_FOLDERS_MAX_BYTES)
+      return yield* failure("too-large", new Error("The folders are too large to save."));
+    const etag = normalizeEtag(ifMatch);
+    const answer = yield* this.#send(record, {
+      method: "PUT",
+      path: filePath(record, LIVE_PAGE_FOLDERS_PATH),
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
         ...(etag === "" ? { "If-None-Match": "*" } : { "If-Match": `"${etag}"` }),
       },
       body,

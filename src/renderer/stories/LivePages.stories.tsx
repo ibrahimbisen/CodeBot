@@ -15,9 +15,10 @@ function LivePagesStory(props: { seed?: MockLivePagesOptions; account?: CloudSyn
   const [query, setQuery] = createStore<LivePageQuery>({ search: "", filter: "all", sort: "newest", folder: null });
   const [activePath, setActivePath] = createSignal<string | null>(null);
   const state = props.account ?? "signed-in";
+  const livePages = createMockLivePages(props.seed);
   const pages = createLivePagesController(
     {
-      livePages: createMockLivePages(props.seed),
+      livePages,
       cloudSync: {
         status: async () => ({ state, serverUrl: "https://cloud.example.com", account: "alex", error: null }),
         onChanged: () => ignore,
@@ -25,7 +26,7 @@ function LivePagesStory(props: { seed?: MockLivePagesOptions; account?: CloudSyn
     },
     ignore,
   );
-  const folders = createLivePageFolders(pages.accountKey, ignore);
+  const folders = createLivePageFolders(pages.accountKey, livePages, ignore);
   return (
     <PlatformProvider>
       <div style={{ height: "100vh" }}>

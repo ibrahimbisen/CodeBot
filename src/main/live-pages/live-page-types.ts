@@ -32,6 +32,8 @@ export interface LivePagesDav {
   get(path: string, maxBytes?: number): Effect.Effect<LiveFile, LivePagesError>;
   head(path: string): Effect.Effect<LiveFileHead, LivePagesError>;
   put(path: string, text: string, ifMatch: string | null): Effect.Effect<string, LivePagesError>;
+  readFolders?(): Effect.Effect<LiveFile | null, LivePagesError>;
+  writeFolders?(text: string, ifMatch: string | null): Effect.Effect<string, LivePagesError>;
 }
 
 export interface LiveAppPage {

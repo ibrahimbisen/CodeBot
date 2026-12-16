@@ -145,6 +145,8 @@ export function createMockLivePages(options: MockLivePagesOptions = {}): CodeBot
       for (const listener of listeners) listener({ ...opened });
     }, LOAD_MS);
   };
+  let folders: { text: string | null; etag: string | null } = { text: null, etag: null };
+  let folderRevision = 0;
   return {
     list: async () => {
       if (options.listing === "loading") await new Promise<never>(() => undefined);
@@ -181,6 +183,12 @@ export function createMockLivePages(options: MockLivePagesOptions = {}): CodeBot
       settle();
     },
     place: async () => undefined,
+    folders: async () => ({ ...folders }),
+    saveFolders: async ({ text, etag }) => {
+      if (etag !== folders.etag) throw new Error("HTTP 412");
+      folders = { text, etag: `mock-${++folderRevision}` };
+      return { ...folders };
+    },
     onChanged: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

@@ -88,6 +88,27 @@ export interface LivePagePlacement {
   bounds: LivePageBounds | null;
 }
 
+/** The folders file of the Cloud Sync account: its JSON text and ETag, or nulls when there is none yet. */
+export interface LivePageFoldersFile {
+  text: string | null;
+  etag: string | null;
+}
+
+/** A new text of the folders file. `etag` is the one it replaces (null for a new file). */
+export interface LivePageFoldersSave {
+  text: string;
+  etag: string | null;
+}
+
+export const LIVE_PAGE_FOLDERS_MAX_BYTES = 512 * 1024;
+
+export function parseLivePageFoldersFile(value: unknown): LivePageFoldersFile | null {
+  if (!isDynamicRecord(value)) return null;
+  const { text, etag } = value;
+  if ((text !== null && !isString(text)) || (etag !== null && !isString(etag))) return null;
+  return { text, etag };
+}
+
 function parseLivePage(value: unknown): LivePage | null {
   if (
     !isDynamicRecord(value) ||

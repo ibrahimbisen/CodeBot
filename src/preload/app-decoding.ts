@@ -93,6 +93,7 @@ import {
   isVoiceServerSettings,
   isVoiceTurnPause,
   isXaiSpeechVoice,
+  type LivePageFoldersFile,
   type LivePagePerson,
   type LivePagePreview,
   type LivePageShare,
@@ -108,6 +109,7 @@ import {
   parseCloudSyncStatus,
   parseGitHubConnectorRepositories,
   parseGitHubConnectorStatus,
+  parseLivePageFoldersFile,
   parseLivePagePeople,
   parseLivePagePreview,
   parseLivePageShares,
@@ -785,6 +787,12 @@ export function decodeLivePagesList(value: unknown): LivePagesList {
   const list = parseLivePagesList(value);
   if (!list) throw new Error("Invalid live pages response.");
   return list;
+}
+
+export function decodeLivePageFoldersFile(value: unknown): LivePageFoldersFile {
+  const file = parseLivePageFoldersFile(value);
+  if (!file) throw new Error("Invalid Live Pages folders response.");
+  return file;
 }
 
 export function decodeLivePageState(value: unknown): LivePageState {
