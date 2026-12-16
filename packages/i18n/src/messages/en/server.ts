@@ -533,10 +533,8 @@ export const messages = defineMessages("server", {
   "server.invite.description":
     "Single-use invitations expire after 24 hours. A permanent link never expires and works for anyone who has it.",
   "server.invite.method": "Invitation method",
-  "server.invite.email": "Email",
   "server.invite.link": "Invite link",
   "server.invite.permaLink": "Perma link",
-  "server.invite.emailAddress": "Email address",
   "server.invite.linkLabel": "Invitation link",
   "server.invite.linkPlaceholder": "Create a private one-time link.",
   "server.invite.permanentLink": "Permanent invitation link",

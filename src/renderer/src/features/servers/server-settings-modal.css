@@ -163,27 +163,9 @@
   inset: 0;
 }
 
-.server-settings-invite-mode-panel,
-.server-settings-invite-email-field,
-.server-settings-invite-email-field .ui-input {
+.server-settings-invite-mode-panel {
   min-width: 0;
   width: 100%;
-}
-
-.server-settings-invite-email-field {
-  position: relative;
-  width: 22rem;
-  max-width: 100%;
-}
-
-.server-settings-invite-email-field > .ui-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 .server-settings-invite-link-input.ui-input {
@@ -328,10 +310,6 @@
 
   .server-settings-invite-composer {
     grid-template-columns: minmax(0, 1fr) 118px;
-  }
-
-  .server-settings-invite-email-field {
-    max-width: none;
   }
 
   .server-settings-invite-composer > .ui-button,

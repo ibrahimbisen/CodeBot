@@ -1,4 +1,4 @@
-import { DEFAULT_TEAM_MEMBER_LIMIT, INPUT_LIMITS } from "@codebot/contracts/input-limits";
+import { DEFAULT_TEAM_MEMBER_LIMIT } from "@codebot/contracts/input-limits";
 import type { InviteSummary, TeamInviteSummary, TeamPresenceMember, TeamRole } from "@codebot/contracts/ipc";
 import { normalizeEmailAddress } from "@codebot/contracts/validation";
 import type { AppTextKey } from "@codebot/i18n";
@@ -18,7 +18,6 @@ import {
   CopyButton,
   DropdownMenu,
   Ellipsis,
-  Field,
   Input,
   Item,
   ItemActions,
@@ -62,7 +61,6 @@ const ROLE_LABELS = {
   admin: "server.role.admin",
   member: "server.role.member",
 } as const satisfies Record<TeamRole, AppTextKey>;
-const EMAIL_PLACEHOLDER = "person@company.com";
 const INVITE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1_000;
 
 interface InvitePanel {
@@ -106,7 +104,7 @@ export function createServerMembersSection(
       email: "",
       emailError: null,
       link: "",
-      mode: "email",
+      mode: "link",
       result: null,
       showQr: false,
       role: "member",
@@ -116,7 +114,6 @@ export function createServerMembersSection(
   });
   const [now, setNow] = createSignal(Date.now());
   let inviteLinkInput: HTMLInputElement | undefined;
-  let inviteEmailInput: HTMLInputElement | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let inviteLinkSwapTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -131,7 +128,6 @@ export function createServerMembersSection(
     const expiresAt = new Date(now() + INVITE_LIFETIME_MS).toISOString();
     const sample = { expiresAt, usedAt: null, email: null, permanent: false, useCount: 0 } as const;
     return [
-      { ...sample, id: "sample-email", role: "member", email: EMAIL_PLACEHOLDER },
       { ...sample, id: "sample-link", role: "member" },
       ...(permanentSupported()
         ? [{ ...sample, id: "sample-permanent", role: "member" as const, permanent: true }]
@@ -314,12 +310,12 @@ export function createServerMembersSection(
     resetInviteLink();
   }
 
-  function startEmailInvite(): void {
-    if (panels.invite.mode !== "email") inviteTabsProps.onChange("email");
-    requestAnimationFrame(() => {
-      inviteEmailInput?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-      inviteEmailInput?.focus({ preventScroll: true });
-    });
+  // Invitation by email is hidden: the account service has no email delivery. The invite list starts a link.
+  function startLinkInvite(): void {
+    if (panels.invite.mode !== "link") inviteTabsProps.onChange("link");
+    requestAnimationFrame(() =>
+      inviteLinkInput?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" }),
+    );
   }
 
   const inviteTabsProps = {
@@ -454,7 +450,6 @@ export function createServerMembersSection(
           description={t("server.invite.description")}
           actions={
             <SlidingTabs.List aria-label={t("server.invite.method")}>
-              <SlidingTabs.Trigger value="email">{t("server.invite.email")}</SlidingTabs.Trigger>
               <SlidingTabs.Trigger value="link">{t("server.invite.link")}</SlidingTabs.Trigger>
               <Show when={permanentSupported()}>
                 <SlidingTabs.Trigger value="perma">{t("server.invite.permaLink")}</SlidingTabs.Trigger>
@@ -465,37 +460,6 @@ export function createServerMembersSection(
           <Card class="server-settings-invite-card">
             <div class="server-settings-invite-composer">
               <SlidingTabs.ContentSlot>
-                <SlidingTabs.Content value="email" class="server-settings-invite-mode-panel">
-                  <Field
-                    class="server-settings-invite-email-field"
-                    label={t("server.invite.emailAddress")}
-                    error={panels.invite.emailError}
-                  >
-                    <Input
-                      ref={(element) => (inviteEmailInput = element)}
-                      size="md"
-                      type="email"
-                      autocomplete="email"
-                      maxlength={INPUT_LIMITS.email}
-                      disabled={!published()}
-                      placeholder={EMAIL_PLACEHOLDER}
-                      value={panels.invite.email}
-                      onValueChange={(value) =>
-                        setPanels((state) => {
-                          state.invite.email = value;
-                          state.invite.emailError = null;
-                        })
-                      }
-                      onBlur={() =>
-                        panels.invite.email &&
-                        !normalizeEmailAddress(panels.invite.email) &&
-                        setPanels((state) => {
-                          state.invite.emailError = t("server.invite.invalidEmail");
-                        })
-                      }
-                    />
-                  </Field>
-                </SlidingTabs.Content>
                 <SlidingTabs.Content value="link" class="server-settings-invite-mode-panel">
                   <Input
                     ref={(element) => (inviteLinkInput = element)}
@@ -771,7 +735,7 @@ export function createServerMembersSection(
                   )
                 }
                 disabled={!published() || inviteBlocked()}
-                onInvite={startEmailInvite}
+                onInvite={startLinkInvite}
               />
             }
           >

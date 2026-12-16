@@ -45,6 +45,14 @@ const ROUTE_FILES = [
   "v2/remote/hosts/$hostId/webhook-routes.ts",
   "v2/remote/hosts/$hostId/members/index.ts",
   "v2/remote/hosts/$hostId/members/$membershipId.ts",
+  "v2/remote/hosts/$hostId/owner-transfer.ts",
+  "v2/remote/owner-transfers/index.ts",
+  "v2/remote/owner-transfers/$transferId/accept.ts",
+  "v2/remote/owner-transfers/$transferId/decline.ts",
+  // Phone pushes. This service has no Apple or Firebase keys, so these answer 503 "not available".
+  "v2/remote/hosts/$hostId/notification.ts",
+  "v2/remote/hosts/$hostId/live-activity.ts",
+  "v2/remote/hosts/$hostId/android-notification.ts",
   "v2/remote/invites/$inviteId.ts",
   "v2/remote/invites/accept.ts",
   "v2/remote/invites/preview.ts",
@@ -59,6 +67,7 @@ const ROUTE_FILES = [
 
 // The Marketplace of Skills and Agents: reading, downloading and install receipts. Publishing (POST of a
 // submission, PATCH of a listing) and the admin routes stay off: only the seeded CodeBot catalog is listed.
+// Agent templates (private share links of one agent) are served in full.
 const MARKETPLACE_ROUTE_FILES: Readonly<Record<string, readonly HttpMethod[]>> = {
   "v1/skills/index.ts": ["GET"],
   "v1/skills/mine.ts": ["GET"],
@@ -77,6 +86,11 @@ const MARKETPLACE_ROUTE_FILES: Readonly<Record<string, readonly HttpMethod[]>> =
   "v1/marketplace/agents/$agentId/card.ts": ["GET"],
   "v1/marketplace/agents/$agentId/install.ts": ["POST"],
   "v1/marketplace/agents/$agentId/listing.ts": ["GET"],
+  "v1/agent-templates/index.ts": ["POST"],
+  "v1/agent-templates/mine.ts": ["GET"],
+  "v1/agent-templates/$templateId.ts": ["GET", "DELETE"],
+  "v1/agent-templates/$templateId/card.ts": ["GET"],
+  "v1/agent-templates/$templateId/avatar.ts": ["GET"],
 };
 
 const UNGUARDED = new Set(["POST /v1/auth/logout", "DELETE /v1/mobile-auth/session"]);

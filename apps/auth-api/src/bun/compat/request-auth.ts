@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { AgentMarketplace, AgentMarketplaceError } from "../../server/agent-marketplace";
+import { AgentTemplates } from "../../server/agent-templates";
 import type { AuthService } from "../../server/auth-service";
 import { MarketplaceQueryError } from "../../server/marketplace-pagination";
 import { type RemoteControlPlane, verifyRemoteServiceSignature } from "../../server/remote-control-plane";
@@ -65,6 +66,19 @@ export function requestSkillMarketplace(): SkillMarketplace {
 
 export function requestAgentMarketplace(): AgentMarketplace {
   return new AgentMarketplace(routeServices().bindings);
+}
+
+export function requestAgentTemplates(): AgentTemplates {
+  return new AgentTemplates(routeServices().bindings);
+}
+
+// This service has no Apple (APNs) or Firebase (FCM) keys: the push routes answer 503.
+export function requestApnsRelay(): null {
+  return null;
+}
+
+export function requestFcmRelay(): null {
+  return null;
 }
 
 export function enforceMarketplaceMutationRateLimit(kind: "mutation" | "upload", principal: string) {

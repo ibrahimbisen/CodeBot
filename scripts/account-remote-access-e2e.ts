@@ -345,6 +345,24 @@ async function main(): Promise<void> {
     checks.add("a member ends the remote session", ended.status < 300, ended.status);
   });
 
+  await checks.scenario("owner transfer, agent templates and phone pushes", async () => {
+    const dave = people.get("dave");
+    if (!dave) throw new Error("Missing user.");
+    const pending = await api(origin, `/v2/remote/hosts/${host.hostId}/owner-transfer`, { token: alice.sessionToken });
+    const incoming = await api(origin, "/v2/remote/owner-transfers/", { token: dave.sessionToken });
+    checks.add(
+      "the owner reads the pending owner transfer and a user reads the incoming transfers",
+      pending.status === 200 && incoming.status === 200,
+      { pending: pending.status, incoming: incoming.status },
+    );
+    const templates = await api(origin, "/v1/agent-templates/mine", { token: dave.sessionToken });
+    checks.add("a user reads the own agent templates", templates.status === 200, templates.status);
+    const push = await api(origin, `/v2/remote/hosts/${host.hostId}/notification`, {
+      body: { machineToken: host.machineToken },
+    });
+    checks.add("a phone push route is served and does not answer 404", push.status !== 404, push.status);
+  });
+
   await checks.scenario("mobile and logout", async () => {
     const dave = people.get("dave");
     if (!dave) throw new Error("Missing user.");
