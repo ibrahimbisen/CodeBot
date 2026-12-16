@@ -2009,9 +2009,10 @@ fn velm_state(snapshot: &codebot_velm_host::Snapshot) -> Value {
 }
 
 impl VelmRoutes {
-    /// The address and the key of the running velmd, started when needed. `None`: Velm is off or did not start.
-    async fn endpoint(&self) -> Option<codebot_velm_tools::Endpoint> {
-        let connection = self.0.connect().await.ok()?;
+    /// The address and the key of the running velmd. It never starts velmd: the phone polls these routes, and a
+    /// read must not restart a Velm the user stopped. `None`: velmd is not ready.
+    fn endpoint(&self) -> Option<codebot_velm_tools::Endpoint> {
+        let connection = self.0.connection()?;
         Some(codebot_velm_tools::Endpoint::new(connection.url(), Some(connection.token.clone())))
     }
 }
@@ -2044,11 +2045,9 @@ impl codebot_host::api_routes::velm::TeamVelm for VelmRoutes {
             let fields = answer.as_object_mut().expect("an object");
             fields.insert("boards".into(), json!([]));
             fields.insert("spaces".into(), json!([]));
-            if matches!(fields.get("state").and_then(Value::as_str), Some("disabled")) {
-                return Ok(answer);
-            }
-            let Some(endpoint) = self.endpoint().await else {
-                fields.insert("state".into(), json!(velm_state_after_failed_start(&self.0)));
+            // Anything but "running" (off, stopped, starting, failed) is the answer; nothing here starts Velm.
+            let Some(endpoint) = self.endpoint() else {
+                fields.insert("state".into(), json!(velm_state_not_running(&self.0)));
                 return Ok(answer);
             };
             let read = tokio::task::spawn_blocking(move || {
@@ -2086,7 +2085,7 @@ impl codebot_host::api_routes::velm::TeamVelm for VelmRoutes {
 
     fn board<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
         Box::pin(async move {
-            let Some(endpoint) = self.endpoint().await else {
+            let Some(endpoint) = self.endpoint() else {
                 return Err(ServiceFailure::Input("Velm is not running on this computer.".to_string()));
             };
             let id = id.to_owned();
@@ -2124,11 +2123,11 @@ impl codebot_host::api_routes::velm::TeamVelm for VelmRoutes {
     }
 }
 
-/// The state to report when `connect` failed: what the supervisor says now (a failed start is `failed`).
-fn velm_state_after_failed_start(host: &codebot_velm_host::VelmHost) -> String {
+/// The state to report when there is no ready velmd: what the supervisor says now, never "running".
+fn velm_state_not_running(host: &codebot_velm_host::VelmHost) -> String {
     let state = velm_state(&host.snapshot());
     match state.get("state").and_then(Value::as_str) {
-        Some("running") | None => "failed".to_string(),
+        Some("running") | None => "stopped".to_string(),
         Some(other) => other.to_string(),
     }
 }

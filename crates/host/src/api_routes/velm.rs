@@ -16,9 +16,9 @@ pub const CAPABILITY: &str = "velm-v1";
 pub trait TeamVelm: Send + Sync {
     /// `velm:status`: `{ state: "disabled" | "stopped" | "starting" | "running" | "failed", message }`.
     fn status(&self) -> BoxFuture<'_, Result<Value, ServiceFailure>>;
-    /// `velm:boards`: `{ state, boards, spaces }`. The boards are empty when Velm does not run.
+    /// `velm:boards`: `{ state, boards, spaces }`. The boards are empty when Velm does not run. This never starts Velm.
     fn boards(&self) -> BoxFuture<'_, Result<Value, ServiceFailure>>;
-    /// `velm:board`: `{ kind: "image", mime, base64 }`, or `{ kind: "empty" }` for a board with no items.
+    /// `velm:board`: never starts Velm. `{ kind: "image", mime, base64 }`, or `{ kind: "empty" }` for a board with no items.
     fn board<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
 }
 
@@ -31,6 +31,15 @@ fn failure(failure: ServiceFailure) -> HttpError {
         ServiceFailure::Input(message) | ServiceFailure::Conflict(message) => HttpError::new(400, message),
         other => other.into_http_unhandled(),
     }
+}
+
+/// A board id is one path piece: not empty, not `.` or `..`, no `/` or `\\`, no control character.
+fn valid_board_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 1024
+        && id != "."
+        && id != ".."
+        && !id.chars().any(|c| c.is_control() || c == '/' || c == '\\')
 }
 
 pub async fn route_velm(
@@ -51,11 +60,7 @@ pub async fn route_velm(
         "boards" => port.boards().await,
         _ => {
             let body = Value::Object(request.body()?);
-            let id = body
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control));
-            match id {
+            match body.get("id").and_then(Value::as_str).filter(|id| valid_board_id(id)) {
                 Some(id) => port.board(id).await,
                 None => Err(ServiceFailure::Input("id is required.".to_string())),
             }
@@ -63,4 +68,20 @@ pub async fn route_velm(
     }
     .map_err(failure)?;
     Ok(Some(RouteAnswer::Json(200, answer)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_board_id;
+
+    #[test]
+    fn a_board_id_is_one_safe_path_piece() {
+        for good in ["abc", "a-b_c.d", "..a", "a..", "board 1"] {
+            assert!(valid_board_id(good), "{good}");
+        }
+        for bad in ["", ".", "..", "a/b", "../x", "/", "a\\b", "a\nb", "a\u{0}b"] {
+            assert!(!valid_board_id(bad), "{bad:?}");
+        }
+        assert!(!valid_board_id(&"a".repeat(1025)));
+    }
 }
