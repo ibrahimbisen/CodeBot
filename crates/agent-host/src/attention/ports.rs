@@ -535,8 +535,41 @@ pub mod stand_in {
     pub fn note_vault_change(_host: &Arc<AgentHost>, _agent_id: &str, _thread_id: &str, _turn_id: &str, _text: &str) {}
 
     /// `twoStepKeySecret(text)` (`@codebot/contracts/two-step-code`).
-    pub fn two_step_key_secret(_text: &str) -> Option<String> {
-        None
+    pub fn two_step_key_secret(text: &str) -> Option<String> {
+        fn clean(text: &str) -> Option<String> {
+            let stripped: String = text.chars().filter(|c| *c != '-' && !c.is_whitespace()).collect();
+            let clean = stripped.trim_end_matches('=').to_uppercase();
+            (clean.len() >= 16 && clean.bytes().all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b))).then_some(clean)
+        }
+        fn number(url: &url::Url, name: &str, fallback: u64, min: u64, max: u64) -> Option<()> {
+            let Some((_, raw)) = url.query_pairs().find(|(key, _)| key == name) else { return Some(()) };
+            let value: u64 = if raw.bytes().all(|b| b.is_ascii_digit()) && !raw.is_empty() { raw.parse().ok()? } else { return None };
+            let _ = fallback;
+            (min..=max).contains(&value).then_some(())
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() || trimmed.encode_utf16().count() > 1024 {
+            return None;
+        }
+        if !trimmed.get(..10).is_some_and(|start| start.eq_ignore_ascii_case("otpauth://")) {
+            return clean(trimmed);
+        }
+        let url = url::Url::parse(trimmed).ok()?;
+        let host = match url.port() {
+            Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
+            None => url.host_str().unwrap_or_default().to_owned(),
+        };
+        if host.to_lowercase() != "totp" {
+            return None;
+        }
+        let param = |name: &str| url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
+        let algorithm = param("algorithm").unwrap_or_else(|| "SHA1".to_owned()).to_uppercase();
+        if !matches!(algorithm.as_str(), "SHA1" | "SHA256" | "SHA512") {
+            return None;
+        }
+        number(&url, "digits", 6, 6, 8)?;
+        number(&url, "period", 30, 10, 300)?;
+        clean(&param("secret").unwrap_or_default())
     }
 
     /// `browser.listTabs()`: no tabs.

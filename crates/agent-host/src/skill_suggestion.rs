@@ -171,6 +171,52 @@ fn cleared_chat(messages: &[Value], cleared_at: Option<usize>) -> Option<Vec<Val
     (!chat.is_empty()).then(|| chat.to_vec())
 }
 
+/// `pendingSkillSuggestionNote(delivery, messages, agentName)` without the "chat cleared after the suggestion" blocks:
+/// the note that tells the agent which question the review asked, when the user's message answers it.
+pub fn pending_note(delivery_id: &str, sender_kind: &str, messages: &[Value]) -> Option<String> {
+    if sender_kind != "user" {
+        return None;
+    }
+    for index in (0..messages.len()).rev() {
+        let message = &messages[index];
+        if text(message, "id") == Some(delivery_id) {
+            continue;
+        }
+        if text(message, "author") == Some("user") {
+            return None;
+        }
+        if let Some(target) = suggestion_target(message) {
+            if suggestion_saved(messages, index) {
+                return None;
+            }
+            return Some(suggestion_note(&target, text(message, "text").unwrap_or_default()));
+        }
+    }
+    None
+}
+
+fn suggestion_note(target: &Target, question: &str) -> String {
+    let save = match target {
+        Target::Create => "make the skill with create_skill.".to_string(),
+        Target::Update(skill_id) => format!(
+            "read skill {skill_id} with read_local_skill, change it with revise_skill. revise_skill installs the new revision for you."
+        ),
+    };
+    [
+        "After your last answer, a review of this chat asked the user this question in your name:",
+        "--- suggestion ---",
+        question,
+        "--- end suggestion ---",
+        &format!("If the user's message below agrees, {save} Write it from this chat and follow codebot-skill-creator:"),
+        "- Write the procedure first: the steps in their order, with the commands, tools and decision points that worked. Attach each pitfall to its step, as a rule with one clause of why.",
+        "- Keep the rules general: no dates, PR or issue numbers, or quotes of the user, and no failed attempts as a method.",
+        "- Do not repeat what the workspace instructions or the tool descriptions already say.",
+        "- When the skill says something wrong, change that sentence; state each lesson once.",
+        "If the user declines, or writes about something else, do not save it and do not ask again.",
+    ]
+    .join("\n")
+}
+
 /// `reviewedChat(messages, index)`.
 pub fn reviewed_chat(messages: &[Value], index: usize) -> Vec<Value> {
     let turn_id = messages[index].get("turnId").filter(|id| !id.is_null()).cloned();

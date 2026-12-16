@@ -234,6 +234,7 @@ impl CentralAuth {
         match self.host_request(host_id, "/live-activity", "POST", push, |value| Ok(value.clone())).await {
             Ok(_) => Ok("sent"),
             Err(error) if error.is_api_status(410) => Ok("gone"),
+            Err(error) if [404, 501, 503].iter().any(|status| error.is_api_status(*status)) => Ok("unavailable"),
             Err(error) => Err(error),
         }
     }

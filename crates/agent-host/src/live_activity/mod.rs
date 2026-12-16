@@ -28,6 +28,9 @@ const STALE_AFTER_MS: u64 = 15 * 60 * 1000;
 const KEEPALIVE_MS: u64 = 10 * 60 * 1000;
 const RETRY_MS: u64 = 15_000;
 const RETRY_MAX_MS: u64 = 5 * 60 * 1000;
+/// The account service has no push route or no push keys (404, 501, 503): try again after this long.
+const UNAVAILABLE_RETRY_MS: u64 = 6 * 60 * 60 * 1000;
+static UNAVAILABLE_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const ACTIVITY_LIFETIME_MS: u64 = 8 * 60 * 60 * 1000;
 const REGISTRATION_LIFETIME_MS: u64 = ACTIVITY_LIFETIME_MS + 4 * 60 * 60 * 1000;
 /// `LIVE_ACTIVITY_SEALED_LIMIT`.
@@ -39,7 +42,7 @@ pub trait LiveActivityPorts: Send + Sync {
     fn member_active(&self, member_id: &str) -> bool;
     /// `viewer.hiddenAgentIds()` over `agents` (the `listAgents()` of the update).
     fn hidden_agents(&self, member_id: &str, protocol: i64, agents: &[Value]) -> HashSet<String>;
-    /// `send(push)`: `"sent"` or `"gone"` (the activity ended on the phone).
+    /// `send(push)`: `"sent"`, `"gone"` (the activity ended on the phone) or `"unavailable"` (the service cannot push).
     fn send(&self, push: Value) -> Sent<'_>;
 }
 
@@ -511,7 +514,16 @@ impl LiveActivityPush {
             let Some(registration) = state.by_id(id) else { return };
             registration.sending = false;
             match result {
+                Ok("unavailable") => {
+                    registration.sent = previous;
+                    registration.retry_at = now_ms() + UNAVAILABLE_RETRY_MS;
+                    if !UNAVAILABLE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        tracing::warn!("The account service cannot send Live Activity pushes now; the app tries again in 6 hours.");
+                    }
+                    Some(UNAVAILABLE_RETRY_MS)
+                }
                 Ok(outcome) => {
+                    UNAVAILABLE_LOGGED.store(false, std::sync::atomic::Ordering::Relaxed);
                     registration.failures = 0;
                     registration.retry_at = 0;
                     if registration.alert.as_ref().map(|(turn, _)| *turn) == alert_turn {

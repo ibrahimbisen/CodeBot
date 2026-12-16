@@ -106,7 +106,10 @@ impl Routes {
                 let saved = store
                     .set(preference)
                     .map_err(|e| format!("The notification preference could not be saved: {e}"))?;
-                self.request_permission(effects, &mut store).await?;
+                // The preference is saved: a failed welcome notification must not make the switch show an error.
+                if let Err(error) = self.request_permission(effects, &mut store).await {
+                    tracing::warn!(%error, "the welcome notification was not shown");
+                }
                 Ok(saved.to_json())
             }
             "notifications:test" => {

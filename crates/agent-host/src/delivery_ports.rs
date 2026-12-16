@@ -11,7 +11,7 @@
 //!
 //! Not yet the same as TypeScript:
 //! - Tags: a browser tab tag reads as a closed tab (no browser part in the host yet).
-//! - `pendingSkillSuggestionNote` (`skill-suggestion.ts`) is not ported: no skill suggestion note.
+//! - `pendingSkillSuggestionNote` (`skill-suggestion.ts`) has no "chat cleared after the suggestion" blocks.
 use crate::host::AgentHost;
 use crate::threads::tasks;
 use codebot_runtime::display_references::{
@@ -237,7 +237,13 @@ fn resolved_pieces(host: &Arc<AgentHost>, redactor: &Redactor, context: &Value, 
         let lines = codebot_runtime::delivery::local_time::routine_local_time(&scheduled_for, timezone);
         resolved.insert("routineLocalTime".into(), json!(lines));
     }
-    resolved.insert("skillSuggestion".into(), Value::Null);
+    let skill_suggestion = sources
+        .pointer("/snapshot/messages")
+        .and_then(Value::as_array)
+        .and_then(|messages| {
+            crate::skill_suggestion::pending_note(&text(delivery, "id").unwrap_or_default(), &sender_kind, messages)
+        });
+    resolved.insert("skillSuggestion".into(), skill_suggestion.map_or(Value::Null, Value::String));
     let tagged: Vec<String> =
         chat_tag_references(&message_text).into_iter().filter(|tag| tag.kind == "agent").map(|tag| tag.id).collect();
     resolved.insert("taggedAgentIds".into(), json!(tagged));
