@@ -84,7 +84,7 @@ export const decodeRemoteAgentColors = guardedDecoder(isAgentColors, "agent colo
 export const decodeRemoteChatColors = guardedDecoder(isChatColors, "chat colors response");
 export const decodeHiddenAgentsFromHost = guardedDecoder(isHiddenAgentsSnapshot, "hidden agents response");
 export const decodeSidebarPinsFromHost = guardedDecoder(isSidebarPinsSnapshot, "pinned chats response");
-export const decodeSidebarPlacements = guardedDecoder(isSidebarPlacementsSnapshot, "sidebar places response");
+export const decodeSidebarPlacementsFromHost = guardedDecoder(isSidebarPlacementsSnapshot, "sidebar places response");
 export const decodeAgentNotificationLevelsFromHost = guardedDecoder(
   isAgentNotificationLevelsSnapshot,
   "agent notification levels response",

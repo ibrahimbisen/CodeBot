@@ -99,7 +99,7 @@ const config: KnipConfig = {
         "pino",
         "protobufjs",
       ],
-      ignoreUnresolved: ["scripts/.+\\.ts"],
+      ignoreUnresolved: ["scripts/.+\\.ts", "^src/index\\.ts$"],
     },
     "apps/auth-api": {
       entry: ["*.ts", "src/email-relay-entry.ts", "scripts/*.ts"],

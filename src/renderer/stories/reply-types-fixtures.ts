@@ -116,15 +116,6 @@ const livePageAttachment: AttachmentSummary = {
   previewUrl: null,
 };
 
-export const REPLY_TYPES_ATTACHMENTS = [
-  imageAttachment,
-  pdfAttachment,
-  textAttachment,
-  zipAttachment,
-  missingImageAttachment,
-  livePageAttachment,
-];
-
 const answeredConfirm: ConversationUiBlock = {
   version: 1,
   blockId: "reply-types-confirm-answered",

@@ -244,7 +244,7 @@ import {
   decodeRemoteTaskWindow,
   decodeSidebarLayoutSnapshot,
   decodeSidebarPinsFromHost,
-  decodeSidebarPlacements,
+  decodeSidebarPlacementsFromHost,
   decodeUsageCreditsList,
 } from "../remote-agent-decoding";
 import { decodeConversationReadState } from "../remote-conversation-decoding";
@@ -389,7 +389,9 @@ export function agentIpcHandlers({
   const requestSidebarPlacements = (serverId: string, path: string, body: object) => {
     if (!remoteServers.supportsCapability(serverId, SIDEBAR_PLACEMENTS_CAPABILITY))
       throw new Error("This server cannot keep where you put projects and folders.");
-    return runCauseEffect(remoteServers.request(serverId, path, decodeSidebarPlacements, { method: "POST", body }));
+    return runCauseEffect(
+      remoteServers.request(serverId, path, decodeSidebarPlacementsFromHost, { method: "POST", body }),
+    );
   };
   const saveRemoteSidebarPins = (serverId: string, path: string, body: SetSidebarPinsInput) => {
     if (!remoteServers.supportsCapability(serverId, SIDEBAR_PINS_CAPABILITY))

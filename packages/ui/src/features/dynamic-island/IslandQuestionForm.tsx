@@ -21,7 +21,7 @@ interface QuestionFormState {
   sending: boolean;
 }
 
-export function islandQuestionsAnswerable(questions: DynamicIslandQuestionItem[], inlineReply: boolean): boolean {
+function islandQuestionsAnswerable(questions: DynamicIslandQuestionItem[], inlineReply: boolean): boolean {
   return (
     questions.length > 0 &&
     questions.every((question) => !question.isSecret && (Boolean(question.options?.length) || inlineReply))
