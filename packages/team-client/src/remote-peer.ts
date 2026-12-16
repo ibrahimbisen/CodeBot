@@ -840,7 +840,7 @@ export function createRemoteTeamPeer(
       state.disconnectedTimer = null;
       if (isPeerOnline(state)) return;
       diagnose(state, "stalled", `ICE grace end: ${connectionSnapshot(state)}`);
-      failPeer(state, iceFailure(state.connection?.connectionState), actions);
+      failPeer(state, iceFailure(state, state.connection?.connectionState), actions);
     }, DISCONNECT_GRACE_MS);
   }
 
@@ -1508,7 +1508,7 @@ export function createRemoteTeamPeer(
         resyncIfNeeded(state, actions);
       }
       if (connectionState === "failed" || connectionState === "closed") {
-        failPeer(state, iceFailure(connectionState), actions);
+        failPeer(state, iceFailure(state, connectionState), actions);
       }
     };
     return connection;
@@ -2251,8 +2251,11 @@ export function createRemoteTeamPeer(
     return error instanceof Error ? error.message : sourceText("error.remote.webRtcConnectionFailed");
   }
 
-  function iceFailure(connectionState: RTCPeerConnectionState | undefined): RemotePeerError {
-    if (connectionState === "failed") return referenced(sourceText("error.remote.iceFailed"), "webrtc/ice/failed");
+  function iceFailure(state: PeerState, connectionState: RTCPeerConnectionState | undefined): RemotePeerError {
+    if (connectionState === "failed")
+      return relayNotReached(state)
+        ? referenced(sourceText("error.remote.relayNotReached"), "webrtc/ice/no_relay")
+        : referenced(sourceText("error.remote.iceFailed"), "webrtc/ice/failed");
     if (connectionState === "closed")
       return referenced(sourceText("error.remote.iceDisconnected"), "webrtc/ice/closed");
     return referenced(sourceText("error.remote.iceDisconnected"), "webrtc/ice/disconnected");
@@ -2272,7 +2275,18 @@ export function createRemoteTeamPeer(
         : !CHANNELS.every((kind) => state.channels[kind]?.readyState === "open")
           ? "channels"
           : "auth";
+    if (stage === "ice" && relayNotReached(state))
+      return referenced(sourceText("error.remote.relayNotReached"), referenceFrom("timeout", "connect", "no_relay"));
     return referenced(sourceText("error.remote.desktopDidNotConnect"), referenceFrom("timeout", "connect", stage));
+  }
+
+  /**
+   * This device found only its own local addresses: the STUN and TURN server of Signal did not answer. Then only a
+   * computer on the same network (or the same VPN) can connect.
+   */
+  function relayNotReached(state: PeerState): boolean {
+    if (state.iceServers.length === 0 || state.localCandidates.size === 0) return false;
+    return [...state.localCandidates].every((line) => candidateType(line).startsWith("host/"));
   }
 
   function connectionOffline(

@@ -196,6 +196,8 @@ export const messages = defineMessages("error.remote", {
   "error.remote.signalRefused": "Signal refused the connection.",
   "error.remote.signalClosed": "The connection to Signal closed before the host answered.",
   "error.remote.relayUnavailable": "Signal sent no relay servers for this connection. Try again later.",
+  "error.remote.relayNotReached":
+    "This device could not reach the relay server of your account server, so it can connect only on the same network as the computer. Connect to the same Wi-Fi or VPN, or ask the server owner to open the relay (TURN) ports.",
   "error.remote.iceFailed": "A direct connection to the host could not be made. A firewall, VPN or proxy can block it.",
   "error.remote.iceDisconnected": "The direct connection to the host was lost.",
   "error.remote.webrtcBlocked":
