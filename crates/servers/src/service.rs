@@ -259,6 +259,8 @@ impl RemoteServers for RemoteServerManager {
     async fn create_remote_desktop_session(&self, server_id: &str) -> Result<Value, RemoteDesktopFailure> {
         let failed = |failure: Failure| {
             let request_code = match &failure {
+                // A 403 without a code is the host's "no": the person at the other computer did not allow control.
+                Failure::Request { status: 403, code: None, .. } => Some("control_declined".to_string()),
                 Failure::Request { code, .. } => code.clone(),
                 _ => None,
             };

@@ -127,6 +127,8 @@ pub trait ScreenPort: Send + Sync {
     fn names(&self) -> (String, String);
     /// One input of the viewer (`pointer` with fractions of the display, `key`, `text`), checked already.
     fn input(&self, display_id: String, input: Value) -> BoxFuture<'_, Result<(), String>>;
+    /// Lets go of every key and pointer button that a viewer holds down (its stream ended).
+    fn release_input(&self) {}
     /// `askOnHost`: the person at this computer allows the session of `who`.
     fn confirm(&self, who: String) -> BoxFuture<'_, bool>;
 }
@@ -323,7 +325,13 @@ pub struct RemoteScreenGateway {
     test: Mutex<Option<LiveTest>>,
     /// The ids of the sessions that the app made for the live test of this computer (`#localTestServers`).
     local_tests: Mutex<HashSet<String>>,
+    /// When the person at this computer last allowed each member, or the member's last session ended (ms). A member
+    /// who connects again soon after (the viewer reconnects after a drop) is not asked again.
+    approvals: Mutex<HashMap<String, u64>>,
 }
+
+/// How long after an approval, or after the member's session ended, a new session needs no new question.
+const APPROVAL_REUSE: Duration = Duration::from_secs(2 * 60);
 
 /// `LOCAL_TEST_MEMBER_ID`: the owner of the test sessions of this computer.
 const LOCAL_TEST_MEMBER_ID: &str = "local-setup";
@@ -368,6 +376,7 @@ impl RemoteScreenGateway {
             connections: AtomicU64::new(0),
             test: Mutex::default(),
             local_tests: Mutex::default(),
+            approvals: Mutex::default(),
         })
     }
 
@@ -537,9 +546,12 @@ impl RemoteScreenGateway {
             return Err(ScreenError::new(503, "host_permissions_required", "error.remote.screenRecordingDenied"));
         }
         if let Some(name) = confirm
-            && !port.confirm(name).await
+            && !self.recently_approved(who.0)
         {
-            return Err(ScreenError { status: 403, code: None, message: text("error.remote.controlDeclined") });
+            if !port.confirm(name).await {
+                return Err(ScreenError { status: 403, code: None, message: text("error.remote.controlDeclined") });
+            }
+            self.note_approval(who.0);
         }
         if self.sessions().len() >= REMOTE_DESKTOP_MAX_SESSIONS as usize {
             return Err(ScreenError::new(429, "session_capacity_reached", "error.remote.sessionCapacity"));
@@ -694,6 +706,8 @@ impl RemoteScreenGateway {
         let found = self.sessions().get(id).is_some_and(|session| session.member_id == member_id);
         if found {
             self.close_where(|session_id, _| session_id == id, "session_revoked");
+            // The viewer closed its own session (a reconnect starts so): the window counts from now.
+            self.note_approval(member_id);
         }
         found
     }
@@ -710,6 +724,17 @@ impl RemoteScreenGateway {
         if let Some(host) = self.host.get().and_then(std::sync::Weak::upgrade) {
             host.publish_remote_control(&names);
         }
+    }
+
+    fn recently_approved(&self, member_id: &str) -> bool {
+        let mut approvals = self.approvals.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = now_ms();
+        approvals.retain(|_, at| now.saturating_sub(*at) <= APPROVAL_REUSE.as_millis() as u64);
+        approvals.contains_key(member_id)
+    }
+
+    fn note_approval(&self, member_id: &str) {
+        self.approvals.lock().unwrap_or_else(PoisonError::into_inner).insert(member_id.to_string(), now_ms());
     }
 
     fn close_where(&self, test: impl Fn(&str, &Session) -> bool, reason: &str) {
@@ -903,6 +928,8 @@ impl RemoteScreenGateway {
         frames.abort();
         inputs.abort();
         copies.abort();
+        // A key or button that is still down when the viewer goes would stay down on this computer.
+        port.release_input();
         if peer_closed {
             let mut sessions = self.sessions();
             if let Some(session) = sessions.get_mut(&id)
@@ -1342,14 +1369,28 @@ impl RemoteScreen for RemoteScreenGateway {
         false
     }
     fn close_all_sessions(&self) -> BoxFuture<'_, HostResult<()>> {
+        self.approvals.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.close_where(|_, _| true, "session_revoked");
         Box::pin(std::future::ready(Ok(())))
     }
     fn revoke_member(&self, member_id: String) -> BoxFuture<'_, HostResult<()>> {
+        self.approvals.lock().unwrap_or_else(PoisonError::into_inner).remove(&member_id);
         self.close_where(|_, session| session.member_id == member_id, "session_revoked");
         Box::pin(std::future::ready(Ok(())))
     }
     fn revoke_team_session(&self, session_id: String) -> BoxFuture<'_, HostResult<()>> {
+        let members: Vec<String> = self
+            .sessions()
+            .values()
+            .filter(|session| session.team_session_id == session_id)
+            .map(|session| session.member_id.clone())
+            .collect();
+        {
+            let mut approvals = self.approvals.lock().unwrap_or_else(PoisonError::into_inner);
+            for member in &members {
+                approvals.remove(member);
+            }
+        }
         self.close_where(|_, session| session.team_session_id == session_id, "session_revoked");
         Box::pin(std::future::ready(Ok(())))
     }

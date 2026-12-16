@@ -47,6 +47,7 @@ pub fn start(app: &AppHandle) {
         app: app.clone(),
         asked: AtomicBool::new(false),
         pressed: Mutex::default(),
+        pointer: Mutex::default(),
         keys: Mutex::default(),
         layout: Mutex::default(),
     });
@@ -59,6 +60,8 @@ struct MacScreen {
     asked: AtomicBool,
     /// The pointer buttons that are down now (for the drag events).
     pressed: Mutex<HashSet<u32>>,
+    /// Where the pointer was at the last pointer message (screen points), for the release of a held button.
+    pointer: Mutex<(f64, f64)>,
     /// The Mac key and flags of each viewer key that is down (`code`), for its release.
     keys: Mutex<HashMap<String, (u16, u64)>>,
     /// The characters of this Mac's keyboard layout and when they were read.
@@ -295,6 +298,7 @@ impl ScreenPort for MacScreen {
                         Some("middle") => input::MIDDLE,
                         _ => input::LEFT,
                     };
+                    *self.pointer.lock().unwrap_or_else(PoisonError::into_inner) = (x, y);
                     let clicks = value.get("clickCount").and_then(Value::as_i64).unwrap_or(1);
                     let mut pressed = self.pressed.lock().unwrap_or_else(PoisonError::into_inner);
                     match value.get("action").and_then(Value::as_str) {
@@ -337,6 +341,18 @@ impl ScreenPort for MacScreen {
                 _ => Ok(()),
             }
         })
+    }
+
+    fn release_input(&self) {
+        let (x, y) = *self.pointer.lock().unwrap_or_else(PoisonError::into_inner);
+        let buttons: Vec<u32> = self.pressed.lock().unwrap_or_else(PoisonError::into_inner).drain().collect();
+        for button in buttons {
+            input::mouse(input::Mouse::Up, button, x, y, 1, 0);
+        }
+        let keys: Vec<(u16, u64)> = self.keys.lock().unwrap_or_else(PoisonError::into_inner).drain().map(|(_, held)| held).collect();
+        for (keycode, flags) in keys {
+            input::key(keycode, false, flags);
+        }
     }
 
     fn confirm(&self, who: String) -> BoxFuture<'_, bool> {

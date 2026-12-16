@@ -159,6 +159,8 @@ struct Inner {
     operations: AtomicUsize,
     idle: Notify,
     disposal: Mutex<Option<Shared<BoxFuture<'static, ()>>>>,
+    /// The ordered queue of the desktop and input messages of this peer: one worker handles them one after the other.
+    desktop_queue: Mutex<Option<mpsc::UnboundedSender<Payload>>>,
 }
 
 /// `TeamWebRtcHostPeer`. Cheap to clone.
@@ -506,6 +508,7 @@ impl HostPeer {
             operations: AtomicUsize::new(0),
             idle: Notify::new(),
             disposal: Mutex::new(None),
+            desktop_queue: Mutex::new(None),
         }));
         *accept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::downgrade(&peer.0));
         let weak = Arc::downgrade(&peer.0);
@@ -560,6 +563,31 @@ impl HostPeer {
         });
     }
 
+    /// Queues a desktop or input message. One worker handles the queue in order: a task for each message could let a
+    /// key run before the text that came first.
+    fn enqueue_desktop(&self, data: Payload) {
+        let mut queue = self.0.desktop_queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if queue.is_none() {
+            if self.state().disposing {
+                return;
+            }
+            let (sender, mut receiver) = mpsc::unbounded_channel::<Payload>();
+            let peer = self.clone();
+            tokio::spawn(async move {
+                while let Some(data) = receiver.recv().await {
+                    let _owned = peer.operation();
+                    if peer.handle_desktop_signal(data).await.is_err() {
+                        peer.close_desktop_sockets();
+                    }
+                }
+            });
+            *queue = Some(sender);
+        }
+        if let Some(sender) = queue.as_ref() {
+            let _ = sender.send(data);
+        }
+    }
+
     /// `hasActiveTransfers()`.
     pub fn has_active_transfers(&self) -> bool {
         self.0.files.has_active_transfers()
@@ -605,6 +633,8 @@ impl HostPeer {
             self.bridge().off(listener);
         }
         self.close_local_session(false);
+        // The worker of the desktop queue ends when its last message is handled.
+        self.0.desktop_queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         {
             let mut state = self.state();
             state.responses.clear();
@@ -716,11 +746,7 @@ impl HostPeer {
             return;
         }
         if matches!(channel, Channel::Desktop | Channel::Input) {
-            self.dispatch(async move {
-                if peer.handle_desktop_signal(data).await.is_err() {
-                    peer.close_desktop_sockets();
-                }
-            });
+            self.enqueue_desktop(data);
             return;
         }
         let Payload::Text(text) = data else {

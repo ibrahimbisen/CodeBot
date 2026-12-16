@@ -475,14 +475,19 @@ fn queue_text(stream_id: &str, stream: &Stream, data: String) {
     }
 }
 
-/// Mouse, key and text input of the viewer: small messages that must not wait behind video frames.
+/// Mouse, key, text and paste messages of the viewer: they use one lane, so that they reach the host in the order
+/// that the user made them (a paste, then Enter), and video frames do not delay them.
 fn is_input_message(data: &str) -> bool {
-    data.len() <= 4096
-        && serde_json::from_str::<Value>(data)
-            .ok()
-            .and_then(|value| value.get("type").and_then(Value::as_str).map(|kind| matches!(kind, "pointer" | "key" | "text")))
-            .unwrap_or(false)
+    let Ok(value) = serde_json::from_str::<Value>(data) else { return false };
+    match value.get("type").and_then(Value::as_str) {
+        Some("pointer" | "key" | "text") => data.len() <= 4096,
+        Some("clipboard") => data.len() <= MAX_CLIPBOARD_MESSAGE_BYTES,
+        _ => false,
+    }
 }
+
+/// The most bytes of one paste message on the input lane (the host drops a message over 128 KiB).
+const MAX_CLIPBOARD_MESSAGE_BYTES: usize = 128 * 1024;
 
 struct ProxyHandler(Weak<Inner>);
 
@@ -669,15 +674,16 @@ mod tests {
     }
 
     #[test]
-    fn only_input_goes_on_the_input_lane() {
+    fn only_input_and_paste_go_on_the_input_lane() {
         for text in [
             r#"{"type":"pointer","action":"move","x":0.5,"y":0.5}"#,
             r#"{"type":"key","action":"down","key":"a"}"#,
             r#"{"type":"text","text":"x"}"#,
+            r#"{"type":"clipboard","text":"x"}"#,
         ] {
             assert!(is_input_message(text), "{text}");
         }
-        for text in [r#"{"type":"ack","sequence":3}"#, r#"{"type":"clipboard","text":"x"}"#, r#"{"type":"hello"}"#, "nope"] {
+        for text in [r#"{"type":"ack","sequence":3}"#, r#"{"type":"hello"}"#, "nope"] {
             assert!(!is_input_message(text), "{text}");
         }
     }

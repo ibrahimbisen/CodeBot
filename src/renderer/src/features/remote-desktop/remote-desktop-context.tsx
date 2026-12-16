@@ -20,6 +20,13 @@ import {
 } from "./remote-desktop-reconnect";
 import { remoteStreamSettings, saveRemoteStreamSettings } from "./remote-stream-preference";
 
+/** A host answer that a new try does not change: the person said no, or the host cannot take the session. */
+const FINAL_REFUSALS: readonly RemoteDesktopErrorCode[] = [
+  "control_declined",
+  "host_permissions_required",
+  "session_capacity_reached",
+];
+
 const RemoteDesktop = createSimpleContext({
   name: "Remote desktop",
   init: () => {
@@ -217,6 +224,12 @@ const RemoteDesktop = createSimpleContext({
         stopRemoteDesktopReconnect();
         return;
       }
+      // The other computer said no, or cannot allow it: more tries would ask again. Stop and keep the error.
+      const refusal = remoteDesktopConnectionErrorCode();
+      if (refusal && FINAL_REFUSALS.includes(refusal)) {
+        stopRemoteDesktopReconnect();
+        return;
+      }
       // A refused attempt while the other computer still starts: try again later, without the error.
       clearRemoteDesktopConnectionError();
       setRemoteDesktopReconnect({ ...now, attempt: next.attempt });
@@ -240,7 +253,12 @@ const RemoteDesktop = createSimpleContext({
         if (result.status === "refused") {
           if (current()) {
             const text = currentText();
-            setRemoteDesktopConnectionError(text.errorMessage(result.message, text.t("remoteDesktop.startFailed")));
+            const name = servers().find((item) => item.id === serverId)?.name ?? serverId;
+            setRemoteDesktopConnectionError(
+              result.errorCode === "control_declined"
+                ? text.t("remoteDesktop.declined", { name })
+                : text.errorMessage(result.message, text.t("remoteDesktop.startFailed")),
+            );
             setRemoteDesktopConnectionErrorCode(result.errorCode);
           }
           return undefined;
