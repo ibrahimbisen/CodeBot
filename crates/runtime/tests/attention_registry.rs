@@ -806,7 +806,7 @@ fn attention_registry_matches_ts() {
                         Err(failure) => failed(failure, &mut out),
                     }
                 }
-                "deleteVault" => match registry.delete_vault_item(&mut fake, &input["params"]) {
+                "deleteVault" => match registry.delete_vault_item_approved(&mut fake, &input["params"]) {
                     Ok(value) => result = value,
                     Err(failure) => failed(failure, &mut out),
                 },

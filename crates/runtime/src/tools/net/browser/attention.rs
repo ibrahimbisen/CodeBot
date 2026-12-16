@@ -20,7 +20,7 @@ use super::router::{
     AbortCourse, ApproveAnswer, BrowserAttention, CardVault, RequestedByPerson,
 };
 use crate::attention_approvals::registry::{AttentionPorts, AttentionRegistry, TakeoverAnswer};
-use crate::attention_approvals::vault::CardFillStart;
+use crate::attention_approvals::vault::{CardFillStart, DeleteStart, delete_refused};
 use crate::attention_approvals::{ApprovalFailure, Decision};
 use crate::attention_prompts::browser_takeover_error;
 use crate::tools::ToolError;
@@ -165,7 +165,15 @@ impl Shared {
 /// - [`CardFills::decided`] in `ApprovalPorts::tool_decided`;
 /// - [`CardFills::emitted`] in `ApprovalPorts::emit`.
 #[derive(Clone, Default)]
-pub struct CardFills(Arc<Mutex<HashMap<String, Arc<FillRun>>>>);
+pub struct CardFills(Arc<Mutex<HashMap<String, Held>>>);
+
+/// What waits for the decision of a held approval.
+enum Held {
+    /// A card fill.
+    Fill(Arc<FillRun>),
+    /// A Vault delete: the decision goes to the call, which deletes only on `accept`.
+    Delete(oneshot::Sender<String>),
+}
 
 fn fill_key(request_id: &Value) -> String {
     // The JSON text keeps `7` and `"7"` apart, as the registry's `Value` keys do.
@@ -179,8 +187,12 @@ impl CardFills {
     /// and goes on when the write ends. The decisions of other approvals are left alone.
     pub fn decided(&self, decision: &Decision) {
         let held = lock(&self.0).remove(&fill_key(&decision.request_id));
-        if let Some(run) = held {
-            run.decide(&decision.decision);
+        match held {
+            Some(Held::Fill(run)) => run.decide(&decision.decision),
+            Some(Held::Delete(sender)) => {
+                let _ = sender.send(decision.decision.clone());
+            }
+            None => {}
         }
     }
 
@@ -200,8 +212,23 @@ impl CardFills {
 
     /// Holds a fill. One held with the same request id was replaced: it never goes on.
     fn hold(&self, request_id: &Value, run: Arc<FillRun>) {
-        let replaced = lock(&self.0).insert(fill_key(request_id), run);
+        let replaced = lock(&self.0).insert(fill_key(request_id), Held::Fill(run));
         drop(replaced);
+    }
+
+    /// Holds a Vault delete. A replaced one is dropped: its call reads that as "no answer", and deletes nothing.
+    fn hold_delete(&self, request_id: &Value, sender: oneshot::Sender<String>) {
+        let replaced = lock(&self.0).insert(fill_key(request_id), Held::Delete(sender));
+        drop(replaced);
+    }
+
+    /// Forgets the hold of a Vault delete whose call ended before its decision.
+    fn forget_delete(&self, request_id: &Value) {
+        let key = fill_key(request_id);
+        let mut held = lock(&self.0);
+        if matches!(held.get(&key), Some(Held::Delete(_))) {
+            held.remove(&key);
+        }
     }
 
     /// Forgets the hold of an interrupted fill, unless another fill holds the request id now.
@@ -210,7 +237,7 @@ impl CardFills {
         let forgotten = {
             let mut fills = lock(&self.0);
             match fills.get(&key) {
-                Some(held) if Arc::ptr_eq(held, run) => fills.remove(&key),
+                Some(Held::Fill(held)) if Arc::ptr_eq(held, run) => fills.remove(&key),
                 _ => None,
             }
         };
@@ -542,10 +569,51 @@ impl BrowserAttention for RegistryAttention {
 
     fn delete_vault_item<'a>(
         &'a self,
+        client: &'a str,
+        request: &'a Value,
+        cancel: &'a CancellationToken,
         params: &'a Value,
     ) -> BoxFuture<'a, Result<Value, ToolError>> {
         Box::pin(async move {
-            self.step(|registry, ports| registry.delete_vault_item(ports, params))
+            // The owner must press approve for every delete: nothing is deleted before an `accept`.
+            let (sender, receiver) = oneshot::channel();
+            let mut sender = Some(sender);
+            let request_id = &request["id"];
+            let started = self
+                .step(|registry, ports| {
+                    let start = registry.delete_vault_item_start(
+                        ports,
+                        client,
+                        request,
+                        cancel.is_cancelled(),
+                        params,
+                    )?;
+                    if let (DeleteStart::Waiting, Some(sender)) = (&start, sender.take()) {
+                        self.fills.hold_delete(request_id, sender);
+                    }
+                    Ok::<_, ApprovalFailure>(start)
+                })
+                .ok_or_else(Self::defect)?
+                .map_err(failure)?;
+            let decision = match started {
+                DeleteStart::Done(result) => return Ok(result),
+                DeleteStart::Decided(decision) => decision,
+                DeleteStart::Waiting => {
+                    struct Forget<'a>(&'a CardFills, &'a Value);
+                    impl Drop for Forget<'_> {
+                        fn drop(&mut self) {
+                            self.0.forget_delete(self.1);
+                        }
+                    }
+                    let _forget = Forget(&self.fills, request_id);
+                    // A dropped sender (a replaced approval) is no answer.
+                    receiver.await.unwrap_or_else(|_| "cancel".to_string())
+                }
+            };
+            if decision != "accept" {
+                return Ok(delete_refused(&decision));
+            }
+            self.step(|registry, ports| registry.delete_vault_item_approved(ports, params))
                 .ok_or_else(Self::defect)?
                 .map_err(failure)
         })

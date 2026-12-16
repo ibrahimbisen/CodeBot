@@ -349,6 +349,9 @@ impl BrowserAttention for Fake {
     }
     fn delete_vault_item<'a>(
         &'a self,
+        _client: &'a str,
+        _request: &'a Value,
+        _cancel: &'a CancellationToken,
         params: &'a Value,
     ) -> BoxFuture<'a, Result<Value, ToolError>> {
         self.log("deleteVaultItem", Some(params.clone()));

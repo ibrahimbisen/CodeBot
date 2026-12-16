@@ -374,6 +374,53 @@ fn owner_agent(params: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The start of an agent's Vault delete ([`AttentionRegistry::delete_vault_item_start`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeleteStart {
+    /// Answered at once with this tool result (no Vault, no such item, ...). Nothing was deleted.
+    Done(Value),
+    /// The approval was decided without asking (the request was aborted): only `accept` may delete.
+    Decided(String),
+    /// The approval waits for the owner: its decision comes to [`super::ApprovalPorts::tool_decided`].
+    Waiting,
+}
+
+/// The tool result of a Vault delete that the owner did not accept: nothing was deleted.
+pub fn delete_refused(decision: &str) -> Value {
+    browser_takeover_error(Some(if decision == "decline" {
+        "The user said no, so nothing was deleted. Do not delete this item again unless the user asks you to."
+    } else {
+        "Nobody approved the delete, so nothing was deleted. Tell the user and ask again only if they still want it."
+    }))
+}
+
+/// The text of the approval card of a Vault delete: the kind, the title and the site; never a secret.
+fn delete_reason(kind: &str, item: &Value) -> String {
+    let text = |key: &str| get_string(item, key).filter(|t| !t.is_empty());
+    let (title, site) = match kind {
+        "login" => (text("username").map(str::to_string), text("website")),
+        "card" => (
+            text("label")
+                .map(str::to_string)
+                .or_else(|| text("last4").map(|last4| format!("\u{2022}\u{2022}\u{2022}\u{2022} {last4}"))),
+            None::<&str>,
+        ),
+        _ => (
+            text("label").or_else(|| text("fullName")).or_else(|| text("email")).map(str::to_string),
+            None::<&str>,
+        ),
+    };
+    let mut reason = format!("An agent wants to delete a Vault {kind}");
+    if let Some(title) = title {
+        reason.push_str(&format!(": {title}"));
+    }
+    if let Some(site) = site {
+        reason.push_str(&format!(" ({site})"));
+    }
+    reason.push_str(". It is deleted only when you approve.");
+    reason
+}
+
 /// The start of a card fill approval (`cardVault(...).approve`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum CardFillStart {
@@ -603,8 +650,86 @@ impl AttentionRegistry {
         Ok(None)
     }
 
-    /// `deleteVaultItem(params)`.
-    pub fn delete_vault_item(
+    /// The first half of an agent's Vault delete: finds the item and asks the owner. Nothing is deleted here. The card
+    /// names the item (kind, title, site) and never shows a secret. The approval is `owner_only`, which also makes it
+    /// `always_ask`: the auto-approve settings of the agent and "approve all" never answer it.
+    /// Give an accepted decision to [`Self::delete_vault_item_approved`]; with any other decision nothing is deleted.
+    /// `aborted` is `request.signal?.aborted`.
+    pub fn delete_vault_item_start(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        client: &str,
+        request: &Value,
+        aborted: bool,
+        params: &Value,
+    ) -> Result<DeleteStart, AttentionFailure> {
+        let args = parse_call(
+            ports,
+            "delete_vault_item",
+            &params["arguments"],
+            "Invalid Vault delete request.",
+        )?;
+        let (true, Some(agent_id)) = (self.options.has_vault_items, owner_agent(params)) else {
+            return Ok(DeleteStart::Done(browser_takeover_error(Some(VAULT_UNAVAILABLE))));
+        };
+        if !ports.vault_ready() {
+            let status = ports.vault_status();
+            return Ok(DeleteStart::Done(browser_takeover_error(Some(vault_closed_text(Some(&status))))));
+        }
+        let listed = ports
+            .vault_list_for_agent(&agent_id)
+            .map_err(ApprovalFailure::Defect)?;
+        let id = str_of(&args, "id");
+        let found = [("login", "logins"), ("card", "cards"), ("contact", "contacts")]
+            .into_iter()
+            .find_map(|(kind, list)| {
+                listed[list]
+                    .as_array()?
+                    .iter()
+                    .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
+                    .map(|item| (kind, item.clone()))
+            });
+        let Some((kind, item)) = found else {
+            return Ok(DeleteStart::Done(browser_takeover_error(Some(
+                "No Vault item has this id. Call list_vault_items.",
+            ))));
+        };
+        let approval = json!({
+            "requestId": request["id"],
+            "agentId": agent_id,
+            "threadId": params.get("threadId").cloned().unwrap_or(Value::Null),
+            "turnId": params.get("turnId").cloned().unwrap_or(Value::Null),
+            "kind": "permissions",
+            "command": null,
+            "cwd": null,
+            "reason": delete_reason(kind, &item),
+            "grantRoot": null,
+            "permissions": null,
+        });
+        let options = AwaitOptions {
+            owner_only: true,
+            ..AwaitOptions::default()
+        };
+        let answer = self.await_tool_answer(ports, client, request, aborted, &approval, options);
+        self.run_finalizers(ports);
+        Ok(match answer {
+            ToolAnswer::Decided(decision) => DeleteStart::Decided(decision.decision),
+            ToolAnswer::Waiting => DeleteStart::Waiting,
+        })
+    }
+
+    /// The second half of an agent's Vault delete, after the owner accepted ([`Self::delete_vault_item_start`]).
+    /// Never call it without that approval.
+    pub fn delete_vault_item_approved(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        params: &Value,
+    ) -> Result<Value, AttentionFailure> {
+        self.delete_vault_item(ports, params)
+    }
+
+    /// `deleteVaultItem(params)`: deletes at once. Only [`Self::delete_vault_item_approved`] calls it.
+    fn delete_vault_item(
         &mut self,
         ports: &mut dyn AttentionPorts,
         params: &Value,

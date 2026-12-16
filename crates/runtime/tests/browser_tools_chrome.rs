@@ -253,6 +253,9 @@ impl BrowserAttention for Ports {
     }
     fn delete_vault_item<'a>(
         &'a self,
+        _client: &'a str,
+        _request: &'a Value,
+        _cancel: &'a CancellationToken,
         _params: &'a Value,
     ) -> BoxFuture<'a, Result<Value, ToolError>> {
         unreachable!()

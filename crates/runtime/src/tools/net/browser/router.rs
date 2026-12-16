@@ -260,9 +260,13 @@ pub trait BrowserAttention: Send + Sync {
         params: &'a Value,
         requested_by_person: RequestedByPerson<'a>,
     ) -> BoxFuture<'a, Result<Value, ToolError>>;
-    /// `attention.deleteVaultItem(params)`.
+    /// `attention.deleteVaultItem(params)`. An agent's delete needs the owner's approval each time: an implementation
+    /// deletes only after an `accept` (`cancel` is the request's signal).
     fn delete_vault_item<'a>(
         &'a self,
+        client: &'a str,
+        request: &'a Value,
+        cancel: &'a CancellationToken,
         params: &'a Value,
     ) -> BoxFuture<'a, Result<Value, ToolError>>;
     /// `attention.cardVault(client, request, params)`; `cancel` is the request's signal (an approval of a request that
@@ -630,7 +634,11 @@ impl BrowserRouter {
                     move || requested_by_person(host.as_ref(), &agent, &turn_id, &thread_id);
                 self.attention.save_vault_item(params, &requested).await
             }
-            "delete_vault_item" => self.attention.delete_vault_item(params).await,
+            "delete_vault_item" => {
+                self.attention
+                    .delete_vault_item(client, request, cancel, params)
+                    .await
+            }
             _ => {
                 let card_vault = self.attention.card_vault(client, request, params, cancel);
                 *vault.lock().unwrap_or_else(|e| e.into_inner()) = card_vault.clone();

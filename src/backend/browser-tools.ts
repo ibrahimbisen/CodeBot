@@ -344,7 +344,7 @@ export const BROWSER_TOOL_DEFINITIONS = [
   browserTool({
     name: "delete_vault_item",
     description:
-      "Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing address. This cannot be undone: ask first unless you added the item or the user asked for the delete.",
+      "Delete a login, card or contact from the CodeBot Vault by its id from list_vault_items (not from list_logins). A card that uses a deleted contact for billing keeps no billing address. This cannot be undone. Every delete waits for the user to press Approve on a card, each time, even when other actions are auto-approved. If the user says no or does not answer, nothing is deleted: do not ask again unless the user asks.",
     shape: { id: identifier },
   }),
   browserTool({
