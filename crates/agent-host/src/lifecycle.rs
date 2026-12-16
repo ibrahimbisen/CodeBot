@@ -77,6 +77,8 @@ pub struct Lifecycle {
     identity: crate::identity::Identity,
     /// The messaging part of the agent delete (MSG-DB), once the core sets it.
     messaging: std::sync::OnceLock<Arc<dyn removal::AgentMessaging>>,
+    /// The places of an agent outside the agent service (team roles, Library folders), once the core sets them.
+    places: std::sync::OnceLock<Arc<dyn removal::AgentPlaces>>,
     /// The account service client of the feedback reports, once it is set ([`feedback`]).
     feedback: std::sync::OnceLock<Arc<dyn feedback::AgentFeedback>>,
     /// `DuplicationGate.#pendingOperations`: the operation id and the source of each pending copy.
@@ -101,6 +103,17 @@ impl Lifecycle {
     /// `ProfileSave.mayDrain(agentId)`: not a new agent whose profile save runs.
     pub fn profile_may_drain(&self, agent_id: &str) -> bool {
         !lock(&self.profile_pending).contains(agent_id)
+    }
+
+    /// Sets the places of an agent outside the agent service (`crates/core/src/channels/agent.rs`). The first set wins;
+    /// without one the duplicate and the delete skip these steps.
+    pub fn set_places(&self, places: Arc<dyn removal::AgentPlaces>) {
+        let _ = self.places.set(places);
+    }
+
+    /// The places of an agent outside the agent service, when they are set.
+    pub fn places(&self) -> Option<Arc<dyn removal::AgentPlaces>> {
+        self.places.get().cloned()
     }
 
     /// The messaging part of the agent delete, when it is set.

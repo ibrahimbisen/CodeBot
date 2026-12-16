@@ -35,6 +35,17 @@ pub trait AgentMessaging: Send + Sync {
     fn restore_orchestrator(&self, agent_id: &str, connections: &[String]) -> Result<(), String>;
 }
 
+/// The places of an agent outside the agent service: its team roles (`host.copyAgentAccess`) and its Library folders
+/// (`libraryFolders.removeAgent`). The core sets them with `host.lifecycle().set_places(..)`.
+pub trait AgentPlaces: Send + Sync {
+    /// `host.copyAgentAccess(sourceAgentId, agentId)`: the copy gets the team roles of the source. A failure is only
+    /// logged.
+    fn copy_agent_access(&self, source_agent_id: &str, agent_id: &str);
+    /// `libraryFolders.removeAgent(agentId)`: the agent's Library folders and the file places in them go. A failure is
+    /// only logged.
+    fn remove_library_folders(&self, agent_id: &str);
+}
+
 /// Stage "messaging", `messaging.deleteForAgent(agentId)`: each messaging thread of the agent is forgotten
 /// (`hooks.forgetThread`, [`forget_execution_thread`]), then the messaging data goes. Without a port, a skipped step.
 async fn delete_messaging(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Vec<String>> {
@@ -168,7 +179,7 @@ async fn delete_now(host: &Arc<AgentHost>, agent_id: &str) -> Result<(), Removal
     let used = remove_settled(host, agent_id, agent, was_pending).await;
     host.mailbox().with(|mailbox| mailbox.release_agent_deliveries(agent_id));
     host.lifecycle().end_delete(agent_id);
-    seam("routines.arm");
+    crate::routine_crud::arm(host);
     if host.store().is_ok_and(|store| store.has(agent_id)) {
         crate::engine_routes::drain::schedule_drain(host, agent_id);
     }
@@ -185,7 +196,7 @@ async fn remove_settled(
     settle_work(host).await?;
     assert_idle(host, agent_id)?;
     let current = host.store()?.get(agent_id).or(agent);
-    seam("routines.arm");
+    crate::routine_crud::arm(host);
     let target = current.unwrap_or_else(|| {
         let mut stub = Agent::new();
         stub.insert("id".into(), json!(agent_id));
@@ -193,8 +204,12 @@ async fn remove_settled(
         stub
     });
     delete_data(host, &target).await?;
-    // `channels.removeDeletedMembers(ids)`: no channel has members until the channels part lands.
-    seam("channels.removeDeletedMembers");
+    // `channels.removeDeletedMembers(new Set(store.list().map(id)))`: the agents that are gone leave their channels.
+    let remaining: std::collections::HashSet<String> =
+        host.store()?.list().iter().map(|agent| crate::store::agent::id(agent).to_string()).collect();
+    if let Err(error) = crate::channels::commands::remove_deleted_members(host, &remaining) {
+        tracing::warn!(error = %error.message, "A deleted agent stayed a member of its channels.");
+    }
     host.lifecycle().forget_pending(agent_id);
     if !was_pending {
         super::emit_agents_changed(host)?;
@@ -495,10 +510,12 @@ pub async fn forget_execution_thread(host: &Arc<AgentHost>, thread_id: &str) -> 
 }
 
 /// `agent:delete` (`deleteAgent` of agent-handlers.ts): the agent goes, then its place in the sidebar and in the
-/// library folders (library folders: no Rust part yet).
+/// library folders.
 pub async fn delete_with_places(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Value> {
     delete_agent(host, agent_id).await?;
     crate::admin::remove_agent_from_layout(host, agent_id)?;
-    seam("libraryFolders.removeAgent");
+    if let Some(places) = host.lifecycle().places() {
+        places.remove_library_folders(agent_id);
+    }
     Ok(Value::Null)
 }

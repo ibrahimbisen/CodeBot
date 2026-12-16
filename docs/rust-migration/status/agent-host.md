@@ -707,8 +707,11 @@ Done in the second session (committed):
   05:00). The coverage tool itself stops on `crates/core/src/channels/workflows.rs` (not AGENT-STORE's).
 
 Seams: they log at debug level and have no effect until the owner's part lands. The list is in
-integration-health.md, AGENT-STORE 03:55, 04:23 and 06:10. New in 06:10: CATALOG `prepareAgentWorkspace`, REV-BD
-`routines.duplicate` / `stateChanged` / `arm`, and the team API's `copyAgentAccess`.
+integration-health.md, AGENT-STORE 03:55, 04:23 and 06:10. New in 06:10: CATALOG `prepareAgentWorkspace`.
+Filled on 2026-12-15: `routines.duplicate` / `stateChanged` / `arm` (`routine_crud::duplicate`, `routine_crud::arm`),
+`channels.removeDeletedMembers`, and the `AgentPlaces` port of the core (`copyAgentAccess`,
+`libraryFolders.removeAgent`). Still seams: `approvalAutomation.deleteAgent`, `channels.clearAgentContexts`,
+`memoryReview.cancel`.
 
 Next steps, in order. The manager's list is not finished; the TS-recorded parity is not started.
 1. TS-recorded parity, not started: first message delete (the smallest), then clear-context and delete. Use a bun

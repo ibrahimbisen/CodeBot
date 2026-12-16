@@ -268,7 +268,8 @@ fn record_event(host: &Arc<AgentHost>, agent_id: &str, action: &str, routine: &V
     append_event(host, agent_id, options.side_thread.as_deref(), message, &format!("routine.{action}"), detail)
 }
 
-fn arm(host: &Arc<AgentHost>) {
+/// `routines.arm()`: the routine timer looks at the next run again.
+pub(crate) fn arm(host: &Arc<AgentHost>) {
     if let Some(timer) = host.routine_timer() {
         timer.arm();
     }
@@ -315,6 +316,55 @@ pub fn create(host: &Arc<AgentHost>, input: &Value, options: &Value) -> AgentRes
     state_changed(host, &agent_id);
     arm(host);
     Ok(ts_routine(&created))
+}
+
+/// `AgentRoutineStore.duplicate(sourceAgentId, targetAgentId)`: a copy of each routine of the source for the target,
+/// with no event in the chats and no timer change (the caller arms the timer). The source routine id to the copy's id.
+pub fn duplicate(
+    host: &Arc<AgentHost>,
+    source_agent_id: &str,
+    target_agent_id: &str,
+) -> AgentResult<std::collections::HashMap<String, String>> {
+    let now = now_ms();
+    let mut copies = std::collections::HashMap::new();
+    for routine in routines(host, |store| store.list(source_agent_id))? {
+        let schedule = routine["trigger"]["schedule"].clone();
+        let kind = schedule.get("kind").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let mut input = json!({
+            "agentId": target_agent_id,
+            "name": routine["name"],
+            "instruction": routine["instruction"],
+            "active": routine["active"],
+            "timezone": routine["timezone"],
+            "schedule": schedule,
+        });
+        for key in ["limitPolicy", "missedPolicy", "runIn"] {
+            if let Some(value) = routine.get(key).filter(|value| value.is_string()) {
+                input[key] = value.clone();
+            }
+        }
+        let record = json!({
+            "ownerId": target_agent_id,
+            "routineId": crate::files::random_uuid(),
+            "triggerId": crate::files::random_uuid(),
+            "now": to_iso(now),
+            "name": input["name"],
+            "instruction": input["instruction"],
+            "active": input["active"].as_bool().unwrap_or(false),
+            "timezone": input["timezone"],
+            "schedule": input["schedule"],
+            "limitPolicy": limit_policy_for(&input["schedule"], input.get("limitPolicy").and_then(Value::as_str)),
+            "missedPolicy": input
+                .get("missedPolicy")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| codebot_workflows::routines::default_missed_policy(&kind)),
+            "runIn": input.get("runIn").and_then(Value::as_str).unwrap_or("chat"),
+            "payload": with_owner(&input, target_agent_id),
+        });
+        let created = routines(host, |store| store.create(&record))?;
+        copies.insert(text(&routine, "id").to_owned(), text(&created, "id").to_owned());
+    }
+    Ok(copies)
 }
 
 /// `{ ...input, ownerId }` of the event payload.

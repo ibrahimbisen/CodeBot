@@ -5,9 +5,9 @@
 //! (hidden from `listAgents`, it may not drain) and holds the commit lock until the copy is placed in the sidebar and
 //! committed. Any failure removes the copy again. The state is in [`Lifecycle`].
 //!
-//! Seams (the host has no such part yet): `routines.duplicate` and `routines.arm` (REV-BD; no routine is copied, so a
-//! marketplace source keeps no routine id, as TS when a routine is gone) and the channel's `host.copyAgentAccess`
-//! (the team API's shared access).
+//! The routines of the source are copied too (`routines.duplicate`); the routine timer is armed after the commit or the
+//! rollback. The channel's `host.copyAgentAccess` (the team API's shared access) is the app's
+//! [`AgentPlaces`](super::removal::AgentPlaces) port.
 //!
 //! Owner: AGENT-STORE.
 use super::{context, lock, removal};
@@ -21,10 +21,6 @@ const WAIT: &str = "error.agent.waitBeforeDuplicate";
 
 fn memory_failure(error: codebot_runtime::memory::backend::MemoryError) -> AgentError {
     AgentError::new(error.to_string())
-}
-
-fn seam(name: &str) {
-    tracing::debug!(seam = name, "This step of the agent duplication has no Rust part yet. CodeBot skips it.");
 }
 
 fn deliveries(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Vec<Value>> {
@@ -100,13 +96,20 @@ fn complete_copy(
     lock(&lifecycle.pending_operations).insert(copy_id.clone(), (operation_id.to_string(), source_agent_id.to_string()));
     assert_source_unchanged(host, source_agent_id, signature)?;
     host.memories().with(host, |memories| memories.duplicate(source_agent_id, &copy_id)).map_err(memory_failure)?;
-    seam("routines.duplicate");
+    let routines = crate::routine_crud::duplicate(host, source_agent_id, &copy_id)?;
     assert_source_unchanged(host, source_agent_id, signature)?;
     let mut completed = copied.clone();
     if let Some(marketplace) = source.get("marketplaceSource").filter(|marketplace| marketplace.is_object()) {
         let mut marketplace = marketplace.clone();
-        // `routineIds.flatMap(id => routines.get(id) ? [copy.id] : [])`: no routine was copied.
-        marketplace["routineIds"] = json!([]);
+        // `routineIds.flatMap(id => routines.get(id) ? [copy.id] : [])`.
+        let copied_ids: Vec<Value> = marketplace["routineIds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|id| routines.get(id).map(|copy| json!(copy)))
+            .collect();
+        marketplace["routineIds"] = json!(copied_ids);
         completed = host.store()?.set_marketplace_source(&copy_id, &marketplace)?;
     }
     assert_source_unchanged(host, source_agent_id, signature)?;
@@ -147,7 +150,7 @@ pub async fn duplicate(host: &Arc<AgentHost>, source_agent_id: &str, operation_i
                 if rollback.is_ok() {
                     lifecycle.forget_pending(crate::store::agent::id(&abandoned));
                 }
-                seam("routines.arm");
+                crate::routine_crud::arm(host);
                 match rollback {
                     // `new AggregateError([failure.cause, rollback.cause], duplicateCleanupFailed)`.
                     Err(_) => Err(AgentError::text("error.agent.duplicateCleanupFailed")),
@@ -185,8 +188,8 @@ pub fn commit(host: &Arc<AgentHost>, agent_id: &str, layout: &Value) -> AgentRes
         if has_memories {
             host.memories().with(host, |memories| memories.state_changed(&copy_id)).map_err(memory_failure)?;
         }
-        seam("routines.stateChanged");
-        seam("routines.arm");
+        crate::routines::state_changed(host, &copy_id);
+        crate::routine_crud::arm(host);
         Ok(result)
     });
     drop(release);
@@ -196,7 +199,9 @@ pub fn commit(host: &Arc<AgentHost>, agent_id: &str, layout: &Value) -> AgentRes
 /// The steps of `duplicateAgentIntoLayout` after the copy: `beforeCommit`, the sidebar place, the commit.
 fn place_and_commit(host: &Arc<AgentHost>, source_agent_id: &str, copy_id: &str) -> AgentResult<Value> {
     // `beforeCommit`: `host.copyAgentAccess(sourceAgentId, copyId)` (the team API's shared access).
-    seam("host.copyAgentAccess");
+    if let Some(places) = host.lifecycle().places() {
+        places.copy_agent_access(source_agent_id, copy_id);
+    }
     let mut ordered = super::sidebar_chat_ids(host)?;
     ordered.push(copy_id.to_string());
     let layout = crate::admin::place_duplicate_after(host, source_agent_id, copy_id, &ordered)?;

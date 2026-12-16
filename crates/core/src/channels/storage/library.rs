@@ -646,6 +646,29 @@ impl Store {
         })
     }
 
+    /// `removeAgent(agentId)`: the agent's folders and the placements in them go.
+    pub fn remove_agent(&self, agent_id: &str) -> Result<Snapshot, Failure> {
+        self.with(|loaded| {
+            let gone: HashSet<String> =
+                loaded.snapshot.folders.iter().filter(|folder| folder.agent_id == agent_id).map(|folder| folder.id.clone()).collect();
+            if !gone.is_empty() {
+                let next = Snapshot {
+                    revision: loaded.snapshot.revision + 1,
+                    folders: loaded.snapshot.folders.iter().filter(|folder| !gone.contains(&folder.id)).cloned().collect(),
+                    placement: loaded
+                        .snapshot
+                        .placement
+                        .iter()
+                        .filter(|(_, folder)| !gone.contains(*folder))
+                        .map(|(file, folder)| (file.clone(), folder.clone()))
+                        .collect(),
+                };
+                commit(loaded, next)?;
+            }
+            Ok(loaded.snapshot.clone())
+        })
+    }
+
     /// `removeFiles(fileIds)`: the placements of deleted files go.
     pub fn remove_files(&self, deleted: &HashSet<String>) -> Result<Snapshot, Failure> {
         self.with(|loaded| {

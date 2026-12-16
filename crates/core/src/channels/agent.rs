@@ -139,6 +139,27 @@ pub const GROUP: Group = Group {
 /// `TEARDOWN_ORDER.service`: the agent service stops after the parts that use it.
 const TEARDOWN_ORDER: f64 = 110.0;
 
+/// The places of an agent outside the agent service: the team roles of the host admin and the Library folders. Each
+/// is found at the call (the shared services may not exist yet when the agent host is made).
+struct AppAgentPlaces(Context);
+
+impl codebot_agent_host::lifecycle::removal::AgentPlaces for AppAgentPlaces {
+    fn copy_agent_access(&self, source_agent_id: &str, agent_id: &str) {
+        let host = super::host::app_host(&self.0);
+        let Some(server_id) = host.service.store().lock().identity().map(|identity| identity.server_id) else { return };
+        let admin = super::host_admin::host_admin(&self.0);
+        if admin.access().copy_agent(&server_id, source_agent_id, agent_id).is_err() {
+            tracing::warn!("The duplicated agent's roles did not save.");
+        }
+    }
+
+    fn remove_library_folders(&self, agent_id: &str) {
+        if let Err(error) = super::storage::remove_agent_library_folders(&self.0, agent_id) {
+            tracing::warn!(error = %error, "The Library folders of a deleted agent were not removed.");
+        }
+    }
+}
+
 /// The app's agent host (one per app, [`Context::shared`]).
 struct AppAgentHost(Arc<AgentHost>);
 
@@ -152,6 +173,7 @@ pub fn host(context: &Context) -> Arc<AgentHost> {
         // The app's preference stores and the MCP access store behind the host's options (replyRule, workingStyle,
         // agent defaults, `mcpAgentAccess`).
         crate::agent_wiring::connect(&host, context);
+        host.lifecycle().set_places(Arc::new(AppAgentPlaces(context.clone())));
         host.set_mcp_server_owners(Arc::new(AgentMcpServerOwners {
             owners: crate::channels::host::team_api_routes::mcp_server_owners(context),
             access: crate::channels::mcp_servers::mcp_access_store(context),

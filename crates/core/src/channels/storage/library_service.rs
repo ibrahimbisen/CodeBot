@@ -197,6 +197,11 @@ impl Service {
         Ok(self.store.mutate(action, &Context { agent_ids: &agent_ids, file_agent: &file_agent })?)
     }
 
+    /// `removeAgent(agentId)`.
+    pub fn remove_agent(&self, agent_id: &str) -> Result<Snapshot, Failure> {
+        self.store.remove_agent(agent_id)
+    }
+
     /// `removeFiles(fileIds)`: an error is ignored.
     pub fn remove_files(&self, ids: &[String]) {
         {

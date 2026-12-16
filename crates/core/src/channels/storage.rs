@@ -98,6 +98,11 @@ fn storage(context: &Context) -> Arc<Storage> {
     })
 }
 
+/// `libraryFolders.removeAgent(agentId)` of the app's Library folders.
+pub(crate) fn remove_agent_library_folders(context: &Context, agent_id: &str) -> Result<(), String> {
+    storage(context).library.remove_agent(agent_id).map(drop).map_err(|failure| failure.message)
+}
+
 /// The storage of the Team API routes (`options.storage.usage(input, visibleFile)`).
 pub fn team_storage(context: &Context) -> Arc<dyn codebot_host::api_routes::admin_tools::TeamStorage> {
     Arc::new(TeamStorage(storage(context)))
