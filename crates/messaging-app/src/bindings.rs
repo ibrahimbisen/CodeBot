@@ -131,14 +131,13 @@ impl Bindings {
             .map_err(service_error)
     }
 
-    /// `agents.approvalExecutionThreadId(requestId)`. Not in the registry yet: none.
+    /// `agents.approvalExecutionThreadId(requestId)`.
     pub(crate) async fn approval_execution_thread_id(&self, request_id: &Value) -> Option<String> {
         #[cfg(test)]
         if let Some(answer) = self.test.threads("approvalExecutionThreadId", request_id) {
             return answer.ok().and_then(|thread| thread.as_str().map(str::to_owned));
         }
-        let _ = request_id;
-        None
+        self.services.agents().approval_execution_thread_id(request_id.clone()).await
     }
 
     /// A call of the agent service's messaging threads (`service.messaging`): `receive`, `stop`, `mention`,

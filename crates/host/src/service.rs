@@ -1852,6 +1852,18 @@ impl HostService {
         }
     }
 
+    /// `channelPersonAgentLevel(personId, agentId)`: `manage` at this app; else the member's level, `none` if the
+    /// member is unknown or disabled.
+    pub fn channel_person_agent_level(&self, person_id: &str, agent_id: &str) -> String {
+        if !self.channel_person_is_remote(person_id) {
+            return "manage".to_owned();
+        }
+        match self.store.lock().member(person_id) {
+            Some(member) if !member.disabled => self.ports.api.agent_level(&member, agent_id),
+            _ => "none".to_owned(),
+        }
+    }
+
     /// `personCanAdminister(personId)`: a person at this app, or an enabled owner or admin of the team.
     pub fn person_can_administer(&self, person_id: &str) -> bool {
         if !self.channel_person_is_remote(person_id) {

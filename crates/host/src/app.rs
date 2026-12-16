@@ -460,6 +460,10 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.channel_person_is_remote(person_id)
     }
 
+    fn channel_person_agent_level(&self, person_id: &str, agent_id: &str) -> String {
+        self.service.channel_person_agent_level(person_id, agent_id)
+    }
+
     fn person_can_administer(&self, person_id: &str) -> bool {
         self.service.person_can_administer(person_id)
     }

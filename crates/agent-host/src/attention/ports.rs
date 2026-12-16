@@ -486,9 +486,14 @@ pub mod stand_in {
             .unwrap_or_else(|_| thread_id.to_string())
     }
 
-    /// `approvalChatThread(agentId, threadId)`: with no messaging link, the thread itself.
-    pub fn approval_chat_thread(_host: &Arc<AgentHost>, _agent_id: &str, thread_id: &str) -> String {
-        thread_id.to_string()
+    /// `approvalChatThread(agentId, threadId)`: the agent's own chat for a messaging-linked thread, else the thread.
+    pub fn approval_chat_thread(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> String {
+        if !messaging_thread(host, thread_id) {
+            return thread_id.to_string();
+        }
+        stored_agent(host, agent_id)
+            .and_then(|agent| agent.get("threadId").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| thread_id.to_string())
     }
 
     /// `lockEnforced(store.get(agentId))`: the level of the agent's project when it has one, else
@@ -543,15 +548,49 @@ pub mod stand_in {
         crate::engine_routes::thread_ports::auto_approves(host, agent_id)
     }
 
-    /// `routines.markNeedsAttention(turnId)`: no routine run has this turn.
-    pub fn mark_needs_attention(_host: &Arc<AgentHost>, _turn_id: &str) {}
+    /// `routines.runsTurn(turnId)`: the run of the routine delivery of the turn, if there is one.
+    fn routine_run_of_turn(host: &Arc<AgentHost>, turn_id: &str) -> Option<Value> {
+        let context = host.mailbox().with(|mailbox| mailbox.find_delivery_by_turn(turn_id)).ok()??;
+        let delivery = context.get("delivery")?;
+        if delivery.pointer("/sender/kind").and_then(Value::as_str) != Some("routine") {
+            return None;
+        }
+        let delivery_id = delivery.get("id").and_then(Value::as_str)?;
+        crate::routines::run_for_delivery(host, delivery_id).ok().flatten()
+    }
 
-    /// `routines.markRunningForTurn(turnId)`: no routine run has this turn.
-    pub fn mark_running_for_turn(_host: &Arc<AgentHost>, _turn_id: Option<&str>) {}
+    /// `routines.markNeedsAttention(turnId)`: the run of the turn shows "needs you".
+    pub fn mark_needs_attention(host: &Arc<AgentHost>, turn_id: &str) {
+        move_routine_run(host, turn_id, "running", "needs-attention");
+    }
+
+    /// `routines.markRunningForTurn(turnId)`: the run of the turn shows "running" again.
+    pub fn mark_running_for_turn(host: &Arc<AgentHost>, turn_id: Option<&str>) {
+        if let Some(turn_id) = turn_id.filter(|id| !id.is_empty()) {
+            move_routine_run(host, turn_id, "needs-attention", "running");
+        }
+    }
+
+    /// Moves the run of the routine turn from `from` to `to`; any other state stays.
+    fn move_routine_run(host: &Arc<AgentHost>, turn_id: &str, from: &str, to: &str) {
+        let Some(run) = routine_run_of_turn(host, turn_id) else { return };
+        if run.get("status").and_then(Value::as_str) != Some(from) {
+            return;
+        }
+        match crate::routines::transition_run(host, &run, to, None) {
+            Ok(_) => crate::routines::state_changed(host, run.get("ownerId").and_then(Value::as_str).unwrap_or_default()),
+            Err(error) => tracing::warn!(error = %error.message, turn_id, "A routine run did not change its state."),
+        }
+    }
 
     /// `routines.runsTurn(turnId)`.
-    pub fn routine_runs_turn(_host: &Arc<AgentHost>, _turn_id: &str) -> bool {
-        false
+    pub fn routine_runs_turn(host: &Arc<AgentHost>, turn_id: &str) -> bool {
+        host.mailbox()
+            .with(|mailbox| mailbox.find_delivery_by_turn(turn_id))
+            .ok()
+            .flatten()
+            .and_then(|context| context.pointer("/delivery/sender/kind").and_then(Value::as_str).map(|kind| kind == "routine"))
+            .unwrap_or(false)
     }
 
     /// The chat of an agent with no stored messages (`ensureSnapshot` of an empty page).
@@ -559,34 +598,49 @@ pub mod stand_in {
         json!({ "agentId": agent_id, "threadId": thread_id, "activeTurnId": null, "revision": null, "messages": [] })
     }
 
-    /// `messaging.store.linkForThread(threadId) !== null`: no messaging links.
-    pub fn messaging_thread(_host: &Arc<AgentHost>, _thread_id: &str) -> bool {
-        false
+    /// `messaging.store.linkForThread(threadId) !== null`.
+    pub fn messaging_thread(host: &Arc<AgentHost>, thread_id: &str) -> bool {
+        let input = json!({ "op": "linkForThread", "args": [thread_id] });
+        host.with_db(|db| codebot_db::messaging::call(db, "q", &input).map_err(|error| error.to_string()))
+            .ok()
+            .and_then(Result::ok)
+            .is_some_and(|row| !row.is_null())
     }
 
     /// `mailbox.answersMessagingRequest(agentId, turnId)`.
-    pub fn messaging_request_turn(_host: &Arc<AgentHost>, _agent_id: &str, _turn_id: &str) -> bool {
-        false
+    pub fn messaging_request_turn(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> bool {
+        host.mailbox().with(|mailbox| mailbox.answers_messaging_request(agent_id, turn_id))
     }
 
-    /// `turn.codexSubagentParent(childThreadId)`: no running Codex subagent.
-    pub fn codex_subagent_parent(_host: &Arc<AgentHost>, _child_thread_id: &str) -> Option<Value> {
-        None
+    /// `turn.codexSubagentParent(childThreadId)`: `{ agentId, threadId, turnId }` of the running Codex parent.
+    pub fn codex_subagent_parent(host: &Arc<AgentHost>, child_thread_id: &str) -> Option<Value> {
+        host.turns().codex_subagent_parent(child_thread_id)
     }
 
-    /// `lateAnswerTarget(agentId, publicThreadId)`: `{}` for the agent's own chat, `{ taskId }` for a task thread.
-    pub fn late_answer_target(_host: &Arc<AgentHost>, _agent_id: &str, _public_thread_id: &str) -> Option<Value> {
-        None
+    /// `lateAnswerTarget(agentId, publicThreadId)`: `{}` for the agent's own chat, `{ taskId }` for a task thread
+    /// that is not a routine thread.
+    pub fn late_answer_target(host: &Arc<AgentHost>, agent_id: &str, public_thread_id: &str) -> Option<Value> {
+        if stored_agent(host, agent_id).and_then(|agent| agent.get("threadId").and_then(Value::as_str).map(str::to_string)).as_deref()
+            == Some(public_thread_id)
+        {
+            return Some(json!({}));
+        }
+        let task_id = crate::threads::tasks::task_for_thread(host, public_thread_id).ok().flatten()?;
+        let routine = crate::threads::tasks::is_routine_thread(host, &task_id).unwrap_or(false);
+        (!routine).then(|| json!({ "taskId": task_id }))
     }
 
-    /// `#sendUserMessage(...)` of a late answer (RT-WIRE3's delivery).
-    pub fn send_late_answer(
-        _host: &Arc<AgentHost>,
-        _agent_id: &str,
-        _target: &Value,
-        _text: &str,
-        _sender: Option<&Value>,
-    ) {
+    /// `#sendUserMessage(...)` of a late answer: the text goes to the chat as a new message of the person.
+    pub fn send_late_answer(host: &Arc<AgentHost>, agent_id: &str, target: &Value, text: &str, sender: Option<&Value>) {
+        let mut input = crate::delivery::SendMessageInput::from_value(&json!({ "agentId": agent_id, "text": text }));
+        input.task_id = target.get("taskId").and_then(Value::as_str).map(str::to_string);
+        input.late_answer = true;
+        let (agent_id, sender) = (agent_id.to_string(), sender.cloned());
+        host.spawn(move |host| async move {
+            if let Err(error) = crate::delivery::send_message(&host, input, sender, None, false).await {
+                stand_in::emit_error(&host, "late_answer_failed", &error.message, Some(&agent_id));
+            }
+        });
     }
 
     /// `store.get(agentId)?.name`.

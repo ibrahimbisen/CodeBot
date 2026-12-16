@@ -62,6 +62,8 @@ pub struct SendMessageInput {
     pub welcome: bool,
     pub plan_mode: bool,
     pub provider_starts_later: bool,
+    /// The text is the late answer of a question: it does not close the other detached questions of the chat.
+    pub late_answer: bool,
 }
 
 impl SendMessageInput {
@@ -84,6 +86,7 @@ impl SendMessageInput {
             welcome: false, // GAPS2
             plan_mode: value.get("planMode").and_then(Value::as_bool) == Some(true),
             provider_starts_later: false,
+            late_answer: false,
         }
     }
 }
@@ -218,6 +221,7 @@ pub fn parse_send_message(value: &Value) -> AgentResult<SendMessageInput> {
         voice_recording_draft_id,
         relayed: None, // RT-WIRE3-B
         welcome: false, // GAPS2
+        late_answer: false,
         plan_mode: match object.get("planMode") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(plan)) => *plan,
@@ -607,7 +611,7 @@ async fn send_user_message(
         let host = Arc::clone(host);
         let agent_id = agent_id.clone();
         let thread_id = target_thread_id.clone();
-        let welcome = input.welcome; // GAPS2
+        let welcome = input.welcome || input.late_answer; // GAPS2; a late answer closes no question
         move || {
             release_questions(&host, &agent_id, task_id.as_deref(), thread_id.as_deref(), waiting_turn_id.as_deref(), welcome)
         }
@@ -934,6 +938,7 @@ mod tests {
                 welcome: false, // GAPS2
                 plan_mode: false,
                 provider_starts_later: false,
+                late_answer: false,
             }
         );
         let replied = parse_send_message(&json!({ "agentId": "a", "text": "hi", "replyToMessageId": " m1 " })).unwrap();

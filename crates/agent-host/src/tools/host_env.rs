@@ -578,6 +578,11 @@ impl ToolEnv for HostEnv {
         Ok(self.host.services().host().channel_person_is_remote(person_id))
     }
 
+    /// `channels.hooks.personAgentLevel`: `HostService.channelPersonAgentLevel`.
+    fn person_agent_level(&self, person_id: &str, agent_id: &str) -> Res<String> {
+        Ok(self.host.services().host().channel_person_agent_level(person_id, agent_id))
+    }
+
     /// `crmAgentVisibleToMembers`: `HostService.agentVisibleToMembers` (SRV2).
     fn crm_agent_visible_to_members(&self, agent_id: &str) -> Res<bool> {
         Ok(self.host.services().host().agent_visible_to_members(agent_id))

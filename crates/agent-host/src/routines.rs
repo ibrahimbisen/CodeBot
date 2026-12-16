@@ -522,7 +522,7 @@ fn delivery_of(host: &Arc<AgentHost>, delivery_id: &str) -> Option<Value> {
 }
 
 /// `runForDelivery(deliveryId)`: the stored run.
-fn run_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Option<Value>> {
+pub(crate) fn run_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Option<Value>> {
     routines(host, |store| store.run_for_handle(delivery_id))
 }
 

@@ -792,6 +792,14 @@ impl AgentService for AgentHost {
         Ok(ids)
     }
 
+    async fn approval_execution_thread_id(&self, request_id: Value) -> Option<String> {
+        on_agent_thread(self, move |host| async move {
+            crate::attention::step(&host, |registry, _| registry.approval_execution_thread_id(&request_id))
+        })
+        .await
+        .ok()?
+    }
+
     async fn respond_to_approval(&self, input: Value, responder: Option<Value>) -> Result<(), ServiceError> {
         let parsed = crate::attention::parse_approval_response(&input)?;
         let owner = responder.as_ref().map(|responder| responder.get("owner").and_then(Value::as_bool) == Some(true));

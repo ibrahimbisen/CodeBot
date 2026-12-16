@@ -7,8 +7,7 @@
 //!
 //! Differences from TypeScript:
 //! - `#resultTask` is `#runningTask`: the Rust host does not keep the late provider turns (`#providerTurns`).
-//! - `personAgentLevel` has no team hook on the Rust host: a remote person has `none`, a local person `manage` (the TS
-//!   default without the hook).
+//! - `personAgentLevel` is `HostService.channelPersonAgentLevel`: `manage` at this app, else the team member's level.
 use super::env::{Res, ToolEnv};
 use super::host_env::HostEnv;
 use super::routines::{Input, T, arguments, default_timezone, input, limit, policies, tool_schedule, tool_string};
@@ -408,8 +407,8 @@ fn remember(host: &Arc<AgentHost>, channel_id: &str, turn_id: &str, operation_id
 }
 
 /// `#personAgentLevel(personId, agentId)`.
-fn person_agent_level(env: &HostEnv, person_id: &str) -> Res<&'static str> {
-    Ok(if env.remote_person(person_id)? { "none" } else { "manage" })
+fn person_agent_level(env: &HostEnv, person_id: &str, agent_id: &str) -> Res<String> {
+    env.person_agent_level(person_id, agent_id)
 }
 
 fn access_rank(level: &str) -> usize {
@@ -479,7 +478,7 @@ fn draft_change(env: &HostEnv, channel: &Value, tool: &str, args: &Value, caller
     let agents = crate::channels::hooks(env.host()).agents();
     let known = agents.iter().any(|agent| s(agent, "id") == agent_id);
     let name = member_name(env.host(), agent_id);
-    let level = person_agent_level(env, s(person, "id"))?;
+    let level = person_agent_level(env, s(person, "id"), agent_id)?;
     if tool == "channel_add_member" {
         if member {
             return Err(failed(format!("{name} is already a member of this channel.")));
@@ -487,7 +486,7 @@ fn draft_change(env: &HostEnv, channel: &Value, tool: &str, args: &Value, caller
         if !known {
             return Err(failed("No agent has that id. Get the id from codebot.list_agents."));
         }
-        if access_rank(level) < access_rank("chat") {
+        if access_rank(&level) < access_rank("chat") {
             return Err(failed(format!("The person who asked cannot chat with {name}, so it stays out.")));
         }
         if members.len() >= AGENTS {

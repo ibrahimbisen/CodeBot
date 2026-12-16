@@ -68,6 +68,12 @@ pub trait HostService: Send + Sync {
         true
     }
 
+    /// `channelPersonAgentLevel(personId, agentId)`: `manage` for a person at this app, else the member's level (`none`
+    /// for an unknown or disabled member). Not ready: `none` (fail closed).
+    fn channel_person_agent_level(&self, person_id: &str, agent_id: &str) -> String {
+        "none".to_owned()
+    }
+
     /// `personCanAdminister(personId): boolean`. Not ready: false for every person (fail closed). SRV2 flips this.
     fn person_can_administer(&self, person_id: &str) -> bool {
         false
