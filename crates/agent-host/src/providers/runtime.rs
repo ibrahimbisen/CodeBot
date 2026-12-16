@@ -3862,6 +3862,13 @@ impl ProviderRuntime {
         while reloads.join_next().await.is_some() {}
     }
 
+    /// `spawnSettingsChanged(provider)`: the variables of the provider changed, so its process starts again with them
+    /// when it is idle (else when it stops being busy).
+    pub async fn spawn_settings_changed(&self, provider: &str) {
+        self.count_activation(provider);
+        self.reload_agent_environment_for(provider).await;
+    }
+
     /// `#reloadAgentEnvironment(provider)`.
     async fn reload_agent_environment_for(&self, provider: &str) {
         let waiting_since = {

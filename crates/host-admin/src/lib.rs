@@ -312,6 +312,13 @@ impl HostAdmin {
         &self.provider_environment
     }
 
+    /// `providerEnvironment.resolve(provider)`: the saved variables for the provider's process, as name and value
+    /// (blocking; none when the file cannot be read).
+    pub fn resolve_provider_environment(&self, provider: &str) -> Vec<(String, String)> {
+        let resolved = self.provider_environment.resolve(provider, &self.secrets()).unwrap_or_default();
+        resolved.into_iter().filter_map(|(name, value)| value.as_str().map(|value| (name, value.to_owned()))).collect()
+    }
+
     /// The setups of the provider instances (the agent service reads `resolve` and calls `remove`).
     pub fn provider_instances(&self) -> &ProviderInstances {
         &self.provider_instances

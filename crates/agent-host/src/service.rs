@@ -968,6 +968,20 @@ impl AgentService for AgentHost {
         .unwrap_or_default()
     }
 
+    async fn provider_spawn_settings_changed(&self, provider: &str) -> Result<(), ServiceError> {
+        let provider = provider.to_string();
+        Ok(on_agent_thread(self, move |host| async move {
+            host.providers().spawn_settings_changed(&provider).await;
+            Ok(())
+        })
+        .await?)
+    }
+
+    /// `reloadCustomAgents()`: the process of the custom agents (`acp`) reads the saved agents again.
+    async fn reload_custom_agents(&self) -> Result<String, ServiceError> {
+        Ok(crate::providers::service::reload_custom_provider_config(self, "acp").await?)
+    }
+
     async fn restart_provider(&self, provider: &str) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::restart_provider(self, provider).await?)
     }
