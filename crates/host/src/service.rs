@@ -1846,6 +1846,24 @@ impl HostService {
         Some(json!({ "id": reader, "name": name.unwrap_or(user.email) }))
     }
 
+    /// `channelActor()`: `{ id, name }` of the person at this app as a channel member: the team member of the account,
+    /// else `local-user:<accountId>`; `{ id: "local", name: "You" }` when nobody is signed in.
+    pub async fn channel_actor(&self) -> Value {
+        let Ok(user) = self.signed_in_user().await else {
+            return json!({ "id": SIGNED_OUT_CHANNEL_MEMBER_ID, "name": "You" });
+        };
+        let reader = self.member_id_of(&user).unwrap_or_else(|| format!("local-user:{}", user.id));
+        json!({ "id": reader, "name": user.name.unwrap_or_else(|| "You".to_string()) })
+    }
+
+    /// `applyNetworkRoute()`: the WebRTC gateway, when there is one, uses the route of the preference.
+    pub async fn apply_network_route(&self) -> HostResult<()> {
+        match &self.ports.webrtc {
+            Some(gateway) => gateway.apply_network_route().await,
+            None => Ok(()),
+        }
+    }
+
     /// `getStatus().apiOnline`.
     pub fn api_online(&self) -> bool {
         self.state().status.api_online

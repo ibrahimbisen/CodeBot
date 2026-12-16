@@ -34,7 +34,13 @@ pub struct HostAppOptions {
     pub local_server_child: bool,
     /// The app database: the direct messages of the team (`TeamChatStore`). Without it they are unavailable.
     pub db: Option<Arc<codebot_db::endpoints::MainDb>>,
+    /// `privateNetwork`: the remote network route preference is `private` (the WebRTC gateway uses only private
+    /// network routes). Without it the gateway uses every route.
+    pub private_network: Option<PrivateNetwork>,
 }
+
+/// `() => remoteNetworkRoute.get().route === "private"`.
+pub type PrivateNetwork = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The host and its account hooks.
 pub struct HostApp {
@@ -103,7 +109,13 @@ impl HostApp {
         let gateway = if options.local_server_child {
             None
         } else {
-            crate::webrtc::AppGateway::of_app(user_data, &services, &store, options.app_version.as_deref())
+            crate::webrtc::AppGateway::of_app(
+                user_data,
+                &services,
+                &store,
+                options.app_version.as_deref(),
+                options.private_network.clone(),
+            )
         };
         let ports = HostPorts {
             screen,
@@ -483,6 +495,14 @@ impl codebot_app_services::HostService for SharedHost {
         if let Some(events) = self.events() {
             events.reconnect_signal_ingress();
         }
+    }
+
+    async fn channel_actor(&self) -> Result<Value, ServiceError> {
+        Ok(self.service.channel_actor().await)
+    }
+
+    async fn apply_network_route(&self) -> Result<(), ServiceError> {
+        self.service.apply_network_route().await.map_err(service_error)
     }
 
     async fn rotate_workflow_secret(&self, workflow_id: &str, node_id: &str) -> Result<Value, ServiceError> {

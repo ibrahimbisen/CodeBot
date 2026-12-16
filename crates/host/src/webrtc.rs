@@ -48,6 +48,8 @@ fn account_error(error: ServiceError) -> RtcError {
 pub struct AppHooks {
     services: AppServices,
     host: OnceLock<Weak<HostService>>,
+    /// `privateNetwork: () => remoteNetworkRoute.get().route === "private"`.
+    private_network: Option<crate::app::PrivateNetwork>,
 }
 
 impl AppHooks {
@@ -57,6 +59,10 @@ impl AppHooks {
 }
 
 impl HostHooks for AppHooks {
+    fn private_network(&self) -> bool {
+        self.private_network.as_ref().is_some_and(|private_network| private_network())
+    }
+
     fn member_connected(&self, membership_id: &str, _role: Role) {
         let Some(host) = self.host() else { return };
         let membership_id = membership_id.to_string();
@@ -133,9 +139,10 @@ impl AppGateway {
         services: &AppServices,
         store: &SharedTeamStore,
         app_version: Option<&str>,
+        private_network: Option<crate::app::PrivateNetwork>,
     ) -> Option<Arc<Self>> {
         let bridge = codebot_team_webrtc::app_bridge()?;
-        let hooks = Arc::new(AppHooks { services: services.clone(), host: OnceLock::new() });
+        let hooks = Arc::new(AppHooks { services: services.clone(), host: OnceLock::new(), private_network });
         let gateway = HostGateway::new(HostPeerConfig {
             bridge,
             store: store.clone(),
@@ -184,5 +191,9 @@ impl WebRtcGateway for AppGateway {
             self.gateway.revoke_session(&session_id).await;
             Ok(())
         })
+    }
+
+    fn apply_network_route(&self) -> BoxFuture<'_, HostResult<()>> {
+        Box::pin(async move { self.gateway.apply_network_route().await.map_err(host_error) })
     }
 }

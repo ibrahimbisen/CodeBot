@@ -33,6 +33,9 @@ list_queue, list_export_attachments, set_preferred_provider, initialize_agent, l
 delete_stored_file}`, `ShellEffects::{documents_folder, installer_download_url, open_html_in_browser, update_status,
 update_diagnostics, resource_diagnostics, list_browser_tabs, browser_control_state}`,
 `HostService::apply_network_route`. Until they are implemented these channels answer `error.app.notReady`.
+Implemented on 2026-12-15: `ShellEffects::open_html_in_browser` (`tauri-shell/src/effects.rs`, a private copy in
+`<userData>/html-previews`) and `HostService::apply_network_route` (the WebRTC gateway's `privateNetwork` reads the
+route preference).
 
 Open PORT rows (storage, 6): `get-usage`, `delete-file`, `clear` (port `StorageUsageScanner` / `StorageUsageService`
 of `src/backend/storage-usage.ts`; the DB queries exist: `db:threads.storage.*`), `get-library-folders`,

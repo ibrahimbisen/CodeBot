@@ -44,6 +44,12 @@ pub fn connect(host: &AgentHost, context: &Context) {
         user_instructions_for(provider, setup(), &claude_config_directory())
     }));
     host.providers().set_context(Arc::new(AppProviderContext(context.clone())));
+    // `agentMemoryLimit`: the memories of the host and `memoryLimit()` follow the app preference.
+    let limit = Arc::clone(&context.preferences.agent_memory_limit);
+    host.memories().set_limit(Arc::new(move || {
+        let saved = limit.get().ok().and_then(|value| value.get("limit").and_then(Value::as_u64));
+        saved.map_or(codebot_db::memory::DEFAULT_AGENT_MEMORY_LIMIT, |limit| limit as usize)
+    }));
     // `mcpAgentAccess: (mcpServerId, agentId) => mcpAccessStore.allowsAgent(mcpServerId, agentId)`.
     let access = crate::channels::mcp_servers::mcp_access_store(context);
     set_agent_access(host, Arc::new(move |server, agent| access.allows_agent(server, Some(agent))));
@@ -264,6 +270,17 @@ impl ProviderContext for AppProviderContext {
 
     fn saved_custom_agents(&self) -> usize {
         self.custom_agent_configs().len()
+    }
+
+    fn custom_provider_summaries(&self) -> Option<Vec<Value>> {
+        let admin = crate::channels::provider_admin::provider_admin(&self.0);
+        admin.custom_providers().list().as_array().cloned()
+    }
+
+    fn custom_agent_summaries(&self) -> Option<Vec<Value>> {
+        let agents = crate::channels::custom_agents::custom_agents(&self.0).store();
+        let list = agents.lock().unwrap_or_else(std::sync::PoisonError::into_inner).list();
+        Some(list)
     }
 
     fn resolve_agent_command(&self, command: &str) -> Result<Option<String>, String> {

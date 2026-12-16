@@ -64,6 +64,7 @@ pub mod people;
 pub mod pins;
 // STORAGE-3: the channel and workflow file sources of the storage scan.
 pub mod storage_files;
+pub mod transfer_parts;
 pub mod mailbox;
 pub mod ports;
 pub mod profile;

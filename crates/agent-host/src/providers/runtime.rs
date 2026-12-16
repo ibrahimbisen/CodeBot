@@ -1070,6 +1070,13 @@ impl ProviderRuntime {
         !self.state().setting_off.contains(provider)
     }
 
+    /// `providerUse.off()`: the providers that the person switched off.
+    pub fn providers_off(&self) -> Vec<String> {
+        let mut off: Vec<String> = self.state().setting_off.iter().cloned().collect();
+        off.sort();
+        off
+    }
+
     /// `projectProvidersOn()`.
     pub fn project_providers_on(&self) -> Vec<String> {
         self.state().project_on.iter().cloned().collect()

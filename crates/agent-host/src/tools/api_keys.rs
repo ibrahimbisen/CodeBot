@@ -136,6 +136,15 @@ pub fn save(host: &AgentHost, agent_id: &str, name: &str, value: &str) -> Result
     Ok(json!({ "name": name, "path": path.display().to_string() }))
 }
 
+/// `AgentApiKeys.has(agentId, name)`: the agent has an own key of this name (not a copy of the Vault).
+pub fn has(host: &AgentHost, agent_id: &str, name: &str) -> bool {
+    if !valid_agent(agent_id) || !valid_name(name) {
+        return false;
+    }
+    let folder = root(host).join(agent_id);
+    !written_keys(&folder).contains(name) && key_files(&folder).iter().any(|key| key == name)
+}
+
 /// `AgentApiKeys.remove(agentId, name)`: whether an own key was removed.
 pub fn remove(host: &AgentHost, agent_id: &str, name: &str) -> Result<bool, String> {
     if !valid_agent(agent_id) || !valid_name(name) {

@@ -87,6 +87,12 @@ impl ProviderContext for HostContext {
     fn custom_agent_configs(&self) -> Vec<Value> {
         self.inner.custom_agent_configs()
     }
+    fn custom_provider_summaries(&self) -> Option<Vec<Value>> {
+        self.inner.custom_provider_summaries()
+    }
+    fn custom_agent_summaries(&self) -> Option<Vec<Value>> {
+        self.inner.custom_agent_summaries()
+    }
     fn resolve_agent_command(&self, command: &str) -> Result<Option<String>, String> {
         self.inner.resolve_agent_command(command)
     }

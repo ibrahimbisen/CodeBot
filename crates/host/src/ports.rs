@@ -287,6 +287,10 @@ pub trait WebRtcGateway: Send + Sync {
     -> BoxFuture<'_, HostResult<()>>;
     fn stop(&self) -> BoxFuture<'_, HostResult<()>>;
     fn revoke_session(&self, session_id: String) -> BoxFuture<'_, HostResult<()>>;
+    /// `applyNetworkRoute()`: the bridge gets the route of the preference (`privateNetwork`).
+    fn apply_network_route(&self) -> BoxFuture<'_, HostResult<()>> {
+        ready(Ok(()))
+    }
 }
 
 // ------------------------------------------------------------------------------------------------------ browser

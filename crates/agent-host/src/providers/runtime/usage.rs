@@ -365,7 +365,15 @@ pub struct UsageState {
     gates: HashMap<String, Arc<UsageReadGate>>,
     /// `#usageLimitRefreshes`: the clients with a read after a usage limit under way.
     limit_refreshes: HashSet<u64>,
+    /// `#ownResetCredits`: the usage resets that the provider's own sign-in may use (`None`: the provider gave no
+    /// number).
+    own_reset_credits: HashMap<String, Option<f64>>,
 }
+
+/// `USAGE_RESET_PROVIDERS`.
+const USAGE_RESET_PROVIDERS: [&str; 1] = ["codex"];
+/// `PROVIDER_USAGE_RESET_OUTCOMES`.
+const USAGE_RESET_OUTCOMES: [&str; 4] = ["reset", "nothingToReset", "noCredit", "alreadyRedeemed"];
 
 /// The scope of a read: the provider, model and account of an agent.
 #[derive(Debug, Clone)]
@@ -520,8 +528,12 @@ impl ProviderRuntime {
             Ok(result) => result.map_err(ProviderError::Client)?,
             Err(_) => return Err(timed_out()),
         };
-        let usage = normalize_account_usage(&rate_limits, if provider == "codex" { model } else { None });
         let current = self.state().client(provider).is_some_and(|now| now.id == handle.id);
+        if current && let Some(credits) = rate_limits.get("rateLimitResetCredits") {
+            let available = credits.get("availableCount").and_then(Value::as_f64);
+            lock(&self.usage).own_reset_credits.insert(provider.to_string(), available);
+        }
+        let usage = normalize_account_usage(&rate_limits, if provider == "codex" { model } else { None });
         if current && model.map(str::to_string) == default_usage_model(provider) {
             self.keep_usage(provider, &usage);
             self.usage_gate(provider).succeeded();
@@ -530,6 +542,68 @@ impl ProviderRuntime {
             self.sink.emit(json!({ "type": "usage-changed", "usage": usage.clone() }));
         }
         Ok(usage)
+    }
+
+    /// `usageResets(provider)`: the usage resets that the provider's own sign-in may use, read again first
+    /// (`ProviderUsageResets[]`). The extra accounts of the provider are not in the list.
+    pub async fn usage_resets(&self, provider: &str) -> Vec<Value> {
+        if !USAGE_RESET_PROVIDERS.contains(&provider) || self.state().off.contains(provider) {
+            return Vec::new();
+        }
+        if self.state().has_client(provider)
+            && let Err(error) = self.refresh_usage(provider, default_usage_model(provider).as_deref(), false).await
+        {
+            self.log_usage_failure(provider, &error);
+        }
+        let own = lock(&self.usage).own_reset_credits.get(provider).copied().flatten();
+        own.map(|available| vec![json!({ "provider": provider, "accountId": "default", "available": available })])
+            .unwrap_or_default()
+    }
+
+    /// `resetUsage(provider, accountId)`: uses one usage reset of the provider's own sign-in
+    /// (`account/rateLimitResetCredit/consume`), then reads the usage again. The outcome: `reset`, `nothingToReset`,
+    /// `noCredit` or `alreadyRedeemed`. An extra account of the provider is refused.
+    pub async fn reset_usage(&self, provider: &str, account_id: &str) -> Result<String, ProviderError> {
+        if !USAGE_RESET_PROVIDERS.contains(&provider) {
+            return Err(ProviderError::Other(super::with_provider("error.provider.usageResetUnsupported", provider)));
+        }
+        self.require_provider_on(provider)?;
+        if account_id != "default" {
+            return Err(ProviderError::Other(super::with_provider("error.provider.usageResetNotConnected", provider)));
+        }
+        if !self.state().has_client(provider) {
+            self.ensure_provider(provider).await?;
+        }
+        let Some(handle) = self.state().client(provider) else {
+            return Err(ProviderError::Other(super::with_provider("error.provider.accountNeedsConnection", provider)));
+        };
+        let answer = handle
+            .client
+            .request(
+                "account/rateLimitResetCredit/consume",
+                json!({ "idempotencyKey": uuid::Uuid::new_v4().to_string() }),
+                None,
+            )
+            .await
+            .map_err(ProviderError::Client)?;
+        let outcome = answer
+            .get("outcome")
+            .and_then(Value::as_str)
+            .filter(|outcome| USAGE_RESET_OUTCOMES.contains(outcome))
+            .ok_or_else(|| ProviderError::Other("Invalid rate limit reset outcome.".into()))?
+            .to_string();
+        match self.refresh_usage(provider, default_usage_model(provider).as_deref(), false).await {
+            Ok(usage) => {
+                if let Some(limit) = usage["limits"].get(0).filter(|limit| !limit["primary"].is_null() || !limit["secondary"].is_null()) {
+                    let mut own = limit.clone();
+                    own["id"] = json!(provider);
+                    lock(&self.usage).last.insert(provider.to_string(), own.clone());
+                    self.sink.emit(json!({ "type": "usage-changed", "usage": { "limits": [own] } }));
+                }
+            }
+            Err(error) => self.log_usage_failure(provider, &error),
+        }
+        Ok(outcome)
     }
 
     /// The own read of a provider that the runtime reads without a client of the gate (`readOwn`).

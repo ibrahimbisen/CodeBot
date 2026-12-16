@@ -63,6 +63,11 @@ pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
             app_version: context.app_version.clone(),
             local_server_child: context.local_server_child.is_some(),
             db: Some(Arc::clone(&context.db)),
+            // `privateNetwork: () => remoteNetworkRoute.get().route === "private"`.
+            private_network: Some({
+                let route = super::app::network_route(context);
+                Arc::new(move || route.get().is_ok_and(|value| value["route"] == "private"))
+            }),
         };
         let app = HostApp::with_options(&context.user_data, context.services.clone(), Some(on_status), options);
         app.bind();

@@ -105,6 +105,158 @@ impl AgentService for AgentHost {
         .await?)
     }
 
+    // ---------- memories, channels and settings of the transfer and the import ([`crate::transfer_parts`]) ----------
+
+    async fn memory_limit(&self) -> Result<u32, ServiceError> {
+        let limit = on_agent_thread(self, |host| async move { Ok(crate::transfer_parts::memory_limit(&host)) }).await?;
+        Ok(u32::try_from(limit).unwrap_or(u32::MAX))
+    }
+
+    async fn create_memory(&self, input: Value) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { crate::transfer_parts::create_memory(&host, &input) }).await?)
+    }
+
+    async fn initialize_memory_selection(&self, agent_id: &str) -> Result<(), ServiceError> {
+        let agent_id = agent_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::transfer_parts::initialize_memory_selection(&host, &agent_id)
+        })
+        .await?)
+    }
+
+    async fn get_memory_selection(&self, agent_id: &str) -> Result<Value, ServiceError> {
+        let agent_id = agent_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move { crate::transfer_parts::memory_selection(&host, &agent_id) })
+            .await?)
+    }
+
+    async fn set_memory_inclusion(&self, input: Value) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { crate::transfer_parts::set_memory_inclusion(&host, &input) })
+            .await?)
+    }
+
+    async fn list_channel_memories(&self, channel_id: &str) -> Result<Vec<Value>, ServiceError> {
+        let channel_id = channel_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::transfer_parts::list_channel_memories(&host, &channel_id)
+        })
+        .await?)
+    }
+
+    async fn create_channel_memory(&self, input: Value) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { crate::transfer_parts::create_channel_memory(&host, &input) })
+            .await?)
+    }
+
+    async fn resolve_channel_image(&self, channel_id: &str) -> Option<Value> {
+        let channel_id = channel_id.to_owned();
+        on_agent_thread(self, move |host| async move { Ok(crate::transfer_parts::resolve_channel_image(&host, &channel_id)) })
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn set_channel_image(
+        &self,
+        channel_id: &str,
+        image: Option<codebot_app_services::AvatarImage>,
+    ) -> Result<Value, ServiceError> {
+        let channel_id = channel_id.to_owned();
+        let image = image.map(|image| crate::lifecycle::inputs::AvatarImage { mime_type: image.mime_type, bytes: image.bytes });
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::channels::images::set_image(&host, &channel_id, image).await
+        })
+        .await?)
+    }
+
+    /// `channels.command(command, actor)` of the agent service (the actor is the caller's, as `channelActor()`).
+    async fn channel_command(&self, command: Value, actor: Value) -> Result<Value, ServiceError> {
+        let command = crate::channels::apply::parse_command(&command)?;
+        Ok(on_agent_thread(self, move |host| async move { crate::channels::apply::command(&host, command, actor).await })
+            .await?)
+    }
+
+    async fn delete_channel(&self, channel_id: &str) -> Result<(), ServiceError> {
+        let channel_id = channel_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::channels::delete::delete_channel(&host, &channel_id).await
+        })
+        .await?)
+    }
+
+    /// `routineFlowRuntime.canvas(agentId).links`.
+    async fn routine_flow_links(&self, agent_id: &str) -> Result<Vec<Value>, ServiceError> {
+        let agent_id = agent_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move { crate::transfer_parts::routine_flow_links(&host, &agent_id) })
+            .await?)
+    }
+
+    /// `(getStatus().providers ?? []).filter(available and not off).map(id)`.
+    async fn signed_in_providers(&self) -> Result<Vec<String>, ServiceError> {
+        Ok(crate::transfer_parts::signed_in_providers(&self.get_status().await?))
+    }
+
+    /// `providerUse.off()`.
+    async fn providers_off(&self) -> Result<Vec<String>, ServiceError> {
+        Ok(on_agent_thread(self, |host| async move { Ok(host.providers().providers_off()) }).await?)
+    }
+
+    /// `sidebarLayout.getSnapshot()`.
+    async fn sidebar_layout(&self) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, |host| async move { crate::admin::sidebar_layout_snapshot(&host) }).await?)
+    }
+
+    /// `sidebarLayout.mutate(action, service.sidebarChatIds())`.
+    async fn mutate_sidebar_layout(&self, action: Value) -> Result<Value, ServiceError> {
+        let action = crate::admin::inputs::parse_sidebar_folder_action(&action)?;
+        Ok(on_agent_thread(self, move |host| async move { crate::admin::mutate_sidebar_layout(&host, &action) }).await?)
+    }
+
+    /// `agentAdmin.setAgentHidden(input)`.
+    async fn set_agent_hidden(&self, input: Value) -> Result<Value, ServiceError> {
+        let input = crate::admin::inputs::parse_set_agent_hidden(&input)?;
+        Ok(on_agent_thread(self, move |host| async move { crate::admin::set_agent_hidden(&host, &input) }).await?)
+    }
+
+    /// `customProviderChanges.list()`.
+    async fn custom_providers(&self) -> Result<Vec<Value>, ServiceError> {
+        self.providers().context().custom_provider_summaries().ok_or_else(ServiceError::not_ready)
+    }
+
+    /// `customAgentChanges.list()`.
+    async fn custom_agents(&self) -> Result<Vec<Value>, ServiceError> {
+        self.providers().context().custom_agent_summaries().ok_or_else(ServiceError::not_ready)
+    }
+
+    // ---------- the webhook signing secrets in the agent's API keys (`hostAgentWebhookKeys`) ----------
+
+    async fn save_agent_webhook_key(&self, agent_id: &str, name: &str, value: &str) -> Result<(), ServiceError> {
+        let (agent_id, name, value) = (agent_id.to_owned(), name.to_owned(), value.to_owned());
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::tools::api_keys::save(&host, &agent_id, &name, &value).map(drop).map_err(AgentError::new)
+        })
+        .await?)
+    }
+
+    async fn has_agent_webhook_key(&self, agent_id: &str, name: &str) -> Result<bool, ServiceError> {
+        let (agent_id, name) = (agent_id.to_owned(), name.to_owned());
+        Ok(on_agent_thread(self, move |host| async move { Ok(crate::tools::api_keys::has(&host, &agent_id, &name)) })
+            .await?)
+    }
+
+    async fn remove_agent_webhook_key(&self, agent_id: &str, name: &str) -> Result<(), ServiceError> {
+        let (agent_id, name) = (agent_id.to_owned(), name.to_owned());
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::tools::api_keys::remove(&host, &agent_id, &name).map(drop).map_err(AgentError::new)
+        })
+        .await?)
+    }
+
+    /// `getProviderAccountUsage()` (`#providers.accountUsage()`), the same read as `providerAccountUsage()`.
+    async fn get_provider_account_usage(&self) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::provider_account_usage(self).await?)
+    }
+
     // ---------- start (BOOT) ----------
 
     /// `setPreferredProvider(provider, model)`: `#providers.setPreferredProvider(provider, #initialized, model)`.
@@ -597,8 +749,30 @@ impl AgentService for AgentHost {
         .await?)
     }
 
-    async fn provider_usage_resets(&self, _provider: &str) -> Result<Value, ServiceError> {
-        Ok(json!([]))
+    /// `providerUsageResets(provider)`: the usage resets of the provider's own sign-in.
+    async fn provider_usage_resets(&self, provider: &str) -> Result<Value, ServiceError> {
+        let provider = provider.to_owned();
+        Ok(on_agent_thread(self, move |host| async move { Ok(Value::Array(host.providers().usage_resets(&provider).await)) })
+            .await?)
+    }
+
+    /// `resetProviderUsage(provider, accountId)`: a reset (or nothing to reset) also ends the usage limit of the
+    /// account (`usageLimits.accountReset`).
+    async fn reset_provider_usage(&self, provider: &str, account_id: &str) -> Result<Value, ServiceError> {
+        let (provider, account_id) = (provider.to_owned(), account_id.to_owned());
+        Ok(on_agent_thread(self, move |host| async move {
+            let outcome = host
+                .providers()
+                .reset_usage(&provider, &account_id)
+                .await
+                .map_err(|error| AgentError::new(error.message()))?;
+            if outcome == "reset" || outcome == "nothingToReset" {
+                let account = (account_id != "default").then_some(account_id.as_str());
+                host.usage_limits().account_reset(&provider, account);
+            }
+            Ok(json!(outcome))
+        })
+        .await?)
     }
 
     async fn agent_defaults_changed(&self, _previous: Value) -> Result<(), ServiceError> {

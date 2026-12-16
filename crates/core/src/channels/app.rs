@@ -79,6 +79,14 @@ pub static REMOTE_NETWORK_ROUTE: Kind = Kind {
 /// The route preference of the app (one per app, as Electron keeps one `PreferenceStore`).
 struct NetworkRoute(Arc<Preference>);
 
+/// The one route preference of the app (`remoteNetworkRoute`).
+pub(super) fn network_route(context: &Context) -> Arc<Preference> {
+    let shared = context.shared(|context| {
+        NetworkRoute(Arc::new(Preference::new(&REMOTE_NETWORK_ROUTE, context.preferences.folder())))
+    });
+    Arc::clone(&shared.0)
+}
+
 /// What `app:open-external` needs to make the `report-problem` link (`feedbackFacts()`).
 #[derive(Clone)]
 struct Facts {
@@ -96,10 +104,7 @@ fn register(registry: &mut Registry, context: &Context) {
     let services = context.services.clone();
     registry.register(SAVE_SETUP, move |call: Call| save_setup(folder.clone(), services.clone(), call.params));
 
-    let shared = context.shared(|context| {
-        NetworkRoute(Arc::new(Preference::new(&REMOTE_NETWORK_ROUTE, context.preferences.folder())))
-    });
-    let route = Arc::clone(&shared.0);
+    let route = network_route(context);
     let read = Arc::clone(&route);
     registry.register(GET_REMOTE_NETWORK_ROUTE, move |_call: Call| network::get_route(Arc::clone(&read)));
     let services = context.services.clone();

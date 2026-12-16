@@ -204,6 +204,14 @@ pub trait ProviderContext: Send + Sync {
     fn custom_agent_configs(&self) -> Vec<Value> {
         Vec::new()
     }
+    /// `customProviderChanges.list()`: the summaries of the custom providers (no keys). `None`: not known.
+    fn custom_provider_summaries(&self) -> Option<Vec<Value>> {
+        None
+    }
+    /// `customAgentChanges.list()`: the summaries of the custom agents (no secret values). `None`: not known.
+    fn custom_agent_summaries(&self) -> Option<Vec<Value>> {
+        None
+    }
     fn resolve_agent_command(&self, _command: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
@@ -342,6 +350,12 @@ impl ProviderContext for ConfinedContext {
     }
     fn custom_agent_configs(&self) -> Vec<Value> {
         self.inner.custom_agent_configs()
+    }
+    fn custom_provider_summaries(&self) -> Option<Vec<Value>> {
+        self.inner.custom_provider_summaries()
+    }
+    fn custom_agent_summaries(&self) -> Option<Vec<Value>> {
+        self.inner.custom_agent_summaries()
     }
     fn resolve_agent_command(&self, command: &str) -> Result<Option<String>, String> {
         self.inner.resolve_agent_command(command)
