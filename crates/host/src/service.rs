@@ -1869,6 +1869,19 @@ impl HostService {
         }
     }
 
+    /// `hasActiveTransfers()` of the WebRTC gateway: a member's file transfer runs.
+    pub fn has_active_transfers(&self) -> bool {
+        self.ports.webrtc.as_ref().is_some_and(|gateway| gateway.has_active_transfers())
+    }
+
+    /// `memberAgentLevel(memberId, agentId)`: `"none"` for a person who is not a member of the team.
+    pub fn member_agent_level(&self, member_id: &str, agent_id: &str) -> String {
+        match self.store.lock().member(member_id) {
+            Some(member) => self.ports.api.agent_level(&member, agent_id),
+            None => "none".to_owned(),
+        }
+    }
+
     /// `getStatus().apiOnline`.
     pub fn api_online(&self) -> bool {
         self.state().status.api_online

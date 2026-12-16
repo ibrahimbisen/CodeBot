@@ -351,6 +351,38 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.agent_visible_to_members(agent_id)
     }
 
+    /// `describeRestartBlockers()`: a connected remote desktop, an open browser view, a member's file transfer.
+    async fn describe_restart_blockers(&self) -> Vec<String> {
+        let routes = self.api.routes();
+        let mut reasons = Vec::new();
+        if routes.remote_screen().is_some_and(|screen| {
+            crate::ports::RemoteScreen::capabilities(screen.as_ref()).active_sessions > 0
+        }) {
+            reasons.push("remote-desktop".to_owned());
+        }
+        if routes.browser_view().is_some_and(|views| views.active_view_count() > 0) {
+            reasons.push("browser-view".to_owned());
+        }
+        if self.service.has_active_transfers() {
+            reasons.push("file-transfer".to_owned());
+        }
+        reasons
+    }
+
+    /// `resolveLogo()`: `{ path, mimeType, version }` of the logo file of this server.
+    async fn resolve_logo(&self) -> Option<Value> {
+        let logo = self.service.store().lock().resolve_logo()?;
+        Some(serde_json::json!({
+            "path": logo.path.to_string_lossy(),
+            "mimeType": logo.mime_type,
+            "version": logo.version,
+        }))
+    }
+
+    async fn member_agent_level(&self, member_id: &str, agent_id: &str) -> String {
+        self.service.member_agent_level(member_id, agent_id)
+    }
+
     /// `pushLeftover(memberId, event)`: the member's phones get the leftover reminder.
     async fn push_leftover(&self, member_id: &str, event: Value) {
         if let Some(push) = self.api.routes().push() {

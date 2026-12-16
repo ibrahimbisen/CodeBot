@@ -4,9 +4,8 @@
 //! and to the agent store `agentDefaults: () => agentDefaults.get()` (the app's agent defaults preference).
 //! RT-WIRE3's `channels::agent::host` calls [`connect`] once the host is made.
 //!
-//! Not set here yet (the host answers as an app without a value): `responseStyle` (the server personality store),
-//! `skillLearning` (the skill learning store) and `computerUseInputRefused` (the Wayland computer-use driver) have no
-//! Rust store; the other names of `OPTION_SOURCES` belong to other streams (AGENT-ATTN, CONN, AGENT-PROV, RT-WIRE3).
+//! Not set here yet (the host answers as an app without a value): `skillLearning` (the skill learning store) and `computerUseInputRefused` (the Wayland computer-use driver)
+//! have no Rust store; the other names of `OPTION_SOURCES` belong to other streams (AGENT-ATTN, CONN, AGENT-PROV, RT-WIRE3).
 use std::sync::Arc;
 
 use codebot_agent_host::AgentHost;
@@ -51,6 +50,12 @@ pub fn connect(host: &AgentHost, context: &Context) {
         let admin = crate::channels::host_admin::host_admin(context);
         move || switch(&admin.stores().claude_user_setup, false)
     };
+    // `responseStyle: () => serverPersonality.responseStyle()`: the server personality (the "natural" or "classic" style).
+    let personality = {
+        let admin = crate::channels::host_admin::host_admin(context);
+        move || admin.stores().server_personality.get().ok().map(|value| value["responseStyle"].clone())
+    };
+    set_option_source(host, "responseStyle", Arc::new(move |_| personality().unwrap_or(Value::Null)));
     set_option_source(host, "userInstructions", Arc::new(move |args| {
         let provider = args.first().and_then(Value::as_str).unwrap_or("");
         user_instructions_for(provider, setup(), &claude_config_directory())
@@ -62,6 +67,13 @@ pub fn connect(host: &AgentHost, context: &Context) {
         let saved = limit.get().ok().and_then(|value| value.get("limit").and_then(Value::as_u64));
         saved.map_or(codebot_db::memory::DEFAULT_AGENT_MEMORY_LIMIT, |limit| limit as usize)
     }));
+    // "Compact before the cache expires": the switch and the compaction that the runner's timer starts.
+    let expiry = {
+        let admin = crate::channels::host_admin::host_admin(context);
+        move || switch(&admin.stores().cache_expiry_compaction, true)
+    };
+    host.compaction().set_cache_expiry_enabled(Arc::new(expiry));
+    codebot_agent_host::compaction_expiry::install(host);
     // `mcpAgentAccess: (mcpServerId, agentId) => mcpAccessStore.allowsAgent(mcpServerId, agentId)`.
     let access = crate::channels::mcp_servers::mcp_access_store(context);
     set_agent_access(host, Arc::new(move |server, agent| access.allows_agent(server, Some(agent))));

@@ -34,6 +34,7 @@ pub mod reply_notifications;
 pub mod client_ports;
 pub mod client_reader;
 pub mod compaction;
+pub mod compaction_expiry;
 pub mod contracts;
 pub mod conversation;
 pub mod custom_endpoints;

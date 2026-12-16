@@ -21,6 +21,10 @@ use crate::update::{self, Phase, Status};
 static ANNOUNCER: OnceLock<codebot_core::channels::host::HostRestartAnnouncer> = OnceLock::new();
 /// A restart of the app was asked: a second request answers "already restarting".
 static RESTARTING: AtomicBool = AtomicBool::new(false);
+/// The time of the last restart request that work refused: a second request soon after it restarts anyway.
+static LAST_REFUSED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// How long a second restart request counts as the answer "restart anyway".
+const CONFIRM_WINDOW: Duration = Duration::from_secs(120);
 /// The time the restart answer has to reach the peer before the quit starts.
 const RESTART_DELAY: Duration = Duration::from_millis(700);
 
@@ -213,6 +217,12 @@ impl TeamHostUpdate for ShellHostUpdate {
             {
                 return Err(UpdateRefusal::new(409, update::text::RESTART_STARTED));
             }
+            if let Ok(native) = self.native() {
+                let blockers = native.updates().restart_blockers().await;
+                if !blockers.is_empty() && !confirmed_again() {
+                    return Err(UpdateRefusal::new(409, work_running_message(&blockers)));
+                }
+            }
             if RESTARTING.swap(true, Ordering::SeqCst) {
                 return Err(UpdateRefusal::new(409, update::text::ALREADY_RESTARTING));
             }
@@ -226,6 +236,29 @@ impl TeamHostUpdate for ShellHostUpdate {
             Ok(())
         })
     }
+}
+
+/// The first request that work refuses starts the window; a second one inside it is the "restart anyway".
+fn confirmed_again() -> bool {
+    let mut last = LAST_REFUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match *last {
+        Some(at) if at.elapsed() <= CONFIRM_WINDOW => {
+            *last = None;
+            true
+        }
+        _ => {
+            *last = Some(std::time::Instant::now());
+            false
+        }
+    }
+}
+
+/// The refusal that names the work a restart would stop.
+fn work_running_message(blockers: &[String]) -> String {
+    format!(
+        "Work is running on this computer ({}). A restart stops it. To restart anyway, restart again within 2 minutes.",
+        blockers.join(", ")
+    )
 }
 
 #[cfg(test)]

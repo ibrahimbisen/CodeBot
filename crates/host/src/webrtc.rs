@@ -196,4 +196,8 @@ impl WebRtcGateway for AppGateway {
     fn apply_network_route(&self) -> BoxFuture<'_, HostResult<()>> {
         Box::pin(async move { self.gateway.apply_network_route().await.map_err(host_error) })
     }
+
+    fn has_active_transfers(&self) -> bool {
+        self.gateway.has_active_transfers()
+    }
 }

@@ -62,6 +62,9 @@ export function ComputersPage(): JSX.Element {
   const [turningOn, setTurningOn] = createSignal(false);
   const [checking, setChecking] = createSignal(false);
   const pending = new Map<string, Promise<void>>();
+  // Failed readings in a row, per computer. Old bars stay for a few failures only, then the row says the read failed.
+  const failures = new Map<string, number>();
+  const FAILURES_BEFORE_UNAVAILABLE = 3;
   let lastRefreshAt = 0;
 
   const remoteDesktopOn = () => !platform.landingPreview && advanced.enabled("remoteDesktop");
@@ -82,10 +85,20 @@ export function ComputersPage(): JSX.Element {
       )
       .then((next: ComputerReading) => {
         pending.delete(serverId);
+        const failed = next === "failed" ? (failures.get(serverId) ?? 0) + 1 : 0;
+        if (failed > 0) failures.set(serverId, failed);
+        else failures.delete(serverId);
         setReadings((state) => {
-          // A failed reading keeps the last bars: the next reading comes in a few seconds.
+          // A failed reading keeps the last bars for a few tries (the next one comes in a few seconds), then drops them.
           const last = state[serverId];
-          if (next !== "failed" || last === undefined || typeof last === "string") state[serverId] = next;
+          if (
+            next !== "failed" ||
+            last === undefined ||
+            typeof last === "string" ||
+            failed >= FAILURES_BEFORE_UNAVAILABLE
+          ) {
+            state[serverId] = next;
+          }
         });
       });
     pending.set(serverId, reading);

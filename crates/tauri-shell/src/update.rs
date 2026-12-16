@@ -736,6 +736,13 @@ impl<B: Backend> Updates<B> {
         Ok(self.status())
     }
 
+    /// The work that a restart now would stop (agent work, remote desktop, file transfers, ...), without the agent
+    /// start. Empty: a restart is safe.
+    pub async fn restart_blockers(&self) -> Vec<String> {
+        let readiness = self.inner.readiness().await;
+        unique(readiness.reasons.into_iter().filter(|reason| reason != "initialization").collect())
+    }
+
     /// `readUpdatePreference(updatePreferenceFile)`.
     pub fn preference(&self) -> Result<Preference, String> {
         read_preference_file(&self.inner.options.preference_file)

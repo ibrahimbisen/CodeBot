@@ -291,6 +291,10 @@ pub trait WebRtcGateway: Send + Sync {
     fn apply_network_route(&self) -> BoxFuture<'_, HostResult<()>> {
         ready(Ok(()))
     }
+    /// `hasActiveTransfers()`: a file transfer of a member runs.
+    fn has_active_transfers(&self) -> bool {
+        false
+    }
 }
 
 // ------------------------------------------------------------------------------------------------------ browser
