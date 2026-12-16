@@ -787,7 +787,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "v$VERSION" dist-windows/*.exe dist-windows/*.exe.sig dist-windows/latest.yml --repo "$GITHUB_REPOSITORY" --clobber
-          bun scripts/release/tauri-feed.ts publish --tag "v$VERSION" --file dist-windows/tauri-latest.json --repository "$GITHUB_REPOSITORY"
+          bun scripts/release/tauri-feed.ts publish --tag "v$VERSION" --file dist-windows/tauri-latest.json --repository "$GITHUB_REPOSITORY" --restore-mac
 
   build-linux:
     name: Build Linux

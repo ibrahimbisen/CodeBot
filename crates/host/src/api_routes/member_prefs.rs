@@ -22,6 +22,8 @@ pub const PLACEMENTS_CAPABILITY: &str = "sidebar-placements-v1";
 /// `SIDEBAR_FOLDERS_CAPABILITY`.
 pub const FOLDERS_CAPABILITY: &str = "sidebar-folders-v1";
 
+/// The key of the owner in the places file (`OWNER_KEY` of the agent host).
+const OWNER_PLACEMENTS_KEY: &str = "owner";
 const LEVELS_READ: &str = "/v1/agent-notification-levels";
 const LEVELS_SET: &str = "/v1/agent-notification-levels/set";
 const LEVELS_SERVER: &str = "/v1/agent-notification-levels/server";
@@ -164,12 +166,24 @@ pub async fn route_sidebar_placements(
         ));
     };
     let body = request.body()?;
-    let member_id = request.member.id.as_str();
+    // The owner's window on the Mac keeps the places under `owner`; the owner's phone and other computers use the same key.
+    let is_owner = request.member.role == codebot_team::auth::TeamRole::Owner;
+    let member_id = if is_owner { OWNER_PLACEMENTS_KEY } else { request.member.id.as_str() };
     let answer = if path == PLACEMENTS_READ {
         if !body.is_empty() {
             return Err(HttpError::new(400, "Invalid sidebar places request."));
         }
-        prefs.placements(member_id).await
+        let mut found = prefs.placements(member_id).await;
+        // One time move: places that an older version saved under the owner's member id.
+        if is_owner
+            && let Ok(current) = &found
+            && current.get("updatedAt").is_none_or(Value::is_null)
+            && let Ok(old) = prefs.placements(request.member.id.as_str()).await
+            && let Some(places) = old.get("placements").filter(|places| places.as_object().is_some_and(|map| !map.is_empty()))
+        {
+            found = prefs.set_placements(member_id, json!({ "placements": places })).await;
+        }
+        found
     } else {
         prefs.set_placements(member_id, Value::Object(body)).await
     };

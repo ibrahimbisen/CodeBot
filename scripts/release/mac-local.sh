@@ -461,8 +461,16 @@ else echo "WARNING: no DMG in $OUT (built before the DMG step existed); uploadin
 gh release upload "$tag" "${files[@]}" --repo "$REPOSITORY" --clobber
 # Merge the darwin-aarch64 entry into the release's tauri-latest.json; never replace the windows-x86_64 entry.
 FEED=(bun "$REPO_ROOT/scripts/release/tauri-feed.ts")
+# Remember whether the Windows entry is already there: it must still be there after the merge.
+had_windows=0
+"${FEED[@]}" check --tag "$tag" --require windows-x86_64 --repository "$REPOSITORY" >/dev/null 2>&1 && had_windows=1
 "${FEED[@]}" publish --tag "$tag" --file "$OUT/tauri-latest.json" --repository "$REPOSITORY" \
   || die "Could not merge the Mac entry into tauri-latest.json of $tag."
+# Check again after the upload: the Mac entry and the Windows entry (when it was there) must both be in the feed.
+required=darwin-aarch64
+[ "$had_windows" = 1 ] && required=darwin-aarch64,windows-x86_64
+"${FEED[@]}" check --tag "$tag" --require "$required" --repository "$REPOSITORY" \
+  || die "tauri-latest.json of $tag lost an entry after the upload (needed: $required)."
 # The files are uploaded: free the lock.
 lock_release
 

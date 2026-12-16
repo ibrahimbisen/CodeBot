@@ -8,7 +8,9 @@
 //     tauri-latest.json (windows-x86_64 only). Verifies the minisign signature against the updater public key first.
 //   bun scripts/release/tauri-feed.ts publish --tag v<x.y.z> --file <tauri-latest.json> [--repository <owner/name>]
 //     Merges the platform entries of <file> into the tauri-latest.json of the release and uploads it. Then reads it
-//     back after a pause and repeats when another upload removed an entry of <file> in between (5 attempts).
+//     back after a pause and repeats when another upload removed an entry of <file>, or an entry that an earlier
+//     read of the feed had, in between (5 attempts). With --restore-mac, a missing darwin-aarch64 entry is built again
+//     from the Mac files of the release (CodeBot-<version>-arm64.app.tar.gz and its .sig).
 //   bun scripts/release/tauri-feed.ts check --tag v<x.y.z> --require darwin-aarch64,windows-x86_64 [--repository ...]
 //     Exit code 0 when the tauri-latest.json of the release has the version of the tag and every named platform.
 import { spawnSync } from "node:child_process";
@@ -33,6 +35,12 @@ export interface Feed {
   readonly notes: string;
   readonly pub_date: string;
   readonly platforms: Readonly<Record<string, PlatformEntry>>;
+}
+
+export const MAC_PLATFORM = "darwin-aarch64";
+
+export function macArchiveName(version: string): string {
+  return `CodeBot-${version}-arm64.app.tar.gz`;
 }
 
 export function windowsInstallerName(version: string): string {
@@ -113,6 +121,20 @@ function downloadFeed(tag: string, repository: string): Feed | undefined {
   }
 }
 
+/** The Mac entry, built from the uploaded Mac archive signature of the release, or undefined when the release has none. */
+function macEntryFromAssets(tag: string, repository: string, version: string): PlatformEntry | undefined {
+  const dir = mkdtempSync(join(tmpdir(), "tauri-feed-"));
+  try {
+    const name = macArchiveName(version);
+    const result = gh(["release", "download", tag, "--repo", repository, "--pattern", `${name}.sig`, "--dir", dir]);
+    if (!result.ok) return undefined;
+    const signature = readFileSync(join(dir, `${name}.sig`), "utf8").trim();
+    return signature ? { signature, url: releaseAssetUrl(repository, version, name) } : undefined;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function uploadFeed(tag: string, repository: string, feed: Feed): void {
   const dir = mkdtempSync(join(tmpdir(), "tauri-feed-"));
   try {
@@ -186,6 +208,7 @@ function publish(argv: string[]): void {
       file: { type: "string" },
       repository: { type: "string", default: DEFAULT_REPOSITORY },
       attempts: { type: "string", default: "5" },
+      "restore-mac": { type: "boolean", default: false },
     },
     strict: true,
   });
@@ -195,20 +218,34 @@ function publish(argv: string[]): void {
   const want = parseFeed(readFileSync(values.file, "utf8")) ?? fail(`${values.file} is not a Tauri feed.`);
   if (`v${want.version}` !== tag) fail(`${values.file} has version ${want.version}, not the version of ${tag}.`);
   const attempts = Number(values.attempts);
+  // Every entry that any read of the feed had must stay in it: a build that read the feed before another build wrote
+  // must not remove the entry of that build.
+  let known: Feed = want;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     let back: Feed | undefined;
     try {
-      uploadFeed(tag, repository, mergeFeeds(downloadFeed(tag, repository), want));
+      const before = downloadFeed(tag, repository);
+      known = mergeFeeds(before, mergeFeeds(known, want));
+      uploadFeed(tag, repository, known);
       // Another build can read the old feed before this upload and write after it. Read back after a pause.
       Bun.sleepSync(10_000 + Math.floor(Math.random() * 5_000));
       back = downloadFeed(tag, repository);
+      if (values["restore-mac"] && !back?.platforms[MAC_PLATFORM] && !known.platforms[MAC_PLATFORM]) {
+        const entry = macEntryFromAssets(tag, repository, want.version);
+        if (entry) {
+          process.stderr.write(
+            `Attempt ${attempt}: the Mac entry is not in the feed; building it from the Mac files.\n`,
+          );
+          known = mergeFeeds(known, { ...want, platforms: { [MAC_PLATFORM]: entry } });
+        }
+      }
     } catch (error) {
       // Two `--clobber` uploads at the same time can fail (HTTP 404 or 422): wait and merge again.
       process.stderr.write(`Attempt ${attempt}: ${error instanceof Error ? error.message : String(error)}\n`);
       Bun.sleepSync(5_000 + Math.floor(Math.random() * 10_000));
       continue;
     }
-    const missing = missingEntries(back, want);
+    const missing = missingEntries(back, known);
     if (missing.length === 0) {
       process.stdout.write(`${tag} ${FEED_NAME}: ${Object.keys(back?.platforms ?? {}).join(", ")}\n`);
       return;
