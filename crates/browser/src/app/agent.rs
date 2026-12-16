@@ -269,6 +269,9 @@ impl BrowserApp {
         let s = lock(&self.state);
         let tab = s.tab(tab_id).filter(|tab| Self::tool_can_use(tab, call));
         if tab.is_none() {
+            if let Some(message) = self.closed_tab_message(tab_id) {
+                return Err(AppError::new(message));
+            }
             return Err(AppError::new(format!("Unknown browser tab: {tab_id}")));
         }
         if s.user_control.contains(tab_id) {
@@ -432,7 +435,12 @@ impl BrowserApp {
                     owner_agent_id: call.owner_agent_id.clone(),
                     focus: false,
                 };
-                let tab = self.open_tab(input, false).await?;
+                // The agent's tab at this address opens again instead of a second one.
+                let reused = self.reuse_agent_tab(&call.thread_id, call.owner_agent_id.as_deref(), &input.url).await;
+                let tab = match reused {
+                    Some(tab) => tab,
+                    None => self.open_tab(input, false).await?,
+                };
                 let tab_id = tab["id"].as_str().unwrap_or_default().to_string();
                 match self.agent_snapshot(&tab_id).await {
                     Ok(snapshot) => Ok(snapshot_text_result(&snapshot)),

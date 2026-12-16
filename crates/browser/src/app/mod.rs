@@ -8,6 +8,7 @@
 //! history in a blank Electron view; here they come from the page itself (`Page.frameStartedLoading`,
 //! `Page.frameStoppedLoading`, `Page.getNavigationHistory`), as the Electron view reports them for its own pages.
 pub mod agent;
+mod agent_tabs;
 pub mod inputs;
 pub mod pane;
 pub mod remote;
@@ -341,6 +342,10 @@ pub struct BrowserApp {
     /// The offers that ended and the answer of the last one: a caller that waited for a running offer takes its answer.
     offers: Mutex<(u64, bool)>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// Why the app closed an agent tab (idle or limit): the agent gets that reason for the tab id.
+    closed_notes: Mutex<agent_tabs::ClosedNotes>,
+    /// One agent tab opening at a time between the room check and the new tab in the list.
+    room_lock: tokio::sync::Mutex<()>,
     /// The runtime of the app: sync methods (`apply_view`, `schedule_persist`, ...) can come from a thread without a Tokio runtime.
     rt: tokio::runtime::Handle,
 }
@@ -441,6 +446,8 @@ impl BrowserApp {
                 offer_lock: tokio::sync::Mutex::new(()),
                 offers: Mutex::new((0, false)),
                 tasks: Mutex::default(),
+                closed_notes: Mutex::default(),
+                room_lock: tokio::sync::Mutex::new(()),
                 rt,
             }
         });
@@ -474,7 +481,19 @@ impl BrowserApp {
                 }
             }
         });
-        lock(&self.tasks).extend([events, pane_frames]);
+        // The idle close and the lowered limit of the agent tabs, on a timer.
+        let me = self.me.clone();
+        let sweep = self.rt.spawn(async move {
+            let mut every = tokio::time::interval(agent_tabs::SWEEP_EVERY);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            every.tick().await;
+            loop {
+                every.tick().await;
+                let Some(app) = me.upgrade() else { break };
+                app.sweep_agent_tabs().await;
+            }
+        });
+        lock(&self.tasks).extend([events, pane_frames, sweep]);
     }
 
     async fn launch(&self) {
@@ -1032,6 +1051,16 @@ impl BrowserApp {
         }
         let url = normalize_browser_url(&input.url)?;
         self.require_enabled()?;
+        // An agent tab: the limit counts every agent tab of the list (asleep ones too), and the least recently used
+        // free tab closes first. The lock keeps two openings from passing the check together.
+        let agent_tab = !user_opened && (input.owner_thread_id.is_some() || input.owner_agent_id.is_some());
+        let _room = if agent_tab {
+            let guard = self.room_lock.lock().await;
+            self.make_agent_tab_room(input.owner_thread_id.as_deref(), input.owner_agent_id.as_deref()).await?;
+            Some(guard)
+        } else {
+            None
+        };
         let session = match &input.owner_agent_id {
             Some(agent) => self.agent_tab_session(agent).await?,
             None => None,
@@ -1048,6 +1077,7 @@ impl BrowserApp {
             s.tabs.push(tab);
             s.active = Some(tab_id.clone());
         }
+        drop(_room);
         self.attach(&tab_id, &host_id);
         self.apply_view();
         self.emit_changed();
