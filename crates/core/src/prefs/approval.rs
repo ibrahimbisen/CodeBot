@@ -205,6 +205,38 @@ impl ApprovalAutomation {
         result
     }
 
+    pub fn begin_delete(&self, agent_id: &str, known: &[String]) -> Outcome<()> {
+        self.deleting.lock().unwrap_or_else(PoisonError::into_inner).insert(agent_id.to_owned());
+        let _one_at_a_time = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        let applied = self.apply(agent_id, false, known).map(|_| ());
+        if applied.is_err() {
+            self.deleting.lock().unwrap_or_else(PoisonError::into_inner).remove(agent_id);
+        }
+        applied
+    }
+
+    pub fn end_delete(&self, agent_id: &str, remaining: &[String]) -> Outcome<()> {
+        let _one_at_a_time = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        self.deleting.lock().unwrap_or_else(PoisonError::into_inner).remove(agent_id);
+        if remaining.iter().any(|id| id == agent_id) {
+            return Ok(());
+        }
+        let previous = self.kept(remaining)?;
+        if !previous.overrides.iter().any(|(id, _)| id == agent_id) {
+            return Ok(());
+        }
+        let next = Preference {
+            default_auto_approve: previous.default_auto_approve,
+            overrides: previous.overrides.iter().filter(|(id, _)| id != agent_id).cloned().collect(),
+        };
+        *self.preference.lock().unwrap_or_else(PoisonError::into_inner) = Some(next.clone());
+        if let Err(failure) = write(&self.path(), &next) {
+            *self.preference.lock().unwrap_or_else(PoisonError::into_inner) = Some(previous);
+            return Err(failure);
+        }
+        Ok(())
+    }
+
     /// `#apply`: the next preference is kept before the write and put back when the write fails.
     fn apply(&self, agent_id: &str, auto_approve: bool, known: &[String]) -> Outcome<Preference> {
         let previous = self.kept(known)?;
@@ -277,5 +309,25 @@ mod tests {
         assert!(refused.is_ok());
         assert!(store.set("a1", true, &known).is_ok());
         assert!(store.auto_approves("a1", &known).unwrap());
+    }
+
+    #[test]
+    fn a_deleted_agent_loses_its_grant_and_its_rule() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = ApprovalAutomation::new(folder.path());
+        let known = ids(&["a1", "a2"]);
+        store.set("a1", true, &known).unwrap();
+        store.set("a2", false, &known).unwrap();
+        store.begin_delete("a1", &known).unwrap();
+        assert!(!store.auto_approves("a1", &known).unwrap());
+        assert_eq!(store.set("a1", true, &known).unwrap_err().message, texts::APPROVAL_WHILE_DELETING);
+        store.end_delete("a1", &ids(&["a2"])).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.path().join(FILE)).unwrap(),
+            "{\"version\":3,\"defaultAutoApprove\":true,\"autoApproveOverrides\":{\"a2\":false}}\n"
+        );
+        store.begin_delete("a2", &ids(&["a2"])).unwrap();
+        store.end_delete("a2", &ids(&["a2"])).unwrap();
+        assert!(store.set("a2", true, &ids(&["a2"])).is_ok(), "a failed delete keeps the agent and ends the guard");
     }
 }

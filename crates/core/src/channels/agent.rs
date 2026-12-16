@@ -158,6 +158,19 @@ impl codebot_agent_host::lifecycle::removal::AgentPlaces for AppAgentPlaces {
             tracing::warn!(error = %error, "The Library folders of a deleted agent were not removed.");
         }
     }
+
+    fn revoke_approval(&self, agent_id: &str, known_agent_ids: &[String]) -> Result<(), String> {
+        crate::prefs::Prefs::shared(&self.0)
+            .approval()
+            .begin_delete(agent_id, known_agent_ids)
+            .map_err(|failure| failure.to_string())
+    }
+
+    fn end_approval_delete(&self, agent_id: &str, remaining_agent_ids: &[String]) {
+        if let Err(failure) = crate::prefs::Prefs::shared(&self.0).approval().end_delete(agent_id, remaining_agent_ids) {
+            tracing::warn!(error = %failure, "The approval rule of a deleted agent was not removed.");
+        }
+    }
 }
 
 /// The app's agent host (one per app, [`Context::shared`]).

@@ -4,10 +4,7 @@
 //!
 //! Owner: AGENT-STORE. The steps of other parts call their owners' functions: the provider process hooks call
 //! AGENT-PROV's runtime, the messaging step calls the [`AgentMessaging`] port that MSG-DB sets. The saved API keys and
-//! the agent's Electron browser partition are removed here (RP-020). A part that the host does not have yet is a seam:
-//! it skips the step and logs at debug level (channel contexts, routines, approval automation, memory review, step
-//! details, library folders, and messaging while no port is set). Data that Electron wrote for such a part stays on
-//! disk until its owner fills the seam.
+//! the agent's Electron browser partition are removed here (RP-020).
 use crate::engine_routes::thread_calls;
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
@@ -44,6 +41,8 @@ pub trait AgentPlaces: Send + Sync {
     /// `libraryFolders.removeAgent(agentId)`: the agent's Library folders and the file places in them go. A failure is
     /// only logged.
     fn remove_library_folders(&self, agent_id: &str);
+    fn revoke_approval(&self, agent_id: &str, known_agent_ids: &[String]) -> Result<(), String>;
+    fn end_approval_delete(&self, agent_id: &str, remaining_agent_ids: &[String]);
 }
 
 /// Stage "messaging", `messaging.deleteForAgent(agentId)`: each messaging thread of the agent is forgotten
@@ -229,15 +228,37 @@ async fn settle_work(host: &Arc<AgentHost>) -> Result<(), RemovalFailure> {
     tokio::time::timeout(WORK_SETTLE_WAIT, settle).await.map_err(|_| AgentError::text("error.agent.stopBeforeDelete").into())
 }
 
-/// `deleteData(agent)`: the data of the agent (`deleteWithRevokedApproval`: the approval automation of the app removes
-/// its rules of the agent around it; no rule exists until that part lands). A failure other than a folder in use or
-/// locked becomes `error.agent.deleteIncomplete`.
 async fn delete_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), RemovalFailure> {
-    seam("approvalAutomation.deleteAgent");
-    remove_agent_data(host, agent).await.map_err(|failure| match failure.folder {
+    let agent_id = crate::store::agent::id(agent).to_string();
+    let places = host.lifecycle().places();
+    if let Some(places) = &places {
+        let known = agent_ids(host)?;
+        places.revoke_approval(&agent_id, &known).map_err(|error| {
+            tracing::warn!(error = %error, "The approval rule of a deleted agent was not taken back.");
+            RemovalFailure::from(AgentError::text("error.agent.deleteIncomplete"))
+        })?;
+    }
+    let removed = remove_agent_data(host, agent).await.map_err(|failure| match failure.folder {
         Some(_) => failure,
         None => AgentError::text("error.agent.deleteIncomplete").into(),
-    })
+    });
+    if let Some(places) = &places {
+        let remaining = agent_ids(host).unwrap_or_default();
+        places.end_approval_delete(&agent_id, &remaining);
+    }
+    removed
+}
+
+fn agent_ids(host: &AgentHost) -> AgentResult<Vec<String>> {
+    Ok(host.store()?.list().iter().map(|agent| crate::store::agent::id(agent).to_string()).collect())
+}
+
+async fn clear_channel_contexts(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<()> {
+    let thread_ids = crate::channels::store::store(host).context_threads_for_agent(agent_id)?;
+    for thread_id in &thread_ids {
+        forget_execution_thread(host, thread_id).await?;
+    }
+    crate::channels::store::store(host).clear_agent_contexts(agent_id)
 }
 
 /// `deleteData(agent)` for the rollbacks of create and duplicate.
@@ -290,10 +311,10 @@ async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), R
         stage = "tasks";
         delete_tasks(host, &agent_id).await?;
         stage = "mailbox";
-        // `channels.store.allContextThreads()`: no channel context until the channels part lands.
-        host.mailbox().delete_agent_data(&agent_id, &[], crate::mailbox::Io::Spawn).await?;
-        // Stage "channel-contexts" (`hooks.clearChannelContexts`): no channel context until the channels part lands.
-        seam("channels.clearAgentContexts");
+        let context_threads = crate::channels::store::store(host).all_context_threads()?;
+        host.mailbox().delete_agent_data(&agent_id, &context_threads, crate::mailbox::Io::Spawn).await?;
+        stage = "channel-contexts";
+        clear_channel_contexts(host, &agent_id).await?;
         stage = "api-keys";
         remove_api_keys(host, &agent_id).await?;
         match stop_agent_process(host, agent, &sessions).await {
