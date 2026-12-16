@@ -210,6 +210,7 @@ pub(super) struct Accounts {
     generations: Mutex<HashMap<String, u64>>,
     checking: Mutex<HashSet<String>>,
     usage: Mutex<HashMap<String, (Value, Instant)>>,
+    reset_credits: Mutex<HashMap<String, f64>>,
     /// `#models`: the models that each added account listed at its last check.
     models: Mutex<HashMap<String, Vec<Value>>>,
     usage_reads: Mutex<HashSet<String>>,
@@ -1194,9 +1195,10 @@ impl ProviderRuntime {
         }
         if !is_key_account(account)
             && drivers::reports_usage(provider)
-            && let Some(limit) = read_client_limit(&client, provider).await
+            && let Some((limit, credits)) = read_client_limit(&client, provider).await
         {
             self.keep_account_usage(account, limit);
+            self.keep_reset_credits(&account.id, credits);
         }
         let listed = catalog::read(&client, self.request_timeout, None)
             .await
@@ -1241,6 +1243,63 @@ impl ProviderRuntime {
             other.id != account_id
                 && states.get(&other.id).is_some_and(|known| same(known.email.as_deref(), known.organization.as_deref()))
         })
+    }
+
+    fn keep_reset_credits(&self, account_id: &str, credits: Option<f64>) {
+        let mut kept = lock(&self.accounts.reset_credits);
+        match credits {
+            Some(available) => kept.insert(account_id.to_string(), available),
+            None => kept.remove(account_id),
+        };
+    }
+
+    pub(super) async fn account_usage_resets(&self, provider: &str) -> Vec<Value> {
+        if !self.accounts_supported(provider) {
+            return Vec::new();
+        }
+        self.account_usage_limits(Some(provider)).await;
+        let credits = lock(&self.accounts.reset_credits).clone();
+        self.connected_accounts(provider)
+            .into_iter()
+            .filter_map(|account_id| {
+                let available = *credits.get(&account_id)?;
+                Some(json!({ "provider": provider, "accountId": account_id, "available": available }))
+            })
+            .collect()
+    }
+
+    pub(super) async fn reset_account_usage(
+        &self,
+        provider: &str,
+        account_id: &str,
+    ) -> Result<(String, Option<Value>), ProviderError> {
+        let not_connected = || named("error.provider.usageResetNotConnected", provider);
+        let account = self.stored_account(provider, Some(account_id)).filter(|account| account.id == account_id).ok_or_else(not_connected)?;
+        if !self.connected_accounts(provider).iter().any(|id| id == account_id) {
+            return Err(not_connected());
+        }
+        let cli = self.state().cli.get(provider).cloned().ok_or_else(not_connected)?;
+        let running = lock(&self.accounts.clients)
+            .values()
+            .find(|client| client.account_id == account_id)
+            .map(|client| Arc::clone(&client.client));
+        let (client, own) = match running {
+            Some(client) => (client, false),
+            None => (self.authenticate_account_client(&account, &cli, None).await?.0, true),
+        };
+        let consumed = super::usage::consume_usage_reset(&client).await;
+        let limit = match &consumed {
+            Ok(_) => read_client_limit(&client, provider).await.map(|(limit, credits)| {
+                self.keep_account_usage(&account, limit);
+                self.keep_reset_credits(&account.id, credits);
+                self.kept_account_usage(&account.id)
+            }),
+            Err(_) => None,
+        };
+        if own {
+            client.client.stop().await;
+        }
+        Ok((consumed?, limit.flatten()))
     }
 
     fn keep_account_usage(&self, account: &StoredAccount, mut limit: Value) {
@@ -1365,8 +1424,9 @@ impl ProviderRuntime {
         };
         lock(&self.accounts.usage_reads).remove(&account.id);
         match read {
-            Some(limit) => {
+            Some((limit, credits)) => {
                 self.keep_account_usage(account, limit);
+                self.keep_reset_credits(&account.id, credits);
                 self.kept_account_usage(&account.id)
             }
             None => kept.map(|(limit, _)| limit),
@@ -1481,13 +1541,14 @@ async fn end_sign_in(running: RunningSignIn, result: Option<Option<String>>) {
     running.ended.send_replace(Some(value));
 }
 
-async fn read_client_limit(client: &Arc<ClientHandle>, provider: &str) -> Option<Value> {
+async fn read_client_limit(client: &Arc<ClientHandle>, provider: &str) -> Option<(Value, Option<f64>)> {
     let model = default_usage_model(provider);
     let params = if provider == "codex" { json!({}) } else { model.as_ref().map(|model| json!({ "model": model })).unwrap_or_else(|| json!({})) };
     let answer = tokio::time::timeout(ACCOUNT_USAGE_READ_TIMEOUT, client.client.request("account/rateLimits/read", params, None)).await;
     let rate_limits = answer.ok()?.ok()?;
+    let credits = rate_limits.get("rateLimitResetCredits").and_then(|credits| credits.get("availableCount")).and_then(Value::as_f64);
     let usage = normalize_account_usage(&rate_limits, if provider == "codex" { None } else { model.as_deref() });
     let first = usage["limits"].get(0).cloned()?;
-    (!first["primary"].is_null() || !first["secondary"].is_null()).then_some(first)
+    (!first["primary"].is_null() || !first["secondary"].is_null()).then_some((first, credits))
 }
 

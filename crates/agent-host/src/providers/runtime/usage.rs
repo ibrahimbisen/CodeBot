@@ -375,6 +375,20 @@ const USAGE_RESET_PROVIDERS: [&str; 1] = ["codex"];
 /// `PROVIDER_USAGE_RESET_OUTCOMES`.
 const USAGE_RESET_OUTCOMES: [&str; 4] = ["reset", "nothingToReset", "noCredit", "alreadyRedeemed"];
 
+pub(super) async fn consume_usage_reset(handle: &crate::providers::client::ClientHandle) -> Result<String, ProviderError> {
+    let answer = handle
+        .client
+        .request("account/rateLimitResetCredit/consume", json!({ "idempotencyKey": uuid::Uuid::new_v4().to_string() }), None)
+        .await
+        .map_err(ProviderError::Client)?;
+    answer
+        .get("outcome")
+        .and_then(Value::as_str)
+        .filter(|outcome| USAGE_RESET_OUTCOMES.contains(outcome))
+        .map(str::to_string)
+        .ok_or_else(|| ProviderError::Other("Invalid rate limit reset outcome.".into()))
+}
+
 /// The scope of a read: the provider, model and account of an agent.
 #[derive(Debug, Clone)]
 pub struct UsageScope {
@@ -544,8 +558,6 @@ impl ProviderRuntime {
         Ok(usage)
     }
 
-    /// `usageResets(provider)`: the usage resets that the provider's own sign-in may use, read again first
-    /// (`ProviderUsageResets[]`). The extra accounts of the provider are not in the list.
     pub async fn usage_resets(&self, provider: &str) -> Vec<Value> {
         if !USAGE_RESET_PROVIDERS.contains(&provider) || self.state().off.contains(provider) {
             return Vec::new();
@@ -556,20 +568,24 @@ impl ProviderRuntime {
             self.log_usage_failure(provider, &error);
         }
         let own = lock(&self.usage).own_reset_credits.get(provider).copied().flatten();
-        own.map(|available| vec![json!({ "provider": provider, "accountId": "default", "available": available })])
-            .unwrap_or_default()
+        let mut resets: Vec<Value> =
+            own.map(|available| vec![json!({ "provider": provider, "accountId": "default", "available": available })])
+                .unwrap_or_default();
+        resets.extend(self.account_usage_resets(provider).await);
+        resets
     }
 
-    /// `resetUsage(provider, accountId)`: uses one usage reset of the provider's own sign-in
-    /// (`account/rateLimitResetCredit/consume`), then reads the usage again. The outcome: `reset`, `nothingToReset`,
-    /// `noCredit` or `alreadyRedeemed`. An extra account of the provider is refused.
     pub async fn reset_usage(&self, provider: &str, account_id: &str) -> Result<String, ProviderError> {
         if !USAGE_RESET_PROVIDERS.contains(&provider) {
             return Err(ProviderError::Other(super::with_provider("error.provider.usageResetUnsupported", provider)));
         }
         self.require_provider_on(provider)?;
         if account_id != "default" {
-            return Err(ProviderError::Other(super::with_provider("error.provider.usageResetNotConnected", provider)));
+            let (outcome, limit) = self.reset_account_usage(provider, account_id).await?;
+            if let Some(limit) = limit {
+                self.sink.emit(json!({ "type": "usage-changed", "usage": { "limits": [limit] } }));
+            }
+            return Ok(outcome);
         }
         if !self.state().has_client(provider) {
             self.ensure_provider(provider).await?;
@@ -577,21 +593,7 @@ impl ProviderRuntime {
         let Some(handle) = self.state().client(provider) else {
             return Err(ProviderError::Other(super::with_provider("error.provider.accountNeedsConnection", provider)));
         };
-        let answer = handle
-            .client
-            .request(
-                "account/rateLimitResetCredit/consume",
-                json!({ "idempotencyKey": uuid::Uuid::new_v4().to_string() }),
-                None,
-            )
-            .await
-            .map_err(ProviderError::Client)?;
-        let outcome = answer
-            .get("outcome")
-            .and_then(Value::as_str)
-            .filter(|outcome| USAGE_RESET_OUTCOMES.contains(outcome))
-            .ok_or_else(|| ProviderError::Other("Invalid rate limit reset outcome.".into()))?
-            .to_string();
+        let outcome = consume_usage_reset(&handle).await?;
         match self.refresh_usage(provider, default_usage_model(provider).as_deref(), false).await {
             Ok(usage) => {
                 if let Some(limit) = usage["limits"].get(0).filter(|limit| !limit["primary"].is_null() || !limit["secondary"].is_null()) {
