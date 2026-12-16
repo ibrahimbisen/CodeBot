@@ -253,7 +253,12 @@ impl HostApp {
         }
         drop(_gate);
         if let Err(error) = self.service.publish_for_account().await {
-            tracing::error!(error = %error.message, "Unable to republish this CodeBot");
+            if error.status == Some(401) || error.message == "Sign in to CodeBot first." {
+                // The account state is not loaded yet. The account event publishes it after the sign-in.
+                tracing::info!("Publishing this CodeBot waits for the sign-in");
+            } else {
+                tracing::error!(error = %error.message, "Unable to republish this CodeBot");
+            }
         }
     }
 

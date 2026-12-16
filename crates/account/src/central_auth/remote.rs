@@ -234,7 +234,7 @@ impl CentralAuth {
         match self.host_request(host_id, "/live-activity", "POST", push, |value| Ok(value.clone())).await {
             Ok(_) => Ok("sent"),
             Err(error) if error.is_api_status(410) => Ok("gone"),
-            Err(error) if [404, 501, 503].iter().any(|status| error.is_api_status(*status)) => Ok("unavailable"),
+            Err(error) if route_missing(&error) => Ok("unavailable"),
             Err(error) => Err(error),
         }
     }
@@ -246,7 +246,7 @@ impl CentralAuth {
         match self.host_request(host_id, route, "POST", &push, |value| Ok(value.clone())).await {
             Ok(_) => Ok("sent"),
             Err(error) if error.is_api_status(410) => Ok("gone"),
-            Err(error) if [404, 501, 503].iter().any(|status| error.is_api_status(*status)) => Ok("unavailable"),
+            Err(error) if route_missing(&error) => Ok("unavailable"),
             Err(error) => Err(error),
         }
     }
@@ -525,5 +525,17 @@ impl CentralAuth {
     pub fn host_headers(&self, host_id: &str) -> Result<Vec<(String, String)>, AuthError> {
         let token = self.host_machine_token(host_id)?;
         Ok(vec![(HOST_ID_HEADER.to_owned(), host_id.to_owned()), (HOST_TOKEN_HEADER.to_owned(), token)])
+    }
+}
+
+/// A clear "no push route here" answer: 501, a 404 that is not `host_not_found`, or the 503 of a service without a relay.
+/// A temporary APNs 503 and `host_not_found` are errors: the caller retries them after a short wait.
+fn route_missing(error: &AuthError) -> bool {
+    let Some(api) = error.api() else { return false };
+    match api.status {
+        501 => true,
+        404 => api.code != "host_not_found",
+        503 => api.message == "Notifications are not available.",
+        _ => false,
     }
 }

@@ -289,9 +289,9 @@ impl CloudSync {
                         return Ok(());
                     }
                     // One network error or 5xx does not end the sign-in: retry with a growing wait.
-                    // The sign-in still ends at `login.expires_at`.
+                    // A refusal (4xx) ends the sign-in at once. The sign-in still ends at `login.expires_at`.
                     failures += 1;
-                    if failures > POLL_MAX_FAILURES {
+                    if failure.0 != texts::CLOUD_SYNC_UNREACHABLE || failures > POLL_MAX_FAILURES {
                         return Err(failure);
                     }
                     tokio::time::sleep(POLL_INTERVAL * (1u32 << failures.min(4))).await;

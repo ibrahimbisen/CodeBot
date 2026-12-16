@@ -12,6 +12,8 @@ use std::time::Duration;
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 const ANSWER_TIMEOUT_MS: f64 = 45.0 * 60_000.0;
 const NO_TARGET_PAUSE_MS: f64 = 3.0 * 60_000.0;
+const MAX_FAILED_TRIES: u32 = 3;
+const GIVE_UP_PAUSE_MS: f64 = 60.0 * 60_000.0;
 const FIRST_RETRY_MS: f64 = 15_000.0;
 const MESSAGE_WAIT: Duration = Duration::from_secs(30);
 const MESSAGE_POLL: Duration = Duration::from_secs(1);
@@ -28,12 +30,17 @@ struct State {
     running: HashSet<String>,
     paused_until: HashMap<String, f64>,
     retries: HashMap<String, u32>,
+    failures: HashMap<String, u32>,
 }
 
 enum Outcome {
     Done,
     NoComputer,
     NotReady,
+    /// The other computer was chosen, but the handoff failed. The chat shows no notice yet.
+    Failed,
+    /// The last failed try. The pause is long and no timer starts.
+    GiveUp,
 }
 
 fn retry_pause_ms(retries: u32) -> f64 {
@@ -89,7 +96,19 @@ pub fn maybe_start(host: &Arc<AgentHost>, agent_id: &str) {
                 Outcome::Done => {
                     state.paused_until.remove(&agent);
                     state.retries.remove(&agent);
+                    state.failures.remove(&agent);
                     None
+                }
+                Outcome::GiveUp => {
+                    state.paused_until.insert(agent.clone(), now_ms() + GIVE_UP_PAUSE_MS);
+                    state.failures.remove(&agent);
+                    None
+                }
+                Outcome::Failed => {
+                    let tries = state.failures.get(&agent).copied().unwrap_or(1);
+                    let pause = retry_pause_ms(tries.saturating_sub(1));
+                    state.paused_until.insert(agent.clone(), now_ms() + pause);
+                    Some(pause)
                 }
                 Outcome::NoComputer => {
                     state.paused_until.insert(agent.clone(), now_ms() + NO_TARGET_PAUSE_MS);
@@ -561,7 +580,10 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
         return Outcome::Done;
     }
     let computer = target.name.clone();
-    notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffStarted", &[("computer", computer.as_str().into())]));
+    // A repeat try after a failure adds no second "started" notice.
+    if state().failures.get(agent_id).copied().unwrap_or(0) == 0 {
+        notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffStarted", &[("computer", computer.as_str().into())]));
+    }
     let message = handoff_message(host, agent_id, &agent, &claimed, target.agent.is_none());
     let mut sent_to: Option<String> = None;
     let waited = match send(host, &target, &agent, &message).await {
@@ -586,9 +608,18 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
         }
         Wait::Failed => {
             release(host, agent_id, &claimed);
+            let tries = {
+                let mut state = state();
+                let tries = state.failures.entry(agent_id.to_string()).or_default();
+                *tries += 1;
+                *tries
+            };
+            if tries < MAX_FAILED_TRIES {
+                return Outcome::Failed;
+            }
+            // One notice after the last try. Then a long pause with no timer.
             notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffFailed", &[("computer", computer.as_str().into())]));
-            // The pause of "no computer": the next limit event does not send the message to that computer again at once.
-            return Outcome::NoComputer;
+            return Outcome::GiveUp;
         }
     };
     let turn_id = format!("usage-handoff-{}", uuid::Uuid::new_v4());

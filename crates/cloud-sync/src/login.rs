@@ -174,6 +174,10 @@ pub async fn poll_login(fetch: &dyn Fetch, login: &Login, signal: &CancellationT
     if response.status == 404 {
         return Ok(None);
     }
+    if response.status >= 500 {
+        // A server error can pass: the sign-in retries it, like a network error.
+        return Err(unreachable());
+    }
     if !response.ok() {
         return Err(unexpected());
     }
