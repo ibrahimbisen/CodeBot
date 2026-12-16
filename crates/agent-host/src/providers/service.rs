@@ -369,14 +369,8 @@ pub async fn provider_account_usage(host: &AgentHost) -> AgentResult<Value> {
             .account_usage_limits_of_all()
             .await
             .into_iter()
-            .map(|limit| {
-                serde_json::json!({
-                    "id": limit.get("id").cloned().unwrap_or(Value::Null),
-                    "accountId": limit.get("accountId").cloned().unwrap_or(Value::Null),
-                    "primary": limit.get("primary").cloned().unwrap_or(Value::Null),
-                    "secondary": limit.get("secondary").cloned().unwrap_or(Value::Null),
-                })
-            })
+            // The rows go whole: the popover also reads `tertiary`, `groups`, `sharedQuotaWith`, `creditsAvailable`,
+            // `readFailed` and `signInRequired` (`ipc-agent-status.ts`).
             .collect();
         Ok(serde_json::json!({ "limits": limits }))
     })
