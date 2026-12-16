@@ -35,15 +35,33 @@ export function MarketplaceModal(props: MarketplaceModalProps) {
     claude: () => <Show when={tools.claude}>{(claude) => <ClaudeMcpServers tools={claude()} />}</Show>,
   }));
   const skillConfirmTitle = (confirm: PendingSkillConfirm) =>
-    t(confirm.kind === "replace" ? "skill.confirm.replaceTitle" : "skill.confirm.removeTitle");
+    t(
+      confirm.kind === "scripts"
+        ? "skill.confirm.scriptsTitle"
+        : confirm.kind === "replace"
+          ? "skill.confirm.replaceTitle"
+          : "skill.confirm.removeTitle",
+    );
   const skillConfirmBody = (confirm: PendingSkillConfirm) =>
-    `${t(confirm.kind === "replace" ? "skill.confirm.replaceBody" : "skill.confirm.removeModifiedBody")} ${t(
+    `${t(
+      confirm.kind === "scripts"
+        ? "skill.confirm.scriptsBody"
+        : confirm.kind === "replace"
+          ? "skill.confirm.replaceBody"
+          : "skill.confirm.removeModifiedBody",
+    )} ${t(
       "skill.marketplace.confirmAgents",
       { agents: confirm.agents },
     )}`;
   const skillConfirmLabel = (confirm: PendingSkillConfirm) =>
-    t(confirm.kind === "replace" ? "skill.confirm.replace" : "skill.confirm.remove");
-  const skillConfirmTone = (confirm: PendingSkillConfirm) => (confirm.kind === "replace" ? "default" : "destructive");
+    t(
+      confirm.kind === "scripts"
+        ? "skill.confirm.scripts"
+        : confirm.kind === "replace"
+          ? "skill.confirm.replace"
+          : "skill.confirm.remove",
+    );
+  const skillConfirmTone = (confirm: PendingSkillConfirm) => (confirm.kind === "remove" ? "destructive" : "default");
   const [connectWhenReady, setConnectWhenReady] = createSignal<string | null>(null);
   const startConnect = (slug: string) => {
     const model = controller.model;

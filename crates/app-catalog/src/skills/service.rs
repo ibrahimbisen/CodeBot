@@ -629,12 +629,25 @@ impl Skills {
             blocking(move || -> std::io::Result<()> {
                 for (index, relative) in Self::SNAPSHOT_PATHS.iter().enumerate() {
                     let target = workspace.join(relative);
+                    let source = saved.join(index.to_string());
+                    // Copy to a temporary sibling first: a failed copy leaves the current folder as it was.
+                    let staged = if source.symlink_metadata().is_ok() {
+                        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let staged = target.with_file_name(format!("{name}.restoring-{}", uuid::Uuid::new_v4()));
+                        if let Err(error) = copy_tree(&source, &staged) {
+                            let _ = std::fs::remove_dir_all(&staged);
+                            let _ = std::fs::remove_file(&staged);
+                            return Err(error);
+                        }
+                        Some(staged)
+                    } else {
+                        None
+                    };
                     if let Ok(meta) = target.symlink_metadata() {
                         if meta.is_dir() { std::fs::remove_dir_all(&target)? } else { std::fs::remove_file(&target)? }
                     }
-                    let source = saved.join(index.to_string());
-                    if source.symlink_metadata().is_ok() {
-                        copy_tree(&source, &target)?;
+                    if let Some(staged) = staged {
+                        std::fs::rename(&staged, &target)?;
                     }
                 }
                 let _ = std::fs::remove_dir_all(&saved);

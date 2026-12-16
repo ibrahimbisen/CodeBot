@@ -299,8 +299,18 @@ pub async fn install(services: &AppServices, input: &Installation) -> Outcome<Va
             if let Some(token) = &snapshot
                 && let Err(restore) = services.skills().restore_skills(&agent_id, token).await
             {
-                tracing::warn!(error = %restore.message, "The skills of an agent were not put back after a failed update.");
-                services.skills().discard_skills_snapshot(token).await;
+                // Keep the backup: it is the only copy of the old skills.
+                tracing::error!(error = %restore.message, backup = %token, "The skills of an agent were not put back after a failed update. The backup is kept.");
+                if !std::path::Path::new(token).exists() {
+                    return Err(error);
+                }
+                return Err(ChannelError {
+                    message: format!(
+                        "{} The old skills could not be put back. A copy of them is in this folder: {token}",
+                        error.message
+                    ),
+                    reference: error.reference,
+                });
             }
         } else {
             let _ = agents.delete_agent(&agent_id).await;

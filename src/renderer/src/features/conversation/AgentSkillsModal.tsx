@@ -57,7 +57,7 @@ export type SkillDetail = Pick<
   "id" | "name" | "description" | "iconUrl" | "instructions" | "examplePrompt" | "version"
 >;
 
-type ConfirmKind = "remove" | "replace";
+type ConfirmKind = "remove" | "replace" | "scripts";
 
 interface ConfirmRequest {
   kind: ConfirmKind;
@@ -319,6 +319,11 @@ export function AgentSkillsModal(props: AgentSkillsModalProps) {
       const updated = skills().find((item) => item.skillId === skill.skillId);
       if (selectedId() === skill.skillId && updated) await openDetail(updated);
     } catch (caught) {
+      // The installer refuses an update that adds or changes scripts until the user confirms it.
+      if (!replaceModified && (caught instanceof Error ? caught.message : String(caught)).includes("SCRIPTS_CHANGED:")) {
+        setConfirm({ kind: "scripts", skill });
+        return;
+      }
       if (!operationSucceeded) {
         analytics.track("marketplace_action", {
           entity: "skill",
@@ -337,7 +342,7 @@ export function AgentSkillsModal(props: AgentSkillsModalProps) {
     const request = confirm();
     if (!request) return;
     if (request.kind === "remove") return uninstall(request.skill, request.skill.state === "modified");
-    return install(request.skill, request.skill.state === "modified");
+    return install(request.skill, request.kind === "scripts" || request.skill.state === "modified");
   }
 
   function cancelConfirm(): void {
@@ -665,7 +670,7 @@ export function AgentSkillsModal(props: AgentSkillsModalProps) {
         onConfirm={runConfirmed}
         title={confirmTitle(confirm(), t)}
         description={confirmBody(confirm(), t)}
-        tone={confirm()?.kind === "replace" ? "default" : "destructive"}
+        tone={confirm()?.kind === "remove" ? "destructive" : "default"}
         confirmLabel={confirmConfirm(confirm(), t)}
         pending={savingId() !== null}
         error={error()}
@@ -768,18 +773,21 @@ function skillMeta(skill: InstalledSkill, t: AppTranslate): string {
 
 function confirmTitle(request: ConfirmRequest | null, t: AppTranslate) {
   if (!request) return "";
+  if (request.kind === "scripts") return t("skill.confirm.scriptsTitle");
   if (request.kind === "replace") return t("skill.confirm.replaceTitle");
   return t("skill.confirm.removeTitle");
 }
 
 function confirmBody(request: ConfirmRequest | null, t: AppTranslate) {
   if (!request) return "";
+  if (request.kind === "scripts") return t("skill.confirm.scriptsBody");
   if (request.kind === "replace") return t("skill.confirm.replaceBody");
   if (request.skill.state === "modified") return t("skill.confirm.removeModifiedBody");
   return t("skill.confirm.removeBody");
 }
 
 function confirmConfirm(request: ConfirmRequest | null, t: AppTranslate) {
+  if (request?.kind === "scripts") return t("skill.confirm.scripts");
   if (request?.kind === "replace") return t("skill.confirm.replace");
   return t("skill.confirm.remove");
 }

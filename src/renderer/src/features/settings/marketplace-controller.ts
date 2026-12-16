@@ -146,7 +146,7 @@ export interface PendingConnect {
 }
 
 export interface PendingSkillConfirm {
-  kind: "replace" | "remove";
+  kind: "replace" | "remove" | "scripts";
   agents: string;
   settle: (confirmed: boolean) => void;
 }
@@ -177,6 +177,12 @@ interface ChangeRemoval {
   agentId: string;
   modified: boolean;
   removal: HeldRemoval;
+}
+
+/** The Rust skill installer refuses an update of a community skill that adds or changes scripts, until confirmed. */
+const SCRIPTS_CHANGED = "SCRIPTS_CHANGED:";
+export function isScriptsChanged(cause: unknown): boolean {
+  return (cause instanceof Error ? cause.message : String(cause)).includes(SCRIPTS_CHANGED);
 }
 
 function takesUpdate(skill: InstalledSkill): boolean {
@@ -709,7 +715,13 @@ export function createMarketplaceController(
     for (const { agentId, modified: replaceModified } of targets) {
       const analytics = desktopAnalytics.scope();
       try {
-        await skillCalls().install({ agentId, skillId: skill.id, replaceModified });
+        try {
+          await skillCalls().install({ agentId, skillId: skill.id, replaceModified });
+        } catch (cause) {
+          if (!isScriptsChanged(cause)) throw cause;
+          if (!(await confirmSkill("scripts", [agentName(agentId)]))) continue;
+          await skillCalls().install({ agentId, skillId: skill.id, replaceModified: true });
+        }
         analytics.track("marketplace_action", {
           entity: "skill",
           action: "update",

@@ -27,6 +27,8 @@ const MAX_FILES = 200;
 const MAX_ICON_BYTES = 1024 * 1024;
 const MAX_SKILLS_PER_USER = 5;
 const MAX_VERSIONS_PER_SKILL = 5;
+const NEW_SKILL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const CATALOG_OWNER_ID = "codebot-production-catalog";
 const FORBIDDEN_NAMES = new Set([".env", ".env.local", "id_rsa", "id_ed25519"]);
 // Files that a community skill may hold: text, data, scripts that are plain text, and images. Executable binaries
 // are refused by extension and by their first bytes.
@@ -446,10 +448,7 @@ export class SkillMarketplace {
           );
         const recent = yield* marketplaceCall(() =>
           bindings.DB.prepare(
-            `SELECT count(*) AS count
-       FROM marketplace_skill_versions versions
-       JOIN marketplace_skills skills ON skills.id = versions.skill_id
-       WHERE skills.owner_user_id = ? AND versions.created_at >= ?`,
+            `SELECT count(*) AS count FROM marketplace_skill_submissions WHERE user_id = ? AND created_at >= ?`,
           )
             .bind(input.user.id, Date.now() - 24 * 60 * 60 * 1000)
             .first<{ count: number }>(),
@@ -465,30 +464,72 @@ export class SkillMarketplace {
         const now = Date.now();
         const skillId = input.skillId ?? crypto.randomUUID();
         let version = 1;
+        let prunedVersions: { id: string; bundle_key: string; icon_key: string | null; card_key: string | null }[] = [];
         if (input.skillId) {
           const owned = yield* marketplaceCall(() =>
-            bindings.DB.prepare("SELECT id FROM marketplace_skills WHERE id = ? AND owner_user_id = ?")
+            bindings.DB.prepare("SELECT id, slug FROM marketplace_skills WHERE id = ? AND owner_user_id = ?")
               .bind(input.skillId, input.user.id)
-              .first<{ id: string }>(),
+              .first<{ id: string; slug: string }>(),
           );
           if (!owned)
             return yield* Effect.fail(
               marketplaceError(new SkillMarketplaceError(404, "skill_not_found", "The owned skill was not found.")),
+            );
+          // The name of a published skill is fixed at the first publish.
+          if (owned.slug !== preview.slug)
+            return yield* Effect.fail(
+              marketplaceError(
+                new SkillMarketplaceError(
+                  409,
+                  "skill_renamed",
+                  "A published skill keeps its name. Use the first name, or share a new skill.",
+                ),
+              ),
             );
           const latest = yield* marketplaceCall(() =>
             bindings.DB.prepare("SELECT max(version) AS version FROM marketplace_skill_versions WHERE skill_id = ?")
               .bind(skillId)
               .first<{ version: number | null }>(),
           );
-          yield* marketplaceDecode(() => enforceSubmissionLimits({ versionCount: latest?.version ?? 0 }));
           version = (latest?.version ?? 0) + 1;
+          // Keep at most MAX_VERSIONS_PER_SKILL versions: the oldest one that is not listed goes first.
+          const kept = yield* marketplaceCall(() =>
+            bindings.DB.prepare(
+              `SELECT versions.id, versions.bundle_key, versions.icon_key, versions.card_key
+       FROM marketplace_skill_versions versions
+       JOIN marketplace_skills skills ON skills.id = versions.skill_id
+       WHERE versions.skill_id = ? AND versions.id IS NOT COALESCE(skills.approved_version_id, '')
+       ORDER BY versions.version ASC`,
+            )
+              .bind(skillId)
+              .all<{ id: string; bundle_key: string; icon_key: string | null; card_key: string | null }>(),
+          );
+          const total = yield* marketplaceCall(() =>
+            bindings.DB.prepare("SELECT count(*) AS count FROM marketplace_skill_versions WHERE skill_id = ?")
+              .bind(skillId)
+              .first<{ count: number }>(),
+          );
+          const excess = (total?.count ?? 0) - MAX_VERSIONS_PER_SKILL + 1;
+          if (excess > kept.results.length)
+            yield* marketplaceDecode(() => enforceSubmissionLimits({ versionCount: MAX_VERSIONS_PER_SKILL }));
+          prunedVersions = kept.results.slice(0, Math.max(0, excess));
         } else {
           const owned = yield* marketplaceCall(() =>
             bindings.DB.prepare("SELECT count(*) AS count FROM marketplace_skills WHERE owner_user_id = ?")
               .bind(input.user.id)
               .first<{ count: number }>(),
           );
-          yield* marketplaceDecode(() => enforceSubmissionLimits({ skillCount: owned?.count ?? 0 }));
+          // Also count the new skills of the last 30 days, so that an unpublish does not reset the limit.
+          const recentNew = yield* marketplaceCall(() =>
+            bindings.DB.prepare(
+              "SELECT count(*) AS count FROM marketplace_skill_submissions WHERE user_id = ? AND is_new_skill = 1 AND created_at >= ?",
+            )
+              .bind(input.user.id, Date.now() - NEW_SKILL_WINDOW_MS)
+              .first<{ count: number }>(),
+          );
+          yield* marketplaceDecode(() =>
+            enforceSubmissionLimits({ skillCount: Math.max(owned?.count ?? 0, recentNew?.count ?? 0) }),
+          );
           const duplicate = yield* marketplaceCall(() =>
             bindings.DB.prepare("SELECT id FROM marketplace_skills WHERE slug = ?").bind(preview.slug).first(),
           );
@@ -497,6 +538,29 @@ export class SkillMarketplace {
               marketplaceError(new SkillMarketplaceError(409, "slug_taken", "A skill with this name already exists.")),
             );
         }
+        // A name that equals or looks like the name of a Verified or catalog skill is refused (case and punctuation
+        // are ignored). An update of the skill itself is checked against the other skills only.
+        const reserved = yield* marketplaceCall(() =>
+          bindings.DB.prepare(
+            `SELECT skills.slug, versions.name
+       FROM marketplace_skills skills
+       JOIN marketplace_skill_versions versions ON versions.id = skills.approved_version_id
+       WHERE (skills.verified = 1 OR skills.owner_user_id = ?) AND skills.id <> ?`,
+          )
+            .bind(CATALOG_OWNER_ID, skillId)
+            .all<{ slug: string; name: string }>(),
+        );
+        const wanted = new Set([looseName(preview.name), looseName(preview.slug)]);
+        if (reserved.results.some((row) => wanted.has(looseName(row.name)) || wanted.has(looseName(row.slug))))
+          return yield* Effect.fail(
+            marketplaceError(
+              new SkillMarketplaceError(
+                409,
+                "name_reserved",
+                "This name is too close to the name of a Verified CodeBot skill. Choose another name.",
+              ),
+            ),
+          );
         const autoApprove = this.options.autoApprove === true;
         const versionId = crypto.randomUUID();
         const bundleKey = `skills/${skillId}/versions/${versionId}.zip`;
@@ -555,6 +619,13 @@ export class SkillMarketplace {
               )
               .run(),
           );
+          yield* marketplaceCall(() =>
+            bindings.DB.prepare(
+              "INSERT INTO marketplace_skill_submissions(id, user_id, is_new_skill, created_at) VALUES (?, ?, ?, ?)",
+            )
+              .bind(versionId, input.user.id, input.skillId ? 0 : 1, now)
+              .run(),
+          );
           if (input.showCreatorAvatar !== undefined)
             yield* this.setCreatorAvatar(input.user.id, skillId, input.showCreatorAvatar);
           if (autoApprove) {
@@ -591,6 +662,25 @@ export class SkillMarketplace {
             );
           }
           return yield* Effect.fail(marketplaceError(error));
+        }
+        if (prunedVersions.length > 0) {
+          const old = prunedVersions;
+          yield* marketplaceCall(() =>
+            Promise.all(
+              old.map((row) =>
+                bindings.DB.prepare("DELETE FROM marketplace_skill_versions WHERE id = ?").bind(row.id).run(),
+              ),
+            ),
+          );
+          yield* marketplaceCall(() =>
+            Promise.allSettled(
+              old.flatMap((row) =>
+                [row.bundle_key, row.icon_key, row.card_key].flatMap((key) =>
+                  key ? [bindings.SKILLS.delete(key)] : [],
+                ),
+              ),
+            ),
+          );
         }
         const submitted: SubmissionRow = {
           id: versionId,
@@ -771,13 +861,13 @@ export class SkillMarketplace {
 
         const versions = yield* marketplaceCall(() =>
           bindings.DB.prepare(
-            `SELECT versions.bundle_key, versions.icon_key
+            `SELECT versions.bundle_key, versions.icon_key, versions.card_key
        FROM marketplace_skill_versions versions
        JOIN marketplace_skills skills ON skills.id = versions.skill_id
        WHERE skills.id = ? AND skills.owner_user_id = ?`,
           )
             .bind(skillId, userId)
-            .all<{ bundle_key: string; icon_key: string | null }>(),
+            .all<{ bundle_key: string; icon_key: string | null; card_key: string | null }>(),
         );
         const deleted = yield* marketplaceCall(() =>
           bindings.DB.prepare("DELETE FROM marketplace_skills WHERE id = ? AND owner_user_id = ?")
@@ -793,6 +883,7 @@ export class SkillMarketplace {
             versions.results.flatMap((row) => [
               bindings.SKILLS.delete(row.bundle_key),
               ...(row.icon_key ? [bindings.SKILLS.delete(row.icon_key)] : []),
+              ...(row.card_key ? [bindings.SKILLS.delete(row.card_key)] : []),
             ]),
           ),
         );
@@ -1067,6 +1158,14 @@ function validateArchiveContent(name: string, data: Uint8Array): void {
 function commonWrapper(names: string[]): string | null {
   const roots = new Set(names.map((name) => name.replaceAll("\\", "/").split("/")[0]));
   return roots.size === 1 && names.every((name) => name.includes("/")) ? ([...roots][0] ?? null) : null;
+}
+
+/** A name without case, accents and punctuation: "Meeting-Actions!" and "meeting actions" are the same. */
+function looseName(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/gu, "");
 }
 
 function slugify(name: string): string {

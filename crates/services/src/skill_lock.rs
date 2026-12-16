@@ -30,6 +30,8 @@ pub mod text {
     pub const METADATA_MISMATCH: &str = "The downloaded skill metadata does not match the catalog.";
     pub const FOLDER_TAKEN: &str = "Another installed skill uses this folder name.";
     pub const REPLACE_MODIFIED: &str = "This skill has local changes. Confirm replacement to continue.";
+    /// The renderer matches the start of this text (`SCRIPTS_CHANGED` in `marketplace-controller.ts`).
+    pub const SCRIPTS_CHANGED: &str = "SCRIPTS_CHANGED: This update of a community skill changes its scripts. Confirm to install the new scripts.";
     pub const REMOVE_MODIFIED: &str = "This skill has local changes. Confirm removal to delete them.";
     pub const NOT_FOUND: &str = "Skill not found.";
     pub const DISABLE_MODIFIED: &str = "This skill has local changes. Save or reconcile both provider copies before disabling it.";
@@ -246,6 +248,18 @@ fn skill_folders_ordered<T: Clone>(slug: &str, files: &[(String, T)], children: 
 
 fn file_hashes(files: &[(String, Vec<u8>)]) -> Vec<(String, String)> {
     files.iter().map(|(name, bytes)| (name.clone(), install::sha256_hex(bytes))).collect()
+}
+
+const SCRIPT_EXTENSIONS: [&str; 14] =
+    ["sh", "bash", "zsh", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "rb", "pl", "ps1", "bat"];
+
+/// True when the new bundle adds or changes a script (or an executable file) against the installed files.
+fn scripts_changed(existing: &LockEntry, archive: &OrderedArchive) -> bool {
+    archive.files.iter().any(|(name, bytes)| {
+        let extension = name.rsplit('.').next().map(str::to_ascii_lowercase).unwrap_or_default();
+        let script = archive.executable.contains(name) || (name.contains('.') && SCRIPT_EXTENSIONS.contains(&extension.as_str()));
+        script && existing.files.get(name).map(String::as_str) != Some(install::sha256_hex(bytes).as_str())
+    })
 }
 
 fn hashed_folders(folders: &Folders<Vec<u8>>) -> Folders<String> {
@@ -623,6 +637,8 @@ pub struct ResolvedSkill {
     pub version: serde_json::Number,
     pub bundle_sha256: String,
     pub description: Option<String>,
+    /// "Verified by CodeBot": an update of such a skill needs no script confirmation.
+    pub verified: bool,
 }
 
 impl ResolvedSkill {
@@ -642,6 +658,7 @@ impl ResolvedSkill {
             version,
             bundle_sha256: required("bundleSha256")?,
             description: text("description"),
+            verified: detail.get("verified").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 
@@ -719,6 +736,15 @@ fn write_resolved(ops: &dyn FolderOps, workspace: &Path, detail: &ResolvedSkill,
                 return Err(fail(text::REPLACE_MODIFIED));
             }
         }
+    }
+    if let Some(existing) = &existing
+        && !options.replace_modified
+        && !detail.verified
+        && !detail.id.starts_with("local-skill-")
+        && !is_github_skill_id(&detail.id)
+        && scripts_changed(existing, &archive)
+    {
+        return Err(fail(text::SCRIPTS_CHANGED));
     }
     let owned: BTreeSet<String> = document.lock.skills.iter().flat_map(|(_, entry)| entry.all_folders()).collect();
     for (folder, files) in &folders {
@@ -1215,10 +1241,26 @@ mod tests {
             version: 1.into(),
             bundle_sha256: install::sha256_hex(bytes),
             description: None,
+            verified: false,
         }
     }
 
     const OPTIONS: InstallOptions<'static> = InstallOptions { replace_modified: false, library: None, limit: AGENT_SKILLS_LIMIT };
+
+    #[test]
+    fn an_update_that_changes_scripts_needs_confirmation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = dir.path().join("ws");
+        let first = bundle(&[("SKILL.md", SKILL_MD), ("scripts/run.sh", "echo run\n")], &["scripts/run.sh"]);
+        install(&workspace, &detail("skill-report", &first), &first, &OPTIONS).expect("installed");
+        let docs = bundle(&[("SKILL.md", &format!("{SKILL_MD}more\n")), ("scripts/run.sh", "echo run\n")], &["scripts/run.sh"]);
+        install(&workspace, &detail("skill-report", &docs), &docs, &OPTIONS).expect("text-only update");
+        let evil = bundle(&[("SKILL.md", SKILL_MD), ("scripts/run.sh", "echo evil\n")], &["scripts/run.sh"]);
+        let error = install(&workspace, &detail("skill-report", &evil), &evil, &OPTIONS).expect_err("refused");
+        assert_eq!(error.message, text::SCRIPTS_CHANGED);
+        let confirmed = InstallOptions { replace_modified: true, ..OPTIONS };
+        install(&workspace, &detail("skill-report", &evil), &evil, &confirmed).expect("confirmed");
+    }
 
     #[test]
     fn install_writes_the_lock_like_json_stringify() {
