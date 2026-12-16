@@ -757,7 +757,7 @@ fn run_after_steer(after_steer: AfterSteer) {
 
 /// `#busyMessageMode()` under `agent.busyMessageMode`: `"steer"` or `"queue"` (the app setting; `"steer"` when the
 /// app does not answer).
-async fn busy_message_mode(host: &Arc<AgentHost>, agent: &Map<String, Value>) -> String {
+pub(crate) async fn busy_message_mode(host: &Arc<AgentHost>, agent: &Map<String, Value>) -> String {
     if let Some(mode) = agent.get("busyMessageMode").and_then(Value::as_str) {
         return mode.to_string();
     }

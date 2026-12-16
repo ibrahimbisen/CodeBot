@@ -2,11 +2,7 @@
 //! (`packages/contracts/src/ipc-chat-channels.ts`): the commands of `agent:channels:command` (`save`, `read`,
 //! `archive`, `restore`, `send`, `request`, `stop`, `resume`, `reassign`, `cancel`) and the agents' `handoff`.
 //!
-//! Differences from TypeScript:
-//! - `#steerEffect` always answers false: the delivery of a correction into a running turn needs the channel history
-//!   (`ChannelHistory.prepare`), which is not ported, and the hook `steer` of the recorder is absent too. A corrected
-//!   running task is therefore interrupted (`staleOnly`) and queued again, as with a service without `steer`.
-//! - `steersWhenBusy` is false in [`super::dispatch_hooks::ServiceDispatchHooks`] for the same reason.
+//! `#steerEffect` and `steersWhenBusy` are in [`super::steer`]: a correction of a running task joins its running turn.
 use super::builders::{TASK_EXPECTED_RESULT, descendants, new_task, recipients, require_member, same_request};
 use super::commands::{committed, eligible_members, message, publish, serialize, terminal};
 use super::contract::{STORED_CHANNEL_INSTRUCTIONS_LIMIT, is_bounded, is_channel_draft, is_identifier, is_sequence, normalize_channel_draft};
@@ -368,7 +364,12 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
     let addressed = running.as_ref().is_some_and(|running| {
         if named.is_empty() { s(&current, "leadAgentId") == running || eligible.iter().all(|agent| agent == running) } else { named.iter().all(|agent| agent == running) }
     });
-    let steered = referenced.is_none() && attached.is_none() && addressed && running.as_ref().is_some_and(|running| dispatch_hooks(host).steers_when_busy(running));
+    let steered = match running.as_deref() {
+        Some(running) if referenced.is_none() && attached.is_none() && addressed => {
+            dispatch_hooks(host).steers_when_busy(running) || super::steer::steers_when_busy(host, running).await
+        }
+        _ => false,
+    };
     let trimmed = js_trim(&text).to_string();
     let continues = steered
         || pattern(&CONTINUE, r"^(?:also|instead|actually|please change|change that|correction|continue|resume|go on|keep going|yes|no|use that|make it)\b").is_match(&trimmed).unwrap_or(false);
@@ -529,11 +530,19 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     let rest: Vec<Value> = affected.iter().filter(|item| !continued.iter().any(|entry| entry["id"] == item["id"])).cloned().collect();
     interrupt_tasks(host, &current_id, &rest, false).await?;
     for (index, item) in resumed.iter().enumerate() {
-        if continued.get(index).is_none() {
-            continue;
+        let Some(before) = continued.get(index) else { continue };
+        let stopped = before["state"] == "paused" || before["state"] == "failed";
+        let steered = if stopped {
+            false
+        } else {
+            super::steer::steer_correction(host, &current_id, item).await.unwrap_or_else(|error| {
+                super::hooks(host).error(&error.message);
+                false
+            })
+        };
+        if !steered {
+            interrupt_tasks(host, &current_id, std::slice::from_ref(item), true).await?;
         }
-        // `#steerEffect` answers false (see the module text): the task is interrupted when its running turn is stale.
-        interrupt_tasks(host, &current_id, std::slice::from_ref(item), true).await?;
     }
     wake(host, Some(&current_id))?;
     Ok(result)

@@ -46,6 +46,7 @@ pub mod markdown;
 pub mod renderer;
 pub mod routing;
 pub mod service;
+pub mod steer;
 pub mod store;
 pub mod withdraw;
 pub mod writes;

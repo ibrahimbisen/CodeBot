@@ -33,7 +33,7 @@ impl HostEnv {
     /// `#steerAgentMessage(recipientAgentId, deliveryId, wait: true)`: a message to an agent whose turn runs joins that
     /// turn (`QueueControls.steer`) when the agent steers busy messages, its model steers, and the turn is not a
     /// person's own turn or a quiet one. Else the message waits in the queue; the answer says why.
-    pub(super) async fn steer_message(&self, recipient: &str, delivery_id: &str) -> Res<Option<String>> {
+    pub async fn steer_message(&self, recipient: &str, delivery_id: &str) -> Res<Option<String>> {
         let host = &self.host;
         let Ok(Some(agent)) = host.store().map(|store| store.get(recipient)) else { return Ok(None) };
         let agent = Value::Object(agent);

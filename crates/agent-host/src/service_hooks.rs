@@ -79,9 +79,20 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         let stopped = host.delivery().stopped_turn(host, agent_id, task_id).as_deref() == Some(turn_id);
         Ok(json!(stopped || (task_id.is_none() && crate::engine_routes::limits::new_chat_requested(host, agent_id))))
     });
-    // `steerAgentMessage: (recipientAgentId, deliveryId) => this.#steerAgentMessage(..., false)`. GAP (RT-WIRE3): no
-    // steer into a running turn yet (`delivery::steer_when_busy`), so the message waits in the queue for the turn end.
-    answer("hooks.steerAgentMessage", |_, _| Ok(Value::Null));
+    // `steerAgentMessage: (recipientAgentId, deliveryId) => this.#steerAgentMessage(..., false)`: the steer runs on the
+    // agent thread after the hook answers (`wait: false`), as the tool `send_message` does it with `wait: true`.
+    answer("hooks.steerAgentMessage", |host, request| {
+        let recipient = request.str_arg(0)?.to_string();
+        let delivery_id = request.str_arg(1)?.to_string();
+        host.spawn(move |host| async move {
+            let env = crate::tools::host_env::HostEnv::detached(&host);
+            if let Err(error) = env.steer_message(&recipient, &delivery_id).await {
+                tracing::warn!(agent_id = recipient, error = ?error, "A message from an agent was not steered into the running turn.");
+            }
+            crate::mailbox::sync::emit_queue(&host, &recipient);
+        });
+        Ok(Value::Null)
+    });
     // `emit: (event) => this.#emit(event)`.
     answer("hooks.emit", |host, request| {
         host.emit(request.arg(0).clone());
