@@ -30,7 +30,7 @@ function field(record: DynamicRecord, key: string, limit: number): string | null
   return value.trim().slice(0, limit);
 }
 
-export function gitBranchName(text: string): string | null {
+function gitBranchName(text: string): string | null {
   let name = "";
   for (const character of text.trim().toLowerCase()) {
     if (/[a-z0-9/]/u.test(character)) name += character;

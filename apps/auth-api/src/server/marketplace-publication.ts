@@ -29,7 +29,7 @@ export interface PublishedSkill {
   files: string[];
 }
 
-export interface PublishedAgent {
+interface PublishedAgent {
   featured: boolean;
   category: string;
   id: string;

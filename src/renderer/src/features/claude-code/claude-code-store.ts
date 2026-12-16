@@ -29,7 +29,7 @@ export interface FileDraft {
   content: string;
 }
 
-export interface CommandNote {
+interface CommandNote {
   ok: boolean;
   message: string;
 }

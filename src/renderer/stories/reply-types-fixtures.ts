@@ -37,7 +37,7 @@ const LONG_CODE = Array.from(
 const LONG_WORD = `Supercalifragilisticexpialidocious${"x".repeat(220)}End`;
 const LONG_URL = `https://example.com/a/very/long/path/${"segment/".repeat(30)}end?query=${"q".repeat(80)}`;
 
-export const STATIC_HTML_PAGE = [
+const STATIC_HTML_PAGE = [
   '<main style="font-family:system-ui;display:grid;gap:10px;padding:8px">',
   '  <h2 style="margin:0;color:#4f7cff">Static page</h2>',
   '  <p style="margin:0">Inline CSS, an inline SVG and a data: image.</p>',
@@ -47,7 +47,7 @@ export const STATIC_HTML_PAGE = [
   "</main>",
 ].join("\n");
 
-export const SCRIPT_HTML_PAGE = [
+const SCRIPT_HTML_PAGE = [
   '<div id="out" style="font-family:system-ui">Script must not run: this text stays.</div>',
   "<script>document.getElementById('out').textContent = 'SCRIPT RAN'; window.parent.postMessage('script-ran', '*');</script>",
   '<img src="x" onerror="document.body.dataset.inlineHandlerRan = 1">',
@@ -401,7 +401,7 @@ function edgeTextBody(): string {
 
 const traceStart = "2026-12-12T09:20:00.000Z";
 
-export const REPLY_TYPES_CONVERSATION: ConversationMessage[] = [
+const REPLY_TYPES_CONVERSATION: ConversationMessage[] = [
   user("rt-u-1", "Show me every reply type."),
   reply("rt-plain", "Plain text reply. Short and simple.", {
     reactions: [

@@ -29,7 +29,7 @@ function normalizeAccountServiceUrl(value: string): string {
   return url.origin;
 }
 
-export function accountServiceAddressUrl(input: string): string {
+function accountServiceAddressUrl(input: string): string {
   const trimmed = input.trim();
   if (trimmed.includes("://")) return normalizeAccountServiceUrl(trimmed);
   const invalid = () => new Error(sourceText("error.auth.accountServiceAddressInvalid"));

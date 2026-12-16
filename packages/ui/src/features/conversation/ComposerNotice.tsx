@@ -297,7 +297,24 @@ export function ComposerGoalNotice(props: {
         : t("chat.goal.reason.blockedNoDetail");
     }
     if (goal.stopReason === "max-turns") return t("chat.goal.reason.max-turns", { max: goal.maxTurns });
-    return t(`chat.goal.reason.${goal.stopReason}`);
+    switch (goal.stopReason) {
+      case "question":
+        return t("chat.goal.reason.question");
+      case "approval":
+        return t("chat.goal.reason.approval");
+      case "failed":
+        return t("chat.goal.reason.failed");
+      case "interrupted":
+        return t("chat.goal.reason.interrupted");
+      case "usage-limit":
+        return t("chat.goal.reason.usage-limit");
+      case "user-message":
+        return t("chat.goal.reason.user-message");
+      case "user-stop":
+        return t("chat.goal.reason.user-stop");
+      case "send-failed":
+        return t("chat.goal.reason.send-failed");
+    }
   };
   return (
     <ComposerNotice

@@ -10,6 +10,7 @@ const MESSAGES = resolve(ROOT, "packages/i18n/src/messages");
 const AGGREGATORS = new Set(["index", "mobile", "source", "shared"]);
 const CODE_ROOTS = ["src", "packages", "apps/auth-api/src", "scripts"];
 const CODE_EXTENSIONS = /\.(?:ts|tsx)$/;
+const RUST_EXTENSIONS = /\.rs$/;
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "build", "out", ".expo"]);
 const RELEASED_SOURCE_KEYS = new Set([
   "error.agent.noStartingModel",
@@ -139,9 +140,14 @@ const code = [...CODE_ROOTS, ...SPLIT_REPOSITORY_ROOTS]
   .filter((path) => !path.startsWith(MESSAGES))
   .map((path) => readFileSync(path, "utf8"))
   .join("\n");
+// The Rust crates name some keys too (`source_text("dialog.openLinkedFile.open", ..)`).
+const rustCode = files(resolve(ROOT, "crates"), RUST_EXTENSIONS)
+  .map((path) => readFileSync(path, "utf8"))
+  .join("\n");
 for (const [key, name] of owner) {
   if (RELEASED_SOURCE_KEYS.has(key) || SPLIT_REPOSITORY_KEYS.has(key)) continue;
-  if (!code.includes(`"${key}"`) && !code.includes(`'${key}'`) && !code.includes(`\`${key}\``)) {
+  const named = (text: string) => text.includes(`"${key}"`) || text.includes(`'${key}'`) || text.includes(`\`${key}\``);
+  if (!named(code) && !named(rustCode)) {
     failures.push(`en/${name}.ts: ${key} is not used. Remove it, or name it as a literal where it renders.`);
   }
 }

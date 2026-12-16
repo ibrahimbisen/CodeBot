@@ -79,17 +79,17 @@ function isEmpty(snapshot: LibraryFoldersSnapshot): boolean {
   return snapshot.folders.length === 0 && Object.keys(snapshot.placement).length === 0;
 }
 
-export function parseLivePageFoldersText(text: string): LibraryFoldersSnapshot {
+function parseLivePageFoldersText(text: string): LibraryFoldersSnapshot {
   const parsed = storedFoldersSchema.safeParse(JSON.parse(text));
   if (!parsed.success) throw new Error("Invalid Live Pages folders.");
   return snapshotOf(parsed.data);
 }
 
-export function livePageFoldersText(snapshot: LibraryFoldersSnapshot): string {
+function livePageFoldersText(snapshot: LibraryFoldersSnapshot): string {
   return JSON.stringify({ version: 1, ...storedOf(snapshot) });
 }
 
-export function readLivePageFolders(
+function readLivePageFolders(
   account: string,
   storage: LivePageFolderStorage = window.localStorage,
 ): LibraryFoldersSnapshot {
@@ -97,7 +97,7 @@ export function readLivePageFolders(
   return stored ? snapshotOf(stored) : EMPTY_LIBRARY_FOLDERS;
 }
 
-export function writeLivePageFolders(
+function writeLivePageFolders(
   account: string,
   snapshot: LibraryFoldersSnapshot,
   storage: LivePageFolderStorage = window.localStorage,

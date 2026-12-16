@@ -11,8 +11,8 @@ import { serverCanAdminister } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { computerName, computerUsageRows, ownOtherComputers } from "./computers-usage-model";
 
-export const COMPUTERS_USAGE_REFRESH_MS = 5 * 60_000;
-export const COMPUTERS_USAGE_OPEN_REFRESH_MS = 60_000;
+const COMPUTERS_USAGE_REFRESH_MS = 5 * 60_000;
+const COMPUTERS_USAGE_OPEN_REFRESH_MS = 60_000;
 
 export interface ComputersUsagePort {
   agent: Pick<CodeBotDesktopApi["agent"], "getStatus" | "getUsage">;

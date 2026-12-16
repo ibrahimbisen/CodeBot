@@ -9,7 +9,7 @@ import type { SecretBox } from "./secret-box";
 /** The issuer of accounts that the service keeps itself (email and password). The subject is the user ID. */
 export const OWN_ACCOUNT_ISSUER = "codebot:own-account";
 
-export interface OwnAccountRecord {
+interface OwnAccountRecord {
   userId: string;
   passwordHash: string;
   status: "active" | "blocked";

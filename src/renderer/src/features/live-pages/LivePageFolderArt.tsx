@@ -5,7 +5,7 @@ import { createEffect, For, Match, Show, Switch } from "solid-js";
 import type { LivePagePreviewsController } from "./live-page-previews";
 
 /** The pages that a folder card shows: at most 3, the newest first (it lies on top). */
-export const FOLDER_ART_PAGES = 3;
+const FOLDER_ART_PAGES = 3;
 
 export function newestLivePages(pages: readonly LivePage[]): LivePage[] {
   return [...pages].sort((a, b) => b.modifiedAt - a.modifiedAt).slice(0, FOLDER_ART_PAGES);

@@ -187,7 +187,7 @@ mod tests {
 
     #[tokio::test]
     async fn open_file_matches_ts() {
-        let root = tempfile::tempdir_in(std::env::var("OBC").map_or_else(|_| std::env::temp_dir(), |obc| PathBuf::from(obc).join("data/storage-2"))).unwrap();
+        let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let downloads = root.join("Downloads");
         std::fs::create_dir(&downloads).unwrap();

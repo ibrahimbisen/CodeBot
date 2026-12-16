@@ -79,7 +79,6 @@ export const messages = defineMessages("explorer", {
   "explorer.gitActions.prMade": "The pull request is ready.",
   "explorer.gitActions.prOpenedInBrowser": "The compare page is open in your browser.",
   "explorer.gitActions.prFailed": "The pull request was not made: {detail}",
-  "explorer.gitActions.openPr": "Open pull request",
   "explorer.gitActions.openCompare": "Open compare page",
   "explorer.gitActions.failed": "The action stopped. Nothing after the error was done.",
   "explorer.chat.note": "Files with changes that are newer than the start of this chat.",

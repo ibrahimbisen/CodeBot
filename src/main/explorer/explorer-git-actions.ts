@@ -24,7 +24,7 @@ const PULL_REQUEST_URL = /https:\/\/\S+\/pull\/\d+/u;
 const GITHUB_REMOTE =
   /^(?:https:\/\/(?:[^@/]+@)?|ssh:\/\/git@|git@)github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/u;
 
-export interface GitActionResult {
+interface GitActionResult {
   stdout: Buffer;
   stderr: string;
   code: number;
@@ -75,7 +75,7 @@ function gitFailed(result: GitActionResult): Error {
   return new Error(sourceText("error.explorer.gitFailed", { detail }));
 }
 
-export function githubWebUrl(remoteUrl: string): string | null {
+function githubWebUrl(remoteUrl: string): string | null {
   const match = GITHUB_REMOTE.exec(remoteUrl.trim());
   return match ? `https://github.com/${match[1]}/${match[2]}` : null;
 }

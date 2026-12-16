@@ -6,10 +6,10 @@ import { isThisComputer } from "./computers-model";
 /** How often the row reads the update status of the other computer while it downloads. */
 export const COMPUTER_UPDATE_POLL_MS = 2_000;
 /** After this time without an answer the row stops to wait and shows the server state again. */
-export const COMPUTER_UPDATE_LIMIT_MS = 10 * 60_000;
+const COMPUTER_UPDATE_LIMIT_MS = 10 * 60_000;
 
 /** What the row of another computer shows instead of its connection state. */
-export type ComputerUpdateStage = "updating" | "restarting";
+type ComputerUpdateStage = "updating" | "restarting";
 
 export interface ComputerUpdate {
   /** The CodeBot version of that computer, when known. */
@@ -42,7 +42,7 @@ const [runs, setRuns] = createStore<Record<string, UpdateRun | undefined>>({});
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** The CodeBot version of a computer: its host version, or this app's own version for this computer. */
-export function computerVersion(server: ServerSummary, ownVersion: string | null): string | null {
+function computerVersion(server: ServerSummary, ownVersion: string | null): string | null {
   if (isThisComputer(server)) return ownVersion;
   return server.compatibility?.hostAppVersion ?? null;
 }

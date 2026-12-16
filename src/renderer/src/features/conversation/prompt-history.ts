@@ -7,10 +7,10 @@ import { createSignal } from "solid-js";
 
 const HISTORY_STORAGE_KEY = "codebot:prompt-history:v1";
 const STASH_STORAGE_KEY = "codebot:prompt-stash:v1";
-export const PROMPT_HISTORY_LIMIT = 100;
-export const PROMPT_STASH_LIMIT = 20;
+const PROMPT_HISTORY_LIMIT = 100;
+const PROMPT_STASH_LIMIT = 20;
 
-export interface PromptHistoryEntry {
+interface PromptHistoryEntry {
   scope: string;
   text: string;
 }
@@ -40,7 +40,7 @@ function writeJson(key: string, value: unknown): void {
   } catch {}
 }
 
-export function promptPlainText(text: string): string {
+function promptPlainText(text: string): string {
   return rewriteAttachmentReferences(text, () => null).trim();
 }
 
@@ -82,7 +82,7 @@ export function recordPrompt(scope: string, text: string): void {
 }
 
 // Newest first: the prompts of this chat, then the recent prompts of the other chats.
-export function promptHistoryFor(scope: string): string[] {
+function promptHistoryFor(scope: string): string[] {
   const entries = history();
   const own: string[] = [];
   const others: string[] = [];

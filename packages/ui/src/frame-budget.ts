@@ -6,7 +6,7 @@ import { createSignal } from "solid-js";
 // face animates. When the frames use too much of the main thread, the faces stop for a time (longer each time it
 // happens again), so the window always takes clicks.
 
-export const FRAME_BUDGET_ATTRIBUTE = "data-codebot-frame-budget-exceeded";
+const FRAME_BUDGET_ATTRIBUTE = "data-codebot-frame-budget-exceeded";
 
 /** Part of the main thread that the rendering of the frames can use before the faces stop. */
 const BUSY_LIMIT = 0.5;

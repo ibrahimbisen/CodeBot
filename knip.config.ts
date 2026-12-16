@@ -38,6 +38,7 @@ const config: KnipConfig = {
     "cmake",
     "ccache",
     "otool",
+    "swift",
     "install_name_tool",
     "ldd",
     "readelf",

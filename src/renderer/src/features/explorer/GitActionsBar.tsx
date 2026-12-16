@@ -30,7 +30,7 @@ import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, createStore, For, Match, onSettled, Show, Switch } from "solid-js";
 import { type GitActionsPort, gitActionsPort } from "./git-actions-port";
 
-export type GitAction = "commit" | "push" | "pull-request";
+type GitAction = "commit" | "push" | "pull-request";
 
 export interface GitActionTarget {
   root: string;

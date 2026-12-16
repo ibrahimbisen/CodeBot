@@ -16,7 +16,7 @@ export interface RemoteDesktopReconnect {
 }
 
 /** The waits between the attempts; the last one repeats. */
-export const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
+const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
 /** How long the viewer tries to connect again after a dropped connection. */
 export const RECONNECT_LIMIT_MS = 2 * 60_000;
 /** A restart for an update can take longer (install, start, sign-in, then serving again). */

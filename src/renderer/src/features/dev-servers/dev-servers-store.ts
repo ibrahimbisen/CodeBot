@@ -93,7 +93,7 @@ export function unwatchDevServerLog(id: string): void {
   });
 }
 
-export async function startDevServer(input: {
+async function startDevServer(input: {
   cwd: string;
   command: string;
   name?: string;

@@ -25,7 +25,6 @@ export const messages = defineMessages("claudeCode", {
   "claudeCode.fileError": "{file} has an error: {error}",
   "claudeCode.delete": "Delete",
   "claudeCode.edit": "Edit",
-  "claudeCode.add": "Add",
   "claudeCode.save": "Save",
   "claudeCode.saving": "Saving…",
   "claudeCode.hooks.disableAll": "Turn off all hooks in this scope",
@@ -62,8 +61,6 @@ export const messages = defineMessages("claudeCode", {
   "claudeCode.files.deleteConfirm": "Delete {name}? A backup copy stays beside the file.",
   "claudeCode.outputStyles.active": "Active style",
   "claudeCode.outputStyles.default": "Default",
-  "claudeCode.outputStyles.use": "Use",
-  "claudeCode.outputStyles.inUse": "In use",
   "claudeCode.backupNote": "Before the first change to a file, the app keeps a copy named <file>.openbotcode-backup.",
   "claudeCode.planMode.label": "Plan mode",
   "claudeCode.planMode.on":

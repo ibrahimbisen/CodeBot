@@ -83,7 +83,6 @@ describe("stage-rust-binaries", () => {
       .parse(parse(readFileSync(join(root, ".github/workflows/release.yml"), "utf8")));
     for (const [id, velm] of [
       ["build-macos", true],
-      ["build-windows", true],
       ["build-linux", false],
     ] as const) {
       const steps = jobs[id]?.steps ?? [];
@@ -109,6 +108,17 @@ describe("stage-rust-binaries", () => {
       expect(checkout?.with?.ref).toMatch(/^\$\{\{\s*vars\.VELM_REF\s*\}\}$/);
       expect(steps[stage]?.run).toBe("bun scripts/stage-velm-web.ts --source velm/web/dist --require");
     }
+  });
+
+  it("stages the prebuilt Velm build in the Windows job before the installer build", () => {
+    const { jobs } = z
+      .object({ jobs: z.record(z.string(), z.object({ steps: z.array(z.object({ name: z.string() })).default([]) })) })
+      .parse(parse(readFileSync(join(root, ".github/workflows/release.yml"), "utf8")));
+    const names = (jobs["build-windows"]?.steps ?? []).map((entry) => entry.name);
+    const stage = names.indexOf("Check, unpack and stage Velm");
+    expect(stage).toBeGreaterThan(names.indexOf("Download the Velm build"));
+    expect(names.indexOf("Build the page of the shell")).toBeGreaterThan(stage);
+    expect(names.indexOf("Build the installer")).toBeGreaterThan(stage);
   });
 
   it("builds the page of the Tauri shell after the Velm web bundle is staged (Vite copies the public folder at build time)", () => {

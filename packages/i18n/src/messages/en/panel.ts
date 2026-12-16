@@ -44,7 +44,6 @@ export const messages = defineMessages("panel", {
   "panel.terminal.closeTab": "Close the terminal tab",
   "panel.terminal.hide": "Hide the terminal",
   "panel.terminal.resize": "Resize the terminal",
-  "panel.terminal.starting": "Starting the terminal",
   "panel.terminal.exited": "The process stopped with code {code}.",
   "panel.terminal.failed": "The terminal could not start.",
   "panel.terminal.empty": "No terminal is open.",
