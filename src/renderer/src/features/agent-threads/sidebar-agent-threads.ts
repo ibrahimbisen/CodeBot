@@ -1,9 +1,14 @@
+import type { AgentTask } from "@codebot/contracts/ipc";
 import { sideThreadItem } from "@codebot/ui/features/conversation/threads/thread-items";
 import { MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import type { SidebarAgentThreads } from "@codebot/ui/features/sidebar/sidebar-types";
 import type { AgentTasks } from "../agent-tasks/agent-tasks-state";
 import type { AgentThreadTabsState } from "./agent-thread-tabs";
 import { type ThreadWaits, taskWaitsFor } from "./conversation-threads";
+
+function shownInSidebar(task: AgentTask): boolean {
+  return task.origin !== "user" || task.state === "running";
+}
 
 export interface SidebarAgentThreadsInput {
   tasks: AgentTasks;
@@ -25,7 +30,7 @@ export function sidebarAgentThreads(input: SidebarAgentThreadsInput): SidebarAge
       const hidden = tabs.hidden();
       const waits = input.waits();
       return list
-        .filter((task) => task.state !== "closed" && !hidden.has(task.id))
+        .filter((task) => task.state !== "closed" && !hidden.has(task.id) && shownInSidebar(task))
         .map((task) => sideThreadItem(task, taskWaitsFor(task, waits), tasks.unreadCount(task)))
         .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     },
@@ -43,18 +48,5 @@ export function sidebarAgentThreads(input: SidebarAgentThreadsInput): SidebarAge
     onNew: input.onNew,
     onArchive: (agentId, threadId) => void tabs.archive(agentId, threadId),
     onDelete: editable ? (agentId, threadId) => void tabs.remove(agentId, threadId) : undefined,
-    tabs: (agentId) => {
-      const list = tasks.snapshot(agentId)?.tasks;
-      if (!list) return [];
-      const waits = input.waits();
-      const byId = new Map(list.map((task) => [task.id, task]));
-      return tabs.openIds(agentId).flatMap((id) => {
-        const task = byId.get(id);
-        return task ? [sideThreadItem(task, taskWaitsFor(task, waits), tasks.unreadCount(task))] : [];
-      });
-    },
-    tabsPending: (agentId) => !tasks.snapshot(agentId) && tabs.hasStoredOpen(agentId),
-    onCloseTab: (agentId, threadId) => tabs.close(agentId, threadId),
-    onRename: editable ? (agentId, threadId, title) => void tabs.rename(agentId, threadId, title) : undefined,
   };
 }

@@ -11,7 +11,6 @@ import { SidebarAgentContextMenu } from "./SidebarAgentContextMenu";
 import { SidebarAgentIndicator, SidebarWaitChip, SidebarWaitTooltip } from "./SidebarAgentIndicator";
 import { SidebarAgentThreads } from "./SidebarAgentThreads";
 import { SidebarNameTooltip } from "./SidebarNameTooltip";
-import { SidebarThreadAgentRows } from "./SidebarThreadAgentRows";
 import { sidebarAgentStateLabel, sidebarMessageTime, sidebarUsageResetTime } from "./sidebar-filtering";
 import { useSidebarScope } from "./sidebar-scope";
 
@@ -68,13 +67,6 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
     badge()?.contains(event.target) === true;
   let dragFromThreads = false;
   const threads = () => (props.compact || paused() ? undefined : props.agentThreads);
-  const tabThreads = () => (paused() || rowProps.waiting || archivedPeek() ? undefined : props.agentThreads);
-  const threadActive = () => {
-    const model = tabThreads();
-    const id = model?.tabs ? model.openId(rowProps.agent.id) : undefined;
-    return id !== undefined && (model?.tabs?.(rowProps.agent.id).some((thread) => thread.id === id) ?? false);
-  };
-  const mainActive = () => props.activeAgentId === rowProps.agent.id && !threadActive();
   const limit = () => {
     const current = state();
     return current?.kind === "limited" ? current : undefined;
@@ -97,13 +89,13 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
           buttonVariants({ variant: "ghost" }),
           "agent-row",
           {
-            "agent-row-active": mainActive(),
+            "agent-row-active": props.activeAgentId === rowProps.agent.id,
             "sidebar-agent-row-dragging": draggedChatId() === rowProps.agent.id,
           },
         ]}
         aria-label={`${rowProps.agent.name}${title() ? `, ${title()}` : ""}${archivedPeek() ? `, ${t("sidebar.archived.badge")}` : ""}${accessLabel()}${windowLabel()}${labelDetail()}${stateLabel() ? `. ${stateLabel()}` : ""}${subagentLabel() ? `. ${subagentLabel()}` : ""}`}
         title={props.compact ? undefined : routineLabel() || undefined}
-        aria-pressed={mainActive() ? "true" : "false"}
+        aria-pressed={props.activeAgentId === rowProps.agent.id ? "true" : "false"}
         data-cuelume-navigate=""
         onClick={(event: MouseEvent) => {
           if (sidebarClickIsSuppressed(event)) return;
@@ -194,8 +186,7 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
       data-chat-id={rowProps.waiting || rowProps.userHidden || archivedPeek() ? undefined : rowProps.agent.id}
       draggable={draggable() ? "true" : "false"}
       onPointerDown={(event: PointerEvent) => {
-        dragFromThreads =
-          event.target instanceof Element && event.target.closest(".sidebar-threads, .sidebar-thread-agents") !== null;
+        dragFromThreads = event.target instanceof Element && event.target.closest(".sidebar-threads") !== null;
       }}
       onDragStart={(event: DragEvent & { currentTarget: HTMLElement }) => {
         if (dragFromThreads) {
@@ -236,9 +227,6 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
             {render()(rowProps.agent.id)}
           </BackgroundActivityPopover>
         )}
-      </Show>
-      <Show when={tabThreads()}>
-        {(model) => <SidebarThreadAgentRows model={model()} agent={rowProps.agent} mood={mood()} />}
       </Show>
       <Show when={threads()}>
         {(model) => (

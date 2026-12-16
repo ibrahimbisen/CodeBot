@@ -82,6 +82,9 @@ export function createAgentActivity() {
         subagentTurns: subagentTurns(),
         reported: subagentCounts(),
         lists: subagentLists,
+        runningThreads: (agentId) =>
+          agentTasks.snapshot(agentId)?.tasks.filter((task) => task.origin === "user" && task.state === "running")
+            .length ?? 0,
       }),
     ),
   );
