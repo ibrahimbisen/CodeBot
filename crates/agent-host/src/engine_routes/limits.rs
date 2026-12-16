@@ -30,8 +30,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub struct Limits {
     /// `#requestedNewChats`: the agents that asked for a new chat when their queue is empty.
     requested_new_chats: Mutex<HashSet<String>>,
-    /// The seams that logged their warning.
-    seams_logged: Mutex<HashSet<&'static str>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -590,15 +588,6 @@ pub(super) fn install(host: &Arc<AgentHost>) {
 
 // ---------- Seams: the parts that are not in the Rust host yet ----------
 
-/// Logs a seam: a warning the first time, then at debug level.
-fn seam(host: &AgentHost, name: &'static str) {
-    if lock(&limits(host).seams_logged).insert(name) {
-        tracing::warn!(seam = name, "This step has no Rust port yet. CodeBot skips it.");
-    } else {
-        tracing::debug!(seam = name, "This step has no Rust port yet. CodeBot skips it.");
-    }
-}
-
 /// `#endpoints.runExclusive(work)`.
 async fn run_exclusive<T>(host: &Arc<AgentHost>, work: impl std::future::Future<Output = T>) -> T {
     let _endpoints = host.endpoints_exclusive().await;
@@ -630,8 +619,7 @@ async fn clear_agent_context(host: &Arc<AgentHost>, agent_id: &str, queued_runs:
 
 /// `channels.wake()` (AGENT-TASKS).
 async fn channels_wake(host: &Arc<AgentHost>) -> AgentResult<()> {
-    seam(host, "channels.wake");
-    Ok(())
+    crate::channels::dispatch::wake(host, None)
 }
 
 
@@ -647,29 +635,32 @@ fn queued_delivery_ids(host: &Arc<AgentHost>, agent_id: &str) -> Vec<String> {
 
 /// `#mailbox.cancel(agentId, deliveryId)` (AGENT-MAILBOX).
 async fn mailbox_cancel(host: &Arc<AgentHost>, agent_id: &str, delivery_id: &str) -> AgentResult<()> {
-    let _ = (agent_id, delivery_id);
-    seam(host, "mailbox.cancel");
-    Ok(())
+    host.mailbox().with(|store| store.cancel_now(agent_id, delivery_id))
 }
 
 /// `[...this.listQueue(agentId).deliveries, ...this.#mailbox.taskRoutineDeliveries(agentId)]` (AGENT-MAILBOX).
 fn queued_routine_deliveries(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Vec<Value>> {
-    let _ = agent_id;
-    seam(host, "AgentService.listQueue");
-    Ok(Vec::new())
+    let mut deliveries = crate::mailbox::channels::list_queue(host, agent_id)
+        .get("deliveries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    deliveries.extend(host.mailbox().with(|store| store.task_routine_deliveries(agent_id))?);
+    Ok(deliveries)
 }
 
 /// `#queue.cancel(agentId, deliveryId)` (AGENT-MAILBOX).
 async fn queue_cancel(host: &Arc<AgentHost>, agent_id: &str, delivery_id: &str) -> AgentResult<()> {
-    let _ = (agent_id, delivery_id);
-    seam(host, "queue.cancel");
-    Ok(())
+    crate::threads::deps::cancel_queued_message(host, agent_id, delivery_id).await
 }
 
 /// The ids of the agent's routines that skip a run at a usage limit
 /// (`#routines.listRecordsFor(agentId).filter((routine) => routine.limitPolicy === "skip")`, REV-BD).
 fn routines_skipped_at_limit(host: &Arc<AgentHost>, agent_id: &str) -> HashSet<String> {
-    let _ = agent_id;
-    seam(host, "routines.listRecordsFor");
-    HashSet::new()
+    crate::routine_crud::list_records(host, agent_id)
+        .unwrap_or_default()
+        .iter()
+        .filter(|routine| text(routine, "limitPolicy") == Some("skip"))
+        .filter_map(|routine| text(routine, "id").map(str::to_string))
+        .collect()
 }

@@ -94,7 +94,7 @@ pub fn maybe_start(host: &Arc<AgentHost>, agent_id: &str) {
                 Outcome::NoComputer => {
                     state.paused_until.insert(agent.clone(), now_ms() + NO_TARGET_PAUSE_MS);
                     state.retries.remove(&agent);
-                    None
+                    Some(NO_TARGET_PAUSE_MS)
                 }
                 Outcome::NotReady => {
                     let retries = state.retries.entry(agent.clone()).or_default();
@@ -396,6 +396,17 @@ fn new_answers(conversation: &Value, before: &HashSet<String>) -> Vec<String> {
         .collect()
 }
 
+/// Stops the run that the handoff message started on the other computer.
+async fn stop_remote_run(host: &Arc<AgentHost>, server_id: &str, remote_id: &str) {
+    let Some(snapshot) = conversation(host, server_id, remote_id).await else { return };
+    let Some(turn_id) = text(&snapshot, "activeTurnId") else { return };
+    let path = format!("/v1/agents/{remote_id}/interrupt");
+    let body = json!({ "turnId": turn_id });
+    if let Err(error) = host.services().servers().request(server_id, &path, RemoteRequestInit::post(body)).await {
+        tracing::warn!(error = %error.message, "usage handoff: the run on the other computer could not be stopped");
+    }
+}
+
 fn idle(conversation: &Value) -> bool {
     conversation.get("activeTurnId").is_none_or(Value::is_null)
 }
@@ -552,10 +563,21 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
     let computer = target.name.clone();
     notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffStarted", &[("computer", computer.as_str().into())]));
     let message = handoff_message(host, agent_id, &agent, &claimed, target.agent.is_none());
+    let mut sent_to: Option<String> = None;
     let waited = match send(host, &target, &agent, &message).await {
-        Some((remote_id, before)) => wait_for_answer(host, agent_id, &target, &remote_id, &before).await,
+        Some((remote_id, before)) => {
+            let waited = wait_for_answer(host, agent_id, &target, &remote_id, &before).await;
+            sent_to = Some(remote_id);
+            waited
+        }
         None => Wait::Failed,
     };
+    if !matches!(waited, Wait::Answer(_))
+        && let Some(remote_id) = sent_to.as_deref()
+    {
+        // The message goes back to the local queue: stop its run there, so that the next try does not send it twice.
+        stop_remote_run(host, &target.server_id, remote_id).await;
+    }
     let answer = match waited {
         Wait::Answer(answer) => answer,
         Wait::LocalReady => {

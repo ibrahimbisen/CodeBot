@@ -54,7 +54,7 @@ const THREAD_QUEUE_LIMIT: usize = 100;
 /// `INPUT_LIMITS.messageText`.
 const MESSAGE_TEXT_LIMIT: usize = 100_000;
 /// `INPUT_LIMITS.agentTasks`.
-const AGENT_TASKS_LIMIT: usize = 64;
+const AGENT_TASKS_LIMIT: usize = 50;
 /// `WEBRTC_FRAME_BODY_BUDGET`.
 pub const BODY_BUDGET: usize = codebot_team::framing::MAX_JSON_FRAME_BYTES * 3 / 4;
 
