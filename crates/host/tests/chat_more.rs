@@ -381,6 +381,20 @@ async fn more_chat_actions_of_another_computer_reach_the_local_channels() {
     let (status, body) =
         post("/v1/admin/agents/install-marketplace", json!({ "listingId": "l1", "timezone": "UTC", "receiptId": "r1", "agentId": "a1" })).await;
     assert_eq!((status, parsed(&body)), (200, json!({ "agentId": "a3", "name": "Shop" })));
+    // The list of confirmed community skill updates reaches the app, on an update and on a new install.
+    let confirmed = json!(["s1"]);
+    let (status, body) = post(
+        "/v1/admin/agents/update-marketplace",
+        json!({ "listingId": "l1", "timezone": "UTC", "agentId": "a1", "acceptSkillUpdates": confirmed }),
+    )
+    .await;
+    assert_eq!((status, parsed(&body)), (200, json!({ "agentId": "a3", "name": "Shop" })));
+    let (status, _) = post(
+        "/v1/admin/agents/install-marketplace",
+        json!({ "listingId": "l2", "timezone": "UTC", "receiptId": "r2", "acceptSkillUpdates": confirmed }),
+    )
+    .await;
+    assert_eq!(status, 200);
     let (status, body) = post("/v1/admin/agents/template-preview", json!({ "agentId": "a1" })).await;
     assert_eq!(status, 200, "{body}");
     let preview = parsed(&body);
@@ -428,5 +442,9 @@ async fn more_chat_actions_of_another_computer_reach_the_local_channels() {
     let app_calls = app.calls.lock().unwrap().clone();
     let (_, install) = app_calls.iter().find(|(name, _)| name == "agent:admin:add-marketplace-agent").unwrap();
     assert_eq!(install, &json!({ "listingId": "l1", "timezone": "UTC", "receiptId": "r1" }));
+    let marketplace: Vec<&Value> = app_calls.iter().filter(|(name, _)| name == "agent:admin:add-marketplace-agent").map(|(_, p)| p).collect();
+    assert_eq!(marketplace[1]["acceptSkillUpdates"], json!(["s1"]));
+    assert_eq!(marketplace[1]["agentId"], json!("a1"));
+    assert_eq!(marketplace[2]["acceptSkillUpdates"], json!(["s1"]));
     api.stop().await.expect("stop");
 }

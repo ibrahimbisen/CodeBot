@@ -1,4 +1,4 @@
-import { adminRoute, fields, identifier, type OptionalRouteCodec, string } from "./admin-wire";
+import { adminRoute, fields, identifier, list, type OptionalRouteCodec, string } from "./admin-wire";
 
 export const AGENT_UPDATE_CAPABILITY = "agent-update-v1";
 
@@ -10,7 +10,10 @@ export const AGENT_UPDATE_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new 
   [
     AGENT_UPDATE_ROUTES.marketplace,
     adminRoute(
-      fields({ agentId: identifier, listingId: identifier, timezone: string(255) }),
+      fields(
+        { agentId: identifier, listingId: identifier, timezone: string(255) },
+        { acceptSkillUpdates: list(identifier, 100) },
+      ),
       fields({ agentId: identifier, name: string(256) }),
     ),
   ],

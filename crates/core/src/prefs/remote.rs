@@ -383,14 +383,7 @@ impl Prefs {
                 remote.checked(capability::GITHUB_SKILLS, refusal, path, body, decode_github_skill_source)
             }),
             "agent:admin:add-marketplace-agent" => catalog::marketplace_installation(&payload).and_then(|input| {
-                let mut body = Map::new();
-                body.insert("listingId".into(), json!(input.listing_id));
-                if let Some(agent_id) = &input.agent_id {
-                    body.insert("agentId".into(), json!(agent_id));
-                }
-                body.insert("timezone".into(), json!(input.timezone));
-                body.insert("receiptId".into(), json!(input.receipt_id));
-                let body = Value::Object(body);
+                let body = marketplace_body(&input);
                 match input.agent_id {
                     None => {
                         let (refusal, path) = (texts::ADD_LOCAL_ONLY, route::INSTALL_MARKETPLACE);
@@ -1118,6 +1111,22 @@ fn decode_template_preview(value: &Value) -> Decoded {
     preview.map_or_else(|| refused("agent preview"), Ok)
 }
 
+/// The Team body of a marketplace install or update: the list of community skill updates the person confirmed
+/// goes with it, or the host refuses the update again.
+fn marketplace_body(input: &codebot_app_catalog::marketplace::contract::Installation) -> Value {
+    let mut body = Map::new();
+    body.insert("listingId".into(), json!(input.listing_id));
+    if let Some(agent_id) = &input.agent_id {
+        body.insert("agentId".into(), json!(agent_id));
+    }
+    body.insert("timezone".into(), json!(input.timezone));
+    body.insert("receiptId".into(), json!(input.receipt_id));
+    if !input.accept_skill_updates.is_empty() {
+        body.insert("acceptSkillUpdates".into(), json!(input.accept_skill_updates));
+    }
+    Value::Object(body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1145,5 +1154,24 @@ mod tests {
             "agents": [{ "agentId": "a1", "allowAutomation": null, "allowNewChat": true, "busyMessageMode": null }],
         }))
         .is_err());
+    }
+
+    #[test]
+    fn marketplace_body_carries_the_confirmed_skill_updates_and_passes_the_wire_table() {
+        let payload = json!({ "listingId": "l1", "agentId": "a1", "timezone": "UTC", "receiptId": "r1", "acceptSkillUpdates": ["s1", "s2"] });
+        let body = marketplace_body(&catalog::marketplace_installation(&payload).ok().unwrap());
+        assert_eq!(body["acceptSkillUpdates"], json!(["s1", "s2"]));
+        for path in [route::UPDATE_MARKETPLACE, route::INSTALL_MARKETPLACE] {
+            let mut body = body.clone();
+            if path == route::INSTALL_MARKETPLACE {
+                body.as_object_mut().unwrap().remove("agentId");
+            }
+            let codec = codebot_team::wire::route_codec(path).expect("codec");
+            // The decoder keeps the confirmed list; it may drop a field the route does not know.
+            let decoded = codec.decode_request(&body).unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert_eq!(decoded["acceptSkillUpdates"], json!(["s1", "s2"]), "{path}");
+        }
+        let plain = json!({ "listingId": "l1", "timezone": "UTC", "receiptId": "r1" });
+        assert_eq!(marketplace_body(&catalog::marketplace_installation(&plain).ok().unwrap()), plain);
     }
 }

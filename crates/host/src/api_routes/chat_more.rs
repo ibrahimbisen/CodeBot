@@ -1121,7 +1121,7 @@ async fn route_admin(
             let added = match path {
                 "/v1/admin/agents/install-marketplace" => {
                     let mut input = Map::new();
-                    for name in ["listingId", "timezone", "receiptId"] {
+                    for name in ["listingId", "timezone", "receiptId", "acceptSkillUpdates"] {
                         if let Some(value) = body.get(name) {
                             input.insert(name.into(), value.clone());
                         }

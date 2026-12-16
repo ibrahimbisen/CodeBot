@@ -1,6 +1,7 @@
 import type { MarketplaceAgentSummary, MarketplaceSkillSummary } from "@codebot/contracts/ipc";
 import { MarketplaceHomeCache } from "@codebot/ui/features/marketplace/marketplace-listing";
 import { currentText } from "@codebot/ui/text";
+import { skillUpdateChanges } from "../../skill-update-changes";
 import type { MarketplaceCalls } from "./marketplace-calls";
 
 const skillHomeCaches = new WeakMap<
@@ -27,5 +28,7 @@ export const agentHomeCache = (calls: MarketplaceCalls) =>
 
 export function marketplaceErrorMessage(cause: unknown): string {
   const text = currentText();
+  // The skill installer's "UPDATE_CHANGED:{json}" is a confirm request, never a text for the user.
+  if (skillUpdateChanges(cause)) return text.t("marketplace.error.skillChanged");
   return text.errorMessage(cause, text.t("marketplace.error.actionFailed"));
 }

@@ -727,6 +727,8 @@ export const messages = defineMessages("marketplace", {
   "marketplace.error.appNotConnected": "Could not connect {name}: {reason}",
   "marketplace.error.uninstallNoServer": "Select a local server to uninstall a plugin.",
   "marketplace.error.uninstallPartial": "Some of {name} could not be removed. {failures}",
+  "marketplace.error.skillChanged":
+    "A skill of this agent has changed files that were not confirmed. Try the update again.",
   "marketplace.error.actionFailed": "Could not complete the marketplace action. Try again.",
   "marketplace.thisAgent": "this agent",
 });
