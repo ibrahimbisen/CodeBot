@@ -64,6 +64,10 @@ pub trait AppShell: Send + Sync + 'static {
     }
     /// `userBrowsing.record(agentId, step)`: a step of the person on a tab of this agent.
     fn record_user_step(&self, _agent_id: &str, _step: Value) {}
+    /// The threads that have a running turn: the idle close keeps the tabs of these threads.
+    fn running_agent_threads(&self) -> BoxFuture<Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
     /// `redactText` of the runtime.
     fn redact(&self, text: &str) -> String;
     fn log(&self, what: &str, error: &str);
@@ -358,6 +362,8 @@ pub struct BrowserApp {
     closed_notes: Mutex<agent_tabs::ClosedNotes>,
     /// One agent tab opening at a time between the room check and the new tab in the list.
     room_lock: tokio::sync::Mutex<()>,
+    /// The agent tool calls that run now (`getControlState().sessions`).
+    calls: Mutex<Vec<agent_tabs::ActiveCall>>,
     /// Wakes the agent calls that wait for the person to give a tab back.
     control_released: tokio::sync::Notify,
     /// The secure inputs that the agents prepared and have not used yet, by handle.
@@ -465,6 +471,7 @@ impl BrowserApp {
                 tasks: Mutex::default(),
                 closed_notes: Mutex::default(),
                 room_lock: tokio::sync::Mutex::new(()),
+                calls: Mutex::new(Vec::new()),
                 control_released: tokio::sync::Notify::new(),
                 secrets: Default::default(),
                 rt,
@@ -726,9 +733,9 @@ impl BrowserApp {
         s.tabs.iter().rev().find(|t| t.private.as_ref() == Some(&group)).map(|t| t.id.clone())
     }
 
-    /// `getControlState`: the agents' running browser actions (none run in this app yet).
+    /// `getControlState`: the agents' running browser actions.
     pub fn control_state(&self) -> Value {
-        json!({"sessions": []})
+        json!({"sessions": agent_tabs::sessions_json(&lock(&self.calls))})
     }
 
     /// `#emitChanged`: `browser:display-state-event` to every window. `privateTabIds` is for the Team API only; the

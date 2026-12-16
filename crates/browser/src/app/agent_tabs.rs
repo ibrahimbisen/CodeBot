@@ -9,7 +9,8 @@ use serde_json::Value;
 
 use super::text::{AppError, AppResult};
 use super::{AppTab, BrowserApp, State, lock};
-use crate::tablimits::{AGENT_TAB_IDLE_CLOSE_MS, ClosedReason, PAGE_CLOSED_TAB_LIMIT, TabLimits, TabMeta, closed_tab_error};
+use super::agent::AgentToolCall;
+use crate::tablimits::{AGENT_TAB_IDLE_CLOSE_MS, ClosedReason, ControlSession, PAGE_CLOSED_TAB_LIMIT, TabLimits, TabMeta, closed_tab_error};
 
 /// How often the idle close runs.
 pub(super) const SWEEP_EVERY: Duration = Duration::from_secs(15);
@@ -49,20 +50,105 @@ fn recently_used(_: &str) -> bool {
 }
 
 /// The tabs to close so that one more agent tab fits, or the message for the agent.
-pub(super) fn plan_room(s: &State, thread: Option<&str>, agent: Option<&str>, limit: usize, now: u64) -> Result<Vec<String>, String> {
+pub(super) fn plan_room(s: &State, thread: Option<&str>, agent: Option<&str>, limit: usize, sessions: &[ControlSession], now: u64) -> Result<Vec<String>, String> {
     let mut chosen = vec![];
     let mut l = limits_of(s);
-    l.make_room(thread, agent, limit, &[], now, &recently_used, &mut |id| chosen.push(id.to_string())).map_err(|e| e.message())?;
+    l.make_room(thread, agent, limit, sessions, now, &recently_used, &mut |id| chosen.push(id.to_string())).map_err(|e| e.message())?;
     Ok(chosen)
 }
 
 /// The tabs to close now: idle agent tabs, then free tabs over a lowered limit.
-pub(super) fn plan_sweep(s: &State, limit: usize, now: u64) -> Vec<(String, ClosedReason)> {
+pub(super) fn plan_sweep(s: &State, limit: usize, sessions: &[ControlSession], now: u64) -> Vec<(String, ClosedReason)> {
     let mut l = limits_of(s);
     let mut chosen = vec![];
-    l.close_idle(Some(AGENT_TAB_IDLE_CLOSE_MS), &[], now, &mut |id| chosen.push((id.to_string(), ClosedReason::Idle)));
-    l.apply_limit(limit, &[], now, &recently_used, &mut |id| chosen.push((id.to_string(), ClosedReason::Limit)));
+    l.close_idle(Some(AGENT_TAB_IDLE_CLOSE_MS), sessions, now, &mut |id| chosen.push((id.to_string(), ClosedReason::Idle)));
+    l.apply_limit(limit, sessions, now, &recently_used, &mut |id| chosen.push((id.to_string(), ClosedReason::Limit)));
     chosen
+}
+
+/// `new Date(ms).toISOString()` (UTC, milliseconds).
+fn iso_time(ms: u64) -> String {
+    let (days, rest) = ((ms / 86_400_000) as i64, ms % 86_400_000);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z", rest / 3_600_000, rest / 60_000 % 60, rest / 1000 % 60, rest % 1000)
+}
+
+/// An agent tool call that runs now.
+pub(super) struct ActiveCall {
+    id: u64,
+    thread_id: String,
+    turn_id: String,
+    tab_id: Option<String>,
+    tool: String,
+    started_at: String,
+}
+
+/// The call ends (and the tabs are free) when this drops.
+pub(super) struct CallGuard {
+    app: std::sync::Arc<BrowserApp>,
+    id: u64,
+}
+
+impl Drop for CallGuard {
+    fn drop(&mut self) {
+        lock(&self.app.calls).retain(|c| c.id != self.id);
+        self.app.emit_changed();
+    }
+}
+
+/// `BrowserControlAction` and `detailAction` of a tool.
+fn action_of(tool: &str) -> (&'static str, Option<&'static str>) {
+    match tool {
+        "open" => ("open", None),
+        "list_tabs" => ("list-tabs", None),
+        "status" => ("list-tabs", Some("status")),
+        "navigate" => ("open", Some("navigate")),
+        "click" => ("click", None),
+        "type" => ("type", None),
+        "press" => ("key", Some("press")),
+        "hover" => ("click", Some("hover")),
+        "scroll" => ("scroll", None),
+        "select_option" => ("click", Some("select-option")),
+        "set_checked" => ("click", Some("set-checked")),
+        "drag" => ("click", Some("drag")),
+        "upload_files" => ("click", Some("upload-files")),
+        "wait_for" => ("snapshot", Some("wait-for")),
+        "evaluate" => ("snapshot", Some("evaluate")),
+        "screenshot" => ("screenshot", None),
+        "close_tab" => ("close-tab", None),
+        _ => ("snapshot", None),
+    }
+}
+
+/// `BrowserControlState.sessions` of the running calls.
+pub(super) fn sessions_json(calls: &[ActiveCall]) -> Vec<Value> {
+    calls
+        .iter()
+        .map(|c| {
+            let (action, detail) = action_of(&c.tool);
+            let mut v = serde_json::json!({
+                "id": format!("call-{}", c.id), "threadId": c.thread_id, "turnId": c.turn_id, "callId": format!("call-{}", c.id),
+                "tabId": c.tab_id, "action": action, "phase": "acting", "startedAt": c.started_at,
+            });
+            if let Some(d) = detail {
+                v["detailAction"] = serde_json::json!(d);
+            }
+            v
+        })
+        .collect()
+}
+
+/// The running calls as sessions of the limits (a call without a tab holds the tabs of its thread).
+fn call_sessions(calls: &[ActiveCall]) -> Vec<ControlSession> {
+    calls.iter().map(|c| ControlSession { tab_id: c.tab_id.clone(), thread_id: c.thread_id.clone() }).collect()
 }
 
 /// An open tab of the same agent (or chat, for a tab without an agent) at this address: the agent gets it again.
@@ -101,7 +187,8 @@ impl BrowserApp {
     /// the limit message when every tab is in use.
     pub(super) async fn make_agent_tab_room(&self, thread: Option<&str>, agent: Option<&str>) -> AppResult<()> {
         let limit = self.agent_tab_limit() as usize;
-        let chosen = plan_room(&lock(&self.state), thread, agent, limit, super::now_ms()).map_err(AppError::new)?;
+        let sessions = self.control_sessions().await;
+        let chosen = plan_room(&lock(&self.state), thread, agent, limit, &sessions, super::now_ms()).map_err(AppError::new)?;
         self.close_noted(chosen.into_iter().map(|id| (id, ClosedReason::Limit)).collect()).await;
         Ok(())
     }
@@ -109,14 +196,42 @@ impl BrowserApp {
     /// One run of the idle close (every `SWEEP_EVERY`).
     pub(super) async fn sweep_agent_tabs(&self) {
         let limit = self.agent_tab_limit() as usize;
+        let sessions = self.control_sessions().await;
         let chosen = {
             let s = lock(&self.state);
             if s.destroying {
                 return;
             }
-            plan_sweep(&s, limit, super::now_ms())
+            plan_sweep(&s, limit, &sessions, super::now_ms())
         };
         self.close_noted(chosen).await;
+    }
+
+    /// The tabs that agents hold now: the tabs of the threads with a running turn and of the running calls.
+    async fn control_sessions(&self) -> Vec<ControlSession> {
+        let mut sessions = call_sessions(&lock(&self.calls));
+        sessions.extend(self.shell.running_agent_threads().await.into_iter().map(|thread_id| ControlSession { tab_id: None, thread_id }));
+        sessions
+    }
+
+    /// The call counts as running until the guard drops.
+    pub(super) fn begin_call(self: &std::sync::Arc<Self>, call: &AgentToolCall) -> CallGuard {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let started_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        lock(&self.calls).push(ActiveCall {
+            id,
+            thread_id: call.thread_id.clone(),
+            turn_id: call.turn_id.clone(),
+            tab_id: call.args.get("tabId").and_then(Value::as_str).map(str::to_string),
+            tool: call.tool.clone(),
+            started_at: iso_time(started_at),
+        });
+        self.emit_changed();
+        CallGuard { app: self.clone(), id }
     }
 
     async fn close_noted(&self, chosen: Vec<(String, ClosedReason)>) {
@@ -182,8 +297,8 @@ mod tests {
         let s = state(vec![asleep, hidden, tab("new", "b", 300, "http://127.0.0.1:8765/index.html")]);
         // Limit 3, 3 open: the 4th tab closes the least recently used free tab first.
         let now = 2 * 60 * 60 * 1000;
-        assert_eq!(plan_room(&s, Some("thread-b"), Some("b"), 3, now).unwrap(), vec!["hidden"]);
-        assert_eq!(plan_room(&s, Some("thread-b"), Some("b"), 4, now).unwrap(), Vec::<String>::new());
+        assert_eq!(plan_room(&s, Some("thread-b"), Some("b"), 3, &[], now).unwrap(), vec!["hidden"]);
+        assert_eq!(plan_room(&s, Some("thread-b"), Some("b"), 4, &[], now).unwrap(), Vec::<String>::new());
     }
 
     #[test]
@@ -192,15 +307,15 @@ mod tests {
         busy.pending_operations = 1;
         let mut s = state(vec![busy, tab("shown", "a", 0, "https://y.test/")]);
         s.shown = Some("shown".into());
-        let e = plan_room(&s, Some("thread-a"), Some("a"), 2, 10_000_000).unwrap_err();
+        let e = plan_room(&s, Some("thread-a"), Some("a"), 2, &[], 10_000_000).unwrap_err();
         assert!(e.contains("agents have 2 of 2 tabs open"), "{e}");
     }
 
     #[test]
     fn another_agents_tab_in_use_now_is_kept() {
         let s = state(vec![tab("other", "z", 1_000, "https://x.test/")]);
-        assert!(plan_room(&s, Some("thread-a"), Some("a"), 1, 1_000 + OTHER_AGENT_TAB_EVICT_MS - 1).is_err());
-        assert_eq!(plan_room(&s, Some("thread-a"), Some("a"), 1, 1_000 + OTHER_AGENT_TAB_EVICT_MS).unwrap(), vec!["other"]);
+        assert!(plan_room(&s, Some("thread-a"), Some("a"), 1, &[], 1_000 + OTHER_AGENT_TAB_EVICT_MS - 1).is_err());
+        assert_eq!(plan_room(&s, Some("thread-a"), Some("a"), 1, &[], 1_000 + OTHER_AGENT_TAB_EVICT_MS).unwrap(), vec!["other"]);
     }
 
     #[test]
@@ -215,8 +330,8 @@ mod tests {
         let fresh = tab("fresh", "a", 50_000, "https://f.test/");
         let mut s = state(vec![asleep, hidden, user, shown, fresh]);
         s.shown = Some("shown".into());
-        assert!(plan_sweep(&s, 20, AGENT_TAB_IDLE_CLOSE_MS - 1).is_empty());
-        let closed = plan_sweep(&s, 20, AGENT_TAB_IDLE_CLOSE_MS);
+        assert!(plan_sweep(&s, 20, &[], AGENT_TAB_IDLE_CLOSE_MS - 1).is_empty());
+        let closed = plan_sweep(&s, 20, &[], AGENT_TAB_IDLE_CLOSE_MS);
         assert_eq!(closed, vec![("asleep".to_string(), ClosedReason::Idle), ("hidden".to_string(), ClosedReason::Idle)]);
     }
 
@@ -224,7 +339,7 @@ mod tests {
     fn the_sweep_enforces_a_lowered_limit() {
         let s = state(vec![tab("a1", "a", 50_000, "https://1.test/"), tab("a2", "a", 60_000, "https://2.test/"), tab("a3", "a", 65_000, "https://3.test/")]);
         // Not idle yet, and not used in the last 30 s: the least recently used tabs close down to the limit.
-        assert_eq!(plan_sweep(&s, 1, 100_000), vec![("a1".to_string(), ClosedReason::Limit), ("a2".to_string(), ClosedReason::Limit)]);
+        assert_eq!(plan_sweep(&s, 1, &[], 100_000), vec![("a1".to_string(), ClosedReason::Limit), ("a2".to_string(), ClosedReason::Limit)]);
     }
 
     #[test]
@@ -244,5 +359,20 @@ mod tests {
         n.note("t1", ClosedReason::Idle);
         assert!(n.message("t1").unwrap().contains("no agent used it for 1 minute"));
         assert!(n.message("t2").is_none());
+    }
+
+    #[test]
+    fn a_running_turn_or_call_holds_its_tabs_from_the_idle_close() {
+        let s = state(vec![tab("mine", "a", 0, "https://m.test/"), tab("other", "b", 0, "https://o.test/")]);
+        let turn = [ControlSession { tab_id: None, thread_id: "thread-a".into() }];
+        let closed = plan_sweep(&s, 20, &turn, AGENT_TAB_IDLE_CLOSE_MS);
+        assert_eq!(closed, vec![("other".to_string(), ClosedReason::Idle)]);
+        let call = [ControlSession { tab_id: Some("other".into()), thread_id: "thread-z".into() }];
+        assert_eq!(plan_sweep(&s, 20, &call, AGENT_TAB_IDLE_CLOSE_MS), vec![("mine".to_string(), ClosedReason::Idle)]);
+    }
+
+    #[test]
+    fn the_time_is_iso() {
+        assert_eq!(iso_time(1_781_000_000_123), "2026-06-09T10:13:20.123Z");
     }
 }

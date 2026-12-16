@@ -197,6 +197,17 @@ impl AppShell for Side {
         Box::pin(async move { rx.await.ok().flatten() })
     }
 
+    fn running_agent_threads(&self) -> BoxFuture<Vec<String>> {
+        let app = self.0.app.clone();
+        Box::pin(async move {
+            let services = app.try_state::<Arc<crate::core::Core>>().map(|core| core.app_services());
+            match services {
+                Some(services) => services.agents().running_thread_ids().await,
+                None => Vec::new(),
+            }
+        })
+    }
+
     fn ask_browser_download(&self) -> BoxFuture<bool> {
         if shell::test_mode() {
             return Box::pin(async { false });
@@ -737,6 +748,12 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
     tauri::async_runtime::spawn(async move {
         browser.service().await;
     });
+}
+
+/// How many agent browser calls run now (0 when the browser has not started: nothing runs).
+pub(crate) fn running_agent_calls(app: &AppHandle) -> usize {
+    let service = browser(app).and_then(|browser| browser.service.get().cloned());
+    service.and_then(|service| service.control_state()["sessions"].as_array().map(Vec::len)).unwrap_or(0)
 }
 
 fn browser(app: &AppHandle) -> Option<Arc<Browser>> {

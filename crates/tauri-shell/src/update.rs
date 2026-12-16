@@ -2422,8 +2422,8 @@ impl Host for ShellHost {
             ReadinessInput {
                 agent_work: agents.work_before_restart().await,
                 host_blockers: services.host().describe_restart_blockers().await,
-                // The agents' browser actions (`browser.getControlState().sessions`): none run in this app yet.
-                active_browser_controls: 0,
+                // The agents' browser actions (`browser.getControlState().sessions`).
+                active_browser_controls: crate::browser::running_agent_calls(&self.app),
                 active_file_transfers: services.servers().has_active_transfers().await,
                 updater_busy: false,
                 initialization_pending: !agents.initialization_succeeded(),

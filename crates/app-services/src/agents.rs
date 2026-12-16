@@ -987,6 +987,11 @@ pub trait AgentService: Send + Sync {
         Vec::new()
     }
 
+    /// The threads that have a running turn now (the browser keeps the tabs of these threads open). Not ready: none.
+    async fn running_thread_ids(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// `interruptAll(): void`: every running turn stops (the menu's "Stop all agents", ⌘.). A turn that does not stop
     /// is logged. Not ready: nothing runs, nothing to stop.
     async fn interrupt_all(&self) {}

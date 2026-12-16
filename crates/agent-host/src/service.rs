@@ -981,6 +981,19 @@ impl AgentService for AgentHost {
         .unwrap_or_default()
     }
 
+    async fn running_thread_ids(&self) -> Vec<String> {
+        on_agent_thread(self, |host| async move {
+            let active = host.conversation().with(&host, |runtime| runtime.active_snapshots()).unwrap_or_default();
+            Ok(active
+                .iter()
+                .filter(|(_, snapshot)| snapshot.get("activeTurnId").is_some_and(|turn| turn.is_string()))
+                .filter_map(|(_, snapshot)| snapshot.get("threadId").and_then(Value::as_str).map(str::to_owned))
+                .collect())
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     async fn provider_spawn_settings_changed(&self, provider: &str) -> Result<(), ServiceError> {
         let provider = provider.to_string();
         Ok(on_agent_thread(self, move |host| async move {

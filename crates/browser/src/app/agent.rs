@@ -429,6 +429,7 @@ impl BrowserApp {
 
     /// `handleDynamicTool(params)`: a failure of the operation is a failed result, as in the TS host.
     pub async fn handle_agent_tool(self: &Arc<Self>, call: AgentToolCall) -> Value {
+        let _running = self.begin_call(&call);
         match self.agent_tool(&call).await {
             Ok(result) => result,
             Err(error) => failed_result(&self.shell.redact(&error.message)),
@@ -461,7 +462,7 @@ impl BrowserApp {
             "list_tabs" => Ok(text_result(&self.agent_tabs(call))),
             "status" => {
                 let mut tabs = self.agent_tabs(call);
-                tabs["control"] = json!({ "sessions": [] });
+                tabs["control"] = self.control_state();
                 Ok(text_result(&tabs))
             }
             "snapshot" => {
@@ -732,6 +733,8 @@ impl BrowserApp {
     }
 
     /// `endControl(threadId, turnId)`: this app keeps no browser control per turn yet.
+    /// A call holds its tabs while it runs (`calls`), and a running turn holds them through `running_agent_threads`,
+    /// so there is nothing to end here.
     pub fn end_agent_control(&self, _thread_id: &str, _turn_id: &str) {}
 }
 
