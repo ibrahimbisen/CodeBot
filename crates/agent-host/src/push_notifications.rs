@@ -22,6 +22,10 @@ const HELD_EVENT_MS: u64 = 5 * 60 * 1000;
 const HELD_EVENT_LIMIT: usize = 20;
 const HELD_FLUSH_DELAY: Duration = Duration::from_secs(3);
 const RESEND_DELAYS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
+/// The account service has no push route or no push keys (404, 501, 503): send no push for this long.
+const UNAVAILABLE_PAUSE_MS: u64 = 6 * 60 * 60 * 1000;
+/// The time (ms) until which no push goes, because the account service cannot send one.
+static UNAVAILABLE_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const SEALED_LIMIT: usize = 3_600;
 const REGISTRATION_LIMIT: usize = 500;
 const SECRET_BYTES: usize = 32;
@@ -1030,10 +1034,19 @@ impl PushNotifications {
             short["body"] = json!(short_body);
             sealed = seal(&short.to_string(), &target.keys, &nonce());
         }
+        if now_ms() < UNAVAILABLE_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         let Some(request) = relay_request(&target.stored, sealed, now_ms() / 1_000) else { return };
         let mut attempt = 0;
         loop {
             match self.ports.send(request.clone()).await {
+                Ok("unavailable") => {
+                    if UNAVAILABLE_UNTIL_MS.swap(now_ms() + UNAVAILABLE_PAUSE_MS, std::sync::atomic::Ordering::Relaxed) < now_ms() {
+                        tracing::warn!("The account service cannot send push notifications now; the app tries again in 6 hours.");
+                    }
+                    return;
+                }
                 Ok(outcome) => {
                     let current = self.state().find(&target.stored.session_id).map(|registration| registration.id);
                     if outcome == "gone" && current == Some(target.id) {

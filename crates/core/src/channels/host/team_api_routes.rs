@@ -283,6 +283,7 @@ impl PushPorts for AppPushPorts {
             };
             match self.services.account().send_push_notification(&host_id, request).await {
                 Ok(outcome) if outcome == "gone" => Ok("gone"),
+                Ok(outcome) if outcome == "unavailable" => Ok("unavailable"),
                 Ok(_) => Ok("sent"),
                 Err(error) => Err(error.to_string()),
             }

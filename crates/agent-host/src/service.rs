@@ -20,6 +20,12 @@ impl From<AgentError> for ServiceError {
 
 #[async_trait]
 impl AgentService for AgentHost {
+    /// The service's `this.emit("event", event, memberId?)`: [`AgentHost::emit_event`] (stages, service listeners,
+    /// renderer). False when the host is gone or no renderer got the event.
+    fn emit_event(&self, event: Value, member_id: Option<&str>) -> bool {
+        self.arc().is_some_and(|host| host.emit_event(event, member_id))
+    }
+
     // ---------- turns (RT-WIRE3) ----------
 
     fn instructions_saving(&self, agent_id: &str, text: &str) -> Box<dyn FnOnce(bool) + Send> {

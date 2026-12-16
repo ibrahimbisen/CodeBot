@@ -266,7 +266,7 @@ const ServerSettings = createSimpleContext({
         const status = published ? await serversPort().host.start() : await serversPort().host.stop();
         setHostStatus(status);
         if (published && status.phase !== "online" && status.phase !== "starting")
-          throw new Error(status.message?.trim() || "publish_failed");
+          throw new Error(status.message?.trim() || currentText().t("server.settings.publishFailed"));
         analytics.track("team_action", { action, result: "succeeded", server_kind: "local" });
         operationSucceeded = true;
         setServers(await serversPort().servers.list());

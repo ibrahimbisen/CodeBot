@@ -170,6 +170,7 @@ export const messages = defineMessages("server", {
   "server.settings.identityRefreshFailed": "The server identity could not refresh.",
   "server.settings.loadFailed": "The server settings could not load.",
   "server.settings.identityLocalOnly": "The name and logo of this server can only change on the computer that runs it.",
+  "server.settings.publishFailed": "Could not publish this server. Check your internet connection and try again.",
   "server.settings.publicationLocalOnly": "Only the local server can change publication.",
   "server.compatibility.versionMismatchTitle": "Different CodeBot versions on {name}",
   "server.compatibility.versionMismatchDescription":

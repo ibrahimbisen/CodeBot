@@ -133,7 +133,7 @@ const ServerSelection = createSimpleContext({
 
     async function openNotifiedAgent(event: NotificationOpenedEvent): Promise<void> {
       const onServer = servers().find((server) => server.active)?.id === event.serverId;
-      if (!onServer && !(await selectServer(event.serverId, false))) return;
+      if (!onServer && !(await selectServer(event.serverId, false))) throw new Error("notification_switch_refused");
       if (event.channelId) {
         setPendingChannelSelection(event.channelId);
         return;
@@ -150,7 +150,7 @@ const ServerSelection = createSimpleContext({
 
     async function openNotifiedWorkflow(event: WorkflowNotificationOpenedEvent): Promise<void> {
       const onServer = servers().find((server) => server.active)?.id === event.serverId;
-      if (!onServer && !(await selectServer(event.serverId, false))) return;
+      if (!onServer && !(await selectServer(event.serverId, false))) throw new Error("notification_switch_refused");
       windowPage.openWorkflows(null, event);
     }
 
