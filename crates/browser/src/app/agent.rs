@@ -5,7 +5,7 @@
 //! Ported: `open`, `list_tabs`, `status`, `snapshot`, `navigate`, `click`, `type`, `press`, `hover`, `scroll`,
 //! `select_option`, `set_checked`, `drag`, `wait_for`, `evaluate`, `screenshot`, `handle_dialog`, `close_tab` and
 //! `run_script` (the QuickJS sandbox of [`super::script`]). The other tools (`fill_fields`, `fill_card`, `act`,
-//! `set_environment`, `recording_*`, `upload_files`) answer that this app does not have them yet.
+//! `set_environment`, `recording_*`) answer that this app does not have them yet.
 use super::script::{self, ScriptOptions, StepOutcome, StepParse, StepRequest};
 use super::{AppTab, BrowserApp, lock};
 use crate::app::inputs::{NavigateInput, OpenInput};
@@ -238,6 +238,11 @@ fn input_action(tool: &str, args: &Value) -> AppResult<(&'static str, Value)> {
             set("checked", args.get("checked"));
             "setChecked"
         }
+        "upload_files" => {
+            set("target", args.get("target"));
+            set("paths", args.get("paths"));
+            "uploadFiles"
+        }
         "drag" => {
             set("from", args.get("source"));
             set("to", args.get("target"));
@@ -251,17 +256,18 @@ fn input_action(tool: &str, args: &Value) -> AppResult<(&'static str, Value)> {
 impl BrowserApp {
     /// `#canUseToolTab`: the tab of this chat, a tab shared with this chat, or a tab of the same agent.
     fn tool_can_use(tab: &AppTab, call: &AgentToolCall) -> bool {
+        Self::tab_usable(tab, &call.thread_id, call.owner_agent_id.as_deref())
+    }
+
+    pub(super) fn tab_usable(tab: &AppTab, thread_id: &str, owner_agent_id: Option<&str>) -> bool {
         if tab.private.is_some() {
             return false;
         }
-        if tab.owner_thread_id.as_deref() == Some(call.thread_id.as_str()) {
-            return tab.owner_agent_id.is_none() || tab.owner_agent_id == call.owner_agent_id;
+        if tab.owner_thread_id.as_deref() == Some(thread_id) {
+            return tab.owner_agent_id.is_none() || tab.owner_agent_id.as_deref() == owner_agent_id;
         }
         let Some(owner) = &tab.owner_agent_id else { return false };
-        if Some(owner) != call.owner_agent_id.as_ref() {
-            return false;
-        }
-        true
+        Some(owner.as_str()) == owner_agent_id
     }
 
     /// `#requireToolTab`: the tab can be used by this call, and no person controls it.
@@ -384,6 +390,11 @@ impl BrowserApp {
         if let Some(max) = max_bytes {
             params["maxBytes"] = json!(max);
         }
+        // Agent code runs in this page: a saved login is not filled into it (the code could read the field).
+        if let Some(tab) = lock(&self.state).tab_mut(tab_id) {
+            let origin = super::secret::web_origin(&tab.current_url()).unwrap_or_default();
+            tab.agent_code = Some((origin, tab.documents));
+        }
         self.enqueue(tab_id, |host_id| async move {
             params["tabId"] = json!(host_id);
             let answer = self.host_call("evaluate", params).await?;
@@ -472,7 +483,7 @@ impl BrowserApp {
                 self.agent_navigate(&tab_id, args).await?;
                 Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
             }
-            "click" | "type" | "press" | "hover" | "scroll" | "select_option" | "set_checked" | "drag" => {
+            "click" | "type" | "press" | "hover" | "scroll" | "select_option" | "set_checked" | "drag" | "upload_files" => {
                 let tab_id = Self::tab_arg(args)?;
                 self.require_tool_tab(call, &tab_id)?;
                 self.agent_input(&tab_id, &call.tool, args).await?;
@@ -655,6 +666,69 @@ impl BrowserApp {
         let mut result = snapshot_text_result(&payload);
         result["success"] = json!(run.status == "completed");
         Ok(result)
+    }
+
+    /// `listTabs()` for the attention registry: every tab, as the app lists it (owner, address, user control).
+    pub fn agent_list_tabs(&self) -> Vec<Value> {
+        let s = lock(&self.state);
+        self.list_with(&s)
+    }
+
+    /// `toolCanUseTab(params, tabId)`.
+    pub fn agent_can_use_tab(&self, thread_id: &str, owner_agent_id: Option<&str>, tab_id: &str) -> bool {
+        lock(&self.state).tab(tab_id).is_some_and(|tab| Self::tab_usable(tab, thread_id, owner_agent_id))
+    }
+
+    /// `beginTakeover(tabId)`: the person takes the tab to sign in or to solve a check. The tab shows in the panel, and
+    /// the idle close and the tab limit leave it alone until `end_agent_takeover`.
+    pub fn begin_agent_takeover(&self, tab_id: &str) -> AppResult<()> {
+        {
+            let mut s = lock(&self.state);
+            if s.tab(tab_id).is_none() {
+                return Err(AppError::text("error.backend.browserTabNotFound", &[]));
+            }
+            s.takeover.insert(tab_id.to_string());
+            s.active = Some(tab_id.to_string());
+        }
+        self.apply_view();
+        self.emit_changed();
+        Ok(())
+    }
+
+    /// `endTakeover(tabId)`.
+    pub fn end_agent_takeover(&self, tab_id: &str) {
+        let had = lock(&self.state).takeover.remove(tab_id);
+        if had {
+            self.emit_changed();
+        }
+    }
+
+    /// `userControlTabFor(params)`: the tab of this call that the person controls now. `open`, `list_tabs` and `status`
+    /// name no tab: any tab of the call that the person controls counts.
+    pub fn agent_user_control_tab(&self, tool: &str, args: &Value, thread_id: &str, owner_agent_id: Option<&str>) -> Option<String> {
+        let s = lock(&self.state);
+        if matches!(tool, "open" | "list_tabs" | "status") {
+            return s
+                .tabs
+                .iter()
+                .find(|tab| s.user_control.contains(&tab.id) && Self::tab_usable(tab, thread_id, owner_agent_id))
+                .map(|tab| tab.id.clone());
+        }
+        let tab_id = args.get("tabId").and_then(Value::as_str)?;
+        let tab = s.tab(tab_id)?;
+        (s.user_control.contains(tab_id) && Self::tab_usable(tab, thread_id, owner_agent_id)).then(|| tab_id.to_string())
+    }
+
+    /// `awaitUserControlRelease(tabId)`: ends when the person gives the tab back or the tab closes.
+    pub async fn await_agent_control_release(&self, tab_id: &str) {
+        while lock(&self.state).user_control.contains(tab_id) {
+            let released = self.control_released.notified();
+            if !lock(&self.state).user_control.contains(tab_id) {
+                return;
+            }
+            // The timeout covers a release between the check and the wait.
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(500), released).await;
+        }
     }
 
     /// `endControl(threadId, turnId)`: this app keeps no browser control per turn yet.

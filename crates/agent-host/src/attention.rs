@@ -24,6 +24,7 @@
 //! only these names to the core).
 mod inputs;
 pub mod ports;
+pub mod vault;
 
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
@@ -128,6 +129,8 @@ pub struct Attention {
     fills: CardFills,
     /// The `BrowserAttention` of the browser tools (made at its first use).
     browser: OnceLock<Arc<RegistryAttention>>,
+    /// The Vault and the password managers of the app (none until the app gives them).
+    vault: std::sync::RwLock<Option<Arc<dyn vault::AgentVault>>>,
     /// The callers that wait for a tool approval, by the JSON text of its request id.
     waiters: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
     /// When the timer task that is set will run (registry clock).
@@ -137,11 +140,26 @@ pub struct Attention {
 
 impl Default for Attention {
     fn default() -> Self {
-        Self::with_options(AttentionOptions { has_api_keys: true, ..AttentionOptions::default() })
+        Self::with_options(AttentionOptions { has_api_keys: true, can_prepare_secret: true, ..AttentionOptions::default() })
     }
 }
 
 impl Attention {
+    /// The Vault and the password managers of the app.
+    pub fn vault(&self) -> Option<Arc<dyn vault::AgentVault>> {
+        self.vault.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Gives the registry the Vault (`vaultItems`) and the password managers (`passwordVault`) of the app.
+    pub fn set_vault(&self, vault: Option<Arc<dyn vault::AgentVault>>) {
+        let given = vault.is_some();
+        *self.vault.write().unwrap_or_else(PoisonError::into_inner) = vault;
+        let mut registry = lock(&self.registry);
+        let options = registry.options_mut();
+        options.has_vault_items = given;
+        options.has_password_vault = given;
+    }
+
     /// The options of the app: no API keys, no Vault, no password manager and no secure browser input until their
     /// owners give them (the TS `AgentService` without `agentApiKeys`, `vaultItems`, `passwordVault`).
     pub fn with_options(options: AttentionOptions) -> Self {
@@ -152,6 +170,7 @@ impl Attention {
             registry: Mutex::new(registry),
             fills: CardFills::default(),
             browser: OnceLock::new(),
+            vault: std::sync::RwLock::new(None),
             waiters: Mutex::default(),
             wake: Mutex::default(),
             clock: Mutex::new(clock),

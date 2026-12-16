@@ -271,57 +271,66 @@ impl AttentionPorts for HostPorts<'_> {
     }
 
     fn vault_ready(&mut self) -> bool {
-        false
+        self.host.attention().vault().is_some_and(|vault| vault.ready())
     }
 
     fn vault_status(&mut self) -> String {
-        "unavailable".to_string()
+        self.host.attention().vault().map_or_else(|| "unavailable".to_string(), |vault| vault.status())
     }
 
     fn vault_save_api_key(&mut self, _api_key: &Value, _agent: &Value, _only: bool) -> Result<Value, PortError> {
-        Err(stand_in::unavailable("vaultItems"))
+        Err(stand_in::vault_write_unavailable())
     }
 
     fn vault_add_entered(&mut self, _item: &Value, _agent: &Value) -> Result<Value, PortError> {
-        Err(stand_in::unavailable("vaultItems"))
+        Err(stand_in::vault_write_unavailable())
     }
 
-    fn vault_list_for_agent(&mut self, _agent_id: &str) -> Result<Value, String> {
-        Err(stand_in::unavailable("vaultItems").message)
+    fn vault_list_for_agent(&mut self, agent_id: &str) -> Result<Value, String> {
+        match self.host.attention().vault() {
+            Some(vault) => vault.list_for_agent(agent_id),
+            None => Err(stand_in::unavailable("vaultItems").message),
+        }
     }
 
     fn vault_save(&mut self, _change: &Value, _agent: &Value) -> Result<Value, PortError> {
-        Err(stand_in::unavailable("vaultItems"))
+        Err(stand_in::vault_write_unavailable())
     }
 
     fn vault_save_login(&mut self, _login: &Value, _agent: &Value) -> Result<Value, PortError> {
-        Err(stand_in::unavailable("vaultItems"))
+        Err(stand_in::vault_write_unavailable())
     }
 
     fn vault_delete(&mut self, _id: &str, _agent_id: &str) -> Result<Option<Value>, PortError> {
-        Err(stand_in::unavailable("vaultItems"))
+        Err(stand_in::vault_write_unavailable())
     }
 
     fn vault_approve_card_fill(&mut self, _card_id: &str, _page: &str, _frames: &[String]) -> Result<(), PortError> {
-        Err(stand_in::unavailable("vaultItems"))
+        Err(stand_in::unavailable("card fill"))
     }
 
     fn password_vault_connected(&mut self) -> bool {
-        false
+        self.host.attention().vault().is_some_and(|vault| vault.password_connected())
     }
 
-    fn logins_for(&mut self, _origin: &str, _agent_id: Option<&str>) -> Result<Option<Vec<Value>>, PortError> {
-        Ok(None)
+    fn logins_for(&mut self, origin: &str, agent_id: Option<&str>) -> Result<Option<Vec<Value>>, PortError> {
+        match self.host.attention().vault() {
+            Some(vault) => vault.logins_for(origin, agent_id),
+            None => Ok(None),
+        }
     }
 
     fn secret_for(
         &mut self,
-        _login_id: &str,
-        _origin: &str,
-        _kind: &str,
-        _agent_id: Option<&str>,
+        login_id: &str,
+        origin: &str,
+        kind: &str,
+        agent_id: Option<&str>,
     ) -> Result<Option<String>, PortError> {
-        Ok(None)
+        match self.host.attention().vault() {
+            Some(vault) => vault.secret_for(login_id, origin, kind, agent_id),
+            None => Ok(None),
+        }
     }
 
     fn list_tabs(&mut self) -> Vec<Value> {
@@ -344,14 +353,29 @@ impl AttentionPorts for HostPorts<'_> {
         None
     }
 
-    fn prepare_secret(&mut self, _params: &Value) -> Result<PreparedSecret, Option<String>> {
-        Err(None)
+    fn prepare_secret(&mut self, params: &Value) -> Result<PreparedSecret, Option<String>> {
+        let tool = "submit_secret";
+        let arguments = repair_browser_tool_input_json(tool, params.get("arguments").unwrap_or(&Value::Null));
+        let call = parse_browser_tool_call_json(tool, &arguments).map_err(Some)?;
+        let args = call.get("args").cloned().unwrap_or(Value::Null);
+        let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
+        let owner = params.get("ownerAgentId").and_then(Value::as_str);
+        let prepared = self.host.services().browser().prepare_secret(thread_id, owner, &args)?;
+        Ok(PreparedSecret {
+            handle: prepared.handle,
+            request: json!({ "method": prepared.method, "origin": prepared.origin, "digits": prepared.digits }),
+            agent_scripted_origin: prepared.agent_scripted_origin,
+            vault_fillable: prepared.vault_fillable,
+            with_code: prepared.with_code,
+        })
     }
 
-    fn secret_cancel(&mut self, _handle: &str) {}
+    fn secret_cancel(&mut self, handle: &str) {
+        self.host.services().browser().cancel_secret(handle);
+    }
 
-    fn secret_submit(&mut self, _handle: &str, _secret: &str, _vault: bool, _code: Option<&str>) -> Result<String, String> {
-        Ok("takeover".to_string())
+    fn secret_submit(&mut self, handle: &str, secret: &str, vault: bool, code: Option<&str>) -> Result<String, String> {
+        self.host.services().browser().submit_secret(handle, secret, vault, code)
     }
 
     fn parse_browser_tool_call(&mut self, tool: &str, args: &Value) -> Result<Value, String> {
@@ -439,6 +463,11 @@ fn write_conversation(
 /// direct call when the owner lands it (the list is in `docs/rust-migration/status/agent-host.md`, "Attention").
 pub mod stand_in {
     use super::*;
+
+    /// The Vault is open to the agent for reading; saving and deleting an item for an agent is not built yet.
+    pub fn vault_write_unavailable() -> PortError {
+        PortError::plain("CodeBot cannot save or delete Vault items for an agent yet. Ask the user to use Server settings > Vault.")
+    }
 
     /// A port of an optional dependency that the app does not have (never called: the registry options say so).
     pub fn unavailable(part: &str) -> PortError {
@@ -572,23 +601,27 @@ pub mod stand_in {
         clean(&param("secret").unwrap_or_default())
     }
 
-    /// `browser.listTabs()`: no tabs.
-    pub fn list_tabs(_host: &Arc<AgentHost>) -> Vec<Value> {
-        Vec::new()
+    /// `browser.listTabs()`: the tabs of the app's browser.
+    pub fn list_tabs(host: &Arc<AgentHost>) -> Vec<Value> {
+        host.services().browser().list_tabs()
     }
 
     /// `browser.toolCanUseTab(params, tabId)`.
-    pub fn tool_can_use_tab(_host: &Arc<AgentHost>, _params: &Value, _tab_id: &str) -> bool {
-        false
+    pub fn tool_can_use_tab(host: &Arc<AgentHost>, params: &Value, tab_id: &str) -> bool {
+        let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
+        let owner = params.get("ownerAgentId").and_then(Value::as_str);
+        host.services().browser().tool_can_use_tab(thread_id, owner, tab_id)
     }
 
-    /// `browser.beginTakeover(tabId)`: the tab is not there.
-    pub fn begin_takeover(_host: &Arc<AgentHost>, _tab_id: &str) -> Result<(), Option<String>> {
-        Err(Some("The browser tab is not available.".to_string()))
+    /// `browser.beginTakeover(tabId)`: the tab goes to the person; an error is the text for the agent.
+    pub fn begin_takeover(host: &Arc<AgentHost>, tab_id: &str) -> Result<(), Option<String>> {
+        host.services().browser().begin_takeover(tab_id).map_err(Some)
     }
 
     /// `browser.endTakeover(tabId, completed)`.
-    pub fn end_takeover(_host: &Arc<AgentHost>, _tab_id: &str, _completed: bool) {}
+    pub fn end_takeover(host: &Arc<AgentHost>, tab_id: &str, _completed: bool) {
+        host.services().browser().end_takeover(tab_id);
+    }
 
     /// `browser.endControl(threadId, turnId)` (the turn engine's port): no browser host, so no control to end.
     pub fn end_control(_host: &Arc<AgentHost>, _thread_id: &str, _turn_id: &str) {}

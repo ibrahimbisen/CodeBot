@@ -9,6 +9,7 @@
 //! `Page.frameStoppedLoading`, `Page.getNavigationHistory`), as the Electron view reports them for its own pages.
 pub mod agent;
 mod agent_tabs;
+pub mod secret;
 pub mod inputs;
 pub mod pane;
 pub mod remote;
@@ -224,6 +225,8 @@ struct AppTab {
     permission_request: Option<Value>,
     http_sign_in: Option<HttpPrompt>,
     documents: u64,
+    /// Agent code (`evaluate`, `run_script`) ran in this document: its origin and the document count.
+    agent_code: Option<(String, u64)>,
     load_generation: u64,
     diagnostic_errors: u64,
     pending_operations: usize,
@@ -258,6 +261,7 @@ impl AppTab {
             permission_request: None,
             http_sign_in: None,
             documents: 0,
+            agent_code: None,
             load_generation: 0,
             diagnostic_errors: 0,
             pending_operations: 0,
@@ -288,6 +292,8 @@ struct State {
     target: ViewTarget,
     shown: Option<String>,
     user_control: HashSet<String>,
+    /// The tabs of an agent takeover: the person signs in or solves a check; the agent's tools wait.
+    takeover: HashSet<String>,
     teach: HashMap<String, Teach>,
     write_path: PathBuf,
     crashes: Vec<u64>,
@@ -346,6 +352,10 @@ pub struct BrowserApp {
     closed_notes: Mutex<agent_tabs::ClosedNotes>,
     /// One agent tab opening at a time between the room check and the new tab in the list.
     room_lock: tokio::sync::Mutex<()>,
+    /// Wakes the agent calls that wait for the person to give a tab back.
+    control_released: tokio::sync::Notify,
+    /// The secure inputs that the agents prepared and have not used yet, by handle.
+    secrets: secret::Secrets,
     /// The runtime of the app: sync methods (`apply_view`, `schedule_persist`, ...) can come from a thread without a Tokio runtime.
     rt: tokio::runtime::Handle,
 }
@@ -437,6 +447,7 @@ impl BrowserApp {
                     target: ViewTarget::Main,
                     shown: None,
                     user_control: HashSet::new(),
+                    takeover: HashSet::new(),
                     teach: HashMap::new(),
                     write_path,
                     crashes: vec![],
@@ -448,6 +459,8 @@ impl BrowserApp {
                 tasks: Mutex::default(),
                 closed_notes: Mutex::default(),
                 room_lock: tokio::sync::Mutex::new(()),
+                control_released: tokio::sync::Notify::new(),
+                secrets: Default::default(),
                 rt,
             }
         });
@@ -1291,6 +1304,7 @@ impl BrowserApp {
                 let tab = s.tabs.remove(index);
                 let children: Vec<String> = s.tabs.iter().filter(|c| c.opener_tab_id.as_deref() == Some(tab_id)).map(|c| c.id.clone()).collect();
                 s.user_control.remove(tab_id);
+                s.takeover.remove(tab_id);
                 s.teach.remove(tab_id);
                 let mut wake = None;
                 if s.active.as_deref() == Some(tab_id) {
@@ -1309,6 +1323,7 @@ impl BrowserApp {
             if let Some(next) = wake {
                 self.wake(&next).await;
             }
+            self.control_released.notify_waiters();
             self.apply_view();
             self.emit_changed();
             if let Some(w) = &removed.watcher {
@@ -1369,6 +1384,7 @@ impl BrowserApp {
             s.teach.remove(tab_id);
             s.tab(tab_id).and_then(|t| t.host_id.clone())
         };
+        self.control_released.notify_waiters();
         self.emit_changed();
         if let Some(h) = host_id {
             let _ = self.hosts.handle("tabsFlags", json!({"tabId": h, "userControl": false})).await;

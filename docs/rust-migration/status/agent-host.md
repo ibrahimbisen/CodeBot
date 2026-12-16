@@ -334,9 +334,13 @@ Small edits RT-WIRE3-B may make in RT-WIRE3 files (one line each, marked `// RT-
   `messagingRequestTurn`: no link; `approvalChatThread`: the thread), approval automation (approves nothing),
   `confinedWritesAllowed` (false: the owner is asked), the project level of `lockEnforced` (no project: `access`),
   `codexSubagentParent` (none), `lateAnswerTarget` (none) and `sendLateAnswer`, `postVaultNote`, the browser host
-  (`listTabs`: none, `beginTakeover`: tab not available, `endTakeover`, `endControl`), the Vault, password manager,
-  API keys and secure browser input (absent: `AttentionOptions::default()`), `twoStepKeySecret`, the runtime snapshot
-  event (AGENT-PROV).
+  (`endControl`), `twoStepKeySecret`, the runtime snapshot event (AGENT-PROV). Not stand-ins any more: the browser
+  host (`listTabs`, `toolCanUseTab`, `beginTakeover`, `endTakeover`, `userControlTabFor`, `awaitUserControlRelease`
+  and the secure input `prepareSecret` / `secret.submit` go to `codebot_app_services::AgentBrowser`, the app's browser,
+  `crates/browser/src/app/secret.rs`), and the Vault and the password managers (`attention/vault.rs` `AgentVault`, given
+  by `crates/core/src/agent_vault.rs`). The Vault is read-only for agents: `save`, `saveLogin`, `delete`, `saveApiKey`,
+  `addEntered` and the card fill still answer that they are not built. Uploads check the files and pass their real
+  paths to the browser (`tools/browser_ports.rs`), without the staged copy of `BrowserUploads`.
 - Known differences: a runtime snapshot sent in the middle of a step shows the state at the end of the step; a chat
   change that fails to persist is logged after the step (the TS step fails there).
 - Proof: `tests/attention_host.rs` replays `tests/fixtures/attention-host.json` (`tools/record-attention-host.ts`): the

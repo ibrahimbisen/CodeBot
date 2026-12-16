@@ -13,6 +13,21 @@ use std::sync::Arc;
 /// because the tool schemas live in the agent runtime.
 pub type StepParser = Arc<dyn Fn(&Value) -> Result<Value, String> + Send + Sync>;
 
+/// A prepared secure input (`PreparedBrowserSecret`): what the registry needs to show the card or to fill a saved login.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentSecretPrepared {
+    pub handle: String,
+    /// `password`, `otp` or `authenticator`.
+    pub method: String,
+    pub origin: String,
+    pub digits: u64,
+    /// Agent code ran in this page: a saved login is not filled.
+    pub agent_scripted_origin: bool,
+    /// The fields take a saved login.
+    pub vault_fillable: bool,
+    pub with_code: bool,
+}
+
 /// One browser tool call of an agent.
 #[derive(Clone)]
 pub struct AgentBrowserCall {
@@ -40,6 +55,47 @@ pub trait AgentBrowser: Send + Sync {
 
     /// `endControl(threadId, turnId)`: the turn stopped; its browser control ends.
     fn end_control(&self, thread_id: &str, turn_id: &str) {}
+
+    /// `listTabs()`: every tab of the browser, as the app lists them (`id`, `url`, `ownerAgentId`, `userControl`, ...).
+    fn list_tabs(&self) -> Vec<Value> {
+        Vec::new()
+    }
+
+    /// `toolCanUseTab(params, tabId)`: the chat (and agent) may use the tab.
+    fn tool_can_use_tab(&self, thread_id: &str, owner_agent_id: Option<&str>, tab_id: &str) -> bool {
+        false
+    }
+
+    /// `beginTakeover(tabId)`: the person takes the tab. An error is the text for the agent.
+    fn begin_takeover(&self, tab_id: &str) -> Result<(), String> {
+        Err("The browser tab is not available.".to_string())
+    }
+
+    /// `endTakeover(tabId)`.
+    fn end_takeover(&self, tab_id: &str) {}
+
+    /// `userControlTabFor(params)`: the tab of this call that the person controls now.
+    fn user_control_tab_for(&self, tool: &str, args: &Value, thread_id: &str, owner_agent_id: Option<&str>) -> Option<String> {
+        None
+    }
+
+    /// `awaitUserControlRelease(tabId)`: ends when the person gives the tab back.
+    async fn await_user_control_release(&self, tab_id: &str) {}
+
+    /// `prepareSecret(params)`: checks the fields of a secure sign-in form. Waits for the browser (the caller is a
+    /// worker thread, not an async task). An error is the text for the agent.
+    fn prepare_secret(&self, thread_id: &str, owner_agent_id: Option<&str>, args: &Value) -> Result<AgentSecretPrepared, Option<String>> {
+        Err(Some("Secure authentication is unavailable.".to_string()))
+    }
+
+    /// `secret.cancel()`.
+    fn cancel_secret(&self, handle: &str) {}
+
+    /// `secret.submit(secret, vault, code)`: `"submitted"` or `"takeover"`. Waits for the browser. An error is the
+    /// reason of the failed step, or an empty text.
+    fn submit_secret(&self, handle: &str, secret: &str, vault: bool, code: Option<&str>) -> Result<String, String> {
+        Err(String::new())
+    }
 }
 
 /// No browser in this process.

@@ -29,6 +29,7 @@ fn meta(s: &State, t: &AppTab) -> TabMeta {
         held: t.pending_operations > 0
             || s.shown.as_deref() == Some(t.id.as_str())
             || s.user_control.contains(&t.id)
+            || s.takeover.contains(&t.id)
             || s.teach.contains_key(&t.id),
         ..Default::default()
     }
@@ -164,6 +165,7 @@ mod tests {
             target: super::super::ViewTarget::Main,
             shown: None,
             user_control: Default::default(),
+            takeover: Default::default(),
             teach: Default::default(),
             write_path: Default::default(),
             crashes: vec![],

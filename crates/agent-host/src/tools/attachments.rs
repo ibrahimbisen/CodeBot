@@ -92,7 +92,16 @@ fn same_file(opened: &std::fs::Metadata, checked: &std::fs::Metadata) -> bool {
 }
 
 /// `#openSourceEffect(agentId, inputPath, WORKSPACE_OR_SHARED)`.
-fn open_source(host: &AgentHost, agent: &Value, shared_root: &str, roots: &Roots, input: &str) -> Result<GeneratedSource, String> {
+/// `any_readable` is the `allowAnyReadablePath` scope of a browser upload: a symbolic link and a path outside the
+/// agent's folders are fine, and the file must still be a regular file.
+fn open_source(
+    host: &AgentHost,
+    agent: &Value,
+    shared_root: &str,
+    roots: &Roots,
+    input: &str,
+    any_readable: bool,
+) -> Result<GeneratedSource, String> {
     let agent_id = text(agent, "id");
     let workspace_path = text(agent, "workspacePath");
     let value = input.trim();
@@ -120,7 +129,7 @@ fn open_source(host: &AgentHost, agent: &Value, shared_root: &str, roots: &Roots
     let mut reasons: Vec<String> = Vec::new();
     for candidate in candidates {
         match std::fs::symlink_metadata(&candidate) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
+            Ok(metadata) if metadata.file_type().is_symlink() && !any_readable => {
                 reasons.push("the path is a symbolic link".to_string());
                 continue;
             }
@@ -141,7 +150,7 @@ fn open_source(host: &AgentHost, agent: &Value, shared_root: &str, roots: &Roots
             .chain(std::iter::once(&roots.shared))
             .chain(roots.folders.iter())
             .any(|root| crate::workspace_files::is_within(root, &resolved));
-        if !inside {
+        if !inside && !any_readable {
             reasons.push("the file is outside these folders".to_string());
             continue;
         }
@@ -207,10 +216,20 @@ fn roots_of(host: &Arc<AgentHost>, agent_id: &str) -> Result<(Value, String, Roo
 
 /// `#openSources(agentId, paths, WORKSPACE_OR_SHARED)`.
 pub(super) fn open_sources(host: &Arc<AgentHost>, agent_id: &str, paths: &[String]) -> Result<Vec<GeneratedSource>, String> {
+    open_sources_in(host, agent_id, paths, false)
+}
+
+/// `#openSources(agentId, paths, scope)`; `any_readable` is the scope of a browser upload.
+pub(super) fn open_sources_in(
+    host: &Arc<AgentHost>,
+    agent_id: &str,
+    paths: &[String],
+    any_readable: bool,
+) -> Result<Vec<GeneratedSource>, String> {
     let (agent, shared_root, roots) = roots_of(host, agent_id)?;
     let mut sources = Vec::new();
     for path in paths {
-        sources.push(open_source(host, &agent, &shared_root, &roots, path)?);
+        sources.push(open_source(host, &agent, &shared_root, &roots, path, any_readable)?);
     }
     let unique: HashSet<&str> = sources.iter().map(|source| source.path.as_str()).collect();
     if unique.len() != sources.len() {
@@ -381,7 +400,7 @@ fn open_answer_sources(host: &Arc<AgentHost>, agent_id: &str, paths: &[String], 
         if attached.contains(basename(path)) {
             continue;
         }
-        let Ok(source) = open_source(host, &agent, &shared_root, &roots, path) else { continue };
+        let Ok(source) = open_source(host, &agent, &shared_root, &roots, path, false) else { continue };
         let fits = source.file.metadata().is_ok_and(|metadata| metadata.len() <= ANSWER_FILE_BYTES);
         if fits && !sources.iter().any(|kept| kept.path == source.path) {
             sources.push(source);

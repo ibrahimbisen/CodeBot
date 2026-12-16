@@ -503,6 +503,11 @@ struct SavedItem {
 }
 
 impl AttentionRegistry {
+    /// The options, for a part that the app gives after the registry was made (the Vault).
+    pub fn options_mut(&mut self) -> &mut AttentionOptions {
+        &mut self.options
+    }
+
     pub fn new(options: AttentionOptions) -> Self {
         Self {
             approvals: ApprovalRegistry::new(),

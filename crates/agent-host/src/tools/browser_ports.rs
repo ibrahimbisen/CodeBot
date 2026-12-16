@@ -2,8 +2,8 @@
 //! Rust host: the reads of the router's dependencies ([`HostBrowserTools`]) and the browser itself ([`AppBrowserPort`],
 //! the app's [`codebot_app_services::AgentBrowser`], read at each call, so a browser installed later counts).
 //!
-//! Not here yet: user control waits (the browser answers a held tab itself), uploads (`BrowserUploads`), the person's
-//! own Chrome and the Vault items (the attention registry answers that the Vault is not available).
+//! Uploads check the files and pass their real paths to the browser (no staged copy, unlike `BrowserUploads`).
+//! Not here yet: the person's own Chrome.
 use super::env::ToolEnv;
 use super::host_env::HostEnv;
 use crate::host::AgentHost;
@@ -20,8 +20,9 @@ use codebot_runtime::tools::net::browser::schema::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// The text of uploads, which the Rust host does not have yet.
-const NO_UPLOADS: &str = "File uploads are not available in the browser of this app yet.";
+/// `ATTACHMENT_LIMITS.fileBytes` and `.totalBytes`: the limits of a browser upload.
+const UPLOAD_FILE_BYTES: u64 = 100 * 1024 * 1024;
+const UPLOAD_TOTAL_BYTES: u64 = 250 * 1024 * 1024;
 
 /// The reads of the router's dependencies, from the host's parts.
 pub struct HostBrowserTools {
@@ -131,11 +132,16 @@ impl BrowserToolsHost for HostBrowserTools {
     }
 
     fn has_vault_items(&self) -> bool {
-        false
+        self.host.attention().vault().is_some()
     }
 
     fn reload_vault<'a>(&'a self) -> BoxFuture<'a, Result<(), ToolError>> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            if let Some(vault) = self.host.attention().vault() {
+                vault.reload().await;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -153,6 +159,34 @@ impl AppBrowserPort {
     pub fn new(host: &Arc<AgentHost>) -> Self {
         Self { host: Arc::clone(host) }
     }
+
+    /// The tool in the app's browser, with the arguments already repaired.
+    async fn run_tool(&self, params: &Value, tool: String, arguments: Value) -> Result<Value, ToolError> {
+        let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        // `parseBrowserToolCall` fails inside the operation: the TS host answers its error as a failed result.
+        let parsed = match parse_browser_tool_call_json(&tool, &arguments) {
+            Ok(parsed) => parsed,
+            Err(message) => return Ok(failure(&message)),
+        };
+        let call = AgentBrowserCall {
+            tool,
+            args: parsed.get("args").cloned().unwrap_or(Value::Null),
+            thread_id: text("threadId"),
+            turn_id: text("turnId"),
+            owner_agent_id: params.get("ownerAgentId").and_then(Value::as_str).map(str::to_string),
+            parse_step: step_parser(),
+        };
+        let browser = self.host.services().browser();
+        match browser.handle_dynamic_tool(call).await {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                if error.is_not_ready() {
+                    tracing::warn!("A browser tool ran before the app's browser was installed.");
+                }
+                Err(ToolError::Failed(error.message))
+            }
+        }
+    }
 }
 
 /// `parseBrowserStep` as JSON, for the `run_script` sandbox of the browser.
@@ -161,12 +195,19 @@ fn step_parser() -> StepParser {
 }
 
 impl BrowserHostPort for AppBrowserPort {
-    fn user_control_tab_for(&self, _params: &Value) -> Option<String> {
-        None
+    fn user_control_tab_for(&self, params: &Value) -> Option<String> {
+        let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        let tool = text("tool");
+        let arguments = repair_browser_tool_input_json(&tool, params.get("arguments").unwrap_or(&Value::Null));
+        let owner = params.get("ownerAgentId").and_then(Value::as_str);
+        self.host.services().browser().user_control_tab_for(&tool, &arguments, &text("threadId"), owner)
     }
 
-    fn await_user_control_release<'a>(&'a self, _tab_id: &'a str) -> BoxFuture<'a, Result<(), ToolError>> {
-        Box::pin(async { Ok(()) })
+    fn await_user_control_release<'a>(&'a self, tab_id: &'a str) -> BoxFuture<'a, Result<(), ToolError>> {
+        Box::pin(async move {
+            self.host.services().browser().await_user_control_release(tab_id).await;
+            Ok(())
+        })
     }
 
     fn handle_dynamic_tool<'a>(
@@ -175,32 +216,9 @@ impl BrowserHostPort for AppBrowserPort {
         _hooks: DynamicToolHooks,
     ) -> BoxFuture<'a, Result<Value, ToolError>> {
         Box::pin(async move {
-            let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-            let tool = text("tool");
+            let tool = params.get("tool").and_then(Value::as_str).unwrap_or_default().to_string();
             let arguments = repair_browser_tool_input_json(&tool, params.get("arguments").unwrap_or(&Value::Null));
-            // `parseBrowserToolCall` fails inside the operation: the TS host answers its error as a failed result.
-            let parsed = match parse_browser_tool_call_json(&tool, &arguments) {
-                Ok(parsed) => parsed,
-                Err(message) => return Ok(failure(&message)),
-            };
-            let call = AgentBrowserCall {
-                tool,
-                args: parsed.get("args").cloned().unwrap_or(Value::Null),
-                thread_id: text("threadId"),
-                turn_id: text("turnId"),
-                owner_agent_id: params.get("ownerAgentId").and_then(Value::as_str).map(str::to_string),
-                parse_step: step_parser(),
-            };
-            let browser = self.host.services().browser();
-            match browser.handle_dynamic_tool(call).await {
-                Ok(result) => Ok(result),
-                Err(error) => {
-                    if error.is_not_ready() {
-                        tracing::warn!("A browser tool ran before the app's browser was installed.");
-                    }
-                    Err(ToolError::Failed(error.message))
-                }
-            }
+            self.run_tool(params, tool, arguments).await
         })
     }
 
@@ -208,7 +226,43 @@ impl BrowserHostPort for AppBrowserPort {
         self.host.services().browser().end_control(thread_id, turn_id);
     }
 
-    fn upload_files<'a>(&'a self, _agent_id: &'a str, _params: &'a Value) -> BoxFuture<'a, Result<Value, ToolError>> {
-        Box::pin(async { Ok(failure(NO_UPLOADS)) })
+    fn upload_files<'a>(&'a self, agent_id: &'a str, params: &'a Value) -> BoxFuture<'a, Result<Value, ToolError>> {
+        Box::pin(async move {
+            let arguments = repair_browser_tool_input_json("upload_files", params.get("arguments").unwrap_or(&Value::Null));
+            let paths: Vec<String> = arguments
+                .get("paths")
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            // `BrowserUploads`: any readable regular file of the agent; the browser gets the real paths.
+            let host = Arc::clone(&self.host);
+            let agent = agent_id.to_string();
+            let opened = tokio::task::spawn_blocking(move || {
+                let sources = super::attachments::open_sources_in(&host, &agent, &paths, true)?;
+                let mut total = 0u64;
+                let mut resolved = Vec::new();
+                for source in &sources {
+                    let size = source.file.metadata().map_err(|error| error.to_string())?.len();
+                    if size > UPLOAD_FILE_BYTES {
+                        return Err(format!("Each browser upload file must not exceed {UPLOAD_FILE_BYTES} bytes."));
+                    }
+                    total += size;
+                    resolved.push(source.path.clone());
+                }
+                if total > UPLOAD_TOTAL_BYTES {
+                    return Err(format!("Browser upload files must not exceed {UPLOAD_TOTAL_BYTES} bytes in total."));
+                }
+                Ok(resolved)
+            })
+            .await;
+            let resolved = match opened {
+                Ok(Ok(resolved)) => resolved,
+                Ok(Err(message)) => return Ok(failure(&message)),
+                Err(error) => return Ok(failure(&error.to_string())),
+            };
+            let mut arguments = arguments;
+            arguments["paths"] = json!(resolved);
+            self.run_tool(params, "upload_files".to_string(), arguments).await
+        })
     }
 }

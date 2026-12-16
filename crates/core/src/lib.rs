@@ -30,6 +30,7 @@ use codebot_workspace::handlers::{Workspace, WorkspaceConfig};
 pub mod agent_groups;
 // The app's values behind the agent host's thread options (reply rule, working style).
 pub mod agent_feedback;
+pub mod agent_vault;
 pub mod agent_wiring;
 pub mod app_config;
 pub mod app_prefs;
