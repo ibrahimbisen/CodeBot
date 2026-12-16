@@ -11,8 +11,10 @@ import {
   ContextMenu,
   Copy,
   Folder,
+  FolderDot,
   FolderInput,
   FolderOpen,
+  FolderOpenDot,
   FolderPlus,
   MessageCircle,
   Pencil,
@@ -206,9 +208,18 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
               >
                 <Show
                   when={collapsed() || empty()}
-                  fallback={<FolderOpen class="sidebar-folder-icon size-4" aria-hidden="true" />}
+                  fallback={
+                    <Show
+                      when={locked()}
+                      fallback={<FolderOpen class="sidebar-folder-icon size-4" aria-hidden="true" />}
+                    >
+                      <FolderOpenDot class="sidebar-folder-icon size-4" aria-hidden="true" />
+                    </Show>
+                  }
                 >
-                  <Folder class="sidebar-folder-icon size-4" aria-hidden="true" />
+                  <Show when={locked()} fallback={<Folder class="sidebar-folder-icon size-4" aria-hidden="true" />}>
+                    <FolderDot class="sidebar-folder-icon size-4" aria-hidden="true" />
+                  </Show>
                 </Show>
               </Show>
             </span>
