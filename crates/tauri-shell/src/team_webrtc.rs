@@ -63,6 +63,9 @@ pub fn install(app: &AppHandle) {
         let made = Bridge::new(host, ice_transport_policy());
         // The host's WebRTC gateway (the core's `HostApp`) uses this bridge.
         codebot_team_webrtc::set_app_bridge(made.clone());
+        // While the host serves, the app stays out of App Nap and the computer out of idle sleep.
+        let handle = app.clone();
+        codebot_team_webrtc::set_serving_listener(move |on| crate::features::power::set_serving(&handle, on));
         *state(app).bridge.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(made);
     }
 }

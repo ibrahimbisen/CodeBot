@@ -9,11 +9,109 @@
 //!   timer of the core stops before the sleep (`workflows:scheduler.suspend`) and goes on after the wake once the
 //!   computer is online for two reads 2 seconds apart, at the latest after 2 minutes (`workflows:scheduler.resume`).
 //!   A sleep without a wake event resumes after 10 minutes. Linux sends no sleep events to the shell yet.
+//! - Serve awake (macOS): while the host serves on its Signal service (published as a server), the app holds an
+//!   `NSProcessInfo` activity. Without it, App Nap throttles the app when no window shows (screen saver, display
+//!   sleep, lock screen), and the host's Signal connection and its peers stop to answer. The activity also stops idle
+//!   system sleep (on battery only when "also on battery" is on). The display can sleep.
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
+
+/// The host serves on its Signal service (the listener of `codebot_team_webrtc::set_serving_listener`).
+static SERVING: AtomicBool = AtomicBool::new(false);
+
+/// The host started (`true`) or stopped (`false`) to serve: the serve activity follows.
+pub fn set_serving(app: &AppHandle, on: bool) {
+    SERVING.store(on, Ordering::SeqCst);
+    if let Some(power) = app.try_state::<Power>() {
+        power.sync_serve_awake(app);
+    }
+}
+
+/// The serve activity's rule: `None` when the host does not serve; else whether idle system sleep stops too.
+pub fn serve_hold(serving: bool, on_battery_too: bool, on_battery: bool) -> Option<bool> {
+    serving.then_some(on_battery_too || !on_battery)
+}
+
+/// The activity of the host while it serves.
+#[derive(Default)]
+pub struct ServeAwake {
+    activity: Mutex<Option<(bool, Activity)>>,
+}
+
+impl ServeAwake {
+    /// Starts, changes or stops the activity; answers the log line of a change.
+    pub fn sync(&self, wanted: Option<bool>) -> Option<&'static str> {
+        let mut activity = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+        if activity.as_ref().map(|(no_sleep, _)| *no_sleep) == wanted {
+            return None;
+        }
+        // The old activity ends after the new one starts, so that there is no gap.
+        let old = activity.take();
+        *activity = wanted.map(|no_sleep| (no_sleep, Activity::start(no_sleep)));
+        drop(old);
+        Some(match wanted {
+            Some(true) => "The host serves: the app stays out of App Nap and the computer does not sleep when idle.",
+            Some(false) => "The host serves: the app stays out of App Nap; the computer can sleep on battery.",
+            None => "The host does not serve: the app and the computer can rest.",
+        })
+    }
+
+    #[cfg(test)]
+    fn holding(&self) -> Option<bool> {
+        self.activity.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(no_sleep, _)| *no_sleep)
+    }
+}
+
+/// `[NSProcessInfo beginActivityWithOptions:reason:]`; dropping it is `endActivity:`.
+struct Activity {
+    #[cfg(target_os = "macos")]
+    token: Option<objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>>,
+}
+
+// The activity token is only kept and given back to `endActivity:`, which any thread may call.
+#[allow(unsafe_code)]
+unsafe impl Send for Activity {}
+
+const SERVE_REASON: &str = "CodeBot serves this computer to its team";
+
+impl Activity {
+    fn start(no_sleep: bool) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+            // Not in tests: a test must not change the power state of the computer that runs it.
+            if cfg!(test) {
+                return Self { token: None };
+            }
+            let options = if no_sleep {
+                NSActivityOptions::UserInitiated
+            } else {
+                NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+            };
+            let reason = NSString::from_str(SERVE_REASON);
+            Self { token: Some(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &reason)) }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (no_sleep, SERVE_REASON);
+            Self {}
+        }
+    }
+}
+
+impl Drop for Activity {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(token) = self.token.take() {
+            // The token came from `beginActivityWithOptions:reason:`.
+            unsafe { objc2_foundation::NSProcessInfo::processInfo().endActivity(&token) };
+        }
+    }
+}
 
 /// `KeepAwake.sync`'s rule.
 pub fn hold(enabled: bool, on_battery_too: bool, on_battery: bool) -> bool {
@@ -285,17 +383,28 @@ fn core_call(app: &AppHandle, method: &'static str) {
 #[derive(Default)]
 pub struct Power {
     pub keep_awake: KeepAwake,
+    serve_awake: ServeAwake,
     wake: Arc<RoutineWake>,
     on_battery: AtomicBool,
 }
 
 impl Power {
-    /// `syncKeepAwake` with the current settings and battery state.
+    /// `syncKeepAwake` with the current settings and battery state; the serve activity follows them too.
     pub fn sync_keep_awake(&self, app: &AppHandle) {
+        self.sync_serve_awake(app);
         let Some(started) = app.try_state::<super::Started>() else { return };
         let behavior = &started.behavior;
         let on_battery = self.on_battery.load(Ordering::SeqCst);
         if let Some(line) = self.keep_awake.sync(behavior.keep_awake(), behavior.keep_awake_on_battery(), on_battery) {
+            tracing::info!("{line}");
+        }
+    }
+
+    /// The serve activity with the serving state, the "also on battery" setting and the battery state.
+    fn sync_serve_awake(&self, app: &AppHandle) {
+        let on_battery_too = app.try_state::<super::Started>().is_some_and(|started| started.behavior.keep_awake_on_battery());
+        let wanted = serve_hold(SERVING.load(Ordering::SeqCst), on_battery_too, self.on_battery.load(Ordering::SeqCst));
+        if let Some(line) = self.serve_awake.sync(wanted) {
             tracing::info!("{line}");
         }
     }
@@ -341,6 +450,7 @@ pub fn start(app: &AppHandle) {
 pub fn stop(app: &AppHandle) {
     if let Some(power) = app.try_state::<Power>() {
         power.keep_awake.sync(false, false, false);
+        power.serve_awake.sync(None);
     }
 }
 
@@ -478,6 +588,23 @@ mod tests {
         assert_eq!(keep.sync(true, false, true), Some("Letting this computer sleep."));
         assert!(!keep.holding());
         assert_eq!(keep.sync(false, false, false), None);
+    }
+
+    #[test]
+    fn the_serve_activity_follows_the_host_and_the_battery() {
+        assert_eq!(serve_hold(false, true, false), None, "no activity while the host does not serve");
+        assert_eq!(serve_hold(true, false, false), Some(true), "on power: no App Nap and no idle sleep");
+        assert_eq!(serve_hold(true, false, true), Some(false), "on battery: no App Nap, but idle sleep");
+        assert_eq!(serve_hold(true, true, true), Some(true), "on battery when asked");
+        let serve = ServeAwake::default();
+        assert!(serve.sync(Some(true)).is_some());
+        assert_eq!(serve.holding(), Some(true));
+        assert_eq!(serve.sync(Some(true)), None);
+        assert!(serve.sync(Some(false)).is_some());
+        assert_eq!(serve.holding(), Some(false));
+        assert!(serve.sync(None).is_some());
+        assert_eq!(serve.holding(), None);
+        assert_eq!(serve.sync(None), None);
     }
 
     #[derive(Default)]

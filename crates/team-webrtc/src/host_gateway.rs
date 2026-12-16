@@ -279,6 +279,8 @@ impl HostGateway {
             state.renewal_refused = false;
             state.local_api_port = Some(input.local_api_port);
         }
+        // Until the stop, the host must stay reachable, also while the display sleeps.
+        crate::serving(true);
         self.start_signal_home_return_check();
         let gateway = self.clone();
         let work = async move { gateway.signal_connect(&input.host_id, &input.signal_url, &input.ticket).await }.boxed();
@@ -360,6 +362,9 @@ impl HostGateway {
             }
             (host_id, state.connecting.clone(), state.signal_recovery.clone())
         };
+        if host_id.is_some() {
+            crate::serving(false);
+        }
         for task in [connecting, recovery].into_iter().flatten() {
             task.abort.abort();
             let _ = task.done.await;

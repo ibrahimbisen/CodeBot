@@ -31,3 +31,20 @@ pub fn set_app_bridge(bridge: bridge::Bridge) {
 pub fn app_bridge() -> Option<bridge::Bridge> {
     APP_BRIDGE.get().cloned()
 }
+
+/// What the app does when the host starts or stops to serve on its Signal service (the shell keeps the app out of
+/// App Nap and the computer out of idle sleep while the host serves). Not set in a process without the shell.
+type ServingListener = Box<dyn Fn(bool) + Send + Sync>;
+static SERVING_LISTENER: std::sync::OnceLock<ServingListener> = std::sync::OnceLock::new();
+
+/// Sets the serving listener of the app process (once; a second call does nothing).
+pub fn set_serving_listener(listener: impl Fn(bool) + Send + Sync + 'static) {
+    let _ = SERVING_LISTENER.set(Box::new(listener));
+}
+
+/// The host gateway starts (`true`) or stops (`false`) to serve.
+pub(crate) fn serving(on: bool) {
+    if let Some(listener) = SERVING_LISTENER.get() {
+        listener(on);
+    }
+}
