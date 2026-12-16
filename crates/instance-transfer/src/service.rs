@@ -498,6 +498,14 @@ impl InstanceTransfer {
                 }
             }
         }
+        let mut positions: Vec<Value> = Vec::new();
+        for (id, key) in keys {
+            for position in service.routine_flow_positions(id).await.unwrap_or_default() {
+                if let Some(node_key) = file_position_key(field(&position, "nodeKey"), keys, &routine_keys) {
+                    positions.push(json!({ "agentKey": key, "nodeKey": node_key, "x": position["x"], "y": position["y"] }));
+                }
+            }
+        }
         let mut redact = Redaction::new();
         let strings = |value: &Value| -> Vec<String> {
             value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
@@ -581,10 +589,14 @@ impl InstanceTransfer {
                 })
             })
             .collect();
-        Ok(json!({
+        let mut settings = json!({
             "mcpServers": mcp, "customProviders": providers, "customAgents": custom_agents,
             "sidebarSections": sections, "routineFlows": flows, "cleared": redact.cleared(),
-        }))
+        });
+        if !positions.is_empty() {
+            settings["routineFlowPositions"] = Value::Array(positions);
+        }
+        Ok(settings)
     }
 
     fn release(&self, owner: &str) {
@@ -1176,5 +1188,18 @@ impl InstanceTransfer {
 fn drop_file(slot: &Staged) {
     if slot.temporary {
         let _ = std::fs::remove_file(&slot.path);
+    }
+}
+
+fn file_position_key(node_key: &str, keys: &[(String, String)], routine_keys: &HashSet<String>) -> Option<String> {
+    let mut pieces = node_key.split(':');
+    let (kind, id) = (pieces.next().unwrap_or_default(), pieces.next().unwrap_or_default());
+    if id.is_empty() {
+        return None;
+    }
+    match kind {
+        "agent" => keys.iter().find(|(known, _)| known == id).map(|(_, key)| format!("agent:{key}")),
+        "routine" if routine_keys.contains(id) => Some(node_key.to_owned()),
+        _ => None,
     }
 }

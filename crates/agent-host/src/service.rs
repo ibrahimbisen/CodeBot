@@ -191,6 +191,62 @@ impl AgentService for AgentHost {
             .await?)
     }
 
+    async fn connect_routine_flow(&self, input: Value) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { crate::tools::routine_flows::connect_link(&host, &input) }).await?)
+    }
+
+    async fn routine_flow_positions(&self, agent_id: &str) -> Result<Vec<Value>, ServiceError> {
+        let agent_id = agent_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move { crate::tools::routine_flows::positions(&host, &agent_id) }).await?)
+    }
+
+    async fn save_routine_flow_position(&self, input: Value) -> Result<(), ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move { crate::tools::routine_flows::save_position(&host, &input) }).await?)
+    }
+
+    async fn read_transfer_history(&self, agent_id: &str) -> Result<Vec<Value>, ServiceError> {
+        let agent_id = agent_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move { crate::transfer_parts::read_transfer_history(&host, &agent_id) })
+            .await?)
+    }
+
+    async fn resolve_transfer_file(&self, attachment_id: &str) -> Result<Option<Value>, ServiceError> {
+        let attachment_id = attachment_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::transfer_parts::resolve_transfer_file(&host, &attachment_id).await
+        })
+        .await?)
+    }
+
+    async fn import_transfer_history(&self, input: Value, reader_id: &str) -> Result<(), ServiceError> {
+        let reader_id = reader_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::transfer_parts::import_transfer_history(&host, &input, &reader_id).await
+        })
+        .await?)
+    }
+
+    async fn import_routine_runs(&self, agent_id: &str, routine_id: &str, runs: Vec<Value>) -> Result<Vec<String>, ServiceError> {
+        let (agent_id, routine_id) = (agent_id.to_owned(), routine_id.to_owned());
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::transfer_parts::import_routine_runs(&host, "agent", &agent_id, &routine_id, runs)
+        })
+        .await?)
+    }
+
+    async fn import_channel_routine_runs(
+        &self,
+        channel_id: &str,
+        routine_id: &str,
+        runs: Vec<Value>,
+    ) -> Result<Vec<String>, ServiceError> {
+        let (channel_id, routine_id) = (channel_id.to_owned(), routine_id.to_owned());
+        Ok(on_agent_thread(self, move |host| async move {
+            crate::transfer_parts::import_routine_runs(&host, "channel", &channel_id, &routine_id, runs)
+        })
+        .await?)
+    }
+
     /// `(getStatus().providers ?? []).filter(available and not off).map(id)`.
     async fn signed_in_providers(&self) -> Result<Vec<String>, ServiceError> {
         Ok(crate::transfer_parts::signed_in_providers(&self.get_status().await?))

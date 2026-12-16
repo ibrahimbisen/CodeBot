@@ -51,7 +51,7 @@ pub mod messaging;
 mod marketplace;
 mod library;
 mod routines;
-mod routine_flows;
+pub(crate) mod routine_flows;
 pub mod workflows;
 pub mod crm;
 pub mod browser;

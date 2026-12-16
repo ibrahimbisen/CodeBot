@@ -462,3 +462,37 @@ pub(super) fn handle_tool(
     };
     answer(result).map(Some)
 }
+
+pub(crate) fn connect_link(host: &Arc<AgentHost>, input: &Value) -> AgentResult<Value> {
+    match connect(host, input) {
+        Ok(link) => {
+            if let Ok(agents) = agents_of_routine(host, &link.routine_id) {
+                changed(host, &agents);
+            }
+            Ok(json!({
+                "id": link.id, "routineId": link.routine_id, "fromAgentId": link.from, "toAgentId": link.to,
+                "instruction": link.instruction, "createdAt": link.created_at,
+            }))
+        }
+        Err(FlowError::Refused(message)) => Err(AgentError::new(message)),
+        Err(FlowError::Failed(error)) => Err(error),
+    }
+}
+
+pub(crate) fn positions(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Vec<Value>> {
+    let rows = query(host, "fPositions", json!([agent_id]))?;
+    Ok(rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| json!({ "nodeKey": row["node_key"], "x": row["x"], "y": row["y"] }))
+        .collect())
+}
+
+pub(crate) fn save_position(host: &Arc<AgentHost>, input: &Value) -> AgentResult<()> {
+    let agent_id = string(input, "agentId");
+    let now = host.threads().clock.now_iso();
+    query(host, "fSavePosition", json!([agent_id, string(input, "nodeKey"), input["x"], input["y"], now]))?;
+    changed(host, &[agent_id.to_owned()]);
+    Ok(())
+}
