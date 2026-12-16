@@ -1546,6 +1546,22 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
             });
             return;
         }
+        "can_use_tool" if !config.profile_generation && s(request, "tool_name") == Some("AskUserQuestion") => {
+            let inner = inner.clone();
+            let thread_id = thread_id.to_string();
+            let request_id = call.request_id.clone();
+            let input = request.get("input").cloned().unwrap_or(Value::Null);
+            let tool_use_id = request.get("tool_use_id").cloned().unwrap_or(Value::Null);
+            let item_id = tool_use_id.as_str().map(str::to_string).unwrap_or_else(super::new_uuid);
+            tokio::spawn(async move {
+                person_requests(&inner, &thread_id, turn_id.as_deref(), 1);
+                let questions = user_questions(&input);
+                let answer = super::codebot_tools::ask_user(&inner, &thread_id, &request_id, item_id, questions).await;
+                person_requests(&inner, &thread_id, turn_id.as_deref(), -1);
+                query.respond(&request_id, Ok(user_questions_answer(&input, answer.as_ref(), &tool_use_id)));
+            });
+            return;
+        }
         "can_use_tool" => {
             let tool_use_id = request.get("tool_use_id").cloned().unwrap_or(Value::Null);
             let tool = s(request, "tool_name").unwrap_or("").to_string();
@@ -1625,6 +1641,48 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
     query.respond(&call.request_id, answer);
 }
 
+/// `#requestUserInputEffect`: the `AskUserQuestion` input as the questions of a question card.
+fn user_questions(input: &Value) -> Value {
+    let list = input.get("questions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let questions = list.iter().filter(|question| question.is_object()).enumerate().map(|(index, question)| {
+        let mut card = json!({
+            "id": format!("question-{index}"),
+            "header": question.get("header").and_then(Value::as_str).unwrap_or("Question"),
+            "question": question.get("question").and_then(Value::as_str).unwrap_or("Claude needs more information."),
+        });
+        if let Some(options) = question.get("options").filter(|options| options.is_array()) {
+            card["options"] = options.clone();
+        }
+        if question.get("multiSelect") == Some(&Value::Bool(true)) {
+            card["multiSelect"] = json!(true);
+        }
+        card
+    });
+    Value::Array(questions.collect())
+}
+
+/// The permission answer to `AskUserQuestion`: the tool input with the user's answers by question text.
+fn user_questions_answer(input: &Value, result: Option<&Value>, tool_use_id: &Value) -> Value {
+    let Some(result) = result.filter(|result| result.is_object()) else {
+        return json!({
+            "behavior": "deny",
+            "message": "The user did not answer the questions. Wait for the user's next message.",
+            "toolUseID": tool_use_id,
+        });
+    };
+    let note = result.get("note").and_then(Value::as_str).unwrap_or("");
+    let mut answers = Map::new();
+    for card in user_questions(input).as_array().into_iter().flatten() {
+        let id = card["id"].as_str().unwrap_or("");
+        let values = result.get("answers").and_then(|answers| answers.get(id)).and_then(|entry| entry.get("answers")).and_then(Value::as_array);
+        let joined = values.map(|values| values.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+        let text = card["question"].as_str().unwrap_or("").to_string();
+        answers.insert(text, json!(if joined.is_empty() { note } else { joined.as_str() }));
+    }
+    let questions = input.get("questions").cloned().unwrap_or_else(|| json!([]));
+    json!({"behavior": "allow", "updatedInput": {"questions": questions, "answers": answers}, "toolUseID": tool_use_id})
+}
+
 /// `#awaitPerson`: the active turn waits for the user while an approval is open.
 fn person_requests(inner: &Inner, thread_id: &str, turn_id: Option<&str>, change: i64) {
     let mut state = inner.lock();
@@ -1644,7 +1702,7 @@ async fn plan_approval(inner: &Arc<Inner>, thread_id: &str, control_id: &str, re
         object.insert("id".into(), json!("plan"));
         object.insert("isSecret".into(), json!(false));
     }
-    let answer = super::codebot_tools::ask_user(inner, thread_id, control_id, json!([question])).await;
+    let answer = super::codebot_tools::ask_user(inner, thread_id, control_id, super::new_uuid(), json!([question])).await;
     let chosen = answer
         .as_ref()
         .and_then(|answer| answer.get("answers"))
@@ -1708,4 +1766,52 @@ pub(crate) fn close_if_stop_ignored(inner: Arc<Inner>, thread_id: String, serial
             }
         }
     });
+}
+
+#[cfg(test)]
+mod ask_user_question_tests {
+    use super::{user_questions, user_questions_answer};
+    use serde_json::json;
+
+    fn input() -> serde_json::Value {
+        json!({"questions": [
+            {"question": "Which color?", "header": "Color", "options": [{"label": "Red", "description": "r"}, {"label": "Blue", "description": "b"}], "multiSelect": false},
+            {"question": "Which sizes?", "header": "Size", "options": [{"label": "S", "description": "s"}, {"label": "M", "description": "m"}], "multiSelect": true}
+        ]})
+    }
+
+    #[test]
+    fn asks_each_question_on_a_card() {
+        let cards = user_questions(&input());
+        assert_eq!(cards[0]["id"], "question-0");
+        assert_eq!(cards[0]["question"], "Which color?");
+        assert_eq!(cards[0]["options"][1]["label"], "Blue");
+        assert!(cards[0].get("multiSelect").is_none());
+        assert_eq!(cards[1]["id"], "question-1");
+        assert_eq!(cards[1]["multiSelect"], true);
+    }
+
+    #[test]
+    fn gives_claude_the_answers_by_question_text() {
+        let result = json!({"answers": {"question-0": {"answers": ["Blue"]}, "question-1": {"answers": ["S", "M"]}}});
+        let answer = user_questions_answer(&input(), Some(&result), &json!("toolu_1"));
+        assert_eq!(answer["behavior"], "allow");
+        assert_eq!(answer["toolUseID"], "toolu_1");
+        assert_eq!(answer["updatedInput"]["answers"]["Which color?"], "Blue");
+        assert_eq!(answer["updatedInput"]["answers"]["Which sizes?"], "S, M");
+        assert_eq!(answer["updatedInput"]["questions"], input()["questions"]);
+    }
+
+    #[test]
+    fn uses_the_note_for_a_question_without_a_choice() {
+        let result = json!({"answers": {}, "note": "Something else"});
+        let answer = user_questions_answer(&input(), Some(&result), &json!("toolu_1"));
+        assert_eq!(answer["updatedInput"]["answers"]["Which color?"], "Something else");
+    }
+
+    #[test]
+    fn refuses_when_the_card_closed_without_an_answer() {
+        let answer = user_questions_answer(&input(), None, &json!("toolu_1"));
+        assert_eq!(answer["behavior"], "deny");
+    }
 }

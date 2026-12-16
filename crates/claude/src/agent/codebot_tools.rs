@@ -261,7 +261,7 @@ pub(crate) async fn ask_app(inner: &Arc<Inner>, control_id: &str, method: &str, 
     answer.unwrap_or_else(|_| Err((-32000, "The request stopped before the app answered.".into())))
 }
 
-pub(crate) async fn ask_user(inner: &Arc<Inner>, thread_id: &str, control_id: &str, questions: Value) -> Option<Value> {
+pub(crate) async fn ask_user(inner: &Arc<Inner>, thread_id: &str, control_id: &str, item_id: String, questions: Value) -> Option<Value> {
     let id = new_uuid();
     let (sender, receiver) = oneshot::channel();
     let turn_id = {
@@ -274,7 +274,7 @@ pub(crate) async fn ask_user(inner: &Arc<Inner>, thread_id: &str, control_id: &s
     let params = json!({
         "threadId": thread_id,
         "turnId": turn_id,
-        "itemId": new_uuid(),
+        "itemId": item_id,
         "questions": questions,
     });
     let _ = inner.emitter.0.send(AgentEvent::Request { id, method: "item/tool/requestUserInput".into(), params });
