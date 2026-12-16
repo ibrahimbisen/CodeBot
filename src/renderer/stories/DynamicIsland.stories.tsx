@@ -219,7 +219,7 @@ function questionFixture(variant: QuestionVariant): DynamicIslandPromptItem {
     const sourceOptions = [
       { label: "Official data", description: "Use the latest government dataset" },
       { label: "Industry report", description: "Use the detailed paid report" },
-      { label: "Use both", description: "Compare both sources and explain the difference" },
+      { label: "Use both (Recommended)", description: "Compare both sources and explain the difference" },
     ];
     return {
       requestId: "research-multiple-question",
@@ -229,16 +229,17 @@ function questionFixture(variant: QuestionVariant): DynamicIslandPromptItem {
       questions: [
         {
           id: "source",
-          header: "Choose a source",
+          header: "Source",
           question: "Which source should I use for the market-size estimate?",
           isSecret: false,
           options: sourceOptions,
         },
         {
           id: "format",
-          header: "Choose the output format",
+          header: "Format",
           question: "How should I present the final comparison?",
           isSecret: false,
+          multiSelect: true,
           options: [
             { label: "Short summary", description: "Lead with the main conclusion" },
             { label: "Comparison table", description: "Show the differences side by side" },

@@ -271,6 +271,7 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
                         variant="ghost"
                         class="island-board-row island-board-attention-head"
                         data-open={open() ? "true" : undefined}
+                        data-mode={entry().mode}
                         aria-expanded={open() ? "true" : "false"}
                         onClick={() =>
                           open() ? openChat(entry()) : setChosenRequest(islandBoardAttentionKey(entry()))

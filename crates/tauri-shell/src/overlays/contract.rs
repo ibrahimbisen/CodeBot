@@ -313,9 +313,13 @@ fn island_answers(value: &Value) -> bool {
         if question.is_empty() || js_len(question) > IDENTIFIER_LIMIT {
             return false;
         }
-        let Some([answer]) = answers.as_array().map(Vec::as_slice) else { return false };
-        let Some(text) = short(answer, DIRECT_MESSAGE_TEXT_LIMIT) else { return false };
-        total += js_len(text);
+        let Some(answers) = answers.as_array().filter(|answers| !answers.is_empty() && answers.len() <= PROMPT_ANSWERS_PER_QUESTION) else {
+            return false;
+        };
+        for answer in answers {
+            let Some(text) = short(answer, DIRECT_MESSAGE_TEXT_LIMIT) else { return false };
+            total += js_len(text);
+        }
     }
     total <= PROMPT_ANSWERS_TOTAL_LIMIT
 }
@@ -743,7 +747,8 @@ mod tests {
         assert_eq!(approval.unwrap().critical_key(), "respond-approval\u{0}local\u{0}a1\u{0}7");
         assert!(island_action(&with(json!({ "type": "respond-approval", "requestId": 7.5, "decision": "accept" }))).is_err());
         assert!(island_action(&with(json!({ "type": "answer-prompt", "requestId": "r", "answers": { "q": ["a"] } }))).is_ok());
-        assert!(island_action(&with(json!({ "type": "answer-prompt", "requestId": "r", "answers": { "q": ["a", "b"] } }))).is_err());
+        assert!(island_action(&with(json!({ "type": "answer-prompt", "requestId": "r", "answers": { "q": ["a", "b"] } }))).is_ok());
+        assert!(island_action(&with(json!({ "type": "answer-prompt", "requestId": "r", "answers": { "q": [] } }))).is_err());
         assert!(island_action(&with(json!({ "type": "answer-prompt", "requestId": "r", "answers": {} }))).is_err());
         assert!(!island_action(&with(json!({ "type": "open-agent" }))).unwrap().critical());
         assert!(island_action(&with(json!({ "type": "dance" }))).is_err());

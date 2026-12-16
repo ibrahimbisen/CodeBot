@@ -523,6 +523,9 @@ fn normalize_questions(questions: Option<&Value>, text: &IslandText) -> Vec<Valu
                     .collect::<Vec<_>>()
             });
             entry.insert("options".into(), options.map_or(Value::Null, Value::from));
+            if question.get("multiSelect") == Some(&Value::Bool(true)) {
+                entry.insert("multiSelect".into(), Value::Bool(true));
+            }
             Value::Object(entry)
         })
         .collect()

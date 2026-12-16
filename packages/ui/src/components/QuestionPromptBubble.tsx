@@ -4,12 +4,13 @@ import {
   type AgentPromptResolution,
   MCP_ELICITATION_DECISION_QUESTION_ID,
 } from "@codebot/contracts/ipc";
-import { Bubble, BubbleContent, Button, Kbd, Questionnaire, Spinner, X } from "@codebot/ui";
+import { Badge, Bubble, BubbleContent, Button, Kbd, Questionnaire, Spinner, X } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { prefersReducedMotion } from "@codebot/ui/utils";
-import { createStore, For, onCleanup, onSettled, Show, untrack } from "solid-js";
+import { createStore, createUniqueId, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import { MarkdownInlineText, markdownPlainText } from "../features/conversation/MarkdownMessageText";
 import { isSendShortcutKey, type SendShortcut, sendShortcutAriaKey } from "../features/conversation/send-shortcut";
+import { GrowingTextarea, questionOptionLabel } from "./GrowingTextarea";
 
 export interface QuestionPromptComposerAnswer {
   available: () => boolean;
@@ -323,16 +324,13 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
     } else if (optionIndex === options.length) {
       event.preventDefault();
       event.currentTarget instanceof HTMLElement &&
-        event.currentTarget.querySelector<HTMLInputElement>(".question-prompt-custom-input")?.focus();
+        event.currentTarget.querySelector<HTMLElement>(".question-prompt-custom-input")?.focus();
     }
   }
 
   function handleCustomKey(event: KeyboardEvent, question: AgentPromptQuestion, page: number): void {
     if (event.isComposing || event.keyCode === 229) return;
-    const sendShortcut = props.sendShortcut ?? "enter";
-    if (sendShortcut === "enter") {
-      if (event.key !== "Enter") return;
-    } else if (!isSendShortcutKey(event, sendShortcut)) return;
+    if (!isSendShortcutKey(event, props.sendShortcut ?? "enter")) return;
     event.preventDefault();
     if (answerOf(question).length > 0) goOn(page);
   }
@@ -342,11 +340,18 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
     return state.picks[question.id]?.includes(label) ?? false;
   }
 
+  const showHeader = (question: AgentPromptQuestion) =>
+    question.header.trim() !== "" && question.header !== question.question;
+
+  const customAnswerLabel = (question: AgentPromptQuestion) =>
+    t("prompt.question.customAnswerFor", { question: markdownPlainText(question.question) });
+
   const detail = (question: AgentPromptQuestion) =>
     question.detail ?? (question.multiSelect ? t("prompt.question.chooseAll") : undefined);
 
   function QuestionPage(pageProps: { question: AgentPromptQuestion; page: number }) {
     const question = () => pageProps.question;
+    const customAnswerId = createUniqueId();
     return (
       <section
         class="question-prompt-page"
@@ -357,6 +362,11 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
         onKeyDown={(event) => handleShortcut(event, question(), pageProps.page)}
       >
         <header class="question-prompt-header">
+          <Show when={showHeader(question())}>
+            <Badge variant="secondary" class="question-prompt-chip">
+              {question().header}
+            </Badge>
+          </Show>
           <Questionnaire.Title class="question-prompt-title">
             <QuestionText question={question().question} onOpenLink={props.onOpenLink} />
           </Questionnaire.Title>
@@ -384,7 +394,14 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
                   {optionLetter(optionIndex())}
                 </Kbd>
                 <span class="question-prompt-option-text">
-                  <span class="question-prompt-option-label">{option.label}</span>
+                  <span class="question-prompt-option-label">
+                    <span>{questionOptionLabel(option.label).text}</span>
+                    <Show when={questionOptionLabel(option.label).recommended}>
+                      <Badge variant="success-light" class="question-prompt-recommended">
+                        {t("prompt.question.recommended")}
+                      </Badge>
+                    </Show>
+                  </span>
                   <Show when={option.description}>
                     <span class="question-prompt-option-description">{option.description}</span>
                   </Show>
@@ -393,26 +410,44 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
             )}
           </For>
           <label
+            for={customAnswerId}
             class="question-prompt-option question-prompt-custom"
             data-checked={state.drafts[question().id]?.trim() ? "" : undefined}
           >
             <Kbd class="question-prompt-letter" aria-hidden="true">
               {optionLetter(question().options?.length ?? 0)}
             </Kbd>
-            <Questionnaire.Input
-              class="question-prompt-custom-input"
-              type={question().isSecret ? "password" : "text"}
-              value={state.drafts[question().id] ?? ""}
-              placeholder={
-                question().isSecret ? t("prompt.question.privatePlaceholder") : t("prompt.question.somethingElse")
+            <Show
+              when={!question().isSecret}
+              fallback={
+                <Questionnaire.Input
+                  id={customAnswerId}
+                  class="question-prompt-custom-input"
+                  type="password"
+                  value={state.drafts[question().id] ?? ""}
+                  placeholder={t("prompt.question.privatePlaceholder")}
+                  aria-label={customAnswerLabel(question())}
+                  aria-keyshortcuts={sendShortcutAriaKey(props.sendShortcut ?? "enter")}
+                  maxlength={INPUT_LIMITS.promptAnswerText}
+                  disabled={busy()}
+                  onValueChange={(value) => type(question(), value)}
+                  onKeyDown={(event) => handleCustomKey(event, question(), pageProps.page)}
+                />
               }
-              aria-label={t("prompt.question.customAnswerFor", { question: markdownPlainText(question().question) })}
-              aria-keyshortcuts={sendShortcutAriaKey(props.sendShortcut ?? "enter")}
-              maxlength={INPUT_LIMITS.promptAnswerText}
-              disabled={busy()}
-              onValueChange={(value) => type(question(), value)}
-              onKeyDown={(event) => handleCustomKey(event, question(), pageProps.page)}
-            />
+            >
+              <GrowingTextarea
+                id={customAnswerId}
+                class="question-prompt-custom-input"
+                value={state.drafts[question().id] ?? ""}
+                placeholder={t("prompt.question.somethingElse")}
+                aria-label={customAnswerLabel(question())}
+                aria-keyshortcuts={sendShortcutAriaKey(props.sendShortcut ?? "enter")}
+                maxlength={INPUT_LIMITS.promptAnswerText}
+                disabled={busy()}
+                onValueChange={(value) => type(question(), value)}
+                onKeyDown={(event) => handleCustomKey(event, question(), pageProps.page)}
+              />
+            </Show>
           </label>
         </Questionnaire.Choices>
       </section>

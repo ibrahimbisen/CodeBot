@@ -14,6 +14,7 @@ export const messages = defineMessages("prompt", {
   "prompt.question.skip": "Skip",
   "prompt.question.chooseAll": "Choose all that apply.",
   "prompt.question.somethingElse": "Something else",
+  "prompt.question.recommended": "Recommended",
   "prompt.question.emptyTitle": "No questions are waiting.",
   "prompt.question.emptyBody": "The agent will continue when it needs another decision.",
   "prompt.approval.answerFailed": "Could not answer this approval. Try again.",

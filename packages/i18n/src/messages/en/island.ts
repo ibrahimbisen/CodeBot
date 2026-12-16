@@ -66,6 +66,7 @@ export const messages = defineMessages("island", {
   "island.question.defaultHeader": "Question from your agent",
   "island.question.defaultText": "Open CodeBot to answer this question.",
   "island.question.optionFallback": "Option {number}",
+  "island.question.send": "Send answers",
   "island.task.working": "Working on your request",
   "island.task.subagents": { one: "{count} subagent running", other: "{count} subagents running" },
   "island.board.label": "Agent status",

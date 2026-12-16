@@ -422,6 +422,7 @@ function normalizeQuestions(questions: PromptEvent["questions"], text: DynamicIs
           description: normalizeRequired(option.description, displayLabel, INPUT_LIMITS.promptOptionDescription),
         };
       }) ?? null,
+    ...(question.multiSelect ? { multiSelect: true } : {}),
   }));
 }
 
