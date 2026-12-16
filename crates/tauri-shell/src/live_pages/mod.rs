@@ -316,9 +316,14 @@ impl NativeViews for TauriViews {
             })
             .on_permission_request(|_webview, _kind| PermissionResponse::Deny);
         let page = Arc::new(Page { label: label.clone(), kind, events });
-        registry().pages.insert(host.clone(), page);
+        let previous = registry().pages.insert(host.clone(), page);
         let Ok(webview) = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)) else {
-            registry().pages.remove(&host);
+            // The label is in use, so an older page of this host still lives: keep its entry.
+            let mut registry = registry();
+            match previous {
+                Some(old) => registry.pages.insert(host.clone(), old),
+                None => registry.pages.remove(&host),
+            };
             return None;
         };
         let _ = webview.hide();

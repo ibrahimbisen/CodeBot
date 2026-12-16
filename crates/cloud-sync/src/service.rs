@@ -12,6 +12,8 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// Most poll errors in a row before the sign-in ends (waits grow 4, 8, 16, 32, 32 s).
+const POLL_MAX_FAILURES: u32 = 5;
 
 pub type Listener = Arc<dyn Fn(&Value) + Send + Sync>;
 pub type SignOutHook = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
@@ -271,6 +273,7 @@ impl CloudSync {
 
     async fn poll_until_done(&self, pending: &Pending, login: &Login) -> Result<(), Failure> {
         self.effects.get().open_link(&login.login_url).await.map_err(Failure)?;
+        let mut failures: u32 = 0;
         while self.is_pending(pending) {
             if js::now_ms() >= login.expires_at {
                 return Err(Failure::text(texts::CLOUD_SYNC_SIGN_IN_EXPIRED));
@@ -279,7 +282,24 @@ impl CloudSync {
             if !self.is_pending(pending) {
                 return Ok(());
             }
-            let Some(credentials) = login::poll_login(self.fetch.as_ref(), login, &pending.cancel).await? else {
+            let polled = match login::poll_login(self.fetch.as_ref(), login, &pending.cancel).await {
+                Ok(polled) => polled,
+                Err(failure) => {
+                    if !self.is_pending(pending) {
+                        return Ok(());
+                    }
+                    // One network error or 5xx does not end the sign-in: retry with a growing wait.
+                    // The sign-in still ends at `login.expires_at`.
+                    failures += 1;
+                    if failures > POLL_MAX_FAILURES {
+                        return Err(failure);
+                    }
+                    tokio::time::sleep(POLL_INTERVAL * (1u32 << failures.min(4))).await;
+                    continue;
+                }
+            };
+            failures = 0;
+            let Some(credentials) = polled else {
                 continue;
             };
             self.secret(&credentials.app_password);

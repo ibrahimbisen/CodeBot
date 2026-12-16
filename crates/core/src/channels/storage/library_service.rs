@@ -194,7 +194,12 @@ impl Service {
                 other => other.cloned(),
             }
         };
-        Ok(self.store.mutate(action, &Context { agent_ids: &agent_ids, file_agent: &file_agent })?)
+        let changed = self.store.mutate(action, &Context { agent_ids: &agent_ids, file_agent: &file_agent })?;
+        // `notifyLibraryFoldersChanged()`: other windows, phones and agents load the folders again.
+        if changed != snapshot {
+            self.services.agents().emit_event(serde_json::json!({ "type": "library-folders-changed" }), None);
+        }
+        Ok(changed)
     }
 
     /// `removeAgent(agentId)`.

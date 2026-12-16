@@ -368,6 +368,8 @@ pub struct UsageState {
     /// `#ownResetCredits`: the usage resets that the provider's own sign-in may use (`None`: the provider gave no
     /// number).
     own_reset_credits: HashMap<String, Option<f64>>,
+    /// `#creditsAvailable`: the last `creditsAvailable` of each provider, to send `usage-credits-changed` on a change.
+    credits_available: HashMap<String, Value>,
 }
 
 /// `USAGE_RESET_PROVIDERS`.
@@ -470,6 +472,15 @@ impl ProviderRuntime {
         state.last.insert(provider.to_string(), kept);
     }
 
+    /// `#noteCredits(client, limit)`: a change of `creditsAvailable` sends `usage-credits-changed`.
+    fn note_credits(&self, provider: &str, limit: Option<&Value>) {
+        let Some(available) = limit.and_then(|limit| limit.get("creditsAvailable")).filter(|value| !value.is_null()) else { return };
+        let changed = lock(&self.usage).credits_available.insert(provider.to_string(), available.clone()).as_ref() != Some(available);
+        if changed {
+            self.sink.emit(json!({ "type": "usage-credits-changed" }));
+        }
+    }
+
     /// `#forgetUsage(provider)`.
     pub(super) fn forget_usage(&self, provider: &str) {
         self.usage_gate(provider).reset();
@@ -548,6 +559,7 @@ impl ProviderRuntime {
             lock(&self.usage).own_reset_credits.insert(provider.to_string(), available);
         }
         let usage = normalize_account_usage(&rate_limits, if provider == "codex" { model } else { None });
+        self.note_credits(provider, usage["limits"].as_array().and_then(|limits| limits.iter().find(|limit| limit["id"] == provider)));
         if current && model.map(str::to_string) == default_usage_model(provider) {
             self.keep_usage(provider, &usage);
             self.usage_gate(provider).succeeded();
@@ -799,6 +811,7 @@ impl ProviderRuntime {
             provider.clone()
         };
         let Some(pushed) = pushed_usage_limit(&provider, params) else { return };
+        let mut noted = None;
         let limits = {
             let mut usage = lock(&self.usage);
             let kept = usage.last.get(&provider).cloned();
@@ -817,6 +830,7 @@ impl ProviderRuntime {
             usage.read_failed.remove(&provider);
             usage.sign_in_needed.remove(&provider);
             usage.last.insert(provider.clone(), Value::Object(limit));
+            noted = usage.last.get(&provider).cloned();
             let state = self.state();
             let shown = |item: &str| !usage.unreported.contains(item) && (state.has_client(item) || state.released.contains(item));
             let order = |id: &str| crate::providers::model_choice::PICKER_PROVIDERS.iter().position(|picker| picker == &id).unwrap_or(usize::MAX);
@@ -826,6 +840,7 @@ impl ProviderRuntime {
             failed.sort_by_key(|item| order(item));
             kept.into_iter().map(|(_, limit)| limit.clone()).chain(failed.into_iter().map(|item| read_failed_limit(item, usage.sign_in_needed.contains(item)))).collect::<Vec<_>>()
         };
+        self.note_credits(&provider, noted.as_ref());
         self.sink.emit(json!({ "type": "usage-changed", "usage": { "limits": limits } }));
     }
 
