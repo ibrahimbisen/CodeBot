@@ -124,6 +124,13 @@ const ServerSelection = createSimpleContext({
       setSkillsMarketplaceOpen(false);
     }
 
+    /** A failed switch (an offline computer) tells the user; a click must not do nothing. */
+    function reportNotificationFailed(): void {
+      actionToast.error(currentText().t("server.select.openNotificationFailed"), {
+        report: { operation: "team", source: "action", cause_code: "unknown" },
+      });
+    }
+
     async function openNotifiedAgent(event: NotificationOpenedEvent): Promise<void> {
       const onServer = servers().find((server) => server.active)?.id === event.serverId;
       if (!onServer && !(await selectServer(event.serverId, false))) return;
@@ -137,7 +144,7 @@ const ServerSelection = createSimpleContext({
 
     onSettled(() =>
       serversPort().notifications.onOpened((event) => {
-        void openNotifiedAgent(event).catch(() => undefined);
+        void openNotifiedAgent(event).catch(reportNotificationFailed);
       }),
     );
 
@@ -149,7 +156,7 @@ const ServerSelection = createSimpleContext({
 
     onSettled(() =>
       serversPort().notifications.onWorkflowOpened((event) => {
-        void openNotifiedWorkflow(event).catch(() => undefined);
+        void openNotifiedWorkflow(event).catch(reportNotificationFailed);
       }),
     );
 
@@ -158,7 +165,7 @@ const ServerSelection = createSimpleContext({
         activeServer: () => servers().find((server) => server.active),
         workflowsOnScreen: () => windowPage.page() === "workflows",
         agentName: (agentId) => agentList().find((agent) => agent.id === agentId)?.name,
-        open: (workflow) => void openNotifiedWorkflow(workflow).catch(() => undefined),
+        open: (workflow) => void openNotifiedWorkflow(workflow).catch(reportNotificationFailed),
       });
 
     async function joinServer(input: { inviteUrl: string }): Promise<void> {

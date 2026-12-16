@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use super::text;
 
@@ -79,9 +79,8 @@ impl Tray {
         self.change(app, |state| state.hidden_while_working = hidden);
     }
 
-    /// `setRemoteControl`: the names of the members who control this computer. The remote desktop host service calls
-    /// it; the Tauri shell has no such service yet.
-    #[allow(dead_code)]
+    /// `setRemoteControl`: the names of the members who control this computer. The `remoteControlChanged` host event
+    /// calls it ([`watch_remote_control`]).
     pub fn set_remote_control(&self, app: &AppHandle, names: Vec<String>) {
         self.change(app, |state| state.remote_control = names);
     }
@@ -124,6 +123,28 @@ fn update(app: &AppHandle, state: &State) {
     if let Err(error) = create(app, menu, tooltip) {
         tracing::warn!(%error, "the tray icon could not be made");
     }
+}
+
+/// `host.on("remoteControlChanged", ...)`: the tray follows the members who control this computer.
+pub fn watch_remote_control(app: &AppHandle) {
+    let Some(core) = app.try_state::<std::sync::Arc<crate::core::Core>>() else { return };
+    let handle = app.clone();
+    core.app_services()
+        .host_events()
+        .subscribe(move |name, args| {
+            if name != "remoteControlChanged" {
+                return;
+            }
+            let names: Vec<String> = args
+                .get(0)
+                .and_then(|names| names.as_array())
+                .map(|names| names.iter().filter_map(|name| name.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            if let Some(started) = handle.try_state::<super::Started>() {
+                started.tray.set_remote_control(&handle, names);
+            }
+        })
+        .keep();
 }
 
 fn build_menu(app: &AppHandle, lines: &[Line]) -> tauri::Result<Menu<tauri::Wry>> {

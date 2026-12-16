@@ -295,6 +295,8 @@ enum Control {
 struct Session {
     snapshot: Map<String, Value>,
     member_id: String,
+    /// The name of the member, for the tray ("Ada controls this computer").
+    member_name: String,
     team_session_id: String,
     grant_hash: [u8; 32],
     grant_used: bool,
@@ -501,6 +503,13 @@ impl RemoteScreenGateway {
             Session {
                 snapshot: stored,
                 member_id: member.id.clone(),
+                member_name: member
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&member.username)
+                    .to_string(),
                 team_session_id: team_session_id.to_string(),
                 grant_hash: sha(&grant),
                 grant_used: false,
@@ -625,6 +634,20 @@ impl RemoteScreenGateway {
         found
     }
 
+    /// `remoteControlChanged`: the names of the members whose viewer is connected, in the order they connected.
+    fn publish_control(&self) {
+        let mut live: Vec<(u64, String)> = self
+            .sessions()
+            .values()
+            .filter_map(|session| session.live.as_ref().map(|(number, _)| (*number, session.member_name.clone())))
+            .collect();
+        live.sort();
+        let names: Vec<String> = live.into_iter().map(|(_, name)| name).collect();
+        if let Some(host) = self.host.get().and_then(std::sync::Weak::upgrade) {
+            host.publish_remote_control(&names);
+        }
+    }
+
     fn close_where(&self, test: impl Fn(&str, &Session) -> bool, reason: &str) {
         let removed: Vec<(String, Session)> = {
             let mut sessions = self.sessions();
@@ -642,6 +665,7 @@ impl RemoteScreenGateway {
                 let _ = control.send(Control::Close(4000, reason.to_string()));
             }
         }
+        self.publish_control();
     }
 
     /// `#viewerAuthorized`: the WebRTC session of the member, or the viewer cookie of the session.
@@ -748,6 +772,7 @@ impl RemoteScreenGateway {
                 let _ = old.send(Control::Close(4409, "viewer replaced".into()));
             }
         }
+        self.publish_control();
         let sender = socket.sender.clone();
         let acks = Arc::new(Acks::default());
         let keys = Arc::new(tokio::sync::Notify::new());
@@ -821,6 +846,8 @@ impl RemoteScreenGateway {
                 session.live = None;
                 session.snapshot.insert("phase".into(), Value::String("disconnecting".into()));
             }
+            drop(sessions);
+            self.publish_control();
         }
     }
 }

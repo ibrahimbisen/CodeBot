@@ -402,6 +402,11 @@ impl HostService {
         self.services.host_events().publish("changed", &json!([status]));
     }
 
+    /// `emit("remoteControlChanged", names)`: the members who control this computer now (the tray shows them).
+    pub(crate) fn publish_remote_control(&self, names: &[String]) {
+        self.services.host_events().publish("remoteControlChanged", &json!([names]));
+    }
+
     /// `#setStatus(patch)`.
     fn set_status(&self, patch: StatusPatch) {
         self.state().status.apply(patch);

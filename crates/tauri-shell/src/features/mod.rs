@@ -308,6 +308,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     // `forwardAgentEvent` -> `notifyAgentEvent`: a reply notifies when the app is not focused.
     agent_replies::start(app);
     working::start(app);
+    tray::watch_remote_control(app);
     #[cfg(target_os = "macos")]
     keys::install(app);
     power::start(app);

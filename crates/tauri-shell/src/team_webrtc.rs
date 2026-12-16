@@ -75,12 +75,22 @@ pub fn bridge(app: &AppHandle) -> Option<Bridge> {
     app.try_state::<TeamWebRtc>()?.bridge.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
-/// Quit (Electron's teardown `teamWebRtcBridge.stop()`): stops the bridge, at most 5 s.
+/// How long a quit waits for the bridge to stop. The stop waits for the hidden page to answer `Close`; at exit the
+/// page is often already gone, and the answer never comes.
+const SHUTDOWN_WAIT: Duration = Duration::from_millis(1500);
+
+/// Quit (Electron's teardown `teamWebRtcBridge.stop()`): stops the bridge, at most 1.5 s. The stop runs as a task of
+/// the runtime and the quit waits on a thread channel, so the wait ends even when the stop never polls its timer.
 pub fn shutdown(app: &AppHandle) {
     let Some(bridge) = bridge(app) else { return };
-    let _ = tauri::async_runtime::block_on(async move {
-        tokio::time::timeout(Duration::from_secs(5), bridge.stop()).await
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    tauri::async_runtime::spawn(async move {
+        let _ = bridge.stop().await;
+        let _ = done.send(());
     });
+    if finished.recv_timeout(SHUTDOWN_WAIT).is_err() {
+        tracing::warn!("The Team WebRTC bridge did not stop in {} ms. The quit goes on.", SHUTDOWN_WAIT.as_millis());
+    }
 }
 
 /// Relay only in development with `CODEBOT_DEV_ICE_TRANSPORT_POLICY=relay` (`application-services.ts`).

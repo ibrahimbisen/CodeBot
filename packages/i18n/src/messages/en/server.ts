@@ -164,6 +164,7 @@ export const messages = defineMessages("server", {
   "server.rail.showFailed": "Could not show {name}",
   "server.select.failedTitle": "Could not select the server",
   "server.select.failedDescription": "Could not switch servers. Try again.",
+  "server.select.openNotificationFailed": "Could not switch to that computer. Open it from the server list.",
   "server.select.openAgentFailed": "Could not open {name}. Find it in the sidebar.",
   "server.settings.unavailable": "This server is not available.",
   "server.settings.identityRefreshFailed": "The server identity could not refresh.",
