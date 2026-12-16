@@ -28,7 +28,7 @@
   color: var(--codebot-text-primary);
 }
 
-.sidebar-agent-item:hover > .sidebar-threads-toggle,
+.sidebar-agent-item:hover:not(:has(.sidebar-thread-agents:hover)) > .sidebar-threads-toggle,
 .sidebar-threads-toggle:focus-visible,
 .sidebar-threads-toggle[data-open] {
   opacity: 1;
@@ -39,21 +39,22 @@
 }
 
 .sidebar-agent-item:has(> .sidebar-threads-toggle):is(
-    :hover,
+    :hover:not(:has(.sidebar-thread-agents:hover)),
     :has(> .sidebar-threads-toggle:focus-visible),
     :has(> .sidebar-threads-toggle[data-open])
   )
-  :is(.agent-row-time, .agent-row-wait-chip) {
+  :is(.agent-row-time, .agent-row-wait-chip):not(.sidebar-thread-agents *) {
   visibility: hidden;
 }
 
-.sidebar-agent-item:has(.sidebar-threads[data-open] [aria-current]) .agent-row-active {
+.sidebar-agent-item:has(.sidebar-threads[data-open] [aria-current]) .agent-row-active:not(.sidebar-thread-agent-row) {
   --agent-avatar-outline: var(--codebot-bg-sidebar, transparent);
 
   background: transparent;
 }
 
-.sidebar-agent-item:has(.sidebar-threads[data-open] [aria-current]) .agent-row-active:hover {
+.sidebar-agent-item:has(.sidebar-threads[data-open] [aria-current])
+  .agent-row-active:not(.sidebar-thread-agent-row):hover {
   background: var(--codebot-hover);
 }
 
@@ -253,4 +254,40 @@
   .sidebar-thread-more-icon {
     transition: transform var(--codebot-duration-slow) var(--codebot-ease-out);
   }
+}
+
+/* Open thread tabs, shown as agent rows after the agent row. */
+.sidebar-thread-agents {
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-thread-agent-badge {
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: -4px;
+  top: -3px;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--codebot-bg-sidebar);
+  border-radius: var(--codebot-radius-pill);
+  background: var(--codebot-bg-surface-raised);
+  color: var(--codebot-text-muted);
+  pointer-events: none;
+}
+
+.sidebar-thread-agent-badge svg {
+  width: 9px;
+  height: 9px;
+}
+
+.sidebar-thread-agent-row[data-renaming] {
+  cursor: default;
+}
+
+.sidebar-thread-agent-rename {
+  width: 100%;
 }

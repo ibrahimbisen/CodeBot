@@ -43,5 +43,18 @@ export function sidebarAgentThreads(input: SidebarAgentThreadsInput): SidebarAge
     onNew: input.onNew,
     onArchive: (agentId, threadId) => void tabs.archive(agentId, threadId),
     onDelete: editable ? (agentId, threadId) => void tabs.remove(agentId, threadId) : undefined,
+    tabs: (agentId) => {
+      const list = tasks.snapshot(agentId)?.tasks;
+      if (!list) return [];
+      const waits = input.waits();
+      const byId = new Map(list.map((task) => [task.id, task]));
+      return tabs.openIds(agentId).flatMap((id) => {
+        const task = byId.get(id);
+        return task ? [sideThreadItem(task, taskWaitsFor(task, waits), tasks.unreadCount(task))] : [];
+      });
+    },
+    tabsPending: (agentId) => !tasks.snapshot(agentId) && tabs.hasStoredOpen(agentId),
+    onCloseTab: (agentId, threadId) => tabs.close(agentId, threadId),
+    onRename: editable ? (agentId, threadId, title) => void tabs.rename(agentId, threadId, title) : undefined,
   };
 }

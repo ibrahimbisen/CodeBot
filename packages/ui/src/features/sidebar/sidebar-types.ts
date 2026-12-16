@@ -169,6 +169,12 @@ export interface SidebarAgentThreads {
   onNew?: ((agentId: string) => void) | undefined;
   onArchive?: ((agentId: string, threadId: string) => void) | undefined;
   onDelete?: ((agentId: string, threadId: string) => void) | undefined;
+  /** The open thread tabs of the agent, shown as rows after the agent row. */
+  tabs?: ((agentId: string) => readonly ThreadItem[]) | undefined;
+  /** True when the agent has saved open tabs, but its threads are not loaded yet. */
+  tabsPending?: ((agentId: string) => boolean) | undefined;
+  onCloseTab?: ((agentId: string, threadId: string) => void) | undefined;
+  onRename?: ((agentId: string, threadId: string, title: string) => void) | undefined;
 }
 
 export interface SidebarChatHistory {

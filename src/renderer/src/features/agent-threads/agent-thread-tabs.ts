@@ -54,6 +54,7 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
   const keptSideIds = (agentId: string): string[] =>
     tasks.snapshot(agentId) ? sideIds(agentId) : storedTabs(agentId).side.filter((id) => !hidden().has(id));
   const hasDraft = (agentId: string) => drafts().has(agentId);
+  const hasStoredOpen = (agentId: string): boolean => storedTabs(agentId).open.length > 0;
   const tabOrder = (agentId: string): string[] => [
     MAIN_THREAD_ID,
     ...openIds(agentId),
@@ -442,6 +443,7 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
 
   return {
     openIds,
+    hasStoredOpen,
     sideIds,
     hasDraft,
     activeId,
