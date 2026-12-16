@@ -123,7 +123,6 @@ pub const GROUPS: &[&Group] = &[
     &computer_use::GROUP,
     &mac_automation::GROUP,
     &background_processes::GROUP,
-    &leftover::GROUP,
     &slash_commands::GROUP,
     &skills::GROUP,
     &custom_providers::GROUP,
@@ -148,6 +147,8 @@ pub const GROUPS: &[&Group] = &[
     &agent_templates::GROUP,
     &auth::GROUP,
     &agent::GROUP,
+    // After `agent`: its first check reads the usage from the agent service, which `agent` installs.
+    &leftover::GROUP,
     &agent_memories::GROUP,
     &shared_tables::GROUP,
     &agent_routines::GROUP,

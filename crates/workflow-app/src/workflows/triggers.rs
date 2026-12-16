@@ -26,7 +26,19 @@ impl WorkflowTriggers {
         let zone = due["timezone"].as_str().filter(|zone| !zone.is_empty()).map_or_else(|| workflows.zone(), str::to_owned);
         let once = due["schedule"]["kind"] == "once";
         let occurrence = match parse_js_date(&due_at) {
-            Some(from) if !once => collapse_missed(&due["schedule"], &zone, from, now_ms).ok(),
+            Some(from) if !once => match collapse_missed(&due["schedule"], &zone, from, now_ms) {
+                Ok(next) => Some(next),
+                Err(error) => {
+                    tracing::warn!(workflow_id = %due["workflowId"].as_str().unwrap_or_default(), timezone = %zone,
+                        cause = ?error, "The next time of a workflow schedule could not be computed; the schedule ends.");
+                    None
+                }
+            },
+            None if !once => {
+                tracing::warn!(workflow_id = %due["workflowId"].as_str().unwrap_or_default(), due_at = %due_at,
+                    "The due time of a workflow schedule could not be read; the schedule ends.");
+                None
+            }
             _ => None,
         };
         workflows.with_store(db, |store| match occurrence {
