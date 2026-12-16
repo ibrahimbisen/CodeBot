@@ -332,13 +332,36 @@ fn hide_windows_for_quit(app: &AppHandle) {
     }
 }
 
+/// What an exit request (`RunEvent::ExitRequested`) does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitRequest {
+    /// macOS, the last window closed and no quit started: the app keeps running.
+    Stay,
+    /// The last window closed and the app quits (Windows and Linux, or a quit that already started).
+    LastWindowClosed,
+    /// An exit with a code (a quit, an update, a restart): the app quits.
+    Quit,
+}
+
+/// The decision of an exit request. `code` is Tauri's exit code (`None`: the last window closed). Only the code, the
+/// system and the quit flag count: the menu bar mode and the quit guard do not, so an update relaunch (`quit` sets
+/// the flag, then exits with code 0) always quits.
+pub fn exit_request(code: Option<i32>, macos: bool, quitting: bool) -> ExitRequest {
+    match code {
+        None if macos && !quitting => ExitRequest::Stay,
+        None => ExitRequest::LastWindowClosed,
+        Some(_) => ExitRequest::Quit,
+    }
+}
+
 /// `RunEvent::ExitRequested`: true when the exit must not happen. Without a code the last window has closed: macOS
 /// keeps running (`window-all-closed` quits only elsewhere). Any other exit is the quit.
 pub fn on_exit_requested(app: &AppHandle, code: Option<i32>) -> bool {
-    if code.is_none() && cfg!(target_os = "macos") && !quitting(app) {
+    let decision = exit_request(code, cfg!(target_os = "macos"), quitting(app));
+    if decision == ExitRequest::Stay {
         return true;
     }
-    if code.is_none() {
+    if decision == ExitRequest::LastWindowClosed {
         tracing::info!(reason = "window_all_closed", "quit");
         // Electron: the main window's `closed` quits Windows and Linux (`recordExit("main_window_closed")`).
         record_exit("main_window_closed");
@@ -618,6 +641,29 @@ mod tests {
         assert_eq!(close_action(false, false, false, true, 2), CloseAction::Close, "after Quit in the question");
         assert_eq!(close_action(false, true, false, false, 2), CloseAction::Hide, "the background run hides");
         assert_eq!(close_action(false, true, true, false, 2), CloseAction::Close);
+    }
+
+    /// The Restart of an update: `relaunch_after_update` sets the quit flag, then exits with code 0. The exit goes on
+    /// with the menu bar mode on, with agents at work and with Velm running. The quit guard asks only for ⌘Q
+    /// (`confirm_quit_from_shortcut`); the update quit calls `quit` directly.
+    #[test]
+    fn an_update_relaunch_always_quits() {
+        for macos in [true, false] {
+            assert_eq!(exit_request(Some(0), macos, true), ExitRequest::Quit);
+            assert_eq!(exit_request(Some(0), macos, false), ExitRequest::Quit);
+            assert_eq!(exit_request(None, macos, true), ExitRequest::LastWindowClosed, "windows closed by the quit");
+            // The menu bar mode and agents at work: a window that the quit closes closes; it is not hidden or asked.
+            for keep_running_in_background in [true, false] {
+                assert_eq!(close_action(macos, keep_running_in_background, true, false, 3), CloseAction::Close);
+            }
+        }
+        // Only the last window of macOS without a quit keeps the app (the menu bar mode).
+        assert_eq!(exit_request(None, true, false), ExitRequest::Stay);
+        assert_eq!(exit_request(None, false, false), ExitRequest::LastWindowClosed);
+        // Velm running: the first exit is held for velmd's stop, the exit that follows the stop goes on.
+        let gate = crate::velm::ExitGate::default();
+        assert!(gate.hold(true, Some(0)));
+        assert!(!gate.hold(true, Some(0)));
     }
 
     #[test]
