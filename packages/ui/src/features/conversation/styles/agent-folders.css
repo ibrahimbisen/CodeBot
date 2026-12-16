@@ -84,7 +84,7 @@
   display: flex;
   min-width: 0;
   color: var(--codebot-text-muted);
-  font-size: calc(var(--codebot-text-sm) - 1px);
+  font-size: var(--codebot-text-xs);
   white-space: nowrap;
 }
 
@@ -101,7 +101,7 @@
 .agent-folders-note {
   overflow: hidden;
   color: var(--codebot-text-dim);
-  font-size: calc(var(--codebot-text-sm) - 1px);
+  font-size: var(--codebot-text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

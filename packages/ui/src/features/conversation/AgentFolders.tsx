@@ -448,8 +448,12 @@ export function FolderRow(props: {
 
 // Splits a path so the CSS can cut the middle: the head shrinks, the last part always shows.
 function pathParts(path: string): { head: string; tail: string } {
-  const tail = 14;
-  return path.length <= tail ? { head: "", tail: path } : { head: path.slice(0, -tail), tail: path.slice(-tail) };
+  const max = 16;
+  if (path.length <= max) return { head: "", tail: path };
+  // Cut at a "/" so the tail never starts inside a word; the tail keeps the "/".
+  const slash = path.lastIndexOf("/", path.length - max);
+  const at = slash > 0 ? slash : path.length - max;
+  return { head: path.slice(0, at).trimEnd(), tail: path.slice(at).trimStart() };
 }
 
 function ExclusionRow(props: {
