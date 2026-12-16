@@ -14,8 +14,9 @@
 //!
 //! Not ported, because the Tauri app does not have them yet: host-managed updates (`managedByHost`, the host update
 //! coordinator), the minimum version (`required-update.ts`), the staged rollout of electron-updater, the manual
-//! download of unsigned macOS builds, and the requests of server members (`requested-update.ts` `start`,
-//! `requestWhenIdle`; SRV2's host channels call [`Updates::change_settings`] for `changeSettings`).
+//! download of unsigned macOS builds, and `requestWhenIdle`. An owner or admin of this server starts an update from
+//! another computer through the Team API (`crate::host_update`: [`Updates::request_from_member`],
+//! [`Updates::change_settings`]).
 //!
 //! The machine is generic over [`Backend`] and [`Host`], so every rule is tested with fakes. The real backend is
 //! `tauri-plugin-updater` (cargo feature `updater`, see [`shell_backend`]); a test runs it against a local mock feed.
@@ -105,6 +106,8 @@ pub enum FailureCode {
 #[serde(rename_all = "kebab-case")]
 pub enum RestartMode {
     WhenIdle,
+    /// A member asked to restart at once (`host-update-v1` `start` with `restart: "now"`): the work is not waited for.
+    Now,
 }
 
 /// `ScheduledUpdateRestart`.
@@ -745,12 +748,35 @@ impl<B: Backend> Updates<B> {
 
     /// `requestedUpdate.changeSettings(change)` of the host's update channel: refused when remote updates are off,
     /// else the preference changes and every app window hears of it (`update:preference-event`).
-    #[allow(dead_code)] // SRV2's host update channel calls it (the `hostUpdate` settings of a server member).
     pub fn change_settings(&self, change: PreferenceChange) -> Result<Preference, String> {
         self.inner.assert_allowed()?;
         let preference = self.inner.set_preference(change)?;
         self.inner.host.preference_changed(&preference);
         Ok(preference)
+    }
+
+    /// `requestedUpdate.start(member, mode)` of the host's update channel: an owner or admin of this server asks this
+    /// app to update. Refused when remote updates are off or this build cannot update; else the restart is scheduled
+    /// for that member, and the update is checked or downloaded first when it is not ready yet.
+    pub fn request_from_member(&self, member_id: String, requested_by: String, mode: RestartMode) -> Result<Status, String> {
+        self.inner.member_start(member_id, requested_by, mode)?;
+        Ok(self.status())
+    }
+
+    /// `requestedUpdate.check()`: refused as [`Updates::request_from_member`]; the check runs in the background.
+    pub fn check_for_member(&self) -> Result<Status, String> {
+        self.inner.assert_allowed()?;
+        let inner = Arc::clone(&self.inner);
+        spawn(async move {
+            inner.check(true).await;
+        });
+        Ok(self.status())
+    }
+
+    /// The preference that the host's update snapshot shows (`autoDownload`, `autoInstall`, `remoteUpdates`).
+    pub fn remote_settings(&self) -> (bool, bool, bool) {
+        let state = self.inner.lock();
+        (state.auto_download, state.requested.auto_install, state.requested.allowed)
     }
 
     /// `update:cancel-scheduled-restart`: `requestedUpdate.cancel()`, then the status.
@@ -1639,6 +1665,44 @@ impl<B: Backend> Inner<B> {
         Ok(preference)
     }
 
+    /// `start(member, mode)` of `requested-update.ts`.
+    fn member_start(self: &Arc<Self>, member_id: String, requested_by: String, mode: RestartMode) -> Result<(), String> {
+        self.assert_allowed()?;
+        {
+            let mut state = self.lock();
+            if state.requested_restarting() || state.idle.restarting {
+                return Err(text::RESTART_STARTED.into());
+            }
+            state.requested.declined_version = None;
+            state.requested.timer = 0;
+            let id = state.next_timer();
+            tracing::info!("Member {member_id} asked for an update restart ({}).", if mode == RestartMode::Now { "now" } else { "when-idle" });
+            state.requested.schedule = Some(Schedule {
+                id,
+                member_id: Some(member_id),
+                requested_by: Some(requested_by),
+                mode,
+                waiting_for: Vec::new(),
+                waiting_since: None,
+            });
+        }
+        self.publish_schedule();
+        let mut state = self.lock();
+        if state.status.phase == Phase::Ready {
+            self.schedule_attempt(&mut state, self.options.timing.grace);
+        } else if state.can_download() {
+            drop(state);
+            self.fork_download();
+        } else if !matches!(state.status.phase, Phase::Checking | Phase::Downloading) {
+            drop(state);
+            let this = Arc::clone(self);
+            spawn(async move {
+                this.check(true).await;
+            });
+        }
+        Ok(())
+    }
+
     /// `#assertAllowed` (no host-managed updates in this app).
     fn assert_allowed(&self) -> Result<(), String> {
         let state = self.lock();
@@ -2320,6 +2384,7 @@ impl ShellHost {
 
 impl Host for ShellHost {
     fn status_changed(&self, status: &Status) {
+        crate::host_update::status_changed(status);
         if let Ok(value) = serde_json::to_value(status) {
             let _ = crate::shell::emit_to_app_windows(&self.app, "update:event", value);
         }
@@ -2391,6 +2456,7 @@ impl Host for ShellHost {
     }
 
     fn relaunch(&self) {
+        crate::host_update::before_relaunch(None);
         crate::features::lifecycle::relaunch(&self.app);
     }
 

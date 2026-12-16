@@ -994,7 +994,8 @@ function RemoteDesktop() {
     remoteDesktopConnectionError,
     remoteDesktopConnectionErrorCode,
     hideRemoteDesktopWorkspace,
-    reportRemoteDesktopViewerFailed,
+    reportRemoteDesktopViewerState,
+    remoteDesktopReconnectReason,
     disconnectRemoteDesktopWorkspace,
     retryRemoteDesktopWorkspace,
     selectRemoteDesktopDisplay,
@@ -1015,7 +1016,8 @@ function RemoteDesktop() {
               connectionError={remoteDesktopConnectionError()}
               connectionErrorCode={remoteDesktopConnectionErrorCode()}
               onHide={hideRemoteDesktopWorkspace}
-              onViewerState={(state) => reportRemoteDesktopViewerFailed(state === "error")}
+              onViewerState={reportRemoteDesktopViewerState}
+              reconnecting={remoteDesktopReconnectReason()}
               onDisconnect={() => disconnectRemoteDesktopWorkspace()}
               onRetry={retryRemoteDesktopWorkspace}
               onSelectDisplay={selectRemoteDesktopDisplay}

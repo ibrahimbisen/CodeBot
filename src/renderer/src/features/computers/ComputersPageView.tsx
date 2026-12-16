@@ -52,6 +52,8 @@ export interface ComputersPageViewProps {
   onStreamSettings: (serverId: string, settings: RemoteStreamSettings) => void;
   onOpenSettings: (serverId: string, trigger: HTMLElement | null) => void;
   onRemove: (serverId: string, trigger: HTMLElement | null) => void;
+  onUpdate?: (serverId: string) => void;
+  onRestart?: (serverId: string, trigger: HTMLElement | null) => void;
 }
 
 const STATE_TEXT = {
@@ -265,6 +267,11 @@ function ComputerSettingsMenu(props: {
           <Show when={settings().canOpenSettings || settings().canRemove}>
             <DropdownMenu.Separator />
           </Show>
+          <Show when={props.computer.update?.canRestart && props.view.onRestart}>
+            <DropdownMenu.Item onSelect={() => props.view.onRestart?.(id(), trigger())}>
+              <span>{t("remoteDesktop.computers.settings.restart")}</span>
+            </DropdownMenu.Item>
+          </Show>
           <Show when={settings().canOpenSettings}>
             <DropdownMenu.Item onSelect={() => props.view.onOpenSettings(id(), trigger())}>
               <span>{t("remoteDesktop.computers.settings.serverSettings")}</span>
@@ -331,6 +338,20 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
   const { t, errorMessage } = useText();
   const [rename, setRename] = createStore<RenameState>({ serverId: null, name: "", error: null, trigger: null });
   const online = () => props.computers.filter((computer) => computer.server.state === "online").length;
+
+  /** "Updating… 40%", "Restarting…", or the connection state with the CodeBot version ("Online · v0.80.250"). */
+  function stateText(computer: ComputerRow): string {
+    const update = computer.update;
+    if (update?.stage === "restarting") return t("remoteDesktop.computers.update.restarting");
+    if (update?.stage === "updating")
+      return update.progress === null
+        ? t("remoteDesktop.computers.update.updating")
+        : t("remoteDesktop.computers.update.updatingProgress", { percent: update.progress });
+    const state = t(STATE_TEXT[computer.server.state]);
+    return computer.server.state === "online" && update?.version
+      ? t("remoteDesktop.computers.update.stateWithVersion", { state, version: update.version })
+      : state;
+  }
 
   function startRename(computer: ComputerRow, trigger: HTMLElement | null): void {
     setRename((state) => {
@@ -420,8 +441,12 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
                         </Show>
                       </span>
                       <span class="computers-page-row-meta">
-                        <span class="computers-page-state" data-state={computer().server.state}>
-                          {t(STATE_TEXT[computer().server.state])}
+                        <span
+                          class="computers-page-state"
+                          data-state={computer().update?.stage ?? computer().server.state}
+                          aria-live="polite"
+                        >
+                          {stateText(computer())}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>
@@ -437,6 +462,16 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
                     </div>
                     <div class="computers-page-row-actions">
                       <div class="computers-page-row-buttons">
+                        <Show when={computer().update?.canUpdate && props.onUpdate}>
+                          <Button
+                            size="sm"
+                            onClick={() => props.onUpdate?.(computer().server.id)}
+                            aria-label={t("remoteDesktop.computers.update.button", { name: computer().server.name })}
+                          >
+                            <RefreshCw aria-hidden="true" />
+                            {t("remoteDesktop.computers.update.action")}
+                          </Button>
+                        </Show>
                         <Button
                           size="sm"
                           variant="secondary"

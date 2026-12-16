@@ -32,6 +32,7 @@ mod drops;
 mod effects;
 // SHELL-FEAT: the OS features of the Electron main process (menus, tray, links, window place, quit, permissions).
 mod features;
+mod host_update;
 // The test mode's line per renderer IPC call (channel and outcome).
 mod ipc_log;
 // The app's link opener (`openLink`, the link preference, the browser list).
@@ -397,6 +398,8 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
     // The remote screen of the Team API peers (macOS: the screen and the input of this Mac).
     #[cfg(target_os = "macos")]
     remote_screen::start(handle);
+    // The updater for the Team API peers: an owner or admin updates or restarts this app from another computer.
+    host_update::start(handle);
     // The hidden reload watch of the main window (WS; only when its policy is on).
     ws_groups::start(handle);
     shell::open_main_window(handle)?;

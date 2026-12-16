@@ -8,9 +8,11 @@ import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { remoteStreamSettings } from "../remote-desktop/remote-stream-preference";
 import { useServerSettings } from "../servers/server-settings";
 import { useServers } from "../servers/servers-context";
+import { useUpdates } from "../updates/updates-context";
 import { createPageHeaderFrame } from "../window/page-header-frame";
 import { useWindowPage } from "../window/window-page-context";
 import { ComputersPageView } from "./ComputersPageView";
+import { computerUpdate, followComputerUpdates, newestVersion, startComputerUpdate } from "./computer-update";
 import {
   COMPUTER_STATS_REFRESH_MS,
   type ComputerPlatform,
@@ -52,7 +54,8 @@ export function ComputersPage(): JSX.Element {
   const { servers, activeServer, refreshServers, setServerUsageHandoff } = useServers();
   const { openRemoteDesktopWorkspace, remoteDesktopConnectingServerId, changeRemoteStreamSettings } =
     useRemoteDesktop();
-  const { openServerSettings, requestLeaveServer } = useServerSettings();
+  const { openServerSettings, requestLeaveServer, requestRestartServer } = useServerSettings();
+  const updates = useUpdates();
   const headerFrame = createPageHeaderFrame();
   const [readings, setReadings] = createStore<Record<string, ComputerReading>>({});
   const [remoteDesktopAllowed, setRemoteDesktopAllowed] = createStore<Record<string, boolean>>({});
@@ -130,6 +133,18 @@ export function ComputersPage(): JSX.Element {
     };
   });
 
+  const ownVersion = () => platform.appInfo()?.version ?? updates.status().currentVersion ?? null;
+  const newest = () => newestVersion(updates.status());
+  createEffect(servers, (list) => followComputerUpdates(list));
+
+  function updateComputer(serverId: string): void {
+    const server = untrack(servers).find((item) => item.id === serverId);
+    if (!server) return;
+    void startComputerUpdate(server, untrack(newest), computersPort().hostAdmin, (error) =>
+      actionToast.error(errorMessage(error, t("remoteDesktop.computers.update.failed", { name: server.name }))),
+    );
+  }
+
   const computers = createMemo((): ComputerRow[] =>
     orderComputers(
       servers().map((server) => {
@@ -141,6 +156,7 @@ export function ComputersPage(): JSX.Element {
           stats: computerStats(server, readings[server.id]),
           block: remoteDesktopBlock(server, remoteDesktopOn()),
           settings: computerSettings(server, remoteDesktopAllowed[server.id], remoteDesktopOn()),
+          update: computerUpdate(server, newest(), ownVersion()),
         };
       }),
     ),
@@ -225,6 +241,8 @@ export function ComputersPage(): JSX.Element {
       onStreamSettings={(serverId, settings) => void changeRemoteStreamSettings(serverId, settings)}
       onOpenSettings={(serverId, trigger) => openServerSettings(serverId, trigger)}
       onRemove={(serverId, trigger) => requestLeaveServer(serverId, trigger)}
+      onUpdate={updateComputer}
+      onRestart={(serverId, trigger) => requestRestartServer(serverId, trigger)}
     />
   );
 }

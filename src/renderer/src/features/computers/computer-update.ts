@@ -1,0 +1,207 @@
+import type { HostUpdateStatus, ServerSummary } from "@codebot/contracts/ipc";
+import { createStore } from "solid-js";
+import { olderAppSide, serverCanAdminister } from "../servers/server-capabilities";
+import { isThisComputer } from "./computers-model";
+
+/** How often the row reads the update status of the other computer while it downloads. */
+export const COMPUTER_UPDATE_POLL_MS = 2_000;
+/** After this time without an answer the row stops to wait and shows the server state again. */
+export const COMPUTER_UPDATE_LIMIT_MS = 10 * 60_000;
+
+/** What the row of another computer shows instead of its connection state. */
+export type ComputerUpdateStage = "updating" | "restarting";
+
+export interface ComputerUpdate {
+  /** The CodeBot version of that computer, when known. */
+  version: string | null;
+  /** The newest release is newer than that computer's version, and this user can update it. */
+  canUpdate: boolean;
+  /** This user can restart CodeBot on that computer. */
+  canRestart: boolean;
+  stage: ComputerUpdateStage | null;
+  /** The download progress in percent while it downloads. */
+  progress: number | null;
+}
+
+export interface ComputerUpdateCalls {
+  startUpdate: (mode: "now", serverId: string) => Promise<HostUpdateStatus>;
+  getUpdateStatus: (serverId: string) => Promise<HostUpdateStatus>;
+}
+
+interface UpdateRun {
+  /** The version that the computer updates to, when known. */
+  target: string | null;
+  startedAt: number;
+  stage: ComputerUpdateStage;
+  progress: number | null;
+  /** The computer went away (it quit to restart) after the update started. */
+  wentAway: boolean;
+}
+
+const [runs, setRuns] = createStore<Record<string, UpdateRun | undefined>>({});
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** The CodeBot version of a computer: its host version, or this app's own version for this computer. */
+export function computerVersion(server: ServerSummary, ownVersion: string | null): string | null {
+  if (isThisComputer(server)) return ownVersion;
+  return server.compatibility?.hostAppVersion ?? null;
+}
+
+/** The newest release this app knows: the update it found, else its own version. */
+export function newestVersion(status: { currentVersion: string; availableVersion: string | null } | null) {
+  if (!status) return null;
+  return status.availableVersion ?? status.currentVersion;
+}
+
+export function computerUpdate(
+  server: ServerSummary,
+  newest: string | null,
+  ownVersion: string | null,
+): ComputerUpdate {
+  const version = computerVersion(server, ownVersion);
+  const remote = !isThisComputer(server) && server.kind === "remote";
+  const run = runs[server.id];
+  const stage = updateStage(server, run);
+  const online = server.state === "online";
+  const older = version !== null && newest !== null && olderAppSide(newest, version) === "host";
+  return {
+    version,
+    canUpdate: remote && online && stage === null && older && serverCanAdminister(server, "host-update-v1"),
+    canRestart: remote && online && stage === null && serverCanAdminister(server, "host-restart-v1"),
+    stage,
+    progress: stage === "updating" ? (run?.progress ?? null) : null,
+  };
+}
+
+function updateStage(server: ServerSummary, run: UpdateRun | undefined): ComputerUpdateStage | null {
+  if (server.hostRestart?.state === "restarting") return "restarting";
+  if (run) {
+    if (server.state !== "online") return "restarting";
+    return run.stage;
+  }
+  if (server.hostRestart?.state === "waiting") return "updating";
+  return null;
+}
+
+function stopPolling(serverId: string): void {
+  const timer = timers.get(serverId);
+  if (timer !== undefined) clearTimeout(timer);
+  timers.delete(serverId);
+}
+
+function endRun(serverId: string): void {
+  stopPolling(serverId);
+  setRuns((state) => {
+    delete state[serverId];
+  });
+}
+
+function changeRun(serverId: string, change: (run: UpdateRun) => void): void {
+  setRuns((state) => {
+    const run = state[serverId];
+    if (run) change(run);
+  });
+}
+
+/**
+ * Asks the other computer to download the newest release and restart into it at once. The row shows "Updating…"
+ * while it downloads and "Restarting…" while it restarts. `onFailed` gets the error of a refused start or a failed
+ * download.
+ */
+export async function startComputerUpdate(
+  server: ServerSummary,
+  newest: string | null,
+  calls: ComputerUpdateCalls,
+  onFailed: (error: unknown) => void,
+): Promise<void> {
+  const serverId = server.id;
+  if (runs[serverId]) return;
+  setRuns((state) => {
+    state[serverId] = { target: newest, startedAt: Date.now(), stage: "updating", progress: null, wentAway: false };
+  });
+  try {
+    const status = await calls.startUpdate("now", serverId);
+    follow(serverId, status, calls, onFailed);
+  } catch (error) {
+    endRun(serverId);
+    onFailed(error);
+  }
+}
+
+function follow(
+  serverId: string,
+  status: HostUpdateStatus,
+  calls: ComputerUpdateCalls,
+  onFailed: (error: unknown) => void,
+): void {
+  const run = runs[serverId];
+  if (!run) return;
+  if (status.phase === "error") {
+    endRun(serverId);
+    onFailed(new Error(status.errorCode ?? "update_failed"));
+    return;
+  }
+  if (status.phase === "up-to-date" && status.restart === null) {
+    endRun(serverId);
+    return;
+  }
+  changeRun(serverId, (current) => {
+    current.target = status.availableVersion ?? current.target;
+    current.progress = status.phase === "downloading" ? status.progress : null;
+    if (status.phase === "installing") current.stage = "restarting";
+  });
+  if (status.phase === "installing") return;
+  stopPolling(serverId);
+  timers.set(
+    serverId,
+    setTimeout(() => {
+      timers.delete(serverId);
+      if (!runs[serverId] || runs[serverId]?.wentAway) return;
+      calls.getUpdateStatus(serverId).then(
+        (next) => follow(serverId, next, calls, onFailed),
+        () => {
+          // The computer can be restarting already: the row follows its connection state.
+        },
+      );
+    }, COMPUTER_UPDATE_POLL_MS),
+  );
+}
+
+/**
+ * Follows the connection state of the computers with an update run: a computer that went away and came back, or that
+ * did not answer within the time limit, shows its normal state again.
+ */
+export function followComputerUpdates(servers: readonly ServerSummary[], now = Date.now()): void {
+  for (const server of servers) {
+    const run = runs[server.id];
+    if (!run) continue;
+    if (now - run.startedAt > COMPUTER_UPDATE_LIMIT_MS) {
+      endRun(server.id);
+      continue;
+    }
+    const away = server.state !== "online" || server.hostRestart?.state === "restarting";
+    if (away) {
+      if (!run.wentAway) {
+        stopPolling(server.id);
+        changeRun(server.id, (current) => {
+          current.wentAway = true;
+          current.stage = "restarting";
+        });
+      }
+      continue;
+    }
+    // Back online: the row shows the version it came back with (and "Update" again if the install did not work).
+    if (run.wentAway) endRun(server.id);
+  }
+  for (const serverId of Object.keys(runs)) {
+    if (!servers.some((server) => server.id === serverId)) endRun(serverId);
+  }
+}
+
+/** Test helper: forgets every run. */
+export function resetComputerUpdates(): void {
+  for (const serverId of [...timers.keys()]) stopPolling(serverId);
+  setRuns((state) => {
+    for (const key of Object.keys(state)) delete state[key];
+  });
+}

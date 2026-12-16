@@ -370,12 +370,60 @@ fn start_relaunch(app: &AppHandle) {
     tracing::info!("the app starts again after the exit");
     match tauri::process::current_binary(&app.env()) {
         Ok(program) => {
-            if let Err(error) = std::process::Command::new(program).args(arguments).spawn() {
+            if let Err(error) = relaunch_command(&program, &arguments).spawn() {
                 tracing::error!(%error, "the relaunch did not start");
             }
         }
         Err(error) => tracing::error!(%error, "the relaunch has no program path"),
     }
+}
+
+/// The environment variable that tells the new process that it was started by a relaunch (an update or a restart):
+/// it stays awake while it starts (`power::hold_after_relaunch`), also when no one uses the computer.
+pub const RELAUNCHED_ENV: &str = "CODEBOT_RELAUNCHED";
+
+/// The shell script of the relaunch on macOS and Linux: it waits until this process has ended (at most 60 s), so the
+/// new process finds the Team API port, the database and the locks free, then starts the app. `$1` is this process,
+/// the rest is the program and its arguments.
+#[cfg(unix)]
+const RELAUNCH_SCRIPT: &str =
+    r#"pid="$1"; shift; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i+1)); done; exec "$@""#;
+
+/// The command that starts the app again. macOS and Linux: a small shell in its own process group (a signal to this
+/// app's group does not stop it), which waits for this process to end. Windows: the program at once (the single
+/// instance lock was given up).
+fn relaunch_command(program: &std::path::Path, arguments: &[String]) -> std::process::Command {
+    relaunch_command_after(std::process::id(), program, arguments)
+}
+
+fn relaunch_command_after(pid: u32, program: &std::path::Path, arguments: &[String]) -> std::process::Command {
+    #[cfg(unix)]
+    let mut command = {
+        use std::os::unix::process::CommandExt;
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(RELAUNCH_SCRIPT)
+            .arg("codebot-relaunch")
+            .arg(pid.to_string())
+            .arg(program)
+            .args(arguments)
+            .process_group(0);
+        command
+    };
+    #[cfg(not(unix))]
+    let mut command = {
+        let _ = pid;
+        let mut command = std::process::Command::new(program);
+        command.args(arguments);
+        command
+    };
+    command
+        .env(RELAUNCHED_ENV, "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
 }
 
 /// The window events of the main window (`close`, `closed`, `move`, `resize`, `show`).
@@ -526,6 +574,30 @@ pub fn send_to_window(window: &WebviewWindow, channel: &str, value: Value) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn the_relaunch_starts_after_the_old_process_ended() {
+        let folder = tempfile::tempdir().unwrap();
+        let marker = folder.path().join("started");
+        let mut old = std::process::Command::new("/bin/sleep").arg("1").spawn().unwrap();
+        let pid = old.id();
+        let reaper = std::thread::spawn(move || old.wait().unwrap());
+        let started = std::time::Instant::now();
+        let mut relaunch = super::relaunch_command_after(
+            pid,
+            std::path::Path::new("/usr/bin/touch"),
+            &[marker.to_string_lossy().into_owned()],
+        )
+        .spawn()
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(!marker.exists(), "the new process must wait for the old one");
+        reaper.join().unwrap();
+        assert!(relaunch.wait().unwrap().success());
+        assert!(marker.exists());
+        assert!(started.elapsed() >= std::time::Duration::from_millis(900));
+    }
+
     use super::*;
 
     #[test]

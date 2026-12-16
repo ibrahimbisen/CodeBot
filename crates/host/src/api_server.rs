@@ -126,6 +126,8 @@ struct Inner {
     /// The owner agent of each tab, from the last display state.
     browser_owners: Mutex<std::collections::HashMap<String, String>>,
     browser_private: Mutex<HashSet<String>>,
+    /// The last `host-restart` event (`#hostRestart`): a client that declares the update capabilities later gets it.
+    host_restart: Mutex<Option<Value>>,
     /// The services of the route groups (`options.vault`, ...).
     routes: RouteServices,
 }
@@ -163,6 +165,7 @@ impl LoopbackTeamApi {
                 browser_events: Mutex::default(),
                 browser_owners: Mutex::default(),
                 browser_private: Mutex::default(),
+                host_restart: Mutex::default(),
                 routes: RouteServices::default(),
             }),
             server: tokio::sync::Mutex::new(None),
@@ -202,6 +205,12 @@ impl LoopbackTeamApi {
 
     /// Installs the services of the route groups (`options.vault`, ...): their routes answer and their capabilities
     /// are advertised.
+    /// `announceHostRestart(state, version)`: the clients with `host-update-v1` or `host-member-update-v1` hear that
+    /// this app waits to restart, restarts, or no longer does (`none`).
+    pub fn announce_host_restart(&self, state: &str, version: Option<&str>) {
+        self.inner.announce_host_restart(state, version);
+    }
+
     pub fn install_routes(&self, install: impl FnOnce(&RouteServices)) {
         let inner = Arc::downgrade(&self.inner);
         self.inner.routes.set_events(Arc::new(move |target, event| {

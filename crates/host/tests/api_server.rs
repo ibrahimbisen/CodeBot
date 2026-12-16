@@ -637,3 +637,127 @@ async fn replay_events(api: &LoopbackTeamApi, port: u16, steps: &[Value], values
     }
     differences
 }
+
+/// A fake updater for the update and restart routes (`host_update`).
+struct FakeUpdates {
+    calls: Mutex<Vec<String>>,
+}
+
+fn update_snapshot(phase: &str, restart: Value) -> Value {
+    json!({
+        "phase": phase,
+        "currentVersion": "1.0.0",
+        "availableVersion": "1.1.0",
+        "progress": null,
+        "errorCode": null,
+        "remoteUpdates": "allowed",
+        "autoDownload": true,
+        "autoInstall": false,
+        "restart": restart,
+    })
+}
+
+impl codebot_host::api_routes::host_update::TeamHostUpdate for FakeUpdates {
+    fn status(&self) -> codebot_host::ports::BoxFuture<'_, Result<Value, codebot_host::api_routes::host_update::UpdateRefusal>> {
+        self.calls.lock().unwrap().push("status".into());
+        Box::pin(async { Ok(update_snapshot("ready", Value::Null)) })
+    }
+    fn check(&self) -> codebot_host::ports::BoxFuture<'_, Result<Value, codebot_host::api_routes::host_update::UpdateRefusal>> {
+        Box::pin(async {
+            Err(codebot_host::api_routes::host_update::UpdateRefusal::new(403, "Updates from server admins are turned off on this computer."))
+        })
+    }
+    fn start(
+        &self,
+        member: codebot_host::api_routes::host_update::Requester,
+        mode: codebot_host::api_routes::host_update::RestartMode,
+    ) -> codebot_host::ports::BoxFuture<'_, Result<Value, codebot_host::api_routes::host_update::UpdateRefusal>> {
+        self.calls.lock().unwrap().push(format!("start {} {mode:?}", member.id.len()));
+        Box::pin(async move {
+            Ok(update_snapshot("downloading", json!({ "requestedBy": member.name, "mode": "now", "waitingFor": ["nope"] })))
+        })
+    }
+    fn cancel(&self) -> codebot_host::ports::BoxFuture<'_, Result<Value, codebot_host::api_routes::host_update::UpdateRefusal>> {
+        Box::pin(async { Ok(update_snapshot("ready", Value::Null)) })
+    }
+    fn settings(
+        &self,
+        auto_download: Option<bool>,
+        auto_install: Option<bool>,
+    ) -> codebot_host::ports::BoxFuture<'_, Result<Value, codebot_host::api_routes::host_update::UpdateRefusal>> {
+        let _ = (auto_download, auto_install);
+        Box::pin(async move { Ok(update_snapshot("ready", Value::Null)) })
+    }
+    fn release_status(&self) -> codebot_host::ports::BoxFuture<'_, Value> {
+        Box::pin(async { json!({ "currentVersion": "1.0.0", "latestVersion": "1.1.0", "phase": "available", "method": "self-update" }) })
+    }
+    fn release_check(&self) -> codebot_host::ports::BoxFuture<'_, Value> {
+        self.release_status()
+    }
+    fn can_restart(&self) -> bool {
+        true
+    }
+    fn restart(
+        &self,
+        _member: codebot_host::api_routes::host_update::Requester,
+    ) -> codebot_host::ports::BoxFuture<'_, Result<(), codebot_host::api_routes::host_update::UpdateRefusal>> {
+        self.calls.lock().unwrap().push("restart".into());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_admin_updates_and_restarts_the_host() {
+    let setup = setup(None, true);
+    assert!(!setup.api.served_capabilities().contains("host-update-v1"));
+    let fake = Arc::new(FakeUpdates { calls: Mutex::default() });
+    setup.api.install_routes(|routes| routes.set_host_update(fake.clone()));
+    let served = setup.api.served_capabilities();
+    for capability in ["host-update-v1", "host-release-v1", "host-restart-v1"] {
+        assert!(served.contains(capability), "{capability} is advertised");
+    }
+    let port = setup.api.start().await.unwrap().unwrap();
+    let token = login(port).await;
+    let bearer = format!("Bearer {token}");
+    let with = |capabilities: &'static str| {
+        vec![
+            ("Authorization", bearer.clone()),
+            ("CodeBot-Protocol-Version", "9".to_string()),
+            ("CodeBot-App-Version", "1.2.3".to_string()),
+            ("CodeBot-Capabilities", capabilities.to_string()),
+        ]
+    };
+    let post = |headers: Vec<(&'static str, String)>, path: &'static str, body: Value| async move {
+        let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (*name, value.as_str())).collect();
+        send(port, "POST", path, &headers, Some(body.to_string().as_bytes())).await
+    };
+    let all = "host-update-v1,host-release-v1,host-restart-v1";
+
+    let status = post(with(all), "/v1/admin/host/update/status", json!({})).await;
+    assert_eq!(status.status, 200, "{}", status.body);
+    assert_eq!(status.json()["phase"], "ready");
+
+    let started = post(with(all), "/v1/admin/host/update/start", json!({ "restart": "now" })).await;
+    assert_eq!(started.status, 200, "{}", started.body);
+    assert_eq!(started.json()["restart"]["waitingFor"], json!(["other"]));
+    assert_eq!(started.json()["restart"]["requestedBy"], json!(OWNER));
+
+    let bad = post(with(all), "/v1/admin/host/update/start", json!({ "restart": "later" })).await;
+    assert_eq!(bad.status, 400);
+
+    let refused = post(with(all), "/v1/admin/host/update/check", json!({})).await;
+    assert_eq!(refused.status, 403);
+
+    let release = post(with(all), "/v1/host/release/status", json!({})).await;
+    assert_eq!(release.json()["latestVersion"], "1.1.0");
+
+    // A client that does not declare the capability gets the unsupported answer.
+    let old = post(with("host-update-v1"), "/v1/admin/host/restart", json!({})).await;
+    assert_eq!(old.status, 400);
+
+    let restart = post(with(all), "/v1/admin/host/restart", json!({})).await;
+    assert_eq!(restart.status, 200, "{}", restart.body);
+    assert_eq!(restart.json(), json!({}));
+    assert_eq!(fake.calls.lock().unwrap().as_slice(), ["status", "start 36 Now", "restart"].map(String::from));
+    setup.api.stop().await.unwrap();
+}

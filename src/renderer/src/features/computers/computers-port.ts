@@ -5,7 +5,10 @@ export interface ComputersPort {
   auth: Pick<CodeBotDesktopApi["auth"], "refreshServers">;
   servers: Pick<CodeBotDesktopApi["servers"], "retryConnection">;
   host: Pick<CodeBotDesktopApi["host"], "updateIdentity">;
-  hostAdmin: Pick<CodeBotDesktopApi["hostAdmin"], "updateIdentity" | "getAdvancedFeatures" | "setAdvancedFeature">;
+  hostAdmin: Pick<
+    CodeBotDesktopApi["hostAdmin"],
+    "updateIdentity" | "getAdvancedFeatures" | "setAdvancedFeature" | "startUpdate" | "getUpdateStatus"
+  >;
 }
 
 export function computersPort(): ComputersPort {

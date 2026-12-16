@@ -382,6 +382,7 @@ impl Inner {
                     if !appearance_was_sent {
                         self.send_host_appearance(id);
                     }
+                    self.replay_host_restart(id);
                 }
                 let mut clients = self.events.lock();
                 if let Some(client) = clients.iter_mut().find(|client| client.id == id) {
@@ -543,6 +544,41 @@ impl Inner {
         self.events.send_each(|capabilities, member_id| {
             (capabilities.contains(DIRECT_MESSAGES) && member_ids.contains(&member_id)).then(|| payload.clone())
         });
+    }
+
+    /// `announceHostRestart(state, version)`: kept for the clients that declare the capabilities later; sent now to
+    /// each client with `host-update-v1` or `host-member-update-v1` (`#sendHostRestart`).
+    pub(super) fn announce_host_restart(&self, state: &str, version: Option<&str>) {
+        use crate::api_routes::host_update::{MEMBER_UPDATE_CAPABILITY, UPDATE_CAPABILITY, host_restart_event};
+        let event = host_restart_event(state, version);
+        {
+            let mut last = self.host_restart.lock().unwrap_or_else(PoisonError::into_inner);
+            if last.as_ref() == Some(&event) {
+                return;
+            }
+            *last = Some(event.clone());
+        }
+        let payload = codebot_team::js::stringify(&event);
+        self.events.send_each(|capabilities, _| {
+            (capabilities.contains(UPDATE_CAPABILITY) || capabilities.contains(MEMBER_UPDATE_CAPABILITY))
+                .then(|| payload.clone())
+        });
+    }
+
+    /// The last `host-restart` event that is not `none`, to a client that declared the update capabilities.
+    fn replay_host_restart(&self, id: u64) {
+        use crate::api_routes::host_update::{MEMBER_UPDATE_CAPABILITY, UPDATE_CAPABILITY};
+        let Some(event) = self.host_restart.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return };
+        if event.get("state").and_then(Value::as_str) == Some("none") {
+            return;
+        }
+        let clients = self.events.lock();
+        let Some(client) = clients.iter().find(|client| client.id == id) else { return };
+        if (client.capabilities.contains(UPDATE_CAPABILITY) || client.capabilities.contains(MEMBER_UPDATE_CAPABILITY))
+            && client.sender.is_open()
+        {
+            client.sender.send_text(codebot_team::js::stringify(&event));
+        }
     }
 
     /// `#sendHostAppearance(client, connection)`.

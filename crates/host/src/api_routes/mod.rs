@@ -33,6 +33,7 @@ pub mod host_borrow;
 pub mod markers;
 pub mod host_identity;
 pub mod host_settings;
+pub mod host_update;
 pub mod host_sign_in;
 pub mod member_prefs;
 pub mod message_cut;
@@ -169,6 +170,8 @@ pub struct RouteServices {
     vault: OnceLock<Arc<dyn vault::TeamApiVault>>,
     host_settings: OnceLock<Arc<dyn host_settings::TeamApiHostSettings>>,
     host_identity: OnceLock<Arc<dyn host_identity::TeamApiHostIdentity>>,
+    /// The app's updater (`options.admin.update`, `release`, `restart`).
+    host_update: OnceLock<Arc<dyn host_update::TeamHostUpdate>>,
     agents: OnceLock<Arc<dyn agent_view::TeamAgents>>,
     workflows: OnceLock<Arc<dyn workflows::TeamWorkflows>>,
     chat_agents: OnceLock<Arc<dyn agents::TeamAgentApi>>,
@@ -204,6 +207,10 @@ impl RouteServices {
     }
 
     /// `admin.timezone`, `admin.personality`, `admin.turnLimits`, `admin.voiceModel`, `admin.signalHome`.
+    pub fn set_host_update(&self, update: Arc<dyn host_update::TeamHostUpdate>) {
+        let _ = self.host_update.set(update);
+    }
+
     pub fn set_host_settings(&self, settings: Arc<dyn host_settings::TeamApiHostSettings>) {
         let _ = self.host_settings.set(settings);
     }
@@ -384,6 +391,9 @@ impl RouteServices {
         if self.host_identity.get().is_some() {
             served.insert(host_identity::CAPABILITY.to_string());
         }
+        if let Some(update) = self.host_update.get() {
+            served.extend(host_update::capabilities(update.as_ref()).into_iter().map(str::to_string));
+        }
         if self.chat_agents.get().is_some() {
             served.extend(agents::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.extend(channels::CAPABILITIES.iter().map(|name| (*name).to_string()));
@@ -533,6 +543,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = host_settings::route_host_settings(request, self.host_settings.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = host_update::route_host_update(request, self.host_update.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = browser::route_browser(request, self.browser.get(), view).await? {

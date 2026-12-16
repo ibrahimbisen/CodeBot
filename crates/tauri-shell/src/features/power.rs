@@ -420,9 +420,31 @@ impl Power {
     }
 }
 
+/// How long a relaunched app stays out of App Nap and keeps the computer from idle sleep while it starts.
+const RELAUNCH_HOLD: Duration = Duration::from_secs(180);
+
+/// After a relaunch (an update or a restart, often asked from another computer while no one uses this one, the
+/// screen locked or the display asleep): the app stays out of App Nap and the computer awake for 3 minutes, so the
+/// start, the sign-in and the start of serving are not slowed down. The serve activity takes over when the host serves.
+fn hold_after_relaunch() {
+    if std::env::var_os(super::lifecycle::RELAUNCHED_ENV).is_none() {
+        return;
+    }
+    tracing::info!("The app was relaunched: it stays awake while it starts.");
+    let activity = Activity::start(true);
+    std::thread::Builder::new()
+        .name("codebot-relaunch-awake".into())
+        .spawn(move || {
+            std::thread::sleep(RELAUNCH_HOLD);
+            drop(activity);
+        })
+        .ok();
+}
+
 /// Starts the power features (after `features::start`): keep awake now, after each settings change and on each
 /// battery change; the sleep and wake events.
 pub fn start(app: &AppHandle) {
+    hold_after_relaunch();
     app.manage(Power::default());
     let power = app.state::<Power>();
     power.on_battery.store(on_battery_power(), Ordering::SeqCst);

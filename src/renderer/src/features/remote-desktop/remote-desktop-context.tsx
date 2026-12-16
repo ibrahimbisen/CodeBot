@@ -4,13 +4,20 @@ import {
   sameRemoteStream,
 } from "@codebot/ui/features/remote-desktop/remote-stream-settings";
 import { currentText } from "@codebot/ui/text";
-import { createEffect, createMemo, createSignal, flush, onSettled } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, onSettled, untrack } from "solid-js";
 import { desktopAnalytics } from "../../analytics";
 import { usePlatform } from "../../platform";
 import { createSimpleContext } from "../../simple-context";
 import { serverSupportsCapability } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { remoteDesktopPort } from "./remote-desktop-port";
+import {
+  type RemoteDesktopReconnect,
+  reconnectDelay,
+  reconnectLimit,
+  reconnectReason,
+  serverAway,
+} from "./remote-desktop-reconnect";
 import { remoteStreamSettings, saveRemoteStreamSettings } from "./remote-stream-preference";
 
 const RemoteDesktop = createSimpleContext({
@@ -27,6 +34,11 @@ const RemoteDesktop = createSimpleContext({
       createSignal<RemoteDesktopErrorCode | null>(null);
     const [remoteDesktopSessionEstablished, setRemoteDesktopSessionEstablished] = createSignal(false);
     const [remoteDesktopViewerFailed, setRemoteDesktopViewerFailed] = createSignal(false);
+    const [remoteDesktopReconnect, setRemoteDesktopReconnect] = createSignal<RemoteDesktopReconnect | null>(null);
+    let remoteDesktopViewerConnected = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let reconnectAttempting = false;
+    let workspaceServerWasAway = false;
     let remoteDesktopRestoreTarget: HTMLElement | null = null;
     let remoteDesktopConnectPromise: Promise<RemoteDesktopSession | undefined> | null = null;
     let remoteDesktopConnectionRequest = 0;
@@ -120,6 +132,97 @@ const RemoteDesktop = createSimpleContext({
       if (remoteDesktopViewerFailed()) void disconnectRemoteDesktopWorkspace(false).catch(() => undefined);
     }
 
+    function reportRemoteDesktopViewerState(state: "idle" | "connecting" | "connected" | "error"): void {
+      if (state === "connected") remoteDesktopViewerConnected = true;
+      const serverId = remoteDesktopWorkspaceServerId();
+      // A stream that was running and stops: the connection dropped or the other computer restarts.
+      if (state === "error" && remoteDesktopViewerConnected && serverId) {
+        beginRemoteDesktopReconnect(serverId, "drop");
+        return;
+      }
+      reportRemoteDesktopViewerFailed(state === "error");
+    }
+
+    function stopRemoteDesktopReconnect(): void {
+      if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      setRemoteDesktopReconnect(null);
+    }
+
+    function scheduleRemoteDesktopReconnect(delay: number): void {
+      if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = undefined;
+        void attemptRemoteDesktopReconnect();
+      }, delay);
+    }
+
+    /** The session is gone (the other computer restarts or the connection dropped): the viewer connects again. */
+    function beginRemoteDesktopReconnect(serverId: string, fallback: "update" | "restart" | "drop"): void {
+      const server = servers().find((item) => item.id === serverId);
+      const running = remoteDesktopReconnect();
+      if (running?.serverId === serverId) {
+        const reason = reconnectReason(server, running.reason);
+        if (reason !== running.reason) setRemoteDesktopReconnect({ ...running, reason });
+        return;
+      }
+      ++remoteDesktopConnectionRequest;
+      remoteDesktopConnectPromise = null;
+      remoteDesktopViewerConnected = false;
+      setRemoteDesktopSessionEstablished(false);
+      setRemoteDesktopViewerFailed(false);
+      clearRemoteDesktopConnectionError();
+      setRemoteDesktopConnectingServerId(null);
+      setRemoteDesktopReconnect({ serverId, reason: reconnectReason(server, fallback), since: Date.now(), attempt: 0 });
+      // The old session belongs to the run of the app that stopped: it leaves the list now, a new one comes.
+      const stale = latestRemoteDesktopSession(serverId);
+      if (stale) void disconnectRemoteDesktop(stale.id).catch(() => undefined);
+      scheduleRemoteDesktopReconnect(reconnectDelay(0));
+    }
+
+    async function attemptRemoteDesktopReconnect(): Promise<void> {
+      const state = remoteDesktopReconnect();
+      if (!state || reconnectAttempting) return;
+      if (remoteDesktopWorkspaceServerId() !== state.serverId) {
+        stopRemoteDesktopReconnect();
+        return;
+      }
+      const server = servers().find((item) => item.id === state.serverId);
+      if (Date.now() - state.since > reconnectLimit(state.reason)) {
+        stopRemoteDesktopReconnect();
+        setRemoteDesktopConnectionError(
+          currentText().t("remoteDesktop.reconnectFailed", { name: server?.name ?? state.serverId }),
+        );
+        setRemoteDesktopConnectionErrorCode(null);
+        return;
+      }
+      const next = { ...state, attempt: state.attempt + 1 };
+      if (serverAway(server)) {
+        setRemoteDesktopReconnect(next);
+        scheduleRemoteDesktopReconnect(reconnectDelay(state.attempt));
+        return;
+      }
+      const request = ++remoteDesktopConnectionRequest;
+      setRemoteDesktopConnectingServerId(state.serverId);
+      reconnectAttempting = true;
+      const connection = startRemoteDesktopConnection(state.serverId, request);
+      remoteDesktopConnectPromise = connection;
+      const session = await connection.finally(() => {
+        reconnectAttempting = false;
+      });
+      if (remoteDesktopConnectPromise === connection) remoteDesktopConnectPromise = null;
+      const now = remoteDesktopReconnect();
+      if (!now || now.serverId !== state.serverId || now.since !== state.since) return;
+      if (session) {
+        stopRemoteDesktopReconnect();
+        return;
+      }
+      // A refused attempt while the other computer still starts: try again later, without the error.
+      clearRemoteDesktopConnectionError();
+      setRemoteDesktopReconnect({ ...now, attempt: next.attempt });
+      scheduleRemoteDesktopReconnect(reconnectDelay(state.attempt));
+    }
+
     function reportRemoteDesktopViewerFailed(failed: boolean): void {
       setRemoteDesktopViewerFailed(failed);
       if (failed && !remoteDesktopWorkspaceVisible()) {
@@ -163,13 +266,15 @@ const RemoteDesktop = createSimpleContext({
     async function openRemoteDesktopWorkspace(serverId: string, trigger: HTMLElement): Promise<void> {
       const server = servers().find((item) => item.id === serverId);
       const existingSession = latestRemoteDesktopSession(serverId);
+      const reconnecting = remoteDesktopReconnect()?.serverId === serverId;
       if (
         server?.kind !== "remote" ||
         !serverSupportsCapability(server, "remote-desktop") ||
-        (!existingSession && server.state !== "online")
+        (!existingSession && !reconnecting && server.state !== "online")
       ) {
         return;
       }
+      if (!reconnecting) stopRemoteDesktopReconnect();
 
       remoteDesktopRestoreTarget = trigger;
       if (remoteDesktopWorkspaceServerId() !== serverId) setRemoteDesktopViewerFailed(false);
@@ -180,6 +285,8 @@ const RemoteDesktop = createSimpleContext({
         setRemoteDesktopSessionEstablished(true);
         return;
       }
+      if (reconnecting) return;
+      remoteDesktopViewerConnected = false;
       if (remoteDesktopConnectPromise && remoteDesktopConnectingServerId() === serverId) {
         await remoteDesktopConnectPromise;
         return;
@@ -197,6 +304,8 @@ const RemoteDesktop = createSimpleContext({
     async function retryRemoteDesktopWorkspace(): Promise<void> {
       const serverId = remoteDesktopWorkspaceServerId();
       if (!serverId) return;
+      stopRemoteDesktopReconnect();
+      remoteDesktopViewerConnected = false;
       const existingSession = latestRemoteDesktopSession(serverId);
       const request = ++remoteDesktopConnectionRequest;
       clearRemoteDesktopConnectionError();
@@ -213,6 +322,8 @@ const RemoteDesktop = createSimpleContext({
     async function disconnectRemoteDesktopWorkspace(restoreFocus = true): Promise<void> {
       const serverId = remoteDesktopWorkspaceServerId();
       if (!serverId) return;
+      stopRemoteDesktopReconnect();
+      remoteDesktopViewerConnected = false;
       const request = ++remoteDesktopConnectionRequest;
       clearRemoteDesktopConnectionError();
       setRemoteDesktopSessionEstablished(false);
@@ -248,6 +359,40 @@ const RemoteDesktop = createSimpleContext({
     const remoteDesktopWorkspaceSession = createMemo(() => {
       const serverId = remoteDesktopWorkspaceServerId();
       return serverId ? latestRemoteDesktopSession(serverId) : undefined;
+    });
+
+    // The other computer went away (restart, update, lost connection) while its desktop was open: connect again when
+    // it is back. A server that comes back online gets the next attempt at once.
+    createEffect(
+      () => {
+        const server = remoteDesktopWorkspaceServer();
+        return {
+          serverId: remoteDesktopWorkspaceServerId(),
+          away: serverAway(server),
+          restarting: server?.hostRestart?.state === "restarting",
+          established: remoteDesktopSessionEstablished(),
+        };
+      },
+      ({ serverId, away, restarting, established }) => {
+        const cameBack = workspaceServerWasAway && !away;
+        workspaceServerWasAway = away;
+        if (!serverId) return;
+        const running = untrack(remoteDesktopReconnect);
+        if (running && running.serverId !== serverId) {
+          stopRemoteDesktopReconnect();
+          return;
+        }
+        if (away && (established || running)) {
+          beginRemoteDesktopReconnect(serverId, restarting ? "restart" : "drop");
+          return;
+        }
+        if (cameBack && running && !reconnectAttempting) scheduleRemoteDesktopReconnect(300);
+      },
+    );
+
+    const remoteDesktopReconnectReason = createMemo(() => {
+      const running = remoteDesktopReconnect();
+      return running && running.serverId === remoteDesktopWorkspaceServerId() ? running.reason : null;
     });
 
     createEffect(
@@ -301,6 +446,8 @@ const RemoteDesktop = createSimpleContext({
       openRemoteDesktopWorkspace,
       hideRemoteDesktopWorkspace,
       reportRemoteDesktopViewerFailed,
+      reportRemoteDesktopViewerState,
+      remoteDesktopReconnectReason,
       retryRemoteDesktopWorkspace,
       disconnectRemoteDesktopWorkspace,
       selectRemoteDesktopDisplay,

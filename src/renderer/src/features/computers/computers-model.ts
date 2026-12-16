@@ -4,6 +4,7 @@ import { MACHINE_LOAD_CAPABILITY } from "@codebot/contracts/team-protocol/machin
 import { MACHINE_RESOURCES_CAPABILITY } from "@codebot/contracts/team-protocol/machine-resources-v1";
 import type { AppTextKey } from "@codebot/i18n";
 import { serverCanAdminister, serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
+import type { ComputerUpdate } from "./computer-update";
 
 export const COMPUTER_STATS_REFRESH_MS = 5_000;
 
@@ -47,6 +48,8 @@ export interface ComputerRow {
   stats: ComputerStats | null;
   block: RemoteDesktopBlock | null;
   settings: ComputerSettings;
+  /** The CodeBot version, the update and restart actions, and the update stage of the row. */
+  update?: ComputerUpdate;
 }
 
 export function isThisComputer(server: ServerSummary): boolean {

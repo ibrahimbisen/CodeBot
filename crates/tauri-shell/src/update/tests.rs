@@ -782,6 +782,51 @@ async fn auto_install_waits_a_random_spread_and_a_cancel_declines_the_version() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_member_request_checks_downloads_and_restarts_now_without_waiting_for_work() {
+    let rig = rig(manual());
+    rig.updates.start(true);
+    rig.host.work(&["agent:a"]);
+    rig.fake.found(Some("1.1.0"));
+    let status = rig.updates.request_from_member("m1".into(), "Ann".into(), RestartMode::Now).unwrap();
+    assert_eq!(
+        serde_json::to_value(status.scheduled_restart).unwrap(),
+        json!({ "requestedBy": "Ann", "mode": "now", "waitingFor": [] })
+    );
+    // No download preference, no ready update: the request checks, downloads and installs.
+    wait_until("installed", || rig.fake.state().install_calls == 1).await;
+    assert_eq!(rig.fake.state().download_calls, 1);
+    assert_eq!(rig.updates.status().phase, Phase::Installing);
+    // A second request while the app restarts is refused.
+    assert_eq!(
+        rig.updates.request_from_member("m1".into(), "Ann".into(), RestartMode::Now).unwrap_err(),
+        text::RESTART_STARTED
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_request_when_idle_waits_and_can_be_refused_or_cancelled() {
+    let rig = rig(manual());
+    ready(&rig, "1.1.0").await;
+    rig.host.work(&["agent:a"]);
+    rig.updates.request_from_member("m1".into(), "Ann".into(), RestartMode::WhenIdle).unwrap();
+    wait_until("waiting", || {
+        rig.updates.status().scheduled_restart.is_some_and(|restart| restart.waiting_for == ["agent:a"])
+    })
+    .await;
+    assert_eq!(rig.fake.state().install_calls, 0);
+    assert_eq!(rig.updates.cancel_scheduled_restart().unwrap().scheduled_restart, None);
+    rig.host.work(&[]);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(rig.fake.state().install_calls, 0);
+    rig.updates.set_preference(PreferenceChange { allow_remote_updates: Some(false), ..Default::default() }).unwrap();
+    assert_eq!(
+        rig.updates.request_from_member("m1".into(), "Ann".into(), RestartMode::Now).unwrap_err(),
+        text::REMOTE_DISABLED
+    );
+    assert_eq!(rig.updates.check_for_member().unwrap_err(), text::REMOTE_DISABLED);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_preference_is_saved_merged_and_followed() {
     let rig = rig(manual());
     rig.updates.start(true);

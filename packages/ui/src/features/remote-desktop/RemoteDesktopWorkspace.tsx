@@ -38,6 +38,11 @@ interface RemoteDesktopWorkspaceProps {
   onSelectDisplay: (serverId: string, displayId: string) => Promise<void>;
   streamSettings?: RemoteStreamSettings | undefined;
   onStreamSettingsChange?: ((settings: RemoteStreamSettings) => void) | undefined;
+  /**
+   * The viewer connects again by itself: the other computer restarts CodeBot to update (`update`) or only restarts
+   * it (`restart`), or the connection dropped (`drop`).
+   */
+  reconnecting?: "update" | "restart" | "drop" | null | undefined;
 }
 
 type ViewerState = "idle" | "connecting" | "connected" | "error";
@@ -395,13 +400,33 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
               </div>
             )}
           </Show>
-          <Show when={props.server.state !== "online"}>
+          <Show when={props.reconnecting}>
+            {(reason) => (
+              <div class="remote-desktop-overlay" role="status" aria-live="polite">
+                <AgentAvatar
+                  seed={`${props.server.id}:remote-desktop-connecting`}
+                  hue={215}
+                  mood="connecting"
+                  class="remote-desktop-connecting-avatar"
+                />
+                <strong>
+                  {reason() === "update"
+                    ? t("remoteDesktop.restartingTitle", { name: props.server.name })
+                    : reason() === "restart"
+                      ? t("remoteDesktop.restartingPlainTitle", { name: props.server.name })
+                      : t("remoteDesktop.reconnectingTitle", { name: props.server.name })}
+                </strong>
+                <span>{t("remoteDesktop.reconnectingMessage", { name: props.server.name })}</span>
+              </div>
+            )}
+          </Show>
+          <Show when={!props.reconnecting && props.server.state !== "online"}>
             <DesktopEmptyState
               title={t("remoteDesktop.hostOfflineTitle")}
               message={t("remoteDesktop.hostOfflineMessage")}
             />
           </Show>
-          <Show when={effectiveState() === "connecting"}>
+          <Show when={!props.reconnecting && effectiveState() === "connecting"}>
             <div class="remote-desktop-overlay" role="status">
               <AgentAvatar
                 seed={`${props.server.id}:remote-desktop-connecting`}
@@ -412,7 +437,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
               <strong>{t("common.connecting")}</strong>
             </div>
           </Show>
-          <Show when={effectiveState() === "error" || props.session?.errorCode}>
+          <Show when={!props.reconnecting && (effectiveState() === "error" || props.session?.errorCode)}>
             <div class="remote-desktop-overlay remote-desktop-error" role="alert">
               <Show
                 when={failureCode() === "host_permissions_required"}

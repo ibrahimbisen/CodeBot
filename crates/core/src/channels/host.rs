@@ -106,6 +106,28 @@ pub fn install_team_browser(
     })
 }
 
+/// Sends a `host-restart` event (`state`, `version`) to the Team API peers.
+pub type HostRestartAnnouncer = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
+
+/// The app's updater for the Team API peers (`options.admin.update`, `release`, `restart`), installed by the shell:
+/// an owner or admin of this server can update and restart this app from another computer. Not in a local server
+/// child (the shell's updater belongs to the app). The returned function sends a `host-restart` event to the peers.
+pub fn install_team_host_update(
+    context: &Context,
+    port: Arc<dyn codebot_host::api_routes::host_update::TeamHostUpdate>,
+) -> HostRestartAnnouncer {
+    let app = app_host(context);
+    if context.local_server_child.is_none() {
+        app.team_api().install_routes(|routes| routes.set_host_update(port));
+    }
+    let api = Arc::downgrade(app.team_api());
+    Arc::new(move |state, version| {
+        if let Some(api) = api.upgrade() {
+            api.announce_host_restart(state, version);
+        }
+    })
+}
+
 /// The app's screen and input for the remote screen of the Team API peers, installed by the shell: the remote screen
 /// routes answer and `remote-desktop` is advertised.
 pub fn install_team_screen(context: &Context, port: Arc<dyn codebot_host::remote_screen::ScreenPort>) {
