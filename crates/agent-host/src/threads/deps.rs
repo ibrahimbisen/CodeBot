@@ -520,12 +520,14 @@ pub fn conversation_sender(_host: &Arc<AgentHost>) -> AgentResult<Value> {
 pub fn expire_detached(_host: &Arc<AgentHost>, _agent_id: &str, _thread_id: &str) {}
 
 /// `#memoryReview.threadClosed(agentId, threadId)`.
-pub async fn memory_thread_closed(_host: &Arc<AgentHost>, _agent_id: &str, _thread_id: &str) -> AgentResult<()> {
+pub async fn memory_thread_closed(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> AgentResult<()> {
+    crate::memory_review::thread_closed(host, agent_id, thread_id);
     Ok(())
 }
 
 /// `#memoryReview.forgetThread(agentId, threadId)`.
-pub async fn memory_forget_thread(_host: &Arc<AgentHost>, _agent_id: &str, _thread_id: &str) -> AgentResult<()> {
+pub async fn memory_forget_thread(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> AgentResult<()> {
+    crate::memory_review::forget_thread(host, agent_id, thread_id);
     Ok(())
 }
 

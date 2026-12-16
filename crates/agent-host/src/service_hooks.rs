@@ -56,13 +56,18 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         let host = weak.clone();
         ports.answer(scope, name, move |request| handler(&host_of(&host)?, request));
     };
-    // `conversationTurnEnded: (..) => this.#memoryReview.turnEnded(..)`. The review's counters are not ported (no memory
-    // review runs after turns); its first step, `#flush`, is: the lines of saved skills that waited for the turn
-    // (GAPS2, `skill_suggestion::flush_held_lines`; only the agent's own chat holds lines).
+    // `conversationTurnEnded: (agentId, sideThreadId, counts, memoryCommitted) => this.#memoryReview.turnEnded(..)`:
+    // the lines of saved skills that waited for the turn (`#flush`, GAPS2, `skill_suggestion::flush_held_lines`; only
+    // the agent's own chat holds them), then the memory review ([`crate::memory_review`]).
     answer("hooks.conversationTurnEnded", |host, request| {
-        if request.arg(1).is_null() {
-            crate::skill_suggestion::flush_held_lines(host, request.str_arg(0)?);
+        let agent_id = request.str_arg(0)?;
+        let thread_id = request.arg(1).as_str().map(str::to_string);
+        if thread_id.is_none() {
+            crate::skill_suggestion::flush_held_lines(host, agent_id);
         }
+        let counts = request.arg(2).as_bool().unwrap_or(false);
+        let committed = request.arg(3).as_bool().unwrap_or(false);
+        crate::memory_review::turn_ended(host, agent_id, thread_id.as_deref(), counts, committed);
         Ok(Value::Null)
     });
     // `turnStopped: (agentId, taskId, turnId) => this.#stoppedTurn(agentId, taskId) === turnId || (taskId === null &&

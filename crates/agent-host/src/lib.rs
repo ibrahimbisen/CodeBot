@@ -59,6 +59,7 @@ pub mod lifecycle;
 // VOICE-B: `#liveVoiceRelayed` and its port `hooks.liveVoiceRelayed`.
 pub mod live_voice;
 pub mod memories;
+pub mod memory_review;
 pub mod people;
 pub mod pins;
 // STORAGE-3: the channel and workflow file sources of the storage scan.
