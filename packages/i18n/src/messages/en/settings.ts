@@ -523,9 +523,6 @@ export const messages = defineMessages("settings", {
   "settings.profile.sessions.disconnectConfirm.description":
     "This device is signed out of your account. It must sign in again to connect.",
   "settings.updates.title": "CodeBot updates",
-  "settings.updates.track.title": "Update track",
-  "settings.updates.track.description": "Stable receives tested CodeBot releases.",
-  "settings.updates.track.stable": "Stable",
   "settings.updates.version": "Version {version}",
   "settings.updates.versionUnknown": "Unknown",
   "settings.updates.followsStable": "Updates follow the Stable track.",

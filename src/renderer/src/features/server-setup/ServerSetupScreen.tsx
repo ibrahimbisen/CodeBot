@@ -1,6 +1,5 @@
 import { AppLogo } from "@codebot/brand";
 import type { AppVariant, CentralAuthIssue, CentralAuthState } from "@codebot/contracts/ipc";
-import { Button } from "@codebot/ui";
 import { AccountLogin } from "@codebot/ui/features/account/AccountLogin";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createStore, onCleanup, onSettled, Show } from "solid-js";
@@ -15,7 +14,6 @@ import {
   text,
 } from "./server-setup-port";
 
-const APP_URL = "https://github.com/your-org/codebot";
 const PRODUCT_NAME = "CodeBot";
 const DEFAULT_SERVER_NAME = "CodeBot";
 const STATUS_POLL_MS = 2_000;
@@ -212,16 +210,6 @@ export function ServerSetupScreen() {
                   </Show>
                 </div>
               </Show>
-              <Button
-                as="a"
-                variant="default"
-                class="account-login-primary"
-                href={APP_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {t("server.setup.openApp")}
-              </Button>
               <div class="account-login-footer">
                 <p class="account-login-local-data">{t("server.setup.signOutDescription")}</p>
               </div>

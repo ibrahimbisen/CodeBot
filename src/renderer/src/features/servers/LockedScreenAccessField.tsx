@@ -1,6 +1,6 @@
 import type { LockedScreenAccessStatus } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
-import { Button, Item, ItemActions, ItemContent, ItemDescription, ItemTitle, SwitchField } from "@codebot/ui";
+import { Button, Item, ItemActions, ItemContent, ItemDescription, SwitchField } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { createStore, Match, onSettled, Show, Switch } from "solid-js";
 import { serversPort } from "./servers-port";
@@ -71,14 +71,6 @@ export function LockedScreenAccessField() {
       <Show when={state.status}>
         {(status) => (
           <Switch>
-            <Match when={status().state === "unsupported"}>
-              <Item>
-                <ItemContent>
-                  <ItemTitle>{t("server.desktop.lockedLabel")}</ItemTitle>
-                  <ItemDescription>{t("server.desktop.lockedUnsupported")}</ItemDescription>
-                </ItemContent>
-              </Item>
-            </Match>
             <Match when={status().state !== "unsupported"}>
               <SwitchField
                 checked={status().state !== "off"}

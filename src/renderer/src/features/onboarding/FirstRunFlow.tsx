@@ -13,7 +13,6 @@ import { firstRunTransition } from "./first-run-transition";
 import { OnboardingComputerVisual } from "./OnboardingComputerVisual";
 import { createOnboardingAvatarVariant, createOnboardingTeam, onboardingSessionSeed } from "./onboarding-avatars";
 import type { OnboardingJourney } from "./onboarding-context";
-import { onboardingPort } from "./onboarding-port";
 import { FREE_PROVIDER } from "./onboarding-provider-rows";
 import { createSetupProviders, type SetupProviderProps } from "./SetupProviderPicker";
 import { createSetupNext } from "./setup-next";
@@ -29,8 +28,6 @@ export interface FirstRunFlowProps extends SetupProviderProps {
 }
 
 const TEAM_SIZE = 7;
-const TERMS_URL = "https://github.com/your-org/codebot/blob/main/LICENSE";
-const PRIVACY_URL = "https://github.com/your-org/codebot/blob/main/README.md";
 
 type FirstRunStep = "choose" | "plan" | "computer";
 type FirstRunPath = "free" | "plan" | null;
@@ -362,8 +359,6 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
                         reason={blockedReason()}
                         onStartFree={startFree}
                         onUsePlan={usePlan}
-                        onOpenTerms={() => void onboardingPort().openUrl(TERMS_URL)}
-                        onOpenPrivacy={() => void onboardingPort().openUrl(PRIVACY_URL)}
                       />
                     }
                   >
@@ -373,8 +368,6 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
                       disabled={busy()}
                       onOpen={(server) => void openServer(server)}
                       onStartNew={startNew}
-                      onOpenTerms={() => void onboardingPort().openUrl(TERMS_URL)}
-                      onOpenPrivacy={() => void onboardingPort().openUrl(PRIVACY_URL)}
                     />
                   </Show>
                 </section>

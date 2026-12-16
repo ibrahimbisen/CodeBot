@@ -5,7 +5,6 @@ export interface OnboardingPort {
   saveSetup: CodeBotDesktopApi["saveSetup"];
   onSetupState: CodeBotDesktopApi["onSetupState"];
   servers: Pick<CodeBotDesktopApi["servers"], "previewInvite">;
-  openUrl: CodeBotDesktopApi["openUrl"];
 }
 
 export function onboardingPort(): OnboardingPort {
