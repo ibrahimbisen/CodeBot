@@ -405,21 +405,74 @@ fn start_relaunch(app: &AppHandle) {
 /// it stays awake while it starts (`power::hold_after_relaunch`), also when no one uses the computer.
 pub const RELAUNCHED_ENV: &str = "CODEBOT_RELAUNCHED";
 
-/// The shell script of the relaunch on macOS and Linux: it waits until this process has ended (at most 60 s), so the
-/// new process finds the Team API port, the database and the locks free, then starts the app. `$1` is this process,
-/// the rest is the program and its arguments.
+/// The shell script of the relaunch on macOS and Linux. `$1` is this process, `$2` its program, the rest is the
+/// command that starts the app. It waits until this process has ended (at most 60 s), so the new process finds the
+/// single instance lock, the Team API port and the database free. A process that still runs then (an exit that hangs)
+/// gets SIGKILL, but only when `ps` names the same program (the number can belong to another process by then); the
+/// script waits 5 s more for it to end. Then it starts the app.
 #[cfg(unix)]
-const RELAUNCH_SCRIPT: &str =
-    r#"pid="$1"; shift; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i+1)); done; exec "$@""#;
+const RELAUNCH_SCRIPT: &str = r#"pid="$1"; program="$2"; shift 2
+alive() { kill -0 "$pid" 2>/dev/null; }
+i=0; while alive && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i+1)); done
+if alive && [ "$(ps -p "$pid" -o comm= 2>/dev/null)" = "$program" ]; then
+  kill -KILL "$pid" 2>/dev/null
+  i=0; while alive && [ "$i" -lt 25 ]; do sleep 0.2; i=$((i+1)); done
+fi
+exec "$@""#;
+
+/// The app bundle of a macOS program (`<name>.app/Contents/MacOS/<program>`), else None.
+pub fn app_bundle(program: &std::path::Path) -> Option<&std::path::Path> {
+    let macos = program.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    let named = |path: &std::path::Path, name: &str| path.file_name().is_some_and(|found| found == name);
+    let app = bundle.extension().is_some_and(|extension| extension == "app");
+    (named(macos, "MacOS") && named(contents, "Contents") && app).then_some(bundle)
+}
+
+/// The command line that starts the app again. macOS with an app bundle: `open -n -a <bundle>` (LaunchServices), so
+/// the new app is a normal app as after a start by hand: in front, with its own Dock icon and privacy (TCC)
+/// permissions. A program that the shell starts itself is not activated and stays half there. `open` gives the
+/// app only the variables of `--env`: the relaunch mark and the data folder. Else: the program and its arguments.
+pub fn launch_line(
+    macos: bool,
+    program: &std::path::Path,
+    arguments: &[String],
+    user_data: Option<&std::ffi::OsStr>,
+) -> Vec<std::ffi::OsString> {
+    use std::ffi::OsString;
+    let Some(bundle) = app_bundle(program).filter(|_| macos) else {
+        let mut line = vec![OsString::from(program)];
+        line.extend(arguments.iter().map(OsString::from));
+        return line;
+    };
+    let mut line: Vec<OsString> = ["/usr/bin/open", "-n", "-a"].into_iter().map(OsString::from).collect();
+    line.push(bundle.into());
+    line.push("--env".into());
+    line.push(format!("{RELAUNCHED_ENV}=1").into());
+    if let Some(dir) = user_data.filter(|dir| !dir.is_empty()) {
+        let mut value = OsString::from(format!("{}=", crate::migration::USER_DATA_ENV));
+        value.push(dir);
+        line.push("--env".into());
+        line.push(value);
+    }
+    if !arguments.is_empty() {
+        line.push("--args".into());
+        line.extend(arguments.iter().map(OsString::from));
+    }
+    line
+}
 
 /// The command that starts the app again. macOS and Linux: a small shell in its own process group (a signal to this
 /// app's group does not stop it), which waits for this process to end. Windows: the program at once (the single
 /// instance lock was given up).
 fn relaunch_command(program: &std::path::Path, arguments: &[String]) -> std::process::Command {
-    relaunch_command_after(std::process::id(), program, arguments)
+    let user_data = std::env::var_os(crate::migration::USER_DATA_ENV);
+    let line = launch_line(cfg!(target_os = "macos"), program, arguments, user_data.as_deref());
+    relaunch_command_after(std::process::id(), program, &line)
 }
 
-fn relaunch_command_after(pid: u32, program: &std::path::Path, arguments: &[String]) -> std::process::Command {
+fn relaunch_command_after(pid: u32, program: &std::path::Path, line: &[std::ffi::OsString]) -> std::process::Command {
     #[cfg(unix)]
     let mut command = {
         use std::os::unix::process::CommandExt;
@@ -430,15 +483,15 @@ fn relaunch_command_after(pid: u32, program: &std::path::Path, arguments: &[Stri
             .arg("codebot-relaunch")
             .arg(pid.to_string())
             .arg(program)
-            .args(arguments)
+            .args(line)
             .process_group(0);
         command
     };
     #[cfg(not(unix))]
     let mut command = {
-        let _ = pid;
-        let mut command = std::process::Command::new(program);
-        command.args(arguments);
+        let _ = (pid, program);
+        let mut command = std::process::Command::new(&line[0]);
+        command.args(&line[1..]);
         command
     };
     command
@@ -606,13 +659,14 @@ mod tests {
         let pid = old.id();
         let reaper = std::thread::spawn(move || old.wait().unwrap());
         let started = std::time::Instant::now();
-        let mut relaunch = super::relaunch_command_after(
-            pid,
+        let line = super::launch_line(
+            true,
             std::path::Path::new("/usr/bin/touch"),
             &[marker.to_string_lossy().into_owned()],
-        )
-        .spawn()
-        .unwrap();
+            None,
+        );
+        let mut relaunch =
+            super::relaunch_command_after(pid, std::path::Path::new("/bin/sleep"), &line).spawn().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(400));
         assert!(!marker.exists(), "the new process must wait for the old one");
         reaper.join().unwrap();
@@ -641,6 +695,67 @@ mod tests {
         assert_eq!(close_action(false, false, false, true, 2), CloseAction::Close, "after Quit in the question");
         assert_eq!(close_action(false, true, false, false, 2), CloseAction::Hide, "the background run hides");
         assert_eq!(close_action(false, true, true, false, 2), CloseAction::Close);
+    }
+
+    /// macOS starts the new app through LaunchServices (`open -n -a <bundle>`), as a start by hand does; the relaunch
+    /// mark and the data folder go with `--env`, the arguments after `--args`.
+    #[test]
+    fn a_macos_relaunch_opens_the_app_bundle() {
+        use std::ffi::{OsStr, OsString};
+        use std::path::Path;
+        let program = Path::new("/Applications/CodeBot.app/Contents/MacOS/codebot-tauri-shell");
+        assert_eq!(app_bundle(program), Some(Path::new("/Applications/CodeBot.app")));
+        assert_eq!(app_bundle(Path::new("/target/debug/codebot-tauri-shell")), None);
+        assert_eq!(app_bundle(Path::new("/Applications/CodeBot/Contents/MacOS/x")), None);
+        let line = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
+        let data = OsStr::new("/Users/a/Library/Application Support/CodeBot");
+        assert_eq!(
+            launch_line(true, program, &["--flag".into()], Some(data)),
+            line(&[
+                "/usr/bin/open",
+                "-n",
+                "-a",
+                "/Applications/CodeBot.app",
+                "--env",
+                "CODEBOT_RELAUNCHED=1",
+                "--env",
+                "CODEBOT_USER_DATA=/Users/a/Library/Application Support/CodeBot",
+                "--args",
+                "--flag",
+            ])
+        );
+        assert_eq!(
+            launch_line(true, program, &[], None),
+            line(&["/usr/bin/open", "-n", "-a", "/Applications/CodeBot.app", "--env", "CODEBOT_RELAUNCHED=1"])
+        );
+        // Linux and Windows, and a program outside a bundle: the program itself.
+        assert_eq!(
+            launch_line(false, program, &["--flag".into()], Some(data)),
+            line(&["/Applications/CodeBot.app/Contents/MacOS/codebot-tauri-shell", "--flag"])
+        );
+        let debug = Path::new("/target/debug/codebot-tauri-shell");
+        assert_eq!(launch_line(true, debug, &[], None), line(&["/target/debug/codebot-tauri-shell"]));
+    }
+
+    /// A process that does not end in 60 s is not killed when its number now names another program.
+    #[cfg(unix)]
+    #[test]
+    fn the_relaunch_kills_only_its_own_program() {
+        let script = super::RELAUNCH_SCRIPT;
+        assert!(script.contains(r#"[ "$(ps -p "$pid" -o comm= 2>/dev/null)" = "$program" ]"#));
+        assert!(script.contains("kill -KILL"));
+        // `ps -o comm=` names the full program path on macOS, which the check compares.
+        #[cfg(target_os = "macos")]
+        {
+            let mut child = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+            let out = std::process::Command::new("/bin/ps")
+                .args(["-p", &child.id().to_string(), "-o", "comm="])
+                .output()
+                .unwrap();
+            let _ = child.kill();
+            let _ = child.wait();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "/bin/sleep");
+        }
     }
 
     /// The Restart of an update: `relaunch_after_update` sets the quit flag, then exits with code 0. The exit goes on
