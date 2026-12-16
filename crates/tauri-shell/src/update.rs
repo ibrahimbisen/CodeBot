@@ -2277,7 +2277,12 @@ pub mod tauri_backend {
                 .pubkey(self.pubkey.clone())
                 .build()
                 .map_err(error)?;
-            updater.check().await.map_err(error)
+            match updater.check().await {
+                // The release is out but the build for this system is not in the feed yet (the Mac release is published
+                // at once; the Windows CI job adds its entry later): no update yet, not an error.
+                Err(tauri_plugin_updater::Error::TargetNotFound(_) | tauri_plugin_updater::Error::TargetsNotFound(_)) => Ok(None),
+                other => other.map_err(error),
+            }
         }
     }
 

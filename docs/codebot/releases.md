@@ -20,8 +20,9 @@ in the Actions tab). Only one release runs at a time; a second push waits.
    build fails, the draft stays a draft and the apps do not see it.
 
 Since 2026-12-15 the Mac and Windows builds are the Rust/Tauri app. `scripts/release/mac-local.sh` builds the Mac
-files on the developer's Mac (`CODEBOT_MAC_BUILD=local`), waits for the Windows files (not for Linux) and publishes
-the draft. The job **Build Windows** (`windows-latest`, with **Build Velm (Windows)** in parallel) runs `tauri build
+files on the developer's Mac (`CODEBOT_MAC_BUILD=local`) and publishes the release at once, as Latest. It does not
+wait for Windows or Linux: the Windows job adds its files and its feed entry to the published release later, and
+until then the Windows app sees no update (`TargetNotFound` counts as "no update"). The job **Build Windows** (`windows-latest`, with **Build Velm (Windows)** in parallel) runs `tauri build
 --bundles nsis --features updater`, signs the installer with the Tauri updater key (not with a Windows code-signing
 certificate: SmartScreen warns once) and uploads it. Both builds add their entry (`darwin-aarch64`,
 `windows-x86_64`) to the release's `tauri-latest.json` with `scripts/release/tauri-feed.ts`, which keeps the entry of

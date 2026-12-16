@@ -7,7 +7,8 @@
 #       Build and check only. Files go to $OBC/build/out/<version>/. Nothing is uploaded.
 #   scripts/release/mac-local.sh --publish v0.80.123 [--commit <sha>] [--no-wait-timeout]
 #       Build (or reuse the checked files of the same commit), upload the Mac files to the draft release of that tag,
-#       wait until its Windows files are there (Linux is not waited for), then publish the draft. The version is the tag
+#       then publish it and set it as Latest at once. It does not wait for the Windows or Linux files: the Windows CI
+#       job adds its installer and its tauri-latest.json entry to the published release later. The version is the tag
 #       without "v". tauri-latest.json is merged, not replaced (scripts/release/tauri-feed.ts): the Windows CI job adds
 #       its windows-x86_64 entry the same way, so the build that uploads second keeps both entries.
 #       The commit defaults to the commit the draft release points to.
@@ -37,7 +38,6 @@ TAURI_CLI_VERSION="2.13.0"
 KEY_FILE="$HOME/.tauri/openbot-code-updater.key"
 PUBKEY_FILE="$KEY_FILE.pub"
 JOBS="${CODEBOT_BUILD_JOBS:-8}"            # 12 cores: leave 4 free
-WAIT_LIMIT_MIN="${CODEBOT_WAIT_LIMIT_MIN:-120}"
 
 BUILD="$OBC/build"
 APP_SRC="$BUILD/src/app"
@@ -463,27 +463,13 @@ gh release upload "$tag" "${files[@]}" --repo "$REPOSITORY" --clobber
 FEED=(bun "$REPO_ROOT/scripts/release/tauri-feed.ts")
 "${FEED[@]}" publish --tag "$tag" --file "$OUT/tauri-latest.json" --repository "$REPOSITORY" \
   || die "Could not merge the Mac entry into tauri-latest.json of $tag."
-# The files are uploaded: free the lock, so other builds need not wait for the Windows files.
+# The files are uploaded: free the lock.
 lock_release
 
-step "Wait for the Windows files"
-deadline=$(( $(date +%s) + WAIT_LIMIT_MIN * 60 ))
-while :; do
-  names="$(gh release view "$tag" --repo "$REPOSITORY" --json assets --jq '.assets[].name')"
-  have_win=0
-  echo "$names" | grep -q '\.exe$' && echo "$names" | grep -qx 'latest.yml' \
-    && "${FEED[@]}" check --tag "$tag" --require windows-x86_64 --repository "$REPOSITORY" >/dev/null && have_win=1
-  [ "$have_win" = 1 ] && break
-  [ "$(date +%s)" -lt "$deadline" ] || die "Windows files still missing after $WAIT_LIMIT_MIN min. The draft stays unpublished; run --publish again."
-  echo "  waiting for the Windows files $(date +%H:%M:%S)"; sleep 60
-done
-
 step "Publish the release"
-# Merge once more (a late Windows upload can race the first merge), then require both entries.
-"${FEED[@]}" publish --tag "$tag" --file "$OUT/tauri-latest.json" --repository "$REPOSITORY" \
-  || die "Could not merge the Mac entry into tauri-latest.json of $tag."
-"${FEED[@]}" check --tag "$tag" --require darwin-aarch64,windows-x86_64 --repository "$REPOSITORY" \
-  || die "tauri-latest.json of $tag lacks an entry. The draft stays unpublished."
+# The Mac entry must be in the feed; the Windows entry comes later from CI (the Windows app sees no update until then).
+"${FEED[@]}" check --tag "$tag" --require darwin-aarch64 --repository "$REPOSITORY" \
+  || die "tauri-latest.json of $tag lacks the Mac entry. The draft stays unpublished."
 gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest
 report
 echo "Published $tag."
