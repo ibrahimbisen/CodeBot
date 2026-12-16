@@ -162,6 +162,7 @@ const PASSIVE_ROUTES: &[&str] = &[
     "/v1/routines-once/list",
     "/v1/sidebar-folders",
     "/v1/sidebar-pins",
+    "/v1/sidebar-placements",
     "/v1/storage/channel-files",
     "/v1/storage/disk",
     "/v1/storage/usage",

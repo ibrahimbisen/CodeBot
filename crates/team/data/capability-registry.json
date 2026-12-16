@@ -330,7 +330,8 @@
     { "name": "leftover-limits-v1", "since": 10, "bootstrap": false },
     { "name": "machine-load-v1", "since": 10, "bootstrap": false },
     { "name": "project-scaffold-v1", "since": 10, "bootstrap": false },
-    { "name": "live-pages-v1", "since": 10, "bootstrap": false }
+    { "name": "live-pages-v1", "since": 10, "bootstrap": false },
+    { "name": "sidebar-placements-v1", "since": 10, "bootstrap": false }
   ],
   "limits": { "1": 64, "2": 64, "3": 64, "4": 64, "5": 64, "6": 64, "7": 128, "8": 128, "9": 256, "10": 256 },
   "constants": {

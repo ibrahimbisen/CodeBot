@@ -212,6 +212,8 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "agent:sidebar-pins:get", kind: Request, scope: Some(Empty) },
     Endpoint { channel: "agent:sidebar-pins:seed", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:sidebar-pins:set", kind: Request, scope: Some(Payload) },
+    Endpoint { channel: "agent:sidebar-placements:get", kind: Request, scope: Some(Empty) },
+    Endpoint { channel: "agent:sidebar-placements:set", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:steer-queued-message", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:stop-attachment-download", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:tasks:branch", kind: Request, scope: Some(Payload) },

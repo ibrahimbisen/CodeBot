@@ -17,6 +17,8 @@ use crate::texts::text;
 pub const LEVELS_CAPABILITY: &str = "agent-notification-levels-v1";
 /// `SIDEBAR_PINS_CAPABILITY`.
 pub const PINS_CAPABILITY: &str = "sidebar-pins-v1";
+/// The places of projects and folders in the sidebar, per member.
+pub const PLACEMENTS_CAPABILITY: &str = "sidebar-placements-v1";
 /// `SIDEBAR_FOLDERS_CAPABILITY`.
 pub const FOLDERS_CAPABILITY: &str = "sidebar-folders-v1";
 
@@ -26,6 +28,8 @@ const LEVELS_SERVER: &str = "/v1/agent-notification-levels/server";
 const PINS_READ: &str = "/v1/sidebar-pins";
 const PINS_SET: &str = "/v1/sidebar-pins/set";
 const PINS_SEED: &str = "/v1/sidebar-pins/seed";
+const PLACEMENTS_READ: &str = "/v1/sidebar-placements";
+const PLACEMENTS_SET: &str = "/v1/sidebar-placements/set";
 const FOLDERS_READ: &str = "/v1/sidebar-folders";
 const FOLDERS_ACTIONS: &str = "/v1/sidebar-folders/actions";
 /// `SERVER_NOTIFICATION_LEVELS`.
@@ -141,6 +145,38 @@ pub async fn route_sidebar_pins(
         merge(&mut event, &saved);
         events(EventTarget::Member { member_id, capability: PINS_CAPABILITY }, &event);
     }
+    Ok(Some(RouteAnswer::Json(200, saved)))
+}
+
+/// The places of projects and folders that each member keeps (`sidebar-placements-v1`).
+pub async fn route_sidebar_placements(
+    request: &RouteRequest<'_>,
+    prefs: Option<&Arc<dyn TeamMemberPrefs>>,
+) -> Result<Option<RouteAnswer>, HttpError> {
+    let path = request.path;
+    if request.method != "POST" || ![PLACEMENTS_READ, PLACEMENTS_SET].contains(&path) {
+        return Ok(None);
+    }
+    let Some(prefs) = prefs.filter(|_| request.has(PLACEMENTS_CAPABILITY)) else {
+        return Err(HttpError::new(
+            400,
+            "This server cannot keep where you put projects and folders. Update CodeBot on the computer that runs it.",
+        ));
+    };
+    let body = request.body()?;
+    let member_id = request.member.id.as_str();
+    let answer = if path == PLACEMENTS_READ {
+        if !body.is_empty() {
+            return Err(HttpError::new(400, "Invalid sidebar places request."));
+        }
+        prefs.placements(member_id).await
+    } else {
+        prefs.set_placements(member_id, Value::Object(body)).await
+    };
+    let saved = answer.map_err(|failure| match failure {
+        ServiceFailure::Input(message) => HttpError::new(400, message),
+        other => http(other),
+    })?;
     Ok(Some(RouteAnswer::Json(200, saved)))
 }
 

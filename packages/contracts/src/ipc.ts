@@ -126,6 +126,7 @@ export * from "./ipc-server-audit";
 export * from "./ipc-shared-tables";
 export * from "./ipc-sidebar-layout";
 export * from "./ipc-sidebar-pins";
+export * from "./ipc-sidebar-placements";
 export * from "./ipc-skills";
 export * from "./ipc-slash-commands";
 export * from "./ipc-storage";

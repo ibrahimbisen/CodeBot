@@ -531,6 +531,48 @@ impl TeamMemberPrefs for MemberPrefs {
             }
         })
     }
+
+    fn placements<'a>(&'a self, member_id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let key = member_id.to_string();
+            let answer = self
+                .host
+                .run(move |host| async move {
+                    codebot_agent_host::admin::with_placements(&host, |places| Ok(places.snapshot(&key)))
+                })
+                .await;
+            match answer {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) | Err(error) => Err(ServiceFailure::Failed(error.message)),
+            }
+        })
+    }
+
+    fn set_placements<'a>(
+        &'a self,
+        member_id: &'a str,
+        body: Value,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            use codebot_agent_host::admin::sidebar_placements::parse_set_sidebar_placements_input;
+            let placements =
+                parse_set_sidebar_placements_input(&body).map_err(|error| ServiceFailure::Input(error.message))?;
+            let key = member_id.to_string();
+            let answer = self
+                .host
+                .run(move |host| async move {
+                    codebot_agent_host::admin::with_placements(&host, |places| {
+                        places.set(&key, placements)?;
+                        Ok(places.snapshot(&key))
+                    })
+                })
+                .await;
+            match answer {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) | Err(error) => Err(ServiceFailure::Failed(error.message)),
+            }
+        })
+    }
 }
 
 /// `options.agents` for the chat routes: the app's agent channels, called in the process with the local scope.

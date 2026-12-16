@@ -43,6 +43,7 @@ import {
   isSharedTable,
   isSidebarLayoutSnapshot,
   isSidebarPinsSnapshot,
+  isSidebarPlacementsSnapshot,
   MAX_PROVIDER_ACCOUNTS,
   type ProviderApiKeyState,
   type ProviderCodeLoginStart,
@@ -51,6 +52,7 @@ import {
   type SharedTable,
   type SidebarLayoutSnapshot,
   type SidebarPinsSnapshot,
+  type SidebarPlacementsSnapshot,
 } from "@codebot/contracts/ipc";
 import { decodeRecord, guardedDecoder, guardedListDecoder } from "@codebot/contracts/ipc-decoding";
 import { isDynamicRecord, isHttpsUrl, isNumber, isOneOf, isString } from "@codebot/contracts/runtime-values";
@@ -244,6 +246,11 @@ export function decodeHiddenAgentsFromMain(value: unknown): HiddenAgentsSnapshot
 
 export function decodeSidebarPinsFromMain(value: unknown): SidebarPinsSnapshot {
   if (!isSidebarPinsSnapshot(value)) throw new Error("Invalid pinned chats response.");
+  return value;
+}
+
+export function decodeSidebarPlacementsFromMain(value: unknown): SidebarPlacementsSnapshot {
+  if (!isSidebarPlacementsSnapshot(value)) throw new Error("Invalid sidebar places response.");
   return value;
 }
 

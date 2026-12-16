@@ -8,6 +8,7 @@ import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@codebot/contracts/team-pr
 import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "@codebot/contracts/team-protocol/conversation-unread-from-v1";
 import { AGENT_HIDDEN_CAPABILITY } from "@codebot/contracts/team-protocol/current";
 import { PROJECT_AGENT_PLACEMENT_CAPABILITY } from "@codebot/contracts/team-protocol/projects-v1";
+import { SIDEBAR_PLACEMENTS_CAPABILITY } from "@codebot/contracts/team-protocol/sidebar-placements-v1";
 import { BriefcaseBusiness, MessageCirclePlus, Settings, Trash2 } from "@codebot/ui";
 import { MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { Sidebar } from "@codebot/ui/features/sidebar/Sidebar";
@@ -58,8 +59,10 @@ import {
   planFolderNest,
   projectFolderPlacementsSchema,
 } from "./project-folder-placement";
+import { loadPlacements, type PlacementServer } from "./project-placement-sync";
 import { createSidebarAlertCards, SidebarAlertCards } from "./SidebarAlertCards";
 import { useSidebar } from "./sidebar-context";
+import { sidebarPort } from "./sidebar-port";
 
 export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const { t } = useText();
@@ -176,9 +179,29 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const archivedIds = () => archivedAgentIds(activeServerId());
   const setArchived = (agentId: string, archived: boolean) => setAgentArchived(activeServerId(), agentId, archived);
   const archivedAgents = createMemo(() => agentList().filter((agent) => archivedIds().has(agent.id)));
+  const writeLocalPlacements = (next: ProjectFolderPlacements) => {
+    try {
+      window.localStorage.setItem(placementKey(), JSON.stringify(next));
+    } catch {}
+  };
+  /** The server keeps the places per person. This computer keeps a copy for a server that cannot (and as a fallback). */
+  const placementsOnServer = () => activeServerSupportsCapability(SIDEBAR_PLACEMENTS_CAPABILITY);
+  const placementServer = (serverId: string): PlacementServer => ({
+    read: () => sidebarPort().agent.getSidebarPlacements(serverId),
+    write: (next) => sidebarPort().agent.setSidebarPlacements({ placements: next }, serverId),
+  });
   const [placements, setPlacements] = createSignal<ProjectFolderPlacements>(readPlacements());
-  createEffect(activeServerId, () => {
-    setPlacements(readPlacements());
+  createEffect(activeServerId, (serverId) => {
+    const local = readPlacements();
+    setPlacements(local);
+    if (!placementsOnServer()) return;
+    void loadPlacements(placementServer(serverId), local)
+      .then((saved) => {
+        if (serverId !== activeServerId()) return;
+        setPlacements(saved);
+        writeLocalPlacements(saved);
+      })
+      .catch(() => undefined);
   });
   /** Saves the changed places (projects by project id, server folders in a project by `folder:<id>`). */
   const placeFolders = (changed: ReadonlyMap<string, ProjectFolderPlacement>, removedSectionIds: readonly string[]) => {
@@ -189,9 +212,13 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
       next[projectIdOfSection(sectionId) ?? folderPlacementKey(sectionId)] = placement;
     }
     setPlacements(next);
-    try {
-      window.localStorage.setItem(placementKey(), JSON.stringify(next));
-    } catch {}
+    writeLocalPlacements(next);
+    if (placementsOnServer()) {
+      const serverId = activeServerId();
+      void placementServer(serverId)
+        .write(next)
+        .catch(() => actionToast.warning(t("project.placement.notSaved")));
+    }
   };
   const mergedLayout = createMemo((): SidebarLayoutSnapshot => {
     const base = sidebarLayout();

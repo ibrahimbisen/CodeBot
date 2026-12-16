@@ -1004,6 +1004,10 @@ no review reads are deleted after 30 days. Turning the setting off deletes all r
   sets only their own levels, and the host applies them to the desktop notifications of this computer
   and to the notifications that it sends to that member's phones. A removed member's levels are
   deleted. It is never sent to the CodeBot account service.
+- `~/Library/Application Support/CodeBot/codebot-sidebar-placements-v1.json` holds where the owner and each member
+  of this host put projects and folders in the sidebar (in which project or folder, before which item), by member
+  ID, with project and folder IDs only. Each member reads and sets only their own list. It is never sent to the
+  CodeBot account service.
 - `~/Library/Application Support/CodeBot/codebot-sidebar-pins-v1.json` holds the agents and channels
   that the owner and each member of this host pinned, in their order, by member ID, with agent and
   channel IDs only. Each member reads and sets only their own list, so their desktop app, web client

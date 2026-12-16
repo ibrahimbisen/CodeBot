@@ -196,6 +196,7 @@ import {
   SIDEBAR_UNASSIGNED_SECTION_ID,
   type SidebarLayoutSnapshot,
   type SidebarPinsSnapshot,
+  type SidebarPlacementsSnapshot,
   type SkillLearningPreference,
   type SteerQueuedMessageInput,
   sameCustomProviderOrigin,
@@ -752,6 +753,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     app: mcpSignInApps[mcpServerId] ?? null,
   });
   let sidebarPins: SidebarPinsSnapshot = { items: [], updatedAt: null };
+  let sidebarPlacements: SidebarPlacementsSnapshot = { placements: {}, updatedAt: null };
   let sidebarLayout: SidebarLayoutSnapshot = clone(
     options.sidebarLayout ?? {
       revision: 0,
@@ -2728,6 +2730,11 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         mcpSignInApps = rest;
         forgetMcpSignIn(mcpServerId);
         return mcpSignInAppState(mcpServerId);
+      },
+      getSidebarPlacements: async () => clone(sidebarPlacements),
+      setSidebarPlacements: async ({ placements }) => {
+        sidebarPlacements = { placements: clone(placements), updatedAt: new Date().toISOString() };
+        return clone(sidebarPlacements);
       },
       getSidebarPins: async () => clone(sidebarPins),
       setSidebarPins: async ({ items }) => {

@@ -57,6 +57,14 @@ pub trait TeamMemberPrefs: Send + Sync {
         hidden: &'a HashSet<String>,
         seed: bool,
     ) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    /// `{ placements, updatedAt }` of the places of projects and folders that this member keeps.
+    fn placements<'a>(&'a self, member_id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    /// Replaces the places of this member (`body` is `{ placements }`, checked by the store): the new snapshot.
+    fn set_placements<'a>(
+        &'a self,
+        member_id: &'a str,
+        body: Value,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
 }
 
 /// Who gets an event of a route group.

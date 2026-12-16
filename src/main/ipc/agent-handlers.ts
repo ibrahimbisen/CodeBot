@@ -37,6 +37,7 @@ import {
   parseSetAgentNotificationLevelInput,
   parseSetAgentSessionSetting,
   parseSetSidebarPinsInput,
+  parseSetSidebarPlacementsInput,
   parseUpdateAgentGoal,
   remoteBrowserSecretResponse,
   type SetSidebarPinsInput,
@@ -195,6 +196,10 @@ import {
   SIDEBAR_FOLDERS_ROUTES,
 } from "@codebot/contracts/team-protocol/sidebar-folders-v1";
 import { SIDEBAR_PINS_CAPABILITY, SIDEBAR_PINS_ROUTES } from "@codebot/contracts/team-protocol/sidebar-pins-v1";
+import {
+  SIDEBAR_PLACEMENTS_CAPABILITY,
+  SIDEBAR_PLACEMENTS_ROUTES,
+} from "@codebot/contracts/team-protocol/sidebar-placements-v1";
 import { SKILL_LEARNING_CAPABILITY, SKILL_LEARNING_ROUTES } from "@codebot/contracts/team-protocol/skill-learning-v1";
 import { USAGE_CREDITS_CAPABILITY, USAGE_CREDITS_ROUTES } from "@codebot/contracts/team-protocol/usage-credits-v1";
 import { WORKSPACE_ONLY_PROCESS_LIMIT_CAPABILITY } from "@codebot/contracts/team-protocol/workspace-only-process-limit-v1";
@@ -239,6 +244,7 @@ import {
   decodeRemoteTaskWindow,
   decodeSidebarLayoutSnapshot,
   decodeSidebarPinsFromHost,
+  decodeSidebarPlacements,
   decodeUsageCreditsList,
 } from "../remote-agent-decoding";
 import { decodeConversationReadState } from "../remote-conversation-decoding";
@@ -379,6 +385,11 @@ export function agentIpcHandlers({
     if (body.replyToMessageId && !remoteServers.supportsCapability(serverId, AGENT_THREAD_REPLIES_CAPABILITY))
       taskRemoteUnsupported();
     return runCauseEffect(remoteServers.request(serverId, path, decoder, { method: "POST", body }));
+  };
+  const requestSidebarPlacements = (serverId: string, path: string, body: object) => {
+    if (!remoteServers.supportsCapability(serverId, SIDEBAR_PLACEMENTS_CAPABILITY))
+      throw new Error("This server cannot keep where you put projects and folders.");
+    return runCauseEffect(remoteServers.request(serverId, path, decodeSidebarPlacements, { method: "POST", body }));
   };
   const saveRemoteSidebarPins = (serverId: string, path: string, body: SetSidebarPinsInput) => {
     if (!remoteServers.supportsCapability(serverId, SIDEBAR_PINS_CAPABILITY))
@@ -806,6 +817,17 @@ export function agentIpcHandlers({
       seedSidebarPins: scopedHandler(parseSetSidebarPinsInput, {
         local: ({ items }) => runCauseEffect(sidebarPins.seed(OWNER_PIN_KEY, items)),
         remote: (input, serverId) => saveRemoteSidebarPins(serverId, SIDEBAR_PINS_ROUTES.seed, input),
+      }),
+      // The old Electron backend does not keep the places of projects (only the Tauri app does); another server does.
+      getSidebarPlacements: scopedQueryHandler({
+        local: () => ({ placements: {}, updatedAt: null }),
+        remote: (serverId) => requestSidebarPlacements(serverId, SIDEBAR_PLACEMENTS_ROUTES.read, {}),
+      }),
+      setSidebarPlacements: scopedHandler(parseSetSidebarPlacementsInput, {
+        local: () => {
+          throw new Error("The old backend does not keep the places of projects.");
+        },
+        remote: (input, serverId) => requestSidebarPlacements(serverId, SIDEBAR_PLACEMENTS_ROUTES.set, input),
       }),
       generateProfile: scopedHandler(parseGenerateAgentProfile, {
         local: (input) => runCauseEffect(service.generateProfile(input, sidebarLayout.getSnapshot().sections)),

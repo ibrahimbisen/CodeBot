@@ -184,6 +184,7 @@ export const messages = defineMessages("project", {
     '"{agent}" is an agent of the project "{project}", so it stays there. To take it out, remove it in the project settings.',
   "project.drop.notAllowed": 'Only an admin of this server can add agents to the project "{project}".',
   "project.drop.gone": "The agent or the project is not there anymore.",
+  "project.placement.notSaved": "The place of the project did not save on the server. It is saved on this computer.",
   "project.error.load": "The projects did not load.",
   "project.error.chats": "The chats did not load.",
   "project.error.start": "The chat did not start.",

@@ -1654,6 +1654,11 @@
       "name": "live-pages-v1",
       "since": 10,
       "bootstrap": false
+    },
+    {
+      "name": "sidebar-placements-v1",
+      "since": 10,
+      "bootstrap": false
     }
   ],
   "limits": {
@@ -3351,7 +3356,8 @@
         "leftover-limits-v1",
         "machine-load-v1",
         "project-scaffold-v1",
-        "live-pages-v1"
+        "live-pages-v1",
+        "sidebar-placements-v1"
       ]
     },
     {
@@ -3688,7 +3694,8 @@
         "leftover-limits-v1",
         "machine-load-v1",
         "project-scaffold-v1",
-        "live-pages-v1"
+        "live-pages-v1",
+        "sidebar-placements-v1"
       ]
     },
     {
@@ -4025,7 +4032,8 @@
         "leftover-limits-v1",
         "machine-load-v1",
         "project-scaffold-v1",
-        "live-pages-v1"
+        "live-pages-v1",
+        "sidebar-placements-v1"
       ]
     },
     {
@@ -4362,7 +4370,8 @@
         "leftover-limits-v1",
         "machine-load-v1",
         "project-scaffold-v1",
-        "live-pages-v1"
+        "live-pages-v1",
+        "sidebar-placements-v1"
       ]
     }
   ],

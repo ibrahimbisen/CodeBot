@@ -686,6 +686,7 @@ import type { ServerAuditLog } from "./ipc-server-audit";
 import type { DeleteSharedTableInput, SharedTable } from "./ipc-shared-tables";
 import type { SidebarLayoutAction, SidebarLayoutSnapshot } from "./ipc-sidebar-layout";
 import type { SetSidebarPinsInput, SidebarPinsSnapshot } from "./ipc-sidebar-pins";
+import type { SetSidebarPlacementsInput, SidebarPlacementsSnapshot } from "./ipc-sidebar-placements";
 import type {
   CreateLocalSkillInput,
   HostSkillLearning,
@@ -1752,6 +1753,10 @@ export const IPC_ENDPOINTS = {
     getSidebarPins: scopedQuery<SidebarPinsSnapshot>()("agent:sidebar-pins:get"),
     setSidebarPins: scopedRequest<SetSidebarPinsInput, SidebarPinsSnapshot>()("agent:sidebar-pins:set"),
     seedSidebarPins: scopedRequest<SetSidebarPinsInput, SidebarPinsSnapshot>()("agent:sidebar-pins:seed"),
+    getSidebarPlacements: scopedQuery<SidebarPlacementsSnapshot>()("agent:sidebar-placements:get"),
+    setSidebarPlacements: scopedRequest<SetSidebarPlacementsInput, SidebarPlacementsSnapshot>()(
+      "agent:sidebar-placements:set",
+    ),
     listHiddenAgents: scopedQuery<HiddenAgentsSnapshot>()("agent:hidden:list"),
     setAgentHidden: scopedRequest<SetAgentHiddenInput, HiddenAgentsSnapshot>()("agent:hidden:set"),
     listAgentNotificationLevels: scopedQuery<AgentNotificationLevelsSnapshot>()("agent:notification-levels:list"),

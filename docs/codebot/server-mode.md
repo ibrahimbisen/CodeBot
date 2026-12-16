@@ -166,7 +166,8 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
 - Threads and tasks: start, reads, mark read, branch, and the task conversation. The conversations and pages
   hide the marker messages that the peer does not show, and only a steer that the provider cannot do is 409.
 - Per-member settings: notification levels (`agent-notification-levels-v1`), sidebar pins
-  (`sidebar-pins-v1`) and sidebar folders (`sidebar-folders-v1`).
+  (`sidebar-pins-v1`), the place of each project and folder in the sidebar (`sidebar-placements-v1`, one list for each
+  member) and sidebar folders (`sidebar-folders-v1`).
 - Projects (`projects-v1`) and the file explorer (`explorer-v1`). A member sees only the projects and the
   agents that the member owns, and new folders go in `Member projects/<member id>`. The live project events
   go to the admins and to each member for the member's own projects.

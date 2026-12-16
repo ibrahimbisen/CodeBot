@@ -119,6 +119,8 @@ pub const GROUP: Group = Group {
         "agent:sidebar-pins:get",
         "agent:sidebar-pins:set",
         "agent:sidebar-pins:seed",
+        "agent:sidebar-placements:get",
+        "agent:sidebar-placements:set",
         "agent:hidden:list",
         "agent:hidden:set",
         "agent:notification-levels:list",

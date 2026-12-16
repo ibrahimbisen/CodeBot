@@ -11,6 +11,7 @@ pub mod inputs;
 pub mod js_object;
 pub mod sidebar_layout;
 pub mod sidebar_pins;
+pub mod sidebar_placements;
 
 use crate::error::AgentResult;
 use crate::host::AgentHost;
@@ -19,6 +20,7 @@ use codebot_bridge::server::Registry;
 use serde_json::{Value, json};
 use sidebar_layout::SidebarLayoutStore;
 use sidebar_pins::{OWNER_PIN_KEY, SidebarPinStore};
+use sidebar_placements::{OWNER_KEY as OWNER_PLACEMENT_KEY, SidebarPlacementStore};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -27,6 +29,8 @@ const MUTATE_SIDEBAR_LAYOUT: &str = "agent:mutate-sidebar-layout";
 const GET_SIDEBAR_PINS: &str = "agent:sidebar-pins:get";
 const SET_SIDEBAR_PINS: &str = "agent:sidebar-pins:set";
 const SEED_SIDEBAR_PINS: &str = "agent:sidebar-pins:seed";
+const GET_SIDEBAR_PLACEMENTS: &str = "agent:sidebar-placements:get";
+const SET_SIDEBAR_PLACEMENTS: &str = "agent:sidebar-placements:set";
 const LIST_HIDDEN: &str = "agent:hidden:list";
 const SET_HIDDEN: &str = "agent:hidden:set";
 const LIST_NOTIFICATION_LEVELS: &str = "agent:notification-levels:list";
@@ -40,6 +44,8 @@ pub const METHODS: &[&str] = &[
     GET_SIDEBAR_PINS,
     SET_SIDEBAR_PINS,
     SEED_SIDEBAR_PINS,
+    GET_SIDEBAR_PLACEMENTS,
+    SET_SIDEBAR_PLACEMENTS,
     LIST_HIDDEN,
     SET_HIDDEN,
     LIST_NOTIFICATION_LEVELS,
@@ -55,6 +61,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Admin {
     layout: Mutex<Option<SidebarLayoutStore>>,
     pins: Mutex<Option<SidebarPinStore>>,
+    placements: Mutex<Option<SidebarPlacementStore>>,
 }
 
 /// Runs `work` with the sidebar layout (opened and reconciled at the first call). Do not call the layout again inside.
@@ -78,6 +85,15 @@ pub fn with_pins<T>(host: &AgentHost, work: impl FnOnce(&mut SidebarPinStore) ->
         *slot = Some(SidebarPinStore::load(host.user_data())?);
     }
     work(slot.as_mut().expect("the pins are loaded"))
+}
+
+/// Runs `work` with the project and folder places (loaded at the first call).
+pub fn with_placements<T>(host: &AgentHost, work: impl FnOnce(&mut SidebarPlacementStore) -> AgentResult<T>) -> AgentResult<T> {
+    let mut slot = lock(&host.lifecycle().admin().placements);
+    if slot.is_none() {
+        *slot = Some(SidebarPlacementStore::load(host.user_data())?);
+    }
+    work(slot.as_mut().expect("the places are loaded"))
 }
 
 /// `sidebarLayout.on("changed", layout => forwardAgentEvent("local", { type: "sidebar-layout-changed", layout }))`.
@@ -278,6 +294,17 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
     });
     channel(registry, host, SEED_SIDEBAR_PINS, sidebar_pins::parse_set_sidebar_pins_input, |host, items| {
         Box::pin(async move { save_owner_pins(&host, &items, true) })
+    });
+    channel(registry, host, GET_SIDEBAR_PLACEMENTS, |_| Ok(()), |host, ()| {
+        Box::pin(async move { with_placements(&host, |places| Ok(places.snapshot(OWNER_PLACEMENT_KEY))) })
+    });
+    channel(registry, host, SET_SIDEBAR_PLACEMENTS, sidebar_placements::parse_set_sidebar_placements_input, |host, places| {
+        Box::pin(async move {
+            with_placements(&host, |store| {
+                store.set(OWNER_PLACEMENT_KEY, places)?;
+                Ok(store.snapshot(OWNER_PLACEMENT_KEY))
+            })
+        })
     });
     channel(registry, host, LIST_HIDDEN, |_| Ok(()), |host, ()| Box::pin(async move { list_hidden_agents(&host) }));
     channel(registry, host, SET_HIDDEN, inputs::parse_set_agent_hidden, |host, input| {
