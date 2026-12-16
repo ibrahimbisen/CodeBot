@@ -321,6 +321,20 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.get_mobile_connect_host()
     }
 
+    /// `checkRemoteDesktopSetup()`: the setup state of this computer, from the remote screen of its host.
+    async fn check_remote_desktop_setup(&self) -> Result<Value, ServiceError> {
+        let Some(screen) = self.api.routes().remote_screen() else {
+            return Err(ServiceError::new(crate::texts::text("error.remote.desktopSetupUnavailable")));
+        };
+        screen.check_setup().await.map_err(|error| ServiceError::new(error.message))
+    }
+
+    /// `openRemoteDesktopSetup(action)`: System Settings at the screen recording or accessibility list, or this app
+    /// in the Finder (`reveal`). The remote screen of this app runs in the app itself, so the app gets the access.
+    async fn open_remote_desktop_setup(&self, action: &str) -> Result<(), ServiceError> {
+        open_remote_desktop_setup(action).map_err(ServiceError::new)
+    }
+
     fn agent_visible_to_members(&self, agent_id: &str) -> bool {
         self.service.agent_visible_to_members(agent_id)
     }
@@ -475,5 +489,31 @@ impl codebot_app_services::HostService for SharedHost {
         let Some(events) = self.events() else { return Err(ServiceError::not_ready()) };
         let input = serde_json::json!({ "workflowId": workflow_id, "nodeId": node_id });
         events.service.rotate_workflow_secret(&input).await.map_err(service_error)
+    }
+}
+
+/// The macOS `open` of `openRemoteDesktopSetup`.
+fn open_remote_desktop_setup(action: &str) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err(crate::texts::text("status.remote.setupMacOnly"));
+    }
+    let mut command = std::process::Command::new("/usr/bin/open");
+    match action {
+        "screen-recording" => {
+            command.arg("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture")
+        }
+        "accessibility" => {
+            command.arg("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility")
+        }
+        "reveal" => {
+            let executable = std::env::current_exe().map_err(|_| crate::texts::text("error.host.setupUnavailable"))?;
+            let bundle = executable.ancestors().find(|path| path.extension().is_some_and(|ext| ext == "app"));
+            command.arg("-R").arg(bundle.unwrap_or(&executable))
+        }
+        _ => return Err(crate::texts::text("error.host.setupUnavailable")),
+    };
+    match command.status() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(crate::texts::text("error.host.setupUnavailable")),
     }
 }
