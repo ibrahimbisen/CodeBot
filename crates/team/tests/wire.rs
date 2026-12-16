@@ -92,3 +92,19 @@ fn phone_live_pages_and_sidebar_places_requests_decode() {
     let list = route_codec("/v1/live-pages/list").unwrap();
     assert!(list.decode_response(200, &json!({ "pages": [], "complete": true })).is_ok());
 }
+
+/// The Velm routes of the phone (`velm-v1`) must pass the wire decoder, or the host refuses them as invalid requests.
+#[test]
+fn phone_velm_requests_decode() {
+    use serde_json::json;
+    for (path, body) in [
+        ("/v1/velm/status", json!({})),
+        ("/v1/velm/boards", json!({})),
+        ("/v1/velm/board", json!({ "id": "My board" })),
+    ] {
+        let codec = route_codec(path).unwrap_or_else(|| panic!("{path}: no ported codec"));
+        assert_eq!(codec.decode_request(&body).unwrap_or_else(|e| panic!("{path}: {e}")), body, "{path}");
+    }
+    let boards = route_codec("/v1/velm/boards").unwrap();
+    assert!(boards.decode_response(200, &json!({ "state": "running", "boards": [], "spaces": [] })).is_ok());
+}

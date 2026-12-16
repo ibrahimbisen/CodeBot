@@ -62,6 +62,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     routes.set_providers(Arc::new(Providers(crate::channels::provider_admin::provider_admin(context))));
     routes.set_provider_settings(Arc::new(ProviderSettings(context.clone())));
     routes.set_live_pages(Arc::new(LivePageRoutes(crate::channels::cloud_sync::app(context))));
+    routes.set_velm(Arc::new(VelmRoutes(Arc::clone(&context.core.velm))));
     routes.set_library_folders(crate::channels::storage::team_library_folders(context));
     routes.set_folders(Arc::new(Folders {
         agents: crate::channels::agent_folders::agent_folders(context),
@@ -1941,5 +1942,149 @@ impl codebot_host::api_routes::live_pages::TeamLivePages for LivePageRoutes {
                 None => Err(ServiceFailure::Input("This page cannot be shown.".to_string())),
             }
         })
+    }
+}
+
+/// Velm of the host, read-only, for the phone (`velm-v1`): the state, the boards and a picture of one board. Nothing
+/// here changes a board, and no answer holds the token, the port or a path.
+struct VelmRoutes(Arc<codebot_velm_host::VelmHost>);
+
+/// The largest picture of a board that goes to the phone (as base64 in one answer).
+const VELM_PICTURE_LIMIT: usize = 6 * 1024 * 1024;
+/// The scales to try, in order, until the picture is small enough.
+const VELM_SCALES: [f64; 4] = [1.0, 0.5, 0.25, 0.125];
+
+fn velm_state(snapshot: &codebot_velm_host::Snapshot) -> Value {
+    let status = codebot_velm_host::host::status_json(snapshot);
+    let state = status.get("state").cloned().unwrap_or(json!("stopped"));
+    let message = match state.as_str() {
+        Some("disabled") => status.get("message").cloned().unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
+    json!({ "state": state, "message": message })
+}
+
+impl VelmRoutes {
+    /// The address and the key of the running velmd, started when needed. `None`: Velm is off or did not start.
+    async fn endpoint(&self) -> Option<codebot_velm_tools::Endpoint> {
+        let connection = self.0.connect().await.ok()?;
+        Some(codebot_velm_tools::Endpoint::new(connection.url(), Some(connection.token.clone())))
+    }
+}
+
+fn velm_text(value: &Value, key: &str) -> Option<Value> {
+    value.get(key).filter(|v| v.is_string()).cloned()
+}
+
+fn velm_board(row: &Value) -> Option<Value> {
+    let id = row.get("id")?.as_str()?;
+    Some(json!({
+        "id": id,
+        "title": row.get("title").and_then(Value::as_str).unwrap_or(id),
+        "items": row.get("items").and_then(Value::as_u64).unwrap_or(0),
+        "modified": row.get("modified").and_then(Value::as_u64).unwrap_or(0),
+        "starred": row.get("starred").and_then(Value::as_bool).unwrap_or(false),
+        "trashed": row.get("trashed").and_then(Value::as_bool).unwrap_or(false),
+        "space": velm_text(row, "space").unwrap_or(Value::Null),
+    }))
+}
+
+impl codebot_host::api_routes::velm::TeamVelm for VelmRoutes {
+    fn status(&self) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        Box::pin(async move { Ok(velm_state(&self.0.snapshot())) })
+    }
+
+    fn boards(&self) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let mut answer = velm_state(&self.0.snapshot());
+            let fields = answer.as_object_mut().expect("an object");
+            fields.insert("boards".into(), json!([]));
+            fields.insert("spaces".into(), json!([]));
+            if matches!(fields.get("state").and_then(Value::as_str), Some("disabled")) {
+                return Ok(answer);
+            }
+            let Some(endpoint) = self.endpoint().await else {
+                fields.insert("state".into(), json!(velm_state_after_failed_start(&self.0)));
+                return Ok(answer);
+            };
+            let read = tokio::task::spawn_blocking(move || {
+                let velmd = codebot_velm_tools::velmd::Velmd::new(&endpoint);
+                match velmd.library() {
+                    Ok(library) => Ok(library),
+                    // An older velmd has no library route: the plain list has the same rows without the filing.
+                    Err(error) if error.status() == Some(404) => velmd.boards().map(|rows| {
+                        json!({ "boards": rows.iter().map(|row| json!({
+                            "id": row.id, "title": row.title, "items": row.items, "modified": row.modified,
+                        })).collect::<Vec<_>>(), "spaces": [] })
+                    }),
+                    Err(error) => Err(error),
+                }
+            })
+            .await
+            .map_err(|error| ServiceFailure::Failed(error.to_string()))?
+            .map_err(|error| ServiceFailure::Failed(error.into_failure().message))?;
+            let boards: Vec<Value> = read
+                .get("boards")
+                .and_then(Value::as_array)
+                .map(|rows| rows.iter().filter_map(velm_board).filter(|b| b["trashed"] != json!(true)).take(2000).collect())
+                .unwrap_or_default();
+            let spaces: Vec<Value> = read
+                .get("spaces")
+                .and_then(Value::as_array)
+                .map(|rows| rows.iter().filter(|row| row.is_string()).take(500).cloned().collect())
+                .unwrap_or_default();
+            fields.insert("state".into(), json!("running"));
+            fields.insert("boards".into(), Value::Array(boards));
+            fields.insert("spaces".into(), Value::Array(spaces));
+            Ok(answer)
+        })
+    }
+
+    fn board<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let Some(endpoint) = self.endpoint().await else {
+                return Err(ServiceFailure::Input("Velm is not running on this computer.".to_string()));
+            };
+            let id = id.to_owned();
+            let picture = tokio::task::spawn_blocking(move || {
+                let velmd = codebot_velm_tools::velmd::Velmd::new(&endpoint);
+                for scale in VELM_SCALES {
+                    match velmd.export(&id, "png", None, Some(scale)) {
+                        Ok((bytes, _)) if bytes.len() <= VELM_PICTURE_LIMIT => return Ok(Some(bytes)),
+                        Ok(_) => continue,
+                        // 409: nothing to draw (an empty board).
+                        Err(error) if error.status() == Some(409) => return Ok(None),
+                        Err(error) => return Err(error),
+                    }
+                }
+                Err(codebot_velm_tools::velmd::CallError::Refused(codebot_velm_tools::velmd::Refused {
+                    status: 413,
+                    reason: "this board is too large to show".to_string(),
+                }))
+            })
+            .await
+            .map_err(|error| ServiceFailure::Failed(error.to_string()))?
+            .map_err(|error| match error.status() {
+                Some(404) => ServiceFailure::Input("This board does not exist.".to_string()),
+                Some(413) => ServiceFailure::Input("This board is too large to show on the phone.".to_string()),
+                _ => ServiceFailure::Failed(error.into_failure().message),
+            })?;
+            Ok(match picture {
+                Some(bytes) => {
+                    use base64::Engine as _;
+                    json!({ "kind": "image", "mime": "image/png", "base64": base64::engine::general_purpose::STANDARD.encode(bytes) })
+                }
+                None => json!({ "kind": "empty" }),
+            })
+        })
+    }
+}
+
+/// The state to report when `connect` failed: what the supervisor says now (a failed start is `failed`).
+fn velm_state_after_failed_start(host: &codebot_velm_host::VelmHost) -> String {
+    let state = velm_state(&host.snapshot());
+    match state.get("state").and_then(Value::as_str) {
+        Some("running") | None => "failed".to_string(),
+        Some(other) => other.to_string(),
     }
 }

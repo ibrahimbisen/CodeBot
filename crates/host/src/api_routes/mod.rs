@@ -36,6 +36,7 @@ pub mod host_more;
 pub mod host_settings;
 pub mod host_update;
 pub mod live_pages;
+pub mod velm;
 pub mod host_sign_in;
 pub mod member_prefs;
 pub mod message_cut;
@@ -191,6 +192,7 @@ pub struct RouteServices {
     live_activity: OnceLock<Arc<dyn push::TeamLiveActivity>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
+    velm: OnceLock<Arc<dyn velm::TeamVelm>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
     mcp_sign_ins: Arc<host_sign_in::HostSignInPages>,
     host_sign_ins: OnceLock<Arc<dyn host_sign_in::TeamHostSignIns>>,
@@ -349,6 +351,11 @@ impl RouteServices {
         let _ = self.live_pages.set(pages);
     }
 
+    /// The Velm of the host, read-only, for the phone (`velm-v1`).
+    pub fn set_velm(&self, velm: Arc<dyn velm::TeamVelm>) {
+        let _ = self.velm.set(velm);
+    }
+
     /// `options.libraryFolders`.
     pub fn set_library_folders(&self, library: Arc<dyn folders::TeamLibraryFolders>) {
         let _ = self.library.set(library);
@@ -496,6 +503,9 @@ impl RouteServices {
         }
         if self.live_pages.get().is_some() {
             served.insert(live_pages::CAPABILITY.to_string());
+        }
+        if self.velm.get().is_some() {
+            served.insert(velm::CAPABILITY.to_string());
         }
         if self.member_prefs.get().is_some() {
             served.insert(member_prefs::LEVELS_CAPABILITY.to_string());
@@ -657,6 +667,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = live_pages::route_live_pages(request, self.live_pages.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = velm::route_velm(request, self.velm.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = slash_commands::route_slash_commands(request, app, view).await? {
