@@ -33,6 +33,7 @@ pub mod commands;
 pub mod complete;
 pub mod contract;
 pub mod delete;
+pub mod delivery;
 pub mod dispatch;
 pub mod dispatch_hooks;
 pub mod history;
