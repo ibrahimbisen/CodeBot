@@ -770,6 +770,11 @@ impl<B: Backend> Updates<B> {
         Ok(self.status())
     }
 
+    /// Refuses with `REMOTE_DISABLED` when "updates from server admins" is off (a remote restart uses it too).
+    pub fn assert_remote_allowed(&self) -> Result<(), String> {
+        if self.inner.lock().requested.allowed { Ok(()) } else { Err(text::REMOTE_DISABLED.into()) }
+    }
+
     /// `requestedUpdate.check()`: refused as [`Updates::request_from_member`]; the check runs in the background.
     pub fn check_for_member(&self) -> Result<Status, String> {
         self.inner.assert_allowed()?;

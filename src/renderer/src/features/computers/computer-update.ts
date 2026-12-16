@@ -128,11 +128,15 @@ export async function startComputerUpdate(
   }
 }
 
+/** Failed status reads in a row that end the "Updating…" row with an error. */
+const COMPUTER_UPDATE_MAX_FAILED_READS = 3;
+
 function follow(
   serverId: string,
   status: HostUpdateStatus,
   calls: ComputerUpdateCalls,
   onFailed: (error: unknown) => void,
+  failedReads = 0,
 ): void {
   const run = runs[serverId];
   if (!run) return;
@@ -159,8 +163,17 @@ function follow(
       if (!runs[serverId] || runs[serverId]?.wentAway) return;
       calls.getUpdateStatus(serverId).then(
         (next) => follow(serverId, next, calls, onFailed),
-        () => {
+        (error: unknown) => {
+          const current = runs[serverId];
           // The computer can be restarting already: the row follows its connection state.
+          if (!current || current.wentAway) return;
+          if (failedReads + 1 >= COMPUTER_UPDATE_MAX_FAILED_READS) {
+            endRun(serverId);
+            onFailed(error);
+            return;
+          }
+          // One failed read does not stop the row: the next poll can recover.
+          follow(serverId, status, calls, onFailed, failedReads + 1);
         },
       );
     }, COMPUTER_UPDATE_POLL_MS),

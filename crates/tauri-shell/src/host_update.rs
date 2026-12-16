@@ -22,7 +22,8 @@ static ANNOUNCER: OnceLock<codebot_core::channels::host::HostRestartAnnouncer> =
 /// A restart of the app was asked: a second request answers "already restarting".
 static RESTARTING: AtomicBool = AtomicBool::new(false);
 /// The time of the last restart request that work refused: a second request soon after it restarts anyway.
-static LAST_REFUSED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// It is kept per member and per list of work, so one member's refusal never confirms another's request.
+static LAST_REFUSED: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 /// How long a second restart request counts as the answer "restart anyway".
 const CONFIRM_WINDOW: Duration = Duration::from_secs(120);
 /// The time the restart answer has to reach the peer before the quit starts.
@@ -212,6 +213,9 @@ impl TeamHostUpdate for ShellHostUpdate {
 
     fn restart(&self, member: Requester) -> BoxFuture<'_, Result<(), UpdateRefusal>> {
         Box::pin(async move {
+            if let Ok(native) = self.native() {
+                native.updates().assert_remote_allowed().map_err(refusal)?;
+            }
             if let Ok(native) = self.native()
                 && native.updates().status().phase == Phase::Installing
             {
@@ -219,7 +223,7 @@ impl TeamHostUpdate for ShellHostUpdate {
             }
             if let Ok(native) = self.native() {
                 let blockers = native.updates().restart_blockers().await;
-                if !blockers.is_empty() && !confirmed_again() {
+                if !blockers.is_empty() && !confirmed_again(&member.id, &blockers) {
                     return Err(UpdateRefusal::new(409, work_running_message(&blockers)));
                 }
             }
@@ -239,17 +243,18 @@ impl TeamHostUpdate for ShellHostUpdate {
 }
 
 /// The first request that work refuses starts the window; a second one inside it is the "restart anyway".
-fn confirmed_again() -> bool {
-    let mut last = LAST_REFUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    match *last {
-        Some(at) if at.elapsed() <= CONFIRM_WINDOW => {
-            *last = None;
-            true
-        }
-        _ => {
-            *last = Some(std::time::Instant::now());
-            false
-        }
+fn confirmed_again(member_id: &str, blockers: &[String]) -> bool {
+    let mut list = blockers.to_vec();
+    list.sort();
+    let key = format!("{member_id}\u{1}{}", list.join("\u{1}"));
+    let mut refused = LAST_REFUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    refused.retain(|(_, at)| at.elapsed() <= CONFIRM_WINDOW);
+    if let Some(index) = refused.iter().position(|(known, _)| *known == key) {
+        refused.remove(index);
+        true
+    } else {
+        refused.push((key, std::time::Instant::now()));
+        false
     }
 }
 

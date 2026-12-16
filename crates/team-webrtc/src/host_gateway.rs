@@ -609,6 +609,8 @@ impl HostGateway {
         }
         if terminal {
             tracing::warn!(target: LOG, "Host Signal socket closed with code {code}; it does not connect again.");
+            // Nothing is reachable now: the computer may sleep when idle (the next ready sets it again).
+            crate::serving(false);
             self.cancel_signal_move();
             self.cancel_signal_lost_report();
         } else {
@@ -635,6 +637,7 @@ impl HostGateway {
             }
             std::mem::take(&mut state.signal_lost_reported)
         };
+        crate::serving(true);
         if report {
             tracing::info!(target: LOG, "Host Signal socket is ready again.");
             self.hooks().on_signal_lost(false);
