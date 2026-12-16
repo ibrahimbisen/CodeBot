@@ -1,4 +1,5 @@
 import { Button, FolderPlus, Spinner } from "@codebot/ui";
+import { HostFolderPicker } from "@codebot/ui/features/conversation/HostFolderPicker";
 import { useText } from "@codebot/ui/text";
 import { Show } from "solid-js";
 import { ProjectChatPicker } from "./ProjectChatPicker";
@@ -65,6 +66,11 @@ export function ProjectDialogsHost() {
           <ProjectChatPicker placement={request().placement} onClose={() => projects.setPickerOpen(null)} />
         )}
       </Show>
+      <HostFolderPicker
+        request={projects.folderPick()}
+        browse={projects.browseFolderPick}
+        onDone={projects.finishFolderPick}
+      />
     </>
   );
 }

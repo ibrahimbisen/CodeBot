@@ -1,4 +1,5 @@
 import type {
+  AgentFolderBrowse,
   CreateProjectInput,
   MarkAgentTaskReadInput,
   ProjectActivity,
@@ -7,6 +8,7 @@ import type {
   ProjectChatRef,
   ProjectDetail,
   ProjectFolderChange,
+  ProjectFolderChoice,
   ProjectProviderUse,
   ProjectRuntime,
   ProjectSummary,
@@ -15,6 +17,7 @@ import type {
 } from "@codebot/contracts/ipc";
 import { emptyProjectActivity, LOCAL_SERVER_ID, projectAgentWorkspace } from "@codebot/contracts/ipc";
 import { classifyFailure } from "@codebot/telemetry";
+import type { HostFolderPick } from "@codebot/ui/features/conversation/HostFolderPicker";
 import { currentText } from "@codebot/ui/text";
 import { createEffect, createSignal, createStore, getOwner, onSettled, runWithOwner, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
@@ -24,6 +27,7 @@ import { useAgentTasks } from "../agent-tasks/agent-tasks-context";
 import { taskWaitsFor } from "../agent-threads/conversation-threads";
 import { useAgentActions } from "../agents/agent-actions";
 import { useAgents } from "../agents/agents-context";
+import { browseHostFolders } from "../conversation/agent-folders-port";
 import { runSetupScript } from "../dev-servers/dev-servers-store";
 import { useServers } from "../servers/servers-context";
 import { useSidebar } from "../sidebar/sidebar-context";
@@ -362,6 +366,37 @@ const Projects = createSimpleContext({
       return detail;
     }
 
+    // On another computer the folder dialog of this Mac shows the wrong folders: the folders of that computer are
+    // browsed through its agent folder route (the route needs an agent of that server).
+    const [folderPick, setFolderPick] = createSignal<{
+      request: HostFolderPick;
+      agentId: string;
+      done: (path: string | null) => void;
+    } | null>(null);
+
+    function chooseFolder(projectId?: string): Promise<ProjectFolderChoice> {
+      if (serverId === LOCAL_SERVER_ID) return port.chooseFolder(projectId ? { projectId } : {});
+      const agent = agents.agentList()[0];
+      if (!agent) return Promise.reject(new Error(currentText().t("project.field.folderFailed")));
+      const start = projectId ? (state.projects.find((project) => project.id === projectId)?.mainFolder ?? null) : null;
+      return new Promise((resolve) => {
+        setFolderPick({
+          request: { mode: "add", agentName: agent.name, start, title: currentText().t("project.field.chooseFolder") },
+          agentId: agent.id,
+          done: (path) => {
+            setFolderPick(null);
+            resolve(path === null ? { outcome: "cancelled" } : { outcome: "chosen", path });
+          },
+        });
+      });
+    }
+
+    function browseFolderPick(path: string | null): Promise<AgentFolderBrowse> {
+      const pick = folderPick();
+      if (!pick) return Promise.reject(new Error(currentText().t("agentSettings.folders.browse.failed")));
+      return browseHostFolders(serverId, pick.agentId, path);
+    }
+
     async function changeFolder(run: () => Promise<ProjectFolderChange>): Promise<ProjectFolderChange> {
       const change = await run();
       setState((current) => {
@@ -562,7 +597,10 @@ const Projects = createSimpleContext({
       addAgent,
       setAgentWorkspace,
       removeAgent: (projectId: string, agentId: string) => changeDetail(() => port.removeAgent({ projectId, agentId })),
-      chooseFolder: (projectId?: string) => port.chooseFolder(projectId ? { projectId } : {}),
+      chooseFolder,
+      folderPick: () => folderPick()?.request ?? null,
+      browseFolderPick,
+      finishFolderPick: (path: string | null) => folderPick()?.done(path),
       addFolder: (projectId: string, path: string) => changeFolder(() => port.addFolder({ projectId, path })),
       removeFolder: (projectId: string, path: string) => changeFolder(() => port.removeFolder({ projectId, path })),
       setChatArchived,
