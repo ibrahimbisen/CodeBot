@@ -191,6 +191,20 @@ fn gateway(status: u16, code: &str, message: impl Into<String>) -> RtcError {
     RtcError::gateway(status, code, message)
 }
 
+/// A request or an answer that the wire table of this host cannot code. It names the route, so that
+/// the client shows a cause (and the log has one) instead of a bare `500 host_error`. A request that
+/// this host does not know is a 400 (the client must not retry it); an answer it cannot code is a 502.
+fn codec_failure(request: bool, method: &str, path: &str, reason: &str) -> RtcError {
+    let route = path.split('?').next().unwrap_or(path);
+    let (status, code, what) = if request {
+        (400, "unsupported_route", "does not know the request")
+    } else {
+        (502, "host_answer_invalid", "could not code the answer to the request")
+    };
+    tracing::warn!(target: LOG, "The host {what} {method} {route}: {reason}");
+    gateway(status, code, format!("This computer {what} {method} {route}. Update CodeBot on both computers."))
+}
+
 /// `webRtcPeerProtocol(capabilities)`.
 fn web_rtc_peer_protocol(capabilities: &IndexSet<String>) -> Option<u32> {
     if capabilities.contains(TEAM_CAPABILITY_BASELINE_CAPABILITY) {
@@ -1214,7 +1228,9 @@ impl HostPeer {
                     provider_many_accounts: has(capabilities, PROVIDER_MANY_ACCOUNTS_CAPABILITY),
                     ..SideOptions::default()
                 };
-                let request = side.request(&input.path, &input.body, &options).map_err(|error| RtcError::plain(error.to_string()))?;
+                let request = side
+                    .request(&input.path, &input.body, &options)
+                    .map_err(|error| codec_failure(true, &input.method, &input.path, &error.to_string()))?;
                 js::stringify(&request)
             } else {
                 let options = RequestOptions {
@@ -1230,7 +1246,7 @@ impl HostPeer {
                     5 => V5.webrtc_decode_request(method, path, body, &options),
                     _ => V4.webrtc_decode_request(method, path, body, &options),
                 }
-                .map_err(|error| RtcError::plain(error.to_string()))?;
+                .map_err(|error| codec_failure(true, method, path, &error.to_string()))?;
                 let current_keys_on_wire = (method == "POST" && path == BROWSER_SECRET_RESPONSE_PATH)
                     || codebot_team::routes::is_agent_profile_route(method, path);
                 match &decoded {
@@ -1362,7 +1378,7 @@ impl HostPeer {
                 _ => V4.webrtc_encode_response(method, path, status, &body, &response_options),
             }
         }
-        .map_err(|error| RtcError::plain(error.to_string()))?;
+        .map_err(|error| codec_failure(false, method, path, &error.to_string()))?;
         Ok(json!({ "status": status, "body": with_block_extensions(capabilities, &body, encoded) }))
     }
 
@@ -2058,6 +2074,18 @@ mod tests {
         assert_eq!(web_rtc_peer_protocol(&set(&["open-providers-v1", "opencode"])), Some(8));
         assert_eq!(web_rtc_peer_protocol(&set(&["capability-baseline-v1"])), Some(10));
         assert_eq!(web_rtc_peer_protocol(&set(&[])), None);
+    }
+
+    #[test]
+    fn codec_failures_name_the_route_and_are_not_500() {
+        let request = codec_failure(true, "GET", "/v1/new-thing?token=secret", "Invalid Team protocol v1 HTTP request.");
+        let ErrorKind::Gateway { status, code } = &request.kind else { panic!("a gateway error") };
+        assert_eq!((*status, code.as_str()), (400, "unsupported_route"));
+        assert!(request.message.contains("GET /v1/new-thing"));
+        assert!(!request.message.contains("secret"));
+        let answer = codec_failure(false, "GET", "/v1/agents", "Invalid Team protocol v1 HTTP response.");
+        let ErrorKind::Gateway { status, code } = &answer.kind else { panic!("a gateway error") };
+        assert_eq!((*status, code.as_str()), (502, "host_answer_invalid"));
     }
 
     #[test]
