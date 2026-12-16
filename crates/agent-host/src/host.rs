@@ -154,6 +154,8 @@ pub struct AgentHost {
     /// `#mcp.redact` (`redactMcpValues` with the MCP gateway's secret values): the MCP part sets it.
     mcp_redactor: std::sync::OnceLock<McpRedactor>,
     mcp_server_owners: OnceLock<Arc<dyn McpServerOwners>>,
+    /// The person's own Chrome (`options.clientBrowser`), set when the Team API host serves it.
+    client_browser: OnceLock<Arc<dyn codebot_runtime::tools::net::browser::client::ClientBrowser>>,
     /// The turn route (RT-WIRE3, [`crate::turns`]).
     turns: crate::turns::TurnRoute,
     /// The drain, boot and thread routes (AGENT-ENGINES, [`crate::engine_routes`]).
@@ -269,6 +271,7 @@ impl AgentHost {
             stopping: std::sync::atomic::AtomicBool::new(false),
             mcp_redactor: std::sync::OnceLock::new(),
             mcp_server_owners: OnceLock::new(),
+            client_browser: OnceLock::new(),
             turns: crate::turns::TurnRoute::default(),
             engine_routes: crate::engine_routes::EngineRoutes::default(),
             client_readers: crate::client_reader::ClientReaders::default(),
@@ -334,6 +337,17 @@ impl AgentHost {
         if self.mcp_server_owners.set(owners).is_err() {
             tracing::warn!("The MCP server owners were already set.");
         }
+    }
+
+    /// Sets the hub of the person's own Chrome (once, when the Team API host is set up).
+    pub fn set_client_browser(&self, hub: Arc<dyn codebot_runtime::tools::net::browser::client::ClientBrowser>) {
+        if self.client_browser.set(hub).is_err() {
+            tracing::warn!("The client browser was already set.");
+        }
+    }
+
+    pub fn client_browser(&self) -> Option<Arc<dyn codebot_runtime::tools::net::browser::client::ClientBrowser>> {
+        self.client_browser.get().cloned()
     }
 
     pub fn mcp_server_owners(&self) -> Option<Arc<dyn McpServerOwners>> {

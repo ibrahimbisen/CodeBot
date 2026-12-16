@@ -39,6 +39,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     crate::channels::agent_routines::register_routines(&mut registry, context, crate::channels::agent_routines::GROUP.requests);
     crate::channels::channel_memories::register(&mut registry, context);
     crate::channels::channel_routines::register(&mut registry, context);
+    host.set_client_browser(routes.client_browser().clone());
     routes.set_chat_agents(Arc::new(AgentRoutes { host, registry }));
     let access = Arc::clone(crate::channels::host_admin::host_admin(context).access());
     routes.set_agents(Arc::new(super::team_routes::AppAgents { services: context.services.clone(), access, store: store.clone() }));
@@ -642,6 +643,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
             let member_id = caller.id.clone();
             let sender = caller.sender.clone();
             let owner = caller.owner();
+            let from_chrome = caller.from_chrome;
             let privileged = caller.privileged();
             fn input<T>(result: codebot_agent_host::error::AgentResult<T>) -> Result<T, ServiceFailure> {
                 result.map_err(|error| ServiceFailure::Input(error.message))
@@ -657,7 +659,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     self.host
                         .run(move |host| async move {
                             codebot_agent_host::startup::ready(&host).await;
-                            delivery::send_message(&host, parsed, sender, timezone, false).await
+                            delivery::send_message(&host, parsed, sender, timezone, from_chrome).await
                         })
                         .await
                 }
@@ -782,7 +784,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     let parsed = input(inputs::start(&payload))?;
                     self.host
                         .run(move |host| async move {
-                            service::start_task(&host, parsed, sender.unwrap_or(Value::Null), None, false).await
+                            service::start_task(&host, parsed, sender.unwrap_or(Value::Null), None, from_chrome).await
                         })
                         .await
                 }

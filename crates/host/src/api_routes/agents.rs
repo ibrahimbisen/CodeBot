@@ -133,11 +133,18 @@ pub struct Caller {
     /// `memberSender(member)`.
     pub sender: Option<Value>,
     pub role: TeamRole,
+    /// The request comes from a session that shares its Chrome (`fromChrome`).
+    pub from_chrome: bool,
 }
 
 impl Caller {
     pub fn of(member: &codebot_team::store::MemberSummary) -> Self {
-        Self { id: member.id.clone(), name: member.name.clone(), sender: member_sender(member), role: member.role }
+        Self { id: member.id.clone(), name: member.name.clone(), sender: member_sender(member), role: member.role, from_chrome: false }
+    }
+
+    /// The caller of a request: its member, and whether the session shares its Chrome.
+    pub fn of_request(request: &super::RouteRequest<'_>) -> Self {
+        Self { from_chrome: request.from_chrome(), ..Self::of(request.member) }
     }
 
     pub fn owner(&self) -> bool {
@@ -309,7 +316,7 @@ pub async fn route_agents(
     let Some(agents) = agents else { return Ok(None) };
     let method = request.method;
     let path = request.path;
-    let caller = Caller::of(request.member);
+    let caller = Caller::of_request(request);
     let caller = &caller;
     let call = |channel: &'static str, payload: Value| async move { agents.call(channel, payload).await.map_err(http) };
     let call_as =

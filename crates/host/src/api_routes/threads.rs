@@ -187,7 +187,7 @@ pub async fn route_threads(
     if !READ_ONLY.contains(&path) {
         view.require_level(&agent_id, "chat")?;
     }
-    let caller = Caller::of(request.member);
+    let caller = Caller::of_request(request);
     let call = |channel: &'static str, payload: Value| async move { agents.call(channel, payload).await.map_err(http) };
     let call_as = |channel: &'static str, payload: Value| {
         let caller = &caller;

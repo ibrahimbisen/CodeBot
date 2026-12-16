@@ -218,6 +218,12 @@ impl LoopbackTeamApi {
                 inner.send_route_event(&target, event);
             }
         }));
+        let inner = Arc::downgrade(&self.inner);
+        self.inner.routes.client_browser().set_deliver(move |member_id, session_id, event| {
+            inner.upgrade().is_some_and(|inner| {
+                inner.events.send_to_session(member_id, session_id, crate::api_routes::client_browser::CAPABILITY, &codebot_team::js::stringify(event))
+            })
+        });
         install(&self.inner.routes);
         self.inner.refresh_front_config();
     }

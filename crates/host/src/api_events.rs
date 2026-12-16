@@ -104,6 +104,23 @@ impl EventClients {
         }
     }
 
+    /// `#sendClientBrowserCommand`: the payload to the sockets of one session of a member whose client has
+    /// `capability`; says whether a socket got it.
+    pub(super) fn send_to_session(&self, member_id: &str, session_id: &str, capability: &str, payload: &str) -> bool {
+        let mut sent = false;
+        for client in self.lock().iter() {
+            if client.member_id == member_id
+                && client.session_id.as_deref() == Some(session_id)
+                && client.capabilities.contains(capability)
+                && client.sender.is_open()
+            {
+                client.sender.send_text(payload.to_string());
+                sent = true;
+            }
+        }
+        sent
+    }
+
     /// Closes every socket (`#stop`).
     pub(super) fn close_all(&self) {
         for client in self.lock().drain(..) {
@@ -248,6 +265,7 @@ impl Inner {
             if let Some(push) = self.routes.push() {
                 push.disconnected(&session_id);
             }
+            self.routes.client_browser().session_ended(&session_id);
             self.browser.release_user_control_held_by(ControlHolder::Session(session_id));
         }
         if let Some(recipient) = removed.and_then(|client| client.direct_typing_recipient)

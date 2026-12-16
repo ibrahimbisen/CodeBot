@@ -126,7 +126,7 @@ impl ToolEnv for HostEnv {
                 Arc::new(super::browser_ports::HostBrowserTools::new(&self.host)),
                 Arc::new(super::browser_ports::AppBrowserPort::new(&self.host)),
                 crate::attention::browser(&self.host),
-                None,
+                self.host.client_browser(),
                 primer.clone(),
             );
             Ok(router.call(&self.client_id(), &request.to_json(), &request.signal).await)

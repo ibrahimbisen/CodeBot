@@ -26,6 +26,7 @@ pub mod app_calls;
 pub mod browser;
 pub mod channels;
 pub mod chat_extras;
+pub mod client_browser;
 pub mod chat_more;
 pub mod folders;
 pub mod hidden_view;
@@ -112,6 +113,8 @@ pub struct RouteRequest<'a> {
     capabilities: HashSet<String>,
     /// The team session of the request (`context.sessionId`).
     session_id: Option<&'a str>,
+    /// The session shares its Chrome (`context.fromChrome`).
+    from_chrome: bool,
 }
 
 impl<'a> RouteRequest<'a> {
@@ -125,13 +128,24 @@ impl<'a> RouteRequest<'a> {
         let lookup = header_lookup(&request.headers);
         let protocol = support::request_protocol(&lookup);
         let capabilities = support::request_capabilities(&lookup).into_iter().collect();
-        Self { front, request, method: request.method.as_str(), path, query, member, protocol, capabilities, session_id: None }
+        Self { front, request, method: request.method.as_str(), path, query, member, protocol, capabilities, session_id: None, from_chrome: false }
     }
 
     /// The request with its team session (`context.sessionId`).
     pub fn with_session(mut self, session_id: Option<&'a str>) -> Self {
         self.session_id = session_id;
         self
+    }
+
+    /// `context.fromChrome`: the session of the request shares its Chrome.
+    pub fn with_chrome(mut self, from_chrome: bool) -> Self {
+        self.from_chrome = from_chrome;
+        self
+    }
+
+    /// `context.fromChrome`.
+    pub fn from_chrome(&self) -> bool {
+        self.from_chrome
     }
 
     /// `context.sessionId`.
@@ -189,6 +203,8 @@ pub struct RouteServices {
     provider_settings: OnceLock<Arc<dyn provider_settings::TeamProviderSettings>>,
     push: OnceLock<Arc<dyn push::TeamPush>>,
     session_use: Arc<crate::client_use::SessionUse>,
+    /// The shared Chrome tabs of the members (`options.clientBrowser`).
+    client_browser: Arc<client_browser::ClientBrowserHub>,
     live_activity: OnceLock<Arc<dyn push::TeamLiveActivity>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
@@ -330,6 +346,11 @@ impl RouteServices {
     /// `#sessionUse`: when each session last used the Team API.
     pub fn session_use(&self) -> &Arc<crate::client_use::SessionUse> {
         &self.session_use
+    }
+
+    /// `options.clientBrowser`: the hub of the person's own Chrome (the browser tools of the agents use it too).
+    pub fn client_browser(&self) -> &Arc<client_browser::ClientBrowserHub> {
+        &self.client_browser
     }
 
     /// `admin.providers`.
@@ -501,6 +522,9 @@ impl RouteServices {
         if self.library.get().is_some() {
             served.insert(folders::LIBRARY_FOLDERS_CAPABILITY.to_string());
         }
+        if self.client_browser.is_wired() {
+            served.insert(client_browser::CAPABILITY.to_string());
+        }
         if self.live_pages.get().is_some() {
             served.insert(live_pages::CAPABILITY.to_string());
         }
@@ -536,7 +560,8 @@ impl RouteServices {
         member: &MemberSummary,
         session_id: Option<&str>,
     ) -> Result<Option<RouteAnswer>, HttpError> {
-        let request = RouteRequest::new(front, request, path, query, member).with_session(session_id);
+        let from_chrome = session_id.is_some_and(|session| self.client_browser.shares(session));
+        let request = RouteRequest::new(front, request, path, query, member).with_session(session_id).with_chrome(from_chrome);
         if let Some(answer) = host_borrow::route_machine_load(&request, self.host_borrow.get()).await? {
             return Ok(Some(answer));
         }
@@ -575,6 +600,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = host_more::route_host_more(request, self).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = client_browser::route_client_browser(request, &self.client_browser).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = browser::route_browser(request, self.browser.get(), view).await? {
