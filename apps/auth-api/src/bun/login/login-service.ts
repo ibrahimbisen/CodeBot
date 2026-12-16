@@ -608,7 +608,14 @@ export class LoginService {
    */
   readonly passwordLogin = Effect.fn("LoginService.passwordLogin")(function* (
     this: LoginService,
-    input: { screen: LoginScreen; email: string; password: string; name: string; sourceIp: string },
+    input: {
+      screen: LoginScreen;
+      email: string;
+      password: string;
+      name: string;
+      sourceIp: string;
+      device?: MobileAuthDeviceIdentity;
+    },
   ): Effect.fn.Return<LoginSession | OwnLoginProblem, LoginFailure> {
     if (this.#provider) {
       return yield* new LoginError(404, "password_login_unavailable", "This server signs in through its provider.");
@@ -627,19 +634,33 @@ export class LoginService {
         "The sign-in was refused.",
       );
     }
+    const givenDevice = input.device;
+    // A device (the phone app, the browser extension) gets a mobile session, the same kind as `/v1/auth/oidc/exchange`.
+    const device = givenDevice
+      ? yield* Effect.try({
+          try: () => normalizeMobileDevice(givenDevice),
+          catch: () => new LoginError(400, "invalid_mobile_device", "The mobile device is not valid."),
+        })
+      : null;
     const now = this.#now();
     const session = { id: crypto.randomUUID(), token: randomToken() };
     const tokenHash = yield* hash(session.token);
-    const created = yield* storeCall(() =>
-      this.#database
-        .prepare(
-          `INSERT INTO auth_sessions(id, user_id, token_hash, expires_at, created_at, last_used_at)
-           SELECT ?, user_id, ?, ?, ?, ? FROM account_identities WHERE user_id = ? AND status = 'active'`,
-        )
-        .bind(session.id, tokenHash, PERSISTENT_SESSION_EXPIRES_AT, now, now, userId)
-        .run(),
+    const [created, registered] = yield* storeCall(() =>
+      this.#database.batch([
+        this.#database
+          .prepare(
+            `INSERT INTO auth_sessions(id, user_id, token_hash, expires_at, created_at, last_used_at)
+             SELECT ?, user_id, ?, ?, ?, ? FROM account_identities WHERE user_id = ? AND status = 'active'`,
+          )
+          .bind(session.id, tokenHash, PERSISTENT_SESSION_EXPIRES_AT, now, now, userId),
+        ...(device ? mobileSessionStatements(this.#database, { now, session, device }, null) : []),
+      ]),
     );
-    if (created.meta.changes !== 1) return yield* new LoginError(403, "account_disabled", "The sign-in was refused.");
+    if (created?.meta.changes !== 1) return yield* new LoginError(403, "account_disabled", "The sign-in was refused.");
+    if (device) {
+      if (registered?.meta.changes !== 1) return yield* new LoginOperationError({});
+      this.#sessionsRevoked();
+    }
     return yield* this.#sessionBody(session);
   });
 

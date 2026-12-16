@@ -47,7 +47,10 @@ With no `OIDC_ISSUER_URL` and no `NEXTCLOUD_URL`, the service keeps its own acco
   (`signUp` is null when sign-up is off) and gives `login.passwordMinLength`. The Mac app shows its own sign-in form
   in Settings > Profile when `login.inApp.signIn` is there, and opens the browser only for a server with an
   identity provider or an older server. A later email-code step can answer `202` with a challenge from the same
-  routes; clients that do not know it show "The sign-in did not finish".
+  routes; clients that do not know it show "The sign-in did not finish". A body that also has
+  `"deviceId"` (UUID v4), `"deviceName"` and `"platform"` (`ios`, `android` or `unknown`) gets a mobile session, the
+  same kind as `/v1/auth/oidc/exchange` with a device: `/v1/mobile-auth/session` and the computer list accept it, and a
+  new sign-in of the same device ends the old session. The browser extension signs in this way.
 - `bun run test:account-own-login` checks the pages, both flows, the in-app routes and the admin command.
 
 ## With an identity provider (optional)

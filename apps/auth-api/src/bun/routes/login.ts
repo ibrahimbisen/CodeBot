@@ -157,12 +157,15 @@ export function registerLoginRoutes(router: Router, services: AccountServices, l
           if (!isString(body.email) || !isString(body.password) || !isString(name)) {
             return apiError(400, "invalid_login_request", "The sign-in request is not valid.");
           }
+          const device = mobileDevice(body);
+          if (device === "invalid") return apiError(400, "invalid_mobile_device", "The mobile device is not valid.");
           const result = yield* login.passwordLogin({
             screen,
             email: body.email,
             password: body.password,
             name,
             sourceIp,
+            ...(device ? { device } : {}),
           });
           if (typeof result !== "string") return json(result);
           return apiError(PASSWORD_PROBLEM_STATUS[result], result, PASSWORD_PROBLEM_MESSAGE[result]);

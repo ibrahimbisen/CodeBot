@@ -247,6 +247,38 @@ async function run(): Promise<void> {
       headers: { "X-Forwarded-Proto": "http" },
     });
     checks.add("in-app sign-in: plain HTTP is refused", errorCode(appPlain) === "https_required");
+    const appDevice = { deviceId: crypto.randomUUID(), deviceName: "Chrome extension", platform: "unknown" };
+    const deviceSignIn = await api(service.origin, "/v1/auth/password/sign-in", {
+      body: { email: appEmail, password: PASSWORD, ...appDevice },
+    });
+    const deviceToken = textField(deviceSignIn.body, "sessionToken");
+    const deviceSession = await api(service.origin, "/v1/mobile-auth/session", { token: deviceToken });
+    const deviceHosts = await api(service.origin, "/v2/remote/hosts", { token: deviceToken });
+    const plainSession = await api(service.origin, "/v1/mobile-auth/session", {
+      token: textField(appSigned.body, "sessionToken"),
+    });
+    checks.add(
+      "in-app sign-in with a device: a mobile session that lists the computers",
+      deviceSignIn.status === 200 && deviceSession.status === 200 && deviceHosts.status === 200,
+      { signIn: deviceSignIn.status, session: deviceSession.status, hosts: deviceHosts.status },
+    );
+    checks.add("in-app sign-in without a device: no mobile session", plainSession.status === 401, plainSession.status);
+    const deviceAgain = await api(service.origin, "/v1/auth/password/sign-in", {
+      body: { email: appEmail, password: PASSWORD, ...appDevice },
+    });
+    const replaced = await api(service.origin, "/v1/mobile-auth/session", { token: deviceToken });
+    checks.add(
+      "in-app sign-in with a device: a new sign-in of the same device ends the old session",
+      deviceAgain.status === 200 && replaced.status === 401,
+      replaced.status,
+    );
+    const badDevice = await api(service.origin, "/v1/auth/password/sign-in", {
+      body: { email: appEmail, password: PASSWORD, deviceId: "x", deviceName: "y", platform: "unknown" },
+    });
+    checks.add(
+      "in-app sign-in: a device that is not valid is refused",
+      errorCode(badDevice) === "invalid_mobile_device",
+    );
     const leaked = service.logs.some((line) => line.includes(PASSWORD));
     checks.add("logs: no password", !leaked);
 
