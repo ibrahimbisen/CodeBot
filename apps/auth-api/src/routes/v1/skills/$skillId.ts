@@ -30,6 +30,17 @@ export const Route = createFileRoute("/v1/skills/$skillId")({
           }),
           skillErrorResponse,
         ),
+      DELETE: ({ request, params }) =>
+        runApiResponse(
+          Effect.gen(function* () {
+            const user = yield* requestUser(request);
+            if (!user) return apiError(401, "unauthorized", "Sign in is required.");
+            yield* enforceMarketplaceMutationRateLimit("mutation", user.id);
+            yield* requestSkillMarketplace().remove(user.id, params.skillId);
+            return json({ removed: true });
+          }),
+          skillErrorResponse,
+        ),
       GET: ({ params }) =>
         runApiResponse(
           Effect.gen(function* () {

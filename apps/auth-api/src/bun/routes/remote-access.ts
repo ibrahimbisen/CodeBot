@@ -65,14 +65,15 @@ const ROUTE_FILES = [
   "v2/server-claims/redeem.ts",
 ] as const;
 
-// The Marketplace of Skills and Agents: reading, downloading and install receipts. Publishing (POST of a
-// submission, PATCH of a listing) and the admin routes stay off: only the seeded CodeBot catalog is listed.
+// The Marketplace of Skills and Agents: reading, downloading and install receipts. Skill publishing is on: a
+// signed-in user POSTs a skill (listed at once as a community skill), PATCHes the author photo choice and
+// DELETEs (unpublishes) only their own listing. Agent publishing and the admin routes stay off.
 // Agent templates (private share links of one agent) are served in full.
 const MARKETPLACE_ROUTE_FILES: Readonly<Record<string, readonly HttpMethod[]>> = {
-  "v1/skills/index.ts": ["GET"],
+  "v1/skills/index.ts": ["GET", "POST"],
   "v1/skills/mine.ts": ["GET"],
   "v1/skills/slug/$slug.ts": ["GET"],
-  "v1/skills/$skillId.ts": ["GET"],
+  "v1/skills/$skillId.ts": ["GET", "PATCH", "DELETE"],
   "v1/skills/$skillId/card.ts": ["GET"],
   "v1/skills/$skillId/content.ts": ["GET"],
   "v1/skills/$skillId/icon.ts": ["GET"],

@@ -51,6 +51,7 @@ import {
   type SkillSource,
   sourceVerified,
 } from "./marketplace-view";
+import { PublishSkill } from "./PublishSkillDialog";
 
 const GROUP_LIMIT = 6;
 const PAGE_SIZE = 24;
@@ -500,6 +501,7 @@ export function SkillLibrary(props: { scope: MarketplaceScope; noMatch: JSX.Elem
         <div class="marketplace-toolbar">
           <MarketplaceSearch nav={nav()} placeholder={searchHint()} />
           <CreateSkill model={model()} />
+          <PublishSkill publishing={model().publishing} />
         </div>
       </header>
       <Show when={githubLink()} fallback={<SkillCatalog scope={props.scope} rows={rows} noMatch={props.noMatch} />}>

@@ -1783,6 +1783,9 @@ export function createMarketplaceController(
     agents,
     activeAgentId,
     readSkills,
+    get publishing() {
+      return calls().publishing;
+    },
     skillRead: (agentId) => skills.read[agentId] ?? "idle",
     installedSkill,
     installedSkills,

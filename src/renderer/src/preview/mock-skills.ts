@@ -220,13 +220,16 @@ export function createMockSkills(options: MockSkillsOptions, onChanged: (agentId
         description: preview.description,
         category: input.category,
         version: 1,
-        status: "pending",
+        status: "approved",
         rejectionNote: null,
         iconUrl: null,
         createdAt: new Date().toISOString(),
       };
       skillSubmissions = [submission, ...skillSubmissions];
       return clone(submission);
+    },
+    unpublish: async (skillId) => {
+      skillSubmissions = skillSubmissions.filter((item) => item.skillId !== skillId);
     },
     listInstalled: async (agentId) =>
       clone(

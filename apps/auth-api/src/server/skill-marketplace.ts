@@ -28,6 +28,60 @@ const MAX_ICON_BYTES = 1024 * 1024;
 const MAX_SKILLS_PER_USER = 5;
 const MAX_VERSIONS_PER_SKILL = 5;
 const FORBIDDEN_NAMES = new Set([".env", ".env.local", "id_rsa", "id_ed25519"]);
+// Files that a community skill may hold: text, data, scripts that are plain text, and images. Executable binaries
+// are refused by extension and by their first bytes.
+const ALLOWED_EXTENSIONS = new Set([
+  "md",
+  "markdown",
+  "txt",
+  "json",
+  "yaml",
+  "yml",
+  "toml",
+  "csv",
+  "tsv",
+  "xml",
+  "html",
+  "htm",
+  "css",
+  "ini",
+  "cfg",
+  "py",
+  "js",
+  "mjs",
+  "cjs",
+  "ts",
+  "tsx",
+  "jsx",
+  "sh",
+  "rb",
+  "sql",
+  "rst",
+  "tex",
+  "svg",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "pdf",
+  "j2",
+  "jinja",
+  "tmpl",
+  "template",
+  "prompt",
+  "gitignore",
+  "lock",
+]);
+const EXTENSIONLESS_TEXT = new Set(["license", "licence", "notice", "readme", "makefile", "dockerfile", "changelog"]);
+const BINARY_MAGIC: readonly (readonly number[])[] = [
+  [0x7f, 0x45, 0x4c, 0x46], // ELF
+  [0xfe, 0xed, 0xfa, 0xce], // Mach-O
+  [0xfe, 0xed, 0xfa, 0xcf],
+  [0xce, 0xfa, 0xed, 0xfe],
+  [0xcf, 0xfa, 0xed, 0xfe],
+  [0xca, 0xfe, 0xba, 0xbe], // Mach-O fat or Java class
+];
 const NESTED_ARCHIVE = /\.(?:zip|tar|tgz|gz|7z|rar)$/iu;
 
 interface ApprovedRow {
@@ -77,7 +131,12 @@ interface SkillArchivePreview {
 }
 
 export class SkillMarketplace {
-  constructor(private readonly bindings: Pick<WorkerBindings, "DB" | "SKILLS">) {}
+  // `autoApprove`: the account service of one family has no reviewer. A submission is listed at once, as a
+  // community skill (verified stays 0). Without it, a submission waits for an admin.
+  constructor(
+    private readonly bindings: Pick<WorkerBindings, "DB" | "SKILLS">,
+    private readonly options: { autoApprove?: boolean } = {},
+  ) {}
 
   list(input: {
     query?: string | undefined;
@@ -402,7 +461,7 @@ export class SkillMarketplace {
             ),
           );
         }
-        const preview = yield* marketplaceDecode(() => inspectSkillArchive(input.archive));
+        const preview = yield* marketplaceDecode(() => inspectSkillArchive(input.archive, true));
         const now = Date.now();
         const skillId = input.skillId ?? crypto.randomUUID();
         let version = 1;
@@ -438,6 +497,7 @@ export class SkillMarketplace {
               marketplaceError(new SkillMarketplaceError(409, "slug_taken", "A skill with this name already exists.")),
             );
         }
+        const autoApprove = this.options.autoApprove === true;
         const versionId = crypto.randomUUID();
         const bundleKey = `skills/${skillId}/versions/${versionId}.zip`;
         const iconKey = input.icon ? `skills/${skillId}/versions/${versionId}.icon` : null;
@@ -477,7 +537,7 @@ export class SkillMarketplace {
               `INSERT INTO marketplace_skill_versions(
           id, skill_id, version, name, description, category, status, bundle_key,
           bundle_sha256, files_json, icon_key, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
               .bind(
                 versionId,
@@ -486,6 +546,7 @@ export class SkillMarketplace {
                 preview.name,
                 preview.description,
                 input.category,
+                autoApprove ? "approved" : "pending",
                 bundleKey,
                 sha256(input.archive),
                 JSON.stringify(preview.files),
@@ -496,6 +557,20 @@ export class SkillMarketplace {
           );
           if (input.showCreatorAvatar !== undefined)
             yield* this.setCreatorAvatar(input.user.id, skillId, input.showCreatorAvatar);
+          if (autoApprove) {
+            yield* marketplaceCall(() =>
+              bindings.DB.prepare("UPDATE marketplace_skill_versions SET reviewed_at = ? WHERE id = ?")
+                .bind(now, versionId)
+                .run(),
+            );
+            yield* marketplaceCall(() =>
+              bindings.DB.prepare(
+                "UPDATE marketplace_skills SET approved_version_id = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?",
+              )
+                .bind(versionId, now, skillId, input.user.id)
+                .run(),
+            );
+          }
           yield* marketplaceCall(() =>
             bindings.DB.prepare("UPDATE marketplace_skills SET updated_at = ? WHERE id = ?").bind(now, skillId).run(),
           );
@@ -525,7 +600,7 @@ export class SkillMarketplace {
           description: preview.description,
           category: input.category,
           version,
-          status: "pending",
+          status: autoApprove ? "approved" : "pending",
           rejection_note: null,
           icon_key: iconKey,
           created_at: now,
@@ -688,6 +763,43 @@ export class SkillMarketplace {
     )().pipe(Effect.provide(MarketplaceStorage.layer(this.bindings)));
   }
 
+  /** Unpublish: only the owner removes a listing. A missing or foreign listing answers 404 in both cases. */
+  remove(userId: string, skillId: string) {
+    return Effect.fn("SkillMarketplace.remove")(() =>
+      Effect.gen({ self: this }, function* () {
+        const bindings = yield* MarketplaceStorage;
+
+        const versions = yield* marketplaceCall(() =>
+          bindings.DB.prepare(
+            `SELECT versions.bundle_key, versions.icon_key
+       FROM marketplace_skill_versions versions
+       JOIN marketplace_skills skills ON skills.id = versions.skill_id
+       WHERE skills.id = ? AND skills.owner_user_id = ?`,
+          )
+            .bind(skillId, userId)
+            .all<{ bundle_key: string; icon_key: string | null }>(),
+        );
+        const deleted = yield* marketplaceCall(() =>
+          bindings.DB.prepare("DELETE FROM marketplace_skills WHERE id = ? AND owner_user_id = ?")
+            .bind(skillId, userId)
+            .run(),
+        );
+        if (!deleted.meta.changes)
+          return yield* Effect.fail(
+            marketplaceError(new SkillMarketplaceError(404, "skill_not_found", "The owned skill was not found.")),
+          );
+        yield* marketplaceCall(() =>
+          Promise.allSettled(
+            versions.results.flatMap((row) => [
+              bindings.SKILLS.delete(row.bundle_key),
+              ...(row.icon_key ? [bindings.SKILLS.delete(row.icon_key)] : []),
+            ]),
+          ),
+        );
+      }),
+    )().pipe(Effect.provide(MarketplaceStorage.layer(this.bindings)));
+  }
+
   pending() {
     return Effect.fn("SkillMarketplace.pending")(() =>
       Effect.gen({ self: this }, function* () {
@@ -822,7 +934,8 @@ function enforceSubmissionLimits(input: { skillCount?: number; versionCount?: nu
   }
 }
 
-function inspectSkillArchive(bytes: Uint8Array): SkillArchivePreview {
+// `upload`: the file rules for a new community skill. Stored skills (the catalog) are read without them.
+function inspectSkillArchive(bytes: Uint8Array, upload = false): SkillArchivePreview {
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_ARCHIVE_BYTES) {
     throw new SkillMarketplaceError(413, "bundle_too_large", "The skill bundle must be under 10 MB.");
   }
@@ -861,6 +974,7 @@ function inspectSkillArchive(bytes: Uint8Array): SkillArchivePreview {
   const skillFile = normalized.find(([name]) => name === "SKILL.md")?.[1];
   if (!skillFile)
     throw new SkillMarketplaceError(400, "skill_file_missing", "The bundle must contain SKILL.md at its root.");
+  if (upload) for (const [name, data] of normalized) validateArchiveContent(name, data);
   const text = new TextDecoder("utf-8", { fatal: true }).decode(skillFile);
   const metadata = parseSkillMetadata(text);
   return { ...metadata, slug: slugify(metadata.name), files: normalized.map(([name]) => name).sort() };
@@ -880,6 +994,16 @@ function parseSkillMetadata(
   if (!isDynamicRecord(value)) throw new SkillMarketplaceError(400, "invalid_skill", "SKILL.md metadata is invalid.");
   const name = isString(value.name) ? value.name.trim() : "";
   const description = isString(value.description) ? value.description.trim() : "";
+  if (
+    name.length < 2 ||
+    [...name].some((char) => char.charCodeAt(0) < 32 || char === "\u007f" || char === "<" || char === ">")
+  ) {
+    throw new SkillMarketplaceError(
+      400,
+      "invalid_skill",
+      "The skill name needs 2 to 80 characters, with no control characters or angle brackets.",
+    );
+  }
   if (!name || name.length > 80 || !description || description.length > SKILL_DESCRIPTION_MAX_LENGTH) {
     throw new SkillMarketplaceError(
       400,
@@ -912,6 +1036,31 @@ function validateArchivePath(name: string): void {
     /private.*key/iu.test(basename)
   ) {
     throw new SkillMarketplaceError(400, "unsafe_archive", `The skill contains a forbidden file: ${name}`);
+  }
+}
+
+function validateArchiveContent(name: string, data: Uint8Array): void {
+  const basename = (name.replaceAll("\\", "/").split("/").at(-1) ?? "").toLowerCase();
+  const dot = basename.lastIndexOf(".");
+  const extension = dot > 0 ? basename.slice(dot + 1) : dot === 0 ? basename.slice(1) : "";
+  const allowed = extension ? ALLOWED_EXTENSIONS.has(extension) : EXTENSIONLESS_TEXT.has(basename);
+  if (!allowed) {
+    throw new SkillMarketplaceError(
+      400,
+      "unsupported_file",
+      `The skill contains a file type that is not allowed: ${name}`,
+    );
+  }
+  const isImageOrPdf = ["png", "jpg", "jpeg", "gif", "webp", "pdf"].includes(extension);
+  const executable =
+    BINARY_MAGIC.some((magic) => magic.every((byte, index) => data[index] === byte)) ||
+    (data[0] === 0x4d && data[1] === 0x5a && data.subarray(2, 64).includes(0)); // Windows PE ("MZ")
+  if (executable) {
+    throw new SkillMarketplaceError(400, "executable_file", `The skill contains an executable binary: ${name}`);
+  }
+  // A text file holds no NUL byte. An image or a PDF is binary by nature.
+  if (!isImageOrPdf && data.subarray(0, 8192).includes(0)) {
+    throw new SkillMarketplaceError(400, "executable_file", `The skill contains a binary file: ${name}`);
   }
 }
 

@@ -383,6 +383,15 @@ pub fn decode_submission(value: &Value) -> Result<Value, String> {
     if is_submission(value) { Ok(value.clone()) } else { Err("Invalid skill submission response.".to_owned()) }
 }
 
+/// The answer of `DELETE /v1/skills/<id>`: `{ removed: true }`.
+pub fn decode_removed(value: &Value) -> Result<Value, String> {
+    if value.get("removed") == Some(&Value::Bool(true)) {
+        Ok(json!({ "removed": true }))
+    } else {
+        Err("Invalid skill removal response.".to_owned())
+    }
+}
+
 /// `decodeInstalledReceipt(value)`.
 pub fn decode_install_receipt(value: &Value) -> Result<Value, String> {
     if value.get("installed") == Some(&Value::Bool(true)) && value.is_object() {

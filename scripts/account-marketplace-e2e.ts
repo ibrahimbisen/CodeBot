@@ -1,6 +1,6 @@
 // The Marketplace of the Bun account service: the seed of the built CodeBot catalog at start and by command, the
-// lists and filters of Skills and Agents, details, icons, downloads with sign-in, install receipts, the routes that
-// stay off (publishing), and the rate limit of install receipts.
+// lists and filters of Skills and Agents, details, icons, downloads with sign-in, install receipts, skill publishing (checks, owner rules,
+// unpublish), the routes that stay off (agent publishing, admin), and the rate limit of install receipts.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir } from "node:fs/promises";
@@ -12,6 +12,7 @@ import {
   decodeMarketplaceSkillPage,
 } from "@codebot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord, isNumber, isString } from "@codebot/contracts/runtime-values";
+import { zipSync } from "fflate";
 import {
   type AccountService,
   api,
@@ -229,19 +230,99 @@ async function run(): Promise<void> {
       agents: mineAgents.status,
     });
 
-    const submit = await api(service.origin, "/v1/skills/", { token, body: {} });
     const submitAgent = await api(service.origin, "/v1/marketplace/agents/", { token, body: {} });
-    const patch = await api(service.origin, `/v1/skills/${skillId}`, {
-      method: "PATCH",
-      token,
-      body: { showCreatorAvatar: false },
-    });
     const admin = await api(service.origin, "/v1/skills/admin/submissions", { token });
     checks.add(
-      "publishing: submissions, edits and admin routes stay off",
-      submit.status === 405 && submitAgent.status === 405 && patch.status === 405 && admin.status === 404,
-      { submit: submit.status, agent: submitAgent.status, patch: patch.status, admin: admin.status },
+      "publishing: agent submissions and admin routes stay off",
+      submitAgent.status === 405 && admin.status === 404,
+      { agent: submitAgent.status, admin: admin.status },
     );
+
+    const text = (value: string) => new TextEncoder().encode(value);
+    const zipOf = (files: Record<string, Uint8Array>) => zipSync(files);
+    const send = async (archive: Uint8Array, who: string | null, extra: Record<string, string> = {}) => {
+      const form = new FormData();
+      form.set("bundle", new File([archive.slice()], "skill.zip", { type: "application/zip" }));
+      form.set("category", "coding");
+      for (const [key, value] of Object.entries(extra)) form.set(key, value);
+      const response = await fetch(`${service.origin}/v1/skills/`, {
+        method: "POST",
+        headers: who ? { Authorization: `Bearer ${who}` } : {},
+        body: form,
+      });
+      return { status: response.status, headers: response.headers, body: await response.json().catch(() => null) };
+    };
+    const skillMd = (name: string) => text(`---\nname: ${name}\ndescription: A test skill.\n---\nDo the thing.\n`);
+    const second = await api(service.origin, "/v1/auth/password/sign-up", {
+      body: { email: "marketplace-e2e-2@example.com", password: "marketplace-e2e-password", name: "Other User" },
+    });
+    const otherToken = textField(second.body, "sessionToken");
+    const publishName = "Community Test Skill";
+    // The upload limit is 5 each minute for each user: the refused uploads use 2 accounts.
+    const unsigned = await send(zipOf({ "SKILL.md": skillMd(publishName) }), null);
+    checks.add("publish: needs sign-in", unsigned.status === 401, unsigned.status);
+    const elf = await send(
+      zipOf({ "SKILL.md": skillMd("Elf Skill"), "run.sh": new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0, 0]) }),
+      token,
+    );
+    const exe = await send(zipOf({ "SKILL.md": skillMd("Exe Skill"), "tool.exe": text("hello") }), token);
+    const nul = await send(zipOf({ "SKILL.md": skillMd("Nul Skill"), "data.txt": new Uint8Array([65, 0, 66]) }), token);
+    const noSkill = await send(zipOf({ "readme.md": text("x") }), otherToken);
+    const badName = await send(zipOf({ "SKILL.md": skillMd("<script>") }), otherToken);
+    checks.add(
+      "publish: executables, unknown files, bad names and a missing SKILL.md are refused",
+      [elf, exe, nul, noSkill, badName].every((answer) => answer.status === 400),
+      [elf, exe, nul, noSkill, badName].map((answer) => `${answer.status} ${errorCode(answer)}`),
+    );
+    const big = await send(new Uint8Array(11 * 1024 * 1024), otherToken);
+    checks.add("publish: a bundle over 10 MB is refused", big.status === 413 || big.status === 400, big.status);
+    const published = await send(zipOf({ "SKILL.md": skillMd(publishName), "notes/extra.md": text("more") }), token, {
+      showCreatorAvatar: "false",
+    });
+    const publishedId = textField(published.body, "skillId");
+    checks.add(
+      "publish: a valid skill is accepted and listed at once",
+      published.status === 201 && publishedId !== "",
+      published,
+    );
+    const community = await listAll(service.origin, "/v1/skills/", "skills", "verified=false");
+    const mineEntry = community.find((entry) => entry.id === publishedId);
+    checks.add(
+      "publish: it shows the author and is community, not verified",
+      mineEntry?.verified === false && mineEntry.creatorName === "Market Tester",
+      mineEntry,
+    );
+    const foreignPatch = await api(service.origin, `/v1/skills/${publishedId}`, {
+      method: "PATCH",
+      token: otherToken,
+      body: { showCreatorAvatar: true },
+    });
+    const foreignDelete = await api(service.origin, `/v1/skills/${publishedId}`, {
+      method: "DELETE",
+      token: otherToken,
+    });
+    const foreignUpdate = await send(zipOf({ "SKILL.md": skillMd(publishName) }), otherToken, { skillId: publishedId });
+    const catalogDelete = await api(service.origin, `/v1/skills/${skillId}`, { method: "DELETE", token });
+    const anonymousDelete = await api(service.origin, `/v1/skills/${publishedId}`, { method: "DELETE" });
+    checks.add(
+      "owner: another user cannot change or remove it, and the catalog skills are not removable",
+      foreignPatch.status === 404 &&
+        foreignDelete.status === 404 &&
+        foreignUpdate.status === 404 &&
+        catalogDelete.status === 404 &&
+        anonymousDelete.status === 401,
+      [foreignPatch.status, foreignDelete.status, foreignUpdate.status, catalogDelete.status, anonymousDelete.status],
+    );
+    const ownerUpdate = await send(zipOf({ "SKILL.md": skillMd(publishName), "v2.md": text("v2") }), token, {
+      skillId: publishedId,
+    });
+    checks.add("owner: the owner publishes a new version", ownerUpdate.status === 201, ownerUpdate.status);
+    const removed = await api(service.origin, `/v1/skills/${publishedId}`, { method: "DELETE", token });
+    const gone = await api(service.origin, `/v1/skills/${publishedId}`);
+    checks.add("owner: the owner unpublishes it", removed.status === 200 && gone.status === 404, [
+      removed.status,
+      gone.status,
+    ]);
 
     let limited = 0;
     for (let index = 0; index < 32; index += 1) {

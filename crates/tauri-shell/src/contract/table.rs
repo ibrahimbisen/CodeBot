@@ -930,6 +930,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "skills:set-enabled", kind: Request, scope: None },
     Endpoint { channel: "skills:submit", kind: Request, scope: None },
     Endpoint { channel: "skills:uninstall", kind: Request, scope: None },
+    Endpoint { channel: "skills:unpublish", kind: Request, scope: None },
     Endpoint { channel: "slash-commands:changed", kind: Event, scope: None },
     Endpoint { channel: "slash-commands:list", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "slash-commands:list-sessions", kind: Request, scope: Some(Payload) },

@@ -57,6 +57,10 @@ export interface SkillsPort {
     | "localList"
     | "setEnabled"
     | "uninstall"
+    | "choosePackage"
+    | "submit"
+    | "listMine"
+    | "unpublish"
   >;
 }
 

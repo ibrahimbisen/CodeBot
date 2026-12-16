@@ -389,6 +389,14 @@ impl Skills {
         Ok(submission)
     }
 
+    /// `unpublish(skillId)`: removes the own listing from the account service. Only the owner can do it.
+    pub async fn unpublish(&self, skill_id: &str) -> Outcome<()> {
+        let path = format!("/v1/skills/{}", encode_uri_component(skill_id));
+        let request = AuthRequest { method: "DELETE".to_owned(), ..AuthRequest::default() };
+        self.authorized(&path, request, None, contract::decode_removed).await?;
+        Ok(())
+    }
+
     // ---- installed skills ------------------------------------------------------------------------------------------
 
     /// `#availableVersion(skillId)`: a local skill's newest revision, else the catalog version (cached 60 s).

@@ -295,8 +295,13 @@ the app cannot open a browser.
 
 The service lists the CodeBot catalog of `marketplace/production-catalog` (`MARKETPLACE_ROUTE_FILES` in
 `remote-access.ts`): the lists and filters of `/v1/skills/` and `/v1/marketplace/agents/`, details, icons, the
-bundle downloads (signed in), install receipts and the own lists (`mine`). Publishing (a submission, an edit of a
-listing) and the admin routes are not served, so only the catalog is listed. Limits for each minute, in memory:
+bundle downloads (signed in), install receipts and the own lists (`mine`). Skill publishing is on: a signed-in user
+sends a skill (`POST /v1/skills/`), and it is listed at once as a Community skill (not Verified, no review). The
+publisher owns the listing; only the owner can send a new version, change the photo choice (`PATCH`) or remove it
+(`DELETE /v1/skills/<id>`). The service refuses a bundle over 10 MB, more than 200 files, a file type outside the text,
+data, script and image list, an executable binary (ELF, Mach-O, Windows PE, or any NUL byte in a text file), an unsafe
+path and a bad name. A user can have 5 skills and sends 5 uploads each minute. Agent publishing and the admin
+routes are not served. Limits for each minute, in memory:
 300 Marketplace requests for each network address and 30 install receipts for each account.
 
 To load or update the catalog, build it and copy the output into the data folder:
@@ -320,7 +325,7 @@ All tests start the real service and a mock provider. They write `.codebot-build
 | `bun run test:account-login` | Sign-in with the mock provider in both modes: redirects, PKCE, device flow, faults |
 | `bun run test:account-user-disabled` | Encrypted token at rest, timer, check before a request, disabled and removed users, Signal events, grace time, secret key |
 | `bun run test:account-remote-access` | Hosts, invitations, members with no plan limit, sessions, tickets, removed routes, isolation between users |
-| `bun run test:account-marketplace` | Catalog seed (start, command, repeat), lists, filters, search, details, downloads, install receipts, publishing off, rate limit |
+| `bun run test:account-marketplace` | Catalog seed (start, command, repeat), lists, filters, search, details, downloads, install receipts, skill publishing (checks, owner rules, unpublish), agent publishing off, rate limit |
 | `bun run test:account-signal` | The real Signal service with the account service: tickets, TURN credentials, access ends when the user is disabled |
 | `bun run --cwd apps/auth-api test` | Migrations, including the CodeBot chain `migrations-codebot/` |
 

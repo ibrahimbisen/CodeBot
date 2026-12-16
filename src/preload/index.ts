@@ -1206,6 +1206,7 @@ const codebotApi: CodeBotDesktopApi = {
     listMine: decodeSubmissions,
     choosePackage: decodeSkillPreview,
     submit: decodeSubmission,
+    unpublish: decodeVoid,
     listInstalled: decodeInstalledSkillsFromMain,
     install: decodeInstalledSkill,
     uninstall: decodeVoid,

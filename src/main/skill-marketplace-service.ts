@@ -186,6 +186,17 @@ export class SkillMarketplaceService {
     });
   }
 
+  unpublish(skillId: string): Effect.Effect<void, SkillMarketplaceFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<void, SkillMarketplaceFailure> {
+      yield* this.auth
+        .requestAuthorized(`/v1/skills/${encodeURIComponent(skillId)}`, { method: "DELETE" }, (value) => {
+          if (!isDynamicRecord(value) || value.removed !== true) throw new Error("Invalid skill removal response.");
+          return value;
+        })
+        .pipe(toSkillMarketplaceFailure);
+    });
+  }
+
   stage(path: string): Effect.Effect<SkillPackagePreview, SkillMarketplaceFailure> {
     return Effect.gen({ self: this }, function* (): Effect.fn.Return<SkillPackagePreview, SkillMarketplaceFailure> {
       this.expireDrafts();

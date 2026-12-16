@@ -10,6 +10,9 @@ import type {
   McpServerAccess,
   McpServerConfig,
   SkillCategory,
+  SkillPackagePreview,
+  SkillSubmission,
+  SubmitSkillInput,
 } from "@codebot/contracts/ipc";
 import type { MarketplaceListingLink } from "@codebot/contracts/marketplace-links";
 import type { McpConnectFlow } from "@codebot/contracts/mcp-connect-flows";
@@ -158,6 +161,14 @@ export interface MarketplaceServerSlots {
   claude?: (() => JSX.Element) | undefined;
 }
 
+/** Sharing a skill with the people of the account service (desktop only). */
+export interface SkillPublishing {
+  choosePackage: () => Promise<SkillPackagePreview | null>;
+  submit: (input: SubmitSkillInput) => Promise<SkillSubmission>;
+  listMine: () => Promise<readonly SkillSubmission[]>;
+  unpublish: (skillId: string) => Promise<void>;
+}
+
 export interface MarketplaceModel {
   listAgents: CatalogList<MarketplaceAgentSummary>;
   agentHomeCache?: MarketplaceHomeCache<MarketplaceAgentSummary> | undefined;
@@ -183,6 +194,7 @@ export interface MarketplaceModel {
   updateSkill: (skill: MarketplaceSkillRef, agentIds: readonly string[]) => Promise<void>;
   readGithubSkills?: ((link: string) => Promise<GithubSkillRead>) | undefined;
   createSkill?: ((agentId: string) => void) | undefined;
+  publishing?: SkillPublishing | undefined;
   trySkill?: ((agentId: string, skill: MarketplaceSkillDetail) => void) | undefined;
 
   apps: () => readonly MarketplaceApp[];

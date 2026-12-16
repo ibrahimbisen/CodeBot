@@ -11,6 +11,7 @@ import { type AgentSkillCalls, agentSkillCalls, type SkillsPort, skillsPort } fr
 export interface MarketplaceCalls {
   skills: Pick<SkillsPort["skills"], "get" | "getBySlug" | "list">;
   agents: Pick<SkillsPort["marketplaceAgents"], "get" | "getListing" | "list">;
+  publishing?: Pick<SkillsPort["skills"], "choosePackage" | "submit" | "listMine" | "unpublish"> | undefined;
   agentSkills: (hostServerId?: string) => AgentSkillCalls;
   mcp: Pick<
     SkillsPort["agent"],
@@ -57,6 +58,7 @@ export function desktopMarketplaceCalls(): MarketplaceCalls {
   return {
     skills: port.skills,
     agents: port.marketplaceAgents,
+    publishing: port.skills,
     agentSkills: agentSkillCalls,
     mcp: port.agent,
     claudeMcp: port.agent,

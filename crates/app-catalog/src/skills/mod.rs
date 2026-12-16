@@ -1,4 +1,4 @@
-//! `skills` (`IPC_ENDPOINTS.skills`): the 15 app channels of `src/main/ipc/skill-handlers.ts` with the local skill
+//! `skills` (`IPC_ENDPOINTS.skills`): the 16 app channels of `src/main/ipc/skill-handlers.ts` with the local skill
 //! tools of `src/main/local-skill-tools.ts`, on the [`Skills`] service (`SkillMarketplaceService`).
 pub mod contract;
 pub mod github;
@@ -27,6 +27,7 @@ pub const METHODS: &[&str] = &[
     "skills:list-mine",
     "skills:choose-package",
     "skills:submit",
+    "skills:unpublish",
     "skills:list-installed",
     "skills:install",
     "skills:uninstall",
@@ -189,6 +190,7 @@ pub async fn call(skills: &Skills, method: &str, params: Value) -> Outcome<Value
         "skills:list-mine" => skills.list_mine().await,
         "skills:choose-package" => choose_package(skills).await,
         "skills:submit" => skills.submit(&contract::parse_submission(payload)?).await,
+        "skills:unpublish" => skills.unpublish(&contract::require_skill_id(payload)?).await.map(|()| Value::Null),
         "skills:list-installed" => {
             skills.list_installed(&contract::string_payload(payload, "agentId")?).await.map(Value::Array)
         }

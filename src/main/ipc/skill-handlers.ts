@@ -61,6 +61,7 @@ export function skillIpcHandlers({
         return result.canceled || !result.filePaths[0] ? null : runCauseEffect(skills.stage(result.filePaths[0]));
       }),
       submit: payloadHandler(parseSubmitSkill, (submission) => runCauseEffect(skills.submit(submission))),
+      unpublish: payloadHandler(requireSkillId, (skillId) => runCauseEffect(skills.unpublish(skillId))),
       listInstalled: payloadHandler(stringPayload("agentId"), (agentId) =>
         runCauseEffect(skills.listInstalled(agentId)),
       ),

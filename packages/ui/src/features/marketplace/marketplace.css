@@ -1519,3 +1519,37 @@ html:active-view-transition-type(marketplace-group) [data-marketplace-shared] .m
   color: var(--codebot-text-secondary);
   font-size: var(--codebot-text-sm);
 }
+
+.marketplace-publish-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-3);
+}
+
+.marketplace-publish-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.marketplace-publish-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--codebot-space-2);
+  min-height: calc(var(--codebot-space-1) * 9);
+}
+
+.marketplace-publish-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-1);
+}
+
+.marketplace-publish-label {
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-font-size-sm);
+}

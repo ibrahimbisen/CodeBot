@@ -61,7 +61,7 @@ export function verifyRemoteServiceRequest(request: Request, body: string) {
 }
 
 export function requestSkillMarketplace(): SkillMarketplace {
-  return new SkillMarketplace(routeServices().bindings);
+  return new SkillMarketplace(routeServices().bindings, { autoApprove: true });
 }
 
 export function requestAgentMarketplace(): AgentMarketplace {
