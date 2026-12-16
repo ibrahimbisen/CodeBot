@@ -92,12 +92,16 @@ pub fn list(host: &AgentHost, agent_id: &str) -> Result<Vec<Value>, String> {
 }
 
 fn write_private(path: &Path, value: &str) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     let folder = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(folder)?;
     let temporary = folder.join(format!(".{}.{}.tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("key"), uuid::Uuid::new_v4()));
     let written = (|| {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // Windows: the file inherits the ACL of the user's folder, which only this user can read.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&temporary)?;
         file.write_all(value.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&temporary, path)

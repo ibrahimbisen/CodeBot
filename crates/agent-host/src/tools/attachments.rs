@@ -57,9 +57,42 @@ struct Roots {
     folders: Vec<String>,
 }
 
+/// Opens a file for reading without following a final symbolic link (`O_NOFOLLOW`; on Windows the reparse point itself).
+fn open_no_follow(path: &str) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+    // FILE_FLAG_OPEN_REPARSE_POINT: a link swapped in opens as the link, which `same_file` then refuses.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
+    options.open(path)
+}
+
+/// True when the opened file is the one that was checked: same device and inode on Unix. Windows has no stable file id
+/// in std: the opened file must not be a reparse point and must have the same size and change time.
+fn same_file(opened: &std::fs::Metadata, checked: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        opened.dev() == checked.dev() && opened.ino() == checked.ino()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        opened.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            && opened.len() == checked.len()
+            && opened.modified().ok() == checked.modified().ok()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        opened.len() == checked.len()
+    }
+}
+
 /// `#openSourceEffect(agentId, inputPath, WORKSPACE_OR_SHARED)`.
 fn open_source(host: &AgentHost, agent: &Value, shared_root: &str, roots: &Roots, input: &str) -> Result<GeneratedSource, String> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let agent_id = text(agent, "id");
     let workspace_path = text(agent, "workspacePath");
     let value = input.trim();
@@ -123,7 +156,7 @@ fn open_source(host: &AgentHost, agent: &Value, shared_root: &str, roots: &Roots
             reasons.push("the path is not a regular file".to_string());
             continue;
         }
-        let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&resolved) {
+        let file = match open_no_follow(&resolved) {
             Ok(file) => file,
             Err(error) => {
                 reasons.push(reason(&error, "open"));
@@ -137,7 +170,7 @@ fn open_source(host: &AgentHost, agent: &Value, shared_root: &str, roots: &Roots
                 continue;
             }
         };
-        if !opened.is_file() || opened.dev() != authorized.dev() || opened.ino() != authorized.ino() {
+        if !opened.is_file() || !same_file(&opened, &authorized) {
             return Err("The attachment changed while it was being opened.".to_string());
         }
         return Ok(GeneratedSource { path: resolved, file });
