@@ -43,6 +43,7 @@ import { FOCUS_USE_CAPABILITY } from "@codebot/contracts/team-protocol/focus-use
 import { HOST_APPEARANCE_CAPABILITY, type ServerAppearance } from "@codebot/contracts/team-protocol/host-appearance-v1";
 import { HOST_RESTART_CAPABILITY } from "@codebot/contracts/team-protocol/host-restart-v1";
 import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
+import { supportsSidebarLayout } from "@codebot/contracts/team-protocol/sidebar-folders-v1";
 import { SIDEBAR_PINS_CAPABILITY } from "@codebot/contracts/team-protocol/sidebar-pins-v1";
 import { cleanAgentMessageText } from "@codebot/team-client/agent-message-text";
 import { createFocusUsePing } from "@codebot/team-client/focus-use";
@@ -937,8 +938,7 @@ export function createWebWorkspace(
     agentIds: readonly string[] = [],
   ): Promise<SidebarLayoutSnapshot> {
     const read = runtime.getSidebarLayout;
-    if (!capabilities.includes("sidebar-layout") || !read)
-      return { ...defaultSidebarLayout(), agentOrder: [...agentIds] };
+    if (!supportsSidebarLayout(capabilities) || !read) return { ...defaultSidebarLayout(), agentOrder: [...agentIds] };
     return read();
   }
   async function readUserHiddenAgents(capabilities: readonly string[]): Promise<HiddenAgent[]> {
@@ -2215,7 +2215,7 @@ export function createWebWorkspace(
       });
     },
     async mutateSidebarLayout(action: SidebarLayoutAction) {
-      if (state.status !== "online" || !state.capabilities.includes("sidebar-layout")) {
+      if (state.status !== "online" || !supportsSidebarLayout(state.capabilities)) {
         throw new Error(currentText().t("webClient.error.sidebarLayout"));
       }
       const mutate = runtime.mutateSidebarLayout;
@@ -2258,7 +2258,7 @@ export function createWebWorkspace(
       if (
         state.status !== "online" ||
         !state.capabilities.includes("agent-duplication") ||
-        !state.capabilities.includes("sidebar-layout")
+        !supportsSidebarLayout(state.capabilities)
       ) {
         return;
       }

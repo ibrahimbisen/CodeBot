@@ -33,6 +33,9 @@ pub const FOLDERS: &str = "workflow-folders-v1";
 const CHANNELS: &str = "workflows-channels-v1";
 const AGENT_FILES: &str = "workflows-agent-files-v1";
 const ANSWERS: &str = "workflows-answers-v1";
+const MEDIA_STEP_ACCOUNT: &str = "workflows-media-account-v1";
+const MEDIA_TRANSPARENT: &str = "workflows-media-transparent-v1";
+const MEDIA_SIZE: &str = "workflows-media-size-v1";
 
 /// `WORKFLOWS_ROUTES`.
 const ROUTES: &[&str] = &[
@@ -149,6 +152,9 @@ pub fn capabilities(workflows: &dyn TeamWorkflows, has_files: bool) -> Vec<&'sta
         CHANNELS,
         AGENT_FILES,
         ANSWERS,
+        MEDIA_STEP_ACCOUNT,
+        MEDIA_TRANSPARENT,
+        MEDIA_SIZE,
     ];
     if workflows.has_github() {
         served.push(GITHUB);

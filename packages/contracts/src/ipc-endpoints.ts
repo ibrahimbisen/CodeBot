@@ -54,6 +54,7 @@ import type {
   AgentFolderList,
   BrowseAgentFoldersInput,
   ChooseAgentFolderInput,
+  CreateHostFolderInput,
 } from "./ipc-agent-folders";
 import type { DraftGitTextInput, GitTextDraft } from "./ipc-agent-git-text";
 import type { AgentGoal, AgentGoalInput, SetAgentGoalInput, UpdateAgentGoalInput } from "./ipc-agent-goals";
@@ -2017,6 +2018,7 @@ export const IPC_ENDPOINTS = {
     addAgentExclusion: scopedRequest<AgentFolderInput, AgentExclusionChange>()("agent:folders:exclusions:add"),
     removeAgentExclusion: scopedRequest<AgentFolderInput, AgentExclusionChange>()("agent:folders:exclusions:remove"),
     browseAgentFolders: scopedRequest<BrowseAgentFoldersInput, AgentFolderBrowse>()("agent:folders:browse"),
+    createHostFolder: scopedRequest<CreateHostFolderInput, AgentFolderBrowse>()("agent:folders:create"),
   },
   agentInstructions: {
     readAgentInstructions: scopedRequest<string, AgentInstructionsFile>()("agent:instructions:read"),

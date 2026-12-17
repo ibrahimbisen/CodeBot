@@ -14,6 +14,9 @@ pub const AGENT_FOLDERS_REMOVE: &str = "/v1/admin/agents/folders/remove";
 pub const AGENT_FOLDERS_EXCLUDE: &str = "/v1/admin/agents/folders/exclude";
 pub const AGENT_FOLDERS_INCLUDE: &str = "/v1/admin/agents/folders/include";
 pub const AGENT_FOLDERS_BROWSE: &str = "/v1/admin/agents/folders/browse";
+/// `AGENT_FOLDER_CREATE_CAPABILITY` and `AGENT_FOLDER_CREATE_ROUTE`.
+pub const AGENT_FOLDER_CREATE_CAPABILITY: &str = "agent-folder-create-v1";
+pub const AGENT_FOLDER_CREATE: &str = "/v1/admin/agents/folders/create";
 
 /// `CHANNEL_FOLDERS_CAPABILITY` and `CHANNEL_FOLDERS_ROUTES` (`team-protocol/channel-folders-v1.ts`).
 pub const CHANNEL_FOLDERS_CAPABILITY: &str = "channel-folders-v1";

@@ -5,8 +5,14 @@ import {
   parseAgentFolderInput,
   parseBrowseAgentFoldersInput,
   parseChooseAgentFolderInput,
+  parseCreateHostFolderInput,
 } from "@codebot/contracts/ipc";
-import { AGENT_FOLDERS_CAPABILITY, AGENT_FOLDERS_ROUTES } from "@codebot/contracts/team-protocol/agent-folders-v1";
+import {
+  AGENT_FOLDER_CREATE_CAPABILITY,
+  AGENT_FOLDER_CREATE_ROUTE,
+  AGENT_FOLDERS_CAPABILITY,
+  AGENT_FOLDERS_ROUTES,
+} from "@codebot/contracts/team-protocol/agent-folders-v1";
 import type { TeamCurrentCapability } from "@codebot/contracts/team-protocol/current";
 import type { AppTranslate } from "@codebot/i18n";
 import { sourceText } from "@codebot/i18n/source";
@@ -119,6 +125,16 @@ export function agentFolderIpcHandlers({
         },
         remote: (input, serverId) =>
           remote(serverId, AGENT_FOLDERS_ROUTES.browse, decodeRemoteAgentFolderBrowse, input),
+      }),
+      createHostFolder: scopedHandler(parseCreateHostFolderInput, {
+        local: () => {
+          throw new Error(sourceText("error.team.folderUnavailable"));
+        },
+        remote: (input, serverId) => {
+          if (!remoteServers.supportsCapability(serverId, AGENT_FOLDER_CREATE_CAPABILITY))
+            throw new Error(sourceText("error.team.folderCreateUnsupported"));
+          return remote(serverId, AGENT_FOLDER_CREATE_ROUTE, decodeRemoteAgentFolderBrowse, input);
+        },
       }),
     },
   };

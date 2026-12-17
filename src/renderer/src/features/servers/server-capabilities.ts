@@ -15,6 +15,7 @@ import { PROVIDERS_ADMIN_CODE_SIGN_IN_PROVIDERS } from "@codebot/contracts/team-
 import { PROVIDERS_SIGN_IN_V3_PROVIDERS } from "@codebot/contracts/team-protocol/providers-v3";
 import { PROVIDERS_V4_SIGN_IN_PROVIDERS } from "@codebot/contracts/team-protocol/providers-v4";
 import { PROVIDERS_V8_CAPABILITY } from "@codebot/contracts/team-protocol/providers-v8";
+import { SIDEBAR_LAYOUT_CAPABILITY, supportsSidebarLayout } from "@codebot/contracts/team-protocol/sidebar-folders-v1";
 import { SIGN_IN_RELAY_PROVIDERS } from "@codebot/contracts/team-protocol/sign-in-relay-v1";
 
 export function serverSupportsCapability(
@@ -189,7 +190,11 @@ export function serverSupportsCapability(
   ) {
     return server.compatibility?.capabilities.includes(capability) === true;
   }
-  return server?.kind !== "remote" || !server.compatibility || server.compatibility.capabilities.includes(capability);
+  if (server?.kind !== "remote" || !server.compatibility) return true;
+  const { capabilities } = server.compatibility;
+  return capability === SIDEBAR_LAYOUT_CAPABILITY
+    ? supportsSidebarLayout(capabilities)
+    : capabilities.includes(capability);
 }
 
 export function remoteRoutineRecovery(server: ServerSummary | undefined): boolean {

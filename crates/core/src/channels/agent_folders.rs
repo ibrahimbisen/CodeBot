@@ -28,6 +28,7 @@ pub const GROUP: Group = Group {
         "agent:folders:exclusions:add",
         "agent:folders:exclusions:remove",
         "agent:folders:browse",
+        "agent:folders:create",
     ],
     remote: &[
         "agent:folders:list",
@@ -36,6 +37,7 @@ pub const GROUP: Group = Group {
         "agent:folders:exclusions:add",
         "agent:folders:exclusions:remove",
         "agent:folders:browse",
+        "agent:folders:create",
     ],
     events: &[],
     register,

@@ -16,7 +16,7 @@ import { AGENT_CREATE_OPERATION_CAPABILITY } from "./agent-create-operation-v1";
 import { AGENT_DEFAULTS_CAPABILITY } from "./agent-defaults-v1";
 import { AGENT_ERROR_LINK_CAPABILITY } from "./agent-error-link-v1";
 import { AGENT_FAST_MODE_CAPABILITY } from "./agent-fast-mode-v1";
-import { AGENT_FOLDERS_CAPABILITY } from "./agent-folders-v1";
+import { AGENT_FOLDER_CREATE_CAPABILITY, AGENT_FOLDERS_CAPABILITY } from "./agent-folders-v1";
 import { AGENT_HIDDEN_CAPABILITY } from "./agent-hidden-v1";
 import { AGENT_HOST_SETTINGS_CAPABILITY } from "./agent-host-settings-v1";
 import { AGENT_IMPORT_CAPABILITY } from "./agent-import-v1";
@@ -937,6 +937,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [VELM_CAPABILITY, V10],
   [SIDEBAR_PLACEMENTS_CAPABILITY, V10],
   [SIDEBAR_ARCHIVE_CAPABILITY, V10],
+  [AGENT_FOLDER_CREATE_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

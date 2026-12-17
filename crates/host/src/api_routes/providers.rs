@@ -23,8 +23,27 @@ const HARNESS: &str = "custom-provider-harness-v1";
 const EDIT: &str = "custom-provider-edit-v1";
 const CHOICE: &str = "custom-provider-harness-choice-v1";
 
+const CLAUDE_API_KEY: &str = "claude-api-key-v1";
+const CODEX_API_KEY: &str = "codex-api-key-v1";
+const MISTRAL_CODE_SIGN_IN: &str = "mistral-code-sign-in-v1";
+const ANTIGRAVITY_CODE_SIGN_IN: &str = "antigravity-code-sign-in-v1";
+
 /// The capabilities of these routes.
-pub const CAPABILITIES: &[&str] = &[V1, V2, V3, V4, V5, V8, HARNESS, EDIT, CHOICE];
+pub const CAPABILITIES: &[&str] = &[
+    V1,
+    V2,
+    V3,
+    V4,
+    V5,
+    V8,
+    HARNESS,
+    EDIT,
+    CHOICE,
+    CLAUDE_API_KEY,
+    CODEX_API_KEY,
+    MISTRAL_CODE_SIGN_IN,
+    ANTIGRAVITY_CODE_SIGN_IN,
+];
 
 const RUNTIME_MESSAGE_LIMIT: usize = 1024;
 const WIRE_PROVIDERS: &[&str] = &["codex", "claude", "grok", "opencode"];

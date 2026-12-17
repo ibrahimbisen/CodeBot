@@ -140,6 +140,11 @@ export const messages = defineMessages("error.team", {
   "error.team.agentFoldersUnsupported": "The agent folders are not supported by this connection.",
   "error.team.channelFoldersUnsupported": "The channel folders are not supported by this connection.",
   "error.team.folderUnavailable": "This folder is not available on the host computer.",
+  "error.team.folderCreateUnsupported": "This server cannot create folders. Update CodeBot on the host computer.",
+  "error.team.folderNameInvalid":
+    'Use a different folder name. It cannot start or end with a dot, and it cannot contain / \\ : * ? " < > |',
+  "error.team.folderNameTaken": "A folder or file with this name is already here. Use a different name.",
+  "error.team.folderCreateRefused": "CodeBot cannot create a folder here. Choose a different folder.",
   "error.team.memoryReviewUnsupported": "The memory review is not supported by this connection.",
   "error.team.skillLearningUnsupported": "Skill learning is not supported by this connection.",
   "error.team.browsingMemoryUnsupported": "Learning from browsing is not supported by this connection.",

@@ -457,6 +457,7 @@ impl RouteServices {
                 }
                 if app.has("servers:mcp:sign-in") {
                     served.insert(admin_tools::MCP_SIGN_IN_CAPABILITY.to_string());
+                    served.insert(admin_tools::MCP_ACCOUNTS_CAPABILITY.to_string());
                 }
                 if app.has("servers:mcp:sign-in-app") {
                     served.insert(admin_tools::MCP_SIGN_IN_APP_CAPABILITY.to_string());
@@ -517,6 +518,7 @@ impl RouteServices {
         }
         if self.folders.get().is_some() {
             served.insert(folders::AGENT_FOLDERS_CAPABILITY.to_string());
+            served.insert(folders::AGENT_FOLDER_CREATE_CAPABILITY.to_string());
             served.insert(folders::CHANNEL_FOLDERS_CAPABILITY.to_string());
         }
         if self.library.get().is_some() {
@@ -534,6 +536,8 @@ impl RouteServices {
         if self.member_prefs.get().is_some() {
             served.insert(member_prefs::LEVELS_CAPABILITY.to_string());
             served.insert(member_prefs::PINS_CAPABILITY.to_string());
+            served.insert(member_prefs::PLACEMENTS_CAPABILITY.to_string());
+            served.insert(member_prefs::ARCHIVE_CAPABILITY.to_string());
         }
         if let Some(workflows) = self.workflows.get() {
             served.extend(workflows::capabilities(workflows.as_ref(), false).into_iter().map(str::to_string));

@@ -22,6 +22,9 @@ export const AGENT_FOLDERS_ROUTES = {
   browse: "/v1/admin/agents/folders/browse",
 } as const;
 
+export const AGENT_FOLDER_CREATE_CAPABILITY = "agent-folder-create-v1";
+export const AGENT_FOLDER_CREATE_ROUTE = "/v1/admin/agents/folders/create";
+
 const path = string(4_096);
 const paths = list(path, 32);
 const folderList = fields({
@@ -76,6 +79,14 @@ const exclusionChange = byOutcome({
   }),
 });
 const folderInput = exact(["agentId", "path"], fields({ agentId: identifier, path }));
+const folderBrowse = fields({
+  path,
+  parentPath: nullable(path),
+  entries: list(fields({ name: string(1_024), path }), 500),
+  truncated: boolean,
+  home: path,
+  volumes: list(fields({ name: string(1_024), path }), 32),
+});
 
 export const AGENT_FOLDERS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   [AGENT_FOLDERS_ROUTES.read, adminRoute(exact(["agentId"], fields({ agentId: identifier })), folderList)],
@@ -91,16 +102,13 @@ export const AGENT_FOLDERS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new
   [AGENT_FOLDERS_ROUTES.include, adminRoute(folderInput, exclusionChange)],
   [
     AGENT_FOLDERS_ROUTES.browse,
+    adminRoute(exact(["agentId", "path"], fields({ agentId: identifier, path: nullable(path) })), folderBrowse),
+  ],
+  [
+    AGENT_FOLDER_CREATE_ROUTE,
     adminRoute(
-      exact(["agentId", "path"], fields({ agentId: identifier, path: nullable(path) })),
-      fields({
-        path,
-        parentPath: nullable(path),
-        entries: list(fields({ name: string(1_024), path }), 500),
-        truncated: boolean,
-        home: path,
-        volumes: list(fields({ name: string(1_024), path }), 32),
-      }),
+      exact(["agentId", "path", "name"], fields({ agentId: identifier, path, name: string(255) })),
+      folderBrowse,
     ),
   ],
 ]);

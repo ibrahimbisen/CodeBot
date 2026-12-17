@@ -415,6 +415,8 @@ pub async fn route_mcp_sign_in_app(
 
 /// `MCP_SIGN_IN_CAPABILITY`.
 pub const MCP_SIGN_IN_CAPABILITY: &str = "mcp-sign-in-v1";
+/// `MCP_ACCOUNTS_CAPABILITY`: a server address with an `#account-<id>` part has its own sign-in.
+pub const MCP_ACCOUNTS_CAPABILITY: &str = "mcp-accounts-v1";
 const MCP_SIGN_IN_ERROR_LIMIT: usize = 2_000;
 
 /// The pages of the MCP sign-ins (`McpHostSignIns`): the runs by sign-in key, the app's sign-in with a page opener,

@@ -16,6 +16,7 @@ import type {
   UpdateProjectInput,
 } from "@codebot/contracts/ipc";
 import { emptyProjectActivity, LOCAL_SERVER_ID, projectAgentWorkspace } from "@codebot/contracts/ipc";
+import { AGENT_FOLDER_CREATE_CAPABILITY } from "@codebot/contracts/team-protocol/agent-folders-v1";
 import { classifyFailure } from "@codebot/telemetry";
 import type { HostFolderPick } from "@codebot/ui/features/conversation/HostFolderPicker";
 import { currentText } from "@codebot/ui/text";
@@ -29,6 +30,7 @@ import { useAgentActions } from "../agents/agent-actions";
 import { useAgents } from "../agents/agents-context";
 import { browseHostFolders } from "../conversation/agent-folders-port";
 import { runSetupScript } from "../dev-servers/dev-servers-store";
+import { serverCanAdminister } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { useSidebar } from "../sidebar/sidebar-context";
 import { projectScopeKey } from "../terminal/terminal-sessions";
@@ -83,7 +85,7 @@ function mergeChats(current: readonly ProjectChat[], incoming: readonly ProjectC
 const Projects = createSimpleContext({
   name: "Projects",
   init: () => {
-    const { activeServerId } = useServers();
+    const { activeServer, activeServerId } = useServers();
     const serverId = untrack(activeServerId);
     const agents = useAgents();
     const agentActions = useAgentActions();
@@ -396,6 +398,14 @@ const Projects = createSimpleContext({
       return browseHostFolders(serverId, pick.agentId, path);
     }
 
+    const canCreatePickedFolder = () => serverCanAdminister(activeServer(), AGENT_FOLDER_CREATE_CAPABILITY);
+
+    function createPickedFolder(path: string, name: string): Promise<AgentFolderBrowse> {
+      const pick = folderPick();
+      if (!pick) return Promise.reject(new Error(currentText().t("agentSettings.folders.browse.createFailed")));
+      return window.codebot.agent.createHostFolder({ agentId: pick.agentId, path, name }, serverId);
+    }
+
     async function changeFolder(run: () => Promise<ProjectFolderChange>): Promise<ProjectFolderChange> {
       const change = await run();
       setState((current) => {
@@ -599,6 +609,8 @@ const Projects = createSimpleContext({
       chooseFolder,
       folderPick: () => folderPick()?.request ?? null,
       browseFolderPick,
+      canCreatePickedFolder,
+      createPickedFolder,
       finishFolderPick: (path: string | null) => folderPick()?.done(path),
       addFolder: (projectId: string, path: string) => changeFolder(() => port.addFolder({ projectId, path })),
       removeFolder: (projectId: string, path: string) => changeFolder(() => port.removeFolder({ projectId, path })),
