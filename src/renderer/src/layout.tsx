@@ -1,5 +1,5 @@
 import type { AppInfo } from "@codebot/contracts/ipc";
-import type { ServerView } from "@codebot/ui/features/servers/ServerMenu";
+import { SERVER_VIEWS, type ServerView } from "@codebot/ui/features/servers/ServerLayoutSubmenu";
 import { SIDEBAR_CHAT_ORDERS, type SidebarChatOrder } from "@codebot/ui/features/sidebar/sidebar-types";
 import {
   PAGE_RAIL_HIDEABLE_ITEMS,
@@ -35,7 +35,7 @@ function shouldAutoCompactSidebar(
   serverView: ServerView,
 ): boolean {
   const serverRailWidth =
-    platform === undefined || serverView === "menu"
+    platform === undefined || serverView !== "rail"
       ? 0
       : platform === "darwin"
         ? MAC_SERVER_RAIL_WIDTH
@@ -78,6 +78,11 @@ function readRailHiddenChoices(): RailPinChoices {
   return readRailChoices(RAIL_HIDDEN_STORAGE_KEY);
 }
 
+function readServerView(): ServerView {
+  const saved = window.localStorage.getItem(SERVER_VIEW_STORAGE_KEY);
+  return SERVER_VIEWS.find((view) => view === saved) ?? "menu";
+}
+
 function readSidebarChatOrder(): SidebarChatOrder {
   try {
     const saved = window.localStorage.getItem(SIDEBAR_CHAT_ORDER_STORAGE_KEY);
@@ -97,9 +102,7 @@ const Layout = createSimpleContext({
     const [leftPanelCollapsed, setLeftPanelCollapsed] = createSignal(
       window.localStorage.getItem(LEFT_PANEL_COLLAPSED_STORAGE_KEY) === "true",
     );
-    const [serverView, setServerViewSignal] = createSignal<ServerView>(
-      window.localStorage.getItem(SERVER_VIEW_STORAGE_KEY) === "rail" ? "rail" : "menu",
-    );
+    const [serverView, setServerViewSignal] = createSignal<ServerView>(readServerView());
     const [sidebarChatOrder, setSidebarChatOrderSignal] = createSignal<SidebarChatOrder>(readSidebarChatOrder());
     const [railPinChoices, setRailPinChoices] = createSignal<RailPinChoices>(readRailPinChoices());
     const railPinned = createMemo(() => {
