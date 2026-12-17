@@ -173,6 +173,21 @@ enum Wait {
     SignalReady,
     SignalHeld(f64),
     HostWaiting,
+    HostAnswered,
+}
+
+/// The stage and the text of a connect that ran out of time. Without an answer of the host the path was never tried,
+/// so the text must not blame a firewall: the host is busy or just stopped.
+fn connect_timeout_stage(auth_started: bool, signal_ready: bool, host_answered: bool) -> (&'static str, &'static str) {
+    if auth_started {
+        ("auth", "error.remote.serverAnswerTimeout")
+    } else if !signal_ready {
+        ("signal", "error.remote.connectionServiceUnreachable")
+    } else if !host_answered {
+        ("host", "error.remote.serverAnswerTimeout")
+    } else {
+        ("ice", "error.remote.iceFailed")
+    }
 }
 
 type SharedConnect = Shared<BoxFuture<'static, Outcome<()>>>;
@@ -962,12 +977,14 @@ impl TInner {
         let mut deadline = tokio::time::Instant::now() + CONNECT_LIMIT;
         let mut signal_ready = false;
         let mut host_waited = false;
+        let mut host_answered = false;
         loop {
             tokio::select! {
                 message = waits.recv() => match message {
                     None => return Err(cancelled()),
                     Some(Wait::Connected) => return Ok(()),
                     Some(Wait::Failed(failure)) => return Err(failure),
+                    Some(Wait::HostAnswered) => host_answered = true,
                     Some(Wait::HostWaiting) => {
                         if wait_for_host && !host_waited {
                             host_waited = true;
@@ -1000,13 +1017,7 @@ impl TInner {
                         .filter(|active| active.attempt == attempt)
                         .and_then(|active| active.auth.as_ref())
                         .is_some_and(|auth| auth.started);
-                    let (stage, key) = if auth_started {
-                        ("auth", "error.remote.serverAnswerTimeout")
-                    } else if signal_ready {
-                        ("ice", "error.remote.iceFailed")
-                    } else {
-                        ("signal", "error.remote.connectionServiceUnreachable")
-                    };
+                    let (stage, key) = connect_timeout_stage(auth_started, signal_ready, host_answered);
                     return Err(connect_error(&format!("connect_timeout_{stage}"), &text(key)));
                 }
             }
@@ -1108,6 +1119,7 @@ impl TInner {
             }
             BridgeEvent::SignalHeld { peer_id, retry_in_ms } => self.tell(peer_id, Wait::SignalHeld(*retry_in_ms)),
             BridgeEvent::HostWaiting { peer_id } => self.tell(peer_id, Wait::HostWaiting),
+            BridgeEvent::Answered { peer_id } => self.tell(peer_id, Wait::HostAnswered),
             BridgeEvent::Connected { peer_id, binding } => {
                 self.mark_active(peer_id, Phase::Channels);
                 self.begin_authentication(peer_id, binding.clone());
@@ -1727,6 +1739,16 @@ mod tests {
         assert!(pem.starts_with("-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA"));
         let signature = pair.sign(b"transcript");
         assert!(crate::client::verify_ed25519(b"transcript", &pem, signature.as_ref()));
+    }
+
+    #[test]
+    fn only_a_host_that_answered_can_have_a_blocked_path() {
+        assert_eq!(connect_timeout_stage(false, true, true), ("ice", "error.remote.iceFailed"));
+        assert_eq!(connect_timeout_stage(false, true, false), ("host", "error.remote.serverAnswerTimeout"));
+        assert_eq!(connect_timeout_stage(false, false, false).0, "signal");
+        assert_eq!(connect_timeout_stage(true, true, true).0, "auth");
+        let message = text("error.remote.serverAnswerTimeout");
+        assert!(codebot_team::client::remote_recovery::is_safe_connection_error(&message), "the app shows this text");
     }
 
     #[test]

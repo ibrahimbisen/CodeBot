@@ -26,6 +26,9 @@ use tokio_util::sync::CancellationToken;
 
 const RECONNECT_BASE_MS: f64 = 1_000.0;
 const RECONNECT_MAX_MS: f64 = 60_000.0;
+/// The longest wait for a host that was online in the last 10 minutes: it is probably busy or restarts, so the
+/// connection must be back soon after it answers again (not in TS, where the wait grows to 60 s).
+const RECENT_HOST_RECONNECT_MAX_MS: f64 = 15_000.0;
 const RECONNECT_JITTER: f64 = 0.2;
 const HOST_OFFLINE_RETRY_MS: f64 = 5.0 * 60_000.0;
 const HOST_OFFLINE_UNFOCUSED_RETRY_MS: f64 = 15.0 * 60_000.0;
@@ -40,6 +43,16 @@ const EVENT_SNAPSHOT_PROTOCOL: &str = "codebot-events-v2";
 const RUNTIME_SNAPSHOTS_CAPABILITY: &str = "agent-runtime-snapshots";
 /// How long a closing socket waits for the host's close frame before it is dropped.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+/// The longest wait before the next try.
+fn reconnect_limit(recently_online: bool) -> f64 {
+    if recently_online { RECENT_HOST_RECONNECT_MAX_MS } else { RECONNECT_MAX_MS }
+}
+
+/// The wait before try number `attempt`, without the jitter: 1 s, 2 s, 4 s, ... to the limit.
+fn reconnect_wait(attempt: u32, recently_online: bool) -> f64 {
+    reconnect_limit(recently_online).min(RECONNECT_BASE_MS * 2_f64.powi(attempt.saturating_sub(1).min(64) as i32))
+}
 
 /// What the writer of a socket sends.
 enum Outgoing {
@@ -642,12 +655,8 @@ impl Inner {
         let recently_online = stream.seen_online_at.get(server_id).is_some_and(|seen| now - seen < HOST_RECENTLY_ONLINE_MS);
         let host_offline = stream.offline_hosts.iter().any(|(id, _)| id == server_id) && !recently_online;
         let offline_delay = if stream.app_focused { HOST_OFFLINE_RETRY_MS } else { HOST_OFFLINE_UNFOCUSED_RETRY_MS };
-        let maximum = if host_offline { offline_delay } else { RECONNECT_MAX_MS };
-        let exponential = if host_offline {
-            offline_delay
-        } else {
-            RECONNECT_MAX_MS.min(RECONNECT_BASE_MS * 2_f64.powi(attempt.saturating_sub(1).min(64) as i32))
-        };
+        let maximum = if host_offline { offline_delay } else { reconnect_limit(recently_online) };
+        let exponential = if host_offline { offline_delay } else { reconnect_wait(attempt, recently_online) };
         let jitter = exponential * RECONNECT_JITTER * (random_unit() * 2.0 - 1.0);
         let delay = if stream.starting_hosts.contains(server_id) {
             HOSTED_SERVER_START_RETRY_MS
@@ -1020,6 +1029,13 @@ mod tests {
             read_message(r#"{"type":"project-activity-changed","activity":[]}"#),
             Received::Project(event) if event == json!({"type": "project-activity-changed", "activity": []})
         ));
+    }
+
+    #[test]
+    fn a_host_that_was_just_online_is_tried_often() {
+        let waits = |recent| (1..=8).map(|attempt| reconnect_wait(attempt, recent)).collect::<Vec<_>>();
+        assert_eq!(waits(true), [1e3, 2e3, 4e3, 8e3, 15e3, 15e3, 15e3, 15e3]);
+        assert_eq!(waits(false), [1e3, 2e3, 4e3, 8e3, 16e3, 32e3, 60e3, 60e3]);
     }
 
     #[test]
