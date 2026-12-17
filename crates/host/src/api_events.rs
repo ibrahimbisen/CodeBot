@@ -546,7 +546,10 @@ impl Inner {
 
     /// The member's level on the agent is not `none`.
     pub(super) fn member_sees_agent(&self, member_id: &str, agent_id: &str) -> bool {
-        self.store.lock().member(member_id).is_some_and(|member| self.routes.agent_level(&member, agent_id) != "none")
+        // Free the store lock first: `agent_level` locks the same store (`has_access`), and a second lock on this thread
+        // never returns, which stopped the whole app.
+        let member = self.store.lock().member(member_id);
+        member.is_some_and(|member| self.routes.agent_level(&member, agent_id) != "none")
     }
 
     /// The `message` listener: one client event. `Err` closes the socket (the `catch` of TS).
