@@ -440,6 +440,10 @@ export const Keyboard: Story = {
   render: () => <SettingsModalStory initialOpen initialTab="keyboard" />,
 };
 
+export const MemoryUse: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="memory" />,
+};
+
 export const VoiceWhisperHungarian: Story = {
   render: () => (
     <SettingsModalStory

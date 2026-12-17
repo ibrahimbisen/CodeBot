@@ -570,6 +570,11 @@ fn turn_value(id: &str, status: &str) -> Value {
 }
 
 impl PiClient {
+    pub fn thread_processes(&self) -> Vec<(String, u32)> {
+        let state = lock(&self.shared.state);
+        state.threads.entries.iter().filter_map(|(id, thread)| Some((id.clone(), thread.rpc.pid()?))).collect()
+    }
+
     /// `new PiAgentClient(cli, options)`.
     pub fn new(options: PiOptions) -> (PiClient, mpsc::UnboundedReceiver<PiEvent>) {
         let (events, receiver) = mpsc::unbounded_channel();

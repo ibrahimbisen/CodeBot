@@ -1,4 +1,4 @@
-use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
+use super::client::{ClientFailure, ClientProcess, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::mcp_bridge::{ActiveTurn, BridgeCall, BridgeSession, CallSignal, McpBridge, ToolCaller, ToolNamespace};
 use super::{McpServerSource, ProviderContext, ProviderHistory, cli, drivers};
 use async_trait::async_trait;
@@ -268,6 +268,10 @@ impl RuntimeClient for PiRuntimeClient {
             turn_context: true,
             ..Capabilities::default()
         }
+    }
+
+    fn processes(&self) -> Vec<ClientProcess> {
+        ClientProcess::of_threads(self.client.thread_processes())
     }
 
     fn running(&self) -> bool {

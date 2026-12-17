@@ -655,6 +655,8 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "marketplace-agents:submit", kind: Request, scope: None },
     Endpoint { channel: "marketplace:open-listing", kind: Event, scope: None },
     Endpoint { channel: "marketplace:take-pending-listing", kind: Request, scope: None },
+    Endpoint { channel: "memory-usage:read", kind: Request, scope: None },
+    Endpoint { channel: "memory-usage:report", kind: Request, scope: None },
     Endpoint { channel: "messaging:add-discord-orchestrator", kind: Request, scope: None },
     Endpoint { channel: "messaging:add-slack-orchestrator", kind: Request, scope: None },
     Endpoint { channel: "messaging:add-telegram-orchestrator", kind: Request, scope: None },

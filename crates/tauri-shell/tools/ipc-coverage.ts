@@ -238,6 +238,7 @@ const GROUPS: Readonly<Record<string, GroupPlan>> = {
     note: "Claude Code hooks, plugins, subagents and output styles",
   },
   hostBorrow: { owner: "core", rust: "none", note: "`host-borrow-service.ts`" },
+  memoryUsage: { owner: "core (`memory_usage`)", rust: "all", note: "memory of the app and its processes on this computer" },
 };
 
 /** The worker who owns each group's port (the manager's split of 2026-12-10). */
@@ -318,6 +319,7 @@ const WORKERS: Readonly<Record<string, string>> = {
   projectScripts: "DEVSERVERS",
   claudeSettings: "CLAUDESETTINGS",
   hostBorrow: "SRV1",
+  memoryUsage: "MEMORYUSAGE",
 };
 
 /** Single channels of in-scope groups that are Electron-main OS features (out of scope for this work). */

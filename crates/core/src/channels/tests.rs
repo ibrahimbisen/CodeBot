@@ -100,7 +100,7 @@ fn every_module_is_in_the_table_once_in_the_order_of_the_contract() {
     assert_eq!(without_leftover, in_order, "GROUPS is in the order of IPC_ENDPOINTS, each group once");
     let place = |name: &str| names.iter().position(|each| *each == name).unwrap();
     assert!(place("leftover") > place("agent"), "leftover registers after agent");
-    assert_eq!(order.len(), 76, "the contract has {} groups; check the groups without a module", order.len());
+    assert_eq!(order.len(), 77, "the contract has {} groups; check the groups without a module", order.len());
 }
 
 #[test]

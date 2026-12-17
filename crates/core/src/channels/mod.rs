@@ -71,6 +71,7 @@ pub mod local_model_servers;
 pub mod local_servers;
 pub mod mac_automation;
 pub mod maintenance;
+pub mod memory_usage;
 pub mod marketplace_agents;
 pub mod mcp_servers;
 pub mod messaging;
@@ -179,6 +180,7 @@ pub const GROUPS: &[&Group] = &[
     &project_scripts::GROUP,
     &claude_settings::GROUP,
     &host_borrow::GROUP,
+    &memory_usage::GROUP,
 ];
 
 /// Sends an app event to the renderer windows (the Tauri shell's `codebot://ipc` event).

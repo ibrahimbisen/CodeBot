@@ -7,6 +7,7 @@ pub mod launcher;
 #[cfg(any(target_os = "linux", feature = "linux-secrets"))]
 pub mod linux;
 pub mod machine;
+pub mod memory;
 /// Child processes with extra file descriptors passed like Node does on Windows (the control pipe of a local server).
 pub mod node_spawn;
 pub mod notify;
