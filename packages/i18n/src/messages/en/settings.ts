@@ -337,6 +337,10 @@ export const messages = defineMessages("settings", {
   "settings.tab.appBehavior.description": "Choose how CodeBot starts and runs on this computer.",
   "settings.appearance.colorsTitle": "Colors",
   "settings.appearance.textTitle": "Language and text",
+  "settings.appBehavior.usageTitle": "Usage",
+  "settings.allAccountsUsage.title": "Show all accounts on all servers",
+  "settings.allAccountsUsage.description":
+    "The Usage page lists each account on each of your servers, with how much of its limits is used.",
   "settings.appBehavior.startTitle": "Start and quit",
   "settings.appBehavior.backgroundTitle": "Background",
   "settings.sections.group.account": "Account",

@@ -1115,7 +1115,7 @@
  "error.project.workingStyleInvalid": "The working style must be a text of at most 8,000 characters.",
  "error.project.workingStyleUnsupported": "This server does not have the working style setting. Update the server.",
  "error.project.workspaceOutside": "The workspace of a project agent must be a project folder or a folder in one. Choose a different folder.",
- "error.provider.accountAlreadyAdded": "This {provider} account is already connected.",
+ "error.provider.accountAlreadyAdded": "This {provider} account is already connected, so CodeBot did not add it again. The browser is probably still signed in to it. In the browser, sign out of the {provider} website, or choose the other account. Then try again.",
  "error.provider.accountDefault": "The first {provider} account cannot be removed.",
  "error.provider.accountInUse": "An agent on this account is working. Try again when the agent stops.",
  "error.provider.accountKeyRefused": "{provider} did not accept this API key. Check the key, then try again.",

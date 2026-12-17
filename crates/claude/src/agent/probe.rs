@@ -64,6 +64,43 @@ fn weekly_key(rate_limits: &Map<String, Value>, model: Option<&str>) -> &'static
     family.filter(|key| usage_window(rate_limits.get(*key), 10_080).is_some()).unwrap_or("seven_day")
 }
 
+const ALL_MODELS_GROUP: &str = "All models";
+const MAX_MODEL_WINDOWS: usize = 8;
+
+fn model_window(name: Option<&Value>, window: &Value) -> Option<(String, Value)> {
+    Some((plain_text(name)?, usage_window(Some(window), 10_080)?))
+}
+
+fn model_windows(rate_limits: &Map<String, Value>) -> Vec<(String, Value)> {
+    let rows = |key: &str| rate_limits.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut windows: Vec<(String, Value)> =
+        rows("model_scoped").iter().filter_map(|row| model_window(row.get("display_name"), row)).collect();
+    if windows.is_empty() {
+        windows = rows("limits")
+            .iter()
+            .filter(|row| row.get("kind").and_then(Value::as_str) == Some("weekly_scoped"))
+            .filter_map(|row| model_window(row.pointer("/scope/model/display_name"), row))
+            .collect();
+    }
+    windows.truncate(MAX_MODEL_WINDOWS);
+    windows
+}
+
+fn usage_groups(rate_limits: &Map<String, Value>) -> Option<Value> {
+    let models = model_windows(rate_limits);
+    if models.is_empty() {
+        return None;
+    }
+    let all = json!({
+        "name": ALL_MODELS_GROUP,
+        "models": [],
+        "primary": usage_window(rate_limits.get("five_hour"), 300),
+        "secondary": usage_window(rate_limits.get("seven_day"), 10_080),
+    });
+    let scoped = models.into_iter().map(|(name, window)| json!({ "name": name, "models": [], "primary": null, "secondary": window }));
+    Some(std::iter::once(all).chain(scoped).collect())
+}
+
 /// `claudeRateLimits(value, model)`: the answer of the `get_usage` control as `account/rateLimits/read`.
 fn claude_rate_limits(usage: &Value, model: Option<&str>) -> Value {
     let none = json!({ "rateLimits": null, "rateLimitsByLimitId": null });
@@ -76,10 +113,14 @@ fn claude_rate_limits(usage: &Value, model: Option<&str>) -> Value {
     if primary.is_none() && secondary.is_none() {
         return none;
     }
-    json!({
+    let mut answer = json!({
         "rateLimits": { "limitId": "claude", "primary": primary, "secondary": secondary },
         "rateLimitsByLimitId": null,
-    })
+    });
+    if let Some(groups) = usage_groups(limits) {
+        answer["groups"] = groups;
+    }
+    answer
 }
 
 fn platform() -> Platform {

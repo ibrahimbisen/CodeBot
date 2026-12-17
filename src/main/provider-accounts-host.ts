@@ -4,6 +4,7 @@ import { PROVIDER_ACCOUNT_MODELS_LIMIT } from "@codebot/contracts/team-protocol/
 import { PROVIDER_ACCOUNTS_MESSAGE_LIMIT } from "@codebot/contracts/team-protocol/provider-accounts-v1";
 import { sourceText } from "@codebot/i18n/source";
 import { Cause, Effect, Exit, Option, Semaphore } from "effect";
+import { ownedByPerson } from "../backend/agent/person-accounts";
 import { providerLabel } from "../backend/agent/thread-items";
 import { AgentLifecycleFailed, type AgentService } from "../backend/agent-service";
 import type { BrowserHost } from "../backend/browser-host";
@@ -14,6 +15,7 @@ export interface ProviderAccountsHostDependencies {
     AgentService,
     | "getStatus"
     | "getProviderAccountUsage"
+    | "getUsage"
     | "listAgents"
     | "updateAgent"
     | "signInProviderAccountOnHost"
@@ -105,6 +107,14 @@ export class ProviderAccountsHost {
 
   readonly usage = Effect.fn("ProviderAccountsHost.usage")(function* (this: ProviderAccountsHost) {
     return yield* this.#dependencies.service.getProviderAccountUsage();
+  }).bind(this);
+
+  readonly usageDetails = Effect.fn("ProviderAccountsHost.usageDetails")(function* (this: ProviderAccountsHost) {
+    const usage = yield* this.#dependencies.service.getUsage();
+    return {
+      limits: usage.limits.filter((limit) => limit.accountId !== undefined && !ownedByPerson(limit.accountId)),
+      signIns: usage.limits.filter((limit) => limit.accountId === undefined),
+    };
   }).bind(this);
 
   startSignIn(provider: AgentProviderId, accountId: string | null, mode: HostSignInPageMode = "tab", atHost = false) {

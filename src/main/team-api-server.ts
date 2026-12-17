@@ -287,6 +287,7 @@ import { PROVIDER_ACCOUNT_CODE_CAPABILITY } from "@codebot/contracts/team-protoc
 import { PROVIDER_ACCOUNT_KEYS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-keys-v1";
 import { PROVIDER_ACCOUNT_MODELS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-models-v1";
 import { PROVIDER_ACCOUNT_POOL_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-pool-v1";
+import { PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-usage-details-v1";
 import { PROVIDER_DETECTION_CAPABILITY } from "@codebot/contracts/team-protocol/provider-detection-v1";
 import { PROVIDER_ENVIRONMENT_CAPABILITY } from "@codebot/contracts/team-protocol/provider-environment-v1";
 import { PROVIDER_INSTANCES_CAPABILITY } from "@codebot/contracts/team-protocol/provider-instances-v1";
@@ -2705,6 +2706,7 @@ export class TeamApiServer {
       channelTaskWaits: route.capabilities.has(CHANNEL_TASK_WAITS_CAPABILITY),
       mcpManyServers: route.capabilities.has(MCP_MANY_SERVERS_CAPABILITY),
       providerManyAccounts: route.capabilities.has(PROVIDER_MANY_ACCOUNTS_CAPABILITY),
+      providerAccountUsageDetails: route.capabilities.has(PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY),
       routineResultsWhatsApp: route.capabilities.has(ROUTINE_RESULTS_WHATSAPP_CAPABILITY),
       storageWorkflowFiles: route.capabilities.has(STORAGE_WORKFLOW_FILES_CAPABILITY),
       agentTaskUiBlocks: route.capabilities.has(AGENT_TASK_UI_BLOCKS_CAPABILITY),
@@ -3026,6 +3028,8 @@ export class TeamApiServer {
         if (capability === PROVIDER_ACCOUNT_POOL_CAPABILITY) return this.#options.providerAccounts !== undefined;
         if (capability === LIVE_VOICE_ACCOUNT_CAPABILITY)
           return this.#options.providerAccounts !== undefined && this.#options.liveVoice !== undefined;
+        if (capability === PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY)
+          return this.#options.providerAccounts !== undefined;
         if (capability === PROVIDER_ACCOUNT_KEYS_CAPABILITY) return this.#options.providerAccounts !== undefined;
         if (capability === PROVIDER_ACCOUNT_CODE_CAPABILITY) return this.#options.providerAccounts !== undefined;
         if (capability === PROVIDER_USAGE_RESET_CAPABILITY) return this.#options.providerUsageResets !== undefined;

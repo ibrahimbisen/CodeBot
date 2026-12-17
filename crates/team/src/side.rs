@@ -1146,6 +1146,7 @@ pub struct SideOptions {
     pub channel_task_waits: bool,
     pub mcp_many_servers: bool,
     pub provider_many_accounts: bool,
+    pub provider_account_usage_details: bool,
     pub routine_results_whatsapp: bool,
     pub storage_workflow_files: bool,
 }
@@ -1163,6 +1164,34 @@ struct Many {
     results_options: RouteCodec,
     results_destination: RouteCodec,
     results_set_destination: RouteCodec,
+    usage_details: RouteCodec,
+}
+
+/// `provider-account-usage-details-v1.ts`.
+fn usage_details_schema() -> Value {
+    let base = wire::route_json("/v1/admin/providers/accounts/usage").expect("the account usage codec").pointer("/response/required/limits/inner/required");
+    let base = base.cloned().unwrap_or_default();
+    let window = base["secondary"].clone();
+    let name = json!({ "op": "string", "max": 128 });
+    let yes = json!({ "op": "check", "kind": "true", "message": "Invalid admin flag." });
+    let group = json!({
+        "op": "fields",
+        "required": { "name": name, "models": { "op": "list", "inner": name, "max": 16 }, "primary": window, "secondary": window },
+        "optional": {},
+    });
+    let optional = json!({
+        "tertiary": window["inner"],
+        "groups": { "op": "list", "inner": group, "max": 16 },
+        "readFailed": yes,
+        "signInRequired": yes,
+        "readAt": { "op": "count" },
+        "accountKey": { "op": "string", "max": 16 },
+    });
+    let sign_in = json!({ "id": base["id"], "primary": window, "secondary": window });
+    let mut account = sign_in.clone();
+    account["accountId"] = base["accountId"].clone();
+    let rows = |required: Value, max: usize| json!({ "op": "list", "inner": { "op": "fields", "required": required, "optional": optional }, "max": max });
+    json!({ "limits": rows(account, 64 * 20), "signIns": rows(sign_in, 64) })
 }
 
 fn derived(path: &str, edits: &[(&str, Value)]) -> RouteCodec {
@@ -1181,6 +1210,7 @@ fn many() -> &'static Many {
         accounts: derived("/v1/admin/providers/accounts/list", &[(ACCOUNTS_LIST, json!(20))]),
         models: derived("/v1/admin/providers/accounts/models", &[(ACCOUNTS_LIST, json!(20))]),
         pool: derived("/v1/admin/providers/accounts/pool", &[("/response/required/pools/inner/required/leftOut/max", json!(20))]),
+        usage_details: derived("/v1/admin/providers/accounts/usage", &[("/response/required", usage_details_schema())]),
         usage_reset: derived("/v1/admin/providers/usage-reset/list", &[("/response/required/accounts/max", json!(20))]),
         pool_update: derived("/v1/admin/providers/accounts/pool/update", &[("/request/required/leftOut/max", json!(20))]),
         sign_ins: derived("/v1/admin/mcp-servers/sign-ins", &[("/response/max", json!(100))]),
@@ -1339,6 +1369,9 @@ impl SideCodec {
                 let mut codec: Option<&RouteCodec> = None;
                 if options.provider_many_accounts && ok {
                     codec = many_accounts_response(&name);
+                }
+                if options.provider_account_usage_details && ok && name == "/v1/admin/providers/accounts/usage" {
+                    codec = Some(&many().usage_details);
                 }
                 if codec.is_none() && options.mcp_many_servers && ok {
                     codec = match name.as_str() {

@@ -2,6 +2,7 @@ import { useText } from "@codebot/ui/text";
 import { Loading, Match, Show, Switch } from "solid-js";
 import {
   AgentUsagePanel,
+  AllAccountsSection,
   BrowsersPage,
   ComputersPage,
   CrmPage,
@@ -82,6 +83,9 @@ export function WindowPageView() {
                   machine={<UsageMachine serverId={serverId()} />}
                   leftover={
                     <Show when={usage.state.agentId === undefined}>
+                      <Loading>
+                        <AllAccountsSection />
+                      </Loading>
                       <Loading>
                         <LeftoverSection serverId={serverId()} />
                       </Loading>

@@ -1345,6 +1345,7 @@ impl HostPeer {
             channel_task_waits: has(capabilities, CHANNEL_TASK_WAITS_CAPABILITY),
             mcp_many_servers: has(capabilities, MCP_MANY_SERVERS_CAPABILITY),
             provider_many_accounts: has(capabilities, PROVIDER_MANY_ACCOUNTS_CAPABILITY),
+            provider_account_usage_details: has(capabilities, PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY),
             routine_results_whatsapp: has(capabilities, ROUTINE_RESULTS_WHATSAPP_CAPABILITY),
             storage_workflow_files: has(capabilities, STORAGE_WORKFLOW_FILES_CAPABILITY),
         };

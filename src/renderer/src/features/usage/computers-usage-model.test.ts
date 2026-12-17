@@ -62,4 +62,40 @@ describe("computers usage", () => {
     expect(computersUsageFor(computers, new Set(["claude"]))?.others[0]?.rows).toHaveLength(2);
     expect(computersUsageFor(computers, new Set(["codex"]))).toBeUndefined();
   });
+
+  it("keeps an added account while the computer checks it, cannot read it or sends no limits", () => {
+    const account = (id: string, state: "connected" | "checking" | "error" | "signed-out") => ({
+      id,
+      label: id,
+      email: null,
+      state,
+      message: null,
+    });
+    const rows = computerUsageRows(
+      { ...FALLBACK_STATUS, providers: [{ id: "claude", state: "available", version: null, message: null }] },
+      { limits: [{ id: "claude", primary: null, secondary: week }] },
+      {
+        providers: [
+          {
+            provider: "claude",
+            accounts: [
+              account("default", "connected"),
+              account("quiet", "connected"),
+              account("checked", "checking"),
+              account("broken", "error"),
+              account("left", "signed-out"),
+            ],
+          },
+        ],
+        agents: [],
+      },
+      null,
+    );
+    expect(rows.map((row) => [row.accountName, row.readFailed])).toEqual([
+      ["default", false],
+      ["quiet", false],
+      ["checked", false],
+      ["broken", true],
+    ]);
+  });
 });

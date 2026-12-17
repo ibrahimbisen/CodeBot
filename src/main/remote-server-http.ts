@@ -119,6 +119,7 @@ export const requestJson = Effect.fn("RemoteHttp.requestJson")(function* <T>(
               channelTaskWaits: true,
               mcpManyServers: true,
               providerManyAccounts: true,
+              providerAccountUsageDetails: true,
               routineResultsWhatsApp: true,
               storageWorkflowFiles: true,
             })

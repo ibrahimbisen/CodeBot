@@ -1679,6 +1679,11 @@
    "name": "agent-subagent-turns-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "provider-account-usage-details-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3381,7 +3386,8 @@
     "sidebar-placements-v1",
     "sidebar-archive-v1",
     "agent-folder-create-v1",
-    "agent-subagent-turns-v1"
+    "agent-subagent-turns-v1",
+    "provider-account-usage-details-v1"
    ]
   },
   {
@@ -3723,7 +3729,8 @@
     "sidebar-placements-v1",
     "sidebar-archive-v1",
     "agent-folder-create-v1",
-    "agent-subagent-turns-v1"
+    "agent-subagent-turns-v1",
+    "provider-account-usage-details-v1"
    ]
   },
   {
@@ -4065,7 +4072,8 @@
     "sidebar-placements-v1",
     "sidebar-archive-v1",
     "agent-folder-create-v1",
-    "agent-subagent-turns-v1"
+    "agent-subagent-turns-v1",
+    "provider-account-usage-details-v1"
    ]
   },
   {
@@ -4407,7 +4415,8 @@
     "sidebar-placements-v1",
     "sidebar-archive-v1",
     "agent-folder-create-v1",
-    "agent-subagent-turns-v1"
+    "agent-subagent-turns-v1",
+    "provider-account-usage-details-v1"
    ]
   }
  ],
@@ -4527,6 +4536,7 @@
     "leftover-limits-v1",
     "live-pages-v1",
     "sidebar-archive-v1",
+    "provider-account-usage-details-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4694,6 +4704,7 @@
     "leftover-limits-v1",
     "live-pages-v1",
     "sidebar-archive-v1",
+    "provider-account-usage-details-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4861,6 +4872,7 @@
     "leftover-limits-v1",
     "live-pages-v1",
     "sidebar-archive-v1",
+    "provider-account-usage-details-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5070,6 +5082,7 @@
     "leftover-limits-v1",
     "live-pages-v1",
     "sidebar-archive-v1",
+    "provider-account-usage-details-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5186,6 +5199,7 @@
     "leftover-limits-v1",
     "live-pages-v1",
     "sidebar-archive-v1",
+    "provider-account-usage-details-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]
@@ -5305,6 +5319,7 @@
     "leftover-limits-v1",
     "live-pages-v1",
     "sidebar-archive-v1",
+    "provider-account-usage-details-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5421,6 +5436,7 @@
     "leftover-limits-v1",
     "live-pages-v1",
     "sidebar-archive-v1",
+    "provider-account-usage-details-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]

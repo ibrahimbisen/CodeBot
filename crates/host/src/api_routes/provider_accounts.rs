@@ -17,13 +17,15 @@ pub const PROVIDER_MANY_ACCOUNTS_CAPABILITY: &str = "provider-many-accounts-v1";
 pub const PROVIDER_ACCOUNT_MODELS_CAPABILITY: &str = "provider-account-models-v1";
 pub const PROVIDER_ACCOUNT_KEYS_CAPABILITY: &str = "provider-account-keys-v1";
 pub const LIVE_VOICE_ACCOUNT_CAPABILITY: &str = "live-voice-account-v1";
-pub const CAPABILITIES: [&str; 6] = [
+pub const PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY: &str = "provider-account-usage-details-v1";
+pub const CAPABILITIES: [&str; 7] = [
     PROVIDER_ACCOUNTS_CAPABILITY,
     PROVIDER_ACCOUNT_POOL_CAPABILITY,
     PROVIDER_ACCOUNT_CODE_CAPABILITY,
     PROVIDER_MANY_ACCOUNTS_CAPABILITY,
     PROVIDER_ACCOUNT_MODELS_CAPABILITY,
     PROVIDER_ACCOUNT_KEYS_CAPABILITY,
+    PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY,
 ];
 
 pub(crate) const MESSAGE_LIMIT: usize = 2_000;
@@ -59,6 +61,7 @@ pub trait TeamProviderAccounts: Send + Sync {
     fn status(&self) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
     fn agents(&self) -> BoxFuture<'static, Result<Vec<Value>, ServiceFailure>>;
     fn usage(&self) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
+    fn usage_details(&self) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
     fn sign_in(&self, provider: &str, account_id: Option<&str>, open: OpenPage) -> BoxFuture<'static, Result<(), String>>;
     fn cancel_sign_in(&self, provider: &str) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn rename(&self, provider: &str, account_id: &str, label: Option<&str>) -> BoxFuture<'static, Result<(), ServiceFailure>>;
@@ -264,7 +267,9 @@ pub async fn route_provider_accounts(
             Ok(Some(RouteAnswer::Json(200, json!({ "providers": providers, "agents": agents }))))
         }
         USAGE => {
-            let usage = accounts.usage().await.map_err(ServiceFailure::into_http)?;
+            let detailed = request.has(PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY);
+            let usage = if detailed { accounts.usage_details().await } else { accounts.usage().await };
+            let usage = usage.map_err(ServiceFailure::into_http)?;
             Ok(Some(RouteAnswer::Json(200, usage)))
         }
         SIGN_IN_START => {

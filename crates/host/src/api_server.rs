@@ -1349,6 +1349,7 @@ fn encode(route: &RouteInfo, status: u16, value: &Value) -> HttpResponse {
             channel_task_waits: route.has("channel-task-waits-v1"),
             mcp_many_servers: route.has("mcp-many-servers-v1"),
             provider_many_accounts: route.has("provider-many-accounts-v1"),
+            provider_account_usage_details: route.has("provider-account-usage-details-v1"),
             routine_results_whatsapp: route.has("routine-results-whatsapp-v1"),
             storage_workflow_files: route.has("storage-workflow-files-v1"),
         };

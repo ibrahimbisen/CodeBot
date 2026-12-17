@@ -98,6 +98,17 @@ const acct = (id: string) => ({ id, label: null, email: "a@b.c", state: "ok", me
 const ids = Array.from({ length: 15 }, (_, i) => `a${(i + 1).toString(16).padStart(16, "0")}`);
 res("/v1/admin/providers/accounts/list", { providers: [{ provider: "codex", accounts: [acct("default"), ...ids.map(acct)] }], agents: [{ agentId: "a1", accountId: "default" }] });
 res("/v1/admin/providers/accounts/list", { providers: [{ provider: "codex", accounts: [acct("default")] }], agents: [] });
+const usageWindow = { usedPercent: 12.5, windowDurationMins: 10_080, resetsAt: 1_797_292_800 };
+const usageDetails = {
+  tertiary: usageWindow,
+  groups: [{ name: "Fable", models: [], primary: null, secondary: usageWindow }],
+  readFailed: true,
+  signInRequired: true,
+  readAt: 1_797_000_000,
+  accountKey: "0123456789abcdef",
+};
+const usageReading = { id: "claude", primary: null, secondary: usageWindow, ...usageDetails };
+res("/v1/admin/providers/accounts/usage", { limits: [{ ...usageReading, accountId: "default" }], signIns: [usageReading] });
 const model = { id: "m", name: "M", description: "d", defaultReasoningEffort: "low", supportedReasoningEfforts: ["low"], reasoningEffortConfigurable: true };
 res("/v1/admin/providers/accounts/models", { providers: [{ provider: "codex", accounts: [{ accountId: "default", models: [model] }, ...ids.map((accountId) => ({ accountId, models: [] }))] }] });
 res("/v1/admin/providers/accounts/pool", { pools: [{ provider: "codex", leftOut: ["default", ...ids.slice(0, 12)], inUse: null }] });
@@ -120,7 +131,7 @@ const tasksFixture = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtur
 const accepted = tasksFixture.response.find((c: any) => (c.status ?? 200) < 400 && c.result.text);
 if (accepted) res("/v1/agent-tasks/read", accepted.input);
 
-const FLAGS = ["historyExtent", "channelAttention", "agentTaskUiBlocks", "channelIsolation", "channelPicture", "channelBrowser", "channelSeenSubtasks", "channelTaskWaits", "mcpManyServers", "providerManyAccounts", "routineResultsWhatsApp", "storageWorkflowFiles"] as const;
+const FLAGS = ["historyExtent", "channelAttention", "agentTaskUiBlocks", "channelIsolation", "channelPicture", "channelBrowser", "channelSeenSubtasks", "channelTaskWaits", "mcpManyServers", "providerManyAccounts", "providerAccountUsageDetails", "routineResultsWhatsApp", "storageWorkflowFiles"] as const;
 const ALL = Object.fromEntries(FLAGS.map((f) => [f, true])) as TeamSideRouteOptions;
 const codec = (path: string) => {
   const found = teamSideRouteCodec(path);

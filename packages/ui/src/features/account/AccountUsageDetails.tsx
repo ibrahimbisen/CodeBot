@@ -198,9 +198,16 @@ function UsageRowItem(props: {
   );
 }
 
-export function AccountUsageWindowList(props: { windows: readonly AccountUsageWindowRow[]; now: number }) {
+export function AccountUsageWindowList(props: {
+  windows: readonly AccountUsageWindowRow[];
+  now: number;
+  measure?: "left" | "used";
+}) {
   const text = useText();
   const { t } = text;
+  const used = () => props.measure === "used";
+  const shownPercent = (row: AccountUsageWindowRow) =>
+    used() ? Math.max(0, 100 - row.remainingPercent) : row.remainingPercent;
   return (
     <span class="account-usage-windows">
       <For each={props.windows}>
@@ -220,14 +227,16 @@ export function AccountUsageWindowList(props: { windows: readonly AccountUsageWi
                 {usageWindow.group?.window ?? usageWindow.label}
               </span>
               <span class="account-usage-window-bar" aria-hidden="true">
-                <span class="account-usage-window-fill" style={{ "inline-size": `${usageWindow.remainingPercent}%` }} />
-                <Show when={usagePaceRemainingPercent(usageWindow.durationMins, usageWindow.resetsAt, props.now)}>
+                <span class="account-usage-window-fill" style={{ "inline-size": `${shownPercent(usageWindow)}%` }} />
+                <Show
+                  when={!used() && usagePaceRemainingPercent(usageWindow.durationMins, usageWindow.resetsAt, props.now)}
+                >
                   {(pace) => <span class="account-usage-window-pace" style={{ "inset-inline-start": `${pace()}%` }} />}
                 </Show>
               </span>
               <strong class="account-usage-window-remaining">
-                {t("account.usage.window.remaining", {
-                  percent: text.format.percent(usageWindow.remainingPercent / 100),
+                {t(used() ? "account.usage.window.used" : "account.usage.window.remaining", {
+                  percent: text.format.percent(shownPercent(usageWindow) / 100),
                 })}
               </strong>
               <span
@@ -238,7 +247,9 @@ export function AccountUsageWindowList(props: { windows: readonly AccountUsageWi
                     : undefined
                 }
               >
-                {formatUsageResetIn(usageWindow.resetsAt, props.now, text)}
+                {used() && usageWindow.resetsAtLabel
+                  ? t("account.usage.resetsAt", { time: usageWindow.resetsAtLabel })
+                  : formatUsageResetIn(usageWindow.resetsAt, props.now, text)}
               </span>
             </span>
           </>

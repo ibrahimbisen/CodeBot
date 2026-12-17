@@ -8,6 +8,9 @@ export const AgentTemplateInstall = lazy(() =>
 export const AgentUsagePanel = lazy(() =>
   import("./features/usage/AgentUsagePanel").then((module) => ({ default: module.AgentUsagePanel })),
 );
+export const AllAccountsSection = lazy(() =>
+  import("./features/usage/AllAccountsSection").then((module) => ({ default: module.AllAccountsSection })),
+);
 export const LeftoverSection = lazy(() =>
   import("./features/leftover/LeftoverSection").then((module) => ({ default: module.LeftoverSection })),
 );

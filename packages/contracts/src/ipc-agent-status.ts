@@ -239,33 +239,42 @@ export interface AccountUsageLimit {
   creditsAvailable?: boolean;
   readFailed?: true;
   signInRequired?: true;
+  readAt?: number;
+  accountKey?: string;
 }
 
 export interface AccountUsage {
   limits: AccountUsageLimit[];
+  signIns?: AccountUsageLimit[];
+}
+
+function isAccountUsageLimit(limit: unknown): limit is AccountUsageLimit {
+  return (
+    isDynamicRecord(limit) &&
+    isBoundedString(limit.id, INPUT_LIMITS.identifier) &&
+    (limit.accountId === undefined || isProviderAccountId(limit.accountId)) &&
+    (limit.primary === null || isAccountUsageWindow(limit.primary)) &&
+    (limit.secondary === null || isAccountUsageWindow(limit.secondary)) &&
+    (limit.tertiary === undefined || isAccountUsageWindow(limit.tertiary)) &&
+    (limit.groups === undefined ||
+      (Array.isArray(limit.groups) &&
+        limit.groups.length <= MAX_USAGE_GROUPS &&
+        limit.groups.every(isAccountUsageGroup))) &&
+    (limit.sharedQuotaWith === undefined || isAgentProvider(limit.sharedQuotaWith)) &&
+    (limit.creditsAvailable === undefined || typeof limit.creditsAvailable === "boolean") &&
+    (limit.readFailed === undefined || limit.readFailed === true) &&
+    (limit.signInRequired === undefined || limit.signInRequired === true) &&
+    (limit.readAt === undefined || isFiniteNumber(limit.readAt)) &&
+    (limit.accountKey === undefined || isBoundedString(limit.accountKey, INPUT_LIMITS.identifier))
+  );
 }
 
 export function isAccountUsage(value: unknown): value is AccountUsage {
   return (
     isDynamicRecord(value) &&
     Array.isArray(value.limits) &&
-    value.limits.every(
-      (limit) =>
-        isDynamicRecord(limit) &&
-        isBoundedString(limit.id, INPUT_LIMITS.identifier) &&
-        (limit.accountId === undefined || isProviderAccountId(limit.accountId)) &&
-        (limit.primary === null || isAccountUsageWindow(limit.primary)) &&
-        (limit.secondary === null || isAccountUsageWindow(limit.secondary)) &&
-        (limit.tertiary === undefined || isAccountUsageWindow(limit.tertiary)) &&
-        (limit.groups === undefined ||
-          (Array.isArray(limit.groups) &&
-            limit.groups.length <= MAX_USAGE_GROUPS &&
-            limit.groups.every(isAccountUsageGroup))) &&
-        (limit.sharedQuotaWith === undefined || isAgentProvider(limit.sharedQuotaWith)) &&
-        (limit.creditsAvailable === undefined || typeof limit.creditsAvailable === "boolean") &&
-        (limit.readFailed === undefined || limit.readFailed === true) &&
-        (limit.signInRequired === undefined || limit.signInRequired === true),
-    )
+    value.limits.every(isAccountUsageLimit) &&
+    (value.signIns === undefined || (Array.isArray(value.signIns) && value.signIns.every(isAccountUsageLimit)))
   );
 }
 

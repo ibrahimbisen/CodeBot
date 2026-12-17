@@ -1724,6 +1724,14 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         Box::pin(async move { services.agents().provider_account_usage().await.map_err(account_failure) })
     }
 
+    fn usage_details(&self) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
+        let host = Arc::clone(&self.1);
+        Box::pin(async move {
+            let usage = codebot_agent_host::providers::service::provider_account_usage_details(&host).await;
+            usage.map_err(|error| ServiceFailure::Conflict(codebot_provider_admin::secrets::redact(&error.to_string())))
+        })
+    }
+
     fn sign_in(
         &self,
         provider: &str,

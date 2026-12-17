@@ -46,6 +46,7 @@ import {
   TEAM_PROMPT_DETAIL_CAPABILITY,
   withPromptQuestionDetails,
 } from "@codebot/contracts/team-protocol/prompt-detail-v1";
+import { PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-usage-details-v1";
 import { PROVIDER_MANY_ACCOUNTS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-many-accounts-v1";
 import { QUEUE_HOLD_CAPABILITY, QUEUE_HOLD_SIGN_IN_CAPABILITY } from "@codebot/contracts/team-protocol/queue-hold-v1";
 import { ROUTINE_RESULTS_WHATSAPP_CAPABILITY } from "@codebot/contracts/team-protocol/routine-results-whatsapp-v1";
@@ -858,6 +859,7 @@ export class TeamWebRtcHostPeer {
             channelTaskWaits: peerCapabilities.has(CHANNEL_TASK_WAITS_CAPABILITY),
             mcpManyServers: peerCapabilities.has(MCP_MANY_SERVERS_CAPABILITY),
             providerManyAccounts: peerCapabilities.has(PROVIDER_MANY_ACCOUNTS_CAPABILITY),
+            providerAccountUsageDetails: peerCapabilities.has(PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY),
             routineResultsWhatsApp: peerCapabilities.has(ROUTINE_RESULTS_WHATSAPP_CAPABILITY),
             storageWorkflowFiles: peerCapabilities.has(STORAGE_WORKFLOW_FILES_CAPABILITY),
             agentTaskUiBlocks: peerCapabilities.has(AGENT_TASK_UI_BLOCKS_CAPABILITY),
