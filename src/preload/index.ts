@@ -834,6 +834,7 @@ const agentFoldersGroup = bridgeGroup(IPC_ENDPOINTS.agentFolders, {
   addAgentExclusion: decodeAgentExclusionChangeFromMain,
   removeAgentExclusion: decodeAgentExclusionChangeFromMain,
   browseAgentFolders: decodeAgentFolderBrowse,
+  createHostFolder: decodeAgentFolderBrowse,
 });
 
 const serversGroup = bridgeGroup(IPC_ENDPOINTS.servers, {

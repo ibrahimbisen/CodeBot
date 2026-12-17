@@ -135,6 +135,25 @@ pub fn agent_folder(value: Option<&Value>) -> Result<AgentFolderInput, ServiceEr
     Ok(AgentFolderInput { agent_id: agent_id.to_owned(), path: path.to_owned(), replace: None })
 }
 
+/// `HOST_FOLDER_NAME_LIMIT`.
+pub const FOLDER_NAME_LIMIT: usize = 255;
+
+/// `CreateHostFolderInput`: the folder that gets the new folder, and the name of the new folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateHostFolder {
+    pub agent_id: String,
+    pub path: String,
+    pub name: String,
+}
+
+/// `parseCreateHostFolderInput`.
+pub fn create_host_folder(value: Option<&Value>) -> Result<CreateHostFolder, ServiceError> {
+    let AgentFolderInput { agent_id, path, .. } = agent_folder(value)?;
+    let name = bounded(value.and_then(|input| input.get("name")), FOLDER_NAME_LIMIT)
+        .ok_or_else(|| invalid(texts::INVALID_AGENT_FOLDER_INPUT))?;
+    Ok(CreateHostFolder { agent_id, path, name: name.to_owned() })
+}
+
 /// `parseAddAgentFolderInput`.
 pub fn add_agent_folder(value: Option<&Value>) -> Result<AgentFolderInput, ServiceError> {
     let mut input = agent_folder(value)?;

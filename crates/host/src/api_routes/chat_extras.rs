@@ -28,14 +28,19 @@ pub const MESSAGE_DELETE: &str = "message-delete-v1";
 pub const MESSAGE_PINS: &str = "message-pins-v1";
 pub const UNREAD_FROM: &str = "conversation-unread-from-v1";
 pub const AGENT_HIDDEN: &str = "agent-hidden-v1";
+pub const AGENT_HIDDEN_WORK: &str = "agent-hidden-work";
 pub const AGENT_WAITS: &str = "agent-waits-v1";
 pub const SIDE_QUESTION: &str = "side-question-v1";
 pub const SIDE_QUESTION_THREADS: &str = "side-question-threads-v1";
 pub const TURN_STEP_DETAILS: &str = "turn-step-details-v1";
 pub const BACKGROUND_PROCESSES: &str = "background-processes-v1";
 
+/// `AGENT_WELCOME_CAPABILITY`: `POST /v1/agents` keeps the first message of a new agent out of the chat.
+const AGENT_WELCOME: &str = "agent-welcome-v1";
+
 /// The capabilities of the agent channels (served with the chat agents).
 pub const AGENT_CAPABILITIES: &[&str] = &[
+    AGENT_WELCOME,
     CONTEXT_RESET,
     CONTEXT_COMPACT,
     CHAT_HISTORY,
@@ -43,6 +48,7 @@ pub const AGENT_CAPABILITIES: &[&str] = &[
     MESSAGE_PINS,
     UNREAD_FROM,
     AGENT_HIDDEN,
+    AGENT_HIDDEN_WORK,
     AGENT_WAITS,
     SIDE_QUESTION,
     SIDE_QUESTION_THREADS,

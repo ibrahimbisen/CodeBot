@@ -284,6 +284,15 @@
   width: 100%;
 }
 
+.host-folder-picker-create {
+  display: flex;
+  gap: var(--codebot-space-2);
+}
+
+.host-folder-picker-new {
+  margin-inline-end: auto;
+}
+
 .host-folder-picker .provider-more-list {
   flex: 1 1 auto;
   min-height: 160px;

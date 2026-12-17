@@ -69,6 +69,7 @@ export function ProjectDialogsHost() {
       <HostFolderPicker
         request={projects.folderPick()}
         browse={projects.browseFolderPick}
+        create={projects.canCreatePickedFolder() ? projects.createPickedFolder : undefined}
         onDone={projects.finishFolderPick}
       />
     </>

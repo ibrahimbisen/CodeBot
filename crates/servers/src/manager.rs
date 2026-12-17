@@ -687,12 +687,13 @@ impl RemoteServerManager {
         }
         let negotiated = lock(&inner.connections).compatibility_for(server_id).and_then(|c| c.negotiated_protocol).is_some();
         if server.as_ref().is_some_and(|server| !server.is_webrtc()) && negotiated {
-            let path = if inner.supports_capability(server_id, TEAM_MEMBER_LEAVE_CAPABILITY) {
-                "/v1/team/leave"
-            } else {
-                "/v1/auth/logout"
+            let post = |path: &'static str| async move {
+                inner.client_request(server_id, path, &http::decode_void(), RequestInit::method("POST")).await.is_ok()
             };
-            let _ = inner.client_request(server_id, path, &http::decode_void(), RequestInit::method("POST")).await;
+            // A server that cannot remove the member (its account is signed out) still ends the session.
+            if !inner.supports_capability(server_id, TEAM_MEMBER_LEAVE_CAPABILITY) || !post("/v1/team/leave").await {
+                post("/v1/auth/logout").await;
+            }
         }
         inner.clear_server_connection_state(server_id);
         inner.forget_pictures(server_id);

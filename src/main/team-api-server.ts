@@ -43,7 +43,10 @@ import { AGENT_COLORS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-
 import { AGENT_CREATE_OPERATION_CAPABILITY } from "@codebot/contracts/team-protocol/agent-create-operation-v1";
 import { AGENT_DEFAULTS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-defaults-v1";
 import { AGENT_FAST_MODE_CAPABILITY } from "@codebot/contracts/team-protocol/agent-fast-mode-v1";
-import { AGENT_FOLDERS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-folders-v1";
+import {
+  AGENT_FOLDER_CREATE_CAPABILITY,
+  AGENT_FOLDERS_CAPABILITY,
+} from "@codebot/contracts/team-protocol/agent-folders-v1";
 import { AGENT_HIDDEN_CAPABILITY } from "@codebot/contracts/team-protocol/agent-hidden-v1";
 import { AGENT_INSTRUCTIONS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-instructions-v1";
 import { AGENT_NEW_CHAT_CAPABILITY } from "@codebot/contracts/team-protocol/agent-new-chat-v1";
@@ -3049,6 +3052,7 @@ export class TeamApiServer {
         if (capability === CHANNEL_FOLDERS_CAPABILITY) return this.#options.admin?.channelFolders !== undefined;
         if (capability === AGENT_INSTRUCTIONS_CAPABILITY) return this.#options.admin?.instructions !== undefined;
         if (capability === AGENT_HIDDEN_CAPABILITY) return this.#options.hiddenAgents !== undefined;
+        if (capability === AGENT_FOLDER_CREATE_CAPABILITY) return false;
         if (capability === AGENT_HIDDEN_WORK_CAPABILITY) return this.#options.hiddenAgents !== undefined;
         if (capability === AGENT_COLORS_CAPABILITY) return true;
         if (capability === CHAT_COLORS_CAPABILITY) return true;

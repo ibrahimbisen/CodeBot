@@ -8,7 +8,7 @@
 //! server goes to that server (`remote`).
 use crate::collate::FolderOrder;
 use crate::folders::{
-    agent_folder_coverage, coverage, folder_inside, home_dir, is_directory, is_protected_folder, real_folder,
+    CreateRefusal, agent_folder_coverage, coverage, create_subfolder, folder_inside, home_dir, is_directory, is_protected_folder, real_folder,
     subfolders, unix_volumes, user_name, volume_holders, windows_volumes,
 };
 use crate::inputs::{self, AgentFolderInput, ChooseAgentFolder};
@@ -30,11 +30,17 @@ pub const CHOOSE_EXCLUSION: &str = "agent:folders:exclusions:choose";
 pub const ADD_EXCLUSION: &str = "agent:folders:exclusions:add";
 pub const REMOVE_EXCLUSION: &str = "agent:folders:exclusions:remove";
 pub const BROWSE: &str = "agent:folders:browse";
+pub const CREATE: &str = "agent:folders:create";
 
 /// The request channels, in the order of the contract.
-pub const METHODS: [&str; 8] = [LIST, CHOOSE, ADD, REMOVE, CHOOSE_EXCLUSION, ADD_EXCLUSION, REMOVE_EXCLUSION, BROWSE];
+pub const METHODS: [&str; 9] =
+    [LIST, CHOOSE, ADD, REMOVE, CHOOSE_EXCLUSION, ADD_EXCLUSION, REMOVE_EXCLUSION, BROWSE, CREATE];
 /// The scoped channels; each answers for another server itself.
-pub const SCOPED: [&str; 6] = [LIST, ADD, REMOVE, ADD_EXCLUSION, REMOVE_EXCLUSION, BROWSE];
+pub const SCOPED: [&str; 7] = [LIST, ADD, REMOVE, ADD_EXCLUSION, REMOVE_EXCLUSION, BROWSE, CREATE];
+
+/// The references of the errors of `create_folder`: a name that exists, and a refused name or place.
+pub const FOLDER_NAME_TAKEN_CODE: &str = "code/folder-name-taken";
+pub const FOLDER_REFUSED_CODE: &str = "code/folder-refused";
 
 /// `VOLUMES_TTL_MS`.
 const VOLUMES_TTL: Duration = Duration::from_millis(30_000);
@@ -437,6 +443,20 @@ impl AgentFolders {
         }))
     }
 
+    /// Makes the empty folder `name` in `parent` for another computer's folder browser and returns its listing. The
+    /// app's data and the agents' folder take no new folder.
+    pub async fn create_folder(&self, parent: &str, name: &str) -> Result<Value, ServiceError> {
+        let closed = vec![node_path::dirname(&self.shared_root().await?), self.user_data.clone()];
+        let (parent, name) = (parent.to_owned(), name.to_owned());
+        let refused = || ServiceError::with_reference(texts::FOLDER_CREATE_REFUSED, FOLDER_REFUSED_CODE);
+        let path = blocking(move || create_subfolder(&parent, &name, &closed)).await.map_err(|refusal| match refusal {
+            CreateRefusal::Name => ServiceError::with_reference(texts::FOLDER_NAME_INVALID, FOLDER_REFUSED_CODE),
+            CreateRefusal::Taken => ServiceError::with_reference(texts::FOLDER_NAME_TAKEN, FOLDER_NAME_TAKEN_CODE),
+            CreateRefusal::Place => refused(),
+        })?;
+        self.browse(Some(&path)).await.ok_or_else(refused)
+    }
+
     async fn choose(self: &Arc<Self>, input: ChooseAgentFolder) -> Result<Value, ServiceError> {
         let agent = self.require_agent(&input.agent_id).await?;
         let title = texts::interpolate(texts::DIALOG_CHOOSE_AGENT_FOLDER, &[("agent", &text_of(&agent, "name"))]);
@@ -514,7 +534,7 @@ impl AgentFolders {
         match method {
             CHOOSE => self.choose(inputs::choose_agent_folder(Some(params))?).await,
             CHOOSE_EXCLUSION => self.choose_exclusion(&inputs::agent_id(Some(params))?).await,
-            LIST | ADD | REMOVE | ADD_EXCLUSION | REMOVE_EXCLUSION | BROWSE => {
+            LIST | ADD | REMOVE | ADD_EXCLUSION | REMOVE_EXCLUSION | BROWSE | CREATE => {
                 let (server_id, payload) = inputs::agent_request(params)?;
                 let local = server_id == LOCAL_SERVER_ID;
                 match method {
@@ -548,6 +568,22 @@ impl AgentFolders {
                         let body = json!({ "agentId": input.id, "path": input.path });
                         self.remote(&server_id, remote::AGENT_FOLDERS_BROWSE, body, remote::decode_agent_folder_browse)
                             .await
+                    }
+                    CREATE => {
+                        let input = inputs::create_host_folder(payload)?;
+                        if local {
+                            return Err(ServiceError::new(texts::FOLDER_UNAVAILABLE));
+                        }
+                        remote::request(
+                            &self.services,
+                            &server_id,
+                            remote::AGENT_FOLDER_CREATE_CAPABILITY,
+                            texts::FOLDER_CREATE_UNSUPPORTED,
+                            remote::AGENT_FOLDER_CREATE,
+                            json!({ "agentId": input.agent_id, "path": input.path, "name": input.name }),
+                            remote::decode_agent_folder_browse,
+                        )
+                        .await
                     }
                     _ => self.folder_change(&server_id, method, inputs::agent_folder(payload)?).await,
                 }

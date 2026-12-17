@@ -17,6 +17,8 @@ use crate::texts::text;
 
 /// `AGENT_FOLDERS_CAPABILITY`.
 pub const AGENT_FOLDERS_CAPABILITY: &str = "agent-folders-v1";
+/// `AGENT_FOLDER_CREATE_CAPABILITY`: an owner or admin makes an empty folder in the folder browser.
+pub const AGENT_FOLDER_CREATE_CAPABILITY: &str = "agent-folder-create-v1";
 /// `CHANNEL_FOLDERS_CAPABILITY`.
 pub const CHANNEL_FOLDERS_CAPABILITY: &str = "channel-folders-v1";
 /// `LIBRARY_FOLDERS_CAPABILITY`.
@@ -31,6 +33,7 @@ pub enum FolderOp {
     Exclude,
     Include,
     Browse,
+    Create,
 }
 
 /// `admin.folders` and `admin.channelFolders`: the body is checked by the port (`parse...Input`, a refusal is
@@ -80,6 +83,7 @@ fn agent_op(path: &str) -> Option<FolderOp> {
         "/v1/admin/agents/folders/exclude" => FolderOp::Exclude,
         "/v1/admin/agents/folders/include" => FolderOp::Include,
         "/v1/admin/agents/folders/browse" => FolderOp::Browse,
+        "/v1/admin/agents/folders/create" => FolderOp::Create,
         _ => return None,
     })
 }
@@ -118,6 +122,9 @@ pub async fn route_agent_folders(
     let Some(folders) = folders.filter(|_| request.has(AGENT_FOLDERS_CAPABILITY)) else {
         return Err(HttpError::new(400, text("error.team.agentFoldersUnsupported")));
     };
+    if op == FolderOp::Create && !request.has(AGENT_FOLDER_CREATE_CAPABILITY) {
+        return Err(HttpError::new(400, text("error.team.folderCreateUnsupported")));
+    }
     require_admin(request)?;
     let body = request.body()?;
     let agent_id = body.get("agentId").and_then(Value::as_str).unwrap_or_default().to_string();

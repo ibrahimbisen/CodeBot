@@ -137,6 +137,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "agent:folders:add", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:folders:browse", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:folders:choose", kind: Request, scope: None },
+    Endpoint { channel: "agent:folders:create", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:folders:exclusions:add", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:folders:exclusions:choose", kind: Request, scope: None },
     Endpoint { channel: "agent:folders:exclusions:remove", kind: Request, scope: Some(Payload) },

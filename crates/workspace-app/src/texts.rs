@@ -7,6 +7,15 @@ pub const NOT_READY: &str = "CodeBot is not ready.";
 /// W-17: a path that the main side did not hand out.
 pub const NOT_GRANTED: &str = "File not granted. Drop or choose the file again.";
 pub const FOLDER_UNAVAILABLE: &str = "This folder is not available on the host computer.";
+/// `error.team.folderCreateUnsupported`.
+pub const FOLDER_CREATE_UNSUPPORTED: &str = "This server cannot create folders. Update CodeBot on the host computer.";
+/// `error.team.folderNameInvalid`.
+pub const FOLDER_NAME_INVALID: &str =
+    "Use a different folder name. It cannot start or end with a dot, and it cannot contain quotation marks or / \\ : * ? < > |";
+/// `error.team.folderNameTaken`.
+pub const FOLDER_NAME_TAKEN: &str = "A folder or file with this name is already here. Use a different name.";
+/// `error.team.folderCreateRefused`.
+pub const FOLDER_CREATE_REFUSED: &str = "CodeBot cannot create a folder here. Choose a different folder.";
 /// `error.team.agentFoldersUnsupported`.
 pub const AGENT_FOLDERS_UNSUPPORTED: &str = "The agent folders are not supported by this connection.";
 /// `error.team.channelFoldersUnsupported`.
@@ -70,6 +79,9 @@ mod tests {
         for (catalog, key, text) in [
             (errors("app.ts"), "error.app.notReady", NOT_READY),
             (errors("team.ts"), "error.team.folderUnavailable", FOLDER_UNAVAILABLE),
+            (errors("team.ts"), "error.team.folderCreateUnsupported", FOLDER_CREATE_UNSUPPORTED),
+            (errors("team.ts"), "error.team.folderNameTaken", FOLDER_NAME_TAKEN),
+            (errors("team.ts"), "error.team.folderCreateRefused", FOLDER_CREATE_REFUSED),
             (errors("team.ts"), "error.team.agentFoldersUnsupported", AGENT_FOLDERS_UNSUPPORTED),
             (errors("team.ts"), "error.team.channelFoldersUnsupported", CHANNEL_FOLDERS_UNSUPPORTED),
             (errors("backend.ts"), "error.backend.channelNotFound", CHANNEL_NOT_FOUND),

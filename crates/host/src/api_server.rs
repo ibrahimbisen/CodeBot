@@ -70,24 +70,29 @@ const REMOTE_DESKTOP_UPGRADE_ROUTE: &str = "/v1/remote-desktop";
 
 /// `DIRECT_MESSAGES_CAPABILITY` (served when the host has the chat store).
 pub const DIRECT_MESSAGES_CAPABILITY: &str = "direct-messages";
+/// `TEAM_MEMBER_LEAVE_CAPABILITY` (served when the host service is attached: it removes the member).
+pub const MEMBER_LEAVE_CAPABILITY: &str = "member-leave-v1";
 
 /// The capabilities the Rust host serves (`#servedCapabilities` of a host built with the ports the Rust app has). The
 /// base protocol (team, members, invitations, sessions, presence) needs none. A capability is listed only when its
-/// routes answer here (support window rules of `AGENTS.md`): `direct-messages` with the chat store, and the
-/// capabilities of the installed route groups ([`RouteServices::served_capabilities`]).
-pub fn served_capabilities(chat: bool, routes: &RouteServices) -> HashSet<String> {
+/// routes answer here (support window rules of `AGENTS.md`): `direct-messages` with the chat store, `member-leave-v1`
+/// with the host service, and the capabilities of the installed route groups ([`RouteServices::served_capabilities`]).
+pub fn served_capabilities(chat: bool, host: bool, routes: &RouteServices) -> HashSet<String> {
     let mut served = routes.served_capabilities();
     if chat {
         served.insert(DIRECT_MESSAGES_CAPABILITY.to_string());
+    }
+    if host {
+        served.insert(MEMBER_LEAVE_CAPABILITY.to_string());
     }
     served
 }
 
 /// The configuration of the front for the options the server has.
-fn front_config(app_version: Option<String>, chat: bool, routes: &RouteServices) -> FrontConfig {
+fn front_config(app_version: Option<String>, chat: bool, host: bool, routes: &RouteServices) -> FrontConfig {
     FrontConfig {
         app_version,
-        served_capabilities: Some(served_capabilities(chat, routes)),
+        served_capabilities: Some(served_capabilities(chat, host, routes)),
         external_create_invite: true,
         local_create_invite: false,
         external_update_member: true,
@@ -147,7 +152,7 @@ impl LoopbackTeamApi {
         app_version: Option<String>,
         on_presence: Option<PresenceListener>,
     ) -> Self {
-        let front = TeamHost::new(store.clone(), front_config(app_version.clone(), false, &RouteServices::default()));
+        let front = TeamHost::new(store.clone(), front_config(app_version.clone(), false, false, &RouteServices::default()));
         Self {
             inner: Arc::new(Inner {
                 store,
@@ -182,6 +187,7 @@ impl LoopbackTeamApi {
 
     pub fn attach(&self, host: &Arc<HostService>) {
         let _ = self.inner.host.set(Arc::downgrade(host));
+        self.inner.refresh_front_config();
     }
 
     /// `options.redeemCentralTicket`: the account routes (`/v1/join/account`, `/v1/auth/account`) answer with it.
@@ -251,14 +257,15 @@ impl LoopbackTeamApi {
 
     /// `#servedCapabilities`: what the server advertises now (the chat store and the installed route groups).
     pub fn served_capabilities(&self) -> HashSet<String> {
-        served_capabilities(self.inner.chat.get().is_some(), &self.inner.routes)
+        served_capabilities(self.inner.chat.get().is_some(), self.inner.host.get().is_some(), &self.inner.routes)
     }
 }
 
 impl Inner {
     /// The front's configuration for the options installed so far (the chat store, the route groups).
     fn refresh_front_config(&self) {
-        self.front.set_config(front_config(self.app_version.clone(), self.chat.get().is_some(), &self.routes));
+        let (chat, host) = (self.chat.get().is_some(), self.host.get().is_some());
+        self.front.set_config(front_config(self.app_version.clone(), chat, host, &self.routes));
     }
 
     /// `#requireChat()`.

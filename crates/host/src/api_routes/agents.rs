@@ -28,13 +28,17 @@ use crate::texts::text;
 
 /// The capabilities these routes serve (each one only when its route answers here).
 pub const CAPABILITIES: &[&str] = &[
+    "agent-create-model",
     "agent-duplication",
     "agent-memories-v1",
+    "conversation-pagination",
     "conversation-unread",
+    "message-client-id-v1",
     "pending-approval-v1",
     "pending-prompts-v1",
     "phone-feedback-v1",
     "sidebar-layout",
+    "ui-block-preview-edit-v1",
 ];
 
 /// The queue capabilities: `queue-edit-v1` (edit a queued message as the member) and `queue-window-v1` (the queue

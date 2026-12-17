@@ -1,5 +1,10 @@
-import { type AgentFolderBrowse, agentFolderName, typedHostFolder } from "@codebot/contracts/ipc";
-import { ArrowUp, Button, Dialog, Folder, HardDrive, IconButton, Input, X } from "@codebot/ui";
+import {
+  type AgentFolderBrowse,
+  agentFolderName,
+  HOST_FOLDER_NAME_LIMIT,
+  typedHostFolder,
+} from "@codebot/contracts/ipc";
+import { ArrowUp, Button, Dialog, Folder, FolderPlus, HardDrive, IconButton, Input, X } from "@codebot/ui";
 import { createEffect, createSignal, For, Show } from "solid-js";
 import { useText } from "../../text";
 
@@ -15,6 +20,7 @@ export interface HostFolderPick {
 export function HostFolderPicker(props: {
   request: HostFolderPick | null;
   browse: (path: string | null) => Promise<AgentFolderBrowse>;
+  create?: ((path: string, name: string) => Promise<AgentFolderBrowse>) | undefined;
   onDone: (path: string | null) => void;
 }) {
   const { t, errorMessage } = useText();
@@ -22,6 +28,7 @@ export function HostFolderPicker(props: {
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [typed, setTyped] = createSignal("");
+  const [newName, setNewName] = createSignal<string | null>(null);
   let request = 0;
 
   function open(path: string | null, fallbackHome: boolean, opened?: (path: string) => void): void {
@@ -34,6 +41,7 @@ export function HostFolderPicker(props: {
         if (id !== request) return;
         setListing(next);
         setTyped(next.path);
+        setNewName(null);
         setLoading(false);
         opened?.(next.path);
       })
@@ -45,12 +53,35 @@ export function HostFolderPicker(props: {
       });
   }
 
+  function createFolder(place: AgentFolderBrowse): void {
+    const name = newName()?.trim();
+    if (!name || !props.create || loading()) return;
+    const id = ++request;
+    setLoading(true);
+    setError(null);
+    props
+      .create(place.path, name)
+      .then((next) => {
+        if (id !== request) return;
+        setListing(next);
+        setTyped(next.path);
+        setNewName(null);
+        setLoading(false);
+      })
+      .catch((failure: unknown) => {
+        if (id !== request) return;
+        setLoading(false);
+        setError(errorMessage(failure, t("agentSettings.folders.browse.createFailed")));
+      });
+  }
+
   createEffect(
     () => props.request,
     (pick) => {
       setListing(null);
       setError(null);
       setTyped("");
+      setNewName(null);
       if (pick) open(pick.start, true);
       else ++request;
     },
@@ -136,6 +167,29 @@ export function HostFolderPicker(props: {
                       spellcheck={false}
                     />
                   </form>
+                  <Show when={newName() !== null}>
+                    <form
+                      class="host-folder-picker-path host-folder-picker-create"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        createFolder(place());
+                      }}
+                    >
+                      <Input
+                        size="sm"
+                        value={newName() ?? ""}
+                        onValueChange={setNewName}
+                        maxlength={HOST_FOLDER_NAME_LIMIT}
+                        aria-label={t("agentSettings.folders.browse.newFolderName")}
+                        placeholder={t("agentSettings.folders.browse.newFolderName")}
+                        autocomplete="off"
+                        spellcheck={false}
+                      />
+                      <Button type="submit" size="sm" disabled={loading() || !newName()?.trim()}>
+                        {t("agentSettings.folders.browse.create")}
+                      </Button>
+                    </form>
+                  </Show>
                 </>
               )}
             </Show>
@@ -171,6 +225,18 @@ export function HostFolderPicker(props: {
               <Show when={error()}>{(message) => <p class="host-folder-picker-note">{message()}</p>}</Show>
             </div>
             <footer class="host-folder-picker-footer">
+              <Show when={props.create}>
+                <Button
+                  variant="ghost"
+                  class="host-folder-picker-new"
+                  disabled={!listing()}
+                  aria-expanded={newName() === null ? "false" : "true"}
+                  onClick={() => setNewName((name) => (name === null ? "" : null))}
+                >
+                  <FolderPlus aria-hidden="true" />
+                  {t("agentSettings.folders.browse.newFolder")}
+                </Button>
+              </Show>
               <Button variant="ghost" onClick={() => props.onDone(null)}>
                 {t("common.cancel")}
               </Button>

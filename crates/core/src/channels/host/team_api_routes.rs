@@ -1229,7 +1229,7 @@ impl codebot_host::api_routes::folders::TeamFolders for Folders {
         body: Value,
     ) -> BoxFuture<'a, Result<Option<Value>, ServiceFailure>> {
         use codebot_host::api_routes::folders::FolderOp;
-        use codebot_workspace_app::inputs;
+        use codebot_workspace_app::{agent_folders::FOLDER_NAME_TAKEN_CODE, inputs};
         Box::pin(async move {
             let folders = &self.agents;
             let answer = match op {
@@ -1252,6 +1252,16 @@ impl codebot_host::api_routes::folders::TeamFolders for Folders {
                 FolderOp::Browse => {
                     let input = inputs::browse_agent_folders(Some(&body)).map_err(folder_input)?;
                     return Ok(folders.browse(input.path.as_deref()).await);
+                }
+                FolderOp::Create => {
+                    let input = inputs::create_host_folder(Some(&body)).map_err(folder_input)?;
+                    return folders.create_folder(&input.path, &input.name).await.map(Some).map_err(|error| {
+                        match error.reference.as_deref() {
+                            Some(FOLDER_NAME_TAKEN_CODE) => ServiceFailure::Conflict(error.message),
+                            Some(_) => ServiceFailure::Input(error.message),
+                            None => ServiceFailure::Failed(error.message),
+                        }
+                    });
                 }
             };
             answer.map(Some).map_err(folder_failure)
@@ -1280,7 +1290,7 @@ impl codebot_host::api_routes::folders::TeamFolders for Folders {
                     let input = inputs::channel_folder(Some(&body)).map_err(folder_input)?;
                     folders.remove(&input.channel_id, &input.path).await
                 }
-                FolderOp::Browse | FolderOp::Exclude | FolderOp::Include => {
+                FolderOp::Browse | FolderOp::Create | FolderOp::Exclude | FolderOp::Include => {
                     let input = inputs::browse_channel_folders(Some(&body)).map_err(folder_input)?;
                     return Ok(self.agents.browse(input.path.as_deref()).await);
                 }

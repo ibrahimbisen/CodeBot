@@ -366,3 +366,33 @@ async fn a_renderer_path_is_refused_unless_the_main_side_handed_it_out() {
     assert!(w.channels.gate(channel_folders::ADD, &channel).is_ok());
     assert!(w.channels.gate(channel_folders::ADD, &channel).is_err());
 }
+
+/// `agent-folder-create-v1`: the host makes the folder and answers with its listing; the app sends the request only to
+/// a server, and only with the capability.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_is_made_on_the_host_and_asked_for_on_another_server() {
+    let w = world();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let parent = std::fs::canonicalize(elsewhere.path()).unwrap().to_str().unwrap().to_owned();
+    let listing = w.agents.create_folder(&parent, "Plans").await.unwrap();
+    assert_eq!((&listing["path"], &listing["parentPath"]), (&json!(format!("{parent}/Plans")), &json!(parent)));
+    let taken = w.agents.create_folder(&parent, "Plans").await.unwrap_err();
+    assert_eq!(taken.reference.as_deref(), Some(agent_folders::FOLDER_NAME_TAKEN_CODE));
+    let shared = w.fixture["sharedRoot"].as_str().unwrap().to_owned();
+    for (path, name) in [(parent.as_str(), ".."), (shared.as_str(), "new"), (w.fixture["userData"].as_str().unwrap(), "new")] {
+        let refused = w.agents.create_folder(path, name).await.unwrap_err();
+        assert_eq!(refused.reference.as_deref(), Some(agent_folders::FOLDER_REFUSED_CODE), "{path} {name}");
+    }
+
+    w.log.lock().unwrap().clear();
+    let body = json!({ "agentId": "a1", "path": "/home", "name": "Plans" });
+    let input = |server: &str| json!({ "serverId": server, "payload": body });
+    assert!(w.agents.call(agent_folders::CREATE, &input("local")).await.is_err());
+    assert_eq!(w.effects(), json!([]));
+    assert!(w.agents.call(agent_folders::CREATE, &input("old")).await.is_err(), "a server without the capability");
+    let asked = |server: &str| json!({ "capability": { "serverId": server, "capability": remote::AGENT_FOLDER_CREATE_CAPABILITY } });
+    assert_eq!(w.effects(), json!([asked("old")]));
+    let _ = w.agents.call(agent_folders::CREATE, &input("s1")).await;
+    let sent = json!({ "request": { "serverId": "s1", "path": remote::AGENT_FOLDER_CREATE, "init": { "method": "POST", "body": body } } });
+    assert_eq!(w.effects(), json!([asked("old"), asked("s1"), sent]));
+}

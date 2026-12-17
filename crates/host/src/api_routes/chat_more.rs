@@ -45,6 +45,7 @@ pub const MODEL_SOURCE: &str = "provider-model-source-v1";
 pub const CREATE_OPERATION: &str = "agent-create-operation-v1";
 pub const BROWSER_SECRET: &str = "browser-secret-handoff";
 pub const BROWSER_SECRET_VAULT: &str = "browser-secret-vault-v1";
+pub const VAULT_MEMBER_SAVE: &str = "vault-member-save-v1";
 pub const AGENT_SPEED: &str = "agent-speed-v1";
 pub const AGENT_FAST_MODE: &str = "agent-fast-mode-v1";
 pub const MODEL_STEERING: &str = "model-steering-v1";
@@ -159,7 +160,7 @@ pub fn capabilities(services: &RouteServices) -> Vec<&'static str> {
     if agents {
         served.extend_from_slice(AGENT_CAPABILITIES);
         if services.vault.get().is_some() {
-            served.push(BROWSER_SECRET_VAULT);
+            served.extend([BROWSER_SECRET_VAULT, VAULT_MEMBER_SAVE]);
         }
     }
     if let Some(app) = services.app.get() {

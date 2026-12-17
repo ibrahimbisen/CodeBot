@@ -234,6 +234,14 @@ export interface BrowseAgentFoldersInput {
   path: string | null;
 }
 
+export const HOST_FOLDER_NAME_LIMIT = 255;
+
+export interface CreateHostFolderInput {
+  agentId: string;
+  path: string;
+  name: string;
+}
+
 export interface AddAgentFolderInput extends AgentFolderInput {
   replace?: string;
 }
@@ -282,6 +290,18 @@ export function parseBrowseAgentFoldersInput(value: unknown): BrowseAgentFolders
   )
     throw new Error("Invalid agent folder input.");
   return { agentId: value.agentId, path: value.path };
+}
+
+export function parseCreateHostFolderInput(value: unknown): CreateHostFolderInput {
+  if (
+    !isDynamicRecord(value) ||
+    !isIdentifier(value.agentId) ||
+    !isBoundedString(value.path, INPUT_LIMITS.path) ||
+    !value.path ||
+    !isBoundedString(value.name, HOST_FOLDER_NAME_LIMIT)
+  )
+    throw new Error("Invalid agent folder input.");
+  return { agentId: value.agentId, path: value.path, name: value.name };
 }
 
 export function parseAddAgentFolderInput(value: unknown): AddAgentFolderInput {

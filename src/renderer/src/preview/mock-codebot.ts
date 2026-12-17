@@ -2415,6 +2415,10 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
           volumes: [],
         };
       },
+      createHostFolder: async ({ agentId, path, name }) => ({
+        ...(await api.agent.browseAgentFolders({ agentId, path: `${path}/${name}` })),
+        entries: [],
+      }),
       listChannelFolders: async (channelId) => mockChannelFolders(channelId),
       chooseChannelFolder: async (channelId) => addMockChannelFolder(channelId, "/mock/Projects/Shared work"),
       addChannelFolder: async ({ channelId, path }) => addMockChannelFolder(channelId, path),
