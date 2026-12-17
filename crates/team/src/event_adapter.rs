@@ -477,6 +477,14 @@ fn with_queue_event_hold(projected: &Value, source: &Value, sending: bool, sign_
 
 // ---- the event functions ----------------------------------------------------------------------------------------------
 
+pub fn is_current_event_type(kind: &str) -> bool {
+    match kind {
+        "turn-progress" => true,
+        "agents-changed" => crate::v1_http::events::is_event_type("bots-changed"),
+        _ => crate::v1_http::events::is_event_type(kind),
+    }
+}
+
 /// `encodeTeamProtocolVNBaseCurrentEvent`: the JSON text, `None` when the event is not known.
 pub fn encode_current_event(version: Version, profile: &Profile, event: &Value, options: &EventOptions) -> Res<Option<String>> {
     let kind = type_of(event);

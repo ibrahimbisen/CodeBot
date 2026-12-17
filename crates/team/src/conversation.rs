@@ -173,7 +173,8 @@ pub fn agent_task_conversation(value: Option<&Value>) -> Res {
     let marked = with_exchange_expects_reply(&projected, &wire)?;
     let planned = with_conversation_plans(&marked, &wire)?;
     let sent = with_conversation_senders(&planned, &wire)?;
-    Ok(to_current_agent_keys(&sent))
+    let carded = crate::marks::with_conversation_subagents(&sent, &wire)?;
+    Ok(to_current_agent_keys(&carded))
 }
 
 /// `page` of `thread-message-search-v1.ts`.

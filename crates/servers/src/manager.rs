@@ -1372,6 +1372,19 @@ impl Inner {
         true
     }
 
+    pub(crate) fn begin_in_order(
+        &self,
+        operation: impl std::future::Future<Output = ()> + Send + 'static,
+        finish: impl FnOnce(std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>),
+    ) {
+        let Ok(_guard) = self.owned() else { return };
+        let mut operation: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(operation);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        if operation.as_mut().poll(&mut context).is_pending() {
+            finish(operation);
+        }
+    }
+
     pub(crate) fn list(&self) -> Vec<Value> {
         let now = js::now_ms();
         let mut servers = {

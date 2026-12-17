@@ -1758,4 +1758,67 @@ mod tests {
         let other = Failure::Referenced { message: "x".into(), reference: Some("http/500/internal".into()) };
         assert!(!is_ended_session(&other));
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_thread_of_the_host_reaches_a_connected_client_in_order() {
+        struct PlainCipher;
+        impl crate::store::TokenCipher for PlainCipher {
+            fn encrypt(&self, value: &str) -> Outcome<Vec<u8>> {
+                Ok(value.as_bytes().to_vec())
+            }
+            fn decrypt(&self, value: &[u8]) -> Outcome<String> {
+                Ok(String::from_utf8_lossy(value).into_owned())
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("servers.json");
+        let config = crate::manager::ManagerConfig::new(path, Arc::new(PlainCipher), AppServices::default());
+        let manager = crate::manager::RemoteServerManager::new(config);
+        let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let events = Arc::clone(&seen);
+        manager
+            .hub()
+            .subscribe(move |name, args| {
+                if name == "agent" {
+                    lock(&events).push(args[1].clone());
+                }
+            })
+            .keep();
+        let at = "2026-12-16T23:47:55.010Z";
+        let task = |state: &str| {
+            json!({ "type": "agent-tasks-changed", "snapshot": { "agentId": "a1", "limit": 2, "tasks": [{
+                "id": "t1", "agentId": "a1", "threadId": "th1", "origin": "user", "title": "Do", "state": state,
+                "outcome": null, "hold": null, "activeTurnId": null, "progress": null, "error": null,
+                "queuedMessages": [], "createdAt": at, "updatedAt": at, "closedAt": null,
+            }] } })
+        };
+        let message = |id: &str, author: &str, text: &str| {
+            json!({ "id": id, "turnId": "u1", "author": author, "text": text, "createdAt": at, "status": "completed" })
+        };
+        let mut card = message("m2", "assistant", "");
+        card["itemType"] = json!("subagents");
+        card["subagents"] = json!([{ "id": "s1", "title": "Look", "agentType": null, "prompt": null,
+            "status": "running", "startedAt": at, "endedAt": null, "steps": [], "error": null }]);
+        let talk = json!({ "type": "agent-task-conversation", "taskId": "t1", "snapshot": { "agentId": "a1",
+            "threadId": "th1", "activeTurnId": "u1", "revision": 1,
+            "messages": [message("m1", "user", "From another computer"), card, message("m3", "assistant", "Answer")] } });
+        let mut sent = vec![task("running"), talk];
+        sent.extend((2..302).map(|revision| {
+            json!({ "type": "agent-task-conversation-delta", "taskId": "t1", "agentId": "a1", "threadId": "th1",
+                "turnId": "u1", "messageId": "m4", "delta": "x", "createdAt": at, "revision": revision })
+        }));
+        sent.push(task("idle"));
+        for (index, event) in sent.iter().enumerate() {
+            let payload = codebot_team::events::optional_team_event(event, true).unwrap().unwrap();
+            let frame = json!({ "version": 2, "type": "event", "sequence": index + 1, "payload": payload });
+            manager.0.webrtc.0.handle_event("host-1", &frame.to_string());
+        }
+        for _ in 0..100 {
+            if lock(&seen).len() >= sent.len() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(*lock(&seen), sent);
+    }
 }

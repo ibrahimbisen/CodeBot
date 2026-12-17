@@ -115,9 +115,9 @@ fn refused<'a>(refusals: &'a [&'a str]) -> impl Fn(ServiceFailure) -> HttpError 
 }
 
 /// `agentTaskWire(task, capabilities)`.
-fn task_wire(mut task: Value, request: &RouteRequest<'_>) -> Value {
+fn task_wire(mut task: Value, capabilities: &HashSet<String>) -> Value {
     if task.get("hold").and_then(Value::as_str) == Some("sign-in")
-        && !request.has(QUEUE_HOLD_SIGN_IN)
+        && !capabilities.contains(QUEUE_HOLD_SIGN_IN)
         && let Some(fields) = task.as_object_mut()
     {
         fields.insert("hold".into(), json!("agent-busy"));
@@ -126,10 +126,10 @@ fn task_wire(mut task: Value, request: &RouteRequest<'_>) -> Value {
 }
 
 /// `agentTasksWireSnapshot(snapshot, capabilities)`.
-fn tasks_wire(mut snapshot: Value, request: &RouteRequest<'_>) -> Value {
+pub(crate) fn tasks_wire(mut snapshot: Value, capabilities: &HashSet<String>) -> Value {
     if let Some(tasks) = snapshot.get_mut("tasks").and_then(Value::as_array_mut) {
         for task in tasks.iter_mut() {
-            *task = task_wire(std::mem::take(task), request);
+            *task = task_wire(std::mem::take(task), capabilities);
         }
     }
     if let Some(limit) = snapshot.get("limit").and_then(Value::as_i64) {
@@ -205,16 +205,19 @@ pub async fn route_threads(
         Ok(input)
     };
     let answer = match path {
-        "/v1/agent-tasks/list" => RouteAnswer::Json(200, tasks_wire(call("agent:tasks:list", json!(agent_id)).await?, request)),
+        "/v1/agent-tasks/list" => {
+            let snapshot = call("agent:tasks:list", json!(agent_id)).await?;
+            RouteAnswer::Json(200, tasks_wire(snapshot, request.capabilities()))
+        }
         "/v1/agent-tasks/read" => {
             let snapshot = call("agent:tasks:read", task(task_id()?)).await?;
-            RouteAnswer::Json(200, super::markers::snapshot_for(snapshot, request))
+            RouteAnswer::Json(200, super::markers::snapshot_for(snapshot, request.capabilities()))
         }
         "/v1/agent-tasks/start" => {
             let mut input = message(None, false)?;
             copy_client_message_id(&mut input, &body);
             let started = call_as("agent:tasks:start", Value::Object(input)).await?;
-            RouteAnswer::Json(200, task_wire(started, request))
+            RouteAnswer::Json(200, task_wire(started, request.capabilities()))
         }
         "/v1/agent-tasks/send" => {
             let mut input = message(Some(task_id()?), false)?;
@@ -322,7 +325,7 @@ pub async fn route_threads(
             copy_client_message_id(&mut input, &body);
             if start {
                 let started = call_as("agent:tasks:start", Value::Object(input)).await?;
-                RouteAnswer::Json(200, task_wire(started, request))
+                RouteAnswer::Json(200, task_wire(started, request.capabilities()))
             } else {
                 input.entry("replyToMessageId").or_insert(Value::Null);
                 RouteAnswer::Json(202, call_as("agent:send-message", Value::Object(input)).await?)
@@ -375,7 +378,7 @@ pub async fn route_threads(
                 let input = json!({ "agentId": agent_id, "taskId": task_id, "beforeMessageId": before, "limit": limit });
                 let mut page = call("agent:tasks:read-page", input).await?;
                 if let Some(conversation) = page.get_mut("conversation") {
-                    *conversation = super::markers::snapshot_for(std::mem::take(conversation), request);
+                    *conversation = super::markers::snapshot_for(std::mem::take(conversation), request.capabilities());
                 }
                 if byte_len(&page) <= BODY_BUDGET {
                     break RouteAnswer::Json(200, page);
