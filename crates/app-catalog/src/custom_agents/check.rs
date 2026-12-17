@@ -394,6 +394,10 @@ async fn check_in(target: &CheckTarget, folder: &Path) -> Result<Value, ChannelE
         }
     };
     let outcome = run_check(&connection, ended, target, folder).await;
+    // An agent that stops closes stdout first: its last error line can still be on the way.
+    if outcome.is_err() {
+        let _ = tokio::time::timeout(Duration::from_millis(250), flagged(stderr_done)).await;
+    }
     let last_line = last_stderr.lock().unwrap_or_else(PoisonError::into_inner).clone();
     answering.abort();
     stop_group(pid, exited).await;
