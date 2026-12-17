@@ -2,6 +2,7 @@ import { LOCAL_SERVER_ID, type ServerSummary } from "@codebot/contracts/ipc";
 import { AGENT_MEMORY_LIMIT_CAPABILITY } from "@codebot/contracts/team-protocol/agent-memory-limit-v1";
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-notification-levels-v1";
 import { BROWSER_PROFILES_CAPABILITY } from "@codebot/contracts/team-protocol/browser-profiles-v1";
+import { EXPLORER_CAPABILITY } from "@codebot/contracts/team-protocol/explorer-v1";
 import { ROUTINE_RUN_COMMAND_CAPABILITY } from "@codebot/contracts/team-protocol/routine-run-command-v1";
 import { WORKSPACE_DIRECTORY_CAPABILITY } from "@codebot/contracts/team-protocol/workspace-directory-v1";
 import { classifyFailure } from "@codebot/telemetry";
@@ -479,7 +480,10 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     else void props.onOpenSearchMessage?.(messageId);
   }
   const channelBrowserPane = () => !channel || channel.browserOwner() !== null || browserTabs().length > 0;
-  const explorerAgentId = () => (!channel && props.server?.kind === "local" ? (props.agent?.id ?? null) : null);
+  const explorerAgentId = () =>
+    !channel && !props.runtime && serverCanAdminister(props.server, EXPLORER_CAPABILITY)
+      ? (props.agent?.id ?? null)
+      : null;
   const sidePanelPanes = createMemo((): SidePanelPane[] => [
     ...(props.browserEnabled !== false && channelBrowserPane() ? (["browser"] as const) : []),
     ...(filesServer() && filesSource() ? (["files"] as const) : []),
@@ -734,7 +738,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
             view={view}
             serverId={props.server?.id ?? LOCAL_SERVER_ID}
             scope={{ agentId }}
-            canReveal
+            canReveal={props.server?.kind === "local"}
             chatSince={chatStartedAt()}
             resizer={paneResizer(split, view === "git" ? "explorer-git-panel" : "explorer-panel")}
             onOpenLink={(url) => void openExternalMessageUrl(url)}
