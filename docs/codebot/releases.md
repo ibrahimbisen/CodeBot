@@ -7,7 +7,7 @@ repository.
 ## What a push to main does
 
 The workflow `.github/workflows/release.yml` runs on each push to `main` (and when you start it by hand
-in the Actions tab). Only one release runs at a time; a second push waits.
+in the Actions tab). Only one release runs at a time; a newer push cancels the older run.
 
 1. **Create draft release.** The job computes the version and makes a draft GitHub Release with the tag
    `v<version>`. Users do not see a draft.
@@ -19,10 +19,19 @@ in the Actions tab). Only one release runs at a time; a second push waits.
 3. **Publish release.** Only when all three builds pass, the draft becomes the latest release. If one
    build fails, the draft stays a draft and the apps do not see it.
 
-Since 2026-12-15 the Mac and Windows builds are the Rust/Tauri app. `scripts/release/mac-local.sh` builds the Mac
-files on the developer's Mac (`CODEBOT_MAC_BUILD=local`) and publishes the release at once, as Latest. It does not
-wait for Windows or Linux: the Windows job adds its files and its feed entry to the published release later, and
-until then the Windows app sees no update (`TargetNotFound` counts as "no update"). The job **Build Windows** (`windows-latest`, with **Build Velm (Windows)** in parallel) runs `tauri build
+Since 2026-12-15 the Mac and Windows builds are the Rust/Tauri app. The repository variable `CODEBOT_MAC_BUILD` selects
+where the Mac app is built:
+
+- Not `local` (since 2026-12-16): the jobs **Build Velm (macOS)** and **Build macOS (Tauri)** build it on `macos-latest`.
+  They check the signing identity, the Computer Use driver, the voice runtime and the update files, and add a signed DMG.
+  **Publish release** waits for macOS, Windows and Linux, so users see one complete release or none.
+- `local`: `scripts/release/mac-local.sh` builds the Mac files on the developer's Mac and publishes the release at once, as
+  Latest. It does not wait for Windows or Linux: the Windows job adds its files and its feed entry to the published
+  release later, and until then the Windows app sees no update (`TargetNotFound` counts as "no update").
+
+A change to the Mac package must go into both `release.yml` and `mac-local.sh`.
+
+The job **Build Windows** (`windows-latest`, with **Build Velm (Windows)** in parallel) runs `tauri build
 --bundles nsis --features updater`, signs the installer with the Tauri updater key (not with a Windows code-signing
 certificate: SmartScreen warns once) and uploads it. Both builds add their entry (`darwin-aarch64`,
 `windows-x86_64`) to the release's `tauri-latest.json` with `scripts/release/tauri-feed.ts`, which keeps the entry of

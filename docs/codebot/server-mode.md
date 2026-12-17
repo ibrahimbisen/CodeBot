@@ -39,6 +39,8 @@ capability gets 400 with a catalog message. The contracts are in `packages/contr
 
 Limits on a joined server:
 
+- The side panel of an agent chat shows Explorer and Changes & Git to an owner or an admin when the server has
+  `explorer-v1`. Checkpoints and the commit, push and pull request buttons stay on the computer of the engine.
 - "Show in folder" is refused. The file manager of the desktop cannot show a folder of the server.
 - The file tree does not update by itself (no remote watch). The screen shows the state of the last read.
 - The explorer gives no preview address for images, PDF, audio and video of the server: the address

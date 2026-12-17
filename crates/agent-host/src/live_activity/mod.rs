@@ -12,6 +12,7 @@
 //!   activity's update as an alert.
 mod island;
 mod props;
+mod summary;
 mod text;
 
 use crate::host::AgentHost;
@@ -62,6 +63,9 @@ pub struct LiveRegistration {
     pub locale: String,
     pub away: bool,
     pub photos: Vec<(String, String)>,
+    /// The modes "Everything working" and "One server": the host sends the summary of its working agents.
+    pub summary: bool,
+    pub server_name: String,
 }
 
 struct SentState {
@@ -326,7 +330,7 @@ impl LiveActivityPush {
         let viewer = {
             let mut state = self.state();
             let Some(registration) = state.by_session(session_id) else { return false };
-            if !registration.away() || registration.failures > 0 {
+            if !registration.away() || registration.failures > 0 || registration.value.summary {
                 return false;
             }
             if now_ms() >= started_at.unwrap_or(registration.started_at) + ACTIVITY_LIFETIME_MS {
@@ -441,19 +445,29 @@ impl LiveActivityPush {
                 action_key: &registration.action,
                 thread_id,
             };
-            let props = props::view(&presentation, &input);
-            let mode = props.as_ref().and_then(|props| props["mode"].as_str()).map(str::to_string);
-            let item = props.as_ref().and_then(|_| shown_item(&presentation));
-            let workers = props.as_ref().and_then(|_| {
-                (presentation["mode"] == "working").then(|| {
-                    presentation["working"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|work| work["agent"]["id"].as_str().map(str::to_string))
-                        .collect::<Vec<_>>()
-                })
+            let summary = registration.value.summary.then(|| {
+                let agents = summary::agents_of(&read.snapshot);
+                (summary::props_of(&registration.value.server_name, &agents), agents.into_iter().map(|agent| agent.id).collect::<Vec<_>>())
             });
+            let props = match &summary {
+                Some((props, _)) => Some(props.clone()),
+                None => props::view(&presentation, &input),
+            };
+            let mode = props.as_ref().and_then(|props| props["mode"].as_str()).map(str::to_string);
+            let item = if summary.is_some() { None } else { props.as_ref().and_then(|_| shown_item(&presentation)) };
+            let workers = match &summary {
+                Some((_, ids)) => Some(ids.clone()),
+                None => props.as_ref().and_then(|_| {
+                    (presentation["mode"] == "working").then(|| {
+                        presentation["working"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|work| work["agent"]["id"].as_str().map(str::to_string))
+                            .collect::<Vec<_>>()
+                    })
+                }),
+            };
             let key = props.as_ref().map_or_else(|| "null".to_string(), Value::to_string);
             let alert = if props.is_some() { registration.alert.clone() } else { None };
             let sent = registration.sent.take();
@@ -654,5 +668,7 @@ pub fn read_registration(body: &Value) -> Result<LiveRegistration, String> {
         locale: text("locale")?,
         away: body.get("away") == Some(&Value::Bool(true)),
         photos,
+        summary: body.get("summary") == Some(&Value::Bool(true)),
+        server_name: body.get("serverName").and_then(Value::as_str).unwrap_or_default().to_string(),
     })
 }

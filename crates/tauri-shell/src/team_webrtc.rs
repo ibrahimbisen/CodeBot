@@ -146,17 +146,36 @@ fn build_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .title("CodeBot Team WebRTC")
         .visible(false)
         .focused(false)
+        // On macOS the window is in the window list ([`keep_running`]): it must not get the keys or a close command.
+        .focusable(false)
+        .decorations(false)
         .skip_taskbar(true)
         .inner_size(400.0, 300.0)
         // A hidden page must keep its connections, timers and sockets running (Electron's hidden windows are not
-        // throttled for these). macOS 14+; older systems may suspend a hidden page after some minutes.
+        // throttled for these). macOS 14+; older systems may suspend a hidden page after some minutes. This stops the
+        // suspend only, not the background priority: see [`keep_running`].
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .on_navigation(crate::features::navigation::allowed);
     let builder = crate::web_data::apply(app, builder);
     let window = builder.build().map_err(|error| error.to_string())?;
     crate::features::navigation::guard(&window);
+    keep_running(&window);
     Ok(window)
+}
+
+/// The page carries every connection of this computer, so it must answer in time also when the computer is busy. On
+/// macOS a page in a window that was never shown runs at background priority: other work stops it for seconds, the
+/// other computers see a lost path, and the bridge's liveness check gets no answer.
+fn keep_running(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    if let Err(error) = window
+        .with_webview(|webview| crate::overlays::macos::keep_running_unseen(webview.ns_window(), webview.inner()))
+    {
+        tracing::warn!(%error, "The Team WebRTC page stays at background priority.");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
 }
 
 /// The page of `generation` is gone: its inbox hears it once.

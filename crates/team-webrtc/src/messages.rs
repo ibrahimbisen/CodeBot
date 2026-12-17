@@ -459,6 +459,8 @@ pub enum BridgeEvent {
     SignalReady { peer_id: String },
     SignalOpen { peer_id: String },
     HostWaiting { peer_id: String },
+    /// The host answered the offer of this client (not in TS): what fails after this is the path, not the host.
+    Answered { peer_id: String },
     SignalHeld { peer_id: String, retry_in_ms: f64 },
     SignalClosed { peer_id: String, code: String, terminal: bool },
     Incoming { peer_id: String, connection: IncomingConnection },
@@ -484,6 +486,7 @@ impl BridgeEvent {
             BridgeEvent::SignalReady { .. } => "signalReady",
             BridgeEvent::SignalOpen { .. } => "signalOpen",
             BridgeEvent::HostWaiting { .. } => "hostWaiting",
+            BridgeEvent::Answered { .. } => "answered",
             BridgeEvent::SignalHeld { .. } => "signalHeld",
             BridgeEvent::SignalClosed { .. } => "signalClosed",
             BridgeEvent::Incoming { .. } => "incoming",
@@ -509,6 +512,7 @@ impl BridgeEvent {
             | BridgeEvent::SignalReady { peer_id }
             | BridgeEvent::SignalOpen { peer_id }
             | BridgeEvent::HostWaiting { peer_id }
+            | BridgeEvent::Answered { peer_id }
             | BridgeEvent::SignalHeld { peer_id, .. }
             | BridgeEvent::SignalClosed { peer_id, .. }
             | BridgeEvent::Incoming { peer_id, .. }

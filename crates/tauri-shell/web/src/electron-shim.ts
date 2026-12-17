@@ -32,11 +32,23 @@ function ipcEvent(payload: unknown): { channel: string; value: unknown } | null 
   return { channel: payload.channel, value: payload.value };
 }
 
+function report(error: unknown): void {
+  queueMicrotask(() => {
+    throw error;
+  });
+}
+
 function deliver(event: { payload: unknown }): void {
   const message = ipcEvent(event.payload);
   if (!message) return;
   const value = decodeBytes(message.value);
-  for (const listener of listeners.get(message.channel) ?? []) listener({}, value);
+  for (const listener of listeners.get(message.channel) ?? []) {
+    try {
+      listener({}, value);
+    } catch (error) {
+      report(error);
+    }
+  }
 }
 
 /** The browser's live view comes on this page's own channel (browser-live-view.ts), its frames as bytes. */
@@ -60,11 +72,37 @@ function ensureSubscribed(): void {
   openEventChannel();
 }
 
+const EVENT_RETRY_MS = 250;
+const EVENT_ANSWER_MS = 30_000;
+
 function openEventChannel(): void {
   const { Channel, invoke } = tauri().core;
   if (!Channel) return;
+  let delivered = 0;
+  const read = (): void => {
+    const noAnswer = setTimeout(read, EVENT_ANSWER_MS);
+    invoke("app_events_read", { after: delivered })
+      .then((answer) => {
+        if (!Array.isArray(answer)) throw new Error("The app events answer is invalid.");
+        clearTimeout(noAnswer);
+        for (const item of answer) {
+          if (!isDynamicRecord(item) || typeof item.sequence !== "number" || item.sequence <= delivered) continue;
+          delivered = item.sequence;
+          try {
+            deliver({ payload: item.event });
+          } catch (error) {
+            report(error);
+          }
+        }
+        if (answer.length > 0) read();
+      })
+      .catch(() => {
+        clearTimeout(noAnswer);
+        setTimeout(read, EVENT_RETRY_MS);
+      });
+  };
   const channel = new Channel();
-  channel.onmessage = (payload) => deliver({ payload });
+  channel.onmessage = read;
   void invoke("app_events", { channel }).catch(() => undefined);
 }
 

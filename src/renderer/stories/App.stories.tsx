@@ -1,4 +1,6 @@
-import type { AgentEvent, WorkflowNode } from "@codebot/contracts/ipc";
+import type { AgentEvent, TeamRole, WorkflowNode } from "@codebot/contracts/ipc";
+import { TEAM_CURRENT_CAPABILITIES } from "@codebot/contracts/team-protocol/current";
+import { EXPLORER_CAPABILITY } from "@codebot/contracts/team-protocol/explorer-v1";
 import type { ServerView } from "@codebot/ui/features/servers/ServerMenu";
 import { onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
@@ -225,6 +227,51 @@ export const DifferentRemoteVersions: Story = {
       }}
     />
   ),
+};
+
+const JoinedServerPlayground = (props: { memberRole: TeamRole; explorer: boolean }) => {
+  return (
+    <CodeBotPlayground
+      options={{
+        servers: [
+          { ...storyLocalServer, active: false },
+          {
+            ...storyRemoteServer,
+            active: true,
+            role: props.memberRole,
+            compatibility: {
+              localAppVersion: "44.0.0",
+              hostAppVersion: "44.0.0",
+              localProtocol: { minimum: 1, maximum: 10 },
+              hostProtocol: { minimum: 1, maximum: 10 },
+              negotiatedProtocol: 10,
+              capabilities: TEAM_CURRENT_CAPABILITIES.filter(
+                (capability) =>
+                  !capability.startsWith("host-") && (props.explorer || capability !== EXPLORER_CAPABILITY),
+              ),
+            },
+            connectionSequence: 1,
+          },
+        ],
+      }}
+    />
+  );
+};
+
+export const JoinedServerOwner: Story = {
+  render: () => <JoinedServerPlayground memberRole="owner" explorer />,
+};
+
+export const JoinedServerAdmin: Story = {
+  render: () => <JoinedServerPlayground memberRole="admin" explorer />,
+};
+
+export const JoinedServerMember: Story = {
+  render: () => <JoinedServerPlayground memberRole="member" explorer />,
+};
+
+export const JoinedServerWithoutExplorer: Story = {
+  render: () => <JoinedServerPlayground memberRole="owner" explorer={false} />,
 };
 
 export const RemoteHostUpdate: Story = {
