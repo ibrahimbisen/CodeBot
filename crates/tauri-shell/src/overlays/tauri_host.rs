@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::window::Color;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 #[cfg(not(target_os = "macos"))]
 use tauri::{PhysicalPosition, PhysicalSize};
 
@@ -691,7 +691,7 @@ impl Host for TauriHost<'_> {
         if self.surface(label).is_some() && !self.data.borrow().loaded.contains(label) {
             return false;
         }
-        self.app.emit_to(label, "codebot://ipc", json!({ "channel": channel, "value": value })).is_ok()
+        crate::shell::emit_to_window(self.app, label, channel, value).is_ok()
     }
 
     fn eval(&self, label: &str, script: &str) {

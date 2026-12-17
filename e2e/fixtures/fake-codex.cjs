@@ -159,6 +159,13 @@ function startTurn(threadId, turnId, prompt) {
     return;
   }
   startMessage();
+  const big = directive(prompt, "big");
+  if (big) {
+    const word = `n${big.n} lorem ipsum dolor `;
+    emitText(turn, turnId, `E2E reply: ${word.repeat(Math.ceil((Number(big.kb) * 1024) / word.length))}`);
+    turn.timer = setTimeout(() => finish(turnId, "completed", turn.text), 60);
+    return;
+  }
   const total = slow ? Number(slow.deltas || "600") : 6;
   const gap = slow ? Number(slow.ms || "100") : 30;
   let sent = 0;
