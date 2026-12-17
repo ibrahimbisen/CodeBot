@@ -17,7 +17,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("agent-access-v1", "not proven with a test on this host yet"),
     ("agent-import-v1", "no route for the import of agents"),
     ("agent-import-v2", "no route for the import of agents"),
-    ("any-file-attachments", "not proven with a test on this host yet"),
     ("attachment-preview-v1", "no route for the preview of an attachment"),
     ("bitwarden-connector-v1", "no connector routes"),
     ("channel-attention-v1", "not proven with a test on this host yet"),
@@ -27,7 +26,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("crm-v1", "no CRM routes"),
     ("custom-agents-v1", "no routes for custom ACP agents"),
     ("discord-access-v1", "no connector routes"),
-    ("eml-attachments", "not proven with a test on this host yet"),
     ("events-v1", "no routes for the events of routines"),
     ("focus-use-v1", "no routes for Focus"),
     ("github-skills-v1", "no route that reads a skill from GitHub"),
@@ -40,8 +38,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("leftover-limits-v1", "no routes for the leftover limits"),
     ("live-voice-v1", "no route for the live voice"),
     ("machine-resources-v1", "no route for the resources of the computer"),
-    ("media-attachments", "not proven with a test on this host yet"),
-    ("mp4-attachments", "not proven with a test on this host yet"),
     ("onepassword-connector-v1", "no connector routes"),
     ("owner-transfer-v1", "no route for a new owner"),
     ("password-managers-v1", "no connector routes"),
@@ -54,7 +50,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("routines-once-v1", "no routes for a routine that runs once"),
     ("server-audit-v1", "no route for the audit log"),
     ("shared-tables-v1", "no routes for the shared tables"),
-    ("svg-attachments", "not proven with a test on this host yet"),
     ("webhook-agent-secret-v1", "no routes for the events of routines"),
     ("webhook-sender-secret-v1", "no routes for the events of routines"),
     ("webhook-tests-v1", "no routes for the events of routines"),
@@ -68,7 +63,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("workflows-github-v1", "no GitHub service for workflows at the host"),
     ("workflows-portable-v1", "no export of workflow files at the host"),
     ("workspace-directory-v1", "no route for the folder of a workspace"),
-    ("zip-attachments", "not proven with a test on this host yet"),
 ];
 
 /// The names whose absence hides nothing: a state of the server, a name that only the client

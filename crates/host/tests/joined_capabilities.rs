@@ -403,9 +403,15 @@ async fn a_joined_server_advertises_the_names_that_its_routes_serve() {
     let names: Vec<&str> = world.owner.capabilities.split(',').collect();
     for name in agents::CAPABILITIES.iter().chain(chat_extras::AGENT_CAPABILITIES).chain(&[
         "agent-create-model",
+        "any-file-attachments",
         "conversation-pagination",
+        "eml-attachments",
+        "media-attachments",
         "message-client-id-v1",
+        "mp4-attachments",
+        "svg-attachments",
         "ui-block-preview-edit-v1",
+        "zip-attachments",
         "agent-hidden-work",
         "vault-member-save-v1",
         "claude-api-key-v1",
