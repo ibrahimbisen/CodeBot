@@ -1,0 +1,132 @@
+name: Rust tests
+
+on:
+  push:
+    branches: ["test/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  TZ: America/Chicago
+
+jobs:
+  test:
+    name: Cargo (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest }
+          - { name: Linux, os: ubuntu-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Select the crates
+        id: crates
+        env:
+          FULL: ${{ contains(github.ref_name, 'full') }}
+        run: |
+          base="$(git merge-base origin/main HEAD)"
+          git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed"
+          packages=""
+          for dir in $(sed -n 's#^crates/\([^/]*\)/.*#\1#p' "$RUNNER_TEMP/changed" | sort -u); do
+            if [ -f "crates/$dir/Cargo.toml" ]; then
+              packages="$packages -p $(sed -n 's/^name = "\(.*\)"/\1/p' "crates/$dir/Cargo.toml" | head -n 1)"
+            fi
+          done
+          if [ "$FULL" = true ]; then packages="--workspace"; fi
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+          echo "Cargo packages: ${packages:-none}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install the Linux libraries
+        if: ${{ runner.os == 'Linux' && steps.crates.outputs.packages != '' }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libx11-dev libxss-dev libdbus-1-dev libssl-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libsoup-3.0-dev \
+            xvfb xauth dbus-x11 tzdata-legacy
+
+      - name: Install the Rust toolchain
+        if: ${{ steps.crates.outputs.packages != '' }}
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache the Rust build
+        if: ${{ steps.crates.outputs.packages != '' }}
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          prefix-key: rust-test-v1
+          cache-bin: "false"
+          cache-on-failure: "true"
+
+      - name: Make the placeholder for the Tauri shell page
+        run: |
+          mkdir -p crates/tauri-shell/web/dist
+          [ -f crates/tauri-shell/web/dist/index.html ] || echo '<!doctype html><title>placeholder</title>' > crates/tauri-shell/web/dist/index.html
+
+      - name: Test
+        if: ${{ steps.crates.outputs.packages != '' }}
+        env:
+          PACKAGES: ${{ steps.crates.outputs.packages }}
+        run: |
+          run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a dbus-run-session -- "$@"; else "$@"; fi; }
+          status=0
+          run cargo test --locked --no-fail-fast $PACKAGES > "$RUNNER_TEMP/test.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/test.log"
+          {
+            echo "### Test results (exit code $status)"
+            echo '```'
+            grep -E '^test .*FAILED|^error(\[|:)|^ +--> crates/|could not compile' "$RUNNER_TEMP/test.log" | sort -u | head -n 100 || true
+            grep -E '^test result:' "$RUNNER_TEMP/test.log" | awk '{ passed += $4; failed += $6 } END { print passed + 0, "passed,", failed + 0, "failed" }'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Clippy on the changed files
+        if: ${{ !cancelled() && steps.crates.outputs.packages != '' }}
+        env:
+          PACKAGES: ${{ steps.crates.outputs.packages }}
+        run: |
+          status=0
+          cargo clippy --locked --all-targets --message-format=short $PACKAGES > "$RUNNER_TEMP/clippy.log" 2>&1 || status=$?
+          grep -E '^crates/' "$RUNNER_TEMP/clippy.log" | grep -F -f <(grep '\.rs$' "$RUNNER_TEMP/changed" | sed 's/$/:/' || true) | sort -u > "$RUNNER_TEMP/clippy-changed" || true
+          {
+            echo "### Clippy in the changed files (exit code $status)"
+            echo '```'
+            cat "$RUNNER_TEMP/clippy-changed"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$status" != 0 ]; then tail -n 60 "$RUNNER_TEMP/clippy.log"; fi
+          exit "$status"
+
+      - name: Keep the logs
+        if: ${{ !cancelled() && steps.crates.outputs.packages != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rust-test-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/test.log
+            ${{ runner.temp }}/clippy.log
+            ${{ runner.temp }}/clippy-changed
+          if-no-files-found: warn
+          retention-days: 7
