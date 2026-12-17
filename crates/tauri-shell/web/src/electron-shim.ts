@@ -57,6 +57,15 @@ function ensureSubscribed(): void {
   if (!label) throw new Error("Tauri webview label is missing (window.__TAURI_INTERNALS__.metadata).");
   subscribed = true;
   void events.listen("codebot://ipc", deliver, { target: label });
+  openEventChannel();
+}
+
+function openEventChannel(): void {
+  const { Channel, invoke } = tauri().core;
+  if (!Channel) return;
+  const channel = new Channel();
+  channel.onmessage = (payload) => deliver({ payload });
+  void invoke("app_events", { channel }).catch(() => undefined);
 }
 
 /** The channel whose payload carries a file's bytes (`IPC_ENDPOINTS.velm.saveFile`). */

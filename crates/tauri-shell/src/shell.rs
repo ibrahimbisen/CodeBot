@@ -3,10 +3,12 @@
 //! `features` (SHELL-FEAT).
 //! Sizes and options mirror `src/main/main-window.ts` (main 1200x820 min 960x640; chat 560x760 min 380x480; macOS
 //! hidden title bar with the traffic lights inset 12,13 from `window-buttons.ts`).
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Value, json};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -282,23 +284,76 @@ fn apply_saved_interface_size(app: &AppHandle, window: &WebviewWindow) {
     }
 }
 
-/// The filter of [`emit_to_app_windows`]. Tauri gives it the target of each listener, not the window: the shim listens
-/// with its own webview label (`EventTarget::AnyLabel`), so every labelled target is checked (a filter on
-/// `EventTarget::WebviewWindow` alone would reach no shim). A listener without a target (`EventTarget::Any`) gets
-/// every event in any case (Tauri's `match_any_or_filter`); the shim never listens so.
-pub fn listens_in_app_window(target: &EventTarget) -> bool {
+#[derive(Default)]
+pub struct EventChannels(Mutex<HashMap<String, Channel<InvokeResponseBody>>>);
+
+impl EventChannels {
+    fn matching(&self, takes: &impl Fn(&str) -> bool, open: &[String]) -> Vec<(String, Channel<InvokeResponseBody>)> {
+        let mut channels = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let closed: Vec<_> = channels.extract_if(|label, _| !open.contains(label)).collect();
+        let matching =
+            channels.iter().filter(|(label, _)| takes(label)).map(|(label, channel)| (label.clone(), channel.clone())).collect();
+        drop(channels);
+        drop(closed);
+        matching
+    }
+}
+
+#[tauri::command]
+pub fn app_events(
+    channels: tauri::State<'_, EventChannels>,
+    webview: tauri::Webview,
+    channel: Channel<InvokeResponseBody>,
+) {
+    let previous =
+        channels.0.lock().unwrap_or_else(|e| e.into_inner()).insert(webview.label().to_owned(), channel);
+    drop(previous);
+}
+
+fn target_label(target: &EventTarget) -> Option<&str> {
     match target {
         EventTarget::AnyLabel { label }
         | EventTarget::Window { label }
         | EventTarget::Webview { label }
-        | EventTarget::WebviewWindow { label } => is_app_window(label),
-        _ => false,
+        | EventTarget::WebviewWindow { label } => Some(label),
+        _ => None,
     }
 }
 
+fn send_event<R: Runtime>(
+    app: &(impl Emitter<R> + Manager<R>),
+    channel: &str,
+    value: Value,
+    takes: impl Fn(&str) -> bool,
+) -> tauri::Result<()> {
+    let payload = json!({ "channel": channel, "value": value });
+    let open: Vec<String> = app.webviews().into_keys().collect();
+    let mut sent = Vec::new();
+    if let Some(channels) = app.try_state::<EventChannels>() {
+        let matching = channels.matching(&takes, &open);
+        if !matching.is_empty() {
+            let text = payload.to_string();
+            for (label, channel) in matching {
+                if channel.send(InvokeResponseBody::Json(text.clone())).is_ok() {
+                    sent.push(label);
+                }
+            }
+        }
+    }
+    let waits = |label: &str| takes(label) && !sent.iter().any(|done| done == label);
+    if !open.iter().any(|label| waits(label)) {
+        return Ok(());
+    }
+    app.emit_filter(IPC_EVENT, payload, |target| target_label(target).is_some_and(waits))
+}
+
 /// Sends the app event `channel` to the main window and the chat windows ([`is_app_window`]).
-pub fn emit_to_app_windows<R: Runtime>(app: &impl Emitter<R>, channel: &str, value: Value) -> tauri::Result<()> {
-    app.emit_filter(IPC_EVENT, json!({ "channel": channel, "value": value }), listens_in_app_window)
+pub fn emit_to_app_windows<R: Runtime>(
+    app: &(impl Emitter<R> + Manager<R>),
+    channel: &str,
+    value: Value,
+) -> tauri::Result<()> {
+    send_event(app, channel, value, is_app_window)
 }
 
 /// The preference events that `src/main/index.ts` sends to every window (`BrowserWindow.getAllWindows()`), the
@@ -314,8 +369,12 @@ pub const ALL_WINDOW_EVENTS: [&str; 6] = [
 ];
 
 /// Sends the app event `channel` to every window.
-pub fn emit_to_all_windows<R: Runtime>(app: &impl Emitter<R>, channel: &str, value: Value) -> tauri::Result<()> {
-    app.emit(IPC_EVENT, json!({ "channel": channel, "value": value }))
+pub fn emit_to_all_windows<R: Runtime>(
+    app: &(impl Emitter<R> + Manager<R>),
+    channel: &str,
+    value: Value,
+) -> tauri::Result<()> {
+    send_event(app, channel, value, |_| true)
 }
 
 /// `setWindowAppearance` (`src/main/window-appearance.ts`): the system look of the app's windows (`nativeTheme.
@@ -351,18 +410,22 @@ pub fn apply_appearance(app: &AppHandle, preference: &Value) {
 }
 
 /// Sends the app event `channel` to the main window only.
-pub fn emit_to_main_window<R: Runtime>(app: &impl Emitter<R>, channel: &str, value: Value) -> tauri::Result<()> {
-    app.emit_to(MAIN_LABEL, IPC_EVENT, json!({ "channel": channel, "value": value }))
+pub fn emit_to_main_window<R: Runtime>(
+    app: &(impl Emitter<R> + Manager<R>),
+    channel: &str,
+    value: Value,
+) -> tauri::Result<()> {
+    send_event(app, channel, value, |label| label == MAIN_LABEL)
 }
 
 /// Sends an app event to one window (`sendToRenderer(window, ...)` of Electron).
 pub fn emit_to_window<R: Runtime>(
-    app: &impl Emitter<R>,
+    app: &(impl Emitter<R> + Manager<R>),
     label: &str,
     channel: &str,
     value: Value,
 ) -> tauri::Result<()> {
-    app.emit_to(label, IPC_EVENT, json!({ "channel": channel, "value": value }))
+    send_event(app, channel, value, |window| window == label)
 }
 
 #[cfg(test)]
@@ -473,15 +536,15 @@ mod tests {
                 EventTarget::Webview { label: label.into() },
                 EventTarget::WebviewWindow { label: label.into() },
             ] {
-                assert!(listens_in_app_window(&target), "{target:?}");
+                assert!(target_label(&target).is_some_and(is_app_window), "{target:?}");
             }
         }
         for label in ["island-1-0", "dock-1-0", "pip-1", "mainframe", "chat", ""] {
             assert!(!is_app_window(label), "{label}");
-            assert!(!listens_in_app_window(&EventTarget::AnyLabel { label: label.into() }), "{label}");
-            assert!(!listens_in_app_window(&EventTarget::WebviewWindow { label: label.into() }), "{label}");
+            assert!(!target_label(&EventTarget::AnyLabel { label: label.into() }).is_some_and(is_app_window), "{label}");
+            assert!(!target_label(&EventTarget::WebviewWindow { label: label.into() }).is_some_and(is_app_window), "{label}");
         }
-        assert!(!listens_in_app_window(&EventTarget::App));
+        assert!(target_label(&EventTarget::App).is_none());
     }
 }
 

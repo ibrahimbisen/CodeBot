@@ -28,6 +28,7 @@ import { TELEGRAM_CHAT_ID, TELEGRAM_TOKEN } from "../mocks/telegram";
 import { LATER_TITLE, PAGE_MARKER, PAGE_TITLE } from "../mocks/web";
 import { APP_WALK_SCENARIOS } from "./app-walk";
 import { BOOT_SCENARIOS } from "./boot-main";
+import { EVENT_MEMORY_SCENARIOS } from "./event-memory";
 import { PORT_SCENARIOS } from "./ports";
 import { PROVIDER_RESTART_SCENARIOS, PROVIDER_SCENARIOS } from "./providers";
 import { QA_B_SCENARIOS } from "./qa-b";
@@ -808,4 +809,5 @@ export const SCENARIOS: Scenario[] = [
   // BOOT scenarios, only with CODEBOT_E2E_BOOT=1 (run alone: they change the setup of the profile).
   ...(process.env.CODEBOT_E2E_BOOT === "1" ? BOOT_SCENARIOS : []),
   ...(process.env.CODEBOT_E2E_APPWALK === "1" ? APP_WALK_SCENARIOS : []),
+  ...(process.env.CODEBOT_E2E_EVENT_MEMORY === "1" ? EVENT_MEMORY_SCENARIOS : []),
 ];

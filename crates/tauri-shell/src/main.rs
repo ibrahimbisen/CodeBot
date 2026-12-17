@@ -559,6 +559,7 @@ fn main() {
             team_webrtc::install(&handle);
             live_pages::start(&handle);
             app.manage(drops::LastDrops::default());
+            app.manage(shell::EventChannels::default());
             if let Some((dir, source)) = &chosen {
                 tracing::info!(?dir, ?source, "app data folder");
             }
@@ -589,6 +590,7 @@ fn main() {
             migration::migration_renderer_backdrop,
             migration::migration_renderer_seeded,
             browser::browser_frames,
+            shell::app_events,
             title_bar::shell_title_double_click
         ])))
         .build(context)
