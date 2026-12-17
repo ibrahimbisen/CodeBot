@@ -573,6 +573,7 @@ fn main() {
             ipc_invoke,
             team_webrtc::team_webrtc_port,
             team_webrtc::team_webrtc_post,
+            team_webrtc::team_webrtc_read,
             velm_save_file,
             attachment_import_data,
             spike_report,

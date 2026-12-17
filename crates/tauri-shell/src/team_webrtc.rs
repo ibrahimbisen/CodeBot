@@ -13,13 +13,14 @@
 //! Trust boundary (as Electron's sandboxed window with only the preload's port): the window has no capability (no
 //! Tauri plugin API), no navigation away from its page, no new windows; [`guard`] wraps the app's invoke handler, so
 //! the page can call only the two commands, and only the page can call them.
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use codebot_team_webrtc::bridge::Bridge;
 use codebot_team_webrtc::messages::IcePolicy;
-use codebot_team_webrtc::page::{BoxFuture, PageHost, PageInbox, PageMessage, PagePort, Reorder, decode_frame, encode_frame};
-use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
+use codebot_team_webrtc::page::{BoxFuture, Outbox, PageHost, PageInbox, PageMessage, PagePort, Reorder, decode_frame};
+use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 
@@ -35,6 +36,7 @@ struct Page {
     generation: u64,
     inbox: Option<PageInbox>,
     reorder: Reorder,
+    outbox: Outbox,
     channel: Option<Channel<InvokeResponseBody>>,
     opened: Option<oneshot::Sender<()>>,
 }
@@ -117,6 +119,7 @@ impl PageHost for TauriPageHost {
                 page.generation += 1;
                 page.inbox = Some(inbox.clone());
                 page.reorder = Reorder::new();
+                page.outbox = Outbox::new();
                 page.channel = None;
                 page.opened = Some(sender);
                 page.generation
@@ -203,16 +206,19 @@ struct TauriPort {
 
 impl PagePort for TauriPort {
     fn post(&self, message: PageMessage) -> Result<(), String> {
-        let channel = {
+        let (channel, now) = {
             let shared = state(&self.app);
-            let page = shared.page();
+            let mut page = shared.page();
             if page.generation != self.generation {
                 return Err("The Team WebRTC page is closed.".to_string());
             }
-            page.channel.clone()
+            let channel = page.channel.clone().ok_or("The Team WebRTC page is closed.")?;
+            (channel, page.outbox.push(&message))
         };
-        let channel = channel.ok_or("The Team WebRTC page is closed.")?;
-        channel.send(InvokeResponseBody::Raw(encode_frame(&message, None))).map_err(|error| error.to_string())
+        match now {
+            Some(bytes) => channel.send(InvokeResponseBody::Raw(bytes)).map_err(|error| error.to_string()),
+            None => Ok(()),
+        }
     }
 
     fn close(&self) {
@@ -236,7 +242,7 @@ impl PagePort for TauriPort {
 }
 
 /// The app's commands for the page: the only ones it may call.
-const PAGE_COMMANDS: [&str; 2] = ["team_webrtc_port", "team_webrtc_post"];
+const PAGE_COMMANDS: [&str; 3] = ["team_webrtc_port", "team_webrtc_post", "team_webrtc_read"];
 
 /// Wraps the app's invoke handler: the `team-webrtc` page may call only [`PAGE_COMMANDS`], and no other web view may
 /// call them (Electron: the hidden window has no preload API but its port).
@@ -273,18 +279,40 @@ pub fn team_webrtc_port(app: AppHandle, webview: tauri::Webview, channel: Channe
     Ok(())
 }
 
+#[tauri::command(async)]
+pub fn team_webrtc_read(app: AppHandle, webview: tauri::Webview, from: u64) -> Result<Response, String> {
+    check_label(&webview)?;
+    let shared = app.try_state::<TeamWebRtc>().ok_or("The Team WebRTC transport is off.")?;
+    let mut page = shared.page();
+    if page.channel.is_none() {
+        return Err("The Team WebRTC page is closed.".to_string());
+    }
+    Ok(Response::new(page.outbox.read(from)))
+}
+
+fn frame_bytes(body: &InvokeBody) -> Option<Cow<'_, [u8]>> {
+    match body {
+        InvokeBody::Raw(bytes) => Some(Cow::Borrowed(bytes)),
+        InvokeBody::Json(value) => {
+            let numbers = value.as_array()?;
+            let bytes = numbers.iter().map(|number| number.as_u64().and_then(|number| u8::try_from(number).ok()));
+            bytes.collect::<Option<Vec<u8>>>().map(Cow::Owned)
+        }
+    }
+}
+
 /// One frame from the page (raw body).
 #[tauri::command]
 pub fn team_webrtc_post(app: AppHandle, webview: tauri::Webview, request: Request<'_>) -> Result<(), String> {
     check_label(&webview)?;
     let shared = app.try_state::<TeamWebRtc>().ok_or("The Team WebRTC transport is off.")?;
-    let InvokeBody::Raw(bytes) = request.body() else { return Err("The frame must be bytes.".to_string()) };
+    let bytes = frame_bytes(request.body()).ok_or("The frame must be bytes.")?;
     let (generation, ready) = {
         let mut page = shared.page();
         if page.inbox.is_none() {
             return Err("The Team WebRTC page is closed.".to_string());
         }
-        let ready = match decode_frame(bytes) {
+        let ready = match decode_frame(&bytes) {
             Some(frame) => match frame.sequence {
                 Some(sequence) => page.reorder.push(sequence, frame.message).ok(),
                 None => None,
@@ -321,6 +349,15 @@ mod tests {
             assert!(main.contains(&format!("team_webrtc::{command},")), "{command} is in the invoke handler");
         }
         assert!(main.contains("team_webrtc::guard("));
+    }
+
+    #[test]
+    fn a_frame_also_comes_as_a_list_of_numbers() {
+        assert_eq!(frame_bytes(&InvokeBody::Raw(vec![0, 255])).as_deref(), Some(&[0, 255][..]));
+        assert_eq!(frame_bytes(&InvokeBody::Json(serde_json::json!([0, 255]))).as_deref(), Some(&[0, 255][..]));
+        for other in [serde_json::json!([256]), serde_json::json!([-1]), serde_json::json!({ "0": 1 })] {
+            assert_eq!(frame_bytes(&InvokeBody::Json(other)), None);
+        }
     }
 
     #[test]

@@ -10,10 +10,13 @@
 //
 // The frames: `team-webrtc-frames.ts`.
 import "../../../../src/renderer/src/features/team/team-webrtc";
+import type { DynamicRecord } from "../../../../packages/contracts/src/runtime-values";
 import type { TauriGlobal } from "./tauri-global";
-import { decodeFrame, encodeFrame } from "./team-webrtc-frames";
+import { decodeAnswer, decodeFrame, encodeFrame, frameBytes } from "./team-webrtc-frames";
 
 const PORT_MESSAGE = "codebot-team-webrtc-port";
+const READ_RETRY_MS = 250;
+const READ_AGAIN_MS = 10_000;
 
 /** Tauri's globals as far as this page uses them (`app.withGlobalTauri`). */
 type PageTauri = {
@@ -31,16 +34,73 @@ export async function connectPage(tauri: PageTauri, target: Window): Promise<voi
     void tauri.core.invoke("team_webrtc_post", frame).catch(() => undefined);
   };
   port1.start();
+  const reader = createReader(tauri, (message) => {
+    port1.postMessage(message, message.data instanceof ArrayBuffer ? [message.data] : []);
+  });
   const channel = new tauri.core.Channel();
   channel.onmessage = (message) => {
-    if (!(message instanceof ArrayBuffer)) return;
-    const decoded = decodeFrame(message);
-    if (!decoded) return;
-    const transfer = decoded.data instanceof ArrayBuffer ? [decoded.data] : [];
-    port1.postMessage(decoded, transfer);
+    const bytes = frameBytes(message);
+    if (!bytes || bytes.length === 0 || !reader.take(bytes)) reader.read();
   };
   await tauri.core.invoke("team_webrtc_port", { channel });
+  reader.read();
   target.postMessage(PORT_MESSAGE, "*", [port2]);
+}
+
+function createReader(tauri: PageTauri, deliver: (message: DynamicRecord) => void) {
+  let expected = 0;
+  let reading = false;
+  let signalled = false;
+  let turn = 0;
+  let timer = 0;
+
+  const take = (bytes: Uint8Array): boolean => {
+    const frame = decodeFrame(bytes);
+    if (!frame || frame.sequence === null || frame.sequence > expected) return false;
+    if (frame.sequence === expected) {
+      expected += 1;
+      deliver(frame.message);
+    }
+    return true;
+  };
+
+  const readAfter = (delay: number): void => {
+    clearTimeout(timer);
+    timer = window.setTimeout(start, delay);
+  };
+
+  const start = (): void => {
+    turn += 1;
+    void answer(turn);
+  };
+
+  const answer = async (current: number): Promise<void> => {
+    reading = true;
+    signalled = false;
+    readAfter(READ_AGAIN_MS);
+    let complete = false;
+    let more = false;
+    try {
+      const bytes = frameBytes(await tauri.core.invoke("team_webrtc_read", { from: expected }));
+      if (!bytes || bytes.length === 0) throw new Error("The answer of the app is empty.");
+      const batch = decodeAnswer(bytes);
+      complete = batch.frames.every(take);
+      more = batch.more;
+    } catch {
+      complete = false;
+    }
+    if (current !== turn) return;
+    reading = false;
+    if (!complete) readAfter(READ_RETRY_MS);
+    else if (more || signalled) start();
+  };
+
+  const read = (): void => {
+    if (reading) signalled = true;
+    else start();
+  };
+
+  return { take, read };
 }
 
 const tauri = typeof window === "undefined" ? undefined : window.__TAURI__;
