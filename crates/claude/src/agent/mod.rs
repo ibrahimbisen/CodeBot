@@ -598,6 +598,11 @@ impl ClaudeAgentClient {
 
     pub fn notify(&self) {}
 
+    pub fn thread_processes(&self) -> Vec<(String, u32)> {
+        let state = self.inner.lock();
+        state.threads.values().filter_map(|thread| Some((thread.id.clone(), thread.query.process_id()?))).collect()
+    }
+
     pub fn prompt_cache_ttl_ms(&self, thread_id: &str) -> Option<u64> {
         self.inner.lock().cache_ttls.get(thread_id).copied()
     }

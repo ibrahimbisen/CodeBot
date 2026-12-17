@@ -9,7 +9,7 @@
 //! prompt cache and compact window from `prompt_cache_ttl` and `claude_compact_window` at each process start. Not
 //! here: the provider state directory; the client's own default applies. The Chrome and user-setup switches
 //! come from `ProviderContext::claude_chrome` and `claude_user_setup`.
-use super::client::{ClientFailure, RuntimeClient, RuntimeEvent};
+use super::client::{ClientFailure, ClientProcess, RuntimeClient, RuntimeEvent};
 use super::{McpServerSource, ProviderContext, cli, drivers};
 use async_trait::async_trait;
 use codebot_claude::agent::{AgentEvent, ClaudeAgentClient, ClaudeCli, ClaudeFailure, ClaudeHost, CliSource};
@@ -196,6 +196,10 @@ impl RuntimeClient for ClaudeRuntimeClient {
             structured_output: codebot_claude::agent::STRUCTURED_OUTPUT,
             ..Capabilities::default()
         }
+    }
+
+    fn processes(&self) -> Vec<ClientProcess> {
+        ClientProcess::of_threads(self.client.thread_processes())
     }
 
     fn running(&self) -> bool {

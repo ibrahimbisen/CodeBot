@@ -106,6 +106,10 @@ impl AcpClient {
         (AcpClient { inner: Arc::new(Inner { config, cause_line, state: Mutex::new(State::default()), events }) }, rx)
     }
 
+    pub fn pid(&self) -> Option<u32> {
+        self.inner.state.lock().unwrap().session.as_ref().and_then(|session| session.process.as_ref()).and_then(|process| process.pid)
+    }
+
     pub fn running(&self) -> bool {
         self.inner.state.lock().unwrap().session.as_ref().is_some_and(|session| !session.peer.is_closed())
     }

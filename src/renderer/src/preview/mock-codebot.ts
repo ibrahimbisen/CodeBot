@@ -273,6 +273,7 @@ import { createMockLeftover } from "./mock-leftover";
 import { createMockLivePageShares } from "./mock-live-page-shares";
 import { createMockLivePages, type MockLivePagesOptions } from "./mock-live-pages";
 import { createMockLocalModelServers } from "./mock-local-model-servers";
+import { createMockMemoryUsage } from "./mock-memory-usage";
 import { createMockMessaging } from "./mock-messaging";
 import { createMockOnePasswordConnector } from "./mock-onepassword-connector";
 import { createMockPasswordManagers } from "./mock-password-managers";
@@ -4144,6 +4145,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     hostBorrow: createMockHostBorrow(),
     velm: createMockVelm(),
     terminal: createMockTerminal(),
+    ...createMockMemoryUsage(),
     ...createMockDevServers(),
     ...createMockClaudeSettings(),
   };

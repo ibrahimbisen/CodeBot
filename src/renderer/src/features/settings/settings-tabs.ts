@@ -6,6 +6,7 @@ import {
   CircleArrowDown,
   Cloud,
   Keyboard,
+  MemoryStick,
   Mic,
   MousePointer2,
   Palette,
@@ -35,6 +36,7 @@ export type SettingsTab =
   | "profile"
   | "cloud-sync"
   | "mobile-connect"
+  | "memory"
   | "updates"
   | "advanced-features"
   | "claude-code"
@@ -268,6 +270,17 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     rows: [{ titleKey: "computerUse.permissions.title", descriptionKey: "computerUse.permissions.description" }],
   },
   {
+    value: "memory",
+    titleKey: "memoryUsage.title",
+    descriptionKey: "memoryUsage.description",
+    icon: MemoryStick,
+    group: "settings.sections.group.thisComputer",
+    rows: [
+      { titleKey: "memoryUsage.parts.title", descriptionKey: "memoryUsage.parts.leakRule" },
+      { titleKey: "memoryUsage.history.title", descriptionKey: "memoryUsage.history.description" },
+    ],
+  },
+  {
     value: "updates",
     titleKey: "settings.tab.updates.title",
     descriptionKey: "settings.tab.updates.description",
@@ -310,6 +323,7 @@ export function settingsTabShown(
   },
 ): boolean {
   if (tab === "velm") return window.velm === true;
+  if (tab === "memory") return window.platform !== undefined && !window.chatWindow;
   if (tab === "claude-code") return !window.chatWindow;
   // The Computer Use driver ships for macOS only: on Windows and Linux the tab could only say "driver missing".
   if (tab === "computer-use") return window.advanced?.computerUse === true && window.platform === "darwin";

@@ -108,6 +108,10 @@ impl Query {
         self.stderr.lock().map(|text| text.clone()).unwrap_or_default()
     }
 
+    pub fn process_id(&self) -> Option<u32> {
+        self.started.borrow().as_ref()?.as_ref().ok()?.process().pid()
+    }
+
     async fn session(&self) -> Result<Arc<ClaudeSession>, String> {
         let mut started = self.started.clone();
         let value = started.wait_for(Option::is_some).await.map_err(|_| "Claude query closed.".to_string())?;

@@ -47,6 +47,7 @@ secret-service = { version = "5", features = ["rt-tokio-crypto-rust"], optional 
 zbus = { version = "5", default-features = false, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 keyring = { version = "3", features = ["apple-native"] }
 # Notification clicks: the `UNUserNotificationCenter` delegate (notify_click.rs). Pinned to the versions of Cargo.lock.
 objc2 = "0.6"
