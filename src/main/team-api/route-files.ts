@@ -7,12 +7,14 @@ import { canAdministerServer } from "@codebot/contracts/ipc";
 import { TEAM_API_ROUTES, WORKSPACE_FILE_EXACT_PATH_QUERY } from "@codebot/contracts/team-api-routes";
 import { sourceText } from "@codebot/i18n/source";
 import { Deferred, Effect } from "effect";
+import type { ChannelService } from "../../backend/channel-service";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import { remoteCall } from "../remote-service-effects";
 import type { TeamApiAgents, TeamApiAttachmentPreviews, TeamApiMailbox } from "./dependencies";
 import { HttpError } from "./http-error";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
 import { pathIdentifier, readBinary } from "./request-helpers";
+import { seesChannel } from "./route-channels";
 import { rethrowWorkspacePathError } from "./route-workspace-directory";
 
 const ATTACHMENT_UPLOAD_SLOTS = 2;
@@ -65,12 +67,34 @@ export interface FileRouteDependencies {
   >;
   mailbox: TeamApiMailbox;
   attachmentPreviews?: TeamApiAttachmentPreviews | undefined;
+  channels: Pick<ChannelService, "store"> | undefined;
+  hiddenAgentIds: ReadonlySet<string>;
+}
+
+/**
+ * A file that belongs only to chats that the member cannot see answers as a file that does not exist. A draft, and a
+ * file with no agent and no channel, stays open.
+ */
+function requireVisibleAttachment(
+  { member }: TeamApiRequestContext,
+  { mailbox, channels, hiddenAgentIds }: Pick<FileRouteDependencies, "mailbox" | "channels" | "hiddenAgentIds">,
+  attachmentId: string,
+): void {
+  if (canAdministerServer(member.role) || hiddenAgentIds.size === 0) return;
+  const owners = mailbox.attachmentOwners(attachmentId);
+  if (owners.agentIds.length === 0 && owners.channelIds.length === 0) return;
+  if (owners.agentIds.some((agentId) => !hiddenAgentIds.has(agentId))) return;
+  const visibleChannel = (channelId: string) =>
+    !channels?.store.exists(channelId) || seesChannel(channels.store.get(channelId).members, hiddenAgentIds);
+  if (owners.channelIds.some(visibleChannel)) return;
+  throw new HttpError(404, sourceText("error.team.attachmentNotFound"));
 }
 
 export async function routeFiles(
   context: TeamApiRequestContext,
-  { agents, mailbox, attachmentPreviews }: FileRouteDependencies,
+  dependencies: FileRouteDependencies,
 ): Promise<RouteOutcome> {
+  const { agents, mailbox, attachmentPreviews } = dependencies;
   const { method, url, request, response, member, json, empty } = context;
 
   if (method === "POST" && url.pathname === TEAM_API_ROUTES.attachments) {
@@ -101,6 +125,7 @@ export async function routeFiles(
       return empty(204);
     }
     if (method === "GET") {
+      requireVisibleAttachment(context, dependencies, attachmentId);
       const attachment = await runCauseEffect(mailbox.resolveAttachment(attachmentId));
       if (!attachment) throw new HttpError(404, sourceText("error.team.attachmentNotFound"));
       return sendFile(response, attachment.path, null, (size) => ({
@@ -113,6 +138,7 @@ export async function routeFiles(
   const previewMatch = url.pathname.match(/^\/v1\/attachments\/([^/]+)\/preview$/);
   if (previewMatch && method === "GET" && attachmentPreviews) {
     const attachmentId = pathIdentifier(previewMatch[1], "attachmentId");
+    requireVisibleAttachment(context, dependencies, attachmentId);
     const attachment = await runCauseEffect(mailbox.resolveAttachment(attachmentId));
     if (!attachment) throw new HttpError(404, sourceText("error.team.attachmentNotFound"));
     if (!attachment.mimeType.startsWith("image/")) throw new HttpError(415, "The attachment is not an image.");

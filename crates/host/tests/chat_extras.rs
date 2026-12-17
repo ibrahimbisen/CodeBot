@@ -108,6 +108,12 @@ impl TeamAgentApi for Chat {
     fn resolve_attachment(&self, _: String) -> BoxFuture<'_, Result<Option<Value>, ServiceFailure>> {
         Box::pin(async { Ok(None) })
     }
+    fn attachment_owners(
+        &self,
+        _: String,
+    ) -> BoxFuture<'_, Result<codebot_host::api_routes::agents::AttachmentOwners, ServiceFailure>> {
+        Box::pin(async { Ok(Default::default()) })
+    }
     fn accept_with_phone(&self, _: Value, _: bool, _: Value) -> BoxFuture<'_, Result<(), ServiceFailure>> {
         Box::pin(async { Ok(()) })
     }

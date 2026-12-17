@@ -43,7 +43,7 @@ import {
 } from "@codebot/contracts/team-protocol/browser-user-control-v1";
 import { sourceText } from "@codebot/i18n/source";
 import { runCauseEffect } from "../../backend/effect-boundary";
-import type { TeamApiBrowser, TeamApiBrowserView } from "./dependencies";
+import type { TeamApiAgents, TeamApiBrowser, TeamApiBrowserView } from "./dependencies";
 import { HttpError } from "./http-error";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
 import { nullableString, parseBrowserBounds, pathIdentifier, readJson, stringField } from "./request-helpers";
@@ -52,6 +52,7 @@ export interface BrowserRouteDependencies {
   browser: TeamApiBrowser;
   browserView?: TeamApiBrowserView | undefined;
   blockedAgentIds: () => ReadonlySet<string>;
+  agents: Pick<TeamApiAgents, "listAgents">;
 }
 
 export function hiddenTabTest(
@@ -84,7 +85,7 @@ export function visibleControlState(
 
 export async function routeBrowser(
   context: TeamApiRequestContext,
-  { browser, browserView, blockedAgentIds: readBlockedAgentIds }: BrowserRouteDependencies,
+  { browser, browserView, blockedAgentIds: readBlockedAgentIds, agents }: BrowserRouteDependencies,
 ): Promise<RouteOutcome> {
   const { method, url, request, member, sessionId, capabilities, json, empty } = context;
   let blocked: ReadonlySet<string> | undefined;
@@ -97,6 +98,14 @@ export async function routeBrowser(
     const id = stringField(body, "tabId");
     if (hidden(id)) throw new HttpError(404, sourceText("error.backend.browserTabNotFound"));
     return id;
+  };
+
+  // A member opens a tab for a chat that they can see. With an agent (checked before), only the chat of a hidden agent
+  // is refused. Without one, the chat must be of an agent or a tab that the member sees.
+  const mayOwnThread = (threadId: string, ownerAgentId: string | null) => {
+    const owner = agents.listAgents().find((agent) => agent.threadId === threadId);
+    if (owner) return !blockedAgentIds().has(owner.id);
+    return ownerAgentId !== null || browser.listTabs().some((tab) => tab.ownerThreadId === threadId && !hidden(tab.id));
   };
 
   if (method === "GET" && url.pathname === TEAM_API_ROUTES.browser.tabs) {
@@ -121,15 +130,13 @@ export async function routeBrowser(
     const ownerAgentId = nullableString(body, "ownerAgentId");
     if (ownerAgentId !== null && blockedAgentIds().has(ownerAgentId))
       throw new HttpError(404, sourceText("error.team.agentNotFound"));
+    const ownerThreadId = nullableString(body, "ownerThreadId");
+    if (ownerThreadId !== null && !canAdministerServer(member.role) && !mayOwnThread(ownerThreadId, ownerAgentId))
+      throw new HttpError(404, sourceText("error.team.agentNotFound"));
     return json(
       201,
       await runCauseEffect(
-        browser.open(
-          stringField(body, "url", false, INPUT_LIMITS.browserUrl),
-          nullableString(body, "ownerThreadId"),
-          ownerAgentId,
-          focus,
-        ),
+        browser.open(stringField(body, "url", false, INPUT_LIMITS.browserUrl), ownerThreadId, ownerAgentId, focus),
       ),
     );
   }

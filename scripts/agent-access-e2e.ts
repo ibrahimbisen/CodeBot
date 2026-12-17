@@ -6,8 +6,11 @@ import { join, resolve } from "node:path";
 import {
   type AgentAccessChange,
   type AgentAccessSnapshot,
+  type BrowserTab,
+  type ChannelBrowser,
   decodeAgentAccessSnapshot,
   decodeServerAuditLog,
+  type ProjectSummary,
   type ServerAuditLog,
 } from "@codebot/contracts/ipc";
 import { TEAM_API_ROUTES } from "@codebot/contracts/team-api-routes";
@@ -24,8 +27,11 @@ import {
   agentAccessEvent,
 } from "@codebot/contracts/team-protocol/agent-access-v1";
 import { AGENT_MEMORY_INCLUSION_ROUTE } from "@codebot/contracts/team-protocol/agent-memories-v1";
+import { BROWSER_PROFILES_ROUTES } from "@codebot/contracts/team-protocol/browser-profiles-v1";
+import { CHANNEL_ROUTES } from "@codebot/contracts/team-protocol/channels-v1";
 import { CHAT_COLORS_ROUTES } from "@codebot/contracts/team-protocol/chat-colors-v1";
 import { teamCapabilitiesForProtocol } from "@codebot/contracts/team-protocol/current";
+import { EXPLORER_CAPABILITY, EXPLORER_ROUTES } from "@codebot/contracts/team-protocol/explorer-v1";
 import {
   SERVER_AUDIT_CAPABILITY,
   SERVER_AUDIT_CODECS,
@@ -34,21 +40,26 @@ import {
 import { STORAGE_ROUTES } from "@codebot/contracts/team-protocol/storage-v1";
 import { TEAM_PROTOCOL_V7 } from "@codebot/contracts/team-protocol/v7";
 import { TEAM_PROTOCOL_V9 } from "@codebot/contracts/team-protocol/v9";
+import { TEAM_PROTOCOL_V10 } from "@codebot/contracts/team-protocol/v10";
 import { sourceText } from "@codebot/i18n/source";
 import { plugin } from "bun";
 import { Effect } from "effect";
 import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
 import { AgentService } from "../src/backend/agent-service";
 import { AgentStore } from "../src/backend/agent-store";
+import { BrowserProfileStore } from "../src/backend/browser-profiles/browser-profile-store";
+import { BrowserProxyStore } from "../src/backend/browser-profiles/browser-proxy-store";
 import { CodeBotDatabase } from "../src/backend/codebot-database";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MailboxStore } from "../src/backend/mailbox-store";
+import type { ProjectOperations } from "../src/backend/projects/project-operations";
 import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
 import { StorageUsageScanner, StorageUsageService } from "../src/backend/storage-usage";
 import type { TeamApiBrowser } from "../src/main/team-api/dependencies";
 
 const OUT = resolve(import.meta.dirname, "../.codebot-build/agent-access-e2e");
 const HOST_VERSION = "0.0.0-e2e";
+const ADMIN = { username: "admin-user", password: "admin-password-123" };
 const OWNER = { username: "owner-user", password: "owner-password-123" };
 const MEMBER = { username: "member-user", password: "member-password-123" };
 const STEP_DEADLINE_MS = 30_000;
@@ -87,6 +98,8 @@ const { SERVER_AUDIT_FILE, ServerAuditStore, memberAuditName, serverAuditNames }
   "../src/main/server-audit-store"
 );
 const { TeamStore } = await import("../src/main/team-store");
+const { createBrowserProfileService } = await import("../src/main/browser-profile-service");
+const { createExplorerService } = await import("../src/main/explorer/explorer-service");
 
 interface Step {
   name: string;
@@ -165,10 +178,44 @@ const agentBrowser: AgentBrowserHost = {
   unshareThread: () => undefined,
   agentTab: () => null,
 };
+let browserTabs: BrowserTab[] = [];
+let projects: ProjectSummary[] = [];
+const notUsed = (): never => {
+  throw new Error("Not used by this check.");
+};
+const projectOperations: ProjectOperations = {
+  list: () => projects,
+  find: notUsed,
+  get: unused,
+  create: unused,
+  update: unused,
+  setProviderUse: unused,
+  archive: unused,
+  restore: unused,
+  delete: unused,
+  checkFolder: unused,
+  addFolder: unused,
+  removeFolder: unused,
+  createAgent: unused,
+  updateAgent: unused,
+  addAgent: unused,
+  setAgentWorkspace: unused,
+  removeAgent: unused,
+  listChats: notUsed,
+  getChat: notUsed,
+  searchChats: notUsed,
+  startChat: unused,
+  setChatArchived: unused,
+  setChatPinned: notUsed,
+  setChatRuntime: unused,
+  listActivity: () => [],
+  subscribe: () => () => {},
+};
 const teamBrowser: TeamApiBrowser = {
-  listTabs: () => [],
+  listTabs: () => browserTabs,
   getControlState: () => ({ sessions: [] }),
-  open: unused,
+  open: (url, ownerThreadId = null, ownerAgentId = null) =>
+    Effect.succeed({ id: "tab-new", title: "", url, loading: false, ownerThreadId, ownerAgentId }),
   activate: unused,
   navigate: unused,
   reload: unused,
@@ -200,6 +247,7 @@ const home = join(root, "home");
 
 interface Host {
   database: CodeBotDatabase;
+  agentStore: AgentStore;
   agents: AgentService;
   mailbox: MailboxStore;
   storage: StorageUsageService;
@@ -259,9 +307,33 @@ async function startHost(): Promise<Host> {
     agentAccess: access,
     serverAudit: audit,
     storage,
+    channels: agents.channels,
+    projects: projectOperations,
+    explorer: createExplorerService({
+      folders: ({ agentId }) => agents.listAgents().flatMap((agent) => (agent.id === agentId ? [userData] : [])),
+      trash: async () => undefined,
+      reveal: () => undefined,
+    }),
+    attachmentPreviews: { file: () => Effect.succeed(null) },
+    browserProfiles: createBrowserProfileService({
+      store: new BrowserProfileStore(database),
+      proxies: new BrowserProxyStore(database),
+      cipher: { canPersist: () => true, encrypt: (value) => Buffer.from(value, "utf8") },
+      agents,
+      browser: {
+        tabIdsInSession: () => [],
+        listTabSessions: () =>
+          browserTabs.map((tab) => ({ tabId: tab.id, tabSession: { kind: "agent", key: tab.id } })),
+        close: unused,
+        clearTabSession: unused,
+        proxyFailure: () => null,
+        forgetProxyFailure: () => undefined,
+        releaseProfileProxy: unused,
+      },
+    }),
   });
   const port = await Effect.runPromise(server.start());
-  return { database, agents, mailbox, storage, server, team, access, audit, port };
+  return { database, agentStore, agents, mailbox, storage, server, team, access, audit, port };
 }
 
 async function stopHost(): Promise<void> {
@@ -374,21 +446,65 @@ async function listedIds(token: string): Promise<string[]> {
   return listed.body.map((agent) => text(record(agent, "agent").id, "agent id")).sort();
 }
 
-async function sendFile(agentId: string, name: string): Promise<string> {
-  const { mailbox } = current();
+async function prepareFile(name: string): Promise<string> {
   const [draft] = await runCauseEffect(
-    mailbox.prepareImportedAttachments([], [{ name, mimeType: "text/plain", bytes: Buffer.from(name) }]),
+    current().mailbox.prepareImportedAttachments([], [{ name, mimeType: "text/plain", bytes: Buffer.from(name) }]),
   );
   assert.ok(draft, "The file was not prepared.");
+  return draft.id;
+}
+
+async function sendFile(agentId: string, name: string, channelId?: string): Promise<string> {
+  const { mailbox } = current();
+  const draftId = await prepareFile(name);
   const receipt = await runCauseEffect(
-    mailbox.enqueue({ sender: { kind: "user" }, recipientAgentIds: [agentId], text: name, draftIds: [draft.id] }),
+    mailbox.enqueue({
+      sender: { kind: "user" },
+      recipientAgentIds: [agentId],
+      text: name,
+      draftIds: [draftId],
+      ...(channelId === undefined ? {} : { channelId }),
+    }),
   );
   for (const delivery of receipt.deliveries) {
     await runCauseEffect(mailbox.markStarting(delivery.id));
     await runCauseEffect(mailbox.markRunning(delivery.id, `turn-${delivery.id}`));
     await runCauseEffect(mailbox.markTerminal(delivery.id, "completed"));
   }
-  return draft.id;
+  // The sent file has its own id, not the id of the draft.
+  const sent = mailbox.listStoredFiles().find((file) => file.attachment.name === name);
+  assert.ok(sent, "The sent file is not stored.");
+  return sent.attachment.id;
+}
+
+/** The status of one request for the owner, an admin and the member, in this order. */
+async function statuses(
+  tokens: readonly string[],
+  method: string,
+  path: string,
+  body?: unknown,
+  peer: { protocol: number; capabilities: readonly string[] } = {
+    protocol: TEAM_PROTOCOL_V9,
+    capabilities: teamCapabilitiesForProtocol(TEAM_PROTOCOL_V9),
+  },
+): Promise<number[]> {
+  const result: number[] = [];
+  for (const token of tokens) {
+    const response = await fetch(`http://127.0.0.1:${current().port}${path}`, {
+      method,
+      headers: {
+        [TEAM_PROTOCOL_VERSION_HEADER]: String(peer.protocol),
+        [TEAM_APP_VERSION_HEADER]: HOST_VERSION,
+        [TEAM_CAPABILITIES_HEADER]: peer.capabilities.join(","),
+        Authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? null : JSON.stringify(body),
+    });
+    await response.arrayBuffer();
+    result.push(response.status);
+  }
+  return result;
 }
 
 async function readStorage(token: string, body: JsonObject): Promise<{ status: number; body: JsonObject }> {
@@ -590,14 +706,223 @@ try {
     };
   });
 
+  const adminToken = await step(
+    "setup: an admin joins",
+    async () => {
+      const invite = await runCauseEffect(current().team.createInvite("admin"));
+      const joined = await call("POST", TEAM_API_ROUTES.join.server, { body: { inviteToken: invite.token, ...ADMIN } });
+      assert.equal(joined.status, 201, `Join returned ${joined.status}.`);
+      return login(ADMIN);
+    },
+    () => "joined",
+  );
+  const everyone = [ownerToken, adminToken, setup.memberToken];
+
+  await step("none: a file that only a closed chat has answers as an unknown file", async () => {
+    const { channels } = current().agents;
+    const channel = async (id: string, agentIds: string[]) => {
+      const draft = {
+        name: id,
+        title: "",
+        instructions: "",
+        members: agentIds.map((agentId) => ({ agentId })),
+        leadAgentId: null,
+      };
+      await runCauseEffect(
+        channels.command(
+          { type: "save", operationId: `save-${id}`, channelId: id, draft },
+          { id: "owner", name: "Owner" },
+        ),
+      );
+      return id;
+    };
+    const closedChannel = await channel("channel-closed", [finance]);
+    const openChannel = await channel("channel-open", [finance, ops]);
+    const files = {
+      closed: await sendFile(finance, "closed-chat.txt"),
+      chat: await sendFile(legal, "chat-agent.txt"),
+      view: await sendFile(ops, "view-agent.txt"),
+      draft: await prepareFile("draft.txt"),
+      closedChannel: await sendFile(finance, "closed-channel.txt", closedChannel),
+      openChannel: await sendFile(finance, "open-channel.txt", openChannel),
+    };
+    const route = (id: string) => `/v1/attachments/${id}`;
+    const got: Record<string, number[]> = {};
+    for (const [name, id] of Object.entries({ ...files, unknown: "unknown-file" }))
+      got[name] = await statuses(everyone, "GET", route(id));
+    assert.deepEqual(got, {
+      closed: [200, 200, 404],
+      chat: [200, 200, 200],
+      view: [200, 200, 200],
+      draft: [200, 200, 200],
+      closedChannel: [200, 200, 404],
+      openChannel: [200, 200, 200],
+      unknown: [404, 404, 404],
+    });
+    // 415: the file is text, so it has no picture preview.
+    assert.deepEqual(await statuses(everyone, "GET", `${route(files.closed)}/preview`), [415, 415, 404]);
+    assert.deepEqual(await statuses(everyone, "GET", `${route(files.chat)}/preview`), [415, 415, 415]);
+    assert.deepEqual(await statuses([setup.memberToken], "DELETE", route(files.draft)), [204]);
+    return got;
+  });
+
+  await step("channel: the browser goes only to an agent with the chat level", async () => {
+    const { channels } = current().agents;
+    const channelId = "channel-browser";
+    const everyMember = [legal, finance, ops, general];
+    let operation = 0;
+    const draft = (browser: ChannelBrowser | undefined, agentIds = everyMember) => ({
+      name: "Browser",
+      title: "",
+      instructions: "",
+      members: agentIds.map((agentId) => ({ agentId })),
+      leadAgentId: null,
+      ...(browser === undefined ? {} : { browser }),
+    });
+    const ownerSaves = (browser: ChannelBrowser) =>
+      runCauseEffect(
+        channels.command(
+          { type: "save", operationId: `browser-${++operation}`, channelId, draft: draft(browser) },
+          { id: "owner", name: "Owner" },
+        ),
+      );
+    const only = (agentId: string): ChannelBrowser => ({ kind: "member", agentId });
+    const memberSaves = async (browser: ChannelBrowser | undefined, agentIds?: string[]) => {
+      const response = await call("POST", CHANNEL_ROUTES.command, {
+        token: setup.memberToken,
+        body: { type: "save", operationId: `browser-${++operation}`, channelId, draft: draft(browser, agentIds) },
+        protocol: TEAM_PROTOCOL_V9,
+      });
+      return { status: response.status, body: refusal(response.body), stored: channels.store.get(channelId).browser };
+    };
+    const everybody: ChannelBrowser = { kind: "members" };
+    const none: ChannelBrowser = { kind: "none" };
+    for (const [agentId, status, stored] of [
+      [finance, 404, everybody],
+      [ops, 403, everybody],
+      [legal, 200, only(legal)],
+      [general, 200, only(general)],
+    ] as const) {
+      await ownerSaves(everybody);
+      const saved = await memberSaves(only(agentId));
+      assert.deepEqual({ status: saved.status, stored: saved.stored }, { status, stored }, saved.body);
+    }
+    // An admin and the owner choose any agent.
+    for (const token of [ownerToken, adminToken]) {
+      await ownerSaves(everybody);
+      const body = { type: "save", operationId: `browser-${++operation}`, channelId, draft: draft(only(finance)) };
+      assert.deepEqual(await statuses([token], "POST", CHANNEL_ROUTES.command, body), [200]);
+    }
+    // The choice of somebody else does not stop an ordinary save.
+    await ownerSaves(only(ops));
+    const kept = await memberSaves(only(ops));
+    assert.deepEqual([kept.status, kept.stored], [200, only(ops)], kept.body);
+    // The access to the chosen agent is gone: the channel stays readable, and a save keeps the choice.
+    await ownerSaves(only(finance));
+    const listed = await call("GET", CHANNEL_ROUTES.list, { token: setup.memberToken, protocol: TEAM_PROTOCOL_V9 });
+    assert.equal(listed.status, 200, refusal(listed.body));
+    assert.ok(Array.isArray(listed.body));
+    const row = listed.body.map((item) => record(item, "channel")).find((item) => item.id === channelId);
+    assert.deepEqual(row?.browser, none);
+    const back = await memberSaves(none, [legal, ops, general]);
+    assert.deepEqual([back.status, back.stored], [200, only(finance)], back.body);
+    assert.ok(!back.body.includes(finance), "The answer names the closed agent.");
+    const unnamed = await memberSaves(undefined, [legal, ops, general]);
+    assert.deepEqual([unnamed.status, unnamed.stored], [200, only(finance)], unnamed.body);
+    const own = await memberSaves(only(legal), [legal, ops, general]);
+    assert.deepEqual([own.status, own.stored], [200, only(legal)], own.body);
+  });
+
+  const agentThread = (agentId: string) => current().agentStore.ensureThreadIdNow(agentId);
+
+  await step("none: the tab profiles leave out the tabs of the closed agent", async () => {
+    const tab = (id: string, ownerAgentId: string): BrowserTab => ({
+      id,
+      title: id,
+      url: "https://example.test/",
+      loading: false,
+      ownerThreadId: `task-${id}`,
+      ownerAgentId,
+    });
+    browserTabs = [tab("tab-closed", finance), tab("tab-open", general)];
+    const seen: string[][] = [];
+    for (const token of everyone) {
+      const listed = await call("POST", BROWSER_PROFILES_ROUTES.tabs, { token, body: {}, protocol: TEAM_PROTOCOL_V9 });
+      assert.equal(listed.status, 200, refusal(listed.body));
+      const { tabs } = record(listed.body, "tab profiles");
+      assert.ok(Array.isArray(tabs));
+      seen.push(tabs.map((item) => text(record(item, "tab").tabId, "tab id")));
+    }
+    assert.deepEqual(seen, [["tab-closed", "tab-open"], ["tab-closed", "tab-open"], ["tab-open"]]);
+    return seen;
+  });
+
+  await step("none: a tab opens only for a chat that the member sees", async () => {
+    const open = (ownerThreadId: string | null, ownerBotId: string | null) =>
+      statuses(everyone, "POST", TEAM_API_ROUTES.browser.open, {
+        url: "https://example.test/",
+        ownerThreadId,
+        ownerBotId,
+      });
+    const opened = [201, 201, 201];
+    const closed = [201, 201, 404];
+    assert.deepEqual(await open(null, null), opened);
+    assert.deepEqual(await open(agentThread(general), general), opened);
+    assert.deepEqual(await open(agentThread(general), null), opened);
+    assert.deepEqual(await open("task-other", general), opened);
+    assert.deepEqual(await open("task-tab-open", null), opened);
+    assert.deepEqual(await open(agentThread(finance), null), closed);
+    assert.deepEqual(await open(agentThread(finance), general), closed);
+    assert.deepEqual(await open("task-tab-closed", null), closed);
+    assert.deepEqual(await open("unknown", null), closed);
+    browserTabs = [];
+  });
+
+  await step("none: the Explorer checks the agent whose files it uses", async () => {
+    const now = new Date().toISOString();
+    projects = [
+      {
+        id: "project-e2e",
+        name: "Project",
+        color: null,
+        mainFolder: userData,
+        additionalFolders: [],
+        accessLevel: "normal",
+        defaultRuntime: null,
+        replyRule: null,
+        instructions: "",
+        agentIds: [general],
+        ownerId: setup.memberId,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+      },
+    ];
+    const post = (path: string, input: unknown) =>
+      statuses(everyone, "POST", path, { input }, { protocol: TEAM_PROTOCOL_V10, capabilities: [EXPLORER_CAPABILITY] });
+    const own = [200, 200, 200];
+    const closed = [200, 200, 403];
+    assert.deepEqual(await post(EXPLORER_ROUTES.roots, { agentId: general }), own);
+    assert.deepEqual(await post(EXPLORER_ROUTES.roots, { agentId: finance, scope: { agentId: general } }), closed);
+    assert.deepEqual(await post(EXPLORER_ROUTES.list, { scope: { agentId: general }, path: userData }), own);
+    assert.deepEqual(await post(EXPLORER_ROUTES.list, { scope: { agentId: finance }, path: userData }), closed);
+    assert.deepEqual(
+      await post(EXPLORER_ROUTES.list, { agentId: general, scope: { agentId: finance }, path: userData }),
+      closed,
+    );
+    projects = [];
+  });
+
   await step("view: a write is refused with 403, and reading the conversation works", async () => {
+    const queued = () => current().agents.listQueue(ops).deliveries.length;
+    const before = queued();
     const sent = await call("POST", TEAM_API_ROUTES.agent.messages(ops), {
       token: setup.memberToken,
       body: { text: "Hello" },
     });
     assert.equal(sent.status, 403, `A message to a view agent returned ${sent.status}.`);
     assert.ok(refusal(sent.body).includes(sourceText("error.team.agentViewOnly")), refusal(sent.body));
-    assert.equal(current().agents.listQueue(ops).deliveries.length, 0, "A refused message was queued.");
+    assert.equal(queued(), before, "A refused message was queued.");
     const read = await call("GET", TEAM_API_ROUTES.agent.conversation(ops), { token: setup.memberToken });
     assert.equal(read.status, 200, `Reading a view agent returned ${read.status}.`);
     return { send: sent.status, read: read.status };

@@ -32,6 +32,12 @@ function withBrowser(projected: TeamProtocolV2Json, source: unknown): TeamProtoc
   return { ...projected, ...browser(source) };
 }
 
+/** The view of a member empties the choice of an agent that the member cannot see: that reads as no browser. */
+function withAnswerBrowser(projected: TeamProtocolV2Json, source: unknown): TeamProtocolV2Json {
+  const hidden = isDynamicRecord(source) && source.browser === null;
+  return withBrowser(projected, hidden ? { browser: { kind: "none" } } : source);
+}
+
 function pathname(path: string): string {
   return new URL(path, "http://codebot.invalid").pathname;
 }
@@ -49,11 +55,11 @@ export function withChannelDraftBrowser(
 
 export function withChannelBrowser(path: string, projected: TeamProtocolV2Json, source: unknown): TeamProtocolV2Json {
   const route = pathname(path);
-  if (route === CHANNEL_ROUTES.command) return withBrowser(projected, source);
+  if (route === CHANNEL_ROUTES.command) return withAnswerBrowser(projected, source);
   if (route === CHANNEL_ROUTES.read) {
     if (!isDynamicRecord(projected) || !isDynamicRecord(source)) return projected;
-    return { ...projected, channel: withBrowser(projected.channel ?? null, source.channel) };
+    return { ...projected, channel: withAnswerBrowser(projected.channel ?? null, source.channel) };
   }
   if (route !== CHANNEL_ROUTES.list || !Array.isArray(projected) || !Array.isArray(source)) return projected;
-  return projected.map((summary, index) => withBrowser(summary, source[index]));
+  return projected.map((summary, index) => withAnswerBrowser(summary, source[index]));
 }

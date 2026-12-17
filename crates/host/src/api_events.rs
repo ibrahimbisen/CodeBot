@@ -5,8 +5,7 @@
 //! - `team-direct-message` and `team-direct-typing` to the two members of a direct thread (`direct-messages`);
 //! - `host-appearance` and `chat-colors-changed` (members only) when the client declares those capabilities;
 //! - the client's events: `agent-event-scope` (capabilities, conversations), `team-direct-typing` and `team-typing`
-//!   (each with the 5 s timeout), `runtime-snapshot-request`. There is no agent access store in this host, so every
-//!   agent is open to typing (`agentLevel` is `"manage"` without `options.agentAccess`).
+//!   (each with the 5 s timeout; typing to an agent that the member cannot see is ignored), `runtime-snapshot-request`.
 //!
 //! Not served yet (no agent service in the host): the runtime snapshot, agent events, agent colors, host restart,
 //! browser and machine alert events. A refused or invalid client event closes the socket with 1003, as in TS.
@@ -545,6 +544,11 @@ impl Inner {
         });
     }
 
+    /// The member's level on the agent is not `none`.
+    pub(super) fn member_sees_agent(&self, member_id: &str, agent_id: &str) -> bool {
+        self.store.lock().member(member_id).is_some_and(|member| self.routes.agent_level(&member, agent_id) != "none")
+    }
+
     /// The `message` listener: one client event. `Err` closes the socket (the `catch` of TS).
     fn client_event(
         self: &Arc<Self>,
@@ -618,7 +622,8 @@ impl Inner {
                     return Err(());
                 }
                 // `agentLevel(member, agentId) !== "none"`: always open without `options.agentAccess`.
-                self.set_client_typing(id, if typing { target } else { None });
+                let target = target.filter(|agent_id| typing && self.member_sees_agent(member_id, agent_id));
+                self.set_client_typing(id, target);
                 Ok(())
             }
             _ => Err(()),

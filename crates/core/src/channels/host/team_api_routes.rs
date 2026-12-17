@@ -1004,6 +1004,20 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
         })
     }
 
+    fn attachment_owners(
+        &self,
+        id: String,
+    ) -> BoxFuture<'_, Result<codebot_host::api_routes::agents::AttachmentOwners, ServiceFailure>> {
+        Box::pin(async move {
+            let (agents, channels) = self
+                .host
+                .run(move |host| async move { host.mailbox().with(|mailbox| mailbox.attachment_owners(&id)) })
+                .await
+                .map_err(|error| ServiceFailure::Failed(error.message))?;
+            Ok(codebot_host::api_routes::agents::AttachmentOwners { agents, channels })
+        })
+    }
+
     fn accept_with_phone(
         &self,
         request_id: Value,

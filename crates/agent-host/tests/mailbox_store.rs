@@ -948,3 +948,44 @@ async fn the_rust_host_replays_the_typescript_agent_service_and_queue_channels()
     codebot_db::schema::set_test_now_millis(None);
     assert!(failures.is_empty(), "{} differences:\n{}", failures.len(), failures.iter().take(80).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+/// `attachmentOwners(id)`: the chats that have a file, for the access check of the Team API.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_owners_of_a_file_are_the_agents_and_channels_of_its_chats() {
+    let _clock = CLOCK.lock().await;
+    let temp = tempfile::tempdir().unwrap();
+    let user_data = temp.path().join("userData");
+    std::fs::create_dir_all(&user_data).unwrap();
+    let db = StoreDb::new(Arc::new(MainDb::new(None)), &user_data, APP_VERSION);
+    let mailbox = Mailbox::new(&user_data, &temp.path().join("shared"), db);
+    mailbox.initialize(Io::Spawn).await.unwrap();
+    let source = temp.path().join("note.txt");
+    std::fs::write(&source, "the file").unwrap();
+    let owners = |id: &str| mailbox.with(|store| store.attachment_owners(id));
+    let nobody = || (Vec::<String>::new(), Vec::<String>::new());
+    let mut ids = Vec::new();
+    for extra in [
+        json!({ "sender": { "kind": "user" }, "recipientAgentIds": ["a1", "a2"] }),
+        json!({ "sender": { "kind": "agent", "agentId": "a3" }, "recipientAgentIds": ["a1"] }),
+        json!({ "sender": { "kind": "user" }, "recipientAgentIds": ["a1"], "channelId": "c1" }),
+        json!({ "sender": { "kind": "agent", "agentId": "a3" }, "recipientAgentIds": ["a1"], "channelId": "c1" }),
+    ] {
+        let drafts = mailbox.prepare_attachments(vec![source.display().to_string()], Io::Spawn).await.unwrap();
+        let id = drafts[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(owners(&id), nobody(), "a draft has no chat");
+        let mut input = extra;
+        input["text"] = json!("See the file");
+        input["draftIds"] = json!([id]);
+        mailbox.enqueue(EnqueueInput::from_value(&input), Io::Spawn).await.unwrap();
+        // The sent file has its own id, not the id of the draft.
+        let stored = mailbox.with(|store| store.list_stored_files());
+        let sent = stored.iter().filter_map(|file| file["attachment"]["id"].as_str()).find(|id| !ids.iter().any(|known| known == id));
+        ids.push(sent.expect("the sent file").to_string());
+    }
+    let list = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    assert_eq!(owners(&ids[0]), (list(&["a1", "a2"]), list(&[])));
+    assert_eq!(owners(&ids[1]), (list(&["a3", "a1"]), list(&[])));
+    assert_eq!(owners(&ids[2]), (list(&[]), list(&["c1"])));
+    assert_eq!(owners(&ids[3]), (list(&["a3"]), list(&[])));
+    assert_eq!(owners("unknown"), nobody());
+}

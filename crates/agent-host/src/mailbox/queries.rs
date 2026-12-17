@@ -1846,6 +1846,37 @@ impl MailboxStore {
         records
     }
 
+    /// `attachmentOwners(id)`: the agents and the channels whose chats have the file. The file of a channel counts for
+    /// its sender and the channel; the agents that only received it there are reached through the channel.
+    pub fn attachment_owners(&self, id: &str) -> (Vec<String>, Vec<String>) {
+        let (mut agents, mut channels): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        let add = |list: &mut Vec<String>, id: &str| {
+            if !id.is_empty() && !list.iter().any(|known| known == id) {
+                list.push(id.to_string());
+            }
+        };
+        for message in self.state.messages.iter().filter(|message| message_files(message).iter().any(|file| s(file, "id") == id)) {
+            let sender = sender_agent(message);
+            if let Some(agent) = sender {
+                add(&mut agents, agent);
+            }
+            match message.get("channelId").and_then(Value::as_str) {
+                // The channel does not show the message of an agent that the member cannot see.
+                Some(channel) if sender.is_none() => add(&mut channels, channel),
+                Some(_) => {}
+                None => {
+                    for delivery in self.state.deliveries.iter().filter(|d| s(d, "messageId") == s(message, "id")) {
+                        add(&mut agents, s(delivery, "recipientAgentId"));
+                    }
+                }
+            }
+        }
+        for file in self.state.generated_attachments.iter().filter(|file| s(file, "id") == id) {
+            add(&mut agents, s(file, "ownerAgentId"));
+        }
+        (agents, channels)
+    }
+
     /// `listStoredFiles()`.
     pub fn list_stored_files(&self) -> Vec<Value> {
         let mut first_recipient: HashMap<&str, &str> = HashMap::new();

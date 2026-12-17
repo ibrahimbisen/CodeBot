@@ -379,9 +379,10 @@ fn claim(routes: &RouteServices, member_id: &str, detail: &Value) {
     }
 }
 
-/// `scopeAgentId(input)`: the agent of the scope itself (`isExplorerScope`), or of its `scope`.
-fn scope_agent_id(input: &Value) -> Option<&str> {
-    str_of(input, "agentId").or_else(|| input.get("scope").and_then(|scope| str_of(scope, "agentId")))
+/// `scopeAgentId(path, input)`: the agent whose files the operation uses. `roots` takes the scope itself; every other
+/// operation takes its `scope` field.
+fn scope_agent_id<'a>(channel: &str, input: &'a Value) -> Option<&'a str> {
+    if channel == "explorer:roots" { str_of(input, "agentId") } else { input.get("scope").and_then(|scope| str_of(scope, "agentId")) }
 }
 
 /// `routeExplorer`; `None` when no route matches.
@@ -398,7 +399,7 @@ pub async fn route_explorer(
     };
     let input = request.body()?.get("input").cloned().unwrap_or(Value::Null);
     if !can_administer_server(Some(request.member.role)) {
-        let agent_id = scope_agent_id(&input);
+        let agent_id = scope_agent_id(channel, &input);
         let projects = app.call("projects:list", Value::Null).await.map_err(failed)?;
         let own = agent_id.is_some()
             && projects.as_array().into_iter().flatten().any(|project| {

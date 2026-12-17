@@ -1,0 +1,609 @@
+//! The access checks of a member through the Team API of a real loopback socket. Each route that takes the id of an
+//! agent, a chat, a file, a tab or an approval answers the same for the owner, an admin and a member with access, and
+//! refuses a member without access (404 for an agent that the member cannot see, 403 for a level that is too low).
+#![allow(clippy::result_large_err)]
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use codebot_host::api_routes::ServiceFailure;
+use codebot_host::api_routes::agent_view::TeamAgents;
+use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
+use codebot_host::api_routes::app_calls::TeamAppCalls;
+use codebot_host::api_routes::browser::{StartedView, TabAction, TeamBrowser, ViewOptions};
+use codebot_host::api_server::LoopbackTeamApi;
+use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, TeamApi};
+use codebot_team::auth::TeamRole;
+use codebot_team::store::{SharedTeamStore, TeamStore};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+const PASSWORD: &str = "correct horse battery";
+/// Everyone sees this agent.
+const OPEN: &str = "agent-open";
+/// The level on this agent is different for each member.
+const CLOSED: &str = "agent-closed";
+
+type Answer<'a, T> = BoxFuture<'a, Result<T, ServiceFailure>>;
+
+fn agent(id: &str) -> Value {
+    json!({
+        "id": id, "provider": "codex", "name": id, "title": "", "description": "", "notifications": true,
+        "model": "gpt-5.1", "reasoningEffort": "high", "threadId": format!("thread-{id}"), "workspacePath": "/w",
+        "preview": "", "updatedAt": "2026-11-01T10:00:00.000Z", "avatarSeed": "seed:1", "avatarHue": 30, "avatarUrl": null
+    })
+}
+
+/// The level of each member on [`CLOSED`].
+#[derive(Default)]
+struct Agents {
+    levels: Mutex<HashMap<String, &'static str>>,
+}
+
+#[async_trait]
+impl TeamAgents for Agents {
+    async fn list_agents(&self) -> Vec<Value> {
+        vec![agent(OPEN), agent(CLOSED)]
+    }
+    fn has_access(&self) -> bool {
+        true
+    }
+    fn level(&self, member_id: &str, role: &str, agent_id: &str) -> String {
+        if role != "member" || agent_id == OPEN {
+            return "manage".into();
+        }
+        self.levels.lock().unwrap().get(member_id).copied().unwrap_or("none").into()
+    }
+}
+
+struct Chat {
+    file: String,
+    accepted: Mutex<Vec<Value>>,
+    /// The browser choice of the stored channel `channel-browser`, which has both agents.
+    browser_choice: Mutex<Value>,
+    /// The drafts of the saves that reached the channel service.
+    saved: Mutex<Vec<Value>>,
+}
+
+fn channel(browser: &Value) -> Value {
+    json!({
+        "id": "channel-browser", "name": "Team", "title": "", "instructions": "", "leadAgentId": null,
+        "members": [{ "agentId": OPEN }, { "agentId": CLOSED }], "browser": browser, "archived": false, "revision": 1,
+        "createdAt": "2026-11-01T10:00:00.000Z", "unreadCount": 0, "activeTasks": 0, "lastMessage": null
+    })
+}
+
+impl TeamAgentApi for Chat {
+    fn call<'a>(&'a self, _: &'a str, _: Value) -> Answer<'a, Value> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn call_as<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> Answer<'a, Value> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn channels<'a>(&'a self, op: &'a str, payload: Value, _: &'a Caller) -> Answer<'a, Value> {
+        let members = |ids: &[&str]| json!({ "members": ids.iter().map(|id| json!({ "agentId": id })).collect::<Vec<_>>() });
+        let answer = match (op, payload.as_str()) {
+            ("get", Some("channel-open")) => members(&[OPEN, CLOSED]),
+            ("get", Some("channel-closed")) => members(&[CLOSED]),
+            ("get", Some("channel-browser")) => channel(&self.browser_choice.lock().unwrap()),
+            ("list", _) => json!([channel(&self.browser_choice.lock().unwrap())]),
+            ("command", _) => {
+                let draft = payload["draft"].clone();
+                let stored = self.browser_choice.lock().unwrap().clone();
+                let mut changed = channel(draft.get("browser").unwrap_or(&stored));
+                changed["members"] = draft["members"].clone();
+                self.saved.lock().unwrap().push(draft);
+                changed
+            }
+            _ => Value::Null,
+        };
+        Box::pin(async move { Ok(answer) })
+    }
+    fn agent_for_request(&self, request_id: Value) -> BoxFuture<'_, Option<String>> {
+        let agent = match request_id.as_i64() {
+            Some(1) => Some(OPEN.to_string()),
+            Some(2) => Some(CLOSED.to_string()),
+            _ => None,
+        };
+        Box::pin(async move { agent })
+    }
+    fn prepare_attachment(&self, _: String, _: String, _: Vec<u8>) -> Answer<'_, Value> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn discard_attachment(&self, _: String) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn resolve_avatar(&self, _: String) -> BoxFuture<'_, Option<Value>> {
+        Box::pin(async { None })
+    }
+    fn resolve_attachment(&self, id: String) -> Answer<'_, Option<Value>> {
+        let found = id.starts_with("file-").then(|| json!({ "path": self.file, "mimeType": "text/plain", "name": "note.txt" }));
+        Box::pin(async move { Ok(found) })
+    }
+    fn attachment_owners(&self, id: String) -> Answer<'_, AttachmentOwners> {
+        let list = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let (agents, channels) = match id.as_str() {
+            "file-closed" => (list(&[CLOSED]), list(&[])),
+            "file-open" => (list(&[OPEN]), list(&[])),
+            "file-both" => (list(&[CLOSED, OPEN]), list(&[])),
+            "file-channel-open" => (list(&[]), list(&["channel-open"])),
+            "file-channel-closed" => (list(&[]), list(&["channel-closed"])),
+            _ => (list(&[]), list(&[])),
+        };
+        Box::pin(async move { Ok(AttachmentOwners { agents, channels }) })
+    }
+    fn accept_with_phone(&self, request_id: Value, _: bool, _: Value) -> Answer<'_, ()> {
+        self.accepted.lock().unwrap().push(request_id);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[derive(Default)]
+struct App {
+    projects: Mutex<Value>,
+    explored: Mutex<Vec<(String, Value)>>,
+}
+
+impl TeamAppCalls for App {
+    fn call<'a>(&'a self, channel: &'a str, payload: Value) -> Answer<'a, Value> {
+        let answer = match channel {
+            "agent:admin:list-browser-tab-profiles" => json!([
+                { "tabId": "tab-open", "name": "Work", "hue": 30 },
+                { "tabId": "tab-closed", "name": "Closed", "hue": 30 }
+            ]),
+            "projects:list" => self.projects.lock().unwrap().clone(),
+            _ => {
+                self.explored.lock().unwrap().push((channel.to_string(), payload));
+                json!({})
+            }
+        };
+        Box::pin(async move { Ok(answer) })
+    }
+    fn has(&self, _: &str) -> bool {
+        true
+    }
+    fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>> {
+        Box::pin(async { None })
+    }
+    fn project_call<'a>(&'a self, _: &'a str, _: Value, _: Option<String>, _: Option<Value>) -> Answer<'a, Value> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+}
+
+/// Two tabs: one of each agent.
+#[derive(Default)]
+struct Browser {
+    opened: Mutex<Vec<(Option<String>, Option<String>)>>,
+}
+
+impl TeamBrowser for Browser {
+    fn list_tabs(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async {
+            json!([
+                { "id": "tab-open", "ownerAgentId": OPEN, "ownerThreadId": "task-open" },
+                { "id": "tab-closed", "ownerAgentId": CLOSED, "ownerThreadId": "task-closed" }
+            ])
+        })
+    }
+    fn display_state(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async { Value::Null })
+    }
+    fn control_state(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async { json!({ "sessions": [] }) })
+    }
+    fn open(&self, _: String, thread: Option<String>, agent: Option<String>, _: bool) -> Answer<'_, Value> {
+        let tab = json!({
+            "id": "tab-new", "title": "", "url": "https://example.test/", "loading": false,
+            "ownerThreadId": thread, "ownerAgentId": agent
+        });
+        self.opened.lock().unwrap().push((thread, agent));
+        Box::pin(async move { Ok(tab) })
+    }
+    fn tab_action(&self, _: String, _: TabAction) -> Answer<'_, Value> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn start_view(&self, _: String, _: ViewOptions) -> Answer<'_, StartedView> {
+        Box::pin(async { Err(ServiceFailure::Failed("No view.".into())) })
+    }
+    fn view_context_menu(&self, _: u64, _: (f64, f64), _: (u32, u32)) -> Answer<'_, Value> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn take_user_control(&self, _: String) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn release_user_control(&self, _: String) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+    fn start_teach(&self, _: String) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn stop_teach(&self, _: String, _: bool) -> BoxFuture<'_, Value> {
+        Box::pin(async { json!([]) })
+    }
+    fn stop_loading(&self, _: String) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn answer_permission(&self, _: Value) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn answer_http_sign_in(&self, _: Value) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn import_sign_in(&self, _: String, _: Vec<Value>, _: Option<Value>) -> Answer<'_, (u64, u64)> {
+        Box::pin(async { Ok((0, 0)) })
+    }
+    fn set_visible(&self, _: Value) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn stop_view(&self, _: u64) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+    fn check_view_input(&self, _: &Value) -> bool {
+        false
+    }
+    fn view_input(&self, _: u64, _: Value, _: Option<(u32, u32)>) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn view_copy(&self, _: u64, _: usize) -> Answer<'_, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn view_dialog(&self, _: u64, _: String, _: bool) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// The people of the server: the owner, an admin, and three members with `chat`, `view` and no level on [`CLOSED`].
+const PEOPLE: [&str; 5] = ["owner", "admin", "chatter", "viewer", "outsider"];
+
+struct Setup {
+    api: LoopbackTeamApi,
+    port: u16,
+    tokens: HashMap<&'static str, String>,
+    ids: HashMap<&'static str, String>,
+    chat: Arc<Chat>,
+    app: Arc<App>,
+    browser: Arc<Browser>,
+    _folder: tempfile::TempDir,
+}
+
+/// The team file with [`PEOPLE`] signed in, with their session tokens and ids. The passwords take long to hash, so all
+/// tests use one file.
+fn team() -> &'static (String, HashMap<&'static str, String>, HashMap<&'static str, String>) {
+    static TEAM: OnceLock<(String, HashMap<&'static str, String>, HashMap<&'static str, String>)> = OnceLock::new();
+    TEAM.get_or_init(|| {
+        let folder = tempfile::tempdir().expect("a folder");
+        let team_file = folder.path().join("codebot-team-server-v2.json");
+        let mut store = TeamStore::open(&team_file);
+        store.initialize().expect("initialize");
+        store.configure("Test Server", "owner", PASSWORD).expect("configure");
+        // The store lets three people in at a time: each person joins and gets disabled, and the test file enables them all.
+        for name in &PEOPLE[1..] {
+            let role = if *name == "admin" { TeamRole::Admin } else { TeamRole::Member };
+            let invite = store.create_invite(role, None, false).expect("an invitation");
+            let joined = store.accept_invite(&invite.token, name, PASSWORD).expect("the person joins");
+            store.update_member(&joined.member.id, None, Some(true)).expect("disable");
+        }
+        drop(store);
+        let text = std::fs::read_to_string(&team_file).expect("the team file");
+        std::fs::write(&team_file, text.replace("\"disabled\":true", "\"disabled\":false").replace("\"disabled\": true", "\"disabled\": false"))
+            .expect("write the team file");
+        let mut store = TeamStore::open(&team_file);
+        store.initialize().expect("initialize again");
+        let (mut tokens, mut ids) = (HashMap::new(), HashMap::new());
+        for name in PEOPLE {
+            let signed = store.login(name, PASSWORD).expect("the person signs in");
+            tokens.insert(name, signed.session_token);
+            ids.insert(name, signed.member.id);
+        }
+        drop(store);
+        (std::fs::read_to_string(&team_file).expect("the team file"), tokens, ids)
+    })
+}
+
+async fn setup() -> Setup {
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join("note.txt");
+    std::fs::write(&file, "the file").expect("write the file");
+    let (text, tokens, ids) = tokio::task::spawn_blocking(team).await.expect("the team").clone();
+    let team_file = folder.path().join("codebot-team-server-v2.json");
+    std::fs::write(&team_file, text).expect("write the team file");
+    let mut store = TeamStore::open(&team_file);
+    store.initialize().expect("initialize");
+    let agents = Agents::default();
+    agents.levels.lock().unwrap().extend([(ids["chatter"].clone(), "chat"), (ids["viewer"].clone(), "view")]);
+    let api = LoopbackTeamApi::new(
+        SharedTeamStore::new(store),
+        Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+        Arc::new(NoBrowser),
+        None,
+        None,
+    );
+    let chat = Arc::new(Chat {
+        file: file.display().to_string(),
+        accepted: Mutex::default(),
+        browser_choice: Mutex::new(json!({ "kind": "members" })),
+        saved: Mutex::default(),
+    });
+    let app = Arc::new(App::default());
+    let browser = Arc::new(Browser::default());
+    let (set_chat, set_app, set_browser) = (Arc::clone(&chat), Arc::clone(&app), Arc::clone(&browser));
+    api.install_routes(move |routes| {
+        routes.set_agents(Arc::new(agents));
+        routes.set_chat_agents(set_chat);
+        routes.set_app(set_app);
+        routes.set_browser(set_browser);
+    });
+    let port = api.start().await.expect("start").expect("a port");
+    Setup { api, port, tokens, ids, chat, app, browser, _folder: folder }
+}
+
+impl Setup {
+    async fn send(&self, who: &str, method: &str, target: &str, body: Option<Value>) -> (u16, String) {
+        let capabilities = self.api.served_capabilities().into_iter().collect::<Vec<_>>().join(",") + ",channel-browser-v1";
+        let mut request = format!(
+            "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nCodeBot-Protocol-Version: 10\r\n\
+             CodeBot-App-Version: 1.2.3\r\nCodeBot-Capabilities: {capabilities}\r\nAuthorization: Bearer {}\r\n",
+            self.port, self.tokens[who]
+        );
+        let body = body.map(|body| body.to_string()).unwrap_or_default();
+        if !body.is_empty() {
+            request.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
+        }
+        request.push_str("\r\n");
+        request.push_str(&body);
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.expect("connect");
+        stream.write_all(request.as_bytes()).await.expect("write");
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.expect("read");
+        let text = String::from_utf8_lossy(&raw).to_string();
+        let (head, body) = text.split_once("\r\n\r\n").expect("a head");
+        (head.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("a status"), body.to_string())
+    }
+
+    /// The status of the same request for each of [`PEOPLE`], in order.
+    async fn statuses(&self, method: &str, target: &str, body: Option<Value>) -> [u16; 5] {
+        let mut out = [0; 5];
+        for (index, who) in PEOPLE.into_iter().enumerate() {
+            out[index] = self.send(who, method, target, body.clone()).await.0;
+        }
+        out
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_feedback_needs_the_chat_level_on_the_agent_of_the_approval() {
+    let setup = setup().await;
+    let send = |id: i64| setup.statuses("POST", "/v1/agent-approvals/send-phone-feedback", Some(json!({ "requestId": id, "phone": { "platform": "iOS", "appVersion": "1", "system": "26", "network": "wifi", "log": "" } })));
+    assert_eq!(send(1).await, [204; 5], "everyone can use the open agent");
+    setup.chat.accepted.lock().unwrap().clear();
+    assert_eq!(send(2).await, [204, 204, 204, 403, 404]);
+    assert_eq!(setup.chat.accepted.lock().unwrap().len(), 3, "a refused request does not reach the approval");
+    // The approval service answers an id that is not pending, as before.
+    assert_eq!(send(99).await, [204; 5]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_is_open_to_the_members_who_see_one_of_its_chats() {
+    let setup = setup().await;
+    let people = &setup;
+    let get = |id: &'static str| async move { people.statuses("GET", &format!("/v1/attachments/{id}"), None).await };
+    for id in ["file-open", "file-both", "file-channel-open", "file-draft"] {
+        assert_eq!(get(id).await, [200; 5], "{id}");
+    }
+    for id in ["file-closed", "file-channel-closed"] {
+        assert_eq!(get(id).await, [200, 200, 200, 200, 404], "{id}");
+    }
+    assert_eq!(get("unknown").await, [404; 5]);
+    // The answer does not say that the file exists.
+    let closed = setup.send("outsider", "GET", "/v1/attachments/file-closed", None).await;
+    assert_eq!(closed, setup.send("outsider", "GET", "/v1/attachments/unknown", None).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tab_profiles_leave_out_the_tabs_of_a_hidden_agent() {
+    let setup = setup().await;
+    for who in PEOPLE {
+        let (status, body) = setup.send(who, "POST", "/v1/browser/tab-profiles", Some(json!({}))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        assert!(body.contains("tab-open"), "{who}: {body}");
+        assert_eq!(body.contains("tab-closed"), who != "outsider", "{who}: {body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tab_opens_only_for_a_chat_that_the_member_sees() {
+    let setup = setup().await;
+    let open = |thread: Value, agent: Value| {
+        setup.statuses("POST", "/v1/browser/open", Some(json!({ "url": "https://example.test/", "ownerThreadId": thread, "ownerBotId": agent })))
+    };
+    let (closed, opened) = (format!("thread-{CLOSED}"), format!("thread-{OPEN}"));
+    // A tab without a chat, the chat of the agent, another chat of the agent, and the chat of a tab.
+    for (thread, agent) in [(Value::Null, Value::Null), (json!(opened), json!(OPEN)), (json!("task-new"), json!(OPEN)), (json!("task-open"), Value::Null), (json!(opened), Value::Null)] {
+        assert_eq!(open(thread.clone(), agent.clone()).await, [201; 5], "{thread} {agent}");
+    }
+    setup.browser.opened.lock().unwrap().clear();
+    for (thread, agent) in [(json!(closed), Value::Null), (json!(closed), json!(OPEN)), (json!("task-closed"), Value::Null), (json!(closed), json!(CLOSED))] {
+        assert_eq!(open(thread.clone(), agent.clone()).await, [201, 201, 201, 201, 404], "{thread} {agent}");
+    }
+    assert_eq!(setup.browser.opened.lock().unwrap().len(), 16);
+    assert_eq!(open(json!("unknown"), Value::Null).await, [201, 201, 404, 404, 404], "an unknown chat without an agent");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_explorer_checks_the_agent_whose_files_it_uses() {
+    let setup = setup().await;
+    // The outsider owns a project with the open agent.
+    *setup.app.projects.lock().unwrap() = json!([{ "id": "p1", "ownerId": setup.ids["outsider"], "agentIds": [OPEN] }]);
+    let own = [200, 200, 403, 403, 200];
+    let admins = [200, 200, 403, 403, 403];
+    let list = |input: Value| setup.statuses("POST", "/v1/explorer/list", Some(json!({ "input": input })));
+    let roots = |input: Value| setup.statuses("POST", "/v1/explorer/roots", Some(json!({ "input": input })));
+    assert_eq!(roots(json!({ "agentId": OPEN })).await, own);
+    assert_eq!(roots(json!({ "agentId": CLOSED })).await, admins);
+    assert_eq!(roots(json!({ "agentId": CLOSED, "scope": { "agentId": OPEN } })).await, admins);
+    assert_eq!(list(json!({ "scope": { "agentId": OPEN }, "path": "/w" })).await, own);
+    assert_eq!(list(json!({ "scope": { "agentId": CLOSED }, "path": "/w" })).await, admins);
+    assert_eq!(list(json!({ "agentId": OPEN, "scope": { "agentId": CLOSED }, "path": "/w" })).await, admins);
+    assert_eq!(list(json!({ "scope": { "agentId": "unknown" }, "path": "/w" })).await, admins);
+    assert!(!setup.app.explored.lock().unwrap().is_empty());
+}
+
+fn save(members: &[&str], browser: Value) -> Value {
+    let members: Vec<Value> = members.iter().map(|id| json!({ "agentId": id })).collect();
+    let mut draft = json!({ "name": "Team", "title": "", "instructions": "", "members": members, "leadAgentId": null });
+    if !browser.is_null() {
+        draft["browser"] = browser;
+    }
+    json!({ "type": "save", "operationId": "save-1", "channelId": "channel-browser", "draft": draft })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_browser_of_a_channel_goes_only_to_an_agent_with_the_chat_level() {
+    let setup = setup().await;
+    let member = |id: &str| json!({ "kind": "member", "agentId": id });
+    let both = [OPEN, CLOSED];
+    let command = |body: Value| setup.statuses("POST", "/v1/channels/commands", Some(body));
+    // Both agents are in the channel already; only the choice changes.
+    assert_eq!(command(save(&both, member(CLOSED))).await, [200, 200, 200, 403, 404]);
+    assert_eq!(setup.chat.saved.lock().unwrap().len(), 3, "a refused save does not reach the channel");
+    for browser in [member(OPEN), json!({ "kind": "none" }), json!({ "kind": "members" }), Value::Null] {
+        assert_eq!(command(save(&both, browser.clone())).await, [200; 5], "{browser}");
+    }
+    // The choice of somebody else does not stop a save that keeps it.
+    *setup.chat.browser_choice.lock().unwrap() = member(CLOSED);
+    assert_eq!(command(save(&both, member(CLOSED))).await, [200; 5]);
+    assert_eq!(command(save(&both, member(OPEN))).await, [200; 5]);
+    // An agent that is not in the channel is refused for everyone without the level, also in a new channel.
+    let mut new_channel = save(&both, member(CLOSED));
+    new_channel["channelId"] = json!("channel-new");
+    assert_eq!(command(new_channel).await, [200, 200, 200, 403, 404]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_who_lost_the_browser_agent_still_reads_and_saves_the_channel() {
+    let setup = setup().await;
+    let chosen = json!({ "kind": "member", "agentId": CLOSED });
+    *setup.chat.browser_choice.lock().unwrap() = chosen.clone();
+    for who in PEOPLE {
+        let (status, body) = setup.send(who, "GET", "/v1/channels", None).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        let listed: Value = serde_json::from_str(&body).expect("JSON");
+        let want = if who == "outsider" { json!({ "kind": "none" }) } else { chosen.clone() };
+        assert_eq!(listed[0]["browser"], want, "{who}");
+    }
+    // The client sends back what it got: the stored choice and the hidden member stay.
+    let body = save(&[OPEN], json!({ "kind": "none" }));
+    let (status, answer) = setup.send("outsider", "POST", "/v1/channels/commands", Some(body)).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(!answer.contains(CLOSED), "{answer}");
+    let saved = setup.chat.saved.lock().unwrap().pop().expect("a save");
+    assert_eq!(saved["browser"], chosen);
+    assert_eq!(saved["members"], json!([{ "agentId": OPEN }, { "agentId": CLOSED }]));
+    // A person who sees the agent turns the browser off.
+    let (status, _) = setup.send("chatter", "POST", "/v1/channels/commands", Some(save(&[OPEN, CLOSED], json!({ "kind": "none" })))).await;
+    assert_eq!(status, 200);
+    assert_eq!(setup.chat.saved.lock().unwrap().pop().expect("a save")["browser"], json!({ "kind": "none" }));
+}
+
+struct Peer {
+    frames: Arc<Mutex<Vec<Value>>>,
+    out: tokio::sync::mpsc::UnboundedSender<Message>,
+}
+
+impl Peer {
+    async fn open(setup: &Setup, who: &str) -> Self {
+        let mut request = format!("ws://127.0.0.1:{}/v1/events", setup.port).into_client_request().expect("a request");
+        let protocols = format!("codebot-team-v1, codebot-token.{}", setup.tokens[who]);
+        request.headers_mut().insert("Sec-WebSocket-Protocol", protocols.parse().expect("a header"));
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("the socket opens");
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let got = Arc::clone(&frames);
+        let (out, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    frame = socket.next() => match frame {
+                        Some(Ok(Message::Text(text))) => got.lock().unwrap().push(serde_json::from_str(text.as_str()).expect("JSON")),
+                        Some(Ok(_)) => {}
+                        _ => break,
+                    },
+                    message = outgoing.recv() => match message {
+                        Some(message) => socket.send(message).await.expect("send"),
+                        None => break,
+                    },
+                }
+            }
+        });
+        let peer = Self { frames, out };
+        peer.say(json!({ "type": "agent-event-scope", "includeConversations": false, "capabilities": [] }));
+        peer
+    }
+
+    fn say(&self, event: Value) {
+        self.out.send(Message::text(event.to_string())).expect("the socket task runs");
+    }
+
+    /// The agents that `member_id` typed to in the presence events, as this client got them.
+    fn typing_of(&self, member_id: &str) -> Vec<String> {
+        let frames = self.frames.lock().unwrap();
+        frames
+            .iter()
+            .filter(|frame| frame["type"] == "team-presence")
+            .flat_map(|frame| frame["snapshot"]["members"].as_array().cloned().unwrap_or_default())
+            .filter(|member| member["id"] == member_id)
+            .filter_map(|member| member["typingBotId"].as_str().map(str::to_string))
+            .collect()
+    }
+}
+
+/// `typingBotId` of `member_id` in the presence that `who` reads.
+async fn read_typing(setup: &Setup, who: &str, member_id: &str) -> Value {
+    let (status, body) = setup.send(who, "GET", "/v1/team/presence", None).await;
+    assert_eq!(status, 200, "{body}");
+    let presence: Value = serde_json::from_str(&body).expect("JSON");
+    let members = presence["members"].as_array().expect("the members");
+    members.iter().find(|member| member["id"] == member_id).expect("the member")["typingBotId"].clone()
+}
+
+const SETTLE: Duration = Duration::from_millis(400);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typing_to_a_hidden_agent_is_ignored_and_a_hidden_agent_is_not_in_the_presence() {
+    let setup = setup().await;
+    let mut peers = HashMap::new();
+    for who in PEOPLE {
+        peers.insert(who, Peer::open(&setup, who).await);
+    }
+    tokio::time::sleep(SETTLE).await;
+    let typing = |agent: &str| json!({ "type": "team-typing", "botId": agent, "typing": true });
+    // Typing of the outsider to the hidden agent and to an unknown agent is ignored; the socket stays open.
+    let outsider = setup.ids["outsider"].as_str();
+    for agent in [CLOSED, "unknown"] {
+        peers["outsider"].say(typing(agent));
+        tokio::time::sleep(SETTLE).await;
+        assert_eq!(read_typing(&setup, "owner", outsider).await, Value::Null, "{agent}");
+    }
+    peers["outsider"].say(typing(OPEN));
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(read_typing(&setup, "owner", outsider).await, json!(OPEN));
+    assert_eq!(peers["viewer"].typing_of(outsider), vec![OPEN.to_string()]);
+
+    // The others type to the closed agent: everyone but the outsider sees to whom.
+    for who in ["owner", "admin", "chatter", "viewer"] {
+        let id = setup.ids[who].as_str();
+        peers[who].say(typing(CLOSED));
+        tokio::time::sleep(SETTLE).await;
+        for reader in PEOPLE {
+            let seen = reader != "outsider";
+            let want = if seen { json!(CLOSED) } else { Value::Null };
+            assert_eq!(read_typing(&setup, reader, id).await, want, "{reader} reads {who}");
+            assert_eq!(peers[reader].typing_of(id).contains(&CLOSED.to_string()), seen, "{reader} hears {who}");
+        }
+    }
+    setup.api.stop().await.expect("stop");
+}

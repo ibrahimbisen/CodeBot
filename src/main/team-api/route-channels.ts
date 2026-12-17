@@ -10,6 +10,7 @@ import {
   type ChannelTask,
   type ChannelTaskWait,
   canAdministerServer,
+  channelBrowserAgent,
   channelPageTasks,
   isReleasedRoutineSchedule,
   parseChannelCommand,
@@ -186,7 +187,7 @@ export async function routeChannels(
   );
 }
 
-function seesChannel(members: readonly { agentId: string }[], hiddenAgentIds: ReadonlySet<string>): boolean {
+export function seesChannel(members: readonly { agentId: string }[], hiddenAgentIds: ReadonlySet<string>): boolean {
   return members.length === 0 || members.some((item) => !hiddenAgentIds.has(item.agentId));
 }
 
@@ -230,8 +231,20 @@ function keepHiddenMembers(
     input.draft.leadAgentId === null && stored.leadAgentId !== null && hiddenAgentIds.has(stored.leadAgentId)
       ? stored.leadAgentId
       : input.draft.leadAgentId;
-  if (kept.length === 0 && leadAgentId === input.draft.leadAgentId) return input;
-  return { ...input, draft: { ...input.draft, members: [...input.draft.members, ...kept], leadAgentId } };
+  // The client of the member shows no browser for an agent that the member cannot see.
+  const browserAgentId = channelBrowserAgent(stored);
+  const keepBrowser =
+    input.draft.browser?.kind === "none" && typeof browserAgentId === "string" && hiddenAgentIds.has(browserAgentId);
+  if (kept.length === 0 && leadAgentId === input.draft.leadAgentId && !keepBrowser) return input;
+  return {
+    ...input,
+    draft: {
+      ...input.draft,
+      members: [...input.draft.members, ...kept],
+      leadAgentId,
+      ...(keepBrowser && stored.browser ? { browser: stored.browser } : {}),
+    },
+  };
 }
 
 function peerInstructions(text: string): string {
@@ -259,13 +272,14 @@ function requireChatForAddedAgents(
   channels: ChannelService,
   hiddenAgentIds: ReadonlySet<string>,
 ): void {
-  const stored = new Set(
-    channels.store.exists(input.channelId)
-      ? channels.store.get(input.channelId).members.map((item) => item.agentId)
-      : [],
-  );
-  for (const { agentId } of input.draft.members) {
-    if (stored.has(agentId)) continue;
+  const channel = channels.store.exists(input.channelId) ? channels.store.get(input.channelId) : null;
+  const stored = new Set(channel?.members.map((item) => item.agentId));
+  const changed = input.draft.members.map((item) => item.agentId).filter((agentId) => !stored.has(agentId));
+  // The agent whose browser the channel uses: the same rule when the choice changes.
+  const browserAgentId = channelBrowserAgent(input.draft);
+  if (typeof browserAgentId === "string" && (!channel || channelBrowserAgent(channel) !== browserAgentId))
+    changed.push(browserAgentId);
+  for (const agentId of changed) {
     if (hiddenAgentIds.has(agentId)) throw new HttpError(404, sourceText("error.team.agentNotFound"));
     requireAgentLevel(context, agentId, "chat");
   }

@@ -176,6 +176,16 @@ pub fn member_sender(member: &codebot_team::store::MemberSummary) -> Option<Valu
     Some(json!({ "id": member.id, "name": super::js_slice(name, 120) }))
 }
 
+/// Where a stored file was sent (`mailbox.attachmentOwners(id)`); both lists are empty for a draft, a file with no chat and
+/// an unknown id.
+#[derive(Debug, Clone, Default)]
+pub struct AttachmentOwners {
+    /// The agents whose chats have the file.
+    pub agents: Vec<String>,
+    /// The channels whose messages have the file.
+    pub channels: Vec<String>,
+}
+
 /// The app's agent service for the Team API.
 pub trait TeamAgentApi: Send + Sync {
     /// Runs the local agent channel `channel` (`agent:*`) with the IPC `payload`.
@@ -208,6 +218,10 @@ pub trait TeamAgentApi: Send + Sync {
     fn resolve_avatar(&self, agent_id: String) -> BoxFuture<'_, Option<Value>>;
     /// `mailbox.resolveAttachment(id)`: `{ path, mimeType, name }`.
     fn resolve_attachment(&self, id: String) -> BoxFuture<'_, Result<Option<Value>, ServiceFailure>>;
+    /// `mailbox.attachmentOwners(id)`. Without an answer of the service the file is not served.
+    fn attachment_owners(&self, _id: String) -> BoxFuture<'_, Result<AttachmentOwners, ServiceFailure>> {
+        Box::pin(async { Err(ServiceFailure::Failed("The owners of the file are not known.".into())) })
+    }
     /// `respondToApproval({ requestId, decision: "accept" }, { owner, phone })` (phone feedback).
     fn accept_with_phone(&self, request_id: Value, owner: bool, phone: Value)
     -> BoxFuture<'_, Result<(), ServiceFailure>>;
@@ -449,6 +463,7 @@ pub async fn route_agents(
             let phone = body.get("phone").cloned().filter(Value::is_object);
             let Some(phone) = phone else { return Err(HttpError::new(400, "phone is invalid.")) };
             let owner = matches!(request.member.role, codebot_team::auth::TeamRole::Owner);
+            require_request_agent(agents, view, &id).await?;
             agents.accept_with_phone(id, owner, phone).await.map_err(http)?;
             return Ok(Some(RouteAnswer::Empty(204)));
         }
@@ -503,7 +518,7 @@ pub async fn route_agents(
                 agents.discard_attachment(id).await.map_err(http)?;
                 Ok(Some(RouteAnswer::Empty(204)))
             }
-            "GET" => download(agents, id).await.map(Some),
+            "GET" => download(request, agents, view, id).await.map(Some),
             _ => Ok(None),
         };
     }
@@ -696,8 +711,37 @@ async fn upload(request: &RouteRequest<'_>, agents: &Arc<dyn TeamAgentApi>) -> R
     Ok(RouteAnswer::Json(201, draft))
 }
 
+/// `requireVisibleAttachment`: a file that belongs only to chats that the member cannot see answers as a file that does
+/// not exist. A draft, and a file with no agent and no channel, stays open.
+async fn require_visible_attachment(
+    request: &RouteRequest<'_>,
+    agents: &Arc<dyn TeamAgentApi>,
+    view: &AgentView,
+    id: &str,
+) -> Result<(), HttpError> {
+    if view.admin || view.hidden.is_empty() {
+        return Ok(());
+    }
+    let owners = agents.attachment_owners(id.to_string()).await.map_err(http)?;
+    if owners.agents.is_empty() && owners.channels.is_empty() || owners.agents.iter().any(|id| !view.hidden.contains(id)) {
+        return Ok(());
+    }
+    for channel_id in &owners.channels {
+        if super::channels::require_visible_channel(request, Some(agents), view, channel_id).await.is_ok() {
+            return Ok(());
+        }
+    }
+    Err(HttpError::new(404, text("error.team.attachmentNotFound")))
+}
+
 /// `GET /v1/attachments/<id>`: the file.
-async fn download(agents: &Arc<dyn TeamAgentApi>, id: String) -> Result<RouteAnswer, HttpError> {
+async fn download(
+    request: &RouteRequest<'_>,
+    agents: &Arc<dyn TeamAgentApi>,
+    view: &AgentView,
+    id: String,
+) -> Result<RouteAnswer, HttpError> {
+    require_visible_attachment(request, agents, view, &id).await?;
     let Some(attachment) = agents.resolve_attachment(id).await.map_err(http)? else {
         return Err(HttpError::new(404, text("error.team.attachmentNotFound")));
     };

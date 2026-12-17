@@ -1,6 +1,5 @@
 import {
   type BrowserProfileSummary,
-  canAdministerServer,
   parseBrowserProfileId,
   parseBrowserProfileName,
   parseClearBrowserDataInput,
@@ -19,6 +18,7 @@ import type { TeamApiBrowser, TeamApiBrowserProfiles } from "./dependencies";
 import { HttpError } from "./http-error";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
 import { readJson, requireAdmin, requireVisibleBodyAgent, stringField } from "./request-helpers";
+import { hiddenTabTest } from "./route-browser";
 
 const ADMIN_ROUTES = new Set<string>([
   BROWSER_PROFILES_ROUTES.list,
@@ -33,7 +33,7 @@ const ADMIN_ROUTES = new Set<string>([
 export async function routeBrowserProfiles(
   context: TeamApiRequestContext,
   profiles: TeamApiBrowserProfiles | undefined,
-  browser: Pick<TeamApiBrowser, "isPrivate">,
+  browser: Pick<TeamApiBrowser, "isPrivate" | "listTabs">,
   hiddenAgentIds: ReadonlySet<string>,
 ): Promise<RouteOutcome> {
   const { method, url, capabilities, member, request, json } = context;
@@ -43,7 +43,7 @@ export async function routeBrowserProfiles(
     throw new HttpError(400, sourceText("error.team.agentSettingsUnsupported"));
   if (tabs) {
     await readJson(request);
-    const hidden = (tabId: string) => !canAdministerServer(member.role) && browser.isPrivate(tabId);
+    const hidden = hiddenTabTest(browser, member.role, () => hiddenAgentIds);
     return json(200, { tabs: profiles.tabProfiles().filter((tab) => !hidden(tab.tabId)) });
   }
   requireAdmin(member);

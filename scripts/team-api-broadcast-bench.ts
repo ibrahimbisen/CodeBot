@@ -436,7 +436,10 @@ const browser: TeamApiBrowser = {
   answerHttpSignIn: unused("answerHttpSignIn"),
 };
 
-const mailbox: TeamApiMailbox = { resolveAttachment: () => Effect.succeed(null) };
+const mailbox: TeamApiMailbox = {
+  resolveAttachment: () => Effect.succeed(null),
+  attachmentOwners: () => ({ agentIds: [], channelIds: [] }),
+};
 
 const probes = new Map<string, number>();
 setPerfProbeSink({

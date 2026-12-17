@@ -41,8 +41,9 @@ async function run<A>(operation: () => Promise<A> | A): Promise<A> {
   }
 }
 
-function scopeAgentId(input: unknown): string | null {
-  if (isExplorerScope(input)) return input.agentId;
+/** The agent whose files the operation uses. `roots` takes the scope itself; every other operation takes its `scope`. */
+function scopeAgentId(path: string, input: unknown): string | null {
+  if (path === EXPLORER_ROUTES.roots) return isExplorerScope(input) ? input.agentId : null;
   return isDynamicRecord(input) && isExplorerScope(input.scope) ? input.scope.agentId : null;
 }
 
@@ -59,7 +60,7 @@ export async function routeExplorer(
     throw new HttpError(400, sourceText("error.explorer.serverUnsupported"));
   const input = (await readJson(request)).input;
   if (!canAdministerServer(member.role)) {
-    const agentId = scopeAgentId(input);
+    const agentId = scopeAgentId(path, input);
     const own = projects
       ?.list()
       .some((project) => project.ownerId === member.id && agentId !== null && project.agentIds.includes(agentId));

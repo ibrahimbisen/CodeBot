@@ -3488,6 +3488,29 @@ export class MailboxStore {
     }
   }, Effect.uninterruptible).bind(this);
 
+  /**
+   * The agents and the channels whose chats have the file. The file of a channel counts for its sender and the channel;
+   * the agents that only received it there are reached through the channel.
+   */
+  attachmentOwners(id: string): { agentIds: string[]; channelIds: string[] } {
+    const agentIds = new Set<string>();
+    const channelIds = new Set<string>();
+    for (const message of this.#state.messages) {
+      if (!messageFiles(message).some((file) => file.id === id)) continue;
+      if (message.sender.kind === "agent") agentIds.add(message.sender.agentId);
+      if (message.channelId !== undefined) {
+        // The channel does not show the message of an agent that the member cannot see.
+        if (message.sender.kind !== "agent") channelIds.add(message.channelId);
+        continue;
+      }
+      for (const delivery of this.#state.deliveries)
+        if (delivery.messageId === message.id) agentIds.add(delivery.recipientAgentId);
+    }
+    for (const file of this.#state.generatedAttachments)
+      if (file.id === id && file.ownerAgentId) agentIds.add(file.ownerAgentId);
+    return { agentIds: [...agentIds], channelIds: [...channelIds] };
+  }
+
   listStoredFiles(): MailboxStoredFile[] {
     const firstRecipient = new Map<string, string>();
     for (const delivery of this.#state.deliveries)

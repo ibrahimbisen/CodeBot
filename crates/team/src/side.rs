@@ -897,7 +897,15 @@ pub fn with_channel_draft_browser(path: &str, projected: &Value, source: &Value)
 }
 
 pub fn with_channel_browser(path: &str, projected: &Value, source: &Value) -> Res {
-    with_channel_fields(&pathname(path), projected, source, false, &|p, s| merge_lazy(p, || browser_fields(s)))
+    with_channel_fields(&pathname(path), projected, source, false, &|p, s| {
+        merge_lazy(p, || {
+            // The view of a member empties the choice of an agent that the member cannot see.
+            if s.get("browser").is_some_and(Value::is_null) {
+                return Ok(object(vec![("browser", object(vec![("kind", "none".into())]))]));
+            }
+            browser_fields(s)
+        })
+    })
 }
 
 fn id_set(value: &Value) -> Option<Vec<&str>> {

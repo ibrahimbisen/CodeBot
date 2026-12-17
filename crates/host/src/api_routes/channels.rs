@@ -68,6 +68,12 @@ fn members(channel: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The one agent whose browser the channel uses (`{ kind: "member", agentId }`).
+fn browser_agent(channel: &Value) -> Option<&str> {
+    let browser = channel.get("browser").filter(|browser| browser.get("kind").and_then(Value::as_str) == Some("member"))?;
+    browser.get("agentId").and_then(Value::as_str)
+}
+
 /// `seesChannel(members, hiddenAgentIds)`.
 fn sees_channel(channel: &Value, hidden: &HashSet<String>) -> bool {
     sees_channel_by(channel, &|id| hidden.contains(id))
@@ -233,6 +239,15 @@ pub async fn route_channels(
             }
             view.require_level(agent_id, "chat")?;
         }
+        // The agent whose browser the channel uses: the same rule when the choice changes.
+        if let Some(agent_id) = body.get("draft").and_then(browser_agent)
+            && stored.as_ref().and_then(browser_agent) != Some(agent_id)
+        {
+            if view.hidden.contains(agent_id) {
+                return Err(HttpError::new(404, text("error.team.agentNotFound")));
+            }
+            view.require_level(agent_id, "chat")?;
+        }
         if let Some(stored) = &stored {
             keep_hidden_members(&mut body, stored, &view.hidden);
             keep_long_instructions(&mut body, stored);
@@ -242,8 +257,8 @@ pub async fn route_channels(
     Ok(Some(RouteAnswer::Json(200, peer_channel(changed))))
 }
 
-/// `keepHiddenMembers(input, channels, hiddenAgentIds)`: a save keeps the members and the lead that the member cannot
-/// see.
+/// `keepHiddenMembers(input, channels, hiddenAgentIds)`: a save keeps the members, the lead and the browser agent that
+/// the member cannot see (their client shows no lead and no browser).
 fn keep_hidden_members(body: &mut Map<String, Value>, stored: &Value, hidden: &HashSet<String>) {
     if hidden.is_empty() {
         return;
@@ -277,6 +292,11 @@ fn keep_hidden_members(body: &mut Map<String, Value>, stored: &Value, hidden: &H
         && let Some(lead) = stored_lead.filter(|lead| hidden.contains(*lead))
     {
         draft.insert("leadAgentId".into(), json!(lead));
+    }
+    if draft.get("browser").and_then(|browser| browser.get("kind")).and_then(Value::as_str) == Some("none")
+        && browser_agent(stored).is_some_and(|agent_id| hidden.contains(agent_id))
+    {
+        draft.insert("browser".into(), stored["browser"].clone());
     }
 }
 

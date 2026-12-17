@@ -986,15 +986,19 @@ async fn route_admin(
     if path == "/v1/browser/tab-profiles" {
         request.body()?;
         let listed = call("agent:admin:list-browser-tab-profiles", Value::Null).await?;
-        let private: HashSet<String> = match browser.filter(|_| !view.admin) {
-            Some(browser) => browser.port().private_tabs().await.into_iter().collect(),
+        let hidden: HashSet<String> = match browser.filter(|_| !view.admin) {
+            Some(browser) => {
+                let mut hidden = super::browser::hidden_tabs(&browser.port().list_tabs().await, view);
+                hidden.extend(browser.port().private_tabs().await);
+                hidden.into_iter().collect()
+            }
             None => HashSet::new(),
         };
         let tabs: Vec<Value> = listed
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|tab| tab.get("tabId").and_then(Value::as_str).is_none_or(|id| !private.contains(id)))
+            .filter(|tab| tab.get("tabId").and_then(Value::as_str).is_none_or(|id| !hidden.contains(id)))
             .cloned()
             .collect();
         return Ok(RouteAnswer::Json(200, json!({ "tabs": tabs })));

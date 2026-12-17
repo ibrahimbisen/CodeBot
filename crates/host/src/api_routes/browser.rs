@@ -174,6 +174,25 @@ pub fn hidden_tabs(tabs: &Value, view: &AgentView) -> Vec<String> {
         .collect()
 }
 
+/// `mayOwnThread`: a member opens a tab for a chat that they can see. With an agent (checked before), only the chat of a
+/// hidden agent is refused. Without one, the chat must be of an agent or a tab that the member sees.
+fn may_own_thread(tabs: &Value, view: &AgentView, hidden: &dyn Fn(&str) -> bool, thread: &str, with_agent: bool) -> bool {
+    if view.admin {
+        return true;
+    }
+    let field = |value: &Value, name: &str, wanted: &str| value.get(name).and_then(Value::as_str) == Some(wanted);
+    let owner = view.agents.iter().find(|agent| field(agent, "threadId", thread)).and_then(|agent| agent.get("id")?.as_str());
+    match owner {
+        Some(owner) => !view.hidden.contains(owner),
+        None => {
+            with_agent
+                || tabs.as_array().into_iter().flatten().any(|tab| {
+                    field(tab, "ownerThreadId", thread) && !tab.get("id").and_then(Value::as_str).is_some_and(hidden)
+                })
+        }
+    }
+}
+
 fn owners(tabs: &Value) -> HashMap<String, Option<String>> {
     tabs.as_array()
         .map(|tabs| {
@@ -305,6 +324,11 @@ pub async fn route_browser(
             }
             let url = string_field(&body, "url", false, URL_LIMIT)?;
             let thread = nullable_string(&body, "ownerThreadId", IDENTIFIER_LIMIT)?;
+            if let Some(thread) = &thread
+                && !may_own_thread(&tabs, view, &hidden, thread, owner_agent_id.is_some())
+            {
+                return Err(HttpError::new(404, text("error.team.agentNotFound")));
+            }
             let opened = browser.open(url, thread, owner_agent_id, focus).await.map_err(failure)?;
             Ok(Some(RouteAnswer::Json(201, opened)))
         }

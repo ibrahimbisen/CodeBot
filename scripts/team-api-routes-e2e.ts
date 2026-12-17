@@ -2159,6 +2159,7 @@ const fakeAgentTasks: TeamApiAgentTasks = {
 };
 
 const mailbox: TeamApiMailbox = {
+  attachmentOwners: () => ({ agentIds: [], channelIds: [] }),
   resolveAttachment: (id) =>
     Effect.succeed(
       id === "att-1"

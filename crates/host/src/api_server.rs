@@ -577,6 +577,17 @@ impl Inner {
         }
     }
 
+    /// The presence for one member: typing to an agent that the member cannot see shows as no typing.
+    fn presence_for(&self, snapshot: &Value, member_id: &str) -> Value {
+        let mut snapshot = snapshot.clone();
+        for entry in snapshot.get_mut("members").and_then(Value::as_array_mut).into_iter().flatten() {
+            if entry.get("typingAgentId").and_then(Value::as_str).is_some_and(|agent| !self.member_sees_agent(member_id, agent)) {
+                entry["typingAgentId"] = Value::Null;
+            }
+        }
+        snapshot
+    }
+
     /// `#publishPresence()`.
     pub(crate) fn publish_presence(&self) {
         self.broadcast_chat_colors();
@@ -584,8 +595,17 @@ impl Inner {
         if let Some(listener) = &self.on_presence {
             listener(&snapshot);
         }
-        let event = json!({ "type": "team-presence", "snapshot": snapshot });
-        self.events.send_each(|capabilities, _| encode_for(&event, capabilities));
+        // Each member gets the presence without the agents that they cannot see.
+        let views: std::collections::HashMap<String, Value> = self
+            .events
+            .online_members()
+            .into_iter()
+            .map(|member| {
+                let event = json!({ "type": "team-presence", "snapshot": self.presence_for(&snapshot, &member) });
+                (member, event)
+            })
+            .collect();
+        self.events.send_each(|capabilities, member| encode_for(views.get(member)?, capabilities));
     }
 }
 
@@ -880,7 +900,14 @@ impl Inner {
         };
         if request.method == "GET" && split_target(&request.target).is_some_and(|(path, _)| path == "/v1/team/presence")
         {
-            front_request.presence = Some(self.presence());
+            let token = bearer_token(first_header_value(&request.headers, "authorization").as_deref());
+            let member = token.as_deref().and_then(|token| self.store.lock().authenticate(token));
+            let snapshot = self.presence();
+            // Without a member the front answers 401 and does not use the snapshot.
+            front_request.presence = match member {
+                Some(member) => Some(self.presence_for(&snapshot, &member.id)),
+                None => Some(snapshot),
+            };
         }
         let mut outcome = self.front.handle(&front_request);
         if outcome == Outcome::NeedBody {
