@@ -167,6 +167,9 @@ impl Inner {
             }
             "machine-alert" => self.hub.publish("machineAlert", &json!([server_id, event])),
             "live-voice" => self.hub.publish("liveVoice", &json!([server_id, event])),
+            "projects-changed" | "project-chats-changed" | "project-activity-changed" => {
+                self.hub.publish("projectEvent", &json!([server_id, event]));
+            }
             "client-browser-command" => {}
             _ => {
                 let this = Arc::clone(self);

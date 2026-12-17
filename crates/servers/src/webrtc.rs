@@ -1402,7 +1402,7 @@ impl TInner {
                             Ok(EventDecode::Invalid(_)) | Err(_) if payload.get("type").is_some_and(Value::is_string) => {
                                 return self.fail_protocol(host_id, &text("error.remote.malformedKnownEvent"));
                             }
-                            _ => None,
+                            _ => crate::events::projects_wire_event(&payload),
                         }
                     }
                 };
@@ -1675,6 +1675,51 @@ impl TInner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manager::{ManagerConfig, RemoteServerManager};
+
+    struct Cipher;
+    impl crate::store::TokenCipher for Cipher {
+        fn encrypt(&self, value: &str) -> Outcome<Vec<u8>> {
+            Ok(value.as_bytes().to_vec())
+        }
+        fn decrypt(&self, value: &[u8]) -> Outcome<String> {
+            Ok(String::from_utf8_lossy(value).into_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_project_changed_on_the_host_reaches_a_connected_client() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(Cipher), AppServices::default());
+        let manager = RemoteServerManager::new(config);
+        let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let events = Arc::clone(&seen);
+        manager
+            .hub()
+            .subscribe(move |name, args| {
+                if name == "projectEvent" {
+                    lock(&events).push(args.clone());
+                }
+            })
+            .keep();
+        let changed = |agents: Value| {
+            let project = json!({ "id": "project-1", "name": "Xpm City", "agentIds": agents });
+            json!({ "type": "projects-changed", "projectId": "project-1", "projects": [project] })
+        };
+        let sent = [
+            changed(json!([])),
+            changed(json!(["agent-1"])),
+            json!({ "type": "project-chats-changed", "projectId": "project-1", "chats": [], "removedTaskIds": [] }),
+            json!({ "type": "project-activity-changed", "activity": [] }),
+        ];
+        for (index, event) in sent.iter().enumerate() {
+            let payload = codebot_team::events::projects_event(event).unwrap().unwrap();
+            let frame = json!({ "version": 2, "type": "event", "sequence": index + 1, "payload": payload });
+            manager.0.webrtc.0.handle_event("host-1", &frame.to_string());
+        }
+        let expected: Vec<Value> = sent.iter().map(|event| json!(["host-1", event])).collect();
+        assert_eq!(*lock(&seen), expected);
+    }
 
     #[test]
     fn the_client_key_is_a_pem_that_verifies_its_signatures() {

@@ -224,7 +224,7 @@ async fn open_socket(url: &url::Url, protocols: &[String]) -> Result<(Stream, St
 }
 
 /// `projectsWireEvent(value)`: a projects event of the host, as the renderer gets it from a local server.
-fn projects_wire_event(value: &Value) -> Option<Value> {
+pub(crate) fn projects_wire_event(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
     let identifier = |value: Option<&Value>| value.and_then(Value::as_str).is_some_and(|id| !id.is_empty() && id.len() <= 128);
     match record.get("type").and_then(Value::as_str)? {
