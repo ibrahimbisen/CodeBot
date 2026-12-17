@@ -163,7 +163,7 @@ export interface ConversationProps {
   subagentTurnId?: string | null | undefined;
   runningSubagents?: number | undefined;
   runningProcesses?: number | undefined;
-  backgroundActivity?: (() => JSX.Element) | undefined;
+  backgroundActivity?: ((taskId: string | null) => JSX.Element) | undefined;
   activityDetail?: string | undefined;
   activityRunning?: boolean | undefined;
   activityKind?: string | undefined;

@@ -54,8 +54,9 @@ const Turns = createSimpleContext({
     const [contextStates, setContextStates] = createSignal<Record<string, AgentContextState>>({});
     const [threadContextStates, setThreadContextStates] = createSignal<Record<string, AgentContextState>>({});
     const [usageLimits, setUsageLimits] = createSignal<Record<string, number | null>>({});
-    const [subagentTurns, setSubagentTurns] = createSignal<Record<string, string>>({});
+    const [subagentTurns, setSubagentTurns] = createSignal<Record<string, string> | undefined>({});
     const [subagentCounts, setSubagentCounts] = createSignal<Record<string, number>>({});
+    const [subagentThreadCounts, setSubagentThreadCounts] = createSignal<Record<string, number>>({});
     const [backgroundWork, setBackgroundWork] = createSignal<Record<string, number>>({});
     const [backgroundProcesses, setBackgroundProcesses] = createSignal<Record<string, AgentBackgroundProcess[]>>({});
     const [usageLimitedModels, setUsageLimitedModels] = createSignal<AgentModelChoice[]>([]);
@@ -523,7 +524,7 @@ const Turns = createSimpleContext({
     }
 
     function stoppableSubagentTurn(agent: { id: string; provider: string } | undefined): string | null {
-      return agent?.provider === "codex" ? (subagentTurns()[agent.id] ?? null) : null;
+      return agent?.provider === "codex" ? (subagentTurns()?.[agent.id] ?? null) : null;
     }
 
     function stopActiveTurn() {
@@ -582,6 +583,8 @@ const Turns = createSimpleContext({
       setSubagentTurns,
       subagentCounts,
       setSubagentCounts,
+      subagentThreadCounts,
+      setSubagentThreadCounts,
       backgroundWork,
       setBackgroundWork,
       backgroundProcesses,

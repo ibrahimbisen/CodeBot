@@ -10,14 +10,19 @@ import { attentionByAgent, keepEqualRecord } from "./agent-runtime-snapshot";
 import { agentThreadAttention } from "./agent-thread-attention";
 import { useAgents } from "./agents-context";
 import { runningProcessCounts } from "./background-activity";
-import { runningSubagentCounts, type SubagentList } from "./running-subagents";
+import {
+  conversationSubagentCount,
+  type RunningSubagentsInput,
+  runningSubagentCounts,
+  type SubagentConversation,
+  type SubagentList,
+} from "./running-subagents";
 
 export function createAgentActivity() {
   const { agentList } = useAgents();
   const {
     activeTurns,
     subagentTurns,
-    subagentCounts,
     backgroundProcesses,
     queues,
     failedTurns,
@@ -28,7 +33,7 @@ export function createAgentActivity() {
   } = useTurns();
   const { unreadReplies, recentReplies } = useConversation();
   const agentTasks = useAgentTasks();
-  const subagentLists = useSubagentLists();
+  const subagentInput = useSubagentInput();
 
   const workingTurns = createMemo((previous?: Record<string, string | null>) => {
     const turns = { ...activeTurns() };
@@ -36,7 +41,7 @@ export function createAgentActivity() {
     for (const agent of agentList()) {
       const running = agentTasks.snapshot(agent.id)?.tasks.find((task) => task.state === "running");
       if (running && !turns[agent.id]) turns[agent.id] = running.activeTurnId ?? running.id;
-      const subagentTurn = subagents[agent.id];
+      const subagentTurn = subagents?.[agent.id];
       if (subagentTurn && !turns[agent.id]) turns[agent.id] = subagentTurn;
     }
     return keepPrevious(previous, turns);
@@ -77,15 +82,10 @@ export function createAgentActivity() {
   const agentSubagents = createMemo((previous?: Record<string, number>) =>
     keepPrevious(
       previous,
-      runningSubagentCounts({
-        agentIds: agentList().map((agent) => agent.id),
-        subagentTurns: subagentTurns(),
-        reported: subagentCounts(),
-        lists: subagentLists,
-        runningThreads: (agentId) =>
-          agentTasks.snapshot(agentId)?.tasks.filter((task) => task.origin === "user" && task.state === "running")
-            .length ?? 0,
-      }),
+      runningSubagentCounts(
+        subagentInput(),
+        agentList().map((agent) => agent.id),
+      ),
     ),
   );
 
@@ -96,14 +96,41 @@ export function createAgentActivity() {
   return { workingTurns, agentStates, agentMoods, agentSubagents, agentProcesses };
 }
 
-export function useSubagentLists(): (agentId: string) => Iterable<SubagentList> {
+function useSubagentInput(): () => RunningSubagentsInput {
+  const { activeTurns, subagentTurns, subagentCounts, subagentThreadCounts, backgroundWork } = useTurns();
+  const agentTasks = useAgentTasks();
+  const lists = useSubagentLists();
+  return () => ({
+    subagentTurns: subagentTurns(),
+    reported: subagentCounts(),
+    reportedThreads: subagentThreadCounts(),
+    activeTurns: activeTurns(),
+    backgroundWork: backgroundWork(),
+    lists,
+    tasks: (agentId) => agentTasks.snapshot(agentId)?.tasks,
+  });
+}
+
+export function useRunningSubagents() {
+  const input = useSubagentInput();
+  return {
+    total: (agentId: string): number | undefined => runningSubagentCounts(input(), [agentId])[agentId],
+    of: (agentId: string, conversation: SubagentConversation): number | undefined =>
+      conversationSubagentCount(input(), agentId, conversation),
+  };
+}
+
+export function useSubagentLists(): (agentId: string, taskId?: string | null) => Iterable<SubagentList> {
   const { conversations } = useConversation();
   const agentTasks = useAgentTasks();
-  return function* subagentLists(agentId) {
-    for (const message of conversations[agentId]?.messages ?? []) {
-      if (message.kind === "subagents") yield message.subagents;
-    }
+  return function* subagentLists(agentId, taskId) {
+    if (!taskId)
+      for (const message of conversations[agentId]?.messages ?? []) {
+        if (message.kind === "subagents") yield message.subagents;
+      }
+    if (taskId === null) return;
     for (const task of agentTasks.snapshot(agentId)?.tasks ?? []) {
+      if (taskId !== undefined && task.id !== taskId) continue;
       for (const message of agentTasks.conversation(task.id)?.messages ?? []) {
         if (message.itemType === CONVERSATION_SUBAGENTS_ITEM_TYPE) yield message.subagents;
       }

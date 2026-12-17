@@ -12,7 +12,7 @@ import { X } from "./event-current-samples";
 
 const table: FnTable = { toWire: (_s, v) => JSON.stringify(v), c: { req: {}, res: {} }, w: { req: {}, res: {} } };
 const show = (r: unknown) => JSON.stringify(r);
-const ALL = ["browserSignIn", "browserVaultSkip", "uiBlocks", "subagents", "promptMultiSelect", "videoGeneration", "contextUsage", "backgroundWork", "usageTertiary", "usageGroups", "usageReadFailed", "agentPendingRuntime", "memoryChanges", "queueHold", "queueHoldSignIn", "errorLink"];
+const ALL = ["browserSignIn", "browserVaultSkip", "uiBlocks", "subagents", "promptMultiSelect", "videoGeneration", "contextUsage", "backgroundWork", "subagentTurns", "usageTertiary", "usageGroups", "usageReadFailed", "agentPendingRuntime", "memoryChanges", "queueHold", "queueHoldSignIn", "errorLink"];
 const sets: Record<string, Record<string, boolean>> = {
   n: {}, tags: { preserveSemanticTags: true }, secrets: { preserveBrowserSecrets: true },
   all: { preserveBrowserSecrets: true, ...Object.fromEntries(ALL.map((k) => [k, true])) },

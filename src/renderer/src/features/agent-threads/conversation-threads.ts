@@ -36,6 +36,7 @@ export interface ConversationThreadsInput {
   contextStates?: (() => Readonly<Record<string, AgentContextState>>) | undefined;
   onCompactContext?: ((taskId: string) => Promise<void>) | undefined;
   onOpenMainMessage?: ((messageId: string) => Promise<boolean>) | undefined;
+  subagents?: ((task: AgentTask) => number | undefined) | undefined;
 }
 
 export function conversationThreads(input: ConversationThreadsInput): ConversationThreads {
@@ -50,6 +51,7 @@ export function conversationThreads(input: ConversationThreadsInput): Conversati
     hidden: tabs.hidden(),
     waitsFor: (task) => taskWaitsFor(task, { approvals, prompts, takeovers }),
     unread: (task) => tasks.unreadCount(task),
+    subagents: input.subagents,
   };
   const lists = threadLists({ ...listInput, open: tabs.openIds(agentId), draft: tabs.hasDraft(agentId) });
   const activeId = activeThreadId(lists.tabs, tabs.activeId(agentId));

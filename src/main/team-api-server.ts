@@ -53,6 +53,7 @@ import { AGENT_PLAN_CARD_CAPABILITY } from "@codebot/contracts/team-protocol/age
 import { AGENT_QUEUE_TASK_CAPABILITY } from "@codebot/contracts/team-protocol/agent-queue-task-v1";
 import { AGENT_SESSION_SETTINGS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-session-settings-v1";
 import { AGENT_SPEED_CAPABILITY } from "@codebot/contracts/team-protocol/agent-speed-v1";
+import { AGENT_SUBAGENT_TURNS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-subagent-turns-v1";
 import { AGENT_TASK_LIMIT_CAPABILITY } from "@codebot/contracts/team-protocol/agent-task-limit-v1";
 import { AGENT_TASK_UI_BLOCKS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-task-ui-blocks-v1";
 import { AGENT_TASKS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-tasks-v1";
@@ -1831,6 +1832,7 @@ export class TeamApiServer {
         browserVaultSkip: capabilities.has(BROWSER_VAULT_SKIP_CAPABILITY),
         contextUsage: capabilities.has(TEAM_CONTEXT_USAGE_CAPABILITY),
         backgroundWork: capabilities.has(AGENT_BACKGROUND_WORK_CAPABILITY),
+        subagentTurns: capabilities.has(AGENT_SUBAGENT_TURNS_CAPABILITY),
         usageTertiary: capabilities.has(TEAM_USAGE_TERTIARY_CAPABILITY),
         usageGroups: capabilities.has(TEAM_USAGE_GROUPS_CAPABILITY),
         usageReadFailed: capabilities.has(TEAM_USAGE_READ_FAILED_CAPABILITY),
@@ -3369,6 +3371,7 @@ const EVENT_ENCODING_CAPABILITIES = [
   BROWSER_VAULT_SKIP_CAPABILITY,
   TEAM_CONTEXT_USAGE_CAPABILITY,
   AGENT_BACKGROUND_WORK_CAPABILITY,
+  AGENT_SUBAGENT_TURNS_CAPABILITY,
   TEAM_USAGE_GROUPS_CAPABILITY,
   TEAM_USAGE_READ_FAILED_CAPABILITY,
   TEAM_USAGE_TERTIARY_CAPABILITY,

@@ -29,6 +29,7 @@ ev({
     contextStates: [state, { ...state, threadId: "th2", compaction: null, usage: null }],
     threadContextStates: [state],
     backgroundWork: [{ agentId: "agent-1", taskId: null, since: 5, extra: true }, { agentId: "agent-2", taskId: "t1", since: 6 }],
+    subagentTurns: [{ agentId: "agent-1", turnId: "t1", running: 2, since: 4, threads: [{ threadId: "th1", running: 2, extra: true }], extra: true }, { agentId: "agent-2", turnId: "t2" }],
   },
 });
 ev({ type: "error", agentId: "agent-1", code: "boom", message: "failed", link: "https://example.com/help" });

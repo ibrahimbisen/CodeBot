@@ -16,6 +16,7 @@ export interface ThreadItem {
   updatedAt: string;
   status: ThreadStatus;
   unread?: number | undefined;
+  subagents?: number | undefined;
   stem?: ThreadStem | undefined;
 }
 
@@ -51,6 +52,7 @@ export interface ThreadHeaderProps {
   onMoveToSide?: ((id: string) => void) | undefined;
   tabText?: ThreadTabText | undefined;
   tabIcon?: (() => JSX.Element) | undefined;
+  renderSubagents?: ((id: string) => JSX.Element) | undefined;
 }
 
 export interface ThreadTabText {

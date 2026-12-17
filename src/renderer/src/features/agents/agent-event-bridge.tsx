@@ -68,6 +68,7 @@ import {
 import { useAgents } from "./agents-context";
 import { agentsPort } from "./agents-port";
 import { processesByAgent } from "./background-activity";
+import { reportedThreadCounts } from "./running-subagents";
 
 const agentBackdropPage = {
   title: (message: ConversationMessage) => message.text,
@@ -132,6 +133,7 @@ export function AgentEventBridge() {
     setUsageLimits,
     setSubagentTurns,
     setSubagentCounts,
+    setSubagentThreadCounts,
     setBackgroundWork,
     setBackgroundProcesses,
     setUsageLimitedModels,
@@ -616,10 +618,12 @@ export function AgentEventBridge() {
     setUsageLimitedModels((current) => keepEqualList(current, [...(snapshot.usageLimitedModels ?? [])]));
     setFailedModels((current) => keepEqualList(current, [...(snapshot.failedModels ?? [])]));
     setSubagentTurns((current) =>
-      keepEqualRecord(
-        current,
-        Object.fromEntries((snapshot.subagentTurns ?? []).map((turn) => [turn.agentId, turn.turnId])),
-      ),
+      snapshot.subagentTurns
+        ? keepEqualRecord(
+            current ?? {},
+            Object.fromEntries(snapshot.subagentTurns.map((turn) => [turn.agentId, turn.turnId])),
+          )
+        : undefined,
     );
     setSubagentCounts((current) =>
       keepEqualRecord(
@@ -631,6 +635,7 @@ export function AgentEventBridge() {
         ),
       ),
     );
+    setSubagentThreadCounts((current) => keepEqualRecord(current, reportedThreadCounts(snapshot.subagentTurns)));
     setBackgroundWork((current) =>
       keepEqualRecord(
         current,

@@ -11,9 +11,11 @@ import {
   Trash2,
   X,
 } from "@codebot/ui";
+import { BackgroundActivityPopover } from "@codebot/ui/features/agents/BackgroundActivity";
+import { RunningSubagents } from "@codebot/ui/features/agents/RunningSubagents";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createSignal, For, flush, onSettled, Show } from "solid-js";
+import { createMemo, createSignal, For, flush, onSettled, Show } from "solid-js";
 import { modelPickerFit } from "../model-picker-fit";
 import { ThreadStatusText, ThreadTabIcon, threadAttention } from "./ThreadStatusMark";
 import { ThreadTabGhost } from "./ThreadTabGhost";
@@ -56,6 +58,8 @@ function ThreadTab(props: {
   thread: ThreadItem;
   icon: (() => JSX.Element) | undefined;
   menuOpen: boolean;
+  onOpenSubagents: ((badge: HTMLSpanElement) => void) | undefined;
+  onCloseSubagents: (() => void) | undefined;
   onClose: () => void;
   onMove: (step: -1 | 1) => void;
   onRename: () => void;
@@ -69,6 +73,9 @@ function ThreadTab(props: {
   const menuMark = () => (props.menuOpen ? "" : undefined);
   const renameMark = () => (props.renaming ? "" : undefined);
   let closePressed = false;
+  let badge: HTMLSpanElement | undefined;
+  const onBadge = (event: Event) =>
+    props.onOpenSubagents !== undefined && event.target instanceof Node && badge?.contains(event.target) === true;
   const closeLabel = () => t("conversation.threads.closeTab");
   return (
     <SlidingTabs.Trigger
@@ -80,8 +87,12 @@ function ThreadTab(props: {
       data-renaming={renameMark()}
       title={props.thread.title}
       onDblClick={(event: MouseEvent) => {
-        if (event.target instanceof Element && event.target.closest(".agent-threads-tab-close")) return;
+        if (event.target instanceof Element && event.target.closest(".agent-threads-tab-close, .running-subagents"))
+          return;
         props.onRename();
+      }}
+      onClick={(event: MouseEvent) => {
+        if (badge && onBadge(event)) props.onOpenSubagents?.(badge);
       }}
       onAuxClick={(event: MouseEvent) => {
         if (event.button === 1) props.onClose();
@@ -90,6 +101,9 @@ function ThreadTab(props: {
         if (event.key === "Delete" || event.key === "Backspace") {
           event.preventDefault();
           props.onClose();
+        } else if (event.key === "Escape" && props.onCloseSubagents) {
+          stop(event);
+          props.onCloseSubagents();
         } else if (event.key === "F2") {
           event.preventDefault();
           props.onRename();
@@ -120,6 +134,16 @@ function ThreadTab(props: {
         <X class="agent-threads-tab-x" />
       </span>
       <ThreadTitle class="agent-threads-tab-title" title={props.thread.title} />
+      <Show when={props.thread.subagents}>
+        {(count) => (
+          <RunningSubagents
+            ref={(element) => {
+              badge = element;
+            }}
+            count={count()}
+          />
+        )}
+      </Show>
       <ThreadStatusText status={props.thread.status} unread={props.thread.unread} />
     </SlidingTabs.Trigger>
   );
@@ -131,6 +155,7 @@ export function ThreadTabs(props: ThreadHeaderProps) {
   let area: HTMLDivElement | undefined;
   const [menuTarget, setMenuTarget] = createSignal<string | null>(null);
   const [menuOpen, setMenuOpen] = createSignal(false);
+  const [subagentsOf, setSubagentsOf] = createSignal<{ id: string; badge: HTMLElement } | null>(null);
   const [renaming, setRenaming] = createSignal<Rename | null>(null);
   let renameAt = Number.NEGATIVE_INFINITY;
   const [fill, setFill] = createSignal({ x: 0, width: 0 });
@@ -415,6 +440,11 @@ export function ThreadTabs(props: ThreadHeaderProps) {
     list?.querySelector<HTMLElement>(`.agent-threads-tab[data-thread-id="${CSS.escape(id)}"]`);
   const threadOf = (id: string | null) => props.tabs.find((thread) => thread.id === id);
 
+  const shownSubagents = createMemo(() => {
+    const shown = subagentsOf();
+    return shown && threadOf(shown.id)?.subagents ? shown : null;
+  });
+
   const startRename = (id: string) => {
     const tab = tabOf(id);
     const thread = threadOf(id);
@@ -513,6 +543,10 @@ export function ThreadTabs(props: ThreadHeaderProps) {
                     thread={thread()}
                     icon={props.tabIcon}
                     menuOpen={isMenuTarget(thread().id)}
+                    onOpenSubagents={
+                      props.renderSubagents ? (badge) => setSubagentsOf({ id: thread().id, badge }) : undefined
+                    }
+                    onCloseSubagents={shownSubagents() ? () => setSubagentsOf(null) : undefined}
                     onClose={() => closeTab(thread().id)}
                     onMove={(step) => move(thread().id, step)}
                     onRename={() => startRename(thread().id)}
@@ -579,6 +613,20 @@ export function ThreadTabs(props: ThreadHeaderProps) {
         </ContextMenu.Portal>
       </ContextMenu.Root>
       <ThreadTabGhost from="chat" />
+      <Show when={props.renderSubagents}>
+        {(render) => (
+          <BackgroundActivityPopover
+            open={shownSubagents() !== null}
+            anchor={shownSubagents()?.badge}
+            placement="bottom-start"
+            onClose={() => setSubagentsOf(null)}
+          >
+            <Show when={shownSubagents()?.id} keyed>
+              {(id) => render()(id)}
+            </Show>
+          </BackgroundActivityPopover>
+        )}
+      </Show>
       <Show when={renaming()}>
         {(edit) => (
           <Input
