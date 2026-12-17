@@ -245,6 +245,11 @@ import {
 import { agentTakeoverTabIds } from "../agents/agent-thread-attention";
 import { withHostAccountUsage, withHostProfileAccount } from "../agents/host-provider-accounts";
 import { createRemoteAgentAdmin, updateRemoteAgent } from "../agents/remote-agent-admin";
+import {
+  conversationSubagentCount,
+  type RunningSubagentsInput,
+  runningSubagentCounts,
+} from "../agents/running-subagents";
 import type { ServerBrowserProfilesOptions } from "../browser/ServerBrowserProfilesPanel";
 import { createBrowserProfilesStore } from "../browser/stores/browser-profiles-store";
 import { ChannelErrorNotice } from "../channels/ChannelConversationParts";
@@ -2443,6 +2448,27 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     onCleanup(root.dispose);
     return root.threads;
   });
+  const subagentInput = (): RunningSubagentsInput => ({
+    subagentTurns: Object.fromEntries(Object.keys(workspace.state.subagentCounts).map((id) => [id, id])),
+    reported: workspace.state.subagentCounts,
+    reportedThreads: workspace.state.subagentThreadCounts,
+    activeTurns: {},
+    backgroundWork: {},
+    lists: () => [],
+    tasks: (agentId) => agentThreads()?.tasks.snapshot(agentId)?.tasks,
+  });
+  const sidebarAgentSubagents = createMemo(() =>
+    runningSubagentCounts(
+      subagentInput(),
+      workspace.state.agents.map((agent) => agent.id),
+    ),
+  );
+  const mainChatSubagents = createMemo(() => {
+    const agent = workspace.selected();
+    return agent
+      ? conversationSubagentCount(subagentInput(), agent.id, { threadId: agent.threadId, taskId: null })
+      : undefined;
+  });
   const hostUsageLimits = createMemo(() => {
     const hostId = workspace.state.host?.hostId;
     if (!hostId) return undefined;
@@ -2528,6 +2554,8 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       contextStates: () => workspace.state.threadContextStates,
       onCompactContext: compactSelectedTaskContext(),
       onOpenMainMessage: (messageId) => openSelectedMessage(agent.id, messageId),
+      subagents: (task) =>
+        conversationSubagentCount(subagentInput(), agent.id, { threadId: task.threadId, taskId: task.id }),
     });
   });
   const openThreadId = () => threads()?.open?.threadId;
@@ -3190,6 +3218,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                     channelWaits={sidebarChannelWaitStates()}
                     channelPreviewsPending={!channels.state.listed}
                     agentMoods={sidebarAgentMoods()}
+                    agentSubagents={sidebarAgentSubagents()}
                     layout={workspace.state.sidebarLayout}
                     layoutMutable={
                       workspace.state.status === "online" && supportsSidebarLayout(workspace.state.capabilities)
@@ -3760,6 +3789,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                   loadingOlder={workspace.conversation()?.loading}
                   olderError={workspace.conversation()?.olderError ?? null}
                   activeTurnId={workspace.conversation()?.page?.activeTurnId}
+                  runningSubagents={mainChatSubagents()}
                   activityDetail={
                     workspace.state.selectedId
                       ? workspace.state.progress[workspace.state.selectedId]?.detail

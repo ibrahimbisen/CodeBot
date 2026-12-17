@@ -294,7 +294,7 @@ pub struct TurnLifecycle {
     pub(crate) last_event_at: OrderedMap<i64>,
     pub(crate) codex_children: OrderedMap<CodexParent>,
     pub(crate) codex_child_turns: OrderedMap<(String, SourceInfo)>,
-    pub(crate) subagent_turns: OrderedMap<OrderedMap<(i64, i64)>>,
+    pub(crate) subagent_turns: OrderedMap<OrderedMap<SubagentTurn>>,
     pub(crate) background_processes: BackgroundProcesses,
     pub(crate) resumed_subagents: HashSet<String>,
     pub(crate) waiting_threads: OrderedMap<WaitingThread>,
@@ -304,6 +304,15 @@ pub struct TurnLifecycle {
     /// The clock of the event being handled (`Date.now()`).
     pub(crate) now: i64,
 }
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct SubagentTurn {
+    pub running: i64,
+    pub since: i64,
+    pub thread: Option<String>,
+}
+
+const SUBAGENT_THREAD_LIMIT: usize = 100;
 
 pub(crate) fn keep_bounded<V>(map: &mut OrderedMap<V>, key: &str, value: V, limit: usize) {
     map.delete(key);
@@ -401,16 +410,25 @@ impl TurnLifecycle {
         self.failed_turns.iter().map(|(a, t)| (a.to_string(), t.clone())).collect()
     }
 
-    /// `subagentTurns(agentIds)`: `(agentId, turnId, running, since)`.
-    pub fn subagent_turns(&self, agent_ids: &[String]) -> Vec<(String, String, i64, i64)> {
+    /// `subagentTurns(agentIds)`.
+    pub fn subagent_turns(&self, agent_ids: &[String]) -> Vec<Value> {
         let mut out = Vec::new();
         for (agent, counts) in self.subagent_turns.iter() {
             let Some(turn) = counts.iter().last().map(|(k, _)| k.to_string()) else { continue };
-            let running: i64 = counts.iter().map(|(_, c)| c.0).sum();
-            let since = counts.iter().map(|(_, c)| c.1).min().unwrap_or(0);
-            if agent_ids.iter().any(|a| a == agent) {
-                out.push((agent.to_string(), turn, running, since));
+            if !agent_ids.iter().any(|a| a == agent) {
+                continue;
             }
+            let running: i64 = counts.iter().map(|(_, c)| c.running).sum();
+            let since = counts.iter().map(|(_, c)| c.since).min().unwrap_or(0);
+            let mut threads: OrderedMap<i64> = OrderedMap::default();
+            for (_, count) in counts.iter() {
+                let Some(thread) = count.thread.as_deref() else { continue };
+                let sum = threads.get(thread).copied().unwrap_or(0) + count.running;
+                threads.set(thread, sum);
+            }
+            let threads: Vec<Value> =
+                threads.iter().take(SUBAGENT_THREAD_LIMIT).map(|(thread, running)| json!({ "threadId": thread, "running": running })).collect();
+            out.push(json!({ "agentId": agent, "turnId": turn, "running": running, "since": since, "threads": threads }));
         }
         out
     }

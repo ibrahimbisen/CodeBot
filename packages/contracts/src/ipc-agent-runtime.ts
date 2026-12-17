@@ -240,7 +240,13 @@ export interface AgentRuntimeSnapshot {
   usageLimits?: Array<{ agentId: string; resetsAt: number | null }>;
   usageLimitedModels?: AgentModelChoice[];
   failedModels?: AgentModelChoice[];
-  subagentTurns?: Array<{ agentId: string; turnId: string; running?: number; since?: number }>;
+  subagentTurns?: Array<{
+    agentId: string;
+    turnId: string;
+    running?: number;
+    since?: number;
+    threads?: Array<{ threadId: string; running: number }>;
+  }>;
   backgroundWork?: Array<{ agentId: string; taskId: string | null; since: number }>;
   backgroundProcesses?: AgentBackgroundProcess[];
 }
@@ -322,7 +328,18 @@ export function isAgentRuntimeSnapshot(value: unknown): value is AgentRuntimeSna
             isIdentifier(turn.turnId) &&
             (turn.running === undefined ||
               (isNumber(turn.running) && Number.isSafeInteger(turn.running) && turn.running >= 0)) &&
-            (turn.since === undefined || (isNumber(turn.since) && Number.isFinite(turn.since))),
+            (turn.since === undefined || (isNumber(turn.since) && Number.isFinite(turn.since))) &&
+            (turn.threads === undefined ||
+              (Array.isArray(turn.threads) &&
+                turn.threads.length <= INPUT_LIMITS.agents &&
+                turn.threads.every(
+                  (thread) =>
+                    isDynamicRecord(thread) &&
+                    isIdentifier(thread.threadId) &&
+                    isNumber(thread.running) &&
+                    Number.isSafeInteger(thread.running) &&
+                    thread.running >= 0,
+                ))),
         ))) &&
     (value.backgroundWork === undefined ||
       (Array.isArray(value.backgroundWork) &&

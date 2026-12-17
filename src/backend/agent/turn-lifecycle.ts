@@ -4,6 +4,7 @@ import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import {
   type AgentBackgroundProcess,
   type AgentEvent,
+  type AgentRuntimeSnapshot,
   type AgentStepActivity,
   type AgentSummary,
   agentProviderDescriptor,
@@ -514,7 +515,7 @@ export class TurnLifecycle {
   readonly #lastEventAt = new Map<string, number>();
   readonly #codexChildren = new Map<string, CodexSubagentParent>();
   readonly #codexChildTurns = new Map<string, { turnId: string; client: AgentClient }>();
-  readonly #subagentTurns = new Map<string, Map<string, { running: number; since: number }>>();
+  readonly #subagentTurns = new Map<string, Map<string, { running: number; since: number; threadId: string | null }>>();
   readonly #backgroundProcesses = new AgentBackgroundProcesses();
   readonly #resumedSubagents = new Set<string>();
   readonly #waitingThreads = new Map<string, { agentId: string; client: AgentClient; since: number }>();
@@ -544,15 +545,20 @@ export class TurnLifecycle {
     return this.#failedTurns;
   }
 
-  subagentTurns(
-    agentIds: ReadonlySet<string>,
-  ): Array<{ agentId: string; turnId: string; running: number; since: number }> {
-    const turns: Array<{ agentId: string; turnId: string; running: number; since: number }> = [];
+  subagentTurns(agentIds: ReadonlySet<string>): NonNullable<AgentRuntimeSnapshot["subagentTurns"]> {
+    const turns: NonNullable<AgentRuntimeSnapshot["subagentTurns"]> = [];
     for (const [agentId, counts] of this.#subagentTurns) {
       const turnId = [...counts.keys()].at(-1);
+      if (!turnId || !agentIds.has(agentId)) continue;
       const running = [...counts.values()].reduce((sum, count) => sum + count.running, 0);
       const since = Math.min(...[...counts.values()].map((count) => count.since));
-      if (turnId && agentIds.has(agentId)) turns.push({ agentId, turnId, running, since });
+      const byThread = new Map<string, number>();
+      for (const count of counts.values())
+        if (count.threadId) byThread.set(count.threadId, (byThread.get(count.threadId) ?? 0) + count.running);
+      const threads = [...byThread]
+        .slice(0, INPUT_LIMITS.agents)
+        .map(([threadId, count]) => ({ threadId, running: count }));
+      turns.push({ agentId, turnId, running, since, threads });
     }
     return turns;
   }
@@ -2639,7 +2645,8 @@ export class TurnLifecycle {
       const ownChat = !routineSession && snapshot.threadId === this.#store.get(agentId)?.threadId;
       const working = new Set(ownChat ? this.#workingCodexChildren(turnId).map(({ threadId: child }) => child) : []);
       stopRunningSubagents(subagents?.subagents, new Date().toISOString(), { background: false, keep: working });
-      if (this.#trackSubagents(agentId, turnId, subagents?.subagents)) this.#hooks.emitRuntimeSnapshot();
+      if (this.#trackSubagents(agentId, turnId, snapshot.threadId, subagents?.subagents))
+        this.#hooks.emitRuntimeSnapshot();
       if (routineSession && !this.#subagentsWork(agentId, turnId)) this.#archivableRoutineSessions.add(threadId);
       for (const [childId, parent] of this.#codexChildren)
         if (parent.turnId === turnId && !working.has(childId)) this.#codexChildren.delete(childId);
@@ -3133,7 +3140,7 @@ export class TurnLifecycle {
         if (message.status !== "streaming") continue;
         if (message.turnId !== turnId && this.#itemTurns.get(message.id) !== turnId) continue;
         stopRunningSubagents(message.subagents, now, { background: false });
-        if (message.subagents && this.#trackSubagents(agentId, turnId, message.subagents))
+        if (message.subagents && this.#trackSubagents(agentId, turnId, closed.threadId, message.subagents))
           this.#hooks.emitRuntimeSnapshot();
         message.status = status;
         markIncompleteMediaGeneration(message, status);
@@ -3687,7 +3694,7 @@ export class TurnLifecycle {
     if (!message && !this.#runningTurns.has(turnId)) {
       message = this.#store.database.readConversationMessages(agentId, snapshot.threadId, [id])[0];
       if (!message) {
-        if (this.#trackSubagents(agentId, turnId, subagents)) this.#hooks.emitRuntimeSnapshot();
+        if (this.#trackSubagents(agentId, turnId, snapshot.threadId, subagents)) this.#hooks.emitRuntimeSnapshot();
         return;
       }
       snapshot.messages.push(message);
@@ -3729,7 +3736,7 @@ export class TurnLifecycle {
       return;
     }
     this.#conversation.emitConversation(snapshot);
-    if (this.#trackSubagents(agentId, turnId, subagents)) this.#hooks.emitRuntimeSnapshot();
+    if (this.#trackSubagents(agentId, turnId, snapshot.threadId, subagents)) this.#hooks.emitRuntimeSnapshot();
     const publicThreadId = snapshot.threadId;
     if (!publicThreadId) return;
     const failedBefore = new Set(previous?.filter((subagent) => subagent.status === "failed").map(({ id }) => id));
@@ -3745,14 +3752,19 @@ export class TurnLifecycle {
         });
   }
 
-  #trackSubagents(agentId: string, turnId: string, subagents: readonly ConversationSubagent[] | undefined): boolean {
+  #trackSubagents(
+    agentId: string,
+    turnId: string,
+    threadId: string | null,
+    subagents: readonly ConversationSubagent[] | undefined,
+  ): boolean {
     const runningSubagents = subagents?.filter((subagent) => subagent.status === "running") ?? [];
     const running = runningSubagents.length;
     const turns = this.#subagentTurns.get(agentId);
     const known = turns?.get(turnId);
     const since = oldestStart(runningSubagents, known?.since ?? Date.now());
     if (running === (known?.running ?? 0) && (running === 0 || since === known?.since)) return false;
-    if (running > 0) this.#subagentTurns.set(agentId, (turns ?? new Map()).set(turnId, { running, since }));
+    if (running > 0) this.#subagentTurns.set(agentId, (turns ?? new Map()).set(turnId, { running, since, threadId }));
     else if (turns) {
       turns.delete(turnId);
       if (turns.size === 0) this.#subagentTurns.delete(agentId);
@@ -3821,7 +3833,7 @@ export class TurnLifecycle {
       this.#store.database.readConversationMessages(parent.agentId, snapshot.threadId, [id])[0]?.subagents;
     if (!current) {
       const working = this.#workingCodexChildren(parent.turnId).length > 0;
-      if (!working && this.#trackSubagents(parent.agentId, parent.turnId, [])) this.#hooks.emitRuntimeSnapshot();
+      if (!working && this.#trackSubagents(parent.agentId, parent.turnId, null, [])) this.#hooks.emitRuntimeSnapshot();
       return;
     }
     const subagents = endCodexChild(current, childThreadId, turnStatus, new Date().toISOString());

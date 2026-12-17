@@ -1674,6 +1674,11 @@
    "name": "agent-folder-create-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "agent-subagent-turns-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3375,7 +3380,8 @@
     "velm-v1",
     "sidebar-placements-v1",
     "sidebar-archive-v1",
-    "agent-folder-create-v1"
+    "agent-folder-create-v1",
+    "agent-subagent-turns-v1"
    ]
   },
   {
@@ -3716,7 +3722,8 @@
     "velm-v1",
     "sidebar-placements-v1",
     "sidebar-archive-v1",
-    "agent-folder-create-v1"
+    "agent-folder-create-v1",
+    "agent-subagent-turns-v1"
    ]
   },
   {
@@ -4057,7 +4064,8 @@
     "velm-v1",
     "sidebar-placements-v1",
     "sidebar-archive-v1",
-    "agent-folder-create-v1"
+    "agent-folder-create-v1",
+    "agent-subagent-turns-v1"
    ]
   },
   {
@@ -4398,7 +4406,8 @@
     "velm-v1",
     "sidebar-placements-v1",
     "sidebar-archive-v1",
-    "agent-folder-create-v1"
+    "agent-folder-create-v1",
+    "agent-subagent-turns-v1"
    ]
   }
  ],

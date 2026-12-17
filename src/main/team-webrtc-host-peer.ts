@@ -7,6 +7,7 @@ import { isDynamicRecord, isString } from "@codebot/contracts/runtime-values";
 import { TEAM_API_ROUTES } from "@codebot/contracts/team-api-routes";
 import { AGENT_BACKGROUND_WORK_CAPABILITY } from "@codebot/contracts/team-protocol/agent-background-work-v1";
 import { AGENT_PENDING_RUNTIME_CAPABILITY } from "@codebot/contracts/team-protocol/agent-pending-runtime-v1";
+import { AGENT_SUBAGENT_TURNS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-subagent-turns-v1";
 import { AGENT_TASK_UI_BLOCKS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-task-ui-blocks-v1";
 import { browserViewStreamSessionId } from "@codebot/contracts/team-protocol/browser-view-v1";
 import { TEAM_PROTOCOL_CAPABILITY_LIMITS } from "@codebot/contracts/team-protocol/capability-limits";
@@ -941,6 +942,7 @@ export class TeamWebRtcHostPeer {
                 browserVaultSkip: this.#peerCapabilities.has(BROWSER_VAULT_SKIP_CAPABILITY),
                 contextUsage: this.#peerCapabilities.has(TEAM_CONTEXT_USAGE_CAPABILITY),
                 backgroundWork: this.#peerCapabilities.has(AGENT_BACKGROUND_WORK_CAPABILITY),
+                subagentTurns: this.#peerCapabilities.has(AGENT_SUBAGENT_TURNS_CAPABILITY),
                 usageTertiary: this.#peerCapabilities.has(TEAM_USAGE_TERTIARY_CAPABILITY),
                 usageGroups: this.#peerCapabilities.has(TEAM_USAGE_GROUPS_CAPABILITY),
                 usageReadFailed: this.#peerCapabilities.has(TEAM_USAGE_READ_FAILED_CAPABILITY),

@@ -1,5 +1,6 @@
 import { Archive, buttonVariants, ChevronDown, ChevronRight, DropdownMenu, MessageCirclePlus } from "@codebot/ui";
 import { createScrollFades } from "@codebot/ui/components/createScrollFades";
+import { RunningSubagents } from "@codebot/ui/features/agents/RunningSubagents";
 import { sidebarMessageTime } from "@codebot/ui/features/sidebar/sidebar-filtering";
 import { useText } from "@codebot/ui/text";
 import { For, onSettled, Show } from "solid-js";
@@ -34,6 +35,7 @@ function ThreadMenuList(props: ThreadHeaderProps) {
           >
             <Show when={thread.stem}>{(stem) => <ThreadStemMark stem={stem()} />}</Show>
             <ThreadTitle class="agent-threads-menu-title" title={thread.title} />
+            <Show when={thread.subagents}>{(count) => <RunningSubagents count={count()} />}</Show>
             <ThreadStatusMark status={thread.status} unread={thread.unread} />
             <span class="agent-threads-menu-time ui-menu-trailing">{sidebarMessageTime(thread.updatedAt, format)}</span>
           </DropdownMenu.Item>
@@ -87,6 +89,7 @@ function ThreadMenuTrigger(props: ThreadHeaderProps & { mode: ThreadRowMode }) {
             <ThreadTabIcon status={thread().status} />
           </span>
           <ThreadTitle class="agent-threads-tab-title" title={thread().title} />
+          <Show when={thread().subagents}>{(count) => <RunningSubagents count={count()} />}</Show>
           <ThreadStatusText status={thread().status} />
           <ChevronDown class="agent-threads-switcher-chevron" aria-hidden="true" />
           <Show when={unreadInMenu()}>

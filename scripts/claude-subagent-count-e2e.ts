@@ -353,14 +353,20 @@ async function cards(): Promise<ConversationSubagent[][]> {
 function shownCount(lists: ConversationSubagent[][]): number {
   const turns = app.agents.getRuntimeSnapshot().subagentTurns ?? [];
   return (
-    runningSubagentCounts({
-      agentIds: [agentId],
-      subagentTurns: Object.fromEntries(turns.map((turn) => [turn.agentId, turn.turnId])),
-      reported: Object.fromEntries(
-        turns.flatMap(({ agentId: id, running }) => (running === undefined ? [] : [[id, running]])),
-      ),
-      lists: () => lists,
-    })[agentId] ?? 0
+    runningSubagentCounts(
+      {
+        subagentTurns: Object.fromEntries(turns.map((turn) => [turn.agentId, turn.turnId])),
+        reported: Object.fromEntries(
+          turns.flatMap(({ agentId: id, running }) => (running === undefined ? [] : [[id, running]])),
+        ),
+        reportedThreads: {},
+        activeTurns: {},
+        backgroundWork: {},
+        lists: () => lists,
+        tasks: () => [],
+      },
+      [agentId],
+    )[agentId] ?? 0
   );
 }
 

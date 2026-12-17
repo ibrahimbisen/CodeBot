@@ -54,7 +54,7 @@ fn is_count(value: V) -> bool {
     num(value).is_some_and(|n| n.is_finite() && n >= 0.0)
 }
 
-fn is_safe_count(value: V) -> bool {
+pub(crate) fn is_safe_count(value: V) -> bool {
     num(value).is_some_and(|n| is_safe_integer(n) && n >= 0.0)
 }
 
@@ -674,6 +674,9 @@ fn is_runtime_snapshot(value: V) -> bool {
                         && ident(t.get("turnId"))
                         && optional(t.get("running"), |r| is_safe_count(Some(r)))
                         && optional(t.get("since"), |s| is_finite(Some(s)))
+                        && optional(t.get("threads"), |threads| {
+                            all_max(Some(threads), 100, |thread| rec(Some(thread)).is_some_and(|t| ident(t.get("threadId")) && is_safe_count(t.get("running"))))
+                        })
                 })
             })
         })

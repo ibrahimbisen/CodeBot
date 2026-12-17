@@ -262,6 +262,7 @@ pub(super) fn encode_for(event: &Value, capabilities: &HashSet<String>) -> Optio
                 video_generation: has("video-generation-v1"),
                 context_usage: has("context-usage-v1"),
                 background_work: has("agent-background-work-v1"),
+                subagent_turns: has("agent-subagent-turns-v1"),
                 usage_tertiary: has("usage-tertiary-v1"),
                 usage_groups: has("usage-groups-v1"),
                 usage_read_failed: has("usage-read-failed-v1"),

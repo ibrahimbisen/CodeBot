@@ -13,6 +13,7 @@ export function sideThreadItem(
   task: AgentTask,
   waitsFor: SidebarWaitReason | undefined,
   unread: number | undefined,
+  subagents?: number | undefined,
 ): ThreadItem {
   const item: ThreadItem = {
     id: task.id,
@@ -22,6 +23,7 @@ export function sideThreadItem(
     status: agentTaskThreadStatus(task, waitsFor),
   };
   if (unread !== undefined) item.unread = unread;
+  if (subagents !== undefined) item.subagents = subagents;
   return item;
 }
 
@@ -34,6 +36,7 @@ export interface ThreadListsInput {
   hidden: ReadonlySet<string>;
   waitsFor: (task: AgentTask) => SidebarWaitReason | undefined;
   unread?: ((task: AgentTask) => number) | undefined;
+  subagents?: ((task: AgentTask) => number | undefined) | undefined;
 }
 
 export interface ThreadLists {
@@ -48,7 +51,7 @@ export function threadLists(input: ThreadListsInput): ThreadLists {
   const open: ThreadItem[] = [];
   for (const task of input.tasks) {
     if (input.hidden.has(task.id)) continue;
-    const item = sideThreadItem(task, input.waitsFor(task), input.unread?.(task));
+    const item = sideThreadItem(task, input.waitsFor(task), input.unread?.(task), input.subagents?.(task));
     if (task.state === "closed") archived.push(item);
     else {
       items.set(task.id, item);

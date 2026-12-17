@@ -1094,12 +1094,7 @@ fn turn_probe(lc: &TurnLifecycle) -> Map<String, Value> {
     }
     agents.sort();
     agents.dedup();
-    let subagents: Vec<Value> = lc
-        .subagent_turns(&agents)
-        .into_iter()
-        .map(|(agent, turn, running, since)| json!({ "agentId": agent, "turnId": turn, "running": running, "since": since }))
-        .collect();
-    probe.insert("subagents".into(), Value::Array(subagents));
+    probe.insert("subagents".into(), Value::Array(lc.subagent_turns(&agents)));
     probe.insert("processes".into(), Value::Array(lc.background_processes(&agents)));
     let mut children = Map::new();
     for (child, parent) in lc.codex_children.iter() {
@@ -1610,11 +1605,7 @@ fn turn_operation(
                     .collect::<Vec<_>>())
             })
             .into(),
-        "subagentTurns" => Outcome::Ok(json!(lifecycle(engine)?
-            .subagent_turns(&agent_ids(p))
-            .into_iter()
-            .map(|(agent, turn, running, since)| json!({ "agentId": agent, "turnId": turn, "running": running, "since": since }))
-            .collect::<Vec<_>>())),
+        "subagentTurns" => Outcome::Ok(json!(lifecycle(engine)?.subagent_turns(&agent_ids(p)))),
         "backgroundProcesses" => Outcome::Ok(json!(lifecycle(engine)?.background_processes(&agent_ids(p)))),
         "probe" => {
             let (probe, seq) = probe_delta(engine, true);

@@ -19,7 +19,7 @@ import { record, save, type FnTable } from "./adapter-lib";
 import { X } from "./event-current-samples";
 import type { Sample } from "./adapter-samples";
 
-const ALL = ["browserSignIn", "browserVaultSkip", "uiBlocks", "subagents", "promptMultiSelect", "videoGeneration", "contextUsage", "backgroundWork", "usageTertiary", "usageGroups", "usageReadFailed", "agentPendingRuntime", "memoryChanges", "queueHold", "queueHoldSignIn", "errorLink"];
+const ALL = ["browserSignIn", "browserVaultSkip", "uiBlocks", "subagents", "promptMultiSelect", "videoGeneration", "contextUsage", "backgroundWork", "subagentTurns", "usageTertiary", "usageGroups", "usageReadFailed", "agentPendingRuntime", "memoryChanges", "queueHold", "queueHoldSignIn", "errorLink"];
 const ALL_OPTIONS: Record<string, boolean> = { preserveBrowserSecrets: true, ...Object.fromEntries(ALL.map((k) => [k, true])) };
 const base: Record<string, any> = { 4: a4, 5: a5, 6: a6, 7: a7, 8: a8 };
 const webrtc: Record<string, any> = { 4: w4, 5: w5, 6: w6, 7: w7, 8: w8 };
