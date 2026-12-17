@@ -19,7 +19,7 @@ use crate::marks::{
     with_usage_read_failed, with_usage_tertiary,
 };
 use crate::v1_adapter::{downconvert_current_tags, to_wire_agent_keys, with_provider_display_names};
-use crate::agent_events::{is_agent_event, is_team_realtime_event};
+use crate::agent_events::{is_agent_event, is_safe_count, is_team_realtime_event};
 use crate::framing::{decode_event_frame, decode_json};
 use crate::v1_adapter::to_current_agent_keys;
 use crate::v1_http::{events::{decode_event, encode_event, EventDecode}, Profile, V1, V4_BASE, V5_BASE, V6_BASE, V7_BASE, V8_BASE};
@@ -54,6 +54,7 @@ pub struct EventOptions {
     pub video_generation: bool,
     pub context_usage: bool,
     pub background_work: bool,
+    pub subagent_turns: bool,
     pub usage_tertiary: bool,
     pub usage_groups: bool,
     pub usage_read_failed: bool,
@@ -320,6 +321,58 @@ fn with_runtime_snapshot_background_work(projected: &Value, source: &Value, send
     Ok(with_key(projected, "snapshot", Value::Object(snapshot)))
 }
 
+fn subagent_turn_entries(entries: &Value, sending: bool) -> Res {
+    let Value::Array(items) = entries else { return err("Invalid subagent turns.") };
+    let projected: Vec<Value> = items
+        .iter()
+        .map(|entry| match entry.as_object() {
+            Some(map) => {
+                let mut picked = pick_keys(map, &["botId", "turnId", "running", "since", "threads"]);
+                if let Some(Value::Array(threads)) = picked.get_mut("threads") {
+                    for thread in threads {
+                        if let Some(map) = thread.as_object() {
+                            *thread = Value::Object(pick_keys(map, &["threadId", "running"]));
+                        }
+                    }
+                }
+                Value::Object(picked)
+            }
+            None => entry.clone(),
+        })
+        .collect();
+    if !sending {
+        return Ok(Value::Array(projected));
+    }
+    let valid_threads = |threads: &Value| {
+        threads.as_array().is_some_and(|threads| {
+            threads.len() <= 100 && threads.iter().all(|thread| thread.is_object() && ident(thread.get("threadId")) && is_safe_count(thread.get("running")))
+        })
+    };
+    let valid = |entry: &Value| {
+        entry.is_object()
+            && ident(entry.get("botId"))
+            && ident(entry.get("turnId"))
+            && entry.get("running").is_none_or(|running| is_safe_count(Some(running)))
+            && matches!(entry.get("since"), None | Some(Value::Number(_)))
+            && entry.get("threads").is_none_or(valid_threads)
+    };
+    Ok(Value::Array(projected.into_iter().filter(valid).collect()))
+}
+
+/// `withRuntimeSnapshotSubagentTurns`.
+fn with_runtime_snapshot_subagent_turns(projected: &Value, source: &Value, sending: bool) -> Res {
+    if type_of(projected) != Some("runtime-snapshot") {
+        return Ok(projected.clone());
+    }
+    let (Some(snapshot), Some(from_snapshot)) = (projected.get("snapshot").and_then(Value::as_object), source.get("snapshot").and_then(Value::as_object)) else {
+        return Ok(projected.clone());
+    };
+    let Some(turns) = from_snapshot.get("subagentTurns") else { return Ok(projected.clone()) };
+    let mut snapshot = snapshot.clone();
+    snapshot.insert("subagentTurns".into(), subagent_turn_entries(turns, sending)?);
+    Ok(with_key(projected, "snapshot", Value::Object(snapshot)))
+}
+
 fn is_count(value: Option<&Value>) -> bool {
     num(value).is_some_and(|n| n.is_finite() && n >= 0.0)
 }
@@ -496,6 +549,7 @@ pub fn encode_current_event(version: Version, profile: &Profile, event: &Value, 
     let prompt_multi_select = version >= Version::V7 && options.prompt_multi_select && has_prompt_questions(kind);
     let context_usage = version >= Version::V8 && on(options.context_usage, "runtime-snapshot");
     let background_work = version >= Version::V8 && on(options.background_work, "runtime-snapshot");
+    let subagent_turns = version >= Version::V8 && on(options.subagent_turns, "runtime-snapshot");
     let usage_tertiary = version >= Version::V8 && on(options.usage_tertiary, "usage-changed");
     let usage_groups = version >= Version::V8 && on(options.usage_groups, "usage-changed");
     let usage_read_failed = version >= Version::V8 && on(options.usage_read_failed, "usage-changed");
@@ -511,6 +565,7 @@ pub fn encode_current_event(version: Version, profile: &Profile, event: &Value, 
         && !prompt_multi_select
         && !context_usage
         && !background_work
+        && !subagent_turns
         && !usage_tertiary
         && !usage_groups
         && !usage_read_failed
@@ -530,6 +585,9 @@ pub fn encode_current_event(version: Version, profile: &Profile, event: &Value, 
     }
     if background_work {
         output = with_runtime_snapshot_background_work(&output, &wire, sending)?;
+    }
+    if subagent_turns {
+        output = with_runtime_snapshot_subagent_turns(&output, &wire, sending)?;
     }
     if usage_tertiary {
         output = with_usage_event(&output, &wire, sending, with_usage_tertiary)?;
@@ -588,6 +646,7 @@ const DECODE_OPTIONS: EventOptions = EventOptions {
     video_generation: true,
     context_usage: false,
     background_work: false,
+    subagent_turns: false,
     usage_tertiary: false,
     usage_groups: false,
     usage_read_failed: false,
@@ -605,6 +664,7 @@ fn decode_chain(version: Version, decoded: &Value, wire: &Value) -> Res {
         current = with_agent_error_link(&current, wire, false)?;
         current = with_runtime_snapshot_context_usage(&current, wire, false)?;
         current = with_runtime_snapshot_background_work(&current, wire, false)?;
+        current = with_runtime_snapshot_subagent_turns(&current, wire, false)?;
         current = with_usage_event(&current, wire, false, with_usage_tertiary)?;
         current = with_usage_event(&current, wire, false, with_usage_groups)?;
         current = with_usage_event(&current, wire, false, with_usage_read_failed)?;

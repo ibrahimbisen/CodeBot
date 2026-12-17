@@ -18,6 +18,8 @@ const GENERAL_AGENT_TYPE = "general-purpose";
 
 export interface BackgroundActivityProps {
   subagents: readonly ConversationSubagent[];
+  subagentsRunning?: number | undefined;
+  subagentThread?: ((subagentId: string) => string | undefined) | undefined;
   processes: readonly AgentBackgroundProcess[];
   programs?: readonly BackgroundProcess[] | undefined;
 }
@@ -55,11 +57,13 @@ export function BackgroundActivityPanel(props: BackgroundActivityProps) {
           <Show when={props.subagents.length > 0}>
             <ActivitySection
               title={t("agent.background.subagents")}
-              running={runningCount(props.subagents)}
+              running={props.subagentsRunning ?? runningCount(props.subagents)}
               icon={<Bot aria-hidden="true" />}
             >
               <For each={props.subagents} keyed={(subagent) => subagent.id}>
-                {(subagent) => <SubagentItem subagent={subagent()} now={now()} />}
+                {(subagent) => (
+                  <SubagentItem subagent={subagent()} thread={props.subagentThread?.(subagent().id)} now={now()} />
+                )}
               </For>
             </ActivitySection>
           </Show>
@@ -172,15 +176,15 @@ function DetailBlock(props: ParentProps<{ label: string }>) {
   );
 }
 
-function SubagentItem(props: { subagent: ConversationSubagent; now: number }) {
+function SubagentItem(props: { subagent: ConversationSubagent; thread: string | undefined; now: number }) {
   const { t } = useText();
   const duration = useDuration();
   const lastText = () => props.subagent.steps.findLast((step) => step.kind === "text")?.text ?? "";
   const kind = () => (props.subagent.agentType === GENERAL_AGENT_TYPE ? null : props.subagent.agentType);
   const detail = () => {
-    if (props.subagent.status === "failed") return props.subagent.error ?? "";
+    if (props.subagent.status === "failed") return [props.thread, props.subagent.error].filter(Boolean).join(" · ");
     const last = props.subagent.steps.at(-1)?.text ?? "";
-    return [kind(), last].filter(Boolean).join(" · ");
+    return [props.thread, kind(), last].filter(Boolean).join(" · ");
   };
   const steps = () => props.subagent.steps.slice(-SUBAGENT_STEP_PREVIEW);
   return (
@@ -335,6 +339,7 @@ export function BackgroundActivityButton(props: BackgroundActivityButtonProps) {
 export interface BackgroundActivityPopoverProps {
   open: boolean;
   anchor: HTMLElement | undefined;
+  placement?: "right-start" | "bottom-start" | undefined;
   onClose: () => void;
   children: JSX.Element;
 }
@@ -347,7 +352,7 @@ export function BackgroundActivityPopover(props: BackgroundActivityPopoverProps)
         if (!open) props.onClose();
       }}
       anchorRef={() => props.anchor}
-      placement="right-start"
+      placement={props.placement ?? "right-start"}
       gutter={10}
     >
       <BackgroundActivitySurface>{props.children}</BackgroundActivitySurface>

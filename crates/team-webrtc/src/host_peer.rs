@@ -389,6 +389,7 @@ fn event_options(capabilities: &IndexSet<String>) -> EventOptions {
         browser_vault_skip: has(capabilities, BROWSER_VAULT_SKIP_CAPABILITY),
         context_usage: has(capabilities, TEAM_CONTEXT_USAGE_CAPABILITY),
         background_work: has(capabilities, AGENT_BACKGROUND_WORK_CAPABILITY),
+        subagent_turns: has(capabilities, AGENT_SUBAGENT_TURNS_CAPABILITY),
         usage_tertiary: has(capabilities, TEAM_USAGE_TERTIARY_CAPABILITY),
         usage_groups: has(capabilities, TEAM_USAGE_GROUPS_CAPABILITY),
         usage_read_failed: has(capabilities, TEAM_USAGE_READ_FAILED_CAPABILITY),

@@ -206,7 +206,7 @@ impl TurnLifecycle {
             }
             if has_subagents {
                 let list: Vec<Value> = ga(message, "subagents").to_vec();
-                if self.track_subagents(agent_id, turn_id, Some(&list)) {
+                if self.track_subagents(agent_id, turn_id, Some(&public), Some(&list)) {
                     call(ports, "hooks.emitRuntimeSnapshot", &[])?;
                 }
             }

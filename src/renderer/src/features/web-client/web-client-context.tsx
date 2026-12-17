@@ -65,6 +65,7 @@ import { currentText } from "@codebot/ui/text";
 import { errorReference, type UserErrorDetails } from "@codebot/user-errors";
 import { createEffect, createMemo, createSignal, createStore, onSettled } from "solid-js";
 import { toAgentProfile } from "../../app-message-projection";
+import { reportedThreadCounts } from "../agents/running-subagents";
 import { backgroundWorkKey } from "../conversation/background-work-key";
 import { messagePromptRequestKey, promptRequestKey } from "../conversation/conversation-keys";
 import {
@@ -163,6 +164,8 @@ interface WebWorkspaceState {
   contextStates: Record<string, AgentContextState>;
   threadContextStates: Record<string, AgentContextState>;
   backgroundWork: Record<string, number>;
+  subagentCounts: Record<string, number>;
+  subagentThreadCounts: Record<string, number>;
   browserTabs: BrowserTab[];
   noticedBrowserTabIds: string[] | null;
   activeBrowserTabId: string | null;
@@ -245,6 +248,8 @@ export function createWebWorkspace(
     contextStates: {},
     threadContextStates: {},
     backgroundWork: {},
+    subagentCounts: {},
+    subagentThreadCounts: {},
     browserTabs: [],
     noticedBrowserTabIds: null,
     activeBrowserTabId: null,
@@ -507,6 +512,8 @@ export function createWebWorkspace(
             draft.approvals = [];
             draft.contextStates = {};
             draft.backgroundWork = {};
+            draft.subagentCounts = {};
+            draft.subagentThreadCounts = {};
             draft.threadContextStates = {};
             draft.prompts = [];
             draft.progress = {};
@@ -589,6 +596,10 @@ export function createWebWorkspace(
                 backgroundWorkKey(work.agentId, work.taskId),
                 work.since,
               ]),
+            );
+            draft.subagentThreadCounts = reportedThreadCounts(event.snapshot.subagentTurns);
+            draft.subagentCounts = Object.fromEntries(
+              (event.snapshot.subagentTurns ?? []).map((turn) => [turn.agentId, turn.running ?? 0]),
             );
           });
           readWholeApprovals();
@@ -1062,6 +1073,8 @@ export function createWebWorkspace(
             draft.approvals = [];
             draft.contextStates = {};
             draft.backgroundWork = {};
+            draft.subagentCounts = {};
+            draft.subagentThreadCounts = {};
             draft.threadContextStates = {};
             draft.prompts = [];
             draft.progress = {};
@@ -1202,6 +1215,8 @@ export function createWebWorkspace(
       draft.approvals = [];
       draft.contextStates = {};
       draft.backgroundWork = {};
+      draft.subagentCounts = {};
+      draft.subagentThreadCounts = {};
       draft.threadContextStates = {};
       draft.prompts = [];
       draft.progress = {};
@@ -1327,6 +1342,8 @@ export function createWebWorkspace(
       draft.approvals = [];
       draft.contextStates = {};
       draft.backgroundWork = {};
+      draft.subagentCounts = {};
+      draft.subagentThreadCounts = {};
       draft.threadContextStates = {};
       draft.prompts = [];
       draft.takeovers = [];

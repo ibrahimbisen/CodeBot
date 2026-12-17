@@ -7,7 +7,7 @@ use super::subagents::{
     fold_codex_subagent_item, subagent_states,
 };
 use super::util::{ga, gs, iso, messages, messages_mut, new_assistant_message, parse_any_iso, set};
-use super::{CodexParent, Res, SourceInfo, TurnLifecycle, TurnPorts, call};
+use super::{CodexParent, Res, SourceInfo, SubagentTurn, TurnLifecycle, TurnPorts, call};
 use serde_json::{Value, json};
 
 /// `oldestStart(subagents, fallback)`.
@@ -61,7 +61,7 @@ impl TurnLifecycle {
                 }
                 None => {
                     ports.put_snapshot(agent_id, thread_id, &snapshot);
-                    if self.track_subagents(agent_id, turn_id, Some(&subagents)) {
+                    if self.track_subagents(agent_id, turn_id, snapshot_thread.as_str(), Some(&subagents)) {
                         call(ports, "hooks.emitRuntimeSnapshot", &[])?;
                     }
                     return Ok(());
@@ -125,7 +125,7 @@ impl TurnLifecycle {
             return Ok(());
         }
         self.emit_conversation(ports, agent_id, thread_id, &snapshot, None, None)?;
-        if self.track_subagents(agent_id, turn_id, Some(&subagents)) {
+        if self.track_subagents(agent_id, turn_id, snapshot_thread.as_str(), Some(&subagents)) {
             call(ports, "hooks.emitRuntimeSnapshot", &[])?;
         }
         let Some(public) = snapshot_thread.as_str().filter(|t| !t.is_empty()) else { return Ok(()) };
@@ -143,18 +143,18 @@ impl TurnLifecycle {
         Ok(())
     }
 
-    /// `#trackSubagents(agentId, turnId, subagents)`.
-    pub(crate) fn track_subagents(&mut self, agent_id: &str, turn_id: &str, subagents: Option<&[Value]>) -> bool {
+    /// `#trackSubagents(agentId, turnId, threadId, subagents)`.
+    pub(crate) fn track_subagents(&mut self, agent_id: &str, turn_id: &str, thread_id: Option<&str>, subagents: Option<&[Value]>) -> bool {
         let running_list: Vec<&Value> = subagents.unwrap_or(&[]).iter().filter(|s| gs(s, "status") == Some("running")).collect();
         let running = running_list.len() as i64;
-        let known = self.subagent_turns.get(agent_id).and_then(|t| t.get(turn_id)).copied();
-        let since = oldest_start(&running_list, known.map_or(self.now, |k| k.1));
-        if running == known.map_or(0, |k| k.0) && (running == 0 || Some(since) == known.map(|k| k.1)) {
+        let known = self.subagent_turns.get(agent_id).and_then(|t| t.get(turn_id));
+        let since = oldest_start(&running_list, known.map_or(self.now, |k| k.since));
+        if running == known.map_or(0, |k| k.running) && (running == 0 || Some(since) == known.map(|k| k.since)) {
             return false;
         }
         if running > 0 {
             let mut turns = self.subagent_turns.get(agent_id).cloned().unwrap_or_default();
-            turns.set(turn_id, (running, since));
+            turns.set(turn_id, SubagentTurn { running, since, thread: thread_id.filter(|t| !t.is_empty()).map(str::to_string) });
             self.subagent_turns.set(agent_id, turns);
         } else if let Some(turns) = self.subagent_turns.get_mut(agent_id) {
             turns.delete(turn_id);
@@ -246,7 +246,7 @@ impl TurnLifecycle {
         }
         let Some(current) = current else {
             let working = !self.working_children_of(&parent.turn_id).is_empty();
-            if !working && self.track_subagents(&parent.agent_id, &parent.turn_id, Some(&[])) {
+            if !working && self.track_subagents(&parent.agent_id, &parent.turn_id, None, Some(&[])) {
                 call(ports, "hooks.emitRuntimeSnapshot", &[])?;
             }
             return Ok(());
@@ -303,5 +303,31 @@ impl TurnLifecycle {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cards(running: usize) -> Vec<Value> {
+        (0..running).map(|n| json!({ "id": format!("s{n}"), "status": "running" })).collect()
+    }
+
+    #[test]
+    fn each_thread_keeps_its_own_subagent_count() {
+        let mut lifecycle = TurnLifecycle::new("/home", false, false);
+        let agents = ["a".to_string()];
+        assert!(lifecycle.track_subagents("a", "t1", Some("main"), Some(&cards(2))));
+        assert!(lifecycle.track_subagents("a", "t2", Some("side"), Some(&cards(1))));
+        assert!(lifecycle.track_subagents("a", "t3", Some("side"), Some(&cards(2))));
+        let turns = lifecycle.subagent_turns(&agents);
+        assert_eq!(turns[0]["running"], 5);
+        assert_eq!(turns[0]["threads"], json!([{ "threadId": "main", "running": 2 }, { "threadId": "side", "running": 3 }]));
+        assert!(lifecycle.track_subagents("a", "t2", Some("side"), Some(&[])));
+        assert!(lifecycle.track_subagents("a", "t3", Some("side"), None));
+        let turns = lifecycle.subagent_turns(&agents);
+        assert_eq!(turns[0]["running"], 2);
+        assert_eq!(turns[0]["threads"], json!([{ "threadId": "main", "running": 2 }]));
     }
 }

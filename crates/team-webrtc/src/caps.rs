@@ -8,6 +8,7 @@ pub use codebot_team::capabilities::{TEAM_CAPABILITY_BASELINE_CAPABILITY, TEAM_L
 pub const AGENT_BACKGROUND_WORK_CAPABILITY: &str = "agent-background-work-v1";
 pub const AGENT_ERROR_LINK_CAPABILITY: &str = "agent-error-link-v1";
 pub const AGENT_PENDING_RUNTIME_CAPABILITY: &str = "agent-pending-runtime-v1";
+pub const AGENT_SUBAGENT_TURNS_CAPABILITY: &str = "agent-subagent-turns-v1";
 pub const AGENT_TASK_UI_BLOCKS_CAPABILITY: &str = "agent-task-ui-blocks-v1";
 pub const BROWSER_SECRET_HANDOFF_CAPABILITY: &str = "browser-secret-handoff";
 pub const BROWSER_SIGN_IN_CAPABILITY: &str = "browser-sign-in";

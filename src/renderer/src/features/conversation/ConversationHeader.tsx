@@ -94,6 +94,10 @@ export function ConversationHeader() {
       },
     };
   };
+  const mainBackgroundActivity = () => {
+    const render = props.backgroundActivity;
+    return render ? () => render(null) : undefined;
+  };
   const working = () => agentActivity() === "Working";
   const providerName = (provider: AgentProviderRef) =>
     isKnownAgentProvider(provider) ? providerDisplayName(provider) : String(provider);
@@ -184,7 +188,14 @@ export function ConversationHeader() {
       }
       threads={
         <Show when={props.threads}>
-          {(threads) => <ThreadHeader {...threads().header} onNew={startNewThread} onMoveToSide={moveThreadToPanel} />}
+          {(threads) => (
+            <ThreadHeader
+              {...threads().header}
+              onNew={startNewThread}
+              onMoveToSide={moveThreadToPanel}
+              renderSubagents={props.backgroundActivity}
+            />
+          )}
         </Show>
       }
       pinnedMessages={pinnedMessages()}
@@ -196,7 +207,7 @@ export function ConversationHeader() {
       }
       subagents={props.runningSubagents}
       processes={props.runningProcesses}
-      backgroundActivity={props.backgroundActivity}
+      backgroundActivity={mainBackgroundActivity()}
     />
   );
 }

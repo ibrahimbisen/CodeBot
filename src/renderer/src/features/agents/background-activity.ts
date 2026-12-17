@@ -1,7 +1,8 @@
-import type { AgentBackgroundProcess, ConversationSubagent } from "@codebot/contracts/ipc";
+import type { AgentBackgroundProcess, AgentTask, ConversationSubagent } from "@codebot/contracts/ipc";
 import type { SubagentList } from "./running-subagents";
 
 const BACKGROUND_SUBAGENT_LIMIT = 24;
+const THREAD_READ_LIMIT = 12;
 
 export function processesByAgent(
   processes: readonly AgentBackgroundProcess[] | undefined,
@@ -41,5 +42,18 @@ export function newestFirst<Item extends { status: string; startedAt: string }>(
 export function backgroundSubagents(lists: Iterable<SubagentList>): ConversationSubagent[] {
   const byId = new Map<string, ConversationSubagent>();
   for (const list of lists) for (const subagent of list ?? []) byId.set(subagent.id, subagent);
-  return newestFirst(byId.values()).slice(0, BACKGROUND_SUBAGENT_LIMIT);
+  return newestFirst(byId.values()).filter(
+    (subagent, index) => subagent.status === "running" || index < BACKGROUND_SUBAGENT_LIMIT,
+  );
+}
+
+export function threadsToRead(
+  tasks: readonly AgentTask[] | undefined,
+  hostReportsWork: (task: AgentTask) => boolean,
+): AgentTask[] {
+  const works = (task: AgentTask) => task.state === "running" || hostReportsWork(task);
+  return (tasks ?? [])
+    .filter((task) => task.state !== "closed")
+    .sort((left, right) => Number(works(right)) - Number(works(left)) || right.updatedAt.localeCompare(left.updatedAt))
+    .slice(0, THREAD_READ_LIMIT);
 }

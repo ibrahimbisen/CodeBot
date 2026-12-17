@@ -935,7 +935,7 @@ impl TurnLifecycle {
                 stop_running_subagents(Some(list), &now_iso, false, &working);
             }
         let subagent_list: Option<Vec<Value>> = subagents_at.and_then(|at| messages(&snapshot)[at].get("subagents").and_then(Value::as_array).cloned());
-        if self.track_subagents(agent_id, turn_id, subagent_list.as_deref()) {
+        if self.track_subagents(agent_id, turn_id, snapshot_thread.as_deref(), subagent_list.as_deref()) {
             call(ports, "hooks.emitRuntimeSnapshot", &[])?;
         }
         if routine_session && !self.subagents_work(agent_id, turn_id) {

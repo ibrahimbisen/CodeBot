@@ -324,6 +324,7 @@ fn current_event_encoders_v4_to_v8() {
         video_generation: true,
         context_usage: true,
         background_work: true,
+        subagent_turns: true,
         usage_tertiary: true,
         usage_groups: true,
         usage_read_failed: true,
@@ -368,6 +369,7 @@ fn current_event_decoders_and_webrtc_events() {
         video_generation: true,
         context_usage: true,
         background_work: true,
+        subagent_turns: true,
         usage_tertiary: true,
         usage_groups: true,
         usage_read_failed: true,
@@ -403,4 +405,24 @@ fn current_event_decoders_and_webrtc_events() {
         }
     });
     assert!(count > 8_000, "{count}");
+}
+
+#[test]
+fn the_subagent_count_crosses_only_with_its_option() {
+    use codebot_team::event_adapter::{decode_current_event, decode_result_text, encode_current_event, EventOptions, Version};
+    let event = serde_json::json!({ "type": "runtime-snapshot", "snapshot": {
+        "agents": [], "activeTurns": [], "work": [], "latestMessages": [], "attentionComplete": true,
+        "pendingPrompts": [], "pendingApprovals": [], "pendingBrowserTakeovers": [], "failedTurns": [],
+        "subagentTurns": [{ "agentId": "agent-1", "turnId": "turn-1", "running": 5, "since": 1,
+            "threads": [{ "threadId": "main-1", "running": 2 }, { "threadId": "side-1", "running": 3 }] }]
+    } });
+    let received = |options: &EventOptions| -> Value {
+        let text = encode_current_event(Version::V8, &V8_BASE, &event, options).ok().flatten().expect("encoded");
+        let decoded = decode_current_event(Version::V8, &serde_json::from_str(&text).unwrap()).ok().expect("decoded");
+        serde_json::from_str(&decode_result_text(&decoded)).unwrap()
+    };
+    let with = received(&EventOptions { subagent_turns: true, ..EventOptions::default() });
+    assert_eq!(with["event"]["snapshot"]["subagentTurns"], event["snapshot"]["subagentTurns"], "{with}");
+    let without = received(&EventOptions::default());
+    assert!(without["event"]["snapshot"].get("subagentTurns").is_none(), "{without}");
 }

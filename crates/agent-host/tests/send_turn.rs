@@ -441,6 +441,9 @@ async fn a_running_subagent_is_in_the_runtime_snapshot_that_the_sidebar_reads() 
     }
     let pulled = client.call("agent:get-runtime-snapshot", json!(null)).await.expect("the runtime snapshot");
     assert_eq!(pulled["subagentTurns"][0]["agentId"], "agent-1", "{pulled}");
+    let main_thread = client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation")["threadId"].clone();
+    assert!(main_thread.is_string(), "{main_thread}");
+    assert_eq!(pulled["subagentTurns"][0]["threads"], json!([{ "threadId": main_thread, "running": 1 }]), "{pulled}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

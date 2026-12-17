@@ -1,4 +1,5 @@
 import { Button, IconButton, MessageCirclePlus, PanelRight } from "@codebot/ui";
+import { RunningSubagents } from "@codebot/ui/features/agents/RunningSubagents";
 import { sidebarMessageTime } from "@codebot/ui/features/sidebar/sidebar-filtering";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
@@ -38,6 +39,7 @@ function ThreadsPaneRow(props: {
       >
         <Show when={props.thread.stem}>{(stem) => <ThreadStemMark stem={stem()} />}</Show>
         <ThreadTitle class="threads-pane-title" title={props.thread.title} />
+        <Show when={props.thread.subagents}>{(count) => <RunningSubagents count={count()} />}</Show>
         <ThreadStatusMark status={props.thread.status} unread={props.thread.unread} />
         <Show when={!draft()}>
           <span class="threads-pane-time">{sidebarMessageTime(props.thread.updatedAt, format)}</span>

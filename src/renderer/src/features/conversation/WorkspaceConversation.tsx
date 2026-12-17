@@ -43,7 +43,7 @@ import { useAgentThreads } from "../agent-threads/agent-threads-context";
 import { conversationThreads } from "../agent-threads/conversation-threads";
 import { AgentBackgroundActivity } from "../agents/AgentBackgroundActivity";
 import { useAgentActions } from "../agents/agent-actions";
-import { useSubagentLists } from "../agents/agent-activity";
+import { useRunningSubagents } from "../agents/agent-activity";
 import { attentionKey } from "../agents/agent-runtime-snapshot";
 import { agentTakeoverTabIds, agentThreadAttention } from "../agents/agent-thread-attention";
 import { useAgents } from "../agents/agents-context";
@@ -51,7 +51,6 @@ import { agentsPort } from "../agents/agents-port";
 import { runningProcessCounts } from "../agents/background-activity";
 import { withHostAccountUsage } from "../agents/host-provider-accounts";
 import { createRemoteAgentAdmin, updateRemoteAgent } from "../agents/remote-agent-admin";
-import { runningSubagentCounts } from "../agents/running-subagents";
 import { useBrowserTabs } from "../browser/browser-context";
 import { useChannels } from "../channels/channels-context";
 import { useConnectors } from "../connectors/connectors-context";
@@ -168,8 +167,6 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     reorderQueue,
     stopActiveTurn,
     stoppableSubagentTurn,
-    subagentTurns,
-    subagentCounts,
     backgroundWork,
     backgroundProcesses,
     usageLimits,
@@ -207,16 +204,10 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   } = useBrowserTabs();
   const browserTabNoticeShown = () => !platform.landingPreview && activeServerSupportsCapability("browser-control");
   const { activeRemoteDesktopSession, remoteDesktopWorkspaceVisible, openRemoteDesktopWorkspace } = useRemoteDesktop();
-  const subagentLists = useSubagentLists();
+  const countRunningSubagents = useRunningSubagents();
   const runningSubagents = createMemo(() => {
-    const agentId = activeAgent()?.id;
-    if (!agentId) return undefined;
-    return runningSubagentCounts({
-      agentIds: [agentId],
-      subagentTurns: subagentTurns(),
-      reported: subagentCounts(),
-      lists: subagentLists,
-    })[agentId];
+    const agent = activeAgent();
+    return agent ? countRunningSubagents.of(agent.id, { threadId: agent.threadId, taskId: null }) : undefined;
   });
   const runningProcesses = createMemo(() => {
     const agentId = activeAgent()?.id;
@@ -477,6 +468,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
       contextStates: threadContextStates,
       onCompactContext: compactTaskContext(),
       onOpenMainMessage: (messageId) => openAgentMessage(agent.id, messageId),
+      subagents: (task) => countRunningSubagents.of(agent.id, { threadId: task.threadId, taskId: task.id }),
     });
   });
   const openThreadId = () => threads()?.open?.threadId;
@@ -672,9 +664,14 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
         subagentTurnId={stoppableSubagentTurn(activeAgent())}
         runningSubagents={runningSubagents()}
         runningProcesses={runningProcesses()}
-        backgroundActivity={() => {
-          const agentId = activeAgent()?.id;
-          return agentId ? <AgentBackgroundActivity agentId={agentId} /> : null;
+        backgroundActivity={(taskId) => {
+          const agent = activeAgent();
+          if (!agent) return null;
+          const threadId = () =>
+            taskId === null
+              ? agent.threadId
+              : agentTasks.snapshot(agent.id)?.tasks.find((task) => task.id === taskId)?.threadId;
+          return <AgentBackgroundActivity agentId={agent.id} conversation={{ threadId: threadId(), taskId }} />;
         }}
         activityDetail={activeAgent() ? turnProgress()[activeAgent()?.id ?? ""]?.detail : undefined}
         activityRunning={activeAgent() ? turnProgress()[activeAgent()?.id ?? ""]?.running : undefined}
