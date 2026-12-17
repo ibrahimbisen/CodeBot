@@ -47,7 +47,7 @@ async fn a_page_that_answers_late_keeps_its_connections() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_page_that_still_sends_data_keeps_its_connections() {
+async fn a_page_that_sends_data_but_answers_nothing_is_stopped_after_four_checks() {
     let (bridge, page) = open().await;
     let poster = page.poster();
     tokio::spawn(async move {
@@ -56,8 +56,11 @@ async fn a_page_that_still_sends_data_keeps_its_connections() {
             poster.post(json!({ "type": "data", "peerId": "peer-1", "channel": "events", "data": "{}" }), None);
         }
     });
-    tokio::time::sleep(ten_checks()).await;
-    assert!(bridge.is_open(), "a page that sends data was stopped");
+    let check = LIVENESS_INTERVAL + COMMAND_TIMEOUT;
+    tokio::time::sleep(check * 3 + Duration::from_secs(1)).await;
+    assert!(bridge.is_open(), "a page that sends data was stopped too early");
+    tokio::time::sleep(check).await;
+    assert!(!bridge.is_open(), "no command gets to this page, so no connection works");
 }
 
 #[tokio::test(start_paused = true)]

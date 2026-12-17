@@ -17,6 +17,7 @@ use tokio::task::AbortHandle;
 
 use codebot_team::client::ice_diagnostics::{ice_server_error_detail, known_ice_candidate_route};
 
+use crate::drops::{self, Drops};
 use crate::error::{RtcError, RtcResult};
 use crate::messages::{
     BridgeEvent, BridgeMessage, Channel, Command, ConnectInput, IceServer, IcePolicy, IncomingConnection,
@@ -29,6 +30,7 @@ pub const COMMAND_TIMEOUT: Duration = Duration::from_millis(15_000);
 pub const SEND_COMMAND_TIMEOUT: Duration = Duration::from_millis(75_000);
 pub const LIVENESS_INTERVAL: Duration = Duration::from_millis(30_000);
 pub const LIVENESS_MISSES: u32 = 2;
+pub const LIVENESS_DEAF_CHECKS: u32 = 4;
 pub const READY_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 const LOG: &str = "team-webrtc-bridge";
@@ -76,6 +78,8 @@ struct Inner {
     next_id: AtomicU64,
     /// Counts the page's messages: the liveness check sees that a slow page still works.
     heard: AtomicU64,
+    answers: AtomicU64,
+    drops: Mutex<Drops>,
 }
 
 /// `TeamWebRtcBridge`. Cheap to clone; all clones are the same bridge.
@@ -92,11 +96,31 @@ impl Bridge {
             listeners: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
             heard: AtomicU64::new(0),
+            answers: AtomicU64::new(0),
+            drops: Mutex::default(),
         }))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn drops(&self) -> MutexGuard<'_, Drops> {
+        self.0.drops.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn log_drop(&self, peer_id: &str, code: &str, stalled_ms: Option<f64>) {
+        let line = self.drops().dropped(peer_id, code, stalled_ms, drops::now_ms());
+        if let Some(line) = line {
+            tracing::info!(target: LOG, "WebRTC {line}");
+        }
+    }
+
+    fn log_all_drops(&self, code: &str) {
+        let lines = self.drops().all_dropped(code, drops::now_ms());
+        for line in lines {
+            tracing::info!(target: LOG, "WebRTC {line}");
+        }
     }
 
     fn next(&self) -> u64 {
@@ -216,6 +240,7 @@ impl Bridge {
         if !open {
             return Ok(());
         }
+        self.log_drop(peer_id, "this-side", None);
         self.command(Command::Disconnect { peer_id: peer_id.into() }).await
     }
 
@@ -290,6 +315,7 @@ impl Bridge {
                         for task in scope {
                             task.abort();
                         }
+                        bridge.log_all_drops("this-side");
                         bridge.reset(&texts::text("error.remote.bridgeStopped"));
                     });
                     let clear = self.clone();
@@ -431,6 +457,7 @@ impl Bridge {
         if let Some((_, signal)) = signal {
             let _ = signal.send(Err(RtcError::text("error.remote.bridgeStopped")));
         }
+        self.log_all_drops("page-lost");
         if !stopping {
             for peer_id in peers {
                 self.emit(BridgeEvent::Disconnected { peer_id });
@@ -441,21 +468,24 @@ impl Bridge {
     /// `#watch(window, port)`. A page on a busy computer can answer after the command timeout. To stop it cuts every
     /// connection, so a late answer or any other message since the last check counts as an answer (not in TS).
     async fn watch(&self, generation: u64) {
-        let mut misses = 0;
+        let mut silent = 0;
+        let mut deaf = 0;
         let mut heard = self.0.heard.load(Ordering::Relaxed);
+        let mut answers = self.0.answers.load(Ordering::Relaxed);
         while self.current(generation) {
             tokio::time::sleep(LIVENESS_INTERVAL).await;
             if !self.current(generation) {
                 return;
             }
-            let answered = self.command(Command::Ping).await.is_ok();
+            let _ = self.command(Command::Ping).await;
             if !self.current(generation) {
                 return;
             }
-            let before = std::mem::replace(&mut heard, self.0.heard.load(Ordering::Relaxed));
-            let answered = answered || heard != before;
-            misses = if answered { 0 } else { misses + 1 };
-            if misses < LIVENESS_MISSES {
+            let count = self.0.heard.load(Ordering::Relaxed);
+            silent = if std::mem::replace(&mut heard, count) == count { silent + 1 } else { 0 };
+            let count = self.0.answers.load(Ordering::Relaxed);
+            deaf = if std::mem::replace(&mut answers, count) == count { deaf + 1 } else { 0 };
+            if silent < LIVENESS_MISSES && deaf < LIVENESS_DEAF_CHECKS {
                 continue;
             }
             let port = self.state().page.as_ref().filter(|page| page.generation == generation).map(|page| page.port.clone());
@@ -463,11 +493,11 @@ impl Bridge {
             if port.force_stop() {
                 tracing::warn!(
                     target: LOG,
-                    "The Team WebRTC bridge did not answer {LIVENESS_MISSES} checks. It stops, and the next connection starts it again."
+                    "The Team WebRTC bridge did not answer {deaf} checks. It stops, and the next connection starts it again."
                 );
                 return;
             }
-            if misses == LIVENESS_MISSES {
+            if silent == LIVENESS_MISSES {
                 tracing::warn!(
                     target: LOG,
                     "The Team WebRTC bridge does not answer. It shares its process with another window, so it stays."
@@ -548,6 +578,7 @@ impl Bridge {
         if matches!(kind, Some("command-complete" | "command-error"))
             && let Some(command_id) = message.command_id.as_deref().filter(|id| !id.is_empty())
         {
+            self.0.answers.fetch_add(1, Ordering::Relaxed);
             let Some(pending) = self.state().pending.remove(command_id) else { return };
             let result = if kind == Some("command-complete") {
                 Ok(())
@@ -575,6 +606,7 @@ impl Bridge {
                 let (Some(role), Some(session_expires_at)) = (message.role, message.session_expires_at) else {
                     return;
                 };
+                self.drops().incoming(&peer_id, &session_id);
                 BridgeEvent::Incoming {
                     peer_id,
                     connection: IncomingConnection {
@@ -594,6 +626,7 @@ impl Bridge {
             Some("signal-open") => BridgeEvent::SignalOpen { peer_id },
             Some("host-waiting") => BridgeEvent::HostWaiting { peer_id },
             Some("peer-answered") => BridgeEvent::Answered { peer_id },
+            Some("path-blocked") => BridgeEvent::PathBlocked { peer_id },
             Some("signal-held") => match message.retry_in_ms {
                 Some(retry_in_ms) => BridgeEvent::SignalHeld { peer_id, retry_in_ms },
                 None => return,
@@ -603,26 +636,37 @@ impl Bridge {
                 None => return,
             },
             Some("peer-connected") => match (&message.local_fingerprint, &message.remote_fingerprint) {
-                (Some(local), Some(remote)) => BridgeEvent::Connected {
-                    peer_id,
-                    binding: Some(crate::messages::Binding {
-                        local_fingerprint: local.clone(),
-                        remote_fingerprint: remote.clone(),
-                    }),
-                },
+                (Some(local), Some(remote)) => {
+                    let line = self.drops().connected(&peer_id, drops::now_ms());
+                    if let Some(line) = line {
+                        tracing::info!(target: LOG, "WebRTC {line}");
+                    }
+                    BridgeEvent::Connected {
+                        peer_id,
+                        binding: Some(crate::messages::Binding {
+                            local_fingerprint: local.clone(),
+                            remote_fingerprint: remote.clone(),
+                        }),
+                    }
+                }
                 _ => return,
             },
-            Some("peer-disconnected") => BridgeEvent::Disconnected { peer_id },
+            Some("peer-disconnected") => {
+                self.log_drop(&peer_id, message.reason.as_deref().unwrap_or_default(), message.stalled_ms);
+                BridgeEvent::Disconnected { peer_id }
+            }
             Some("peer-path-lost") => BridgeEvent::PathLost { peer_id },
             Some("peer-path-restored") => BridgeEvent::PathRestored { peer_id },
             Some("ice-path") => match message.path {
                 Some(path) => {
                     tracing::info!(
                         target: LOG,
-                        "WebRTC {} connection uses {}: {}.",
+                        "WebRTC {} connection uses {}: {}.{}{}",
                         message.side.map_or("unknown", |side| side.as_str()),
                         path.as_str(),
-                        known_ice_candidate_route(message.route.as_deref())
+                        known_ice_candidate_route(message.route.as_deref()),
+                        drops::interrupted(message.interrupted_ms),
+                        drops::stalled(message.stalled_ms)
                     );
                     BridgeEvent::Path { peer_id, path }
                 }

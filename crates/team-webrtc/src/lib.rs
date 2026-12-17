@@ -3,6 +3,7 @@
 pub mod bridge;
 pub mod caps;
 pub mod codec;
+mod drops;
 pub mod error;
 pub mod files;
 pub mod hooks;

@@ -26,10 +26,9 @@ export function encodeFrame(message: unknown, sequence: number | null): Uint8Arr
 }
 
 /** The message of one frame from the shell (`decode_frame` in page.rs), or `null` for other bytes. */
-export function decodeFrame(data: ArrayBuffer): DynamicRecord | null {
-  const bytes = new Uint8Array(data);
+export function decodeFrame(bytes: Uint8Array): { sequence: number | null; message: DynamicRecord } | null {
   if (bytes.length < HEADER_START || MAGIC.some((byte, index) => bytes[index] !== byte)) return null;
-  const end = HEADER_START + new DataView(data).getUint32(4, true);
+  const end = HEADER_START + new DataView(bytes.buffer, bytes.byteOffset).getUint32(4, true);
   if (end > bytes.length) return null;
   let header: unknown;
   try {
@@ -38,8 +37,27 @@ export function decodeFrame(data: ArrayBuffer): DynamicRecord | null {
     return null;
   }
   if (!isDynamicRecord(header)) return null;
-  const { [BINARY_KEY]: binary, [SEQUENCE_KEY]: _sequence, ...message } = header;
-  if (binary === true) return { ...message, data: data.slice(end) };
+  const { [BINARY_KEY]: binary, [SEQUENCE_KEY]: number, ...message } = header;
+  const sequence = typeof number === "number" ? number : null;
+  if (binary === true) return { sequence, message: { ...message, data: bytes.slice(end).buffer } };
   if (binary !== undefined || end !== bytes.length) return null;
-  return message;
+  return { sequence, message };
+}
+
+export function frameBytes(value: unknown): Uint8Array | null {
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  return Array.isArray(value) ? Uint8Array.from(value) : null;
+}
+
+export function decodeAnswer(answer: Uint8Array): { more: boolean; frames: Uint8Array[] } {
+  const view = new DataView(answer.buffer, answer.byteOffset, answer.byteLength);
+  const frames: Uint8Array[] = [];
+  let at = 1;
+  while (at < answer.length) {
+    const end = at + 4 + view.getUint32(at, true);
+    if (end > answer.length) throw new Error("The answer of the app is not complete.");
+    frames.push(answer.subarray(at + 4, end));
+    at = end;
+  }
+  return { more: view.getUint8(0) === 1, frames };
 }
