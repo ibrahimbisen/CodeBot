@@ -290,7 +290,7 @@
             {
               "peerId": "peer-1",
               "channel": "rpc",
-              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r1\",\"error\":{\"code\":\"host_error\",\"message\":\"Invalid Team protocol v1 HTTP response.\",\"retryable\":true,\"status\":500}}"
+              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r1\",\"error\":{\"code\":\"host_answer_invalid\",\"message\":\"This computer could not code the answer to the request GET /v1/compatibility. Update CodeBot on both computers.\",\"retryable\":true,\"status\":502}}"
             }
           ],
           "disconnects": [],
@@ -368,7 +368,7 @@
             {
               "peerId": "peer-1",
               "channel": "rpc",
-              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r3\",\"error\":{\"code\":\"host_error\",\"message\":\"Invalid Team protocol v1 HTTP request.\",\"retryable\":true,\"status\":500}}"
+              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r3\",\"error\":{\"code\":\"unsupported_route\",\"message\":\"This computer does not know the request POST /v1/created. Update CodeBot on both computers.\",\"retryable\":false,\"status\":400}}"
             }
           ],
           "disconnects": [],
@@ -386,7 +386,7 @@
             {
               "peerId": "peer-1",
               "channel": "rpc",
-              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r3\",\"error\":{\"code\":\"host_error\",\"message\":\"Invalid Team protocol v1 HTTP request.\",\"retryable\":true,\"status\":500}}"
+              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r3\",\"error\":{\"code\":\"unsupported_route\",\"message\":\"This computer does not know the request POST /v1/created. Update CodeBot on both computers.\",\"retryable\":false,\"status\":400}}"
             }
           ],
           "disconnects": [],
@@ -536,7 +536,7 @@
             {
               "peerId": "peer-1",
               "channel": "rpc",
-              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r9\",\"error\":{\"code\":\"host_error\",\"message\":\"Invalid Team protocol v1 HTTP response.\",\"retryable\":true,\"status\":500}}"
+              "data": "{\"version\":2,\"type\":\"response\",\"requestId\":\"r9\",\"error\":{\"code\":\"host_answer_invalid\",\"message\":\"This computer could not code the answer to the request GET /v1/compatibility. Update CodeBot on both computers.\",\"retryable\":true,\"status\":502}}"
             }
           ],
           "disconnects": [],

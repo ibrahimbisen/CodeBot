@@ -14,6 +14,12 @@ import {
 } from "./admin-wire";
 
 export const SIDEBAR_FOLDERS_CAPABILITY = "sidebar-folders-v1";
+export const SIDEBAR_LAYOUT_CAPABILITY = "sidebar-layout";
+
+export function supportsSidebarLayout(capabilities: readonly string[]): boolean {
+  return capabilities.includes(SIDEBAR_LAYOUT_CAPABILITY) || capabilities.includes(SIDEBAR_FOLDERS_CAPABILITY);
+}
+
 export const SIDEBAR_FOLDERS_ROUTES = {
   read: "/v1/sidebar-folders",
   actions: "/v1/sidebar-folders/actions",

@@ -26,6 +26,10 @@ export interface LiveActivityPushRegistration {
   locale: string;
   away: boolean;
   photos: Array<{ agentId: string; file: string }>;
+  /** The modes "Everything working" and "One server": the host sends the summary of its working agents, not one agent. */
+  summary?: boolean;
+  /** The name of this server on the phone, for the summary. */
+  serverName?: string;
 }
 
 const pattern =
@@ -44,15 +48,18 @@ export const LIVE_ACTIVITY_PUSH_CODECS: ReadonlyMap<string, OptionalRouteCodec> 
   [
     LIVE_ACTIVITY_PUSH_ROUTES.register,
     adminRoute(
-      fields({
-        serverId: identifier,
-        token: pushToken,
-        environment: oneOf("production", "development"),
-        secret,
-        locale: string(35),
-        away: boolean,
-        photos: list(fields({ agentId: identifier, file: photoFile }), 500),
-      }),
+      fields(
+        {
+          serverId: identifier,
+          token: pushToken,
+          environment: oneOf("production", "development"),
+          secret,
+          locale: string(35),
+          away: boolean,
+          photos: list(fields({ agentId: identifier, file: photoFile }), 500),
+        },
+        { summary: boolean, serverName: string(60) },
+      ),
       empty,
     ),
   ],

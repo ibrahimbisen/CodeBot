@@ -83,8 +83,9 @@ function mergeChats(current: readonly ProjectChat[], incoming: readonly ProjectC
 const Projects = createSimpleContext({
   name: "Projects",
   init: () => {
-    const { activeServerId } = useServers();
+    const { activeServerId, serverLoadRequest } = useServers();
     const serverId = untrack(activeServerId);
+    const mountedLoadNonce = untrack(serverLoadRequest)?.nonce;
     const agents = useAgents();
     const agentActions = useAgentActions();
     const sidebar = useSidebar();
@@ -538,6 +539,13 @@ const Projects = createSimpleContext({
         for (const stop of stops) stop();
       };
     });
+
+    createEffect(
+      () => serverLoadRequest(),
+      (request) => {
+        if (request?.serverId === serverId && request.nonce !== mountedLoadNonce) void refreshProjects();
+      },
+    );
 
     createEffect(
       () => state.activeProjectId,

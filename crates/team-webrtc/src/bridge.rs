@@ -1,8 +1,9 @@
 //! `TeamWebRtcBridge` (`src/main/team-webrtc-bridge.ts`): the main side of the hidden page that owns the peer
 //! connections. It opens the page ([`PageHost`]), waits for `bridge-ready` (10 s), posts commands with a `commandId`
 //! and waits for `command-complete` / `command-error` (15 s, 75 s for `send` and `send-egress`), checks that the page
-//! answers (a `ping` every 30 s; after 2 misses the page is stopped unless it shares its process), turns the page's
-//! messages into events, and resets when the page is lost (known peers get `disconnected`).
+//! answers (a `ping` every 30 s; after 2 checks without an answer or any other message the page is stopped unless it
+//! shares its process), turns the page's messages into events, and resets when the page is lost (known peers get
+//! `disconnected`).
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -73,6 +74,8 @@ struct Inner {
     state: Mutex<State>,
     listeners: Mutex<Vec<(ListenerId, Listener)>>,
     next_id: AtomicU64,
+    /// Counts the page's messages: the liveness check sees that a slow page still works.
+    heard: AtomicU64,
 }
 
 /// `TeamWebRtcBridge`. Cheap to clone; all clones are the same bridge.
@@ -88,6 +91,7 @@ impl Bridge {
             state: Mutex::new(State::default()),
             listeners: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
+            heard: AtomicU64::new(0),
         }))
     }
 
@@ -383,6 +387,7 @@ impl Bridge {
         if !self.current(generation) {
             return;
         }
+        self.0.heard.fetch_add(1, Ordering::Relaxed);
         let decoded = match decode_bridge_message(message) {
             Ok(decoded) => decoded,
             Err(field) => {
@@ -433,9 +438,11 @@ impl Bridge {
         }
     }
 
-    /// `#watch(window, port)`.
+    /// `#watch(window, port)`. A page on a busy computer can answer after the command timeout. To stop it cuts every
+    /// connection, so a late answer or any other message since the last check counts as an answer (not in TS).
     async fn watch(&self, generation: u64) {
         let mut misses = 0;
+        let mut heard = self.0.heard.load(Ordering::Relaxed);
         while self.current(generation) {
             tokio::time::sleep(LIVENESS_INTERVAL).await;
             if !self.current(generation) {
@@ -445,6 +452,8 @@ impl Bridge {
             if !self.current(generation) {
                 return;
             }
+            let before = std::mem::replace(&mut heard, self.0.heard.load(Ordering::Relaxed));
+            let answered = answered || heard != before;
             misses = if answered { 0 } else { misses + 1 };
             if misses < LIVENESS_MISSES {
                 continue;
@@ -584,6 +593,7 @@ impl Bridge {
             Some("signal-ready") => BridgeEvent::SignalReady { peer_id },
             Some("signal-open") => BridgeEvent::SignalOpen { peer_id },
             Some("host-waiting") => BridgeEvent::HostWaiting { peer_id },
+            Some("peer-answered") => BridgeEvent::Answered { peer_id },
             Some("signal-held") => match message.retry_in_ms {
                 Some(retry_in_ms) => BridgeEvent::SignalHeld { peer_id, retry_in_ms },
                 None => return,
