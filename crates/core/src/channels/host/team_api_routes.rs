@@ -975,14 +975,11 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
         bytes: Vec<u8>,
     ) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
         Box::pin(async move {
-            use base64::Engine;
-            let data = json!({
-                "name": name,
-                "mimeType": mime_type,
-                "bytes": { "$bytes": base64::engine::general_purpose::STANDARD.encode(&bytes) },
-            });
-            let agents: &dyn codebot_app_services::AgentService = self.host.as_ref();
-            let mut drafts = agents.prepare_imported_attachments(Vec::new(), vec![data]).await.map_err(service_failure)?;
+            use codebot_agent_host::mailbox::{files::AttachmentData, service::prepare_uploaded_attachment};
+            let file = AttachmentData { name, mime_type, bytes };
+            let mut drafts = prepare_uploaded_attachment(&self.host, file)
+                .await
+                .map_err(|error| service_failure(error.into()))?;
             if drafts.is_empty() {
                 return Err(ServiceFailure::Failed("The attachment was not prepared.".into()));
             }
@@ -2129,5 +2126,124 @@ fn velm_state_not_running(host: &codebot_velm_host::VelmHost) -> String {
     match state.get("state").and_then(Value::as_str) {
         Some("running") | None => "stopped".to_string(),
         Some(other) => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use super::*;
+    use codebot_agent_host::AgentHost;
+    use codebot_agent_host::host::AgentHostConfig;
+    use codebot_agent_host::mailbox::Io;
+    use codebot_host::api_server::LoopbackTeamApi;
+    use codebot_host::ports::{IdleRemoteScreen, NoBrowser, TeamApi};
+    use codebot_team::store::{SharedTeamStore, TeamStore};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const SIZE: u32 = 8 << 20;
+    const ROUNDS: usize = 2;
+
+    async fn open(port: u16, target: &str, headers: &str, length: usize) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let head = format!(
+            "POST {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nCodeBot-Protocol-Version: 9\r\nCodeBot-App-Version: 1.2.3\r\nContent-Length: {length}\r\n{headers}\r\n"
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream
+    }
+
+    async fn answer(mut stream: TcpStream) -> Value {
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        serde_json::from_str(text.split_once("\r\n\r\n").expect("a head").1).unwrap_or_else(|_| panic!("{text}"))
+    }
+
+    async fn post(port: u16, target: &str, headers: &str, body: &[u8]) -> Value {
+        let mut stream = open(port, target, headers, body.len()).await;
+        stream.write_all(body).await.unwrap();
+        answer(stream).await
+    }
+
+    async fn post_file(port: u16, target: &str, headers: &str, path: &std::path::Path) -> Value {
+        let mut stream = open(port, target, headers, SIZE as usize).await;
+        let mut file = tokio::fs::File::open(path).await.unwrap();
+        tokio::io::copy(&mut file, &mut stream).await.unwrap();
+        answer(stream).await
+    }
+
+    async fn live_messages() -> Arc<Mutex<(Instant, Duration)>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let longest = Arc::new(Mutex::new((Instant::now(), Duration::ZERO)));
+        let seen = longest.clone();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 64];
+            while stream.read(&mut buffer).await.is_ok_and(|read| read > 0) {
+                let mut seen = seen.lock().unwrap();
+                seen.1 = seen.1.max(seen.0.elapsed());
+                seen.0 = Instant::now();
+            }
+        });
+        tokio::spawn(async move {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            while stream.write_all(b"event").await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        longest
+    }
+
+    #[tokio::test]
+    async fn live_messages_go_on_while_the_host_takes_a_large_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let host = AgentHost::new(AgentHostConfig {
+            user_data: folder.path().join("user-data"),
+            home: folder.path().join("home"),
+            app_version: "0.0.0".into(),
+            db: Arc::new(codebot_db::endpoints::MainDb::new(None)),
+            services: codebot_app_services::AppServices::not_ready(),
+        });
+        host.run(|host| async move { host.mailbox().initialize(Io::Spawn).await }).await.unwrap().unwrap();
+        let mut store = TeamStore::open(folder.path().join("codebot-team-server-v2.json"));
+        store.initialize().unwrap();
+        store.configure("Test Server", "owner", "correct horse battery").unwrap();
+        let api = LoopbackTeamApi::new(
+            SharedTeamStore::new(store),
+            Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+            Arc::new(NoBrowser),
+            Some("1.2.3".into()),
+            None,
+        );
+        let registry = codebot_bridge::server::Registry::new();
+        api.install_routes(|routes| routes.set_chat_agents(Arc::new(AgentRoutes { host: host.clone(), registry })));
+        let port = api.start().await.unwrap().unwrap();
+        let login = json!({ "username": "owner", "password": "correct horse battery" }).to_string();
+        let session = post(port, "/v1/auth/login", "Content-Type: application/json\r\n", login.as_bytes()).await;
+        let headers = format!("Authorization: Bearer {}\r\n", session["sessionToken"].as_str().expect("a session"));
+        let bytes: Vec<u8> = (0..SIZE).map(|at| (at.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+
+        let file = folder.path().join("large.zip");
+        std::fs::write(&file, &bytes).unwrap();
+        let longest = live_messages().await;
+        let target = "/v1/attachments?name=large.zip&mime=application%2Fzip";
+        let mut pauses = Vec::new();
+        for _ in 0..ROUNDS {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            longest.lock().unwrap().1 = Duration::ZERO;
+            let started = Instant::now();
+            let draft = post_file(port, target, &headers, &file).await;
+            let took = started.elapsed();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let pause = longest.lock().unwrap().1;
+            println!("a round of {took:?}, longest pause of live messages {pause:?}");
+            assert_eq!((draft["name"].as_str(), draft["size"].as_u64()), (Some("large.zip"), Some(bytes.len() as u64)), "{draft}");
+            pauses.push(pause);
+        }
+        assert!(pauses.iter().all(|pause| *pause < Duration::from_secs(1)), "live messages stopped: {pauses:?}");
     }
 }
