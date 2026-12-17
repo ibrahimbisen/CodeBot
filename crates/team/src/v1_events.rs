@@ -47,6 +47,10 @@ fn event_keys(kind: &str) -> Option<&'static [&'static str]> {
     EVENT_KEYS.iter().find(|(name, _)| *name == kind).map(|(_, keys)| *keys)
 }
 
+pub fn is_event_type(kind: &str) -> bool {
+    event_keys(kind).is_some()
+}
+
 /// `projectV1Approval(value, runtime)`.
 fn project_approval(value: &Value, runtime: bool) -> Value {
     let mut keys = vec!["requestId", "botId", "threadId", "turnId", "kind", "command", "cwd", "reason", "grantRoot", "permissions"];

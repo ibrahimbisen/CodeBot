@@ -887,7 +887,7 @@ export function createAgentTasks(options: AgentTasksOptions) {
     );
   }
 
-  function reload(): void {
+  function reload({ keepArchivedPages = false }: { keepArchivedPages?: boolean } = {}): void {
     if (!available()) return;
     const agentIds = new Set(Object.values(state.conversations).map((conversation) => conversation.agentId));
     const active = activeAgentId();
@@ -895,7 +895,7 @@ export function createAgentTasks(options: AgentTasksOptions) {
     for (const snapshot of Object.values(state.snapshots))
       if (snapshot.tasks.some((task) => task.state === "running")) agentIds.add(snapshot.agentId);
     for (const agentId of agentIds) {
-      dropArchivedPages(agentId);
+      if (!keepArchivedPages) dropArchivedPages(agentId);
       void loadTasks(agentId).then((loaded) => {
         if (!loaded) return;
         for (const [taskId, conversation] of Object.entries(state.conversations)) {

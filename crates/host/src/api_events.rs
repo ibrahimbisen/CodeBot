@@ -17,12 +17,17 @@ use std::time::Duration;
 
 use codebot_team::capabilities::{TEAM_PROTOCOL_V1_WEBSOCKET, registry};
 use codebot_team::client_events::{self, ClientEvent};
-use codebot_team::event_adapter::{EventOptions, Version, encode_current_event, encode_v1_current_event};
+use codebot_team::event_adapter::{
+    EventOptions, Version, encode_current_event, encode_v1_current_event, is_current_event_type,
+};
+use codebot_team::events::optional_team_event;
 use codebot_team::js::utf16_len;
 use codebot_team::server::{EventSocket, SocketMessage, SocketSender};
 use serde_json::{Value, json};
 
 use super::{IDENTIFIER_LIMIT, Inner};
+use crate::api_routes::markers::snapshot_for;
+use crate::api_routes::threads::{TASKS_CAPABILITY, tasks_wire};
 use crate::ports::ControlHolder;
 
 /// `EVENT_PAYLOAD_LIMIT`.
@@ -35,6 +40,10 @@ const DIRECT_MESSAGES: &str = "direct-messages";
 const RUNTIME_SNAPSHOTS: &str = "agent-runtime-snapshots";
 const HOST_APPEARANCE_CAPABILITY: &str = "host-appearance-v1";
 const CHAT_COLORS_CAPABILITY: &str = "chat-colors-v1";
+const AGENT_TASK_UI_BLOCKS_CAPABILITY: &str = "agent-task-ui-blocks-v1";
+const OPTIONAL_EVENT_LIMIT: usize = 1_024 * 1_024;
+const EVENTS_OF_ONE_MEMBER: &[&str] = &["sidebar-archive-changed", "sidebar-placements-changed"];
+const EVENTS_OF_THE_HOST_ONLY: &[&str] = &["thread-turn-completed", "usage-limit-reached", "waits-changed"];
 /// `CHAT_COLOR_MEMBERS_LIMIT`.
 const CHAT_COLOR_MEMBERS_LIMIT: usize = 100;
 const INVALID_PAYLOAD: &str = "Invalid team event payload";
@@ -159,11 +168,88 @@ fn event_protocol(capabilities: &HashSet<String>) -> Option<Version> {
     }
 }
 
+fn optional_event_capability(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "agent-tasks-changed" | "agent-task-conversation" | "agent-task-conversation-delta" => TASKS_CAPABILITY,
+        "agent-session-settings-changed" => "agent-session-settings-v1",
+        "browser-profiles-changed" => "browser-profiles-events-v1",
+        "channels-changed" | "channel-memories-changed" | "channel-routines-changed" => "channel-chats-v1",
+        "crm-changed" => "crm-v1",
+        "hidden-agents-changed" => "agent-hidden-v1",
+        "host-turn-limits-changed" => "host-turn-limits-events-v1",
+        "leftover-reminder" => "leftover-limits-v1",
+        "library-folders-changed" => "library-folders-events-v1",
+        "message-pins-changed" => "message-pins-v1",
+        "routine-flows-changed" => "routine-flows-v1",
+        "skills-changed" => "skills-events-v1",
+        "usage-credits-changed" => "usage-credits-v1",
+        "workflows-changed" => "workflows-v1",
+        "workflow-folders-changed" => "workflow-folders-v1",
+        _ => return None,
+    })
+}
+
+fn needs_view_of_all_agents(event: &Value) -> bool {
+    match event.get("type").and_then(Value::as_str) {
+        Some("channels-changed" | "channel-memories-changed" | "channel-routines-changed") => true,
+        Some("workflows-changed") => event.get("agentId").is_none(),
+        _ => false,
+    }
+}
+
+fn encode_optional_event(event: &Value, capabilities: &HashSet<String>) -> Option<String> {
+    let mut event = event.clone();
+    let for_client = match event.get("type").and_then(Value::as_str) {
+        Some("agent-tasks-changed") => Some(tasks_wire as fn(Value, &HashSet<String>) -> Value),
+        Some("agent-task-conversation") => Some(snapshot_for as fn(Value, &HashSet<String>) -> Value),
+        _ => None,
+    };
+    if let (Some(for_client), Some(snapshot)) = (for_client, event.get_mut("snapshot")) {
+        *snapshot = for_client(std::mem::take(snapshot), capabilities);
+    }
+    let encoded = optional_team_event(&event, capabilities.contains(AGENT_TASK_UI_BLOCKS_CAPABILITY))
+        .map(|event| event.map(|event| codebot_team::js::stringify(&event)));
+    logged(encoded).filter(|payload| payload.len() <= OPTIONAL_EVENT_LIMIT)
+}
+
+fn logged(encoded: Result<Option<String>, codebot_team::error::ProtocolError>) -> Option<String> {
+    encoded.unwrap_or_else(|error| {
+        tracing::warn!(error = %error, "Team API event could not be encoded:");
+        None
+    })
+}
+
+fn has_no_codec(kind: &str) -> bool {
+    optional_event_capability(kind).is_none() && !is_current_event_type(kind) && !EVENTS_OF_ONE_MEMBER.contains(&kind)
+}
+
+fn is_dropped_by_mistake(kind: &str) -> bool {
+    has_no_codec(kind) && !EVENTS_OF_THE_HOST_ONLY.contains(&kind)
+}
+
+fn stays_on_the_host(kind: &str) -> bool {
+    static WARNED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    if is_dropped_by_mistake(kind)
+        && WARNED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_default()
+            .insert(kind.to_string())
+    {
+        tracing::warn!(event = kind, "Joined computers do not get this event: the Team API has no codec for it.");
+    }
+    has_no_codec(kind)
+}
+
 /// `#encodeProviderEvent(event, capabilities)` for the team events of this host (no agent view to apply).
 pub(super) fn encode_for(event: &Value, capabilities: &HashSet<String>) -> Option<String> {
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+    if let Some(capability) = optional_event_capability(kind) {
+        return capabilities.contains(capability).then(|| encode_optional_event(event, capabilities)).flatten();
+    }
     let has = |name: &str| capabilities.contains(name);
     match event_protocol(capabilities) {
-        None => encode_v1_current_event(event, false).ok().flatten(),
+        None => logged(encode_v1_current_event(event, false)),
         Some(version) => {
             let options = EventOptions {
                 preserve_semantic_tags: false,
@@ -185,7 +271,7 @@ pub(super) fn encode_for(event: &Value, capabilities: &HashSet<String>) -> Optio
                 queue_hold_sign_in: has("queue-hold-sign-in-v1"),
                 error_link: has("agent-error-link-v1"),
             };
-            encode_current_event(version, version.profile(), event, &options).ok().flatten()
+            logged(encode_current_event(version, version.profile(), event, &options))
         }
     }
 }
@@ -319,7 +405,7 @@ impl Inner {
     /// `#broadcastAgentEvent(event, memberId)`: an event of the agent service to the clients that take it.
     pub(super) fn broadcast_agent_event(&self, event: &Value, member_id: Option<&str>) {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
-        if kind == "crm-changed" {
+        if stays_on_the_host(kind) {
             return;
         }
         // The archive and the places of one member go only to that member's devices, as a route event (not through the
@@ -373,7 +459,15 @@ impl Inner {
     /// nothing of it stays.
     fn member_view(&self, event: &Value, member_id: &str) -> Option<Value> {
         let member = self.store.lock().member(member_id)?;
+        if event.get("type").and_then(Value::as_str) == Some("crm-changed")
+            && !codebot_team::auth::can_administer_server(Some(member.role))
+        {
+            return None;
+        }
         let Some(blocked) = self.routes.blocked_for(&member) else { return Some(event.clone()) };
+        if needs_view_of_all_agents(event) {
+            return None;
+        }
         let visible = crate::api_routes::hidden_view::hidden_agent_view(event, &blocked, 9);
         (!visible.is_null()).then_some(visible)
     }
@@ -681,5 +775,154 @@ impl Inner {
         for id in ids {
             self.send_chat_colors(id, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AT: &str = "2026-12-16T23:47:55.010Z";
+
+    fn capabilities(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    fn tasks_changed(state: &str, hold: Value) -> Value {
+        json!({ "type": "agent-tasks-changed", "snapshot": { "agentId": "a1", "limit": 2, "tasks": [{
+            "id": "t1", "agentId": "a1", "threadId": "th1", "origin": "user", "title": "Do", "state": state,
+            "outcome": null, "hold": hold, "activeTurnId": null, "progress": null, "error": null,
+            "queuedMessages": [], "queue": [], "awaitedReplies": [],
+            "createdAt": AT, "updatedAt": AT, "closedAt": null, "branch": null, "routineId": null,
+        }] } })
+    }
+
+    fn sent(event: &Value, names: &[&str]) -> Option<Value> {
+        encode_for(event, &capabilities(names)).map(|text| serde_json::from_str(&text).expect("JSON"))
+    }
+
+    #[test]
+    fn a_joined_client_gets_the_state_of_a_thread() {
+        let running = sent(&tasks_changed("running", Value::Null), &["open-providers-v1", TASKS_CAPABILITY]).expect("an event");
+        assert_eq!(running["type"], json!("agent-tasks-changed"));
+        assert_eq!(running["snapshot"]["tasks"][0]["state"], json!("running"));
+        assert_eq!(running["snapshot"]["tasks"][0]["queuedMessages"], json!([]));
+        let held = sent(&tasks_changed("queued", json!("sign-in")), &["open-providers-v1", TASKS_CAPABILITY]).expect("an event");
+        assert_eq!(held["snapshot"]["tasks"][0]["hold"], json!("agent-busy"));
+    }
+
+    #[test]
+    fn a_joined_client_gets_the_messages_of_a_thread() {
+        let names = ["open-providers-v1", TASKS_CAPABILITY];
+        let conversation = json!({ "type": "agent-task-conversation", "taskId": "t1", "snapshot": {
+            "agentId": "a1", "threadId": "th1", "activeTurnId": "u1", "revision": 2, "messages": [
+                { "id": "m1", "turnId": "u1", "author": "user", "text": "Hello", "createdAt": AT, "status": "completed" },
+                { "id": "m2", "turnId": "u1", "author": "assistant", "text": "", "createdAt": AT, "status": "completed",
+                  "itemType": "setting-link:x" },
+            ],
+        } });
+        let event = sent(&conversation, &names).expect("an event");
+        assert_eq!(event["taskId"], json!("t1"));
+        assert_eq!(event["snapshot"]["messages"].as_array().map(Vec::len), Some(1));
+        let delta = json!({ "type": "agent-task-conversation-delta", "taskId": "t1", "agentId": "a1", "threadId": "th1",
+            "turnId": "u1", "messageId": "m3", "delta": "Hi", "createdAt": AT, "revision": 3 });
+        assert_eq!(sent(&delta, &names), Some(delta));
+    }
+
+    #[test]
+    fn a_client_without_threads_gets_no_thread_event() {
+        assert_eq!(sent(&tasks_changed("running", Value::Null), &["open-providers-v1"]), None);
+    }
+
+    #[test]
+    fn a_subagent_card_goes_only_to_a_client_that_shows_it() {
+        let talk = json!({ "type": "agent-task-conversation", "taskId": "t1", "snapshot": { "agentId": "a1",
+            "threadId": "th1", "activeTurnId": null, "revision": 1, "messages": [{ "id": "m1", "turnId": "u1",
+            "author": "assistant", "text": "", "createdAt": AT, "status": "completed", "itemType": "subagents",
+            "subagents": [{ "id": "s1", "title": "Look", "agentType": null, "prompt": null, "status": "running",
+                "startedAt": AT, "endedAt": null, "steps": [], "error": null }] }] } });
+        let card = |names: &[&str]| sent(&talk, names).expect("an event")["snapshot"]["messages"][0]["subagents"].clone();
+        assert_eq!(card(&[TASKS_CAPABILITY, "subagents-v1"])[0]["title"], json!("Look"));
+        assert_eq!(card(&[TASKS_CAPABILITY]), Value::Null);
+    }
+
+    #[test]
+    fn an_optional_event_goes_only_to_a_client_that_has_its_capability() {
+        let agent = |kind: &str| json!({ "type": kind, "agentId": "a1" });
+        let channel = |kind: &str| json!({ "type": kind, "channelId": "c1" });
+        let plain = |kind: &str| json!({ "type": kind });
+        let events = [
+            agent("agent-session-settings-changed"),
+            agent("message-pins-changed"),
+            agent("routine-flows-changed"),
+            agent("skills-changed"),
+            channel("channel-memories-changed"),
+            channel("channel-routines-changed"),
+            json!({ "type": "channels-changed", "channelId": "c1", "revision": 3 }),
+            json!({ "type": "hidden-agents-changed", "agents": [{ "agentId": "a1", "hiddenAt": AT }] }),
+            json!({ "type": "leftover-reminder", "kind": "job-ask", "provider": "claude", "leftPercent": 50,
+                "resetsAt": null, "job": "Nightly" }),
+            json!({ "type": "workflows-changed", "workflowId": "w1" }),
+            plain("browser-profiles-changed"),
+            plain("crm-changed"),
+            plain("host-turn-limits-changed"),
+            plain("library-folders-changed"),
+            plain("usage-credits-changed"),
+            plain("workflow-folders-changed"),
+        ];
+        for event in events {
+            let kind = event["type"].as_str().expect("a type");
+            let capability = optional_event_capability(kind).expect(kind);
+            assert!(registry().is_current(capability), "{capability}");
+            assert_eq!(sent(&event, &["open-providers-v1", capability]), Some(event.clone()), "{kind}");
+            assert_eq!(sent(&event, &["open-providers-v1"]), None, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_thread_that_is_too_large_for_a_client_is_not_sent() {
+        let delta = |size: usize| json!({ "type": "agent-task-conversation", "taskId": "t1", "snapshot": {
+            "agentId": "a1", "threadId": "th1", "activeTurnId": null, "revision": 1, "messages": [{ "id": "m1",
+            "author": "assistant", "text": "x".repeat(size), "createdAt": AT, "status": "completed" }] } });
+        assert!(sent(&delta(1_000), &[TASKS_CAPABILITY]).is_some());
+        assert!(sent(&delta(OPTIONAL_EVENT_LIMIT), &[TASKS_CAPABILITY]).is_none());
+    }
+
+    fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.ends_with("live_voice") {
+                continue;
+            } else if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn every_event_that_the_app_emits_is_known_to_the_team_api() {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates");
+        let mut files = Vec::new();
+        for name in ["agent-host", "app-catalog", "app-services", "workflow-app"] {
+            sources(&crates.join(name).join("src"), &mut files);
+        }
+        let mut kinds = HashSet::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("a source file");
+            for call in ["emit(json!({", "agent_event(json!({", "emit_event(json!({"] {
+                for (at, _) in text.match_indices(call) {
+                    let rest = text[at + call.len()..].trim_start();
+                    let kind = rest.strip_prefix("\"type\": \"").and_then(|rest| rest.split('"').next());
+                    if let Some(kind) = kind.filter(|_| !text[..at].ends_with("forward_")) {
+                        kinds.insert(kind.to_string());
+                    }
+                }
+            }
+        }
+        assert!(kinds.len() > 15, "{kinds:?}");
+        let dropped: Vec<&String> = kinds.iter().filter(|kind| is_dropped_by_mistake(kind)).collect();
+        assert!(dropped.is_empty(), "joined computers never get these events: {dropped:?}");
     }
 }

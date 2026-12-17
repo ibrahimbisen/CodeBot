@@ -472,6 +472,7 @@ export function AgentEventBridge() {
       }
       case "runtime-snapshot":
         if (activeServerId() !== LOCAL_SERVER_ID || !snapshotReceived) void channels.resync();
+        if (activeServerId() !== LOCAL_SERVER_ID) agentTasks.reload({ keepArchivedPages: true });
         applyAgentRuntimeSnapshot(event.snapshot);
         return;
       case "browser-takeover-requested":

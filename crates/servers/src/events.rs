@@ -1008,7 +1008,8 @@ impl Inner {
                 } else {
                     let this = Arc::clone(self);
                     let target = server_id.to_string();
-                    self.spawn_task(async move { this.forward_agent_event(&target, event, false).await });
+                    let forward = async move { this.forward_agent_event(&target, event, false).await };
+                    self.begin_in_order(forward, |rest| self.spawn_task(rest));
                 }
             }
         }

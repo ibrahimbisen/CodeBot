@@ -18,6 +18,7 @@ import { withConversationPlans } from "./conversation-plan-v4";
 import { withConversationSenders } from "./conversation-sender-v5";
 import { toCurrentAgentKeys, toWireAgentKeys } from "./current-agent-keys";
 import { isProviderAwareConversationSnapshot, projectProviderAwareConversation } from "./provider-aware-codec";
+import { withConversationSubagents } from "./subagents-v1";
 import type { TeamProtocolV2Json } from "./webrtc-framing";
 
 export const AGENT_TASKS_CAPABILITY = "agent-tasks-v1";
@@ -81,7 +82,10 @@ const conversation: AdminDecoder = (input) => {
   if (!isProviderAwareConversationSnapshot(wire)) throw new Error("Invalid agent task conversation.");
   const projected = projectProviderAwareConversation(wire, false, false);
   return toCurrentAgentKeys(
-    withConversationSenders(withConversationPlans(withExchangeExpectsReply(projected, wire), wire), wire),
+    withConversationSubagents(
+      withConversationSenders(withConversationPlans(withExchangeExpectsReply(projected, wire), wire), wire),
+      wire,
+    ),
   );
 };
 const receipt = fields({

@@ -174,7 +174,10 @@ impl Inner {
             _ => {
                 let this = Arc::clone(self);
                 let id = server_id.to_string();
-                self.background(async move { this.forward_agent_event(&id, event, false).await });
+                let forward = async move { this.forward_agent_event(&id, event, false).await };
+                self.begin_in_order(forward, |rest| {
+                    self.background(rest);
+                });
             }
         }
     }
