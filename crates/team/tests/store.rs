@@ -490,6 +490,8 @@ fn a_damaged_file_is_never_overwritten() {
     let io = MemoryIo::with_text("{ not json");
     let mut store = TeamStore::new(io.clone(), || START);
     assert!(store.initialize().unwrap_err().0.contains("The file is damaged."));
+    assert!(store.configure("Acme Team Server", "owner.one", PASSWORD).is_err());
+    assert_eq!(io.text().unwrap(), "{ not json");
     // Valid JSON of another shape: the store starts but refuses to write.
     let io = MemoryIo::with_text("{\"version\": 7}");
     let mut store = TeamStore::new(io.clone(), || START);

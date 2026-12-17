@@ -11,7 +11,14 @@ pub struct SystemDesktop;
 
 impl Desktop for SystemDesktop {
     fn trash(&self, path: &Path) -> Result<(), String> {
-        trash::delete(path).map_err(|error| error.to_string())
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut context = trash::TrashContext::new();
+        #[cfg(target_os = "macos")]
+        {
+            use trash::macos::{DeleteMethod, TrashContextExtMacos};
+            context.set_delete_method(DeleteMethod::NsFileManager);
+        }
+        context.delete(path).map_err(|error| error.to_string())
     }
 
     fn reveal(&self, path: &Path) -> Result<(), String> {
