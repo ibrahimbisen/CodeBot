@@ -329,6 +329,7 @@ function providerAccounts(accounts: ProviderAccounts): TeamApiProviderAccounts {
     liveVoiceAccount: () => ({ accountId: null }),
     setLiveVoiceAccount: unused,
     usage: unused,
+    usageDetails: unused,
     startSignIn: unused,
     signInStatus: notUsed,
     cancelSignIn: unused,

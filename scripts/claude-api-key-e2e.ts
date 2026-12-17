@@ -228,6 +228,7 @@ try {
     service: {
       getStatus: unused("getStatus"),
       getProviderAccountUsage: unused("getProviderAccountUsage"),
+      getUsage: unused("getUsage"),
       listAgents: unused("listAgents"),
       updateAgent: unused("updateAgent"),
       signInProviderAccountOnHost: unused("signInProviderAccountOnHost"),
