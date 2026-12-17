@@ -36,6 +36,7 @@ const RESTART_WINDOW: Duration = Duration::from_millis(10 * 60_000);
 const RESTART_LIMIT: usize = 3;
 const SESSION_RENEW_AFTER: Duration = Duration::from_millis(7 * 24 * 60 * 60_000);
 const SESSION_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const DELETE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const PROVIDER_HOMES_FOLDER: &str = "provider-homes";
 
 /// `error.remote.localServerNotStarted`.
@@ -44,6 +45,7 @@ pub const TEXT_NOT_STARTED: &str = "The server on this computer did not start. T
 pub const TEXT_NOT_FOUND: &str = "This server is not on this computer.";
 /// `error.remote.localServerAccountRemovalFailed`.
 pub const TEXT_ACCOUNT_REMOVAL_FAILED: &str = "The server is deleted on its computer, but the account still lists it. Delete it again to remove it from the account.";
+pub const TEXT_DELETE_TIMEOUT: &str = "The server is not deleted yet. CodeBot still tries to delete it. If you still see the server in a minute, delete it again.";
 /// `error.remote.identityNotVerified`.
 pub const TEXT_IDENTITY_NOT_VERIFIED: &str = "The server identity could not be verified.";
 /// `error.team.requestFailed`.
@@ -448,7 +450,7 @@ impl LocalServers {
         let removed = self.registry.removed_host_ids();
         if !from_device || !removed.iter().any(|host| host == server_id) || entry.is_some() {
             let entry = self.entry(server_id)?;
-            self.forget(&entry, !from_device).await?;
+            self.forget_in_time(entry, !from_device).await?;
         }
         if !from_device {
             return Ok(());
@@ -1026,6 +1028,19 @@ impl LocalServers {
         }
         if let Some(server_id) = self.registry.find(&entry.id).and_then(|entry| entry.server_id) {
             let _ = self.options.servers.detach_local_server(server_id, false).await;
+        }
+    }
+
+    async fn forget_in_time(
+        self: &Arc<Self>,
+        entry: StoredLocalServer,
+        remove_from_account: bool,
+    ) -> Result<(), String> {
+        let this = Arc::clone(self);
+        let forgetting = tokio::spawn(async move { this.forget(&entry, remove_from_account).await });
+        match tokio::time::timeout(DELETE_TIMEOUT, forgetting).await {
+            Ok(finished) => finished.map_err(|error| error.to_string())?,
+            Err(_) => Err(TEXT_DELETE_TIMEOUT.to_owned()),
         }
     }
 

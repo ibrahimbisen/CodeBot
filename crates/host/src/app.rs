@@ -220,6 +220,9 @@ impl HostApp {
             access_levels: Arc::clone(&self.access_levels),
             api_started_for_test: std::sync::atomic::AtomicBool::new(false),
         }));
+        if self.service.password_owner() {
+            return;
+        }
         let this = Arc::clone(self);
         self.services
             .account_events()
