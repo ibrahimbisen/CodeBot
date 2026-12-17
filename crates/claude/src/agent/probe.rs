@@ -428,7 +428,7 @@ impl ClaudeAgentClient {
         let wait = timeout.unwrap_or_else(|| self.inner.host.request_timeout());
         let (query, _outputs) = super::query::Query::start(spawn, Launch::Direct);
         let _close = CloseOnDrop(query.clone());
-        let usage = tokio::time::timeout(wait, query.control(json!({ "subtype": "get_usage", "skip_behaviors": true }), wait))
+        let usage = tokio::time::timeout(wait, query.control(json!({ "subtype": "get_usage", "skip_behaviors": true }), wait + Duration::from_secs(1)))
             .await
             .map_err(|_| ClaudeFailure::Timeout { method: "account/rateLimits/read".into() })?
             .map_err(other)?;
