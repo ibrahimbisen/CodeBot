@@ -340,6 +340,10 @@ impl HostService {
         self.store.lock().identity()
     }
 
+    pub(crate) fn password_owner(&self) -> bool {
+        self.options.password_owner
+    }
+
     fn configured(&self) -> bool {
         self.store.lock().configured()
     }

@@ -948,17 +948,21 @@ impl TeamStore {
         self.state = self.find_active();
     }
 
+    fn read_loaded(&self) -> Result<Loaded> {
+        match self.io.read().map_err(|error| StoreError::io(&error))? {
+            None => Ok(Loaded::Missing),
+            Some(text) if is_empty_stored_file(&text) => {
+                self.io.set_aside();
+                Ok(Loaded::Missing)
+            }
+            Some(text) => parse_loaded(&self.io.describe(), &text),
+        }
+    }
+
     /// `initialize`: read the file, migrate a single host file to version 2, pick the active host, drop what expired.
     pub fn initialize(&mut self) -> Result<()> {
         let mut migrated = false;
-        let loaded = match self.io.read().map_err(|error| StoreError::io(&error))? {
-            None => Loaded::Missing,
-            Some(text) if is_empty_stored_file(&text) => {
-                self.io.set_aside();
-                Loaded::Missing
-            }
-            Some(text) => parse_loaded(&self.io.describe(), &text)?,
-        };
+        let loaded = self.read_loaded().inspect_err(|_| self.unreadable_file = true)?;
         let found = !matches!(loaded, Loaded::Missing);
         match loaded {
             Loaded::Missing => {}
