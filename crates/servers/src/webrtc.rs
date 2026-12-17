@@ -173,6 +173,21 @@ enum Wait {
     SignalReady,
     SignalHeld(f64),
     HostWaiting,
+    HostAnswered,
+}
+
+/// The stage and the text of a connect that ran out of time. Without an answer of the host the path was never tried,
+/// so the text must not blame a firewall: the host is busy or just stopped.
+fn connect_timeout_stage(auth_started: bool, signal_ready: bool, host_answered: bool) -> (&'static str, &'static str) {
+    if auth_started {
+        ("auth", "error.remote.serverAnswerTimeout")
+    } else if !signal_ready {
+        ("signal", "error.remote.connectionServiceUnreachable")
+    } else if !host_answered {
+        ("host", "error.remote.serverAnswerTimeout")
+    } else {
+        ("ice", "error.remote.iceFailed")
+    }
 }
 
 type SharedConnect = Shared<BoxFuture<'static, Outcome<()>>>;
@@ -962,12 +977,14 @@ impl TInner {
         let mut deadline = tokio::time::Instant::now() + CONNECT_LIMIT;
         let mut signal_ready = false;
         let mut host_waited = false;
+        let mut host_answered = false;
         loop {
             tokio::select! {
                 message = waits.recv() => match message {
                     None => return Err(cancelled()),
                     Some(Wait::Connected) => return Ok(()),
                     Some(Wait::Failed(failure)) => return Err(failure),
+                    Some(Wait::HostAnswered) => host_answered = true,
                     Some(Wait::HostWaiting) => {
                         if wait_for_host && !host_waited {
                             host_waited = true;
@@ -1000,13 +1017,7 @@ impl TInner {
                         .filter(|active| active.attempt == attempt)
                         .and_then(|active| active.auth.as_ref())
                         .is_some_and(|auth| auth.started);
-                    let (stage, key) = if auth_started {
-                        ("auth", "error.remote.serverAnswerTimeout")
-                    } else if signal_ready {
-                        ("ice", "error.remote.iceFailed")
-                    } else {
-                        ("signal", "error.remote.connectionServiceUnreachable")
-                    };
+                    let (stage, key) = connect_timeout_stage(auth_started, signal_ready, host_answered);
                     return Err(connect_error(&format!("connect_timeout_{stage}"), &text(key)));
                 }
             }
@@ -1108,6 +1119,7 @@ impl TInner {
             }
             BridgeEvent::SignalHeld { peer_id, retry_in_ms } => self.tell(peer_id, Wait::SignalHeld(*retry_in_ms)),
             BridgeEvent::HostWaiting { peer_id } => self.tell(peer_id, Wait::HostWaiting),
+            BridgeEvent::Answered { peer_id } => self.tell(peer_id, Wait::HostAnswered),
             BridgeEvent::Connected { peer_id, binding } => {
                 self.mark_active(peer_id, Phase::Channels);
                 self.begin_authentication(peer_id, binding.clone());
@@ -1402,7 +1414,7 @@ impl TInner {
                             Ok(EventDecode::Invalid(_)) | Err(_) if payload.get("type").is_some_and(Value::is_string) => {
                                 return self.fail_protocol(host_id, &text("error.remote.malformedKnownEvent"));
                             }
-                            _ => None,
+                            _ => crate::events::projects_wire_event(&payload),
                         }
                     }
                 };
@@ -1675,6 +1687,51 @@ impl TInner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manager::{ManagerConfig, RemoteServerManager};
+
+    struct Cipher;
+    impl crate::store::TokenCipher for Cipher {
+        fn encrypt(&self, value: &str) -> Outcome<Vec<u8>> {
+            Ok(value.as_bytes().to_vec())
+        }
+        fn decrypt(&self, value: &[u8]) -> Outcome<String> {
+            Ok(String::from_utf8_lossy(value).into_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_project_changed_on_the_host_reaches_a_connected_client() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(Cipher), AppServices::default());
+        let manager = RemoteServerManager::new(config);
+        let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let events = Arc::clone(&seen);
+        manager
+            .hub()
+            .subscribe(move |name, args| {
+                if name == "projectEvent" {
+                    lock(&events).push(args.clone());
+                }
+            })
+            .keep();
+        let changed = |agents: Value| {
+            let project = json!({ "id": "project-1", "name": "Xpm City", "agentIds": agents });
+            json!({ "type": "projects-changed", "projectId": "project-1", "projects": [project] })
+        };
+        let sent = [
+            changed(json!([])),
+            changed(json!(["agent-1"])),
+            json!({ "type": "project-chats-changed", "projectId": "project-1", "chats": [], "removedTaskIds": [] }),
+            json!({ "type": "project-activity-changed", "activity": [] }),
+        ];
+        for (index, event) in sent.iter().enumerate() {
+            let payload = codebot_team::events::projects_event(event).unwrap().unwrap();
+            let frame = json!({ "version": 2, "type": "event", "sequence": index + 1, "payload": payload });
+            manager.0.webrtc.0.handle_event("host-1", &frame.to_string());
+        }
+        let expected: Vec<Value> = sent.iter().map(|event| json!(["host-1", event])).collect();
+        assert_eq!(*lock(&seen), expected);
+    }
 
     #[test]
     fn the_client_key_is_a_pem_that_verifies_its_signatures() {
@@ -1682,6 +1739,16 @@ mod tests {
         assert!(pem.starts_with("-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA"));
         let signature = pair.sign(b"transcript");
         assert!(crate::client::verify_ed25519(b"transcript", &pem, signature.as_ref()));
+    }
+
+    #[test]
+    fn only_a_host_that_answered_can_have_a_blocked_path() {
+        assert_eq!(connect_timeout_stage(false, true, true), ("ice", "error.remote.iceFailed"));
+        assert_eq!(connect_timeout_stage(false, true, false), ("host", "error.remote.serverAnswerTimeout"));
+        assert_eq!(connect_timeout_stage(false, false, false).0, "signal");
+        assert_eq!(connect_timeout_stage(true, true, true).0, "auth");
+        let message = text("error.remote.serverAnswerTimeout");
+        assert!(codebot_team::client::remote_recovery::is_safe_connection_error(&message), "the app shows this text");
     }
 
     #[test]

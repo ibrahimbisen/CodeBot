@@ -630,6 +630,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       dropConnection(state);
       return;
     }
+    post({ type: "peer-answered", peerId: state.id });
     await state.peerConnection?.setRemoteDescription({ type: "answer", sdp: message.sdp });
   } else if (message.type === "ice-candidate") {
     if (state.privateNetwork && !isPrivateNetworkCandidate(message.candidate)) return;

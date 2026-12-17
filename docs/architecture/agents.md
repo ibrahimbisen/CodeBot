@@ -742,6 +742,11 @@ folder hides the folders in it. With the capability, its folder menu has "New fo
 "Move to" (`nest`). An instance transfer creates each folder at the top level, because its
 file has no field for the parent.
 
+The layout is one for the whole server: each signed-in member can read and change it, except for the
+agents hidden from that member. The host must advertise `sidebar-layout` and `sidebar-folders-v1`: released
+clients show the folder actions only with `sidebar-layout`. A newer client accepts either name
+(`supportsSidebarLayout`), because some hosts advertised only `sidebar-folders-v1`.
+
 ## Browser profile
 
 Agent settings > Advanced selects the browser profile of an agent: Shared or a named profile

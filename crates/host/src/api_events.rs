@@ -129,6 +129,18 @@ impl EventClients {
     }
 }
 
+/// `sidebarFoldersEvent(...)`: the sidebar layout with the parents of its folders. The adapters of
+/// `sidebar-layout-changed` drop the parents.
+fn sidebar_folders_payload(event: &Value, capabilities: &HashSet<String>) -> Option<String> {
+    let folders = event.get("type").and_then(Value::as_str) == Some("sidebar-layout-changed")
+        && capabilities.contains(crate::api_routes::member_prefs::FOLDERS_CAPABILITY);
+    if !folders {
+        return None;
+    }
+    let event = json!({ "type": "sidebar-folders-changed", "layout": event.get("layout") });
+    codebot_team::events::optional_team_event(&event, false).ok().flatten().map(|event| codebot_team::js::stringify(&event))
+}
+
 /// `eventProtocol(capabilities)`.
 fn event_protocol(capabilities: &HashSet<String>) -> Option<Version> {
     let has = |name: &str| capabilities.contains(name);
@@ -310,16 +322,16 @@ impl Inner {
         if kind == "crm-changed" {
             return;
         }
-        // The archive of one member goes only to that member's devices, as a route event (not through the adapters).
-        if kind == "sidebar-archive-changed" {
+        // The archive and the places of one member go only to that member's devices, as a route event (not through the
+        // adapters, which do not know them).
+        let member_capability = match kind {
+            "sidebar-archive-changed" => Some(crate::api_routes::member_prefs::ARCHIVE_CAPABILITY),
+            "sidebar-placements-changed" => Some(crate::api_routes::member_prefs::PLACEMENTS_CAPABILITY),
+            _ => None,
+        };
+        if let Some(capability) = member_capability {
             if let Some(member_id) = member_id {
-                self.send_route_event(
-                    &crate::api_routes::app_calls::EventTarget::Member {
-                        member_id,
-                        capability: crate::api_routes::member_prefs::ARCHIVE_CAPABILITY,
-                    },
-                    event,
-                );
+                self.send_route_event(&crate::api_routes::app_calls::EventTarget::Member { member_id, capability }, event);
             }
             return;
         }
@@ -349,7 +361,9 @@ impl Inner {
                 continue;
             }
             let Some(Some(visible)) = views.get(&client.member_id) else { continue };
-            if let Some(payload) = encode_for(visible, &client.capabilities) {
+            let payload = sidebar_folders_payload(visible, &client.capabilities)
+                .or_else(|| encode_for(visible, &client.capabilities));
+            if let Some(payload) = payload {
                 client.sender.send_text(payload);
             }
         }

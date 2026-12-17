@@ -246,6 +246,29 @@ pub fn keep_painting(web_view: *mut c_void) {
     }
 }
 
+/// Keeps the web content of a window that the user never sees at normal priority: the window is in the window list, but
+/// transparent, click-through and behind the others. WebKit gives the process of a window that is not in the list the
+/// background priority (4, below a `nice` build) and slows its timers to 1 s, also with `inactiveSchedulingPolicy`
+/// `none`. Without `setCanHide(false)` the same occurs when the user hides the app.
+pub fn keep_running_unseen(ns_window: *mut c_void, web_view: *mut c_void) {
+    if main_thread().is_err() {
+        return;
+    }
+    // SAFETY: main thread, live window handle from Tauri.
+    let Some(window) = (unsafe { window(ns_window) }) else { return };
+    window.setAlphaValue(0.0);
+    window.setIgnoresMouseEvents(true);
+    window.setExcludedFromWindowsMenu(true);
+    window.setCanHide(false);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    keep_painting(web_view);
+    window.orderBack(None);
+}
+
 /// `showInactive` and `moveTop`: in front of the other windows of its level, without activating the app.
 pub fn order_front(ns_window: *mut c_void) {
     if main_thread().is_err() {
