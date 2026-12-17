@@ -326,6 +326,8 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.create-release.outputs.version }}
+      SIGNING_IDENTITY: E8F7BB41EE6B60F8B9812E30831D9770344D7EFD
+      TEAM_ID: PBF542K4U3
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -393,12 +395,6 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
         run: test "$(bun scripts/codebot/ci-version.ts "$BUILD_NUMBER" --write)" = "$VERSION"
 
-      - name: Prepare the voice runtime
-        run: |
-          bun scripts/prepare-voice.ts --runtime-only
-          bun crates/tauri-shell/tools/stage-voice-runtime.ts
-          bun crates/tauri-shell/tools/verify-voice-runtime.ts .codebot-build/tauri-resources/voice/runtime
-
       - name: Import the signing certificate
         env:
           CSC_LINK_BASE64: ${{ secrets.CSC_LINK_BASE64 }}
@@ -415,12 +411,22 @@ jobs:
           rm -f "$certificate"
           security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain"
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          identity="$(security find-identity -v -p codesigning "$keychain" | grep 'Developer ID Application' | head -n 1 | sed -E 's/.*"(.*)".*/\1/')"
-          if [ -z "$identity" ]; then
-            echo "::error::The certificate has no Developer ID Application identity."
+          if ! security find-identity -v -p codesigning "$keychain" | grep 'Developer ID Application' | grep -q "$SIGNING_IDENTITY"; then
+            echo "::error::The certificate is not the Developer ID Application identity $SIGNING_IDENTITY of the released apps."
             exit 1
           fi
-          echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "APPLE_SIGNING_IDENTITY=$SIGNING_IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Prepare the voice runtime
+        run: |
+          bun scripts/prepare-voice.ts --runtime-only
+          bun crates/tauri-shell/tools/stage-voice-runtime.ts
+          bun crates/tauri-shell/tools/verify-voice-runtime.ts .codebot-build/tauri-resources/voice/runtime
+
+      - name: Install the Computer Use driver
+        run: |
+          bun scripts/install-cua-driver.ts darwin arm64
+          test -x build/cua-driver/darwin/arm64/cua-driver
 
       # The Velm job is finished (`needs`). The archive must match the SHA-256 that the Velm job gave as its output, and it
       # may hold only the two expected paths.
@@ -486,7 +492,7 @@ jobs:
           # The Tauri bundler notarizes whenever these variables exist, even empty: drop them for a signed-only build.
           if [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; fi
           jq -n --arg key "$CODEBOT_UPDATER_PUBKEY" '{plugins: {updater: {pubkey: $key}}}' > "$RUNNER_TEMP/updater-key.json"
-          configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$RUNNER_TEMP/updater-key.json")
+          configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$RUNNER_TEMP/updater-key.json" --config tauri.cua-driver.mac.conf.json)
           if [ "$VELM_RELEASE" != "0" ]; then configs+=(--config tauri.velm.conf.json); fi
           # The project template (CLAUDE.md and .claude) is bundled when resources/project-template is in the checkout.
           if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
@@ -521,15 +527,56 @@ jobs:
             --notes "CodeBot v$VERSION" \
             --out dist-tauri
 
+      - name: Make the DMG
+        run: |
+          stage="$RUNNER_TEMP/dmg-stage"
+          dmg="dist-tauri/CodeBot-$VERSION-arm64.dmg"
+          mkdir -p "$stage"
+          ditto target/aarch64-apple-darwin/release/bundle/macos/CodeBot.app "$stage/CodeBot.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname CodeBot -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+          codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$dmg"
+
+      - name: Check the Mac files
+        env:
+          UPDATER_PUBKEY: ${{ vars.CODEBOT_UPDATER_PUBKEY }}
+        run: |
+          app="target/aarch64-apple-darwin/release/bundle/macos/CodeBot.app"
+          resources="$app/Contents/Resources"
+          exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          team_of() { codesign -dvv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
+          test "$(team_of "$app")" = "$TEAM_ID"
+          (cd "$RUNNER_TEMP" && codesign -d --extract-certificates=signer "$GITHUB_WORKSPACE/$app")
+          test "$(openssl x509 -inform der -in "$RUNNER_TEMP/signer0" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')" = "$SIGNING_IDENTITY"
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Contents/Info.plist")" = "$VERSION"
+          done
+          test -f "$resources/Assets.car"
+          grep -aq "The updater is on." "$exe"
+          driver="$resources/cua-driver/darwin/arm64/cua-driver"
+          test -x "$driver"
+          codesign --verify --strict "$driver"
+          test "$(team_of "$driver")" = YCK386LBJ7
+          voice="$PWD/$resources/voice/runtime"
+          for library in libsherpa-onnx-c-api.dylib libonnxruntime.dylib; do
+            codesign --verify --strict "$voice/$library"
+            test "$(team_of "$voice/$library")" = "$TEAM_ID"
+          done
+          silence="$(head -c 32000 /dev/zero | base64 | tr -d '\n')"
+          answer="$(printf '{"id":1,"library":"%s","speechDetector":"%s","pcm":"%s"}\n' \
+            "$voice/libsherpa-onnx-c-api.dylib" "$voice/silero_vad_v5.onnx" "$silence" | "$exe" --codebot-voice-host transcription)"
+          echo "Voice host: $answer"
+          case "$answer" in *'"speech":false'*) ;; *) echo "::error::The voice host cannot load the voice runtime."; exit 1 ;; esac
+          hdiutil verify "dist-tauri/CodeBot-$VERSION-arm64.dmg"
+          codesign --verify --strict "dist-tauri/CodeBot-$VERSION-arm64.dmg"
+          bun scripts/release/verify-mac-update.ts --dir dist-tauri --version "$VERSION" --pubkey "$UPDATER_PUBKEY" --repository "$GITHUB_REPOSITORY"
+
       - name: Keep the dry run files
         if: ${{ inputs.dry_run }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: dry-run-macos-tauri
-          path: |
-            dist-tauri/latest-mac.yml
-            dist-tauri/tauri-latest.json
-            dist-tauri/*.zip
+          path: dist-tauri/*
           if-no-files-found: error
           retention-days: 3
 
@@ -539,8 +586,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          files=(dist-tauri/*.zip dist-tauri/latest-mac.yml dist-tauri/tauri-latest.json dist-tauri/*.app.tar.gz dist-tauri/*.app.tar.gz.sig)
+          files=(dist-tauri/*.zip dist-tauri/*.dmg dist-tauri/latest-mac.yml dist-tauri/*.app.tar.gz dist-tauri/*.app.tar.gz.sig)
           gh release upload "v$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          bun scripts/release/tauri-feed.ts publish --tag "v$VERSION" --file dist-tauri/tauri-latest.json --repository "$GITHUB_REPOSITORY"
 
   # Velm (the web client and velmd.exe) for the Windows Tauri job, in parallel with it, from the pinned commit. Same rules
   # as `build-velm-macos`: built from source, no signing secrets, and the Windows job compares the SHA-256 of the archive
