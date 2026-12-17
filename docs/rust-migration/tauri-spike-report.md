@@ -1,7 +1,7 @@
 # Tauri 2 shell spike report (S11 early check)
 
 Date 2026-12-08. Agent p2-tauri. macOS 26 (WKWebView), Tauri 2.13 (tauri-cli 2.10.1), Rust 2024.
-Code: `crates/tauri-shell/` (Rust shell) and `crates/tauri-shell/web/` (Vite build + shim). Evidence: `docs/rust-migration/tauri-spike/*.jpg`.
+Code: `crates/tauri-shell/` (Rust shell) and `crates/tauri-shell/web/` (Vite build + shim). Evidence: screenshots, now only in git history.
 
 ## Verdict: GO for the renderer on macOS (with a short fix list). Not proven yet: Windows, Linux, the embedded browser, real file drag-and-drop, real IME.
 

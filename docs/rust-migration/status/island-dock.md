@@ -244,7 +244,7 @@ the wait is over (120 s in the app).
   again, and restores the preference. Each shown overlay page takes a WebKit snapshot of itself (`shell_test_snapshot`):
   the screen of this Mac was locked during the run, so a screen capture shows nothing (WebKit stops painting covered
   windows; in the rendering test mode the overlay pages keep painting, as the app windows do).
-  Shots in `shots/island-dock/`:
+  Shots (removed from the repository; git history has them in `shots/island-dock/`):
   - `island-2-open.png`, `island-2-hover.png`, `island-2-reopened.png`: the island on display 2 (no notch), idle
     pill, then the window grown for hover, then the new window after the reclaim;
   - `dock-open.png`, `dock-hover.png`, `dock-reopened.png`: the dock on the right edge, fitted to its content

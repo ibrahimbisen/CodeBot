@@ -205,9 +205,8 @@ which are M4 work. The other channels it called and did not have: `agent:get-run
 The app copes: the sidebar says "Connecting…", every Settings tab draws, and a toast says " needs your attention"
 with an empty server name, because `servers:list` is missing.
 
-Side-by-side screenshots of the shell runs are in `docs/rust-migration/status/shots/tauri-compat/shell/` (the full
-walk: Electron left, the shell right) and `shell-app/` (app mode, shell only). The projects, People, Velm and
-sidebar drag screens are in the main folder.
+The screenshots of these runs are removed from the repository. Git history has them in
+`docs/rust-migration/status/shots/tauri-compat/`.
 
 ## Audit: Chromium-only APIs and behaviours
 
@@ -250,8 +249,7 @@ elements whose box differs by more than 8 px, apart from the chat action marker 
 The new checks were also run on the bundle from before the shim changes (`compat-6neg`, `compat-6neg2`):
 `check-file-drag`, `check-eye-dropper` and `check-eye-dropper-button` fail there in WebKit, as they should.
 
-Side-by-side screenshots (Electron on the left, WebKit on the right, half size) are in
-`docs/rust-migration/status/shots/tauri-compat/<screen>.jpg`.
+The side-by-side screenshots of these screens are removed from the repository; git history has them.
 
 | Screen | WebKit | Pixels differing | Notes |
 | --- | --- | --- | --- |
