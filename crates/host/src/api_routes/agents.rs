@@ -34,6 +34,7 @@ pub const CAPABILITIES: &[&str] = &[
     "pending-approval-v1",
     "pending-prompts-v1",
     "phone-feedback-v1",
+    "sidebar-layout",
 ];
 
 /// The queue capabilities: `queue-edit-v1` (edit a queued message as the member) and `queue-window-v1` (the queue

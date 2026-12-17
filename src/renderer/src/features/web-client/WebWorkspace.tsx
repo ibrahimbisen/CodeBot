@@ -91,6 +91,7 @@ import { ROUTINE_RECOVERY_CAPABILITY } from "@codebot/contracts/team-protocol/ro
 import { ROUTINE_RUN_PLACE_CAPABILITY } from "@codebot/contracts/team-protocol/routine-run-place-v1";
 import { ROUTINES_ONCE_CAPABILITY } from "@codebot/contracts/team-protocol/routines-once-v1";
 import { SIDE_QUESTION_CAPABILITY } from "@codebot/contracts/team-protocol/side-question-v1";
+import { supportsSidebarLayout } from "@codebot/contracts/team-protocol/sidebar-folders-v1";
 import { SIGN_IN_RELAY_CAPABILITY } from "@codebot/contracts/team-protocol/sign-in-relay-v1";
 import { SKILL_LEARNING_CAPABILITY } from "@codebot/contracts/team-protocol/skill-learning-v1";
 import { STORAGE_CHANNEL_CAPABILITY } from "@codebot/contracts/team-protocol/storage-channel-v1";
@@ -3191,7 +3192,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                     agentMoods={sidebarAgentMoods()}
                     layout={workspace.state.sidebarLayout}
                     layoutMutable={
-                      workspace.state.status === "online" && workspace.state.capabilities.includes("sidebar-layout")
+                      workspace.state.status === "online" && supportsSidebarLayout(workspace.state.capabilities)
                     }
                     foldersSupported={
                       workspace.state.status === "online" && workspace.state.capabilities.includes("sidebar-folders-v1")
@@ -3205,7 +3206,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                     sectionDuplicateSupported={
                       workspace.state.status === "online" &&
                       workspace.state.capabilities.includes("agent-duplication") &&
-                      workspace.state.capabilities.includes("sidebar-layout")
+                      supportsSidebarLayout(workspace.state.capabilities)
                     }
                     duplicatingSectionIds={workspace.duplicatingSectionIds()}
                     onDuplicateSection={workspace.duplicateSection}
