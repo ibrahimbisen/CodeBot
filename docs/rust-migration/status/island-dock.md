@@ -31,7 +31,8 @@ Plan item S11: "dynamic island/dock windows (re-do with Tauri windows)" and brow
 - Server names: the presentation carries `serverNames` (`packages/team-client/src/dynamic-island-servers.ts`), only for
   the servers of shown items. Two or more servers connected: each request, working row and finished agent names its
   server. Only one connected, but more set up: only requests do. One server: no names. Two servers with one name get
-  " 2", " 3". An agent's project shows when the main window has opened that server in this run.
+  " 2", " 3". When more than one server waits, the "Needs you" heading names them (3, then "+N"), because the window is
+  too low for all rows. An agent's project shows when the main window has opened that server in this run.
 - An answer carries the server of its row (`serverId`) from the page to the core. The main window clears its own
   request only when the answer is for the server that is open.
 - Native glue in new files: `macos.rs` (objc2), `windows_os.rs` (windows 0.61), `linux.rs` (gtk 0.19, gdkx11, x11-dl).
