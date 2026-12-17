@@ -160,6 +160,14 @@ export const messages = defineMessages("mobile.settings", {
   "mobile.settings.liveActivities.footer":
     "Shows agent work, messages, questions, and approvals on the Lock Screen and in the Dynamic Island while CodeBot runs.",
   "mobile.settings.liveActivities.toggle": "Show agent activity",
+  "mobile.settings.liveActivities.mode": "Live Activity",
+  "mobile.settings.liveActivities.mode.everything": "Everything working",
+  "mobile.settings.liveActivities.mode.agent": "One agent",
+  "mobile.settings.liveActivities.mode.server": "One server",
+  "mobile.settings.liveActivities.mode.off": "Off",
+  "mobile.settings.liveActivities.server": "Server",
+  "mobile.settings.liveActivities.modeFooter":
+    "Everything working: one activity with all working agents, their subagents and the servers. One agent: follows one chat or agent. One server: like Everything working, for one server. Off: no Live Activity.",
   "mobile.settings.liveActivities.retry": "Retry saving Live Activities setting",
   "mobile.settings.notifications.title": "Notifications",
   "mobile.settings.notifications.toggle": "Allow notifications",
