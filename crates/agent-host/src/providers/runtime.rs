@@ -3876,7 +3876,8 @@ impl ProviderRuntime {
         self.hooks().is_stopping()
     }
 
-    /// After a CLI update installed a new executable: the provider process starts again with it when it is idle (else
+    /// After a download installed a new executable: a provider that does not run yet is checked again. Else its process
+    /// starts again with the new executable when it is idle, as for a change of its variables.
     pub async fn cli_installed(&self, provider: &str) {
         let start = self.state().provider_starts.get(provider).cloned();
         if let Some(start) = start {
