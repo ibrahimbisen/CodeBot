@@ -55,8 +55,23 @@ fn without_root(value: &Value, root: &str) -> Value {
     serde_json::from_str(&value.to_string().replace(root, "$ROOT")).unwrap()
 }
 
+/// The recordings have no Velm tools. A program that the CodeBot app starts has `CODEBOT_VELM=1`, and the tool catalog
+/// reads it once per process: the test then runs again in a process without it (true: it ran there).
+fn ran_without_velm(test: &str) -> bool {
+    if std::env::var_os("CODEBOT_VELM").is_none() {
+        return false;
+    }
+    let program = std::env::current_exe().expect("the test program");
+    let status = std::process::Command::new(program).args(["--exact", test]).env_remove("CODEBOT_VELM").status();
+    assert!(status.expect("the test starts").success(), "{test} failed without CODEBOT_VELM");
+    true
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_engine_port_answers_match_electron() {
+    if ran_without_velm("the_engine_port_answers_match_electron") {
+        return;
+    }
     let fixture = fixture();
     let folder = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(folder.path()).unwrap();

@@ -447,8 +447,23 @@ fn request_id(value: &Value, index: usize) -> RequestId {
     }
 }
 
+/// The recordings have no Velm tools. A program that the CodeBot app starts has `CODEBOT_VELM=1`, and the tool catalog
+/// reads it once per process: the test then runs again in a process without it (true: it ran there).
+fn ran_without_velm(test: &str) -> bool {
+    if std::env::var_os("CODEBOT_VELM").is_none() {
+        return false;
+    }
+    let program = std::env::current_exe().expect("the test program");
+    let status = std::process::Command::new(program).args(["--exact", test]).env_remove("CODEBOT_VELM").status();
+    assert!(status.expect("the test starts").success(), "{test} failed without CODEBOT_VELM");
+    true
+}
+
 #[test]
 fn the_router_answers_as_the_typescript_router() {
+    if ran_without_velm("the_router_answers_as_the_typescript_router") {
+        return;
+    }
     let fixture: Value = serde_json::from_str(include_str!("fixtures/tools-router.json")).expect("fixture");
     let uuid = fixture["uuid"].as_str().expect("uuid").to_string();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
