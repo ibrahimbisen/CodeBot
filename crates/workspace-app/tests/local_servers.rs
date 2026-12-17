@@ -20,6 +20,7 @@ struct Config {
     attach_fails: u32,
     term_exits: bool,
     request_fails: bool,
+    trash_hangs: bool,
 }
 
 struct World {
@@ -179,6 +180,9 @@ fn iso(ms: i64) -> String {
 impl SystemPort for Port {
     fn trash(&self, path: PathBuf) -> Fut<'_, Result<(), String>> {
         self.0.push(json!({ "trash": path.to_string_lossy() }));
+        if self.0.config().trash_hangs {
+            return Box::pin(std::future::pending());
+        }
         let _ = std::fs::remove_dir_all(&path);
         ready(Ok(()))
     }
@@ -310,11 +314,7 @@ fn outcome(result: Result<Value, String>, root: &str) -> Value {
     }
 }
 
-async fn run_scenario(scenario: &Value, start_ms: i64) -> Vec<String> {
-    let name = scenario["name"].as_str().unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let root_text = root.to_string_lossy().into_owned();
+fn world_in(root: &Path, start_ms: i64) -> (Arc<World>, Arc<LocalServers>) {
     let world = Arc::new(World {
         log: Arc::default(),
         config: Mutex::new(Config {
@@ -325,6 +325,7 @@ async fn run_scenario(scenario: &Value, start_ms: i64) -> Vec<String> {
             attach_fails: 0,
             term_exits: true,
             request_fails: false,
+            trash_hangs: false,
         }),
         children: Mutex::default(),
         uuids: AtomicUsize::new(0),
@@ -334,9 +335,8 @@ async fn run_scenario(scenario: &Value, start_ms: i64) -> Vec<String> {
         started: tokio::time::Instant::now(),
     });
     let port = Arc::new(Port(Arc::clone(&world)));
-    let registry_path = root.join("codebot-local-servers-v1.json");
     let servers = LocalServers::new(LocalServersOptions {
-        registry_path: registry_path.clone(),
+        registry_path: root.join("codebot-local-servers-v1.json"),
         user_data_root: root.join("local-servers"),
         agent_root: root.join("agents"),
         runtime_root: root.join("runtimes"),
@@ -355,6 +355,16 @@ async fn run_scenario(scenario: &Value, start_ms: i64) -> Vec<String> {
         log: port.clone(),
         system: port.clone(),
     });
+    (world, servers)
+}
+
+async fn run_scenario(scenario: &Value, start_ms: i64) -> Vec<String> {
+    let name = scenario["name"].as_str().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let root_text = root.to_string_lossy().into_owned();
+    let (world, servers) = world_in(&root, start_ms);
+    let registry_path = root.join("codebot-local-servers-v1.json");
     let mut pending: std::collections::HashMap<String, tokio::task::JoinHandle<Value>> = Default::default();
     let mut file_before: Option<String> = None;
     let mut differences = Vec::new();
@@ -539,6 +549,37 @@ async fn local_servers_replay_the_typescript_recording() {
         differences.extend(run_scenario(scenario, start).await);
     }
     assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delete_that_gets_no_answer_ends_with_an_error_and_keeps_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (world, servers) = world_in(&root, 0);
+    let creating = servers.clone();
+    let created = tokio::spawn(async move { creating.create("Design studio", false).await });
+    let child = child_of(&world, 1).await;
+    let ready = json!({
+        "serverId": "host-1", "serverName": "Design studio", "apiUrl": "http://127.0.0.1:4001", "fingerprint": "print-1",
+        "publicKey": "key-1", "ownerMemberId": "owner-1",
+    });
+    child.events.send(ChildEvent::Line(format!("CODEBOT_LOCAL_SERVER_READY {ready}"))).unwrap();
+    created.await.unwrap().unwrap();
+    world.config().trash_hangs = true;
+    let deleted = tokio::time::timeout(Duration::from_secs(90), servers.delete("host-1", false)).await;
+    assert_eq!(deleted.expect("the delete ends"), Err(TEXT_DELETE_TIMEOUT.to_owned()));
+    assert_eq!(servers.list().0.len(), 1);
+    assert!(root.join("local-servers").join("00000000-0000-4000-8000-000000000001").is_dir());
+
+    world.config().trash_hangs = false;
+    servers.delete("host-1", false).await.unwrap();
+    assert!(servers.list().0.is_empty());
+}
+
+#[test]
+fn the_delete_text_is_the_catalog_text() {
+    let texts: Value = serde_json::from_str(include_str!("../../host/src/source_texts.json")).unwrap();
+    assert_eq!(texts["error.remote.localServerDeleteTimeout"], TEXT_DELETE_TIMEOUT);
 }
 
 #[test]

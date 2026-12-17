@@ -1,5 +1,5 @@
 use super::acp_client::{AcpFacadeRuntimeClient, FacadeSpec};
-use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
+use super::client::{ClientFailure, ClientProcess, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::model_choice::custom_agent_id_of_model;
 use super::{McpServerSource, ProviderContext, ProviderHistory};
 use crate::texts::{Param, text, text_with};
@@ -874,6 +874,20 @@ impl RuntimeClient for CustomAgentsClient {
             turn_context: true,
             ..Capabilities::default()
         }
+    }
+
+    fn processes(&self) -> Vec<ClientProcess> {
+        let state = lock(&self.inner.state);
+        let mut processes: Vec<ClientProcess> = state
+            .sessions
+            .iter()
+            .flat_map(|(thread, (child, _))| {
+                let running = child.client.processes().into_iter();
+                running.map(|process| ClientProcess { pid: process.pid, thread: Some(thread.clone()) })
+            })
+            .collect();
+        processes.sort_by(|a, b| (a.pid, &a.thread).cmp(&(b.pid, &b.thread)));
+        processes
     }
 
     fn running(&self) -> bool {

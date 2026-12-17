@@ -195,8 +195,24 @@ const board = {
   replies: [{ ...messageItem, serverId: "local", unreadCount: 2 }],
   finished: [{ serverId: "local", agent: identity2, finishedAt: "later" }],
 };
+const serverNames = {
+  show: "all",
+  servers: [
+    { id: "local", name: "Home", logoUrl: null, appearance: null },
+    { id: "s2", name: "Studio", logoUrl: "https://example.com/s.png", appearance: { shape: "cercle", color: "#a1b2c3" } },
+  ],
+};
 const islands: Json[] = [
-  { serverId: "local", mode: "working", working: [workingItem, { agent: identity2, task: "Writing", turnId: null }], board },
+  {
+    serverId: "local",
+    mode: "working",
+    working: [
+      { ...workingItem, agent: { ...identity, project: "Website" } },
+      { agent: identity2, task: "Writing", turnId: null },
+    ],
+    board,
+    serverNames,
+  },
   { serverId: "local", mode: "idle" },
   { serverId: "local", mode: "message", unreadCount: 2, message: messageItem },
   { serverId: "local", mode: "question", item: promptItem, remainingCount: 0 },
@@ -588,7 +604,7 @@ const checks: Record<string, Check> = {
   "island-presentation": {
     test: isDynamicIslandPresentation,
     samples: islands,
-    only: (path) => path[0] !== "board",
+    only: (path) => path[0] !== "board" && path[0] !== "serverNames",
   },
   "island-action": { test: isDynamicIslandAction, samples: islandActions },
   "dock-presentation": {

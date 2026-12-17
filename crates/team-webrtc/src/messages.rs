@@ -336,6 +336,9 @@ pub struct BridgeMessage {
     pub remote_fingerprint: Option<String>,
     pub ice_servers: Option<Vec<IceServer>>,
     pub retry_in_ms: Option<f64>,
+    pub reason: Option<String>,
+    pub interrupted_ms: Option<f64>,
+    pub stalled_ms: Option<f64>,
 }
 
 /// JavaScript's `Number.isSafeInteger`.
@@ -372,6 +375,7 @@ pub fn decode_bridge_message(message: &PageMessage) -> Result<BridgeMessage, Str
         session_id: text("sessionId")?,
         user_id: text("userId")?,
         membership_id: text("membershipId")?,
+        reason: text("reason")?,
         ..BridgeMessage::default()
     };
     out.channel = match fields.get("channel") {
@@ -441,13 +445,15 @@ pub fn decode_bridge_message(message: &PageMessage) -> Result<BridgeMessage, Str
         },
         Some(_) => return fail("iceServers"),
     };
-    out.retry_in_ms = match fields.get("retryInMs") {
-        None => None,
-        Some(value) => match value.as_f64().filter(|number| *number >= 0.0) {
-            Some(number) => Some(number),
-            None => return fail("retryInMs"),
-        },
+    let duration = |key: &str| -> Result<Option<f64>, String> {
+        match fields.get(key) {
+            None => Ok(None),
+            Some(value) => value.as_f64().filter(|number| *number >= 0.0).map(Some).ok_or_else(|| key.to_string()),
+        }
     };
+    out.retry_in_ms = duration("retryInMs")?;
+    out.interrupted_ms = duration("interruptedMs")?;
+    out.stalled_ms = duration("stalledMs")?;
     Ok(out)
 }
 
@@ -461,6 +467,7 @@ pub enum BridgeEvent {
     HostWaiting { peer_id: String },
     /// The host answered the offer of this client (not in TS): what fails after this is the path, not the host.
     Answered { peer_id: String },
+    PathBlocked { peer_id: String },
     SignalHeld { peer_id: String, retry_in_ms: f64 },
     SignalClosed { peer_id: String, code: String, terminal: bool },
     Incoming { peer_id: String, connection: IncomingConnection },
@@ -487,6 +494,7 @@ impl BridgeEvent {
             BridgeEvent::SignalOpen { .. } => "signalOpen",
             BridgeEvent::HostWaiting { .. } => "hostWaiting",
             BridgeEvent::Answered { .. } => "answered",
+            BridgeEvent::PathBlocked { .. } => "pathBlocked",
             BridgeEvent::SignalHeld { .. } => "signalHeld",
             BridgeEvent::SignalClosed { .. } => "signalClosed",
             BridgeEvent::Incoming { .. } => "incoming",
@@ -513,6 +521,7 @@ impl BridgeEvent {
             | BridgeEvent::SignalOpen { peer_id }
             | BridgeEvent::HostWaiting { peer_id }
             | BridgeEvent::Answered { peer_id }
+            | BridgeEvent::PathBlocked { peer_id }
             | BridgeEvent::SignalHeld { peer_id, .. }
             | BridgeEvent::SignalClosed { peer_id, .. }
             | BridgeEvent::Incoming { peer_id, .. }

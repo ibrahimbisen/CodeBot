@@ -530,6 +530,7 @@ import type {
   SignOutMcpServerInput,
   TestMcpServerInput,
 } from "./ipc-mcp-servers";
+import type { MemoryUsage, MemoryUsageReport, ReadMemoryUsageInput } from "./ipc-memory-usage";
 import type { PinnedMessagesSnapshot, SetMessagePinnedInput } from "./ipc-message-pins";
 import type {
   AddMessagingOrchestratorInput,
@@ -2424,6 +2425,10 @@ export const IPC_ENDPOINTS = {
     setSettings: scopedRequest<HostBorrowSettings, HostBorrowOverview, "required">()("host-borrow:set-settings"),
     stopAll: scopedQuery<HostBorrowStopResult, "required">()("host-borrow:stop-all"),
   },
+  memoryUsage: {
+    read: request<ReadMemoryUsageInput, MemoryUsage>()("memory-usage:read"),
+    report: request<undefined, MemoryUsageReport>()("memory-usage:report"),
+  },
 } as const;
 
 export type IpcEndpoints = typeof IPC_ENDPOINTS;
@@ -2505,6 +2510,7 @@ export const IPC_GROUP_PATHS = {
   projectScripts: "projectScripts",
   claudeSettings: "claudeSettings",
   hostBorrow: "hostBorrow",
+  memoryUsage: "memoryUsage",
 } as const satisfies { readonly [Group in keyof IpcEndpoints]: string | null };
 
 export type IpcGroupName = keyof IpcEndpoints;

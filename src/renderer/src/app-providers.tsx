@@ -29,6 +29,7 @@ import { CustomProvidersProvider } from "./features/custom-providers/custom-prov
 import { ProviderDetectionProvider } from "./features/custom-providers/provider-detection-context";
 import { DynamicIslandBridge } from "./features/dynamic-island/dynamic-island-bridge";
 import { DynamicIslandProvider } from "./features/dynamic-island/dynamic-island-context";
+import { IslandProjectNames } from "./features/dynamic-island/IslandProjectNames";
 import { SetupProvider } from "./features/onboarding/onboarding-context";
 import { ProjectsProvider } from "./features/projects/projects-context";
 import { RemoteDesktopProvider } from "./features/remote-desktop/remote-desktop-context";
@@ -129,7 +130,10 @@ function ProjectsScope(props: ParentProps): JSX.Element {
   const platform = usePlatform();
   return (
     <Show when={!platform.chatWindow} fallback={props.children}>
-      <ProjectsProvider>{props.children}</ProjectsProvider>
+      <ProjectsProvider>
+        <IslandProjectNames />
+        {props.children}
+      </ProjectsProvider>
     </Show>
   );
 }

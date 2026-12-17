@@ -580,6 +580,60 @@
   display: none;
 }
 
+.server-rail-dense {
+  --server-rail-inline-padding: 0px;
+  --server-rail-button-size: var(--codebot-control-lg);
+  --server-rail-logo-size: 30px;
+  --server-plush-logo-size: 30px;
+  --server-rail-gap: var(--codebot-space-1-5);
+  --server-rail-step: calc(var(--codebot-control-lg) + var(--codebot-space-1-5));
+  --server-rail-mark-inset: -8px;
+  --server-rail-mark-height: 22px;
+}
+
+.server-rail-stack {
+  display: flex;
+  width: 100%;
+  min-height: 0;
+  flex: 0 1 auto;
+  flex-direction: column;
+}
+
+.server-rail-stack .server-rail-list {
+  --server-rail-fade-top: 0px;
+  --server-rail-fade-bottom: 0px;
+
+  gap: var(--server-rail-gap);
+  padding-block: var(--codebot-space-1);
+}
+
+.server-rail-stack .server-rail-list > *,
+.server-rail-stack .server-rail-remote-list > * {
+  flex: none;
+}
+
+.server-rail-stack .server-rail-list:is(.scroll-fade-top, .scroll-fade-bottom) {
+  mask-image: linear-gradient(
+    to bottom,
+    var(--codebot-transparent),
+    var(--codebot-text-primary) var(--server-rail-fade-top),
+    var(--codebot-text-primary) calc(100% - var(--server-rail-fade-bottom)),
+    var(--codebot-transparent)
+  );
+}
+
+.server-rail-stack .server-rail-list.scroll-fade-top {
+  --server-rail-fade-top: var(--codebot-space-4);
+}
+
+.server-rail-stack .server-rail-list.scroll-fade-bottom {
+  --server-rail-fade-bottom: var(--codebot-space-4);
+}
+
+.server-rail-stack .server-rail-action .server-rail-monogram {
+  font-size: var(--codebot-text-xl);
+}
+
 .server-rail-tooltip-trigger {
   display: flex;
 }
@@ -589,7 +643,7 @@
   width: 100%;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--server-rail-gap, 8px);
 }
 
 .server-rail-server-item {
@@ -600,7 +654,7 @@
   width: 100%;
   justify-content: center;
   opacity: 1;
-  transform: translate3d(0, calc(var(--server-rail-drag-step) * 54px), 0);
+  transform: translate3d(0, calc(var(--server-rail-drag-step) * var(--server-rail-step, 54px)), 0);
   transition:
     transform var(--codebot-duration-normal) var(--codebot-ease-out),
     opacity var(--codebot-duration-normal) var(--codebot-ease-out);
@@ -639,9 +693,9 @@
 .server-rail-button {
   position: relative;
   display: grid;
-  width: 46px;
-  height: 46px;
-  flex: 0 0 46px;
+  width: var(--server-rail-button-size, 46px);
+  height: var(--server-rail-button-size, 46px);
+  flex: 0 0 var(--server-rail-button-size, 46px);
   place-items: center;
   border: 0;
   padding: 0;
@@ -660,8 +714,8 @@
 
 .server-rail-monogram {
   display: grid;
-  width: 40px;
-  height: 40px;
+  width: var(--server-rail-logo-size, 40px);
+  height: var(--server-rail-logo-size, 40px);
   place-items: center;
   border: 1px solid var(--codebot-border);
   border-radius: var(--codebot-radius-lg);
@@ -673,8 +727,8 @@
 }
 
 .server-rail-logo {
-  width: 40px;
-  height: 40px;
+  width: var(--server-rail-logo-size, 40px);
+  height: var(--server-rail-logo-size, 40px);
   display: block;
   border-radius: var(--codebot-radius-lg);
   object-fit: cover;
@@ -685,7 +739,7 @@
 .server-rail-mark {
   position: absolute;
   top: 50%;
-  inset-inline-start: -7px;
+  inset-inline-start: var(--server-rail-mark-inset, -7px);
   width: 3px;
   height: 0;
   border-start-start-radius: 0;
@@ -701,7 +755,7 @@
 }
 
 .server-rail-button[aria-pressed="true"] .server-rail-mark {
-  height: 26px;
+  height: var(--server-rail-mark-height, 26px);
   opacity: 1;
 }
 
@@ -728,8 +782,8 @@
 
 .server-rail-folder-grid {
   display: grid;
-  width: 40px;
-  height: 40px;
+  width: var(--server-rail-logo-size, 40px);
+  height: var(--server-rail-logo-size, 40px);
   box-sizing: border-box;
   grid-template-columns: repeat(2, 1fr);
   grid-auto-rows: 1fr;

@@ -25,7 +25,8 @@
 //! - Channel replies: a `channels-changed` event reads the channel list (local store; a remote server that has
 //!   `channel-attention-v1`) and notifies the new settled replies of agents, when the server's level is `all`.
 //!
-//! Payload: title = the agent's name (`{agent} in {channel}` for a channel's thread); the click opens
+//! Payload: title = the agent's name (`{agent} in {channel}` for a channel's thread), after `{server}: `
+//! when the app has more than one server (not for a usage limit, a leftover or a channel reply); the click opens
 //! `{ serverId, agentId, threadId, channelId? }` (`notifications:opened-event`).
 //!
 //! Not here: the OS cannot close a notification or tell when it was clicked ([`Ports::close`] does what it can), so
@@ -284,6 +285,16 @@ impl Pipeline {
         services.servers().list().await.into_iter().find(|server| str_of(server, "id") == Some(server_id))
     }
 
+    async fn server_name(&self, services: &AppServices, server_id: &str) -> Option<String> {
+        let servers = services.servers().list().await;
+        let others = servers
+            .iter()
+            .filter(|server| str_of(server, "id") != Some(server_id))
+            .any(|server| server.get("hidden").and_then(Value::as_bool) != Some(true));
+        let server = servers.iter().find(|server| str_of(server, "id") == Some(server_id))?;
+        others.then(|| str_of(server, "name").map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned)).flatten()
+    }
+
     /// `notifyLevel(agentLevels, hiddenAgentIds)`: the focus, the preference and the server, read now.
     async fn level(
         &self,
@@ -383,11 +394,19 @@ impl Pipeline {
             }
         });
         let Some(shown) = shown else { return };
+        let title = if !usage {
+            match self.server_name(services, server_id).await {
+                Some(name) => t.t("notification.onServer", &[("server", name.into()), ("title", (&shown.title).into())]),
+                None => shown.title.clone(),
+            }
+        } else {
+            shown.title.clone()
+        };
         if request_key.is_some_and(|key| !lock(&self.state).has_request(key)) {
             return;
         }
         let reply = Reply {
-            title: shown.title.clone(),
+            title,
             body: shown.body.clone(),
             server_id: server_id.to_owned(),
             agent_id: shown.agent_id.clone(),

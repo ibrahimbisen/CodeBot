@@ -32,6 +32,7 @@ import { messages as lockArea } from "./lock";
 import { messages as marketplace } from "./marketplace";
 import { messages as mcp } from "./mcp";
 import { messages as memory } from "./memory";
+import { messages as memoryUsage } from "./memoryUsage";
 import { messages as menu } from "./menu";
 import { messages as messaging } from "./messaging";
 import { messages as notification } from "./notification";
@@ -91,6 +92,7 @@ export const en = {
   ...agentSettings,
   ...routine,
   ...memory,
+  ...memoryUsage,
   ...skill,
   ...sharedTable,
   ...preview,

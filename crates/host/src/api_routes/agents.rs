@@ -35,6 +35,7 @@ pub const CAPABILITIES: &[&str] = &[
     "conversation-pagination",
     "conversation-unread",
     "eml-attachments",
+    INSTALLED_SKILLS,
     "media-attachments",
     "message-client-id-v1",
     "mp4-attachments",
@@ -47,6 +48,11 @@ pub const CAPABILITIES: &[&str] = &[
     "zip-attachments",
 ];
 
+/// `TEAM_SEMANTIC_TAGS_CAPABILITY`: the skills of an agent for the chat tags, and messages with the tags of current apps.
+const INSTALLED_SKILLS: &str = "installed-skills";
+/// `SKILL_PROBLEMS_CAPABILITY`: the app knows a skill folder that cannot work.
+const SKILL_PROBLEMS: &str = "skill-problems-v1";
+
 /// The queue capabilities: `queue-edit-v1` (edit a queued message as the member) and `queue-window-v1` (the queue
 /// fits in one frame).
 pub const QUEUE_CAPABILITIES: &[&str] = &["queue-edit-v1", "queue-window-v1"];
@@ -58,7 +64,7 @@ const ATTACHMENT_NAME_LIMIT: usize = 255;
 /// `INPUT_LIMITS.mimeType`.
 const MIME_TYPE_LIMIT: usize = 255;
 /// `ATTACHMENT_LIMITS.fileBytes`.
-const ATTACHMENT_BYTES_LIMIT: usize = 100 * 1024 * 1024;
+pub(super) const ATTACHMENT_BYTES_LIMIT: usize = 100 * 1024 * 1024;
 
 /// How many create operations the host keeps (`agent-create-operation-v1`).
 const CREATE_OPERATIONS_LIMIT: usize = 256;
@@ -227,6 +233,10 @@ pub trait TeamAgentApi: Send + Sync {
     /// `mailbox.attachmentOwners(id)`. Without an answer of the service the file is not served.
     fn attachment_owners(&self, _id: String) -> BoxFuture<'_, Result<AttachmentOwners, ServiceFailure>> {
         Box::pin(async { Err(ServiceFailure::Failed("The owners of the file are not known.".into())) })
+    }
+    /// `attachmentPreviews.file(id, { path, mimeType })`: the bytes and the type of the small copy of a stored picture.
+    fn preview_image(&self, _path: String, _mime_type: String) -> BoxFuture<'_, Option<(Vec<u8>, String)>> {
+        Box::pin(async { None })
     }
     /// `respondToApproval({ requestId, decision: "accept" }, { owner, phone })` (phone feedback).
     fn accept_with_phone(&self, request_id: Value, owner: bool, phone: Value)
@@ -537,7 +547,7 @@ pub async fn route_agents(
     let agent_id = path_identifier(raw_id, "agentId")?;
     let known = matches!(
         (method, action),
-        ("GET", "conversation" | "conversation-page" | "queue" | "usage")
+        ("GET", "conversation" | "conversation-page" | "queue" | "skills" | "usage")
             | ("POST", "conversation/read" | "conversation/unread" | "messages" | "reactions" | "interrupt")
             | ("POST", "queue/edit" | "queue/cancel" | "queue/steer" | "queue/update" | "queue/reorder")
             | ("POST", "failures/acknowledge" | "duplicate")
@@ -673,6 +683,14 @@ pub async fn route_agents(
             RouteAnswer::Empty(204)
         }
         ("GET", "usage") => RouteAnswer::Json(200, call("agent:get-usage", json!(agent_id)).await?),
+        ("GET", "skills") => {
+            require_listed(view, &agent_id)?;
+            let mut skills = call("agent:list-installed-skills", json!(agent_id)).await?;
+            if let Some(skills) = skills.as_array_mut().filter(|_| !request.has(SKILL_PROBLEMS)) {
+                skills.retain(|skill| skill.get("problem").is_none_or(Value::is_null));
+            }
+            RouteAnswer::Json(200, skills)
+        }
         ("PATCH", "") => {
             let mut body = request.body()?;
             if body.get("access").and_then(Value::as_str) == Some("full")
@@ -761,6 +779,12 @@ async fn download(
     let bytes =
         tokio::fs::read(&path).await.map_err(|_| HttpError::new(404, text("error.team.attachmentNotFound")))?;
     let file_name = std::path::Path::new(&path).file_name().and_then(|name| name.to_str()).unwrap_or("file");
+    let headers = file_headers(&mime_type, bytes.len(), file_name);
+    Ok(RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None }))
+}
+
+/// The headers of a file that the client saves: a browser does not run it.
+pub(super) fn file_headers(mime_type: &str, size: usize, file_name: &str) -> Vec<(String, String)> {
     let encoded: String = file_name
         .bytes()
         .map(|byte| {
@@ -771,14 +795,13 @@ async fn download(
             }
         })
         .collect();
-    let headers = vec![
+    vec![
         ("cache-control".to_string(), "no-store".to_string()),
         ("x-content-type-options".to_string(), "nosniff".to_string()),
-        ("content-type".to_string(), mime_type),
-        ("content-length".to_string(), bytes.len().to_string()),
+        ("content-type".to_string(), mime_type.to_string()),
+        ("content-length".to_string(), size.to_string()),
         ("content-disposition".to_string(), format!("attachment; filename*=UTF-8''{encoded}")),
-    ];
-    Ok(RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None }))
+    ]
 }
 
 /// `AGENT_MEMORIES_CAPABILITY` and its routes.

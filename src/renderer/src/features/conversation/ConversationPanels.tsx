@@ -469,7 +469,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
   };
   const filesTitle = () => channel?.name() ?? props.agent?.name ?? "this chat";
   const workspaceAgents = createMemo(() => {
-    if (!serverSupportsCapability(props.server, WORKSPACE_DIRECTORY_CAPABILITY)) return [];
+    if (!serverCanAdminister(props.server, WORKSPACE_DIRECTORY_CAPABILITY)) return [];
     if (!channel) return props.agent ? [props.agent] : [];
     const agentIds = channel.memberAgentIds();
     return props.agents.filter((agent) => agentIds.has(agent.id));

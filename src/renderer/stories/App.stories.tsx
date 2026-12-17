@@ -1,7 +1,7 @@
 import type { AgentEvent, TeamRole, WorkflowNode } from "@codebot/contracts/ipc";
 import { TEAM_CURRENT_CAPABILITIES } from "@codebot/contracts/team-protocol/current";
 import { EXPLORER_CAPABILITY } from "@codebot/contracts/team-protocol/explorer-v1";
-import type { ServerView } from "@codebot/ui/features/servers/ServerMenu";
+import type { ServerView } from "@codebot/ui/features/servers/ServerLayoutSubmenu";
 import { onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { App } from "../src/App";
@@ -49,6 +49,29 @@ export const ExpandedSidebar: Story = {
 
 export const ServerRailView: Story = {
   render: () => <SidebarStatePlayground compact={false} serverView="rail" />,
+};
+
+export const ServerStackView: Story = {
+  render: () => <SidebarStatePlayground compact={false} serverView="stack" />,
+};
+
+export const ServerStackOneServer: Story = {
+  render: () => <SidebarStatePlayground compact={false} serverView="stack" options={{ servers: [storyLocalServer] }} />,
+};
+
+const TWELVE_SERVERS = [
+  storyLocalServer,
+  ...Array.from({ length: 11 }, (_, index) => ({
+    ...storyRemoteServer,
+    id: `stack-${index + 1}`,
+    name: `Team ${index + 1}`,
+    state: index % 4 === 3 ? ("offline" as const) : ("online" as const),
+    notificationsMuted: index === 1,
+  })),
+];
+
+export const ServerStackManyServers: Story = {
+  render: () => <SidebarStatePlayground compact={false} serverView="stack" options={{ servers: TWELVE_SERVERS }} />,
 };
 
 const SLOW_REMOTE_LOAD_MS = 15_000;

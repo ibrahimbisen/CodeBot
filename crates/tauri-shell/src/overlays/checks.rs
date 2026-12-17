@@ -266,6 +266,20 @@ const ISLAND_MAX_COUNT: f64 = 10_000.0;
 const ISLAND_BOARD_LIMIT: usize = 100;
 const ISLAND_FINISHED_LIMIT: usize = 3;
 const ISLAND_WORKING_LIMIT: usize = 3;
+const ISLAND_NAME: usize = 80;
+const ISLAND_SERVERS: usize = 256;
+const SERVER_SHAPES: [&str; 10] = [
+    "squircle",
+    "cercle",
+    "galet",
+    "capsule",
+    "carre",
+    "losange",
+    "triangle",
+    "pentagone",
+    "hexagone",
+    "nuage",
+];
 
 fn nullable_short(value: Field<'_>, maximum: usize) -> bool {
     is_null(value) || short(value, maximum)
@@ -290,6 +304,32 @@ fn identity(value: Field<'_>) -> bool {
         && nullable(agent.get("avatarHue"), avatar_hue)
         && optional(agent.get("avatarColor"), |color| nullable(color, avatar_color))
         && nullable_short(agent.get("avatarUrl"), AVATAR_URL)
+        && optional(agent.get("project"), |project| short(project, ISLAND_NAME))
+}
+
+fn server_appearance(value: Field<'_>) -> bool {
+    let hex = |color: Field<'_>| {
+        string(color).and_then(|color| color.strip_prefix('#')).is_some_and(|digits| {
+            digits.len() == 6 && digits.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    };
+    record(value).is_some_and(|appearance| {
+        one_of(appearance.get("shape"), &SERVER_SHAPES) && nullable(appearance.get("color"), hex)
+    })
+}
+
+fn server_names(value: Field<'_>) -> bool {
+    let server = |value: Field<'_>| {
+        record(value).is_some_and(|server| {
+            short(server.get("id"), ISLAND_TEXT)
+                && short(server.get("name"), ISLAND_NAME)
+                && nullable_short(server.get("logoUrl"), AVATAR_URL)
+                && nullable(server.get("appearance"), server_appearance)
+        })
+    };
+    record(value).is_some_and(|names| {
+        one_of(names.get("show"), &["all", "requests"]) && list(names.get("servers"), ISLAND_SERVERS, server)
+    })
 }
 
 fn working_item(value: Field<'_>) -> bool {
@@ -417,7 +457,10 @@ fn board(value: Field<'_>) -> bool {
 pub fn island_presentation(value: Field<'_>) -> bool {
     let Some(presentation) = record(value) else { return false };
     let field = |key: &str| presentation.get(key);
-    if !short(field("serverId"), ISLAND_TEXT) || !optional(field("board"), board) {
+    if !short(field("serverId"), ISLAND_TEXT)
+        || !optional(field("board"), board)
+        || !optional(field("serverNames"), server_names)
+    {
         return false;
     }
     match field("mode").and_then(Value::as_str) {

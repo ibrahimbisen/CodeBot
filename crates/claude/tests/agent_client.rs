@@ -256,6 +256,7 @@ async fn run_scenario(scenario: &Value) -> Vec<String> {
     let mut results: Vec<Value> = Vec::new();
     let mut thread: Option<String> = None;
     let mut requests: Vec<(String, String, bool)> = Vec::new();
+    let mut last_request = 0;
     for step in scenario["steps"].as_array().unwrap() {
         if let Some(segment) = step["segment"].as_u64() {
             let mut env = host.process_env.lock().unwrap();
@@ -264,6 +265,7 @@ async fn run_scenario(scenario: &Value) -> Vec<String> {
         }
         if let Some(method) = step["request"].as_str() {
             drain(&mut rx, &mut events);
+            last_request = events.len();
             events.push(json!({"step": method}));
             let params = substitute(&step["params"], &paths.work, thread.as_deref());
             match client.request(method, params, None).await {
@@ -278,8 +280,8 @@ async fn run_scenario(scenario: &Value) -> Vec<String> {
             drain(&mut rx, &mut events);
         }
         if let Some(method) = step["wait"].as_str() {
-            drain(&mut rx, &mut events);
-            let seen = step["count"].as_u64().map_or_else(|| events.iter().filter(|e| e["notification"] == method).count() + 1, |n| n as usize);
+            let before = events[..last_request].iter().filter(|e| e["notification"] == method).count();
+            let seen = step["count"].as_u64().map_or(before + 1, |n| n as usize);
             wait_for(&mut rx, &mut events, |events| events.iter().filter(|e| e["notification"] == method).count() >= seen, method).await;
         }
         if let Some(method) = step["waitRequest"].as_str() {

@@ -365,6 +365,7 @@ struct World {
     answer: &'static str,
     hidden: bool,
     server_id: &'static str,
+    other_server: Option<bool>,
 }
 
 struct Agents(World);
@@ -383,7 +384,9 @@ impl AgentService for Agents {
 #[async_trait]
 impl RemoteServers for Servers {
     async fn list(&self) -> Vec<Value> {
-        vec![json!({ "id": self.0.server_id, "notificationLevel": self.0.level, "notificationsMuted": self.0.muted })]
+        let own = json!({ "id": self.0.server_id, "name": "Studio", "notificationLevel": self.0.level, "notificationsMuted": self.0.muted });
+        let other = self.0.other_server.map(|hidden| json!({ "id": "other", "name": "Home", "hidden": hidden }));
+        std::iter::once(own).chain(other).collect()
     }
     async fn supports_capability(&self, _server_id: &str, _capability: &str) -> bool {
         true
@@ -438,7 +441,7 @@ fn pipeline(desktop: bool, preview: bool, focused: bool) -> (Arc<Pipeline>, Arc<
     (Pipeline::new(ports), shown)
 }
 
-const WORLD: World = World { level: "all", muted: false, notifications: true, answer: "All done. The report is ready.", hidden: false, server_id: "local" };
+const WORLD: World = World { level: "all", muted: false, notifications: true, answer: "All done. The report is ready.", hidden: false, server_id: "local", other_server: None };
 
 struct NoChannel(Option<Channel>);
 
@@ -511,6 +514,29 @@ async fn a_routine_turn_notifies_and_a_plain_wrapper_does_not() {
     let shown = run(&WORLD, &wrapped(true), true, true, false).await;
     assert_eq!(shown.len(), 1);
     assert!(run(&WORLD, &wrapped(false), true, true, false).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_request_a_finished_and_a_failed_turn_name_their_server_when_there_is_another_one() {
+    let prompt = json!({ "type": "prompt", "agentId": "a1", "threadId": "t1", "requestId": 1, "questions": [{ "question": "Which one?" }] });
+    let approval = json!({ "type": "approval", "approval": { "agentId": "a1", "threadId": "t1", "requestId": 2, "kind": "command", "command": "ls", "reason": null } });
+    let subagent = json!({ "type": "subagent-failed", "agentId": "a1", "threadId": "t1", "title": "Check the logs" });
+    let routine = json!({ "type": "thread-turn-completed", "taskId": "k1", "routine": true, "turn": turn("completed") });
+    let start = json!({ "type": "error", "code": "delivery_start_failed", "agentId": "a1" });
+    let events = [prompt, approval, turn("completed"), turn("failed"), subagent, routine, start];
+    let usage = json!({ "type": "usage-limit-reached", "agentId": "a1", "provider": "claude", "agentCount": 2, "resetsAt": null });
+    let title = async |world: World, event: &Value| run(&world, event, true, true, false).await[0].title.clone();
+    for server_id in ["local", "s2"] {
+        let two = World { server_id, other_server: Some(false), ..WORLD };
+        for event in &events {
+            assert_eq!(title(two.clone(), event).await, "Studio: Ada", "{event}");
+        }
+        assert_eq!(title(two, &usage).await, "Claude account reached its limit");
+    }
+    for event in &events {
+        assert_eq!(title(WORLD, event).await, "Ada", "{event}");
+        assert_eq!(title(World { other_server: Some(true), ..WORLD }, event).await, "Ada", "{event}");
+    }
 }
 
 #[tokio::test]

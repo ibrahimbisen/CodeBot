@@ -19,6 +19,7 @@ const logPath = join(root, "grok.jsonl");
 const controlPath = join(root, "control.json");
 const MODEL = "grok-4.7";
 const FALLBACK = "grok-4.6";
+const SECOND_READ_AFTER_MS = 4_900;
 
 process.env.HOME = home;
 process.env.CODEBOT_GROK_PATH = fakeGrok;
@@ -32,6 +33,7 @@ const { CodeBotDatabase } = await import("../src/backend/codebot-database");
 
 interface SetupLine {
   event: string;
+  at: number;
   pid: number;
   setup: number;
   models: string[];
@@ -155,10 +157,11 @@ try {
   assert.equal(report.restartDuringWait.model, MODEL, "A replaced process's activation does not move the agent.");
 
   const once = await restartGrok(Number.MAX_SAFE_INTEGER, true);
-  const startMark = await waitFor("the first list of the start", async () => listMark());
-  await waitFor("CodeBot to read the list again", async () => {
-    const mark = listMark();
-    return mark !== undefined && mark !== startMark;
+  await waitFor("CodeBot to read the list again after the start", async () => {
+    const fresh = (await setups()).filter((line) => !once.has(line.pid));
+    const start = fresh[0];
+    const again = start && fresh.find((line) => line.pid === start.pid && line.at - start.at >= SECOND_READ_AFTER_MS);
+    return again !== undefined && listMark() === `grok-list-${again.setup}`;
   });
   const onceLists = (await setups()).filter((line) => !once.has(line.pid)).map((line) => line.models);
   const gone = await restartGrok(Number.MAX_SAFE_INTEGER);

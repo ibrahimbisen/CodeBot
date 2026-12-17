@@ -10,7 +10,7 @@
 //!   `CBW1`, the header length (u32, little-endian), the header (JSON), then the binary `data` when the header has
 //!   `"$binary": true`. A text `data` stays in the header. Frames from the page also carry `"$seq"` (0, 1, 2, ...):
 //!   separate `invoke` calls can arrive out of order, a `MessagePort` cannot, so [`Reorder`] puts them back in order.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -253,6 +253,65 @@ impl Reorder {
     }
 }
 
+pub const DIRECT_FRAME_BYTES: usize = 1024;
+pub const READ_BYTES: usize = 4 * 1024 * 1024;
+pub const UNCONFIRMED_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Default)]
+pub struct Outbox {
+    next: u64,
+    unsent: u64,
+    signalled: bool,
+    waiting: VecDeque<(u64, Vec<u8>)>,
+    bytes: usize,
+}
+
+impl Outbox {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(&mut self, message: &PageMessage) -> Option<Vec<u8>> {
+        let sequence = self.next;
+        self.next += 1;
+        let frame = encode_frame(message, Some(sequence));
+        let direct = self.unsent == sequence && frame.len() < DIRECT_FRAME_BYTES && self.bytes < UNCONFIRMED_BYTES;
+        self.bytes += frame.len();
+        if direct {
+            self.unsent = self.next;
+            self.waiting.push_back((sequence, frame.clone()));
+            return Some(frame);
+        }
+        self.waiting.push_back((sequence, frame));
+        (!std::mem::replace(&mut self.signalled, true)).then(Vec::new)
+    }
+
+    pub fn read(&mut self, from: u64) -> Vec<u8> {
+        while let Some((_, frame)) = self.waiting.pop_front_if(|(sequence, _)| *sequence < from) {
+            self.bytes -= frame.len();
+        }
+        let mut count = 0;
+        let mut size = 0;
+        for (_, frame) in &self.waiting {
+            if count > 0 && size + frame.len() > READ_BYTES {
+                break;
+            }
+            count += 1;
+            size += frame.len();
+        }
+        let more = count < self.waiting.len();
+        let mut answer = Vec::with_capacity(1 + size + 4 * count);
+        answer.push(u8::from(more));
+        for (sequence, frame) in self.waiting.iter().take(count) {
+            answer.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+            answer.extend_from_slice(frame);
+            self.unsent = self.unsent.max(sequence + 1);
+        }
+        self.signalled = more;
+        answer
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,5 +370,66 @@ mod tests {
         assert_eq!(ready, vec![message(0), message(1), message(2)]);
         assert!(reorder.push(1, message(1)).unwrap().is_empty(), "a repeat is dropped");
         assert_eq!(reorder.push(3, message(3)).unwrap(), vec![message(3)]);
+    }
+    fn message(n: usize, size: usize) -> PageMessage {
+        PageMessage::with_data(fields(json!({ "type": "send", "n": n })), Payload::Binary(vec![7; size]))
+    }
+
+    fn sequences(answer: &[u8]) -> (bool, Vec<u64>) {
+        let mut rest = &answer[1..];
+        let mut sequences = Vec::new();
+        while !rest.is_empty() {
+            let length = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+            sequences.push(decode_frame(&rest[4..4 + length]).unwrap().sequence.unwrap());
+            rest = &rest[4 + length..];
+        }
+        (answer[0] == 1, sequences)
+    }
+
+    #[test]
+    fn a_small_frame_goes_to_the_page_at_once_and_a_large_one_after_a_signal() {
+        let mut outbox = Outbox::new();
+        let direct = outbox.push(&message(0, 10)).unwrap();
+        assert_eq!(decode_frame(&direct).unwrap().sequence, Some(0));
+        assert_eq!(outbox.push(&message(1, 5000)), Some(Vec::new()), "a signal");
+        assert_eq!(outbox.push(&message(2, 10)), None, "the small frame waits behind the large one, with one signal");
+        assert_eq!(sequences(&outbox.read(1)), (false, vec![1, 2]));
+        assert!(!outbox.push(&message(3, 10)).unwrap().is_empty(), "direct again");
+    }
+
+    #[test]
+    fn a_frame_stays_until_the_page_confirms_it() {
+        let mut outbox = Outbox::new();
+        outbox.push(&message(0, 5000));
+        assert_eq!(sequences(&outbox.read(0)), (false, vec![0]));
+        assert_eq!(sequences(&outbox.read(0)), (false, vec![0]), "the first answer was lost");
+        outbox.push(&message(1, 10));
+        assert_eq!(sequences(&outbox.read(0)), (false, vec![0, 1]), "a lost direct frame comes again too");
+        assert_eq!(sequences(&outbox.read(2)), (false, vec![]));
+        assert_eq!((outbox.bytes, outbox.waiting.len()), (0, 0), "confirmed frames leave the memory");
+    }
+
+    #[test]
+    fn a_read_is_limited_and_says_that_more_frames_wait() {
+        let mut outbox = Outbox::new();
+        let half = READ_BYTES / 2;
+        assert_eq!(outbox.push(&message(0, READ_BYTES + 1)), Some(Vec::new()));
+        for n in 1..4 {
+            assert_eq!(outbox.push(&message(n, half)), None);
+        }
+        assert_eq!(sequences(&outbox.read(0)), (true, vec![0]), "a frame above the limit goes alone");
+        assert_eq!(sequences(&outbox.read(1)), (true, vec![1]));
+        assert_eq!(sequences(&outbox.read(2)), (true, vec![2]));
+        assert_eq!(outbox.push(&message(4, 10)), None, "the page still reads");
+        assert_eq!(sequences(&outbox.read(3)), (false, vec![3, 4]));
+    }
+
+    #[test]
+    fn unconfirmed_small_frames_make_the_page_read() {
+        let mut outbox = Outbox::new();
+        let sent = (0..).take_while(|n| outbox.push(&message(*n, 900)).is_some_and(|frame| !frame.is_empty())).count();
+        assert!(sent * 900 < UNCONFIRMED_BYTES + 1024, "{sent} small frames without a confirmation");
+        assert_eq!(sequences(&outbox.read(sent as u64)), (false, vec![sent as u64]));
+        assert!(!outbox.push(&message(0, 900)).unwrap().is_empty(), "direct again after the confirmation");
     }
 }

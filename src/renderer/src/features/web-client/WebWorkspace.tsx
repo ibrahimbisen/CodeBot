@@ -177,7 +177,7 @@ import {
   serverWorkspacePhase,
 } from "@codebot/ui/features/servers/ServerConnectionNotice";
 import { ServerMenu } from "@codebot/ui/features/servers/ServerMenu";
-import { type HiddenServer, ServerRail } from "@codebot/ui/features/servers/ServerRail";
+import { type HiddenServer, ServerRail, serverStackRows } from "@codebot/ui/features/servers/ServerRail";
 import type { SettingsPagePlacement } from "@codebot/ui/features/settings/SettingsDialogShell";
 import { Sidebar } from "@codebot/ui/features/sidebar/Sidebar";
 import { sidebarAgentOrder } from "@codebot/ui/features/sidebar/sidebar-agent-order";
@@ -2881,19 +2881,40 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
               onHiddenChange={layout.setRailHidden}
               onMarketplace={workspace.state.status === "online" ? openMarketplace : undefined}
               onSettings={openAccountSettings}
+              serverStackRows={
+                layout.serverView() === "stack"
+                  ? serverStackRows({ servers: shownServers(), hiddenServers: hiddenServers() })
+                  : undefined
+              }
               server={
-                <ServerMenu
-                  rail
-                  serverName={workspace.state.host?.name ?? "CodeBot"}
-                  servers={shownServers()}
-                  hiddenServers={hiddenServers()}
-                  view={layout.serverView()}
-                  onViewChange={layout.setServerView}
-                  onSelect={selectServer}
-                  onAdd={() => setAddServerOpen(true)}
-                  addCreatesServer
-                  {...serverActionCallbacks}
-                />
+                <Show
+                  when={layout.serverView() === "stack"}
+                  fallback={
+                    <ServerMenu
+                      rail
+                      serverName={workspace.state.host?.name ?? "CodeBot"}
+                      servers={shownServers()}
+                      hiddenServers={hiddenServers()}
+                      view={layout.serverView()}
+                      onViewChange={layout.setServerView}
+                      onSelect={selectServer}
+                      onAdd={() => setAddServerOpen(true)}
+                      addCreatesServer
+                      {...serverActionCallbacks}
+                    />
+                  }
+                >
+                  <ServerRail
+                    stacked={{ view: layout.serverView(), onViewChange: layout.setServerView }}
+                    servers={shownServers()}
+                    hiddenServers={hiddenServers()}
+                    onSelect={selectServer}
+                    onReorder={reorderShownServers}
+                    onAdd={() => setAddServerOpen(true)}
+                    addCreatesServer
+                    {...serverActionCallbacks}
+                  />
+                </Show>
               }
               help={
                 <RailHelpMenu

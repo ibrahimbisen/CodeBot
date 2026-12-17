@@ -22,8 +22,8 @@ use crate::texts::{Param, text, text_with};
 
 /// `SKILLS_ADMIN_CAPABILITY`.
 pub const SKILLS_CAPABILITY: &str = "skills-admin-v1";
-/// `GITHUB_SKILLS_CAPABILITY`: GitHub skills can be installed (the GitHub read route is not served).
-const GITHUB_SKILLS_CAPABILITY: &str = "github-skills-v1";
+/// `GITHUB_SKILLS_CAPABILITY`: the skills of a GitHub repository can be read and installed.
+pub const GITHUB_SKILLS_CAPABILITY: &str = "github-skills-v1";
 /// `MCP_SERVERS_CAPABILITY`.
 pub const MCP_CAPABILITY: &str = "mcp-servers-v1";
 /// `MCP_MANY_SERVERS_CAPABILITY`.
@@ -46,6 +46,37 @@ fn hidden_body_agent(body: &Map<String, Value>, view: &AgentView) -> Result<(), 
         Some(agent_id) if view.hidden.contains(agent_id) => Err(HttpError::new(404, text("error.team.agentNotFound"))),
         _ => Ok(()),
     }
+}
+
+/// The channel of `/v1/admin/skills/github/read`.
+pub const READ_GITHUB_SKILLS: &str = "agent:admin:read-github-skills";
+/// The longest link of `github-skills-v1`.
+const GITHUB_LINK_LIMIT: usize = 2_048;
+
+/// `catch (error) { throw new HttpError(409, error.message) }` of the skill routes.
+fn skill_failure(failure: ServiceFailure) -> HttpError {
+    match failure {
+        ServiceFailure::Input(message) | ServiceFailure::Failed(message) | ServiceFailure::Conflict(message) => {
+            HttpError::new(409, message)
+        }
+    }
+}
+
+/// `routeGithubSkills`: an owner or admin reads the skills of a GitHub repository.
+pub async fn route_github_skills(
+    request: &RouteRequest<'_>,
+    app: Option<&Arc<dyn TeamAppCalls>>,
+) -> Result<Option<RouteAnswer>, HttpError> {
+    if request.method != "POST" || request.path != "/v1/admin/skills/github/read" {
+        return Ok(None);
+    }
+    let Some(app) = app.filter(|app| app.has(READ_GITHUB_SKILLS) && request.has(GITHUB_SKILLS_CAPABILITY)) else {
+        return Err(HttpError::new(400, text("error.skill.githubHostTooOld")));
+    };
+    require_admin(request)?;
+    let link = codebot_team::host::string_field(&request.body()?, "link", false, GITHUB_LINK_LIMIT)?;
+    let source = app.call(READ_GITHUB_SKILLS, Value::String(link)).await.map_err(skill_failure)?;
+    Ok(Some(RouteAnswer::Json(200, source)))
 }
 
 /// `routeSkillsAdmin`: `agent:admin:list-skills`, `install-skill`, `uninstall-skill`, `set-skill-enabled`.
@@ -82,12 +113,7 @@ pub async fn route_skills(
     } else {
         Value::Object(body)
     };
-    // A failure of the skill service is 409 with its text (`catch (error) { throw new HttpError(409, ...) }`).
-    let answer = app.call(channel, payload).await.map_err(|failure| match failure {
-        ServiceFailure::Input(message) | ServiceFailure::Failed(message) | ServiceFailure::Conflict(message) => {
-            HttpError::new(409, message)
-        }
-    })?;
+    let answer = app.call(channel, payload).await.map_err(skill_failure)?;
     if channel == "agent:admin:uninstall-skill" {
         return Ok(Some(RouteAnswer::Json(200, json!({}))));
     }

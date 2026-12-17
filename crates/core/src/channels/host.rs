@@ -54,6 +54,7 @@ pub(super) struct AppHost(pub(super) Arc<HostApp>);
 /// The services of the Team API route groups (owner SRV3).
 pub mod team_api_routes;
 mod team_routes;
+mod workspace_file;
 #[cfg(test)]
 mod capability_guard;
 

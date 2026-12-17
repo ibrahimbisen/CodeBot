@@ -1,5 +1,6 @@
 import { accountUsageProviderRows } from "@codebot/ui/features/account/account-usage-view";
 import { ServerMenu } from "@codebot/ui/features/servers/ServerMenu";
+import { ServerRail, serverStackRows } from "@codebot/ui/features/servers/ServerRail";
 import { HelpMenu } from "@codebot/ui/features/updates/HelpMenu";
 import {
   type CustomAgentUsageRailRow,
@@ -11,7 +12,7 @@ import {
   type PageRailProps,
 } from "@codebot/ui/features/window/PageRail";
 import { useText } from "@codebot/ui/text";
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { STORY_SERVERS } from "./fixtures";
@@ -134,7 +135,16 @@ const lowCredits: MediaCreditsRailRow[] = [
   { key: "higgsfield", provider: "higgsfield", name: "Higgsfield", available: 0, quota: null },
 ];
 
+const TWELVE_SERVERS = Array.from({ length: 12 }, (_, index) => ({
+  ...STORY_SERVERS[0],
+  id: `stack-${index + 1}`,
+  name: `Server ${index + 1}`,
+  kind: index === 0 ? ("local" as const) : ("remote" as const),
+  active: index === 0,
+}));
+
 function RailPreview(props: {
+  serverStack?: boolean;
   updateReady?: boolean;
   logo?: PageRailProps["logo"];
   customAgentUsage?: readonly CustomAgentUsageRailRow[];
@@ -162,7 +172,7 @@ function RailPreview(props: {
   }
   return (
     <div class="app-window" style={{ height: "100vh" }}>
-      <div style={{ display: "flex" }}>
+      <div style={{ display: "flex", height: "100vh" }}>
         <PageRail
           hidden={false}
           current={current()}
@@ -189,19 +199,34 @@ function RailPreview(props: {
           onSettings={() => setCurrent("settings")}
           settingsNotice={props.updateReady ? t("account.update.ready") : undefined}
           logo={props.logo}
+          serverStackRows={props.serverStack ? serverStackRows({ servers: TWELVE_SERVERS }) : undefined}
           server={
-            <ServerMenu
-              rail
-              serverName={STORY_SERVERS.find((server) => server.active)?.name ?? ""}
-              servers={STORY_SERVERS}
-              view="menu"
-              onViewChange={fn()}
-              onSelect={fn()}
-              onAdd={fn()}
-              onSetMuted={fn()}
-              onOpenNotificationSettings={fn()}
-              onOpenSettings={fn()}
-            />
+            <Show
+              when={props.serverStack}
+              fallback={
+                <ServerMenu
+                  rail
+                  serverName={STORY_SERVERS.find((server) => server.active)?.name ?? ""}
+                  servers={STORY_SERVERS}
+                  view="menu"
+                  onViewChange={fn()}
+                  onSelect={fn()}
+                  onAdd={fn()}
+                  onSetMuted={fn()}
+                  onOpenNotificationSettings={fn()}
+                  onOpenSettings={fn()}
+                />
+              }
+            >
+              <ServerRail
+                stacked={{ view: "stack", onViewChange: fn() }}
+                servers={TWELVE_SERVERS}
+                onSelect={fn()}
+                onReorder={fn()}
+                onAdd={fn()}
+                addCreatesServer
+              />
+            </Show>
           }
           help={
             <HelpMenu
@@ -249,6 +274,10 @@ export const UsageReadFailed: Story = {
 
 export const ManyAccounts: Story = {
   args: { usageRows: manyAccountRows },
+};
+
+export const ServerStackManyAccounts: Story = {
+  args: { usageRows: manyAccountRows, serverStack: true },
 };
 
 export const WebLogo: Story = {

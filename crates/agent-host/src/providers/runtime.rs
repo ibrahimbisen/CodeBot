@@ -14,7 +14,7 @@ mod usage;
 pub use usage::{OwnUsageReads, OwnUsageRequest, UsageScope, default_usage_model, normalize_account_usage};
 use super::catalog::{self, ModelCatalog};
 use super::cli::{self, CliError, CliInfo, CliSource, PassedOver};
-use super::client::{ClientFailure, ClientHandle, ClientWait, ReaderEvent, RuntimeClient, RuntimeEvent};
+use super::client::{ClientFailure, ClientHandle, ClientProcess, ClientWait, ReaderEvent, RuntimeClient, RuntimeEvent};
 use super::diagnostics::{self as diag, ExitPattern, exit_pattern, is_auth_user_error};
 use super::drivers;
 use super::source_match::matching_source_keys;
@@ -3263,6 +3263,21 @@ impl ProviderRuntime {
     /// cancellations in the order the provider produced them ([`super::client::ClientHandle::next_reader_event`]).
     pub fn next_reader_event(&self, client: &SharedClient) -> Option<ReaderEvent> {
         self.bound_handle(client)?.next_reader_event()
+    }
+
+    pub fn client_processes(&self) -> Vec<(String, String, ClientProcess)> {
+        let bound: Vec<Arc<ClientHandle>> =
+            self.state().bound.iter().filter_map(|(_, bound)| bound.upgrade()).collect();
+        let Some(host) = self.host.read().unwrap_or_else(PoisonError::into_inner).upgrade() else { return Vec::new() };
+        bound
+            .iter()
+            .flat_map(|handle| {
+                let client = host.ports().client_id(&handle.shared());
+                let provider = handle.client.provider().to_string();
+                let processes = handle.client.processes().into_iter();
+                processes.map(move |process| (client.clone(), provider.clone(), process))
+            })
+            .collect()
     }
 
     /// The async client under an engine client: for the `client.*` ports on the agent thread, which must not block on

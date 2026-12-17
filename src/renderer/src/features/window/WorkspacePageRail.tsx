@@ -4,6 +4,7 @@ import { CRM_CAPABILITY } from "@codebot/contracts/team-protocol/crm-v1";
 import { LogIn, Plus } from "@codebot/ui";
 import type { AccountUsageProviderRow } from "@codebot/ui/features/account/account-usage-view";
 import { ServerMenu } from "@codebot/ui/features/servers/ServerMenu";
+import { ServerRail, serverStackRows } from "@codebot/ui/features/servers/ServerRail";
 import { PageRail, type PageRailPage, type RailMenuItem } from "@codebot/ui/features/window/PageRail";
 import { useText } from "@codebot/ui/text";
 import { Show } from "solid-js";
@@ -107,6 +108,7 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
     if (!crmShown()) return undefined;
     return (button) => windowPage.openCrm(button, true);
   }
+  const serversStacked = () => platform.appInfo() !== null && layout.serverView() === "stack";
   const current = (): PageRailPage | null => {
     const page = windowPage.page();
     if (page === "agents") return "agents";
@@ -168,20 +170,44 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
       onSettings={(button) => (updateNotice() ? openAppSettings(button, "updates") : windowPage.openSettings(button))}
       settingsNotice={updateNotice()}
       logo={logo()}
+      serverStackRows={
+        serversStacked()
+          ? serverStackRows({
+              servers: serverActions.orderedServers(),
+              hiddenServers: serverActions.hiddenServers(),
+            })
+          : undefined
+      }
       server={
         <Show when={platform.appInfo()}>
-          <ServerMenu
-            rail
-            serverName={activeServer()?.name ?? text.t("sidebar.topbar.localServer")}
-            servers={serverActions.orderedServers()}
-            view={layout.serverView()}
-            onViewChange={layout.setServerView}
-            onSelect={serverActions.select}
-            onAdd={serverActions.add}
-            addCreatesServer={serverActions.addCreatesServer()}
-            hiddenServers={serverActions.hiddenServers()}
-            {...serverActions.callbacks}
-          />
+          <Show
+            when={serversStacked()}
+            fallback={
+              <ServerMenu
+                rail
+                serverName={activeServer()?.name ?? text.t("sidebar.topbar.localServer")}
+                servers={serverActions.orderedServers()}
+                view={layout.serverView()}
+                onViewChange={layout.setServerView}
+                onSelect={serverActions.select}
+                onAdd={serverActions.add}
+                addCreatesServer={serverActions.addCreatesServer()}
+                hiddenServers={serverActions.hiddenServers()}
+                {...serverActions.callbacks}
+              />
+            }
+          >
+            <ServerRail
+              stacked={{ view: layout.serverView(), onViewChange: layout.setServerView }}
+              servers={serverActions.orderedServers()}
+              onSelect={serverActions.select}
+              onReorder={serverActions.reorder}
+              onAdd={serverActions.add}
+              addCreatesServer={serverActions.addCreatesServer()}
+              hiddenServers={serverActions.hiddenServers()}
+              {...serverActions.callbacks}
+            />
+          </Show>
         </Show>
       }
       help={

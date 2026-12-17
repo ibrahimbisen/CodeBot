@@ -38,7 +38,7 @@ import { SettingsUpdatesTab } from "@codebot/ui/features/settings/SettingsUpdate
 import { createSettingsMobileConnectStore } from "@codebot/ui/features/settings/stores/mobile-connect-store";
 import { createSettingsProfileStore } from "@codebot/ui/features/settings/stores/profile-store";
 import { createSettingsUpdatesStore } from "@codebot/ui/features/settings/stores/updates-store";
-import { createEffect, createSignal, Show, untrack } from "solid-js";
+import { createEffect, createSignal, Loading, lazy, Show, untrack } from "solid-js";
 import { useI18n } from "../../i18n-context";
 import { usePlatform } from "../../platform";
 import { useAdvancedFeatures } from "../advanced/advanced-features-context";
@@ -62,6 +62,10 @@ import { SettingsNotificationsTab } from "./SettingsNotificationsTab";
 import { SettingsVoiceTab } from "./SettingsVoiceTab";
 import { dynamicIslandSettingsShown, navItem, navItems, type SettingsTab, settingsTabShown } from "./settings-tabs";
 import { createSettingsVoiceStore } from "./settings-voice-store";
+
+const SettingsMemoryTab = lazy(() =>
+  import("./SettingsMemoryTab").then((module) => ({ default: module.SettingsMemoryTab })),
+);
 
 export interface SettingsModalProps {
   open: boolean;
@@ -149,6 +153,12 @@ export function SettingsModal(props: SettingsModalProps) {
       chatWindow: props.chatWindow === true,
       advanced: advancedFeatures.settings(),
     }) && props.agentDock !== undefined;
+  const memoryShown = () =>
+    settingsTabShown("memory", {
+      platform: props.appInfo?.platform,
+      chatWindow: props.chatWindow === true,
+      advanced: advancedFeatures.settings(),
+    });
   const visibleNavItems = () =>
     navItems.filter(
       (item) =>
@@ -181,6 +191,7 @@ export function SettingsModal(props: SettingsModalProps) {
         (value === "computer-use" && advancedFeatures.enabled("computerUse")) ||
         value === "advanced-features" ||
         (value === "claude-code" && props.chatWindow !== true) ||
+        (value === "memory" && memoryShown()) ||
         (value === "velm" && velmShown()) ||
         value === "profile" ||
         value === "cloud-sync" ||
@@ -416,6 +427,16 @@ export function SettingsModal(props: SettingsModalProps) {
             onInstallRequestHandled={props.onMobileInstallRequestHandled}
           />
         </Tabs.Content>
+
+        <Show when={memoryShown()}>
+          <Tabs.Content value="memory" class="settings-modal-tab-panel" data-tab="memory">
+            <Show when={props.open && activeTab() === "memory"}>
+              <Loading>
+                <SettingsMemoryTab />
+              </Loading>
+            </Show>
+          </Tabs.Content>
+        </Show>
 
         <Tabs.Content value="updates" class="settings-modal-tab-panel" data-tab="updates">
           {preferencesLoadError()}

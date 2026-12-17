@@ -19,6 +19,16 @@ pub trait TeamAppCalls: Send + Sync {
     fn call<'a>(&'a self, channel: &'a str, payload: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
     /// True when the app answers `channel`.
     fn has(&self, channel: &str) -> bool;
+    /// `agents.resolveLocalWorkspaceFile(agentId, path, { exactPath })` for an owner or admin: the real path of a file in the
+    /// folders of the agent. [`ServiceFailure::Conflict`] is a folder or another thing that is not a file.
+    fn workspace_file<'a>(
+        &'a self,
+        _agent_id: &'a str,
+        _path: &'a str,
+        _exact_path: bool,
+    ) -> BoxFuture<'a, Result<std::path::PathBuf, ServiceFailure>> {
+        Box::pin(async { Err(ServiceFailure::Failed("Workspace files are not served.".into())) })
+    }
     /// `memberProjectsRoot`: `<shared root>/../Member projects` (`None` when the shared root is not known).
     fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>>;
     /// `options.projects` with the member: `projects.create(input, memberId)` and `projects.startChat(input, sender)`

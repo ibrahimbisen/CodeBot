@@ -112,6 +112,7 @@ import { marketplaceAgentIpcHandlers } from "./ipc/marketplace-agent-handlers";
 import { marketplaceLinkIpcHandlers } from "./ipc/marketplace-link-handlers";
 import { mcpServerIpcHandlers } from "./ipc/mcp-server-handlers";
 import { memoryIpcHandlers } from "./ipc/memory-handlers";
+import { memoryUsageIpcHandlers } from "./ipc/memory-usage-handlers";
 import { messagingIpcHandlers } from "./ipc/messaging-handlers";
 import { notificationIpcHandlers } from "./ipc/notification-handlers";
 import { onePasswordConnectorIpcHandlers } from "./ipc/onepassword-connector-handlers";
@@ -939,6 +940,7 @@ function registerIpcHandlers({
       }),
       ...macAutomationIpcHandlers({ platform: process.platform }),
       ...terminalIpcHandlers(),
+      ...memoryUsageIpcHandlers(),
       ...devServerIpcHandlers(),
       ...claudeSettingsIpcHandlers(),
       ...backgroundProcessIpcHandlers({

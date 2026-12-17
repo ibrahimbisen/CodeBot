@@ -24,6 +24,7 @@ pub mod slash_sessions;
 pub mod codex_commands;
 pub mod session_settings;
 pub mod agent_thread;
+pub mod attachment_previews;
 pub mod attention;
 pub mod background_processes;
 pub mod channels;
@@ -59,6 +60,7 @@ pub mod instructions;
 pub mod lifecycle;
 // VOICE-B: `#liveVoiceRelayed` and its port `hooks.liveVoiceRelayed`.
 pub mod live_voice;
+pub mod agent_processes;
 pub mod memories;
 pub mod memory_review;
 pub mod people;
