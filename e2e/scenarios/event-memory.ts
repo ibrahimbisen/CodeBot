@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { call, waitForReply } from "../harness/codebot";
+import { call, sendAndWait, waitForReply } from "../harness/codebot";
 import { type PageLike, type Scenario, type ScenarioReturn, Skipped } from "../harness/scenario";
 
 const run = promisify(execFile);
@@ -65,13 +65,7 @@ async function seenEvents(page: PageLike): Promise<SeenEvents> {
 
 async function turns(page: PageLike, agentId: string, from: number, count: number): Promise<void> {
   for (let n = from; n < from + count; n += 1) {
-    const known = new Set<string>();
-    await call(page, "agent.sendMessage", {
-      agentId,
-      text: `go [big kb=${REPLY_KB} n=${n}]`,
-      clientMessageId: crypto.randomUUID(),
-    });
-    await waitForReply(page, agentId, known, `n${n} `, Date.now(), 60_000);
+    await sendAndWait(page, agentId, `go [big kb=${REPLY_KB} n=${n}]`, `n${n} `, 60_000);
   }
 }
 

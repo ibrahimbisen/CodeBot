@@ -204,7 +204,7 @@ describe("the Electron shim of the Tauri shell", () => {
     const shim = await freshShim();
     const seen: unknown[] = [];
     shim.ipcRenderer.on(LIVE_VIEW_EVENT, (_event, value) => seen.push(value));
-    expect(channels).toHaveLength(1);
+    expect(channels).toHaveLength(2);
     const header = new TextEncoder().encode(
       JSON.stringify({ type: "frame", tabId: "t", sequence: 1, width: 2, height: 1 }),
     );
@@ -213,7 +213,7 @@ describe("the Electron shim of the Tauri shell", () => {
     new DataView(frame.buffer).setUint32(4, header.length, true);
     frame.set(header, 8);
     frame.set([255, 216, 255], 8 + header.length);
-    channels[0]?.onmessage(frame.buffer);
+    channels[1]?.onmessage(frame.buffer);
     const image = new Uint8Array([255, 216, 255]);
     expect(seen).toEqual([{ type: "frame", tabId: "t", sequence: 1, width: 2, height: 1, image }]);
     const [delivered] = seen;
