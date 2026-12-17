@@ -4,8 +4,11 @@ use std::{io::Write, path::Path, sync::Mutex};
 pub struct TraceSink(Mutex<std::fs::File>);
 
 impl TraceSink {
+    /// Empties the file. Each line then goes to its end, because a process that ends can still record a line when the
+    /// next one already writes to the same file.
     pub fn create(path: &Path) -> std::io::Result<Self> {
-        Ok(Self(Mutex::new(std::fs::File::create(path)?)))
+        std::fs::File::create(path)?;
+        Self::append(path)
     }
     pub fn append(path: &Path) -> std::io::Result<Self> {
         Ok(Self(Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(path)?)))
@@ -15,5 +18,27 @@ impl TraceSink {
         if let Ok(mut f) = self.0.lock() {
             let _ = writeln!(f, "{v}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_line_of_the_first_process_keeps_the_lines_of_the_next_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("trace.jsonl");
+        std::fs::write(&path, "an old trace").unwrap();
+        let first = TraceSink::create(&path).unwrap();
+        first.record("args", "1");
+        let second = TraceSink::append(&path).unwrap();
+        second.record("args", "2");
+        first.record("out", "late");
+        second.record("in", "3");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let lines: Vec<&str> = lines.iter().map(|line| line["l"].as_str().unwrap()).collect();
+        assert_eq!(lines, ["1", "2", "late", "3"]);
     }
 }
