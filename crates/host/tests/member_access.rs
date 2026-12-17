@@ -43,6 +43,8 @@ fn agent(id: &str) -> Value {
 #[derive(Default)]
 struct Agents {
     levels: Mutex<HashMap<String, &'static str>>,
+    /// The team store, which the app's agent access reads under its lock (the server id) as here.
+    store: Option<SharedTeamStore>,
 }
 
 #[async_trait]
@@ -51,6 +53,10 @@ impl TeamAgents for Agents {
         vec![agent(OPEN), agent(CLOSED)]
     }
     fn has_access(&self) -> bool {
+        // A caller that still holds this lock never gets past here, as in the app.
+        if let Some(store) = &self.store {
+            drop(store.lock());
+        }
         true
     }
     fn level(&self, member_id: &str, role: &str, agent_id: &str) -> String {
@@ -314,10 +320,11 @@ async fn setup() -> Setup {
     std::fs::write(&team_file, text).expect("write the team file");
     let mut store = TeamStore::open(&team_file);
     store.initialize().expect("initialize");
-    let agents = Agents::default();
+    let store = SharedTeamStore::new(store);
+    let agents = Agents { store: Some(store.clone()), ..Agents::default() };
     agents.levels.lock().unwrap().extend([(ids["chatter"].clone(), "chat"), (ids["viewer"].clone(), "view")]);
     let api = LoopbackTeamApi::new(
-        SharedTeamStore::new(store),
+        store,
         Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
         Arc::new(NoBrowser),
         None,
