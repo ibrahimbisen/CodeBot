@@ -109,7 +109,7 @@ impl MemoryUsage {
         let facts = self.facts().await;
         let (state, file) = (Arc::clone(&self.state), self.file.clone());
         tokio::task::spawn_blocking(move || {
-            let processes = app_processes(facts.root);
+            let processes = app_processes(facts.root, &facts.web.as_ref().map(WebProcesses::all).unwrap_or_default());
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
             let at = now();
             state.history.get_or_insert_with(|| History::open(file, at));
