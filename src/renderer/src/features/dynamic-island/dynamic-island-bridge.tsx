@@ -107,9 +107,12 @@ export function DynamicIslandBridge() {
     if (action.type === "open-app" || action.type === "send-message" || action.type === "stop-agent") return;
     if (action.type === "answer-prompt") {
       dynamicIslandCoordinator.resolveAction(action);
-      const prompt = attentionOfAgent(pendingPrompts(), action.agentId).find(
-        (event) => event.type === "prompt" && String(event.requestId) === String(action.requestId),
-      );
+      const prompt =
+        action.serverId === activeServerId()
+          ? attentionOfAgent(pendingPrompts(), action.agentId).find(
+              (event) => event.type === "prompt" && String(event.requestId) === String(action.requestId),
+            )
+          : undefined;
       if (prompt?.type === "prompt") {
         setPendingPrompts((current) => ({ ...current, [attentionEventKey(prompt)]: undefined }));
         setSubmittedPromptRequests((current) => ({
@@ -122,7 +125,7 @@ export function DynamicIslandBridge() {
     }
     if (action.type === "respond-approval") {
       dynamicIslandCoordinator.resolveAction(action);
-      forgetApproval(action.agentId, action.requestId);
+      if (action.serverId === activeServerId()) forgetApproval(action.agentId, action.requestId);
       publishDynamicIslandPresentation();
       return;
     }

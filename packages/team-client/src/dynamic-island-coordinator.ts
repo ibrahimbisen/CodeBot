@@ -41,6 +41,7 @@ type ServerRuntime = DynamicIslandPresentationInput & {
 
 export class DynamicIslandCoordinator {
   readonly #servers = new Map<string, ServerRuntime>();
+  readonly #projectNames = new Map<string, Readonly<Record<string, string>>>();
   readonly #text: () => DynamicIslandText;
   readonly #quietAgentIds: (serverId: string) => ReadonlySet<string>;
 
@@ -151,6 +152,14 @@ export class DynamicIslandCoordinator {
     );
   }
 
+  replaceProjectNames(serverId: string, projectNames: Readonly<Record<string, string>>): void {
+    this.#projectNames.set(serverId, projectNames);
+  }
+
+  hasAgents(serverId: string): boolean {
+    return (this.#servers.get(serverId)?.agents.length ?? 0) > 0;
+  }
+
   mutedAgentIds(serverId: string): ReadonlySet<string> {
     const agents = this.#servers.get(serverId)?.agents ?? [];
     return new Set(agents.filter((agent) => !agent.notifications).map((agent) => agent.id));
@@ -160,6 +169,9 @@ export class DynamicIslandCoordinator {
     const retained = new Set(serverIds);
     for (const serverId of this.#servers.keys()) {
       if (!retained.has(serverId)) this.#servers.delete(serverId);
+    }
+    for (const serverId of this.#projectNames.keys()) {
+      if (!retained.has(serverId)) this.#projectNames.delete(serverId);
     }
   }
 
@@ -362,7 +374,9 @@ export class DynamicIslandCoordinator {
       attentionCount += countDynamicIslandAttention(runtime, text);
       if (options?.board) {
         const tracked = trackBoardTimes(stored, quiet);
-        boards.push(createDynamicIslandBoard(runtime, text, tracked.sources));
+        const projectNames = this.#projectNames.get(serverId);
+        const input = projectNames ? { ...runtime, projectNames } : runtime;
+        boards.push(createDynamicIslandBoard(input, text, tracked.sources));
         tracked.prune();
       }
       return [createDynamicIslandPresentation(runtime, text)];

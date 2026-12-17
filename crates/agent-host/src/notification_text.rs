@@ -42,6 +42,7 @@ pub const EN: &[(&str, Message)] = &[
     ("notification.subagentFailed", Message::Text("A subagent stopped with an error.")),
     ("notification.subagentFailedFor", Message::Text("A subagent stopped with an error: {task}")),
     ("notification.channelTitle", Message::Text("{agent} in {channel}")),
+    ("notification.onServer", Message::Text("{server}: {title}")),
     ("notification.channelMessage", Message::Text("Sent a message.")),
     ("notification.leftover.title", Message::Text("{provider}: use it or lose it")),
     ("notification.leftover.reminder", Message::Text("You have {left}% left on your own account. It resets {reset}.")),

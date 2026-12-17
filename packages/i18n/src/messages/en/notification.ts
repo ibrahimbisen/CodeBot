@@ -13,6 +13,7 @@ export const messages = defineMessages("notification", {
   "notification.subagentFailed": "A subagent stopped with an error.",
   "notification.subagentFailedFor": "A subagent stopped with an error: {task}",
   "notification.channelTitle": "{agent} in {channel}",
+  "notification.onServer": "{server}: {title}",
   "notification.channelMessage": "Sent a message.",
   "notification.leftover.title": "{provider}: use it or lose it",
   "notification.leftover.reminder": "You have {left}% left on your own account. It resets {reset}.",

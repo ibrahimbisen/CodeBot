@@ -2,6 +2,7 @@ import { INPUT_LIMITS } from "./input-limits";
 import { type AvatarColor, type AvatarHue, isAvatarColor, isAvatarHue } from "./ipc-agent-identity";
 import type { AgentApprovalKind, AgentApprovalPermissions } from "./ipc-approvals";
 import { isBoolean, isDynamicRecord, isNumber, isString } from "./runtime-values";
+import { type ServerAppearance, serverAppearanceOrNull } from "./team-protocol/host-appearance-v1";
 
 export interface DynamicIslandPreference {
   enabled: boolean;
@@ -59,6 +60,7 @@ export interface DynamicIslandAgentIdentity {
   avatarHue: AvatarHue | null;
   avatarColor?: AvatarColor | null;
   avatarUrl: string | null;
+  project?: string;
 }
 
 export interface DynamicIslandWorkingItem {
@@ -157,9 +159,25 @@ export interface DynamicIslandBoard {
   finished: DynamicIslandFinishedItem[];
 }
 
+export const DYNAMIC_ISLAND_SERVER_NAME_LIMIT = 80;
+export const DYNAMIC_ISLAND_PROJECT_NAME_LIMIT = 80;
+
+export interface DynamicIslandServer {
+  id: string;
+  name: string;
+  logoUrl: string | null;
+  appearance: ServerAppearance | null;
+}
+
+export interface DynamicIslandServerNames {
+  show: "all" | "requests";
+  servers: DynamicIslandServer[];
+}
+
 interface DynamicIslandPresentationBase {
   serverId: string;
   board?: DynamicIslandBoard;
+  serverNames?: DynamicIslandServerNames;
 }
 
 export type DynamicIslandPresentation =
@@ -279,6 +297,7 @@ export function isDynamicIslandNotchSize(value: unknown): value is DynamicIsland
 export function isDynamicIslandPresentation(value: unknown): value is DynamicIslandPresentation {
   if (!isDynamicRecord(value) || !isShortString(value.serverId, 160)) return false;
   if (value.board !== undefined && !isBoard(value.board)) return false;
+  if (value.serverNames !== undefined && !isServerNames(value.serverNames)) return false;
   if (value.mode === "idle") return true;
   if (value.mode === "working") {
     return Array.isArray(value.working) && value.working.length <= 3 && value.working.every(isWorkingItem);
@@ -352,7 +371,26 @@ function isAgentIdentity(value: unknown): value is DynamicIslandAgentIdentity {
     isShortString(value.avatarSeed, 160) &&
     (value.avatarHue === null || isAvatarHue(value.avatarHue)) &&
     (value.avatarColor === undefined || value.avatarColor === null || isAvatarColor(value.avatarColor)) &&
-    (value.avatarUrl === null || isShortString(value.avatarUrl, 2_048))
+    (value.avatarUrl === null || isShortString(value.avatarUrl, 2_048)) &&
+    (value.project === undefined || isShortString(value.project, DYNAMIC_ISLAND_PROJECT_NAME_LIMIT))
+  );
+}
+
+function isServerNames(value: unknown): value is DynamicIslandServerNames {
+  return (
+    isDynamicRecord(value) &&
+    (value.show === "all" || value.show === "requests") &&
+    isBoundedList(value.servers, DYNAMIC_ISLAND_SERVER_CHOICES_LIMIT, isServer)
+  );
+}
+
+function isServer(value: unknown): value is DynamicIslandServer {
+  return (
+    isDynamicRecord(value) &&
+    isShortString(value.id, 160) &&
+    isShortString(value.name, DYNAMIC_ISLAND_SERVER_NAME_LIMIT) &&
+    isNullableShortString(value.logoUrl, INPUT_LIMITS.avatarUrl) &&
+    (value.appearance === null || serverAppearanceOrNull(value.appearance) !== null)
   );
 }
 

@@ -5,6 +5,7 @@ import {
   DYNAMIC_ISLAND_BOARD_LIMIT,
   DYNAMIC_ISLAND_FINISHED_LIMIT,
   DYNAMIC_ISLAND_MAX_COUNT,
+  DYNAMIC_ISLAND_PROJECT_NAME_LIMIT,
   type DynamicIslandAgentIdentity,
   type DynamicIslandApprovalItem,
   type DynamicIslandAttentionEntry,
@@ -58,6 +59,7 @@ export interface DynamicIslandPresentationInput {
   subagents?: Record<string, number>;
   backgroundWork?: Record<string, number>;
   backgroundSince?: Record<string, string>;
+  projectNames?: Readonly<Record<string, string>>;
 }
 
 export interface DynamicIslandBoardSources {
@@ -74,6 +76,7 @@ export interface DynamicIslandAgentSource {
   avatarColor?: DynamicIslandAgentIdentity["avatarColor"];
   avatarUrl: string | null;
   notifications: boolean;
+  project?: string;
   preview?: string;
   updatedAt?: string | null;
 }
@@ -168,7 +171,9 @@ export function createDynamicIslandBoard(
   text: DynamicIslandText,
   sources: DynamicIslandBoardSources,
 ): DynamicIslandBoard {
-  const visibleAgents = input.agents.filter((agent) => agent.notifications);
+  const visibleAgents = input.agents
+    .filter((agent) => agent.notifications)
+    .map((agent) => withProject(agent, input.projectNames));
   const agentsById = new Map(visibleAgents.map((agent) => [agent.id, agent]));
   const attention = collectAttention(input, agentsById, text).map(
     (candidate): DynamicIslandAttentionEntry => ({
@@ -202,6 +207,24 @@ export function createDynamicIslandBoard(
       : [];
   });
   return { attention, working, replies, finished };
+}
+
+function withProject(
+  agent: DynamicIslandAgentSource,
+  names: DynamicIslandPresentationInput["projectNames"],
+): DynamicIslandAgentSource {
+  const name = names && Object.hasOwn(names, agent.id) ? names[agent.id] : undefined;
+  const project = islandName(name, DYNAMIC_ISLAND_PROJECT_NAME_LIMIT);
+  return project && project !== agent.name ? { ...agent, project } : agent;
+}
+
+export function islandName(name: string | undefined, limit: number): string {
+  let cut = "";
+  for (const character of name?.trim() ?? "") {
+    if (cut.length + character.length > limit) break;
+    cut += character;
+  }
+  return cut.trimEnd();
 }
 
 export function mergeDynamicIslandBoards(boards: readonly DynamicIslandBoard[]): DynamicIslandBoard {
@@ -474,5 +497,6 @@ function agentIdentity(agent: DynamicIslandAgentSource): DynamicIslandAgentIdent
     avatarHue: agent.avatarHue,
     avatarColor: agent.avatarColor ?? null,
     avatarUrl: agent.avatarUrl,
+    ...(agent.project ? { project: agent.project } : {}),
   };
 }

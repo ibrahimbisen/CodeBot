@@ -15,6 +15,7 @@ import { Bot, Check, ChevronDown, MessageCircleQuestionMark, Monitor, OctagonX, 
 import { useText } from "../../text";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import { StopIcon } from "../conversation/ConversationIcons";
+import { type IslandServerLabel, type IslandServerLabels, IslandServersWaiting, IslandServerTag } from "./IslandServer";
 
 export type IslandBoardFocus = "overview" | "urgent";
 
@@ -49,9 +50,14 @@ export function islandBoardAttentionKey(entry: DynamicIslandAttentionEntry): str
   return `${entry.serverId}\u0000${entry.mode}\u0000${entry.item.agent.id}\u0000${id}`;
 }
 
-export function islandBoardAgents(board: DynamicIslandBoard): DynamicIslandAgentIdentity[] {
+export interface IslandBoardAgent {
+  key: string;
+  agent: DynamicIslandAgentIdentity;
+}
+
+export function islandBoardAgents(board: DynamicIslandBoard): IslandBoardAgent[] {
   const seen = new Set<string>();
-  const agents: DynamicIslandAgentIdentity[] = [];
+  const agents: IslandBoardAgent[] = [];
   for (const { serverId, agent } of [
     ...board.attention.map((entry) => ({ serverId: entry.serverId, agent: entry.item.agent })),
     ...board.working,
@@ -59,7 +65,7 @@ export function islandBoardAgents(board: DynamicIslandBoard): DynamicIslandAgent
     const key = `${serverId}\u0000${agent.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    agents.push(agent);
+    agents.push({ key, agent });
   }
   return agents;
 }
@@ -134,16 +140,16 @@ export function IslandAttentionIcon(props: { mode: AttentionMode }): JSX.Element
   );
 }
 
-export function IslandBoardStack(props: { agents: DynamicIslandAgentIdentity[] }): JSX.Element {
+export function IslandBoardStack(props: { agents: IslandBoardAgent[] }): JSX.Element {
   const { t } = useText();
   const shown = () => props.agents.slice(0, ISLAND_BOARD_STACK_LIMIT);
   const more = () => Math.max(0, props.agents.length - ISLAND_BOARD_STACK_LIMIT);
   return (
     <span class="island-board-stack" data-island-motion-content>
-      <For each={shown()} keyed={(agent) => agent.id}>
-        {(agent) => (
+      <For each={shown()} keyed={(entry) => entry.key}>
+        {(entry) => (
           <span class="island-board-stack-item">
-            <AgentAvatar agent={agent()} motion="hover" mood="working" class="dynamic-island-surface-avatar" />
+            <AgentAvatar agent={entry().agent} motion="hover" mood="working" class="dynamic-island-surface-avatar" />
           </span>
         )}
       </For>
@@ -187,6 +193,7 @@ export function IslandBoardStatus(props: { board: DynamicIslandBoard }): JSX.Ele
 export interface IslandBoardPanelProps {
   board: DynamicIslandBoard;
   focus: IslandBoardFocus;
+  servers: IslandServerLabels;
   inlineReply?: boolean | undefined;
   onAction: (action: DynamicIslandAction) => Promise<boolean> | undefined;
   renderRequest: (entry: DynamicIslandAttentionEntry) => JSX.Element;
@@ -211,6 +218,10 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
     const first = attention()[0];
     return first ? islandBoardAttentionKey(first) : undefined;
   };
+  const waitingServers = () =>
+    [...new Set(attention().map((entry) => entry.serverId))].flatMap(
+      (serverId) => props.servers.forRequest(serverId) ?? [],
+    );
   const replyKey = (reply: DynamicIslandBoardReply) => `${reply.serverId}\u0000${reply.agent.id}`;
   const [allReplies, setAllReplies] = createSignal(false);
   const shownReplies = () => (allReplies() ? props.board.replies : props.board.replies.slice(0, REPLY_PREVIEW_LIMIT));
@@ -224,13 +235,18 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
   );
   const finishedText = () =>
     format.list(
-      props.board.finished.map((item) =>
-        t("island.board.finishedItem", {
-          name: item.agent.name,
-          time: islandTimeAgo(t, format, item.finishedAt, now()),
-        }),
-      ),
+      props.board.finished.map((item) => {
+        const name = item.agent.project
+          ? t("island.board.agentInProject", { name: item.agent.name, project: item.agent.project })
+          : item.agent.name;
+        const time = islandTimeAgo(t, format, item.finishedAt, now());
+        const server = props.servers.forWork(item.serverId)?.name;
+        return server
+          ? t("island.board.finishedItemOnServer", { name, server, time })
+          : t("island.board.finishedItem", { name, time });
+      }),
     );
+  const finishedOnServers = () => props.board.finished.some((item) => props.servers.forWork(item.serverId));
   const showAllLabel = () => {
     const working = props.board.working.length;
     const replies = props.board.replies.length;
@@ -260,11 +276,17 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
       <section class="island-board-scroll" aria-label={t("island.board.label")}>
         <Show when={attention().length > 0}>
           <section class="island-board-section" aria-label={t("island.board.needsYou")}>
-            <BoardHeading title={t("island.board.needsYou")} count={attention().length} tone="attention" />
+            <BoardHeading
+              title={t("island.board.needsYou")}
+              count={attention().length}
+              tone="attention"
+              servers={waitingServers()}
+            />
             <ul class="island-board-list">
               <For each={attention()} keyed={islandBoardAttentionKey}>
                 {(entry) => {
                   const open = () => openRequest() === islandBoardAttentionKey(entry());
+                  const server = () => props.servers.forRequest(entry().serverId);
                   return (
                     <li class="island-board-item island-board-attention" data-open={open() ? "true" : undefined}>
                       <Button
@@ -272,17 +294,19 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
                         class="island-board-row island-board-attention-head"
                         data-open={open() ? "true" : undefined}
                         data-mode={entry().mode}
+                        data-server={server() ? "true" : undefined}
                         aria-expanded={open() ? "true" : "false"}
                         onClick={() =>
                           open() ? openChat(entry()) : setChosenRequest(islandBoardAttentionKey(entry()))
                         }
                       >
                         <AgentAvatar agent={entry().item.agent} motion="hover" class="island-board-avatar" />
+                        <BoardServer server={server()} />
                         <span class="island-board-name">{entry().item.agent.name}</span>
                         <span class="island-board-tag" data-kind={entry().mode}>
                           {t(ATTENTION_TAGS[entry().mode])}
                         </span>
-                        <span class="island-board-text">{attentionText(entry())}</span>
+                        <BoardText project={entry().item.agent.project} text={attentionText(entry())} />
                         <time class="island-board-time" datetime={entry().since ?? undefined}>
                           {islandTimeAgo(t, format, entry().since, now())}
                         </time>
@@ -310,7 +334,13 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
               <ul class="island-board-list">
                 <For each={props.board.working} keyed={(item) => `${item.serverId}\u0000${item.agent.id}`}>
                   {(item) => (
-                    <WorkingRow item={item()} now={now()} inlineReply={props.inlineReply} onAction={props.onAction} />
+                    <WorkingRow
+                      item={item()}
+                      server={props.servers.forWork(item().serverId)}
+                      now={now()}
+                      inlineReply={props.inlineReply}
+                      onAction={props.onAction}
+                    />
                   )}
                 </For>
               </ul>
@@ -323,16 +353,19 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
                 <For each={shownReplies()} keyed={replyKey}>
                   {(reply) => {
                     const open = () => openReply() === replyKey(reply());
+                    const server = () => props.servers.forWork(reply().serverId);
                     return (
                       <li class="island-board-item island-board-reply" data-open={open() ? "true" : undefined}>
                         <Button
                           variant="ghost"
                           class="island-board-row"
                           data-open={open() ? "true" : undefined}
+                          data-server={server() ? "true" : undefined}
                           aria-expanded={open() ? "true" : "false"}
                           onClick={() => setOpenReply(open() ? undefined : replyKey(reply()))}
                         >
                           <AgentAvatar agent={reply().agent} motion="hover" class="island-board-avatar" />
+                          <BoardServer server={server()} />
                           <span class="island-board-name">{reply().agent.name}</span>
                           <span class="island-board-counts">
                             <Show when={reply().unreadCount > 1}>
@@ -345,7 +378,7 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
                               </span>
                             </Show>
                           </span>
-                          <span class="island-board-text">{islandPlainText(reply().text)}</span>
+                          <BoardText project={reply().agent.project} text={islandPlainText(reply().text)} />
                           <time class="island-board-time" datetime={reply().createdAt}>
                             {islandTimeAgo(t, format, reply().createdAt, now())}
                           </time>
@@ -367,7 +400,7 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
             </section>
           </Show>
           <Show when={props.board.finished.length > 0}>
-            <p class="island-board-finished">
+            <p class="island-board-finished" data-server={finishedOnServers() ? "true" : undefined}>
               <Check aria-hidden="true" />
               <span>
                 {t("island.board.finished")} {finishedText()}
@@ -386,18 +419,40 @@ export function IslandBoardPanel(props: IslandBoardPanelProps): JSX.Element {
   );
 }
 
-function BoardHeading(props: { title: string; count: number; tone: "attention" | "working" | "reply" }): JSX.Element {
+function BoardHeading(props: {
+  title: string;
+  count: number;
+  tone: "attention" | "working" | "reply";
+  servers?: readonly IslandServerLabel[];
+}): JSX.Element {
   return (
     <h3 class="island-board-heading">
       <span class="island-board-dot" data-tone={props.tone} aria-hidden="true" />
       {props.title}
       <span class="island-board-heading-count">{props.count}</span>
+      <Show when={props.servers && props.servers.length > 1 ? props.servers : undefined}>
+        {(servers) => <IslandServersWaiting servers={servers()} />}
+      </Show>
     </h3>
+  );
+}
+
+function BoardServer(props: { server: IslandServerLabel | undefined }): JSX.Element {
+  return <Show when={props.server}>{(server) => <IslandServerTag server={server()} />}</Show>;
+}
+
+function BoardText(props: { project: string | undefined; text: string }): JSX.Element {
+  return (
+    <span class="island-board-text">
+      <Show when={props.project}>{(project) => <span class="island-board-project">{project()}</span>}</Show>
+      <span class="island-board-summary">{props.text}</span>
+    </span>
   );
 }
 
 function WorkingRow(props: {
   item: DynamicIslandBoardWorkingItem;
+  server: IslandServerLabel | undefined;
   now: number;
   inlineReply?: boolean | undefined;
   onAction: (action: DynamicIslandAction) => Promise<boolean> | undefined;
@@ -409,11 +464,13 @@ function WorkingRow(props: {
       <Button
         variant="ghost"
         class="island-board-row"
+        data-server={props.server ? "true" : undefined}
         onClick={() =>
           props.onAction({ type: "open-agent", serverId: props.item.serverId, agentId: props.item.agent.id })
         }
       >
         <AgentAvatar agent={props.item.agent} motion="hover" class="island-board-avatar" />
+        <BoardServer server={props.server} />
         <span class="island-board-name">{props.item.agent.name}</span>
         <span class="island-board-counts">
           <Show when={props.item.subagents > 0}>
@@ -439,7 +496,7 @@ function WorkingRow(props: {
             </span>
           </Show>
         </span>
-        <span class="island-board-text">{props.item.task}</span>
+        <BoardText project={props.item.agent.project} text={props.item.task} />
         <time
           class="island-board-time"
           datetime={props.item.startedAt ?? undefined}
@@ -454,7 +511,11 @@ function WorkingRow(props: {
             variant="ghost"
             size="icon-xs"
             class="island-board-stop"
-            label={t("island.action.stopAgent", { name: props.item.agent.name })}
+            label={
+              props.server
+                ? t("island.action.stopAgentOnServer", { name: props.item.agent.name, server: props.server.name })
+                : t("island.action.stopAgent", { name: props.item.agent.name })
+            }
             onClick={() =>
               props.onAction({
                 type: "stop-agent",

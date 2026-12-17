@@ -1,6 +1,7 @@
 import { type DynamicIslandPresentation, isDynamicIslandServerVisible } from "@codebot/contracts/ipc";
 import { DynamicIslandCoordinator } from "@codebot/team-client/dynamic-island-coordinator";
 import type { DynamicIslandText } from "@codebot/team-client/dynamic-island-presentation";
+import { type DynamicIslandServerSource, nameDynamicIslandServers } from "@codebot/team-client/dynamic-island-servers";
 import { currentText } from "@codebot/ui/text";
 import { createEffect, flush, onCleanup, onSettled, untrack } from "solid-js";
 import { usePlatform } from "../../platform";
@@ -17,7 +18,7 @@ const DynamicIsland = createSimpleContext({
   name: "Dynamic Island",
   init: () => {
     const platform = usePlatform();
-    const { servers, activeServerId } = useServers();
+    const { servers, activeServerId, localServerHidden } = useServers();
     const { generalSettings } = useSettings();
     const coordinator = new DynamicIslandCoordinator(islandText, archivedAgentIds);
     const connectedServers = new Set(["local"]);
@@ -44,6 +45,11 @@ const DynamicIsland = createSimpleContext({
       return ordered.filter((serverId) => !muted.has(serverId) && isDynamicIslandServerVisible(choices, serverId));
     }
 
+    function islandServers(): DynamicIslandServerSource[] {
+      const hideLocal = localServerHidden();
+      return servers().map((server) => (hideLocal && server.kind === "local" ? { ...server, hidden: true } : server));
+    }
+
     function islandCanShow(): boolean {
       const info = platform.appInfo();
       return info !== null && info.dynamicIslandUnavailable !== true && generalSettings().macBookNotch;
@@ -61,7 +67,12 @@ const DynamicIsland = createSimpleContext({
         presentationScheduled = false;
         publishTimer = undefined;
         lastPublishedAt = performance.now();
-        const presentation = withoutReplies(coordinator.presentation(serverOrder(), { board: true }));
+        const order = serverOrder();
+        const presentation = nameDynamicIslandServers(
+          withoutReplies(coordinator.presentation(order, { board: true })),
+          islandServers(),
+          order.filter((serverId) => coordinator.hasAgents(serverId)),
+        );
         const serialized = JSON.stringify(presentation);
         if (serialized === publishedPresentation) return;
         publishedPresentation = serialized;
@@ -102,6 +113,15 @@ const DynamicIsland = createSimpleContext({
         const settings = generalSettings();
         return `${islandCanShow()}:${settings.macBookNotchNewServers}:${JSON.stringify(settings.macBookNotchServers)}`;
       },
+      () => publishPresentation(),
+      { defer: true },
+    );
+
+    createEffect(
+      () =>
+        JSON.stringify(
+          islandServers().map(({ id, name, logoUrl, appearance, hidden }) => [id, name, logoUrl, appearance, hidden]),
+        ),
       () => publishPresentation(),
       { defer: true },
     );
