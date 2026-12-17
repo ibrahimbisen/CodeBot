@@ -66,6 +66,7 @@ export type AgentLiveActivitySymbol =
   | "questionmark.bubble.fill"
   | "checkmark.shield.fill"
   | "macwindow"
+  | "checkmark.circle.fill"
   | "xmark.octagon.fill";
 
 export type LiveActivityMood = "working" | "responded" | "failed" | "idle" | "waiting";

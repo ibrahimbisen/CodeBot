@@ -20,6 +20,7 @@ import {
   liveActivityKeys,
   sealLiveActivity,
 } from "@codebot/team-client/live-activity-seal";
+import { liveActivitySummaryAgents, liveActivitySummaryProps } from "@codebot/team-client/live-activity-summary";
 import { Effect, Exit, Schema, Scope } from "effect";
 import type { PushNotificationSubject } from "./push-notifications";
 import type { TeamApiAgents } from "./team-api/dependencies";
@@ -152,6 +153,7 @@ export class LiveActivityPushService {
   ): boolean {
     const registration = this.#registrations.get(sessionId);
     if (!registration || !away(registration)) return false;
+    if (registration.value.summary) return false;
     if (registration.failures > 0) return false;
     if (this.#now() >= (startedAt ?? registration.startedAt) + ACTIVITY_LIFETIME_MS) return false;
     if (!presentationShows(this.#read(registration).presentation, subject)) return false;
@@ -299,6 +301,7 @@ export class LiveActivityPushService {
 
   #view(registration: Registration) {
     const { value } = registration;
+    if (value.summary) return this.#summaryView(registration);
     const { snapshot, counts, presentation } = this.#read(registration);
     const unreadAgents: LiveActivityUnreadAgent[] = snapshot.agents.flatMap((agent) => {
       const count = counts.get(agent.id);
@@ -320,6 +323,19 @@ export class LiveActivityPushService {
       item: shownItem(presentation),
       workers: presentation.mode === "working" ? presentation.working.map((work) => work.agent.id) : null,
     };
+  }
+
+  /** The modes "Everything working" and "One server": the working agents of this host, not one agent. */
+  #summaryView(registration: Registration) {
+    const { value, viewer } = registration;
+    const snapshot = visibleSnapshot(this.#options.agents.getRuntimeSnapshot(), viewer.hiddenAgentIds());
+    const agents = liveActivitySummaryAgents(snapshot);
+    const props = liveActivitySummaryProps([{ name: value.serverName ?? "", agents }], {
+      t: phoneText(value.locale),
+      scope: "server",
+      idle: "idle",
+    });
+    return { props, item: null, workers: agents.flatMap((agent) => (agent.id ? [agent.id] : [])) };
   }
 
   #threadId(registration: Registration, presentation: DynamicIslandPresentation): string | null {
