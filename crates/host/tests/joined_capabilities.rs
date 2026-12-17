@@ -540,13 +540,14 @@ async fn an_mcp_sign_in_keeps_the_account_of_the_address() {
 async fn a_member_who_leaves_is_removed_from_the_server() {
     let folder = tempfile::tempdir().expect("a folder");
     let world = world(folder.path()).await;
-    let members = || world.app.team_api().store().lock().list_members().expect("the members").len();
-    let before = members();
+    let active = || world.app.team_api().store().lock().list_stored_members().iter().filter(|member| !member.disabled).count();
+    assert_eq!(active(), 2);
     assert_eq!(world.member.post("/v1/team/leave", json!({})).await.0, 204);
-    assert_eq!(members(), before - 1);
+    assert!(world.last("remove").as_str().is_some_and(|id| !id.is_empty()), "the account removes the member");
+    assert_eq!(active(), 1);
     assert_eq!(world.member.get("/v1/agents").await.0, 401, "the session ends");
     assert_ne!(world.owner.post("/v1/team/leave", json!({})).await.0, 204, "the owner stays");
-    assert_eq!(members(), before - 1);
+    assert_eq!(active(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

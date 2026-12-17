@@ -11,7 +11,7 @@ pub const FOLDER_UNAVAILABLE: &str = "This folder is not available on the host c
 pub const FOLDER_CREATE_UNSUPPORTED: &str = "This server cannot create folders. Update CodeBot on the host computer.";
 /// `error.team.folderNameInvalid`.
 pub const FOLDER_NAME_INVALID: &str =
-    "Use a different folder name. It cannot start or end with a dot, and it cannot contain / \\ : * ? \" < > |";
+    "Use a different folder name. It cannot start or end with a dot, and it cannot contain quotation marks or / \\ : * ? < > |";
 /// `error.team.folderNameTaken`.
 pub const FOLDER_NAME_TAKEN: &str = "A folder or file with this name is already here. Use a different name.";
 /// `error.team.folderCreateRefused`.
