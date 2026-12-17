@@ -1,0 +1,123 @@
+.all-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-3);
+}
+
+.all-accounts-servers,
+.all-accounts-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.all-accounts-servers {
+  padding: var(--codebot-space-1) var(--codebot-space-4);
+}
+
+.all-accounts-server,
+.all-accounts-list {
+  display: grid;
+  gap: var(--codebot-space-3);
+}
+
+.all-accounts-server {
+  padding-block: var(--codebot-space-3);
+}
+
+.all-accounts-server + .all-accounts-server {
+  border-top: 1px solid var(--codebot-border);
+}
+
+.all-accounts-server-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--codebot-space-1) var(--codebot-space-2);
+}
+
+.all-accounts-server-name {
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  font-weight: var(--codebot-weight-medium);
+  line-height: var(--codebot-leading-sm);
+}
+
+.all-accounts-account {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: start;
+  gap: var(--codebot-space-2);
+}
+
+.all-accounts-logo {
+  inline-size: var(--codebot-icon-md);
+  block-size: var(--codebot-leading-sm);
+  fill: var(--codebot-provider-current);
+}
+
+.all-accounts-copy {
+  display: grid;
+  min-width: 0;
+  gap: var(--codebot-space-0-5);
+}
+
+.all-accounts-name {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--codebot-space-2);
+}
+
+.all-accounts-name .z-badge {
+  flex-shrink: 0;
+}
+
+.all-accounts-label {
+  overflow: hidden;
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-sm);
+  font-weight: var(--codebot-weight-semibold);
+  line-height: var(--codebot-leading-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.all-accounts-muted {
+  margin: 0;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+}
+
+.all-accounts-windows {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: max-content minmax(var(--codebot-space-8), 1fr) max-content max-content;
+  column-gap: var(--codebot-space-2);
+}
+
+.all-accounts-windows .account-usage-windows {
+  grid-column: 1 / -1;
+}
+
+@container (max-width: 760px) {
+  .all-accounts-account {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .all-accounts-windows {
+    grid-column: 2;
+  }
+}
+
+@container (max-width: 480px) {
+  .all-accounts-windows {
+    grid-template-columns: max-content minmax(var(--codebot-space-8), 1fr) max-content;
+  }
+
+  .all-accounts-windows .account-usage-window-reset {
+    grid-column: 1 / -1;
+    text-align: start;
+  }
+}

@@ -541,7 +541,8 @@ export const messages = defineMessages("error.provider", {
   "error.provider.usageResetNotConnected": "Sign in to this {provider} account again before you reset its usage.",
   "error.provider.accountLimit": "{provider} can hold at most {limit} accounts.",
   "error.provider.accountNotFound": "This {provider} account is not on this computer. Refresh and try again.",
-  "error.provider.accountAlreadyAdded": "This {provider} account is already connected.",
+  "error.provider.accountAlreadyAdded":
+    "This {provider} account is already connected, so CodeBot did not add it again. The browser is probably still signed in to it. In the browser, sign out of the {provider} website, or choose the other account. Then try again.",
   "error.provider.accountDefault": "The first {provider} account cannot be removed.",
   "error.provider.accountUsesKey":
     "This {provider} account uses the saved API key and has no sign-in. Change the key in Server settings → Providers.",

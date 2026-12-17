@@ -4,7 +4,7 @@ import {
   accountUsageProviderRows,
 } from "@codebot/ui/features/account/account-usage-view";
 import { currentText } from "@codebot/ui/text";
-import { withHostAccounts, withHostAccountUsage } from "../agents/host-provider-accounts";
+import { withHostAccounts } from "../agents/host-provider-accounts";
 
 export function ownOtherComputers(
   servers: readonly ServerSummary[],
@@ -30,8 +30,11 @@ export function computerUsageRows(
   accountUsage: AccountUsage | null,
   text = currentText(),
 ): AccountUsageProviderRow[] {
-  const merged = withHostAccountUsage(usage, accountUsage?.limits ?? []);
+  const signIns = accountUsage?.signIns ?? usage.limits.filter((limit) => limit.accountId === undefined);
+  const added = usage.limits.filter((limit) => limit.accountId !== undefined);
+  const merged = { limits: [...signIns, ...(accountUsage?.limits ?? added)] };
   return accountUsageProviderRows(merged, withHostAccounts(status, hostAccounts).providers, text).filter(
-    (row) => row.reportsUsage && (row.windows.length > 0 || row.readFailed || row.signInRequired),
+    (row) =>
+      row.reportsUsage && (row.windows.length > 0 || row.readFailed || row.signInRequired || row.accountId !== null),
   );
 }

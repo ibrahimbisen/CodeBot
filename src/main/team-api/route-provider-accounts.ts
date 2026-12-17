@@ -21,6 +21,7 @@ import {
   PROVIDER_ACCOUNT_POOL_CAPABILITY,
   PROVIDER_ACCOUNT_POOL_ROUTES,
 } from "@codebot/contracts/team-protocol/provider-account-pool-v1";
+import { PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-usage-details-v1";
 import {
   PROVIDER_ACCOUNTS_CAPABILITY,
   PROVIDER_ACCOUNTS_ROUTES,
@@ -99,7 +100,12 @@ export async function routeProviderAccounts(
       return json(200, listed);
     }
     case PROVIDER_ACCOUNTS_ROUTES.usage:
-      return json(200, await runCauseEffect(accounts.usage()));
+      return json(
+        200,
+        capabilities.has(PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY)
+          ? await runCauseEffect(accounts.usageDetails())
+          : await runCauseEffect(accounts.usage()),
+      );
     case PROVIDER_ACCOUNTS_ROUTES.signInStart: {
       const provider = parseProviderId(body.provider);
       requireRoomForAccount(capabilities, accounts, provider, accountId);

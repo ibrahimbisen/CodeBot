@@ -1677,6 +1677,7 @@ export function createRemoteTeamPeer(
                     channelTaskWaits: true,
                     mcpManyServers: true,
                     providerManyAccounts: true,
+                    providerAccountUsageDetails: true,
                     routineResultsWhatsApp: true,
                     storageWorkflowFiles: true,
                   }),

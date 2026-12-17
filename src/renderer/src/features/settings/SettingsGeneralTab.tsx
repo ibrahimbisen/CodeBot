@@ -29,6 +29,7 @@ import { SendShortcutSelect } from "@codebot/ui/features/settings/SendShortcutSe
 import { SidebarChatOrderSelect } from "@codebot/ui/features/settings/SidebarChatOrderSelect";
 import { useText } from "@codebot/ui/text";
 import { createUniqueId, Show } from "solid-js";
+import { setAllAccountsUsage, useAllAccountsUsage } from "../../all-accounts-usage-preference";
 import { useInstalledFonts } from "../../app-fonts";
 import { changeAgentRowSize, useAgentRowSize, useAppearanceChoice } from "../../appearance-choice";
 import { setChatBubbleStyle, useChatBubbleStyle } from "../../chat-bubble-style-preference";
@@ -60,6 +61,7 @@ interface SettingsGeneralTabProps {
 export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
   const i18n = useI18n();
   const layout = useLayout();
+  const allAccountsUsage = useAllAccountsUsage();
   const backgroundRow = () =>
     props.platform === "darwin"
       ? ({ title: "settings.menuBar.title", description: "settings.menuBar.description" } as const)
@@ -212,6 +214,17 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
             </ItemGroup>
           </SettingsSection>
         </Show>
+        <SettingsSection title={i18n.t("settings.appBehavior.usageTitle")}>
+          <ItemGroup class="settings-modal-card">
+            <SwitchField
+              data-settings-row="settings.allAccountsUsage.title"
+              checked={allAccountsUsage()}
+              onChange={setAllAccountsUsage}
+              label={i18n.t("settings.allAccountsUsage.title")}
+              description={i18n.t("settings.allAccountsUsage.description")}
+            />
+          </ItemGroup>
+        </SettingsSection>
       </Show>
     </>
   );

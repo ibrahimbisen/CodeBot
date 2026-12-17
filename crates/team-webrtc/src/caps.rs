@@ -19,6 +19,7 @@ pub const CHANNEL_SEEN_SUBTASKS_CAPABILITY: &str = "channel-seen-subtasks-v1";
 pub const CHANNEL_TASK_WAITS_CAPABILITY: &str = "channel-task-waits-v1";
 pub const MCP_MANY_SERVERS_CAPABILITY: &str = "mcp-many-servers-v1";
 pub const OPENCODE_CAPABILITY: &str = "opencode";
+pub const PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY: &str = "provider-account-usage-details-v1";
 pub const PROVIDER_MANY_ACCOUNTS_CAPABILITY: &str = "provider-many-accounts-v1";
 pub const QUEUE_HOLD_CAPABILITY: &str = "queue-hold-v1";
 pub const QUEUE_HOLD_SIGN_IN_CAPABILITY: &str = "queue-hold-sign-in-v1";

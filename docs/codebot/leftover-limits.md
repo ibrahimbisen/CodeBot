@@ -36,3 +36,16 @@ someone creates a new agent. A leftover job runs on an agent that already exists
 is on the computer of that agent, so the job does not use the picker. To run jobs on a picked
 computer later, pass a `startJob` hook that starts the job there with the same person's account on
 that computer.
+
+## All accounts on all servers
+
+Settings > App behavior > "Show all accounts on all servers" (off by default, kept on this computer) adds a list to the
+Usage page. The code is in `src/renderer/src/features/usage/all-accounts*.ts` and `AllAccountsSection.tsx`.
+
+- An owner or admin sees the accounts that the host lists today. A member sees only the member's own accounts, from
+  computer sharing and from this page's leftover data. The host leaves out the accounts of members.
+- A host with `provider-account-usage-details-v1` also sends model groups (such as Fable), failed reads, the read time
+  (`readAt`) and a one-way account key (`accountKey`). The key shows that two servers use the same account. An older
+  host sends only the main limits, and the list says that the server needs an update.
+- The list uses the kept readings of each host. It asks each server once when the page opens, then every 5 minutes.
+- The Fable bar comes from `rate_limits.model_scoped` of Claude Code. No data gives no bar.

@@ -294,6 +294,7 @@ export type TeamApiProviderAccounts = Pick<
   | "liveVoiceAccount"
   | "setLiveVoiceAccount"
   | "usage"
+  | "usageDetails"
   | "startSignIn"
   | "signInStatus"
   | "cancelSignIn"

@@ -11,6 +11,7 @@ mod own_process;
 const ACCOUNT_CHECK_TTL: Duration = Duration::from_millis(5 * 60_000);
 const SIGN_OUT_TIMEOUT: Duration = Duration::from_millis(30_000);
 const ACCOUNT_USAGE_TTL: Duration = Duration::from_millis(4 * 60_000);
+const ACCOUNT_USAGE_RETRY: Duration = Duration::from_millis(5 * 60_000);
 const ACCOUNT_USAGE_READ_TIMEOUT: Duration = Duration::from_millis(15_000);
 
 #[derive(Clone, Copy)]
@@ -210,6 +211,7 @@ pub(super) struct Accounts {
     generations: Mutex<HashMap<String, u64>>,
     checking: Mutex<HashSet<String>>,
     usage: Mutex<HashMap<String, (Value, Instant)>>,
+    usage_failures: Mutex<HashMap<String, Instant>>,
     reset_credits: Mutex<HashMap<String, f64>>,
     /// `#models`: the models that each added account listed at its last check.
     models: Mutex<HashMap<String, Vec<Value>>>,
@@ -362,10 +364,15 @@ impl Accounts {
         lock(&self.generations).get(account_id).copied().unwrap_or(0)
     }
 
+    fn forget_usage(&self, account_id: &str) {
+        lock(&self.usage).remove(account_id);
+        lock(&self.usage_failures).remove(account_id);
+    }
+
     fn forget(&self, account_id: &str) {
         lock(&self.states).remove(account_id);
         lock(&self.code_results).remove(account_id);
-        lock(&self.usage).remove(account_id);
+        self.forget_usage(account_id);
         lock(&self.models).remove(account_id);
     }
 }
@@ -525,7 +532,7 @@ impl ProviderRuntime {
         }
         let Some(account) = self.ensure_key_account(provider) else { return };
         self.interrupt_account(&account.id).await;
-        lock(&self.accounts.usage).remove(&account.id);
+        self.accounts.forget_usage(&account.id);
         self.start_account_check(account);
         self.touch_status();
     }
@@ -702,7 +709,7 @@ impl ProviderRuntime {
         }
         self.interrupt_account(&account.id).await;
         if !added {
-            lock(&self.accounts.usage).remove(&account.id);
+            self.accounts.forget_usage(&account.id);
         }
         if code {
             lock(&self.accounts.code_results).remove(&account.id);
@@ -871,7 +878,7 @@ impl ProviderRuntime {
             }
             return Err(failure(message));
         }
-        lock(&self.accounts.usage).remove(&account.id);
+        self.accounts.forget_usage(&account.id);
         self.accounts.set_state(&account.id, "connecting", None);
         self.touch_status();
         if let Err(error) = self.check_account(&account, true).await {
@@ -1080,7 +1087,7 @@ impl ProviderRuntime {
         if self.accounts.state_of(&account.id).is_some_and(|known| known.state == "connecting") {
             return;
         }
-        lock(&self.accounts.usage).remove(&account.id);
+        self.accounts.forget_usage(&account.id);
         self.start_account_check(account);
         self.touch_status();
     }
@@ -1190,12 +1197,12 @@ impl ProviderRuntime {
         let organization = signed_in.get("organization").and_then(Value::as_str).map(str::to_string);
         if after_sign_in && let Some(email) = &email && self.login_taken(provider, &account.id, email, organization.as_deref()) {
             client.client.stop().await;
-            lock(&self.accounts.usage).remove(&account.id);
+            self.accounts.forget_usage(&account.id);
             return Err(named("error.provider.accountAlreadyAdded", provider));
         }
         if !is_key_account(account)
             && drivers::reports_usage(provider)
-            && let Some((limit, credits)) = read_client_limit(&client, provider).await
+            && let Ok(Some((limit, credits))) = read_client_limit(&client, provider).await
         {
             self.keep_account_usage(account, limit);
             self.keep_reset_credits(&account.id, credits);
@@ -1289,7 +1296,7 @@ impl ProviderRuntime {
         };
         let consumed = super::usage::consume_usage_reset(&client).await;
         let limit = match &consumed {
-            Ok(_) => read_client_limit(&client, provider).await.map(|(limit, credits)| {
+            Ok(_) => read_client_limit(&client, provider).await.ok().flatten().map(|(limit, credits)| {
                 self.keep_account_usage(&account, limit);
                 self.keep_reset_credits(&account.id, credits);
                 self.kept_account_usage(&account.id)
@@ -1305,6 +1312,8 @@ impl ProviderRuntime {
     fn keep_account_usage(&self, account: &StoredAccount, mut limit: Value) {
         limit["id"] = json!(account.provider);
         limit["accountId"] = json!(account.id);
+        limit["readAt"] = json!(super::usage::now_seconds());
+        lock(&self.accounts.usage_failures).remove(&account.id);
         lock(&self.accounts.usage).insert(account.id.clone(), (limit, Instant::now()));
     }
 
@@ -1374,18 +1383,16 @@ impl ProviderRuntime {
             if only.is_some_and(|only| only != provider) || !self.accounts_supported(provider) || !drivers::reports_usage(provider) {
                 continue;
             }
-            for account_id in self.connected_accounts(provider) {
-                let Some(account) = self.stored_account(provider, Some(&account_id)) else { continue };
+            for account in self.account_store().map(|store| store.list(Some(provider))).unwrap_or_default() {
                 if is_key_account(&account) {
                     continue;
                 }
-                match self.read_account_usage(&account).await {
-                    Some(limit) => limits.push(limit),
-                    // `usageLeavesSession`: no reading yet is a failed reading, so the pool does not count on it.
-                    None if home_support(provider).is_some_and(|support| support.usage_leaves_session) => {
-                        limits.push(json!({ "id": provider, "accountId": account.id, "primary": null, "secondary": null, "readFailed": true }));
-                    }
-                    None => {}
+                let state = self.accounts.state_of(&account.id).map(|known| known.state).unwrap_or_default();
+                if state == "connected" {
+                    limits.extend(self.read_account_usage(&account).await);
+                } else if state == "checking" || state == "error" {
+                    let kept = self.kept_account_usage(&account.id).filter(|limit| !super::usage::usage_window_has_reset(limit));
+                    limits.extend(kept.or_else(|| (state == "error").then(|| read_failed_account(&account))));
                 }
             }
         }
@@ -1407,30 +1414,58 @@ impl ProviderRuntime {
             .find(|client| client.account_id == account.id)
             .map(|client| Arc::clone(&client.client));
         let leaves_session = home_support(&account.provider).is_some_and(|support| support.usage_leaves_session);
+        let waiting = lock(&self.accounts.usage_failures).get(&account.id).is_some_and(|failed| failed.elapsed() < ACCOUNT_USAGE_RETRY);
+        // Not in the `match`: the state lock would stay held while the account client starts, which takes it too.
+        let cli = self.state().cli.get(&account.provider).cloned();
         let read = match running {
+            _ if waiting => Err(()),
             Some(client) => read_client_limit(&client, &account.provider).await,
-            None if leaves_session => None,
-            None => match self.state().cli.get(&account.provider).cloned() {
+            None if leaves_session => Err(()),
+            None => match cli {
                 Some(cli) => match self.authenticate_account_client(account, &cli, None).await {
                     Ok((client, _)) => {
                         let limit = read_client_limit(&client, &account.provider).await;
                         client.client.stop().await;
                         limit
                     }
-                    Err(_) => None,
+                    Err(_) => Err(()),
                 },
-                None => None,
+                None => Err(()),
             },
         };
+        if read.is_err() && !waiting && !leaves_session {
+            tracing::warn!(provider = account.provider.as_str(), account_id = account.id.as_str(), "Could not read provider account usage.");
+            lock(&self.accounts.usage_failures).insert(account.id.clone(), Instant::now());
+        }
         lock(&self.accounts.usage_reads).remove(&account.id);
         match read {
-            Some((limit, credits)) => {
+            Ok(Some((limit, credits))) => {
                 self.keep_account_usage(account, limit);
                 self.keep_reset_credits(&account.id, credits);
                 self.kept_account_usage(&account.id)
             }
-            None => kept.map(|(limit, _)| limit),
+            Ok(None) => kept.map(|(limit, _)| limit),
+            Err(()) => kept
+                .map(|(limit, _)| limit)
+                .filter(|limit| !super::usage::usage_window_has_reset(limit))
+                .or_else(|| Some(read_failed_account(account))),
         }
+    }
+
+    /// The identity of a sign-in, equal on each computer, without its email address or organization.
+    pub(super) fn usage_account_key(&self, provider: &str, account_id: Option<&str>) -> Option<String> {
+        let (email, organization) = match account_id.filter(|account| *account != DEFAULT_ACCOUNT) {
+            Some(account_id) => {
+                let known = self.accounts.state_of(account_id)?;
+                (known.email?, known.organization)
+            }
+            None => {
+                let own = self.state().accounts.get(provider).cloned()?;
+                let field = |key: &str| own.get(key).and_then(Value::as_str).map(str::to_string);
+                (field("email")?, field("organization"))
+            }
+        };
+        Some(account_key(provider, &email, organization.as_deref()))
     }
 
     pub(super) fn agent_account(&self, agent: &Value) -> Option<StoredAccount> {
@@ -1541,14 +1576,39 @@ async fn end_sign_in(running: RunningSignIn, result: Option<Option<String>>) {
     running.ended.send_replace(Some(value));
 }
 
-async fn read_client_limit(client: &Arc<ClientHandle>, provider: &str) -> Option<(Value, Option<f64>)> {
+fn read_failed_account(account: &StoredAccount) -> Value {
+    json!({ "id": account.provider, "accountId": account.id, "primary": null, "secondary": null, "readFailed": true })
+}
+
+fn account_key(provider: &str, email: &str, organization: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    let identity = [provider, &email.trim().to_lowercase(), organization.unwrap_or_default()].join("\u{0}");
+    Sha256::digest(identity.as_bytes())[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// `Ok(None)`: the account reports no limit. `Err`: the read failed.
+async fn read_client_limit(client: &Arc<ClientHandle>, provider: &str) -> Result<Option<(Value, Option<f64>)>, ()> {
     let model = default_usage_model(provider);
     let params = if provider == "codex" { json!({}) } else { model.as_ref().map(|model| json!({ "model": model })).unwrap_or_else(|| json!({})) };
     let answer = tokio::time::timeout(ACCOUNT_USAGE_READ_TIMEOUT, client.client.request("account/rateLimits/read", params, None)).await;
-    let rate_limits = answer.ok()?.ok()?;
+    let rate_limits = answer.map_err(|_| ())?.map_err(|_| ())?;
     let credits = rate_limits.get("rateLimitResetCredits").and_then(|credits| credits.get("availableCount")).and_then(Value::as_f64);
     let usage = normalize_account_usage(&rate_limits, if provider == "codex" { None } else { model.as_deref() });
-    let first = usage["limits"].get(0).cloned()?;
-    (!first["primary"].is_null() || !first["secondary"].is_null()).then_some((first, credits))
+    let first = usage["limits"].get(0).filter(|first| !first["primary"].is_null() || !first["secondary"].is_null()).cloned();
+    Ok(first.map(|first| (first, credits)))
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::account_key;
+
+    #[test]
+    fn an_account_key_is_the_same_on_each_computer_and_hides_the_email() {
+        let key = account_key("claude", "Person@Example.com ", Some("org"));
+        assert_eq!(key, account_key("claude", "person@example.com", Some("org")));
+        assert_ne!(key, account_key("claude", "person@example.com", Some("other")));
+        assert_ne!(key, account_key("codex", "person@example.com", Some("org")));
+        assert_eq!(key.len(), 16);
+    }
+}

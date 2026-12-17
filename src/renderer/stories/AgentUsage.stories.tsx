@@ -1,10 +1,20 @@
-import { emptyAnalyticsTotals, type HostAnalytics, type MachineMetrics } from "@codebot/contracts/ipc";
+import {
+  type AccountUsageLimit,
+  type CodeBotDesktopApi,
+  emptyAnalyticsTotals,
+  type HostAnalytics,
+  type MachineMetrics,
+  type ProviderAccountStatus,
+} from "@codebot/contracts/ipc";
 import { UsageMachineMeter } from "@codebot/ui/features/usage/UsageMachineMeter";
 import { onCleanup } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { LeftoverSection } from "../src/features/leftover/LeftoverSection";
 import { AgentUsagePanel } from "../src/features/usage/AgentUsagePanel";
+import { AllAccountsList } from "../src/features/usage/AllAccountsSection";
+import type { AllAccountsPort } from "../src/features/usage/all-accounts";
+import { STORY_AGENT_STATUS } from "../src/preview/fixtures";
 import { mockHostAnalytics } from "../src/preview/mock-agent-analytics";
 import { StoryAppProviders } from "./conversation-story-support";
 import { createMockCodeBot } from "./mock-codebot";
@@ -15,6 +25,7 @@ function UsageStory(props: {
   agentId?: string;
   machine?: "normal" | "high";
   leftover?: "all" | "weekly-only";
+  allAccounts?: boolean;
 }) {
   const previous = window.codebot;
   const mock = createMockCodeBot();
@@ -89,12 +100,77 @@ function UsageStory(props: {
         agentId={props.agentId}
         onBack={fn()}
         machine={machine()}
-        leftover={props.leftover ? <LeftoverSection serverId="local" port={mock.api} /> : undefined}
+        leftover={
+          props.allAccounts ? (
+            <AllAccountsList port={allAccountsPort(mock.api)} />
+          ) : props.leftover ? (
+            <LeftoverSection serverId="local" port={mock.api} />
+          ) : undefined
+        }
       />
     </main>
   );
-  return props.leftover ? <StoryAppProviders>{panel()}</StoryAppProviders> : panel();
+  return props.leftover || props.allAccounts ? <StoryAppProviders>{panel()}</StoryAppProviders> : panel();
 }
+
+function allAccountsPort(api: CodeBotDesktopApi): AllAccountsPort {
+  const now = Math.floor(Date.now() / 1_000);
+  const usageWindow = (usedPercent: number, windowDurationMins: number, hours: number) => ({
+    usedPercent,
+    windowDurationMins,
+    resetsAt: now + hours * 3_600,
+  });
+  const claude = (week: number, fable: number, accountKey: string, minutes: number): AccountUsageLimit => ({
+    id: "claude",
+    primary: usageWindow(12, 300, 3),
+    secondary: usageWindow(week, 10_080, 90),
+    groups: [
+      {
+        name: "All models",
+        models: [],
+        primary: usageWindow(12, 300, 3),
+        secondary: usageWindow(week, 10_080, 90),
+      },
+      { name: "Fable", models: [], primary: null, secondary: usageWindow(fable, 10_080, 90) },
+    ],
+    accountKey,
+    readAt: now - minutes * 60,
+  });
+  const account = (id: string, email: string, state: ProviderAccountStatus["state"]): ProviderAccountStatus => ({
+    id,
+    label: null,
+    email,
+    state,
+    message: null,
+  });
+  const accounts = [
+    account("default", "person@example.com", "connected"),
+    account("a0000000000000001", "studio.research.and.operations@example.com", "connected"),
+    account("a0000000000000002", "archive@example.com", "signed-out"),
+    account("a0000000000000003", "lab@example.com", "error"),
+  ];
+  return {
+    ...api,
+    agent: {
+      getStatus: async () => ({
+        ...STORY_AGENT_STATUS,
+        providers: [
+          { id: "claude", state: "available", version: null, message: null, email: "person@example.com" },
+          { id: "codex", state: "sign-in-required", version: null, message: null },
+        ],
+      }),
+      getUsage: async () => ({ limits: [claude(64, 81, "person", 2)] }),
+    },
+    providerAdmin: {
+      accounts: async () => ({ providers: [{ provider: "claude", accounts }], agents: [] }),
+      accountUsage: async () => ({
+        signIns: [claude(64, 81, "person", 4)],
+        limits: [{ ...claude(93, 97, "studio", 130), accountId: "a0000000000000001" }],
+      }),
+    },
+  };
+}
+
 const GB = 1024 ** 3;
 
 function machineMetrics(load: "normal" | "high"): MachineMetrics {
@@ -137,3 +213,6 @@ export const MachineNarrow: Story = { args: { machine: "normal", narrow: true } 
 
 export const Leftover: Story = { args: { state: "partial", leftover: "all" } };
 export const LeftoverWeeklyOnly: Story = { args: { state: "partial", leftover: "weekly-only" } };
+
+export const AllAccounts: Story = { args: { allAccounts: true } };
+export const AllAccountsNarrow: Story = { args: { allAccounts: true, narrow: true } };

@@ -185,6 +185,7 @@ import { PROVIDER_ACCOUNT_MODELS_CAPABILITY } from "./provider-account-models-v1
 import { PROVIDER_ACCOUNT_POOL_CAPABILITY } from "./provider-account-pool-v1";
 import { PROVIDER_ACCOUNT_RELAY_CAPABILITY } from "./provider-account-relay-v1";
 import { PROVIDER_ACCOUNT_RELAY_V2_CAPABILITY } from "./provider-account-relay-v2";
+import { PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY } from "./provider-account-usage-details-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "./provider-accounts-v1";
 import { PROVIDER_DEFAULT_CAPABILITY } from "./provider-default-v1";
 import { PROVIDER_DETECTION_CAPABILITY } from "./provider-detection-v1";
@@ -937,6 +938,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [VELM_CAPABILITY, V10],
   [SIDEBAR_PLACEMENTS_CAPABILITY, V10],
   [SIDEBAR_ARCHIVE_CAPABILITY, V10],
+  [PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);
