@@ -577,6 +577,12 @@ async fn a_delete_that_gets_no_answer_ends_with_an_error_and_keeps_the_server() 
 }
 
 #[test]
+fn the_delete_text_is_the_catalog_text() {
+    let texts: Value = serde_json::from_str(include_str!("../../host/src/source_texts.json")).unwrap();
+    assert_eq!(texts["error.remote.localServerDeleteTimeout"], TEXT_DELETE_TIMEOUT);
+}
+
+#[test]
 fn iso_dates_are_those_of_javascript() {
     assert_eq!(iso(0), "1970-01-01T00:00:00.000Z");
     assert_eq!(iso(1_767_323_045_678), "2026-01-02T03:04:05.678Z");

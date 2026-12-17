@@ -1683,7 +1683,6 @@
  "error.remote.licenseUsersFull": "The server owner's license has no free user. Ask the owner to add a user to the license.",
  "error.remote.linuxNeedsX11": "Remote desktop on Linux needs an X11 session. Wayland is not supported.",
  "error.remote.localServerAccountRemovalFailed": "The server is deleted on its computer, but the account still lists it. Delete it again to remove it from the account.",
- "error.remote.localServerDeleteTimeout": "The server is not deleted yet. CodeBot still tries to delete it. If you still see the server in a minute, delete it again.",
  "error.remote.localServerLimit": "You can have at most {limit} servers on this computer. Delete one to create another.",
  "error.remote.localServerNotFound": "This server is not on this computer.",
  "error.remote.localServerNotStarted": "The server on this computer did not start. Try again. If it does not start, restart CodeBot on this computer.",
