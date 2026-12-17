@@ -591,6 +591,7 @@ fn main() {
             migration::migration_renderer_seeded,
             browser::browser_frames,
             shell::app_events,
+            shell::app_events_read,
             title_bar::shell_title_double_click
         ])))
         .build(context)
