@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,9 +27,9 @@ struct Process {
     name: String,
 }
 
-pub fn app_processes(root: u32) -> Vec<ProcessMemory> {
+pub fn app_processes(root: u32, known: &HashSet<u32>) -> Vec<ProcessMemory> {
     let (all, bytes_of) = system::read();
-    let members = members(&all, root, system::belongs_to);
+    let members = members(&all, root, |pid, root| known.contains(&pid) || system::belongs_to(pid, root));
     all.into_iter()
         .zip(members)
         .filter(|(_, member)| *member)
@@ -47,7 +48,7 @@ pub fn app_processes(root: u32) -> Vec<ProcessMemory> {
 
 fn members(all: &[Process], root: u32, belongs: impl Fn(u32, u32) -> bool) -> Vec<bool> {
     let mut members: Vec<bool> = all.iter().map(|process| process.pid == root || belongs(process.pid, root)).collect();
-    let mut known: std::collections::HashSet<u32> =
+    let mut known: HashSet<u32> =
         all.iter().zip(&members).filter(|(_, member)| **member).map(|(process, _)| process.pid).collect();
     loop {
         let mut grew = false;
@@ -180,7 +181,8 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let processes = app_processes(std::process::id());
+        let processes = app_processes(std::process::id(), &HashSet::new());
+        let from_child = app_processes(child.id(), &HashSet::from([std::process::id()]));
         child.kill().unwrap();
         child.wait().unwrap();
         let own = processes.iter().find(|process| process.pid == std::process::id()).unwrap();
@@ -188,5 +190,6 @@ mod tests {
         assert!(own.bytes > 0 && started.bytes > 0);
         assert_eq!(started.parent, std::process::id());
         assert!(started.started >= own.started);
+        assert!(from_child.iter().any(|process| process.pid == std::process::id()), "a known process counts");
     }
 }

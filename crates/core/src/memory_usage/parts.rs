@@ -68,6 +68,12 @@ pub struct WebProcesses {
     pub network: Option<u32>,
 }
 
+impl WebProcesses {
+    pub fn all(&self) -> HashSet<u32> {
+        self.pages.iter().copied().chain(self.graphics).chain(self.network).collect()
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Facts {
     pub root: u32,
