@@ -9,3 +9,5 @@
 - When a downloaded provider program is gone, for example because a security program removed it, Connect downloads it
   again first and shows the progress.
 - Gemini starts with the program that CodeBot downloaded.
+- On Windows, the sign-in state of a Claude that you installed with npm is read again, and agents that install with npm
+  install again.

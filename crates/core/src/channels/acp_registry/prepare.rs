@@ -84,15 +84,27 @@ pub async fn run_installer(
     env: &[(String, String)],
     cancel: &CancellationToken,
 ) -> Result<(), String> {
-    let (program, args, _verbatim) = codebot_services::bw_cli::spawn_target(
+    let (program, args, verbatim) = codebot_services::bw_cli::spawn_target(
         executable,
         args,
         cfg!(windows),
         std::env::var("ComSpec").ok().as_deref(),
     );
     let mut command = tokio::process::Command::new(program);
+    #[cfg(windows)]
+    if verbatim {
+        for argument in &args {
+            command.raw_arg(argument);
+        }
+    } else {
+        command.args(&args);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = verbatim;
+        command.args(&args);
+    }
     command
-        .args(&args)
         .current_dir(cwd)
         .envs(env.iter().map(|(name, value)| (name.as_str(), value.as_str())))
         .stdin(std::process::Stdio::null())
@@ -340,4 +352,21 @@ pub fn app_prepare(client: HttpClient, target: String) -> super::service::Prepar
         let (client, target) = (client.clone(), target.clone());
         Box::pin(async move { prepare_registry_agent(&client, &entry, &distribution, &folder, &target, &cancel).await })
     })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    /// npm on Windows is `npm.cmd`, most often in a folder with a space in its name.
+    #[tokio::test]
+    async fn the_installer_can_be_a_command_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let programs = folder.path().join("Program Files");
+        std::fs::create_dir(&programs).unwrap();
+        let npm = programs.join("npm.cmd");
+        std::fs::write(&npm, "@echo off\r\n>\"out.txt\" echo %~1,%~2\r\n").unwrap();
+        let args = ["install".to_string(), "@scope/agent@1.2.0".to_string()];
+        super::run_installer(&npm.display().to_string(), &args, folder.path(), &[], &Default::default()).await.unwrap();
+        let out = std::fs::read_to_string(folder.path().join("out.txt")).unwrap();
+        assert_eq!(out.trim(), "install,@scope/agent@1.2.0");
+    }
 }

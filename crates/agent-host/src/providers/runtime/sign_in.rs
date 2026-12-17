@@ -668,8 +668,17 @@ async fn kimi_login_args(cli: &CliInfo, env: &[(String, String)], code: bool, re
     let platform = codebot_providers::process::Platform::current();
     let target = codebot_providers::process::cli_spawn_target(&cli.executable, &["login".into(), "--help".into()], platform, None);
     let mut command = tokio::process::Command::new(&target.command);
+    #[cfg(windows)]
+    if target.windows_verbatim {
+        for argument in &target.args {
+            command.raw_arg(argument);
+        }
+    } else {
+        command.args(&target.args);
+    }
+    #[cfg(not(windows))]
+    command.args(&target.args);
     command
-        .args(&target.args)
         .envs(login_env(cli, env))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

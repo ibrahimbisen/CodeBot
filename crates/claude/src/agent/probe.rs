@@ -156,12 +156,21 @@ impl ClaudeAgentClient {
         let argv = ["auth".to_string(), "status".to_string(), "--json".to_string()];
         let target = cli_spawn_target(&inner.cli.executable, &argv, platform(), None);
         let mut command = tokio::process::Command::new(&target.command);
-        command.args(&target.args).env_clear().envs(env).stdin(std::process::Stdio::null()).kill_on_drop(true);
+        // The line for cmd.exe (an npm `claude.cmd`) has its quotes already: a second quoting makes cmd.exe refuse it.
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
+            if target.windows_verbatim {
+                for argument in &target.args {
+                    command.raw_arg(argument);
+                }
+            } else {
+                command.args(&target.args);
+            }
             command.creation_flags(0x0800_0000);
         }
+        #[cfg(not(windows))]
+        command.args(&target.args);
+        command.env_clear().envs(env).stdin(std::process::Stdio::null()).kill_on_drop(true);
         let outcome = tokio::time::timeout(timeout, command.output()).await;
         let (stdout, failure) = match outcome {
             Err(_) => return Err(ClaudeFailure::Timeout { method: "account/read".into() }),
