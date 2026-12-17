@@ -109,6 +109,52 @@ async fn reads_the_five_hour_and_weekly_windows_with_the_get_usage_control() {
 }
 
 #[tokio::test]
+async fn the_fable_week_is_a_group_beside_the_windows_of_all_models() {
+    let wait = Some(Duration::from_secs(20));
+    let mut usage = plan_usage();
+    usage["rate_limits"]["model_scoped"] =
+        json!([{ "display_name": "Fable", "utilization": 37, "utilization_precise": 36.6, "resets_at": "2026-12-15T00:00:00+00:00" }]);
+    let plan = fake("fable", &usage, false);
+    let read = plan.client.request("account/rateLimits/read", json!({ "model": "claude-haiku-5-5" }), wait).await.unwrap();
+    let all = json!({
+        "name": "All models",
+        "models": [],
+        "primary": { "usedPercent": 42.5, "windowDurationMins": 300, "resetsAt": 1_796_990_400 },
+        "secondary": { "usedPercent": 10, "windowDurationMins": 10_080, "resetsAt": 1_797_292_800 },
+    });
+    let fable = |used: i64| {
+        json!({
+            "name": "Fable",
+            "models": [],
+            "primary": null,
+            "secondary": { "usedPercent": used, "windowDurationMins": 10_080, "resetsAt": 1_797_292_800 },
+        })
+    };
+    assert_eq!(read["groups"], json!([all, fable(37)]));
+    plan.client.stop().await;
+    let _ = std::fs::remove_dir_all(&plan.dir);
+
+    let mut usage = plan_usage();
+    usage["rate_limits"]["limits"] = json!([
+        { "kind": "weekly_all", "percent": 10, "resets_at": "2026-12-15T00:00:00+00:00", "scope": null },
+        { "kind": "weekly_scoped", "percent": 48, "resets_at": "2026-12-15T00:00:00+00:00", "scope": { "model": { "display_name": "Fable", "id": null } } }
+    ]);
+    let cached = fake("fable-limits", &usage, false);
+    let read = cached.client.request("account/rateLimits/read", json!({}), wait).await.unwrap();
+    assert_eq!(read["groups"][1], fable(48));
+    cached.client.stop().await;
+    let _ = std::fs::remove_dir_all(&cached.dir);
+
+    let mut usage = plan_usage();
+    usage["rate_limits"]["model_scoped"] = json!([{ "display_name": "Fable", "utilization": null, "resets_at": null }]);
+    let unknown = fake("fable-null", &usage, false);
+    let read = unknown.client.request("account/rateLimits/read", json!({}), wait).await.unwrap();
+    assert_eq!(read.get("groups"), None);
+    unknown.client.stop().await;
+    let _ = std::fs::remove_dir_all(&unknown.dir);
+}
+
+#[tokio::test]
 async fn an_opus_model_reads_the_opus_week_and_a_sonnet_model_falls_back_to_the_whole_week() {
     let fake = fake("family", &plan_usage(), false);
     let wait = Some(Duration::from_secs(20));

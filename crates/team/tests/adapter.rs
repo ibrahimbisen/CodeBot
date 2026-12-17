@@ -237,6 +237,7 @@ fn side_routes() {
         channel_task_waits: true,
         mcp_many_servers: true,
         provider_many_accounts: true,
+        provider_account_usage_details: true,
         routine_results_whatsapp: true,
         storage_workflow_files: true,
     };
@@ -253,6 +254,7 @@ fn side_routes() {
             "channelTaskWaits" => options.channel_task_waits = true,
             "mcpManyServers" => options.mcp_many_servers = true,
             "providerManyAccounts" => options.provider_many_accounts = true,
+            "providerAccountUsageDetails" => options.provider_account_usage_details = true,
             "routineResultsWhatsApp" => options.routine_results_whatsapp = true,
             "storageWorkflowFiles" => options.storage_workflow_files = true,
             other => panic!("unknown flag {other}"),

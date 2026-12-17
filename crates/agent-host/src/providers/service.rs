@@ -377,6 +377,20 @@ pub async fn provider_account_usage(host: &AgentHost) -> AgentResult<Value> {
     .await
 }
 
+/// The usage of the host's own sign-ins (`signIns`) and added accounts (`limits`), without the accounts of members.
+pub async fn provider_account_usage_details(host: &AgentHost) -> AgentResult<Value> {
+    on_agent_thread(host, move |host| async move {
+        let usage = host.providers().usage(None, None).await?;
+        let rows = usage["limits"].as_array().cloned().unwrap_or_default();
+        let (limits, sign_ins): (Vec<Value>, Vec<Value>) = rows
+            .into_iter()
+            .filter(|limit| !limit["accountId"].as_str().is_some_and(super::person_accounts::owned_by_person))
+            .partition(|limit| limit["accountId"].is_string());
+        Ok(serde_json::json!({ "limits": limits, "signIns": sign_ins }))
+    })
+    .await
+}
+
 pub async fn cancel_provider_account_host_sign_in(host: &AgentHost, provider: &str) -> AgentResult<()> {
     let provider = provider.to_string();
     on_agent_thread(host, move |host| async move {

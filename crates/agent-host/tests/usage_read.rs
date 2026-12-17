@@ -3,6 +3,7 @@
 //! and scoped reads on fake CLIs and fake direct reads (no network, no real provider), the read pacing and the
 //! `agent:get-usage` answer of the service.
 use async_trait::async_trait;
+use codebot_agent_host::providers::account_store::AccountStore;
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::providers::runtime::{
@@ -158,7 +159,10 @@ struct World {
 }
 
 fn open() -> World {
-    let folder = tempfile::tempdir().expect("folder").keep();
+    open_in(tempfile::tempdir().expect("folder").keep())
+}
+
+fn open_in(folder: std::path::PathBuf) -> World {
     let services = AppServices::not_ready();
     let host = AgentHost::new(AgentHostConfig {
         user_data: folder.join("userData"),
@@ -345,4 +349,36 @@ async fn an_expired_kimi_sign_in_marks_the_read_as_needing_a_sign_in() {
     let failed = usage(&plain.host, None, None).await;
     assert_eq!(failed["limits"][0]["readFailed"], true);
     assert!(failed["limits"][0].get("signInRequired").is_none());
+}
+
+/// Before, an added account without a reading was left out, so the app showed only the own sign-in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_added_account_has_a_row_also_when_its_read_fails() {
+    let folder = tempfile::tempdir().expect("folder").keep();
+    let store = AccountStore::load(&folder.join("userData"));
+    let added: Vec<String> =
+        (0..2).map(|_| store.create("claude").expect("saved").expect("an account").id).collect();
+    let world = open_in(folder);
+    world.host.providers().set_accounts_folder(&world.folder.join("userData"));
+    *lock(&world.fakes.answer) = Err(ClientFailure::Other("HTTP 500".into()));
+    start(&world.host, "claude").await;
+    let read = async {
+        loop {
+            let all = usage(&world.host, None, Some("claude")).await;
+            let rows: Vec<Value> =
+                all["limits"].as_array().expect("limits").iter().filter(|row| row["accountId"].is_string()).cloned().collect();
+            if rows.len() == added.len() {
+                break rows;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    };
+    let rows = tokio::time::timeout(Duration::from_secs(30), read).await.expect("each account has a row in 30 seconds");
+    let listed: Vec<&str> = rows.iter().filter_map(|row| row["accountId"].as_str()).collect();
+    assert_eq!(listed, added);
+    for row in &rows {
+        assert_eq!(row["readFailed"], true, "{row}");
+        assert!(row["accountKey"].is_string(), "{row}");
+    }
+    let _ = std::fs::remove_dir_all(&world.folder);
 }

@@ -103,14 +103,17 @@ export function accountUsageProviderRows(
       ? accounts.flatMap((account) =>
           account.id === DEFAULT_PROVIDER_ACCOUNT_ID
             ? [null]
-            : account.state === "connected" && !isApiKeyAccount(account.id, provider.id)
+            : account.state !== "signed-out" && !isApiKeyAccount(account.id, provider.id)
               ? [account.id]
               : [],
         )
       : [null];
     for (const accountId of ids) {
       if (!rows.has(usageRowKey(provider.id, accountId)))
-        rows.set(usageRowKey(provider.id, accountId), usageRow(provider.id, accountId, accounts, null, text));
+        rows.set(usageRowKey(provider.id, accountId), {
+          ...usageRow(provider.id, accountId, accounts, null, text),
+          readFailed: accounts.some((account) => account.id === accountId && account.state === "error"),
+        });
     }
   }
   const accountOrder = (row: AccountUsageProviderRow) =>

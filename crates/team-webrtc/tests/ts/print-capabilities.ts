@@ -5,6 +5,7 @@ import { AGENT_PENDING_RUNTIME_CAPABILITY } from "../../../../packages/contracts
 import { AGENT_TASK_UI_BLOCKS_CAPABILITY } from "../../../../packages/contracts/src/team-protocol/agent-task-ui-blocks-v1";
 import * as current from "../../../../packages/contracts/src/team-protocol/current";
 import { MCP_MANY_SERVERS_CAPABILITY } from "../../../../packages/contracts/src/team-protocol/mcp-many-servers-v1";
+import { PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY } from "../../../../packages/contracts/src/team-protocol/provider-account-usage-details-v1";
 import { PROVIDER_MANY_ACCOUNTS_CAPABILITY } from "../../../../packages/contracts/src/team-protocol/provider-many-accounts-v1";
 import {
   QUEUE_HOLD_CAPABILITY,
@@ -22,6 +23,7 @@ const names: Record<string, string> = {
   AGENT_PENDING_RUNTIME_CAPABILITY,
   AGENT_TASK_UI_BLOCKS_CAPABILITY,
   MCP_MANY_SERVERS_CAPABILITY,
+  PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY,
   PROVIDER_MANY_ACCOUNTS_CAPABILITY,
   QUEUE_HOLD_CAPABILITY,
   QUEUE_HOLD_SIGN_IN_CAPABILITY,

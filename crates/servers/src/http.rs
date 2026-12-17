@@ -254,6 +254,7 @@ pub(crate) fn side_options() -> SideOptions {
         channel_task_waits: true,
         mcp_many_servers: true,
         provider_many_accounts: true,
+        provider_account_usage_details: true,
         routine_results_whatsapp: true,
         storage_workflow_files: true,
     }

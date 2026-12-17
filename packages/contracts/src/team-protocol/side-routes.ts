@@ -16,6 +16,7 @@ import { isChannelHistoryExtentRoute, withChannelHistoryExtent } from "./history
 import { isMcpSignInListRoute, mcpManyServersResponse, mcpManySignInsResponse } from "./mcp-many-servers-v1";
 import { isMcpRoute, mcpRequest, mcpResponse } from "./mcp-v1";
 import { optionalRouteCodec } from "./optional-routes";
+import { providerAccountUsageDetailsResponse } from "./provider-account-usage-details-v1";
 import { providerManyAccountsRequest, providerManyAccountsResponse } from "./provider-many-accounts-v1";
 import { isRoutineResultsRoute, routineResultsWhatsAppResponse } from "./routine-results-whatsapp-v1";
 import { isStorageRoute, storageRequest, storageResponse } from "./storage-v1";
@@ -33,6 +34,7 @@ export interface TeamSideRouteOptions {
   channelTaskWaits?: boolean;
   mcpManyServers?: boolean;
   providerManyAccounts?: boolean;
+  providerAccountUsageDetails?: boolean;
   routineResultsWhatsApp?: boolean;
   storageWorkflowFiles?: boolean;
 }
@@ -110,8 +112,11 @@ export function teamSideRouteCodec(path: string): TeamSideRouteCodec | null {
         response: (path, status, value, options) => {
           const manyAccounts =
             options?.providerManyAccounts && status < 400 ? providerManyAccountsResponse(path) : null;
-          const projected = manyAccounts
-            ? manyAccounts(value)
+          const usageDetails =
+            options?.providerAccountUsageDetails && status < 400 ? providerAccountUsageDetailsResponse(path) : null;
+          const accountsResponse = usageDetails ?? manyAccounts;
+          const projected = accountsResponse
+            ? accountsResponse(value)
             : options?.mcpManyServers && status < 400 && isMcpSignInListRoute(path)
               ? mcpManySignInsResponse(value)
               : options?.routineResultsWhatsApp && status < 400 && isRoutineResultsRoute(path)

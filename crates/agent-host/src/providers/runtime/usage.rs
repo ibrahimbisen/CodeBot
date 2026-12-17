@@ -28,6 +28,10 @@ fn now_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
+pub(super) fn now_seconds() -> i64 {
+    (now_ms() / 1_000.0) as i64
+}
+
 // ---------------------------------------------------------------- normalizeAccountUsage
 
 /// `finiteNumberOrNull(value)`: the JSON number as it is, else `null`.
@@ -469,6 +473,7 @@ impl ProviderRuntime {
         state.sign_in_needed.remove(provider);
         let mut kept = limit.clone();
         kept["id"] = json!(provider);
+        kept["readAt"] = json!(now_seconds());
         state.last.insert(provider.to_string(), kept);
     }
 
@@ -702,6 +707,7 @@ impl ProviderRuntime {
         };
         self.keep_usage(provider, &usage);
         limit["id"] = json!(provider);
+        limit["readAt"] = json!(now_seconds());
         Ok(Some(limit))
     }
 
@@ -793,7 +799,17 @@ impl ProviderRuntime {
             collected.push((provider, limit));
         }
         collected.sort_by_key(|(provider, _)| order(provider));
-        json!({ "limits": collected.into_iter().map(|(_, limit)| limit).collect::<Vec<_>>() })
+        let limits: Vec<Value> = collected
+            .into_iter()
+            .map(|(provider, mut limit)| {
+                let account_id = limit.get("accountId").and_then(Value::as_str).map(str::to_string);
+                if let Some(key) = self.usage_account_key(&provider, account_id.as_deref()) {
+                    limit["accountKey"] = json!(key);
+                }
+                limit
+            })
+            .collect();
+        json!({ "limits": limits })
     }
 
     /// `readPoolUsage(provider)`: `usage(undefined, provider)` with its failure ignored.
@@ -826,6 +842,8 @@ impl ProviderRuntime {
             if let Some(credits) = pushed.get("creditsAvailable") {
                 limit.insert("creditsAvailable".into(), credits.clone());
             }
+            limit.insert("readAt".into(), json!(now_seconds()));
+            follow_all_models(&provider, &mut limit);
             usage.unreported.remove(&provider);
             usage.read_failed.remove(&provider);
             usage.sign_in_needed.remove(&provider);
@@ -874,6 +892,18 @@ impl ProviderRuntime {
     }
 }
 
+/// The first group of a Claude reading has the windows of all models, the same as the limit.
+fn follow_all_models(provider: &str, limit: &mut Map<String, Value>) {
+    if provider != "claude" {
+        return;
+    }
+    let windows = ["primary", "secondary"].map(|key| (key, limit.get(key).cloned().unwrap_or(Value::Null)));
+    let Some(all) = limit.get_mut("groups").and_then(|groups| groups.get_mut(0)) else { return };
+    for (key, window) in windows {
+        all[key] = window;
+    }
+}
+
 /// `pushedUsageLimit(provider, params)`: the limit of an `account/rateLimits/updated` push, `None` when it is not this
 /// provider's or has no window.
 fn pushed_usage_limit(provider: &str, params: &Value) -> Option<Value> {
@@ -888,4 +918,26 @@ fn pushed_usage_limit(provider: &str, params: &Value) -> Option<Value> {
     let usage = normalize_account_usage(&json!({ "rateLimits": source, "rateLimitsByLimitId": null }), None);
     let limit = usage["limits"].get(0)?.clone();
     has_reading(&limit).then_some(limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pushed_claude_window_moves_the_group_of_all_models_and_not_fable() {
+        let limit = json!({
+            "id": "claude",
+            "primary": { "usedPercent": 70 },
+            "secondary": { "usedPercent": 20 },
+            "groups": [
+                { "name": "All models", "models": [], "primary": { "usedPercent": 10 }, "secondary": { "usedPercent": 20 } },
+                { "name": "Fable", "models": [], "primary": null, "secondary": { "usedPercent": 37 } },
+            ],
+        });
+        let mut limit = limit.as_object().cloned().unwrap_or_default();
+        follow_all_models("claude", &mut limit);
+        assert_eq!(limit["groups"][0]["primary"]["usedPercent"], 70);
+        assert_eq!(limit["groups"][1]["secondary"]["usedPercent"], 37);
+    }
 }
