@@ -110,6 +110,9 @@ impl ProviderContext for HostContext {
     fn bundled_executable(&self, cli_provider: &str) -> Option<String> {
         self.inner.bundled_executable(cli_provider)
     }
+    fn bundled_executables_read(&self) -> BoxFuture<()> {
+        self.inner.bundled_executables_read()
+    }
     fn save_custom_provider(&self, input: Value) -> BoxFuture<Result<Value, String>> {
         self.inner.save_custom_provider(input)
     }

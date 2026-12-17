@@ -142,6 +142,7 @@ pub fn parse_version(provider: &str, output: &str) -> Result<String, CliError> {
             ("devin", regex(r"(?i)\bdevin[ \t]+v?(\d+\.\d+\.\d+)\b")),
             ("copilot", regex(r"(?i)\bCopilot CLI[ \t]+v?(\d+\.\d+\.\d+)\b")),
             ("mistral", regex(r"(?i)\bvibe-acp[ \t]+v?(\d+\.\d+\.\d+)\b")),
+            ("antigravity", regex(r"^\s*(\d+)\.(\d+)\.(\d+)\s*$")),
         ])
     });
     let semver = |key: &str, input: &str, unreadable_key: &str| {
@@ -177,6 +178,7 @@ pub fn parse_version(provider: &str, output: &str) -> Result<String, CliError> {
         "devin" => named("devin", "Devin"),
         "copilot" => named("copilot", "GitHub Copilot"),
         "mistral" => named("mistral", "Mistral Vibe"),
+        "antigravity" => semver("antigravity", output, "error.provider.antigravityVersionUnreadable"),
         _ => Err(native_unreadable(super::drivers::provider_name(provider))),
     }
 }
@@ -215,8 +217,85 @@ fn node_architecture() -> &'static str {
     }
 }
 
-fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+pub(super) fn home() -> PathBuf {
+    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(variable).map(PathBuf::from).unwrap_or_default()
+}
+
+fn windows_path_extensions(pathext: Option<&str>) -> Vec<String> {
+    let set = pathext.map(str::trim).filter(|value| !value.is_empty()).unwrap_or(".COM;.EXE;.BAT;.CMD");
+    set.split(';').map(|entry| entry.trim().to_lowercase()).filter(|entry| !entry.is_empty()).collect()
+}
+
+fn windows_join(folder: &str, parts: &[&str]) -> String {
+    let mut path = folder.trim_end_matches(['\\', '/']).to_string();
+    for part in parts {
+        path.push('\\');
+        path.push_str(part);
+    }
+    path
+}
+
+pub fn windows_candidates(
+    provider: &str,
+    folders: &[String],
+    user_home: &str,
+    var: impl Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let command = cli_command_name(provider);
+    let set = |name: &str| var(name).map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+    let extensions = windows_path_extensions(var("PATHEXT").as_deref());
+    let exe = format!("{command}.exe");
+    let cmd = format!("{command}.cmd");
+    let mut paths: Vec<String> = folders
+        .iter()
+        .flat_map(|folder| extensions.iter().map(move |extension| windows_join(folder, &[&format!("{command}{extension}")])))
+        .collect();
+    let local = set("LOCALAPPDATA");
+    if let Some(local) = &local {
+        match command {
+            "codex" => paths.push(windows_join(local, &["Programs", "OpenAI", "Codex", "bin", "codex.exe"])),
+            "cursor-agent" => paths.push(windows_join(local, &["cursor-agent", "cursor-agent.cmd"])),
+            "claude" | "grok" | "opencode" => paths.push(windows_join(local, &["Microsoft", "WinGet", "Links", &exe])),
+            _ => {}
+        }
+    }
+    match command {
+        "grok" => paths.push(windows_join(user_home, &[".grok", "bin", "grok.exe"])),
+        "opencode" => paths.push(windows_join(user_home, &[".opencode", "bin", "opencode.exe"])),
+        "kimi" => paths.push(windows_join(user_home, &[".kimi-code", "bin", "kimi.exe"])),
+        "hermes" => {
+            for root in set("HERMES_HOME").into_iter().chain(local.iter().map(|local| windows_join(local, &["hermes"]))) {
+                paths.push(windows_join(&root, &["bin", "hermes.exe"]));
+                paths.push(windows_join(&root, &["bin", "hermes.cmd"]));
+            }
+        }
+        _ => {}
+    }
+    if let Some(data) = set("APPDATA") {
+        paths.push(windows_join(&data, &["npm", &cmd]));
+    }
+    paths.push(windows_join(user_home, &[".local", "bin", &exe]));
+    paths.push(windows_join(user_home, &[".bun", "bin", &exe]));
+    paths.push(windows_join(user_home, &[".bun", "bin", &cmd]));
+    if let Some(local) = &local {
+        paths.push(windows_join(local, &["pnpm", &exe]));
+        paths.push(windows_join(local, &["pnpm", &cmd]));
+    }
+    paths
+}
+
+async fn windows_search_path() -> Vec<String> {
+    let own = std::env::var_os("PATH").unwrap_or_default();
+    let registry =
+        tokio::task::spawn_blocking(codebot_services::bw_cli::windows_registry_path_folders).await.unwrap_or_default();
+    let mut folders: Vec<String> = Vec::new();
+    for folder in std::env::split_paths(&own).map(|folder| folder.display().to_string()).chain(registry) {
+        if Path::new(&folder).is_absolute() && !folders.iter().any(|known| known.eq_ignore_ascii_case(&folder)) {
+            folders.push(folder);
+        }
+    }
+    folders
 }
 
 /// `posixFallbackPaths(provider)`.
@@ -316,6 +395,9 @@ async fn run_in_login_shell(script: &str) -> Result<String, String> {
 
 /// `loginSearchPath()`: the login shell's `PATH` and the app's own `PATH`, without repeats, kept for 60 seconds.
 pub async fn login_search_path() -> Vec<String> {
+    if cfg!(windows) {
+        return windows_search_path().await;
+    }
     type Kept = tokio::sync::Mutex<Option<(Instant, Vec<String>)>>;
     static KEPT: OnceLock<Kept> = OnceLock::new();
     let kept = KEPT.get_or_init(|| tokio::sync::Mutex::new(None));
@@ -383,12 +465,18 @@ async fn collect_candidates(provider: &str, configured: Option<&str>) -> Vec<Str
     }
     let command = cli_command_name(provider);
     let mut candidates: Vec<String> = Vec::new();
-    for folder in login_search_path().await {
-        if Path::new(&folder).is_absolute() {
-            candidates.push(Path::new(&folder).join(command).display().to_string());
+    let folders = login_search_path().await;
+    if cfg!(windows) {
+        let home = home().display().to_string();
+        candidates.extend(windows_candidates(provider, &folders, &home, |name| std::env::var(name).ok()));
+    } else {
+        for folder in folders {
+            if Path::new(&folder).is_absolute() {
+                candidates.push(Path::new(&folder).join(command).display().to_string());
+            }
         }
+        candidates.extend(posix_fallback_paths(provider, &home()));
     }
-    candidates.extend(posix_fallback_paths(provider, &home()));
     let mut unique = Vec::new();
     for candidate in candidates {
         if !unique.contains(&candidate) {
@@ -406,6 +494,7 @@ async fn cli_candidates(
     let configured = if system_candidates.is_none() { configured_cli_path(provider) } else { None };
     let system: Vec<Candidate> = match system_candidates {
         Some(list) => list.to_vec(),
+        None if provider == "antigravity" => configured.iter().cloned().collect(),
         None => collect_candidates(provider, configured.as_deref()).await,
     }
     .into_iter()
@@ -538,6 +627,7 @@ enum Rules {
     /// The outdated check of `cline` and `kimi` is in `version_check`.
     ClineKimi { not_started: &'static str, missing: &'static str },
     Native,
+    Antigravity,
 }
 
 fn rules(provider: &str) -> Option<Rules> {
@@ -556,6 +646,7 @@ fn rules(provider: &str) -> Option<Rules> {
             missing: "error.provider.kimiMissing",
         },
         "pi" | "muse" | "devin" | "copilot" | "mistral" => Rules::Native,
+        "antigravity" => Rules::Antigravity,
         _ => return None,
     })
 }
@@ -617,7 +708,7 @@ pub async fn resolve_cli(
         Rules::Claude => "error.provider.claudeNotStarted",
         Rules::Grok => "error.provider.grokNotStarted",
         Rules::ClineKimi { not_started, .. } => not_started,
-        Rules::Opencode | Rules::Cursor | Rules::Native => "",
+        Rules::Opencode | Rules::Cursor | Rules::Native | Rules::Antigravity => "",
     };
     for candidate in &candidates {
         if !is_executable(&candidate.executable) {
@@ -653,7 +744,7 @@ pub async fn resolve_cli(
                 return Ok(cli);
             }
             Err(error) => {
-                if matches!(rules, Rules::Opencode | Rules::Cursor) {
+                if matches!(rules, Rules::Opencode | Rules::Cursor | Rules::Antigravity) {
                     continue;
                 }
                 if matches!(rules, Rules::Native) && error.code == "outdated" {
@@ -693,6 +784,13 @@ pub async fn resolve_cli(
             }
             Err(CliError::new(text(missing), "missing"))
         }
+        Rules::Antigravity => Err(if found {
+            CliError::new(text("error.provider.antigravityNotStarted"), "invalid")
+        } else if !candidates.is_empty() && candidates[0].source == CliSource::System {
+            CliError::new(text("error.provider.antigravityOverrideInvalid"), "invalid")
+        } else {
+            CliError::new(text("error.provider.antigravityMissing"), "missing")
+        }),
         Rules::Opencode => Err(if found {
             CliError::new(text("error.provider.opencodeNotStarted"), "invalid")
         } else {
@@ -793,6 +891,30 @@ mod tests {
         assert!(!is_minimum_version("x", &MINIMUM_CODEX_VERSION));
     }
 
+    #[test]
+    fn windows_looks_for_programs_with_their_extension() {
+        let var = |name: &str| match name {
+            "LOCALAPPDATA" => Some(r"C:\Users\u\AppData\Local".to_string()),
+            "APPDATA" => Some(r"C:\Users\u\AppData\Roaming".to_string()),
+            "PATHEXT" => Some(".EXE;.CMD".to_string()),
+            _ => None,
+        };
+        let paths = windows_candidates("claude", &[r"C:\Tools\".to_string()], r"C:\Users\u", var);
+        assert_eq!(paths[..2], [r"C:\Tools\claude.exe", r"C:\Tools\claude.cmd"]);
+        assert!(paths.iter().any(|path| path == r"C:\Users\u\.local\bin\claude.exe"));
+        assert!(paths.iter().any(|path| path == r"C:\Users\u\AppData\Roaming\npm\claude.cmd"));
+        assert!(paths.iter().any(|path| path == r"C:\Users\u\AppData\Local\Microsoft\WinGet\Links\claude.exe"));
+        assert!(paths.iter().all(|path| path.ends_with(".exe") || path.ends_with(".cmd")), "{paths:?}");
+    }
+
+    #[tokio::test]
+    async fn gemini_is_only_the_copy_of_the_app() {
+        assert_eq!(parse_version("antigravity", "1.2.3\n").unwrap(), "1.2.3");
+        let missing = resolve_cli("antigravity", Some(&[]), None).await.unwrap_err();
+        assert_eq!((missing.message, missing.code), (text("error.provider.antigravityMissing"), "missing"));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn the_fallback_folders_follow_cli_ts() {
         let paths = posix_fallback_paths("claude", Path::new("/h"));

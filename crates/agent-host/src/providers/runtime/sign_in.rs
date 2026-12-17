@@ -82,6 +82,18 @@ pub(super) enum CodePrompt {
     Link { verification_url: String },
 }
 
+type Prompt = Result<Option<CodePrompt>, String>;
+
+fn first_prompt(sender: &watch::Sender<Option<Prompt>>, prompt: Prompt) -> bool {
+    sender.send_if_modified(|kept| {
+        let first = kept.is_none();
+        if first {
+            *kept = Some(prompt);
+        }
+        first
+    })
+}
+
 /// `PendingCliLogin`.
 struct CliLogin {
     cli: CliInfo,
@@ -325,8 +337,7 @@ fn quote_single(path: &Path) -> String {
     path.display().to_string().replace('\'', "'\\''")
 }
 
-fn write_script(path: &Path, page: &Path) -> Result<(), String> {
-    let script = format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", quote_single(page));
+fn write_script(path: &Path, script: &str) -> Result<(), String> {
     std::fs::write(path, script).map_err(|error| error.to_string())?;
     #[cfg(unix)]
     {
@@ -334,6 +345,15 @@ fn write_script(path: &Path, page: &Path) -> Result<(), String> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+fn browser_script(windows: bool, page: &Path) -> (&'static str, String) {
+    if windows {
+        let text = "@echo off\r\nsetlocal EnableDelayedExpansion\r\nset \"address=%~1\"\r\n>>\"%~dp0page\" echo(!address!\r\n";
+        ("browser.cmd", text.to_string())
+    } else {
+        ("browser.sh", format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", quote_single(page)))
+    }
 }
 
 /// `firstPage(text)`: the first `https:` address without a user name or password.
@@ -348,8 +368,9 @@ fn first_page(text: &str) -> Option<String> {
 fn capture_browser(io: &tokio::runtime::Handle, open: OpenPage) -> Result<(PathBuf, Vec<(String, String)>, tokio::task::AbortHandle), String> {
     let folder = private_folder()?;
     let page = folder.join("page");
-    let command = folder.join("browser.sh");
-    write_script(&command, &page)?;
+    let (name, script) = browser_script(cfg!(windows), &page);
+    let command = folder.join(name);
+    write_script(&command, &script)?;
     let task = io.spawn(async move {
         loop {
             if let Ok(text) = tokio::fs::read_to_string(&page).await
@@ -880,7 +901,7 @@ impl ProviderRuntime {
     }
 
     /// `startProviderCodeLogin(provider, onThisComputer)`.
-    pub async fn start_provider_code_login(&self, provider: &str, _on_this_computer: bool) -> Result<Value, ProviderError> {
+    pub async fn start_provider_code_login(&self, provider: &str, on_this_computer: bool) -> Result<Value, ProviderError> {
         let Some(code) = code_sign_in(provider) else {
             return Err(ProviderError::Other(with_provider("error.provider.noCodeSignIn", provider)));
         };
@@ -891,9 +912,53 @@ impl ProviderRuntime {
         let runtime = self.arc();
         let target = provider.to_string();
         self.run_provider_connection_command(provider, true, move || {
-            Box::pin(async move { runtime.start_provider_code(&target, code).await })
+            Box::pin(async move {
+                if on_this_computer && cfg!(windows) && target == "claude" {
+                    return runtime.start_captured_link_sign_in(&target).await;
+                }
+                runtime.start_provider_code(&target, code).await
+            })
         })
         .await
+    }
+
+    async fn start_captured_link_sign_in(&self, provider: &str) -> Result<Value, ProviderError> {
+        self.cancel_cli_login(provider, None).await;
+        let io = self.io.clone();
+        let owner = provider.to_string();
+        self.start_cli_login(provider, move |cli| {
+            Box::pin(async move {
+                let (sender, prompt) = watch::channel(None);
+                let sender = Arc::new(sender);
+                let link = Arc::clone(&sender);
+                let open: OpenPage = Arc::new(move |url| {
+                    first_prompt(&link, Ok(Some(CodePrompt::Link { verification_url: url })));
+                    Box::pin(async { Ok(()) })
+                });
+                let mut process = spawn_cli_sign_in(&io, &owner, &cli, "global", Some(open), &[]).await?;
+                let late = Arc::clone(&sender);
+                let child = process.child.clone();
+                let timer = io.spawn(async move {
+                    tokio::time::sleep(PROMPT_TIMEOUT).await;
+                    if first_prompt(&late, Err(text("error.provider.codeLoginNoLink")))
+                        && let Some(child) = child
+                    {
+                        child.stop().await;
+                    }
+                });
+                let done = process.done;
+                process.done = Box::pin(async move {
+                    let result = done.await;
+                    timer.abort();
+                    first_prompt(&sender, result.as_ref().map(|()| None).map_err(ProviderError::message));
+                    result
+                });
+                process.prompt = Some(prompt);
+                Ok(process)
+            })
+        })
+        .await?;
+        self.code_prompt(provider).await
     }
 
     /// `#startProviderCode(provider, codeSignIn)`.
@@ -1761,7 +1826,7 @@ async fn start_acp_dialogue(
         let folder = private_folder().map_err(ProviderError::Other)?;
         let page_file = folder.join("page");
         for name in ["open", "xdg-open"] {
-            if let Err(message) = write_script(&folder.join(name), &page_file) {
+            if let Err(message) = write_script(&folder.join(name), &browser_script(false, &page_file).1) {
                 let _ = std::fs::remove_dir_all(&folder);
                 return Err(ProviderError::Other(message));
             }
@@ -2092,6 +2157,39 @@ mod tests {
         assert_eq!(normalize_pasted_code("  abc  ").unwrap(), "abc");
         assert!(normalize_pasted_code("").is_err());
         assert!(normalize_pasted_code("a\u{7}b").is_err());
+    }
+
+    #[test]
+    fn the_browser_program_fits_the_system() {
+        let (name, script) = browser_script(true, Path::new("page"));
+        assert_eq!(name, "browser.cmd");
+        assert!(script.starts_with("@echo off\r\n") && script.contains(r#">>"%~dp0page" echo(!address!"#), "{script}");
+        let (name, script) = browser_script(false, Path::new("/tmp/it's/page"));
+        assert_eq!((name, script.as_str()), ("browser.sh", "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '/tmp/it'\\''s/page'\n"));
+    }
+
+    #[tokio::test]
+    async fn the_page_that_a_cli_opens_is_captured() {
+        let (sender, mut opened) = mpsc::unbounded_channel();
+        let open: OpenPage = Arc::new(move |url| {
+            let _ = sender.send(url);
+            Box::pin(async { Ok(()) })
+        });
+        let (folder, env, task) = capture_browser(&tokio::runtime::Handle::current(), open).unwrap();
+        let page = "https://claude.com/cai/oauth/authorize?code=true&client_id=a-b&scope=user%3Aprofile+x&state=1";
+        let status = if cfg!(windows) {
+            tokio::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &format!("cmd /d /s /c '\"\"{}\" \"{page}\"\"'", env[0].1)])
+                .status()
+                .await
+        } else {
+            tokio::process::Command::new(&env[0].1).arg(page).status().await
+        };
+        assert!(status.unwrap().success());
+        let seen = tokio::time::timeout(Duration::from_secs(10), opened.recv()).await;
+        task.abort();
+        let _ = std::fs::remove_dir_all(folder);
+        assert_eq!(seen.unwrap().as_deref(), Some(page));
     }
 
     #[test]

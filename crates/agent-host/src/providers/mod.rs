@@ -226,6 +226,9 @@ pub trait ProviderContext: Send + Sync {
     fn bundled_executable(&self, _cli_provider: &str) -> Option<String> {
         None
     }
+    fn bundled_executables_read(&self) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
     /// The settings' `saveCustomProvider(input)` (`customProviderChanges.save`): the new provider and the restart of
     /// its harness, as `{ providers, restart }`. The app answers it; a refused id that exists is its job too.
     fn save_custom_provider(&self, _input: Value) -> BoxFuture<Result<Value, String>> {
@@ -368,6 +371,9 @@ impl ProviderContext for ConfinedContext {
     }
     fn bundled_executable(&self, cli_provider: &str) -> Option<String> {
         self.inner.bundled_executable(cli_provider)
+    }
+    fn bundled_executables_read(&self) -> BoxFuture<()> {
+        self.inner.bundled_executables_read()
     }
     fn save_custom_provider(&self, input: Value) -> BoxFuture<Result<Value, String>> {
         self.inner.save_custom_provider(input)

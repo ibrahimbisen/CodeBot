@@ -451,7 +451,7 @@ fn sign_in_files(provider: &str) -> Vec<String> {
                 .filter(|value| !value.is_empty())
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
-                    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(".codex")
+                    cli::home().join(".codex")
                 });
             vec![home.join("auth.json").display().to_string()]
         }
@@ -1936,7 +1936,9 @@ impl ProviderRuntime {
                 return Ok(CliInfo { executable: url, version, source: cli::CliSource::System, launch_path: None, incomplete: false });
             }
             let cli_provider = drivers::cli_provider(provider);
-            let bundled = self.context().bundled_executable(cli_provider);
+            let context = self.context();
+            context.bundled_executables_read().await;
+            let bundled = context.bundled_executable(cli_provider);
             let chosen = {
                 let state = self.state();
                 state.installed_chosen.contains(cli_provider) || state.installed_fallback.contains(cli_provider)
@@ -3875,8 +3877,21 @@ impl ProviderRuntime {
     }
 
     /// After a CLI update installed a new executable: the provider process starts again with it when it is idle (else
-    /// when it stops being busy), as for a change of its variables.
     pub async fn cli_installed(&self, provider: &str) {
+        let start = self.state().provider_starts.get(provider).cloned();
+        if let Some(start) = start {
+            let _ = start.wait().await;
+        }
+        let first = {
+            let state = self.state();
+            !state.off.contains(provider) && !state.has_client(provider) && !state.released.contains(provider)
+        };
+        if first {
+            let runtime = self.arc();
+            let key = provider.to_string();
+            let _ = self.run_provider_connection_command(provider, true, move || runtime.reprobe_provider(&key, false)).await;
+            return;
+        }
         self.reload_agent_environment_for(provider).await;
     }
 

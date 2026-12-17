@@ -428,7 +428,7 @@ pub fn registry_path_folders(answers: &[String], var: impl Fn(&str) -> Option<St
 }
 
 /// `windowsRegistryPathFolders()`: read again after 5 minutes; callers wait for a read that runs.
-fn windows_registry_path_folders() -> Vec<String> {
+pub fn windows_registry_path_folders() -> Vec<String> {
     let mut kept = REGISTRY_PATH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((folders, _)) = kept.as_ref().filter(|(_, at)| at.elapsed() < REGISTRY_PATH_REUSE) {
         return folders.clone();

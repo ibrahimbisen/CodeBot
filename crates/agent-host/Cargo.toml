@@ -28,6 +28,7 @@ codebot-db = { path = "../db" }
 rusqlite = { version = "0.43", features = ["bundled"] }
 # The provider clients (Codex app-server), the model catalog and the CLI checks of ProviderRuntime (AGENT-PROV).
 codebot-providers = { path = "../providers" }
+codebot-services = { path = "../services" }
 # `memory-db`: the agent memories over the app database (REV-BD).
 codebot-runtime = { path = "../runtime", features = ["rpc", "memory-db"] }
 # Workspace folders and files of the agents (AGENT-ATTN: `workspace_files`).

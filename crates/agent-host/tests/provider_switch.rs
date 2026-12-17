@@ -44,6 +44,7 @@ const FAR_RESET: f64 = 4_102_444_800.0;
 #[derive(Default)]
 struct Lookup {
     paths: HashMap<String, String>,
+    missing: Arc<AtomicBool>,
 }
 
 impl CliLookup for Lookup {
@@ -54,6 +55,9 @@ impl CliLookup for Lookup {
         _prefer_installed: bool,
         _installed_chosen: bool,
     ) -> BoxFuture<Result<InstalledFirstChoice, CliError>> {
+        if self.missing.load(Ordering::SeqCst) {
+            return Box::pin(async { Err(CliError { message: "The CLI is missing.".into(), code: "missing" }) });
+        }
         let executable = self.paths.get(cli_provider).cloned().unwrap_or_else(|| format!("/fake/bin/{cli_provider}"));
         let cli = CliInfo { executable, version: "9.9.9".into(), source: CliSource::System, launch_path: None, incomplete: false };
         Box::pin(async move { Ok(InstalledFirstChoice { cli, passed_over: None }) })
@@ -385,7 +389,7 @@ fn logged(log: &Path) -> Vec<String> {
 async fn status_of_an_available_provider_reads_with_the_accounts_folder_set() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let Some(cursor) = fake_cli(folder.path(), "cursor-agent") else { return };
-    let lookup = Lookup { paths: HashMap::from([("cursor".to_string(), cursor.to_string_lossy().into_owned())]) };
+    let lookup = Lookup { paths: HashMap::from([("cursor".to_string(), cursor.to_string_lossy().into_owned())]), ..Lookup::default() };
     let environment = vec![("FAKE_MODELS".to_string(), "composer-2".to_string())];
     let world = open(folder.path(), Factory::default(), lookup, environment);
     let host = Arc::clone(&world.host);
@@ -422,7 +426,7 @@ async fn cursor_starts_behind_the_acp_facade_and_lists_its_models() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let Some(cursor) = fake_cli(folder.path(), "cursor-agent") else { return };
     let log = folder.path().join("cursor.log");
-    let lookup = Lookup { paths: HashMap::from([("cursor".to_string(), cursor.to_string_lossy().into_owned())]) };
+    let lookup = Lookup { paths: HashMap::from([("cursor".to_string(), cursor.to_string_lossy().into_owned())]), ..Lookup::default() };
     let environment = vec![
         ("FAKE_LOG".to_string(), log.to_string_lossy().into_owned()),
         ("FAKE_MODELS".to_string(), "composer-2,gpt-5".to_string()),
@@ -464,7 +468,7 @@ async fn a_switch_to_kimi_runs_the_kimi_cli_behind_the_acp_facade_and_keeps_the_
     let Some(kimi) = fake_kimi(folder.path()) else { return };
     let log = folder.path().join("kimi.log");
     let factory = Factory { scripted: vec!["codex".into()], ..Factory::default() };
-    let lookup = Lookup { paths: HashMap::from([("kimi".to_string(), kimi.to_string_lossy().into_owned())]) };
+    let lookup = Lookup { paths: HashMap::from([("kimi".to_string(), kimi.to_string_lossy().into_owned())]), ..Lookup::default() };
     let world = open(folder.path(), factory, lookup, vec![("FAKE_LOG".into(), log.to_string_lossy().into_owned())]);
     let host = Arc::clone(&world.host);
     start_provider(&host, "codex").await;
@@ -956,4 +960,23 @@ async fn a_grok_agent_authenticates_starts_a_thread_and_answers_a_turn() {
         logged(&log)
     );
     within("stop", client.stop()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_provider_is_checked_when_its_first_cli_is_installed() {
+    let folder = tempfile::tempdir().unwrap();
+    let missing = Arc::new(AtomicBool::new(true));
+    let lookup = Lookup { missing: Arc::clone(&missing), ..Lookup::default() };
+    let world = open(folder.path(), Factory { scripted: vec!["claude".into()], ..Factory::default() }, lookup, Vec::new());
+    let host = &world.host;
+    let started = within("the first start", host.run(|host| async move { host.providers().ensure_provider("claude").await }));
+    assert!(started.await.expect("the agent thread runs").is_err());
+    missing.store(false, Ordering::SeqCst);
+    within("the install", host.run(|host| async move { host.providers().cli_installed("claude").await }))
+        .await
+        .expect("the agent thread runs");
+    let status = host.providers().status();
+    let row = status["providers"].as_array().unwrap().iter().find(|row| row["id"] == "claude").unwrap().clone();
+    assert_eq!((row["state"].as_str(), row["version"].as_str()), (Some("available"), Some("9.9.9")), "{row}");
+    assert_eq!(world.factory.made("claude"), 1);
 }

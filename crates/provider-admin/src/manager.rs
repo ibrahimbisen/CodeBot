@@ -195,6 +195,7 @@ struct State {
     latest: HashMap<&'static str, RuntimeSpec>,
     transfers: HashMap<&'static str, RuntimeSpec>,
     stages: HashMap<&'static str, Stage>,
+    activating: HashMap<&'static str, PathBuf>,
     removals: HashMap<&'static str, Done<bool>>,
     own_stamps: HashMap<PathBuf, f64>,
     blocked: BlockedVersions,
@@ -929,6 +930,35 @@ impl ProviderRuntimeManager {
         Some(self.runtime_root(runtime).join(spec.target.as_str()).join(version).join("bin").join(&spec.executable_name))
     }
 
+    pub fn agent_executable(&self, runtime: &str) -> Option<PathBuf> {
+        let activating = self.lock().activating.get(runtime).cloned();
+        activating.or_else(|| self.executable_path(runtime))
+    }
+
+    async fn recheck_gone(&self, runtime: &'static str) -> Result<bool> {
+        {
+            let state = self.lock();
+            if state.tasks.contains_key(runtime) || state.statuses[runtime].phase != Phase::Ready {
+                return Ok(false);
+            }
+        }
+        if self.executable_path(runtime).is_none_or(|path| files::exists(&path)) {
+            return Ok(false);
+        }
+        let status = self.inspect(runtime, false).await?;
+        tracing::warn!(target: "provider-runtimes", runtime, "The program of a provider is gone from its folder.");
+        self.set_status(runtime, status);
+        Ok(true)
+    }
+
+    pub async fn download_again_when_gone(&self, provider: &str) -> Result<()> {
+        let Some(runtime) = static_runtime(provider) else { return Ok(()) };
+        if !self.configured(runtime) && self.recheck_gone(runtime).await? && self.status_of(runtime).phase != Phase::Ready {
+            self.download_and_wait(runtime).await?;
+        }
+        Ok(())
+    }
+
     /// `ensureToolRuntimes()`: starts the Bun download when Bun is missing.
     pub async fn ensure_tool_runtimes(&self) {
         let _ = self.download("bun").await;
@@ -1022,6 +1052,7 @@ impl ProviderRuntimeManager {
             }
             (self.target_spec(&state, runtime, target), state.statuses[runtime].clone())
         };
+        let current = if self.recheck_gone(runtime).await? { self.status_of(runtime) } else { current };
         if let Some(version) = &current.version {
             let blocked = { Self::is_blocked(&self.lock(), runtime, version) };
             if !older_version(version, &spec.version) && !(*version != spec.version && blocked) {
@@ -1067,6 +1098,7 @@ impl ProviderRuntimeManager {
                 state.tasks.remove(runtime);
                 state.transfers.remove(runtime);
                 state.stages.remove(runtime);
+                state.activating.remove(runtime);
                 state.cancelled.remove(runtime);
             }
             let _ = sender.send(Some(()));
@@ -1325,7 +1357,9 @@ impl ProviderRuntimeManager {
                     }
                 }
                 manager.set_stage(runtime, Stage::Activate);
-                manager.install_root(&install_spec).join("bin").join(&install_spec.executable_name)
+                let executable = manager.install_root(&install_spec).join("bin").join(&install_spec.executable_name);
+                manager.lock().activating.insert(runtime, executable.clone());
+                executable
             });
             let manager = self.clone();
             let runtime = spec.runtime;
@@ -2115,6 +2149,71 @@ mod tests {
         assert_eq!(asset.header("user-agent"), Some(USER_AGENT));
         assert_eq!(asset.header("range"), None);
         assert!(std::fs::read_dir(folder.path().join("downloads")).unwrap().next().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_ready_cli_that_is_gone_is_downloaded_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let binary = fake_cli(&grok_version());
+        let served = binary.clone();
+        let server = Server::start(serve(move |_| Answer::new(200, served.clone()))).await;
+        let manager = manager(folder.path(), &server, lock(&binary));
+        manager.initialize().await.unwrap();
+        manager.download_and_wait("grok").await.unwrap();
+        let executable = manager.agent_executable("grok").unwrap();
+        let downloads = || server.requests().iter().filter(|seen| binary_request(seen)).count();
+        manager.download_again_when_gone("grok").await.unwrap();
+        assert_eq!(downloads(), 1);
+        std::fs::remove_file(&executable).unwrap();
+        assert_eq!(grok(&manager)["phase"], "ready");
+        manager.download_again_when_gone("grok").await.unwrap();
+        assert!(executable.exists());
+        std::fs::remove_file(&executable).unwrap();
+        manager.download_and_wait("grok").await.unwrap();
+        assert!(executable.exists());
+        assert_eq!(downloads(), 3);
+    }
+
+    struct SeesTheNewCopy(Mutex<Option<ProviderRuntimeManager>>, Arc<Mutex<Option<PathBuf>>>);
+
+    impl RuntimeHooks for SeesTheNewCopy {
+        fn update_runtime(
+            &self,
+            runtime: &'static str,
+            install: Install,
+            _cancel: CancellationToken,
+            _on_wait: Box<dyn Fn() + Send + Sync>,
+        ) -> BoxFuture<Result<()>> {
+            let manager = self.0.lock().unwrap().clone().unwrap();
+            let seen = Arc::clone(&self.1);
+            Box::pin(async move {
+                let installed = install();
+                assert_eq!(manager.agent_executable(runtime), Some(installed.clone()));
+                assert_ne!(manager.executable_path(runtime), Some(installed.clone()));
+                *seen.lock().unwrap() = Some(installed);
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_agent_service_gets_the_new_copy_before_the_status_is_ready() {
+        let folder = tempfile::tempdir().unwrap();
+        let binary = fake_cli("99.0.0");
+        let server = Server::start(serve(|_| Answer::new(404, ""))).await;
+        let seen = Arc::default();
+        let hooks = Arc::new(SeesTheNewCopy(Mutex::default(), Arc::clone(&seen)));
+        let mut options = ManagerOptions::new(folder.path().join("runtimes"), None, hooks.clone());
+        options.platform = "darwin".into();
+        options.architecture = "arm64".into();
+        options.http = HttpClient::new(Some(server.rewrite()));
+        let manager = ProviderRuntimeManager::new(options);
+        *hooks.0.lock().unwrap() = Some(manager.clone());
+        let pinned = descriptors::spec("grok", manager.target().unwrap(), &lock(&binary));
+        let newer = recorded_spec(&pinned, "99.0.0");
+        manager.activate(&newer, &CancellationToken::new(), false).await.unwrap();
+        assert!(seen.lock().unwrap().is_some());
+        assert_eq!(manager.executable_path("grok"), *seen.lock().unwrap());
     }
 
     #[tokio::test]

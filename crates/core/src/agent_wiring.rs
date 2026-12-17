@@ -260,6 +260,16 @@ impl ProviderContext for AppProviderContext {
         crate::channels::host_admin::host_admin(&self.0).resolve_provider_environment(provider)
     }
 
+    fn bundled_executable(&self, cli_provider: &str) -> Option<String> {
+        let admin = crate::channels::provider_admin::provider_admin(&self.0);
+        admin.runtimes().agent_executable(cli_provider).map(|path| path.to_string_lossy().into_owned())
+    }
+
+    fn bundled_executables_read(&self) -> codebot_agent_host::providers::BoxFuture<()> {
+        let admin = crate::channels::provider_admin::provider_admin(&self.0);
+        Box::pin(async move { admin.ready().await })
+    }
+
     /// `credentials.apiKey(provider)`: `providerCredentials.get(provider)`.
     fn api_key(&self, provider: &str) -> Option<String> {
         let admin = crate::channels::provider_admin::provider_admin(&self.0);
@@ -546,6 +556,29 @@ mod tests {
         assert!((app.claude_user_setup())());
         let saved = std::fs::read_to_string(data.join("codebot-claude-user-setup-v1.json")).unwrap();
         assert!(saved.contains("\"enabled\": true") || saved.contains("\"enabled\":true"), "{saved}");
+        tokio::time::timeout(std::time::Duration::from_secs(10), services.background.shutdown()).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_agent_host_gets_the_cli_copies_that_the_app_downloaded() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().to_path_buf();
+        let services =
+            Services::register_with(ServicesConfig::with_shared_folders(Vec::new()).with_user_data(data.clone()));
+        let context = Context::new(
+            App { user_data: data.clone(), ..App::default() },
+            Arc::new(MainDb::new(Some(data.clone()))),
+            services.background.app.clone().expect("the app's preference files"),
+            services.background.clone(),
+            Renderer::default(),
+        );
+        let app = AppProviderContext(context.clone());
+        app.bundled_executables_read().await;
+        for provider in codebot_provider_admin::admin::managed_providers() {
+            let path = app.bundled_executable(provider).unwrap_or_else(|| panic!("no copy path for {provider}"));
+            assert!(std::path::Path::new(&path).starts_with(data.join("provider-runtimes").join(provider)), "{path}");
+        }
+        assert_eq!(app.bundled_executable("hermes"), None);
         tokio::time::timeout(std::time::Duration::from_secs(10), services.background.shutdown()).await.unwrap();
     }
 

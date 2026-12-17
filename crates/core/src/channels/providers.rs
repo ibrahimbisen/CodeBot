@@ -123,6 +123,7 @@ async fn connect(context: &Context, provider: String, region: &str) -> Result<Va
     let admin = provider_admin(context);
     admin.ready().await;
     admin.runtimes().ensure_key_provider_cli(&provider).await.map_err(failure)?;
+    admin.runtimes().download_again_when_gone(&provider).await.map_err(failure)?;
     admin.sign_in_pages().forget(&provider);
     let open = opener(context, Some((Arc::clone(&admin), provider.clone())));
     context.services.agents().connect_provider(&provider, open, region).await.map_err(service)
@@ -196,7 +197,11 @@ async fn handle(context: &Context, channel: &str, params: &Value) -> Result<Valu
             agents.choose_installed_cli(&provider, installed).await.map_err(service)
         }
         "app:start-provider-code-login" => {
-            agents.start_provider_code_login(&parse_provider_id(params).map_err(failure)?, true).await.map_err(service)
+            let provider = parse_provider_id(params).map_err(failure)?;
+            let admin = provider_admin(context);
+            admin.ready().await;
+            admin.runtimes().download_again_when_gone(&provider).await.map_err(failure)?;
+            agents.start_provider_code_login(&provider, true).await.map_err(service)
         }
         "app:cancel-provider-code-login" => {
             agents.cancel_provider_code_login(&parse_provider_id(params).map_err(failure)?).await.map_err(service)

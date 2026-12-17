@@ -907,6 +907,7 @@ dependencies = [
  "codebot-mcp",
  "codebot-providers",
  "codebot-runtime",
+ "codebot-services",
  "codebot-workflows",
  "codebot-workspace",
  "fancy-regex",

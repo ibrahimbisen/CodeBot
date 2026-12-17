@@ -4,8 +4,6 @@
 //! `hermes acp --version`, then from `hermes --version` when the first read failed without a timeout. Any other failure
 //! (the CLI does not start, no readable version) goes on to the next candidate; a timeout ends the check. A check
 //! with no result says `hermesNotStarted` (`invalid`) when a candidate was there, else `hermesMissing` (`missing`).
-//! The Windows fallback folders of `windowsFallbackPaths` (`HERMES_HOME`, `%LOCALAPPDATA%\hermes\bin`) are not in
-//! `collect_candidates` yet, for any provider.
 use super::{
     CliError, CliInfo, CliSource, VersionReadFailure, cli_candidates, is_executable, read_cli_version,
     regex, text,
