@@ -374,6 +374,7 @@ import {
   decodeLocalModelServerTestResult,
 } from "./local-model-servers-decoding";
 import { decodeMacAutomationResults } from "./mac-automation-decoding";
+import { decodeMemoryUsage, decodeMemoryUsageReport } from "./memory-usage-decoding";
 import {
   decodeAddOrchestratorReply,
   decodeDirectConnectReply,
@@ -1962,6 +1963,10 @@ const codebotApi: CodeBotDesktopApi = {
     reset: decodeVoid,
     data: decodeTerminalData,
     exit: decodeTerminalExit,
+  }),
+  memoryUsage: bridgeGroup(IPC_ENDPOINTS.memoryUsage, {
+    read: decodeMemoryUsage,
+    report: decodeMemoryUsageReport,
   }),
   devServers: bridgeGroup(IPC_ENDPOINTS.devServers, {
     list: decodeDevServerList,

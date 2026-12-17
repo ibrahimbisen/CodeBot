@@ -972,6 +972,12 @@ impl TurnRoute {
             .or_else(|| state.starting.get(turn_id).and_then(Value::as_f64))
     }
 
+    pub fn working_agent_ids(&self) -> HashSet<String> {
+        let state = self.state();
+        let agents = state.probe.running.values().filter_map(|running| running.get("agentId").and_then(Value::as_str));
+        agents.map(str::to_string).collect()
+    }
+
     /// `earliestRunningTurnStartedAt()`.
     pub fn earliest_running_turn_started_at(&self) -> Option<f64> {
         let state = self.state();

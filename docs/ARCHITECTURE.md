@@ -20,6 +20,7 @@ The architecture notes are in one file for each topic:
   - [Browser client](architecture/browser.md#browser-client)
   - [Browser tool execution](architecture/browser.md#browser-tool-execution)
   - [Secure browser authentication](architecture/browser.md#secure-browser-authentication)
+- [Memory use](architecture/memory-use.md)
 - [Side panel](architecture/side-panel.md)
   - [Side panel panes](architecture/side-panel.md#side-panel-panes)
 - [Computer Use and remote desktop](architecture/computer-use.md)

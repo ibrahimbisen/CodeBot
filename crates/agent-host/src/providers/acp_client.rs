@@ -23,7 +23,7 @@
 //! private temp folder, `redactValues`.
 //!
 //! Owner: AGENT-PROV.
-use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
+use super::client::{ClientFailure, ClientProcess, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::mcp_bridge::{ActiveTurn, BridgeCall, BridgeSession, CallSignal, McpBridge, ToolCaller, ToolNamespace};
 use super::confinement::{Env, ProcessConfinement, StatePaths, confine_spawn_target};
 use super::{McpServerSource, ProviderContext, ProviderHistory, antigravity, cli};
@@ -1190,6 +1190,10 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
             turn_context: true,
             ..Capabilities::default()
         }
+    }
+
+    fn processes(&self) -> Vec<ClientProcess> {
+        ClientProcess::shared(lock(&self.facade).as_ref().and_then(AcpFacade::pid))
     }
 
     fn running(&self) -> bool {

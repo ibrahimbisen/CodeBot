@@ -376,6 +376,10 @@ fn request_error(error: &ClientError) -> Option<RequestError> {
 }
 
 impl AcpFacade {
+    pub fn pid(&self) -> Option<u32> {
+        self.inner.client.pid()
+    }
+
     /// Wrap a client whose event stream is `events` (from [`AcpClient::new`]).
     pub fn new(
         client: AcpClient,

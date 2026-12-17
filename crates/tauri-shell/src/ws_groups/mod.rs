@@ -44,4 +44,5 @@ pub async fn call(app: &AppHandle, label: &str, channel: &str, args: &[Value]) -
 pub fn start(app: &AppHandle) {
     hidden_reload::start(app);
     computer_use::start(app);
+    process_memory::track(app);
 }

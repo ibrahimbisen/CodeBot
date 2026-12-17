@@ -77,6 +77,22 @@ impl ClientFailure {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientProcess {
+    pub pid: u32,
+    pub thread: Option<String>,
+}
+
+impl ClientProcess {
+    pub fn shared(pid: Option<u32>) -> Vec<Self> {
+        pid.map(|pid| Self { pid, thread: None }).into_iter().collect()
+    }
+
+    pub fn of_threads(threads: Vec<(String, u32)>) -> Vec<Self> {
+        threads.into_iter().map(|(thread, pid)| Self { pid, thread: Some(thread) }).collect()
+    }
+}
+
 /// A running provider client, as the provider runtime and the turn engine drive it (`AgentClient` of TS).
 #[async_trait]
 pub trait RuntimeClient: Send + Sync {
@@ -91,6 +107,9 @@ pub trait RuntimeClient: Send + Sync {
     async fn stop(&self);
     /// The event stream; the runtime takes it once, when it binds the client.
     fn take_events(&self) -> Option<mpsc::UnboundedReceiver<RuntimeEvent>>;
+    fn processes(&self) -> Vec<ClientProcess> {
+        Vec::new()
+    }
     /// Which optional members the client has (`contextWindow`, `wakesAfterBackgroundWork`, `wakeAfterLostWork`,
     /// `readHistory`).
     fn members(&self) -> ClientMembers {
@@ -671,6 +690,10 @@ impl RuntimeClient for CodexRuntimeClient {
             turn_context: true,
             ..Capabilities::default()
         }
+    }
+
+    fn processes(&self) -> Vec<ClientProcess> {
+        ClientProcess::shared(self.client.pid())
     }
 
     fn running(&self) -> bool {
