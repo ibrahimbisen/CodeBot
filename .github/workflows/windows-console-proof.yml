@@ -1,0 +1,66 @@
+name: Windows console proof
+on:
+  push:
+    branches: ["test/windows-npm-claude"]
+permissions:
+  contents: read
+concurrency:
+  group: windows-console-proof
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          prefix-key: windows-console-proof
+          cache-bin: "false"
+          cache-on-failure: "true"
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: ignore-scripts
+      - name: Page
+        run: bun x vite build --config crates/tauri-shell/web/vite.config.ts
+      - name: Build (release, packaged)
+        run: cargo build --release --locked -p codebot-tauri-shell --features updater,tauri/custom-protocol
+      - name: PE subsystem
+        run: bash scripts/release/check-windows-subsystem.sh target/release/codebot-tauri-shell.exe
+      - name: The check refuses a console program
+        run: |
+          if bash scripts/release/check-windows-subsystem.sh /c/Windows/System32/cmd.exe; then exit 1; fi
+      - name: Piped standard streams
+        run: |
+          out="$(printf '%s\n' '{"id":7,"library":"x","modelDirectory":"x","text":"a","language":"en","speakerId":0,"loadOnly":true,"numThreads":1,"sessionConfig":""}' 'not json' | target/release/codebot-tauri-shell.exe --codebot-voice-host speech || true)"
+          echo "voice host stdout: [$out]"
+          [[ "$out" == *'"id":7'* ]]
+          target/release/codebot-tauri-shell.exe --codebot-voice-host nothing 2> err.txt < /dev/null || true
+          echo "voice host stderr: [$(cat err.txt)]"
+          grep -q 'unknown voice host' err.txt
+      - name: Provider programs
+        continue-on-error: true
+        run: npm i -g @openai/codex @anthropic-ai/claude-code
+      - name: Start the app and watch for terminal windows
+        shell: pwsh
+        run: ./.github/windows-console-proof.ps1
+      - name: Guard test on Windows
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p codebot-bridge && cargo test --locked -p codebot-core --lib acp_registry::prepare
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-console-proof
+          path: proof/
+          if-no-files-found: warn
+          retention-days: 3
