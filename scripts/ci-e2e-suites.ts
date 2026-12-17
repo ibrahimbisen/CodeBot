@@ -297,6 +297,7 @@ const STORYBOOK_SCRIPTS: CiE2eEntry[] = [
   "hold-option-steer-e2e",
   "side-panel-panes-e2e",
   "side-panel-joined-server-e2e",
+  "server-stack-view-e2e",
   "explorer-drafts-e2e",
   "schedule-view-buttons-e2e",
 ].map((script) => ({ name: script, command: [`scripts/${script}.ts`, STORYBOOK] }));

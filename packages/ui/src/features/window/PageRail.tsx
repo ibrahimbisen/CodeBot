@@ -36,7 +36,8 @@ import {
 } from "@codebot/ui/features/account/account-usage-view";
 import { useText } from "@codebot/ui/text";
 import { Dynamic, type JSX } from "@solidjs/web";
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
+import { createScrollFades } from "../../components/createScrollFades";
 import { VelmRailIcon } from "./VelmRailIcon";
 
 export interface RailMenuItem {
@@ -325,6 +326,8 @@ function MoreUsageRings(props: {
 
 const START_RING_PLACES = 5;
 const RAIL_MIN_FREE = 12;
+const STACK_ROWS_BEFORE_RINGS = 4;
+const STACK_CHROME = 18;
 
 export interface CustomAgentUsageRailRow {
   id: string;
@@ -511,6 +514,7 @@ export interface PageRailProps {
   settingsNotice?: string | undefined;
   help: JSX.Element;
   server?: JSX.Element;
+  serverStackRows?: number | undefined;
   logo?: { variant: AppLogoVariant; href?: string | undefined } | undefined;
 }
 
@@ -674,23 +678,37 @@ export function PageRail(props: PageRailProps) {
     const kept = new Set([...all].sort((a, b) => ringLeft(a) - ringLeft(b)).slice(0, ringSlots() - 1));
     return { shown: all.filter((ring) => kept.has(ring)), more: all.filter((ring) => !kept.has(ring)) };
   });
+  const stacked = () => props.serverStackRows !== undefined;
+  const pageFades = createScrollFades();
+  onCleanup(pageFades.stop);
+  createEffect(
+    () => [props.pinned.length, stacked()],
+    () => pageFades.remeasure(),
+  );
   let rail: HTMLElement | undefined;
   let pageGroup: HTMLElement | undefined;
-  let railEnd: HTMLElement | undefined;
+  let serverSlot: HTMLElement | undefined;
   let endGroup: HTMLElement | undefined;
   onSettled(() => {
-    if (!rail || !pageGroup || !railEnd || !endGroup) return;
-    const [nav, pagesBox, endBox, end] = [rail, pageGroup, railEnd, endGroup];
+    if (!rail || !pageGroup || !serverSlot || !endGroup) return;
+    const [nav, pagesBox, servers, end] = [rail, pageGroup, serverSlot, endGroup];
     const measure = () => {
       const button = end.lastElementChild;
       if (!(button instanceof HTMLElement) || nav.hidden) return;
-      const slot = button.offsetHeight + Number.parseFloat(getComputedStyle(end).rowGap);
+      const gap = Number.parseFloat(getComputedStyle(end).rowGap);
+      const slot = button.offsetHeight + gap;
+      const stackRows = props.serverStackRows;
+      const serversHeight =
+        stackRows === undefined
+          ? servers.offsetHeight
+          : Math.min(stackRows, STACK_ROWS_BEFORE_RINGS) * slot + STACK_CHROME;
       const rendered = ringLayout().shown.length + (ringLayout().more.length > 0 ? 1 : 0);
-      const endWithoutRings = endBox.offsetHeight - rendered * slot;
+      const endWithoutRings = end.offsetHeight + (serversHeight > 0 ? gap + serversHeight : 0) - rendered * slot;
       const free =
         nav.getBoundingClientRect().bottom -
         Number.parseFloat(getComputedStyle(nav).paddingBlockEnd) -
-        pagesBox.getBoundingClientRect().bottom -
+        pagesBox.getBoundingClientRect().top -
+        pagesBox.scrollHeight -
         endWithoutRings -
         RAIL_MIN_FREE;
       setRingSlots(Math.max(1, Math.floor(free / slot)));
@@ -700,7 +718,7 @@ export function PageRail(props: PageRailProps) {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     });
-    for (const element of [nav, pagesBox, endBox]) observer.observe(element);
+    for (const element of [nav, pagesBox, end, servers]) observer.observe(element);
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
@@ -832,7 +850,7 @@ export function PageRail(props: PageRailProps) {
     <ContextMenu.Root modal={false}>
       <ContextMenu.Trigger
         as="nav"
-        class="window-rail"
+        class={stacked() ? "window-rail window-rail-stacked" : "window-rail"}
         aria-label={t("app.rail.label")}
         hidden={props.hidden}
         disabled={!props.onHiddenChange}
@@ -842,9 +860,11 @@ export function PageRail(props: PageRailProps) {
       >
         <Show when={props.logo}>{(logo) => <RailLogo variant={logo().variant} href={logo().href} />}</Show>
         <div
-          class="window-rail-group"
+          class={["window-rail-group window-rail-pages", pageFades.classes()]}
+          onScroll={pageFades.measure}
           ref={(element) => {
             pageGroup = element;
+            pageFades.bind(element);
           }}
         >
           <RailButton
@@ -881,12 +901,7 @@ export function PageRail(props: PageRailProps) {
           </For>
           <RailMoreMenu pages={pages()} current={props.current} pinned={props.pinned} onPinChange={props.onPinChange} />
         </div>
-        <div
-          class="window-rail-end"
-          ref={(element) => {
-            railEnd = element;
-          }}
-        >
+        <div class="window-rail-end">
           <div
             class="window-rail-group"
             ref={(element) => {
@@ -949,7 +964,15 @@ export function PageRail(props: PageRailProps) {
               </Show>
             </RailButton>
           </div>
-          <div class="window-rail-server-slot">{props.server}</div>
+          <div
+            class="window-rail-server-slot"
+            style={{ "--window-rail-server-rows": props.serverStackRows }}
+            ref={(element) => {
+              serverSlot = element;
+            }}
+          >
+            {props.server}
+          </div>
         </div>
       </ContextMenu.Trigger>
       <Show when={props.onHiddenChange}>

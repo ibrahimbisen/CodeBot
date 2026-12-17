@@ -139,6 +139,7 @@ export const messages = defineMessages("server", {
   "server.menu.label": "Server menu",
   "server.menu.layout": "Server layout",
   "server.menu.layoutRail": "Server rail",
+  "server.menu.layoutStack": "Server stack",
   "server.menu.layoutMenu": "Server menu",
   "server.rail.moved": "Moved server to position {position} of {total}.",
   "server.rail.label": "Servers",

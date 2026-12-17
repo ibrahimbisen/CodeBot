@@ -158,7 +158,7 @@ Two different flags:
 Storage keys (all in `localStorage`, written in `layout.tsx`):
 
 - `codebot:left-panel-width`, `codebot:left-panel-collapsed`, `codebot:left-panel-closed`
-- `codebot:server-view` (`rail` or `menu`, default `menu`)
+- `codebot:server-view` (`rail`, `stack` or `menu`, default `menu`; `stack` puts every server in the page rail)
 - `codebot:sidebar-chat-order` (default `unread-group`)
 - `codebot:rail-pins` (JSON, default pinned: `tasks`, `workflows`, `usage`, `library`, `crm`)
 - `codebot:rail-hidden` (JSON)

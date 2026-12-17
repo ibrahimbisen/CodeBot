@@ -12,11 +12,13 @@ import {
   ServerPlushLogo,
   Tooltip,
 } from "@codebot/ui";
-import { createEffect, createSignal, createStore, For, onCleanup, Show } from "solid-js";
+import { Dynamic } from "@solidjs/web";
+import { createEffect, createSignal, createStore, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import { createScrollFades } from "../../components/createScrollFades";
 import { createVerticalDragPreview } from "../../components/createVerticalDragPreview";
 import { useText } from "../../text";
 import { type ServerActionCallbacks, ServerActionItems, serverMuteDescription } from "./ServerActionItems";
+import { type ServerLayoutChoice, ServerLayoutSubmenu } from "./ServerLayoutSubmenu";
 
 const SERVER_RAIL_TOOLTIP_OPEN_DELAY = 150;
 
@@ -164,7 +166,16 @@ interface ServerRailProps extends ServerActionCallbacks {
   addCreatesServer?: boolean | undefined;
   onCreateLocal?: (() => void) | undefined;
   hiddenServers?: HiddenServer[] | undefined;
+  stacked?: ServerLayoutChoice | undefined;
 }
+
+export function serverStackRows(
+  props: Pick<ServerRailProps, "servers"> & { hiddenServers?: readonly HiddenServer[] | undefined },
+): number {
+  return props.servers.length + (props.hiddenServers?.length ? 1 : 0) + 1;
+}
+
+let lastStackScrollTop = 0;
 
 interface DragSlot {
   id: string;
@@ -200,6 +211,27 @@ export function ServerRail(props: ServerRailProps) {
       scrollFades.remeasure();
     },
   );
+
+  const startsStacked = untrack(() => props.stacked !== undefined);
+  onSettled(() => {
+    if (railList && startsStacked) railList.scrollTop = lastStackScrollTop;
+  });
+
+  createEffect(
+    () => (props.stacked ? props.servers.find((server) => server.active)?.id : undefined),
+    (activeId) => {
+      if (!activeId) return;
+      const frame = requestAnimationFrame(() =>
+        railList?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest" }),
+      );
+      return () => cancelAnimationFrame(frame);
+    },
+  );
+
+  function trackScroll(): void {
+    scrollFades.measure();
+    if (railList && props.stacked) lastStackScrollTop = railList.scrollTop;
+  }
 
   function remoteServerIds(): string[] {
     return remoteServers().map((server) => server.id);
@@ -336,10 +368,12 @@ export function ServerRail(props: ServerRailProps) {
   }
 
   return (
-    <aside
-      class="server-rail"
+    <Dynamic
+      component={props.stacked ? "div" : "aside"}
+      role={props.stacked ? "group" : undefined}
+      class={props.stacked ? "server-rail-stack server-rail-dense" : "server-rail"}
       aria-label={t("server.rail.label")}
-      onDragOver={(event) => {
+      onDragOver={(event: DragEvent) => {
         if (!draggedId()) return;
         event.preventDefault();
         if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
@@ -347,7 +381,7 @@ export function ServerRail(props: ServerRailProps) {
         updateDragTarget(event.clientY);
         updateAutoScroll(event.clientY);
       }}
-      onDrop={(event) => {
+      onDrop={(event: DragEvent) => {
         event.preventDefault();
         const targetId = updateDragTarget(event.clientY) ?? dragOverId();
         if (targetId) dropServer(targetId);
@@ -360,7 +394,7 @@ export function ServerRail(props: ServerRailProps) {
           railList = element;
           scrollFades.bind(element);
         }}
-        onScroll={scrollFades.measure}
+        onScroll={trackScroll}
       >
         <For each={localServers()} keyed={(server) => server.id}>
           {(server) => (
@@ -379,6 +413,7 @@ export function ServerRail(props: ServerRailProps) {
               canHide={props.canHide}
               onSetMuted={props.onSetMuted}
               onOpenNotificationSettings={props.onOpenNotificationSettings}
+              stacked={props.stacked}
             />
           )}
         </For>
@@ -394,6 +429,7 @@ export function ServerRail(props: ServerRailProps) {
                   class={[
                     "server-rail-server-item",
                     {
+                      "server-rail-dense": props.stacked !== undefined,
                       "server-rail-server-item-dragging": draggedId() === server().id,
                       "server-rail-server-item-drag-over": dragOverId() === server().id,
                     },
@@ -433,6 +469,7 @@ export function ServerRail(props: ServerRailProps) {
                     canHide={props.canHide}
                     onSetMuted={props.onSetMuted}
                     onOpenNotificationSettings={props.onOpenNotificationSettings}
+                    stacked={props.stacked}
                     onMove={(direction) => moveServer(server().id, direction)}
                   />
                 </li>
@@ -481,7 +518,7 @@ export function ServerRail(props: ServerRailProps) {
           {announcement()}
         </span>
       </div>
-    </aside>
+    </Dynamic>
   );
 }
 
@@ -547,6 +584,7 @@ function ServerRailButton(
     server: ServerSummary;
     onSelect: (serverId: string) => void;
     onMove?: (direction: -1 | 1) => void;
+    stacked?: ServerLayoutChoice | undefined;
   },
 ) {
   const { t, format } = useText();
@@ -645,6 +683,14 @@ function ServerRailButton(
                 onHide={props.onHide}
                 canHide={props.canHide}
               />
+              <Show when={props.stacked}>
+                {(layout) => (
+                  <>
+                    <ContextMenu.Separator />
+                    <ServerLayoutSubmenu menu={ContextMenu} view={layout().view} onViewChange={layout().onViewChange} />
+                  </>
+                )}
+              </Show>
             </ContextMenu.Content>
           </ContextMenu.Portal>
         </ContextMenu.Root>
