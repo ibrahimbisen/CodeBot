@@ -224,9 +224,8 @@ fn replace_api(value: &Value, api: &str) -> Value {
     serde_json::from_str(&serde_json::to_string(value).unwrap().replace(api, "{api}")).unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_servers_channels_answer_as_electron() {
-    let fixture = fixture();
+/// Starts the fake host of the fixture. Returns it with its address, the invite options and an invite.
+async fn start_host(fixture: &Value) -> (Arc<FakeHost>, String, InviteOptions, String) {
     let seed = hex(fixture["seedHex"].as_str().unwrap());
     let key = Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
     let public_key_pem = fixture["publicKeyPem"].as_str().unwrap().to_string();
@@ -257,6 +256,13 @@ async fn the_servers_channels_answer_as_electron() {
         &invite_options,
     )
     .unwrap();
+    (host, api, invite_options, invite)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_servers_channels_answer_as_electron() {
+    let fixture = fixture();
+    let (host, api, invite_options, invite) = start_host(&fixture).await;
 
     let mut failures = Vec::new();
     for scenario in fixture["scenarios"].as_array().unwrap() {
@@ -317,4 +323,42 @@ async fn the_servers_channels_answer_as_electron() {
         manager.stop().await;
     }
     assert!(failures.is_empty(), "{} differences:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// "Leave server" on a host that cannot remove the member still ends the session, and takes the server off the list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn leaving_a_server_that_refuses_it_ends_the_session() {
+    let fixture = fixture();
+    let (host, _api, invite_options, invite) = start_host(&fixture).await;
+    let folder = tempfile::tempdir().unwrap();
+    let services = AppServices::default();
+    services.install_account(Arc::new(FakeAccount));
+    let mut config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(SealedCipher), services);
+    config.app_version = Some("1.2.3".into());
+    config.invites = invite_options;
+    let manager = RemoteServerManager::new(config);
+    manager.initialize().await.unwrap();
+    let steps = fixture["scenarios"].as_array().unwrap().iter().find(|scenario| scenario["name"] == "joined").unwrap();
+    let join = steps["steps"].as_array().unwrap().iter().find(|step| step["channel"] == "servers:join").unwrap();
+    let payload = serde_json::from_str(&join["payload"].to_string().replace("{invite}", &invite)).unwrap();
+    rpc::handle(&manager, "servers:join", &payload).await.unwrap();
+    assert!(manager.find(&host.server_id).is_some());
+    assert!(manager.supports_capability(&host.server_id, "member-leave-v1"));
+
+    host.requests.lock().unwrap().clear();
+    let refused = json!({ "status": 403, "body": { "error": "Not allowed." } });
+    host.overrides.lock().unwrap().insert("POST /v1/team/leave".into(), refused);
+    rpc::handle(&manager, "servers:remove", &json!(host.server_id)).await.unwrap();
+
+    let posts: Vec<String> = host
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request["method"] == "POST")
+        .map(|request| request["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(posts, ["/v1/team/leave", "/v1/auth/logout"]);
+    assert!(manager.find(&host.server_id).is_none());
+    manager.stop().await;
 }
