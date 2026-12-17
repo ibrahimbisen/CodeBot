@@ -18,7 +18,7 @@ export interface AllAccountsPort {
   leftover: Pick<CodeBotDesktopApi["leftover"], "overview">;
 }
 
-export type ServerGroupStatus = "loading" | "ready" | "failed" | "connecting" | "offline" | "incompatible";
+type ServerGroupStatus = "loading" | "ready" | "failed" | "connecting" | "offline" | "incompatible";
 
 export interface ServerGroup {
   id: string;

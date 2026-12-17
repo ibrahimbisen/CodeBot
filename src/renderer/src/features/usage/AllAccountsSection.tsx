@@ -57,7 +57,7 @@ export function AllAccountsList(props: { port: AllAccountsPort }) {
       })}
       actions={
         <IconButton
-          size="sm"
+          size="icon-sm"
           variant="ghost"
           label={t("usage.allAccounts.refresh")}
           disabled={all.reading()}
@@ -134,11 +134,11 @@ function ServerAccountsGroup(props: {
 function AccountEntry(props: { account: ListedAccount; now: number; alsoOn: string | null }) {
   const { t } = useText();
   const provider = () => agentProviderName(props.account.provider);
-  const badge = () => {
-    if (props.account.state === "signed-out") return "usage.allAccounts.signedOut";
+  const badge = (): string | null => {
+    if (props.account.state === "signed-out") return t("usage.allAccounts.signedOut");
     return props.account.state === "signed-in" || props.account.state === "failed"
-      ? "usage.allAccounts.signedIn"
-      : undefined;
+      ? t("usage.allAccounts.signedIn")
+      : null;
   };
   const age = (): string => {
     const readAt = props.account.readAt;
@@ -174,8 +174,8 @@ function AccountEntry(props: { account: ListedAccount; now: number; alsoOn: stri
         <span class="all-accounts-name">
           <span class="all-accounts-label">{props.account.name}</span>
           <Show when={badge()}>
-            {(key) => (
-              <Badge variant={props.account.state === "signed-out" ? "outline" : "success-light"}>{t(key())}</Badge>
+            {(label) => (
+              <Badge variant={props.account.state === "signed-out" ? "outline" : "success-light"}>{label()}</Badge>
             )}
           </Show>
         </span>

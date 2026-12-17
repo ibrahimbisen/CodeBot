@@ -22,7 +22,7 @@ import { withHostAccounts } from "../agents/host-provider-accounts";
 
 type UsageText = Pick<TextValue, "t" | "format">;
 
-export type ListedAccountState = "signed-in" | "signed-out" | "checking" | "failed" | "unchecked";
+type ListedAccountState = "signed-in" | "signed-out" | "checking" | "failed" | "unchecked";
 
 export interface ListedAccount {
   key: string;
