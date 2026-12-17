@@ -286,7 +286,7 @@ async fn stop_group(pid: Option<u32>, exited: watch::Receiver<bool>) {
     {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
         let taskkill = Path::new(&root).join("System32").join("taskkill.exe");
-        let _ = Command::new(taskkill).args(["/pid", &pid.to_string(), "/T", "/F"]).status().await;
+        let _ = Command::new(taskkill).args(["/pid", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).status().await;
         flagged(exited).await;
     }
 }

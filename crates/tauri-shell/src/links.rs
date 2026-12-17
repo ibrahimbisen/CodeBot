@@ -117,6 +117,7 @@ pub fn chosen_app(preference: &Value) -> Option<String> {
 /// `startProgram`: starts `program` on its own (no window of ours, no input or output). With `watch_exit` it waits
 /// up to 3 s: an exit with code 0 or a program that still runs is a success, another exit a failure.
 fn start_program(program: &str, args: &[String], watch_exit: bool, env: &[(&str, &str)]) -> Result<(), String> {
+    // No console flag: `detach` starts it without a console.
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     for (name, value) in env {

@@ -153,6 +153,7 @@ pub fn move_to_new_name() -> Option<String> {
         return Some(format!("The app keeps its old bundle name ({}): {error}", plan.bundle.display()));
     }
     use std::os::unix::process::CommandExt;
+    // No console flag: macOS only.
     let error = std::process::Command::new(&plan.executable)
         .args(std::env::args_os().skip(1))
         .env(RENAMED_FROM_ENV, &plan.bundle)

@@ -539,6 +539,7 @@ pub fn login_search_path() -> Vec<String> {
     let (shell, flags) = login_shell_command(cfg!(target_os = "linux"), std::env::var("SHELL").ok().as_deref());
     let mut command = Command::new(shell);
     command.args([flags, "printf %s \"$PATH\""]);
+    hide_window(&mut command);
     #[cfg(unix)]
     detach(&mut command);
     let shell_path = match output_within(command, LOGIN_SHELL_TIMEOUT, LOGIN_SHELL_MAX_OUTPUT, true) {

@@ -100,6 +100,7 @@ impl MacAutomation {
 
     /// `execFile(program, ["-e", script], { timeout })`: Ok when the program ran and exited with 0.
     async fn run(&self, script: &str) -> Result<(), Failure> {
+        // No console flag: macOS only.
         let mut command = tokio::process::Command::new(&self.program);
         command.arg("-e").arg(script).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // A cancelled request (the window went away) ends the prompt's process, as the TS abort signal does.

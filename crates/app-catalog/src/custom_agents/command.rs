@@ -96,7 +96,7 @@ fn is_absolute(folder: &str) -> bool {
 /// `windowsWhere(command)` and `pickWindowsExecutable(stdout, PATHEXT)`.
 #[cfg(windows)]
 fn where_exe(command: &str) -> Option<String> {
-    let output = std::process::Command::new("where.exe").arg(command).output().ok()?;
+    let output = codebot_bridge::process::hide_console(&mut std::process::Command::new("where.exe")).arg(command).output().ok()?;
     if !output.status.success() {
         return None;
     }

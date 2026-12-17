@@ -769,6 +769,7 @@ pub fn find_bubblewrap() -> Option<&'static str> {
     *FOUND.get_or_init(|| {
         ["/usr/bin/bwrap", "/usr/local/bin/bwrap", "/bin/bwrap"].into_iter().find(|candidate| {
             Path::new(candidate).exists()
+                // No console flag: Linux only.
                 && std::process::Command::new(candidate)
                     .args(["--ro-bind", "/", "/", "--", "true"])
                     .stdin(std::process::Stdio::null())

@@ -365,6 +365,7 @@ async fn run_in_login_shell(script: &str) -> Result<String, String> {
     // A process group exists only on Unix; Windows has no such call.
     #[cfg(unix)]
     login.process_group(0);
+    codebot_bridge::process::hide_console(login.as_std_mut());
     let mut child = login.spawn().map_err(|error| error.to_string())?;
     let mut stdout = child.stdout.take().ok_or("no output")?;
     let read = async {

@@ -46,7 +46,7 @@ fn symbol_fonts_command() -> (String, Vec<String>) {
 
 /// `execFile(command, args, { timeout, maxBuffer, windowsHide })`: the standard output, or the failure.
 pub fn run((command, args): (String, Vec<String>)) -> Result<String, String> {
-    let mut child = Command::new(&command)
+    let mut child = codebot_bridge::process::hide_console(&mut Command::new(&command))
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

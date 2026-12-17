@@ -446,7 +446,7 @@ async fn kill_tree(child: &mut Child, pid: Option<u32>) {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
         let taskkill = std::path::Path::new(&root).join("System32").join("taskkill.exe");
         // Exit code 128 means the process was already gone.
-        let _ = Command::new(taskkill).args(["/pid", &pid.to_string(), "/T", "/F"]).status().await;
+        let _ = Command::new(taskkill).args(["/pid", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).status().await;
     }
     let _ = child.start_kill();
 }

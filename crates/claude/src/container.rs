@@ -194,6 +194,7 @@ async fn run(plan: &ContainerPlan, args: &[String]) -> Result<String, String> {
         .envs(tool_environment(&plan.tool))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
+    codebot_bridge::process::hide_console(command.as_std_mut());
     let output = match tokio::time::timeout(RUN_TIMEOUT, command.output()).await {
         Err(_) => return Err(format!("{} did not answer in {} seconds", plan.tool, RUN_TIMEOUT.as_secs())),
         Ok(Err(error)) => return Err(format!("{} could not start: {error}", plan.tool)),

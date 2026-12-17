@@ -2,6 +2,10 @@
 //! Electron-preload shim forwards every `ipcRenderer.invoke(channel, ...args)` to. It forwards to the in-process codebot-core (explorer,
 //! catalog and os services); the rest of the app stays on the preview mock for now.
 #![allow(clippy::needless_pass_by_value)]
+// Windows: a release build is a window program, so the system opens no terminal window for it. A debug build keeps the
+// console for its log. Every console program that the app starts then needs `codebot_bridge::process::hide_console`
+// (or `CREATE_NO_WINDOW`), else it opens a terminal window of its own (`crates/bridge/tests/no_console_window.rs`).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
 use std::sync::OnceLock;

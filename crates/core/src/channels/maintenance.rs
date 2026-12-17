@@ -272,6 +272,7 @@ fn zip_folder(root: &Path, folder: &Path, archive: &Path) -> Result<(), String> 
         command = std::process::Command::new("zip");
         command.current_dir(root).args(["-q", "-r", "-X"]).arg(archive).arg(BACKUP_FOLDER);
     }
+    codebot_bridge::process::hide_console(&mut command);
     let output = command.stdin(std::process::Stdio::null()).output().map_err(|error| error.to_string())?;
     if output.status.success() { Ok(()) } else { Err(format!("The archive was not made ({}).", output.status)) }
 }

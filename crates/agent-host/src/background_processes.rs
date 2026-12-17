@@ -769,6 +769,7 @@ mod system {
     pub async fn exec_file(command: &str, args: &[String]) -> Result<String, CommandFailure> {
         let mut process = tokio::process::Command::new(command);
         process.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        codebot_bridge::process::hide_console(process.as_std_mut());
         if command == "ps" {
             process.env("LC_ALL", "C");
         }

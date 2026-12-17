@@ -231,6 +231,7 @@ fn write_public(directory: &Path, path: &Path, content: &[u8]) -> std::io::Resul
 /// Runs a program with a time limit; its standard output when it ended with success.
 fn run_with_timeout(program: &str, arguments: &[&str], limit: Duration) -> Option<String> {
     use std::io::Read as _;
+    // No console flag: Linux only.
     let mut child = std::process::Command::new(program)
         .args(arguments)
         .stdin(std::process::Stdio::null())

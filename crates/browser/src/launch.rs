@@ -184,6 +184,10 @@ pub async fn launch(exe: &Path, profile: &Path, o: &LaunchOpts) -> Res<Launched>
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0); // own group so the whole tree can be killed
+    // `chrome-headless-shell.exe` is a console program: without this it opens a terminal window (CREATE_NO_WINDOW). The
+    // windows of a normal Chrome stay visible: the flag is for consoles only.
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     let mut child = pipes.spawn(&mut cmd)?;
     // At once, so the processes Chrome starts while it comes up are in the job too (Windows).
     let tree = crate::jobobject::Tree::attach(&child);

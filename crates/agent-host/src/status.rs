@@ -415,6 +415,7 @@ pub fn platform_can_confine_processes() -> bool {
     *BUBBLEWRAP.get_or_init(|| {
         ["/usr/bin/bwrap", "/usr/local/bin/bwrap", "/bin/bwrap"].iter().any(|candidate| {
             std::path::Path::new(candidate).exists()
+                // No console flag: Linux only.
                 && std::process::Command::new(candidate)
                     .args(["--ro-bind", "/", "/", "--", "true"])
                     .stdin(std::process::Stdio::null())

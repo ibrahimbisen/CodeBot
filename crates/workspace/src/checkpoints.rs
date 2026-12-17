@@ -190,6 +190,7 @@ impl Checkpoints {
         for (key, value) in env {
             command.env(key, value);
         }
+        codebot_bridge::process::hide_console(&mut command);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

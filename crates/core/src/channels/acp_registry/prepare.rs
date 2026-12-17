@@ -66,7 +66,7 @@ fn stop_group(pid: u32, kill: bool) {
     #[cfg(windows)]
     {
         let _ = kill;
-        let _ = std::process::Command::new("taskkill")
+        let _ = codebot_bridge::process::hide_console(&mut std::process::Command::new("taskkill"))
             .args(["/T", "/F", "/PID", &pid.to_string()])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

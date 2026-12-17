@@ -545,6 +545,7 @@ async fn run_cli(args: &[String], cwd: Option<&Path>, timeout: Duration) -> Resu
         command.env(key, value);
     }
     command.env("CI", "1");
+    codebot_bridge::process::hide_console(command.as_std_mut());
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }

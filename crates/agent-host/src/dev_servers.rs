@@ -1156,9 +1156,11 @@ async fn process_started_near(pid: u32, started_at: u64) -> bool {
 }
 
 async fn run_probe(program: &str, args: &[&str]) -> Option<(Option<i32>, String)> {
+    let mut command = tokio::process::Command::new(program);
+    codebot_bridge::process::hide_console(command.as_std_mut());
     let output = tokio::time::timeout(
         PROBE_TIMEOUT,
-        tokio::process::Command::new(program)
+        command
             .args(args)
             .env("LC_ALL", "C")
             .stdin(Stdio::null())

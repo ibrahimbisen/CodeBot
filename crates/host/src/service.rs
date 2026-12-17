@@ -1991,6 +1991,7 @@ mod tests {
 /// The name of this computer as the user sees it (macOS: the Computer Name of the Sharing settings).
 fn computer_name() -> Option<String> {
     let run = |program: &str, args: &[&str]| {
+        // No console flag: Windows reads a variable instead.
         let output = std::process::Command::new(program).args(args).output().ok()?;
         if !output.status.success() {
             return None;

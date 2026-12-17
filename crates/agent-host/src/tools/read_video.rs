@@ -406,6 +406,7 @@ impl Reader {
                 .current_dir(&directory)
                 .stdin(std::process::Stdio::null())
                 .kill_on_drop(true);
+            codebot_bridge::process::hide_console(command.as_std_mut());
             if let Some(path) = &path {
                 command.env("PATH", path);
             }
@@ -562,7 +563,9 @@ fn read_captions(directory: &Path, automatic: bool) -> Option<(Vec<(f64, String)
 /// The length of the video by `ffprobe`, next to `ffmpeg`.
 async fn probe_duration(ffmpeg: &Path, file: &Path) -> Option<f64> {
     let ffprobe = ffmpeg.with_file_name("ffprobe");
-    let output = Command::new(ffprobe)
+    let mut command = Command::new(ffprobe);
+    codebot_bridge::process::hide_console(command.as_std_mut());
+    let output = command
         .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"])
         .arg(file)
         .stdin(std::process::Stdio::null())
@@ -591,7 +594,9 @@ async fn decode_frames(file: &Path, frame_count: u32, known_duration: Option<f64
         let scale = format!("scale=w='min({FRAME_LONG_SIDE},iw)':h='min({FRAME_LONG_SIDE},ih)':force_original_aspect_ratio=decrease");
         let mut frames = Vec::new();
         for time in times {
-            let output = Command::new(&ffmpeg)
+            let mut command = Command::new(&ffmpeg);
+            codebot_bridge::process::hide_console(command.as_std_mut());
+            let output = command
                 .args(["-nostdin", "-loglevel", "error", "-ss", &format!("{time:.3}"), "-i"])
                 .arg(file)
                 .args(["-frames:v", "1", "-vf", &scale, "-q:v", "4", "-f", "image2", "-c:v", "mjpeg", "pipe:1"])

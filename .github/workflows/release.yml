@@ -801,6 +801,9 @@ jobs:
           # --features updater: without it the in-app updater is compiled out ("Updates unavailable").
           node ../../tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js build "${configs[@]}" --features updater --bundles nsis
 
+      - name: Check that the app opens no terminal window
+        run: bash scripts/release/check-windows-subsystem.sh target/release/codebot-tauri-shell.exe
+
       - name: Package the update files
         env:
           CODEBOT_UPDATER_PUBKEY: ${{ vars.CODEBOT_UPDATER_PUBKEY }}

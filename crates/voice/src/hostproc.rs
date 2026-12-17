@@ -142,6 +142,7 @@ impl HostClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        codebot_bridge::process::hide_console(command.as_std_mut());
         let Ok(mut child) = command.spawn() else { return false };
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.start_kill();

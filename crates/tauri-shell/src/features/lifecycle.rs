@@ -490,6 +490,7 @@ fn relaunch_command_after(pid: u32, program: &std::path::Path, line: &[std::ffi:
     #[cfg(not(unix))]
     let mut command = {
         let _ = (pid, program);
+        // No console flag: it is this app, a window program.
         let mut command = std::process::Command::new(&line[0]);
         command.args(&line[1..]);
         command

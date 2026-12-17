@@ -397,6 +397,7 @@ pub fn detect_system_version() -> String {
     if !cfg!(target_os = "macos") {
         return String::new();
     }
+    // No console flag: macOS only.
     std::process::Command::new("sw_vers").arg("-productVersion").output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).map(|s| s.trim().to_string()).unwrap_or_default()
 }
 

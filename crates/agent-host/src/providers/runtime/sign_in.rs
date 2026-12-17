@@ -215,7 +215,9 @@ async fn signal_group(leader: u32, signal: &str) {
 
 #[cfg(not(unix))]
 async fn signal_group(leader: u32, _signal: &str) {
-    let _ = tokio::process::Command::new("taskkill")
+    let mut command = tokio::process::Command::new("taskkill");
+    codebot_bridge::process::hide_console(command.as_std_mut());
+    let _ = command
         .args(["/pid".to_string(), leader.to_string(), "/t".into(), "/f".into()])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -673,6 +675,7 @@ async fn kimi_login_args(cli: &CliInfo, env: &[(String, String)], code: bool, re
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    codebot_bridge::process::hide_console(command.as_std_mut());
     let probe = tokio::time::timeout(Duration::from_secs(10), command.output()).await;
     let help = match probe {
         Ok(Ok(output)) => {

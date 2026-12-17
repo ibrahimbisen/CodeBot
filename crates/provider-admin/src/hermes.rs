@@ -352,6 +352,7 @@ fn signal_group(pid: Option<u32>, kill: bool) {
 /// `runStage(script, stage)`: one stage in its own process group. The group is ended (`SIGTERM`, `SIGKILL` two
 /// seconds later) when the run is cancelled or after 20 minutes.
 async fn run_stage(script: &Path, stage: &str, home: &Path, cancel: &CancellationToken) -> Result<()> {
+    // No console flag: macOS and Linux only (`supported`).
     let mut command = tokio::process::Command::new("bash");
     command
         .arg(script)

@@ -267,6 +267,7 @@ async fn start(input: &SpawnInput) -> Result<Started> {
     if input.control_fd != 0 {
         return Err(Error::InvalidParams("Control lines go to descriptor 3 on Windows only; here they go to stdin.".into()));
     }
+    // No console flag: not compiled on Windows.
     let mut command = tokio::process::Command::new(&input.executable);
     command.args(&input.args).env_clear().envs(&input.env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     if let Some(cwd) = &input.cwd {

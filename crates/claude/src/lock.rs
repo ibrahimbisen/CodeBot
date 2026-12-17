@@ -270,7 +270,7 @@ fn windows_shell_folders(facts: &Facts<'_>) -> Vec<String> {
         return vec![];
     }
     let root = facts.var("SystemRoot").unwrap_or("C:\\Windows");
-    let Ok(output) = std::process::Command::new(format!("{root}\\System32\\reg.exe"))
+    let Ok(output) = codebot_bridge::process::hide_console(&mut std::process::Command::new(format!("{root}\\System32\\reg.exe")))
         .args(["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders"])
         .output()
     else {

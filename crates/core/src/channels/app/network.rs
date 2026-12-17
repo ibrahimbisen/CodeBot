@@ -28,7 +28,9 @@ pub fn tailscale_connected() -> bool {
         &[("/sbin/ifconfig", &["-a"]), ("ifconfig", &["-a"]), ("ip", &["-6", "addr"])]
     };
     listings.iter().find_map(|(command, args)| {
-        let output = std::process::Command::new(command).args(*args).stdin(std::process::Stdio::null()).output().ok()?;
+        let mut listing = std::process::Command::new(command);
+        codebot_bridge::process::hide_console(&mut listing);
+        let output = listing.args(*args).stdin(std::process::Stdio::null()).output().ok()?;
         output.status.success().then(|| has_tailnet_address(&String::from_utf8_lossy(&output.stdout)))
     }) == Some(true)
 }
