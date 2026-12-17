@@ -306,8 +306,152 @@
   -webkit-line-clamp: 3;
 }
 
-.island-board-attention-head[data-open="true"][data-mode="question"] .island-board-text {
+.island-board-attention-head[data-open="true"][data-mode="question"] .island-board-summary,
+.island-board-attention-head[data-open="true"][data-mode="question"]
+  .island-board-text:not(:has(.island-board-project)) {
   display: none;
+}
+
+.island-board-project {
+  color: var(--codebot-text-secondary);
+}
+
+.island-board-project:not(:last-child)::after {
+  content: " · ";
+}
+
+.island-board-attention-head[data-open="true"][data-mode="question"] .island-board-project::after {
+  content: none;
+}
+
+.island-server {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 168px;
+  align-items: center;
+  gap: var(--codebot-space-1);
+  border-radius: var(--codebot-radius-pill);
+  background: var(--codebot-hover);
+  padding-inline: var(--codebot-space-1) var(--codebot-space-1-5);
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-sm);
+  font-weight: var(--codebot-weight-semibold);
+  line-height: 18px;
+}
+
+.island-server-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-server .server-settings-plush,
+.island-server-mark .server-settings-plush {
+  --server-plush-logo-size: 14px;
+}
+
+.island-server .server-settings-logo,
+.island-server-mark .server-settings-logo {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--codebot-radius-xs);
+}
+
+.island-server .server-settings-logo img,
+.island-server-mark .server-settings-logo img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.island-server-mark {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  transition: opacity var(--codebot-duration-fast) var(--codebot-ease-out);
+}
+
+.dynamic-island[data-layout-state="expanded"] .island-server-mark {
+  opacity: 0;
+}
+
+.island-server-mark .server-settings-plush {
+  --server-plush-logo-size: 12px;
+}
+
+.island-server-mark .server-settings-logo {
+  width: 12px;
+  height: 12px;
+}
+
+.island-server-destination {
+  width: 0;
+  min-width: 0;
+  flex: 1 1 0;
+  align-self: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dynamic-island-surface-actions:has(> .island-server-destination[data-own-line]) {
+  flex-wrap: wrap;
+}
+
+.island-server-destination[data-own-line] {
+  width: 100%;
+  flex: 1 0 100%;
+}
+
+.island-server-waiting {
+  display: flex;
+  min-width: 0;
+  margin-inline-start: auto;
+  align-items: center;
+  gap: var(--codebot-space-1);
+}
+
+.island-server-waiting .island-server {
+  flex: 0 1 auto;
+  background: transparent;
+  font-weight: var(--codebot-weight-medium);
+}
+
+.ui-button.island-board-row[data-server="true"] {
+  grid-template-columns: var(--island-board-avatar) auto auto auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "avatar server name mark . time"
+    ". text text text text text";
+  row-gap: 0;
+}
+
+.island-board-row[data-server="true"] .island-board-avatar {
+  grid-area: avatar;
+}
+
+.island-board-row[data-server="true"] .island-server {
+  grid-area: server;
+}
+
+.island-board-row[data-server="true"] .island-board-name {
+  grid-area: name;
+}
+
+.island-board-row[data-server="true"] .island-board-tag,
+.island-board-row[data-server="true"] .island-board-counts {
+  grid-area: mark;
+}
+
+.island-board-row[data-server="true"] .island-board-time {
+  grid-area: time;
+}
+
+.island-board-row[data-server="true"] .island-board-text {
+  grid-area: text;
 }
 
 .island-board-item[data-open="true"] {
@@ -380,6 +524,10 @@
   transition: opacity var(--codebot-duration-fast) var(--codebot-ease-out);
 }
 
+.island-board-row[data-server="true"] + .island-board-stop {
+  top: 15px;
+}
+
 .island-board-working:hover .island-board-stop,
 .island-board-working:focus-within .island-board-stop {
   opacity: 1;
@@ -406,6 +554,11 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.island-board-finished[data-server="true"] {
+  align-items: flex-start;
+  white-space: normal;
 }
 
 .island-board-finished svg {

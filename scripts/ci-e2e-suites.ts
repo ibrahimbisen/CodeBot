@@ -299,6 +299,7 @@ const STORYBOOK_SCRIPTS: CiE2eEntry[] = [
   "side-panel-joined-server-e2e",
   "explorer-drafts-e2e",
   "schedule-view-buttons-e2e",
+  "dynamic-island-servers-e2e",
 ].map((script) => ({ name: script, command: [`scripts/${script}.ts`, STORYBOOK] }));
 
 const STORYBOOK_PACKAGE_TESTS: CiE2eEntry[] = ["reply-quote"].map((key) => ({

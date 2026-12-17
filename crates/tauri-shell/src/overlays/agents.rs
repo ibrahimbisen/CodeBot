@@ -183,6 +183,31 @@ mod tests {
     }
 
     #[test]
+    fn the_same_request_of_two_servers_goes_to_the_server_of_the_answer() {
+        let answer = |server: &str, kind: &str| {
+            island(json!({
+                "type": kind, "serverId": server, "agentId": "developer", "requestId": 1,
+                "answers": { "q": [server] }, "decision": "accept"
+            }))
+        };
+        for kind in ["answer-prompt", "respond-approval"] {
+            let (home, studio) = (answer("local", kind), answer("s2", kind));
+            assert_ne!(home.critical_key(), studio.critical_key());
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let service = Fake { methods: vec![island_call(&home).channel], calls: Arc::clone(&calls), answer: Ok(Value::Null) };
+            for action in [&studio, &home] {
+                block_on(run(Some(&service), island_call(action))).expect("answered");
+            }
+            let servers: Vec<Value> = calls.lock().unwrap().iter().map(|(_, params)| params["serverId"].clone()).collect();
+            assert_eq!(servers, [json!("s2"), json!("local")]);
+            assert_eq!(calls.lock().unwrap()[0].1["payload"]["requestId"], 1);
+            if kind == "answer-prompt" {
+                assert_eq!(calls.lock().unwrap()[0].1["payload"]["answers"], json!({ "q": ["s2"] }));
+            }
+        }
+    }
+
+    #[test]
     fn dock_sends_go_to_a_task_a_thread_a_channel_or_the_agent() {
         let start = dock(json!({
             "type": "start-thread", "serverId": "local", "agentId": "a1", "text": "go", "clientMessageId": "c1"

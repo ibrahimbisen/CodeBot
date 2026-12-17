@@ -54,6 +54,7 @@ import { ArrowUp, Check, ExternalLink, MessageCircle, MessageCircleQuestionMark,
 import { Spinner } from "../../surface";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import { StopIcon } from "../conversation/ConversationIcons";
+import { ServerLogo } from "../servers/ServerLogo";
 import { sidebarMessageTime } from "../sidebar/sidebar-filtering";
 import {
   animateModeLayers,
@@ -71,6 +72,7 @@ import {
 } from "./codebot-dynamic-island-motion";
 import {
   ISLAND_BOARD_STACK_LIMIT,
+  type IslandBoardAgent,
   type IslandBoardFocus,
   IslandBoardPanel,
   IslandBoardStack,
@@ -81,6 +83,7 @@ import {
   islandPlainText,
 } from "./IslandBoard";
 import { IslandQuestionForm } from "./IslandQuestionForm";
+import { type IslandServerLabel, islandLabelWithServers, islandRequest, islandServerLabels } from "./IslandServer";
 import { playIdleGreetingMotion } from "./idle-greeting-motion";
 
 export interface CodeBotDynamicIslandProps {
@@ -306,7 +309,9 @@ function compactStatusGeometry(
       ? BOARD_COMPACT_MORE_GAP +
         measureCompactText(t("island.board.more", { number: stack.length - ISLAND_BOARD_STACK_LIMIT }), 600)
       : 0;
-  const measuredNameWidth = agent ? measureCompactText(agent.name, 600) : 0;
+  const measuredNameWidth = agent
+    ? measureCompactText(compactRequestServer(presentation)?.compactName ?? agent.name, 600)
+    : 0;
   const notchNameWidth = Math.min(STATUS_COMPACT_NAME_MAX_WIDTH.notch, Math.ceil(measuredNameWidth));
   const islandNameWidth = Math.min(STATUS_COMPACT_NAME_MAX_WIDTH.island, Math.ceil(measuredNameWidth));
   const workingAvatarStackWidth = Math.ceil(
@@ -362,9 +367,14 @@ function shownBoard(presentation: DynamicIslandPresentation): DynamicIslandBoard
   return presentation.mode !== "idle" && islandBoardIsBusy(presentation.board) ? presentation.board : undefined;
 }
 
-function boardStack(presentation: DynamicIslandPresentation): DynamicIslandAgentIdentity[] | undefined {
+function compactRequestServer(presentation: DynamicIslandPresentation): IslandServerLabel | undefined {
+  const request = islandRequest(presentation);
+  return request && islandServerLabels(presentation).forRequest(request.serverId);
+}
+
+function boardStack(presentation: DynamicIslandPresentation): IslandBoardAgent[] | undefined {
   const board = shownBoard(presentation);
-  if (!board) return undefined;
+  if (!board || compactRequestServer(presentation)) return undefined;
   const agents = islandBoardAgents(board);
   return agents.length > 1 ? agents : undefined;
 }
@@ -451,7 +461,7 @@ function measureCompactText(text: string, weight: number): number {
 }
 
 export function CodeBotDynamicIsland(props: CodeBotDynamicIslandProps): JSX.Element {
-  const { t } = useText();
+  const { t, format } = useText();
   const initialPresentation = untrack(() => props.presentation);
   const [visiblePresentation, setVisiblePresentation] = createSignal(initialPresentation);
   const config = () => CODEBOT_ISLAND_MODE_CONFIG[visiblePresentation().mode];
@@ -511,6 +521,8 @@ export function CodeBotDynamicIsland(props: CodeBotDynamicIslandProps): JSX.Elem
     if (percent === DEFAULT_DYNAMIC_ISLAND_PREFERENCE.heightPercent) return undefined;
     return dynamicIslandCompactHeight(props.displayMode === "island" ? undefined : props.notchSize?.height, percent);
   };
+  const islandLabel = () => islandLabelWithServers(t(config().label), visiblePresentation(), t, format);
+  const servers = createMemo(() => islandServerLabels(visiblePresentation()));
   const boardShown = () => shownBoard(visiblePresentation()) !== undefined;
   const sharedLeading = createMemo(() => {
     if (boardShown()) return undefined;
@@ -646,9 +658,7 @@ export function CodeBotDynamicIsland(props: CodeBotDynamicIslandProps): JSX.Elem
       <AmbientMotion when={ambientMotion()}>
         <DynamicIsland
           label={
-            props.displayMode === "island"
-              ? t("island.label.externalDisplay", { label: t(config().label) })
-              : t(config().label)
+            props.displayMode === "island" ? t("island.label.externalDisplay", { label: islandLabel() }) : islandLabel()
           }
           ariaLive={config().ariaLive}
           state={props.state}
@@ -742,11 +752,13 @@ export function CodeBotDynamicIsland(props: CodeBotDynamicIslandProps): JSX.Elem
                 <IslandBoardPanel
                   board={board()}
                   focus={props.focus ?? "overview"}
+                  servers={servers()}
                   inlineReply={props.inlineReply}
                   onAction={props.onAction}
                   renderRequest={(entry) => (
                     <BoardRequest
                       entry={entry}
+                      server={servers().forRequest(entry.serverId)}
                       inlineReply={props.inlineReply}
                       actionError={props.actionError}
                       onAction={props.onAction}
@@ -865,7 +877,13 @@ function CompactLeading(props: {
           </span>
         </Match>
         <Match when={statusAgent()}>
-          {(agent) => <CompactAgentIdentity agent={agent()} displayMode={props.displayMode} />}
+          {(agent) => (
+            <CompactAgentIdentity
+              agent={agent()}
+              server={compactRequestServer(props.presentation)}
+              displayMode={props.displayMode}
+            />
+          )}
         </Match>
       </Switch>
     </span>
@@ -890,6 +908,7 @@ function CompactTrailing(props: { presentation: DynamicIslandPresentation; hover
 
 function CompactAgentIdentity(props: {
   agent: DynamicIslandAgentIdentity;
+  server?: IslandServerLabel | undefined;
   displayMode?: "notch" | "island" | undefined;
   working?: boolean;
 }): JSX.Element {
@@ -899,7 +918,14 @@ function CompactAgentIdentity(props: {
       data-island-spatial-anchor="center"
     >
       <IslandAvatar agent={props.agent} working={props.working} />
-      <CompactAgentName name={props.agent.name} displayMode={props.displayMode} />
+      <Show when={props.server}>
+        {(server) => (
+          <span class="island-server-mark" data-island-motion-content>
+            <ServerLogo serverId={server().id} url={server().logoUrl} appearance={server().appearance} />
+          </span>
+        )}
+      </Show>
+      <CompactAgentName name={props.server?.compactName ?? props.agent.name} displayMode={props.displayMode} />
     </span>
   );
 }
@@ -1340,6 +1366,7 @@ export function ApprovalContent(props: {
   item: DynamicIslandApprovalItem;
   serverId: string;
   remainingCount: number;
+  server?: IslandServerLabel | undefined;
   allowDesktopReview?: boolean;
   bare?: boolean;
   actionError?: UserErrorDetails | undefined;
@@ -1394,6 +1421,13 @@ export function ApprovalContent(props: {
       </IslandContentSwap>
       <div class="dynamic-island-surface-actions" data-island-motion-content>
         <IslandActionError message={props.actionError} />
+        <Show when={!props.actionError && props.server}>
+          {(server) => (
+            <small class="dynamic-island-surface-more island-server-destination" data-own-line>
+              {t("island.server.decisionGoesTo", { server: server().name })}
+            </small>
+          )}
+        </Show>
         <Show when={props.allowDesktopReview !== false}>
           <Button size="sm" variant="ghost" onClick={openInCodeBot}>
             {t("island.action.reviewInCodeBot")}
@@ -1419,6 +1453,7 @@ function QuestionContent(props: {
   item: DynamicIslandPromptItem;
   serverId: string;
   remainingCount: number;
+  server?: IslandServerLabel | undefined;
   bare?: boolean;
   inlineReply?: boolean | undefined;
   actionError?: UserErrorDetails | undefined;
@@ -1472,6 +1507,13 @@ function QuestionContent(props: {
       </Show>
       <div class="dynamic-island-surface-actions dynamic-island-surface-question-actions" data-island-motion-content>
         <IslandActionError message={props.actionError} />
+        <Show when={!props.actionError && props.server}>
+          {(server) => (
+            <small class="dynamic-island-surface-more island-server-destination">
+              {t("island.server.answerGoesTo", { server: server().shortName })}
+            </small>
+          )}
+        </Show>
         <Show when={!props.actionError && props.remainingCount > 0}>
           <small class="dynamic-island-surface-more">{t("island.moreRequests", { count: props.remainingCount })}</small>
         </Show>
@@ -1490,6 +1532,7 @@ function QuestionContent(props: {
 
 function BoardRequest(props: {
   entry: DynamicIslandAttentionEntry;
+  server: IslandServerLabel | undefined;
   inlineReply?: boolean | undefined;
   actionError?: UserErrorDetails | undefined;
   onAction: (action: DynamicIslandAction) => Promise<boolean> | undefined;
@@ -1504,6 +1547,7 @@ function BoardRequest(props: {
             bare
             item={item()}
             serverId={props.entry.serverId}
+            server={props.server}
             remainingCount={0}
             inlineReply={props.inlineReply}
             actionError={props.actionError}
@@ -1519,6 +1563,7 @@ function BoardRequest(props: {
             bare
             item={item()}
             serverId={props.entry.serverId}
+            server={props.server}
             remainingCount={0}
             actionError={props.actionError}
             onAction={props.onAction}
@@ -1786,7 +1831,7 @@ function compactStatusAgent(presentation: DynamicIslandPresentation): DynamicIsl
   if (presentation.mode === "working")
     return presentation.working.length === 1 ? presentation.working[0]?.agent : undefined;
   if (presentation.mode === "message") return presentation.message.agent;
-  return presentation.item.agent;
+  return (islandRequest(presentation) ?? presentation).item.agent;
 }
 
 function statusMode(mode: DynamicIslandPresentation["mode"]): StatusMode | undefined {
