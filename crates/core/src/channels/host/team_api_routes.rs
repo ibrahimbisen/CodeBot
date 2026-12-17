@@ -427,6 +427,34 @@ impl TeamAppCalls for AppCalls {
         crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
     }
 
+    fn workspace_file<'a>(
+        &'a self,
+        agent_id: &'a str,
+        path: &'a str,
+        exact_path: bool,
+    ) -> BoxFuture<'a, Result<std::path::PathBuf, ServiceFailure>> {
+        Box::pin(async move {
+            let agents = self.context.services.agents();
+            let not_file = codebot_host::texts::text("error.backend.workspacePathNotFile");
+            let file = agents.resolve_local_workspace_file(agent_id, path, exact_path).await.map_err(|error| {
+                if error.message == not_file { ServiceFailure::Conflict(error.message) } else { ServiceFailure::Failed(error.message) }
+            })?;
+            let agents_folder = agents.shared_root().await.ok().and_then(|root| root.parent().map(std::path::Path::to_path_buf));
+            let (user_data, agent_id) = (self.context.user_data.clone(), agent_id.to_owned());
+            tokio::task::spawn_blocking(move || {
+                let mut folders =
+                    crate::app_config::load_agent_folders(&user_data.join("codebot.db")).map_err(|error| error.to_string())?;
+                let folders = folders.remove(&agent_id).unwrap_or_default();
+                let path = file["path"].as_str().unwrap_or_default();
+                super::workspace_file::readable_file(&folders, &user_data, agents_folder.as_deref(), path)
+                    .map_err(|error| codebot_bridge::protocol::RpcError::from(error).message)
+            })
+            .await
+            .map_err(|error| ServiceFailure::Failed(error.to_string()))?
+            .map_err(ServiceFailure::Failed)
+        })
+    }
+
     fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>> {
         Box::pin(async move {
             let shared = self.context.services.agents().shared_root().await.ok()?;
@@ -1015,6 +1043,15 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 .await
                 .map_err(|error| ServiceFailure::Failed(error.message))?;
             Ok(codebot_host::api_routes::agents::AttachmentOwners { agents, channels })
+        })
+    }
+
+    fn preview_image(&self, path: String, mime_type: String) -> BoxFuture<'_, Option<(Vec<u8>, String)>> {
+        static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        Box::pin(async move {
+            let _slot = SLOTS.acquire().await.ok()?;
+            let read = move || codebot_agent_host::attachment_previews::preview(std::path::Path::new(&path), &mime_type);
+            tokio::task::spawn_blocking(read).await.ok()?
         })
     }
 

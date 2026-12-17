@@ -24,6 +24,7 @@ pub mod slash_sessions;
 pub mod codex_commands;
 pub mod session_settings;
 pub mod agent_thread;
+pub mod attachment_previews;
 pub mod attention;
 pub mod background_processes;
 pub mod channels;

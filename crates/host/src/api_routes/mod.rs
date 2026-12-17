@@ -28,6 +28,7 @@ pub mod channels;
 pub mod chat_extras;
 pub mod client_browser;
 pub mod chat_more;
+pub mod files;
 pub mod folders;
 pub mod hidden_view;
 pub mod host_borrow;
@@ -46,6 +47,7 @@ pub mod provider_accounts;
 pub mod provider_settings;
 pub mod push;
 pub mod providers;
+pub mod routines;
 pub mod sign_in_relay;
 pub mod slash_commands;
 pub mod threads;
@@ -439,6 +441,7 @@ impl RouteServices {
             served.extend(host_update::capabilities(update.as_ref()).into_iter().map(str::to_string));
         }
         if self.chat_agents.get().is_some() {
+            served.insert(files::ATTACHMENT_PREVIEW_CAPABILITY.to_string());
             served.extend(agents::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.extend(channels::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.insert(member_prefs::FOLDERS_CAPABILITY.to_string());
@@ -452,6 +455,9 @@ impl RouteServices {
             }
             if app.has("agent:admin:list-skills") {
                 served.insert(admin_tools::SKILLS_CAPABILITY.to_string());
+                if app.has(admin_tools::READ_GITHUB_SKILLS) {
+                    served.insert(admin_tools::GITHUB_SKILLS_CAPABILITY.to_string());
+                }
             }
             if app.has("servers:mcp:list") {
                 served.insert(admin_tools::MCP_CAPABILITY.to_string());
@@ -486,6 +492,10 @@ impl RouteServices {
             }
             served.extend(agent_settings::served(app.as_ref()).into_iter().map(str::to_string));
             served.extend(chat_extras::app_capabilities(app.as_ref()).into_iter().map(str::to_string));
+            if app.has(files::LIST_WORKSPACE_DIRECTORY) {
+                served.insert(files::WORKSPACE_DIRECTORY_CAPABILITY.to_string());
+            }
+            served.extend(routines::served(app.as_ref()).into_iter().map(str::to_string));
         }
         if self.providers.get().is_some() {
             served.extend(providers::CAPABILITIES.iter().map(|name| (*name).to_string()));
@@ -717,7 +727,22 @@ impl RouteServices {
         if let Some(answer) = agent_settings::route_agent_settings(request, app, view).await? {
             return Ok(Some(answer));
         }
+        if let Some(answer) = admin_tools::route_github_skills(request, app).await? {
+            return Ok(Some(answer));
+        }
         if let Some(answer) = admin_tools::route_skills(request, app, view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = files::route_workspace_directory(request, app, view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = files::route_workspace_file(request, app, view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = files::route_attachment_preview(request, self.chat_agents.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = routines::route_routines(request, app, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = member_prefs::route_sidebar_folders(request, self.chat_agents.get(), view).await? {

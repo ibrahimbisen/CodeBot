@@ -36,7 +36,8 @@ fn agent(id: &str) -> Value {
     })
 }
 
-/// A member has `chat` on `open` and on the archived `quiet`, `view` on `seen`, and nothing on `secret`.
+/// A member has `chat` on `open` and on the archived `quiet`, `view` on `seen`, `manage` on `own`, and nothing on
+/// `secret`.
 struct Levels;
 
 #[async_trait]
@@ -44,15 +45,17 @@ impl TeamAgents for Levels {
     async fn list_agents(&self) -> Vec<Value> {
         let mut quiet = agent("quiet");
         quiet["hiddenAt"] = json!("2026-11-02T10:00:00.000Z");
-        vec![agent("open"), quiet, agent("seen"), agent("secret")]
+        vec![agent("open"), quiet, agent("seen"), agent("secret"), agent("own")]
     }
     fn has_access(&self) -> bool {
         true
     }
-    fn level(&self, _: &str, _: &str, agent_id: &str) -> String {
+    fn level(&self, _: &str, role: &str, agent_id: &str) -> String {
         match agent_id {
+            _ if role == "owner" => "manage",
             "secret" => "none",
             "seen" => "view",
+            "own" => "manage",
             _ => "chat",
         }
         .into()
@@ -70,6 +73,12 @@ impl TeamAgentApi for Chat {
                 "agentId": "open", "threadId": null, "activeTurnId": null, "revision": 0, "messages": [], "references": {},
                 "pageInfo": { "hasOlder": false, "olderCursor": null }
             }),
+            "agent:list-installed-skills" => {
+                let skill = |id: &str| json!({ "id": id, "slug": id, "name": id, "description": "d", "source": "folder" });
+                let mut broken = skill("broken");
+                broken["problem"] = json!("SKILL.md could not be read.");
+                json!([skill("works"), broken])
+            }
             "agent:send-message" => json!({ "messageId": "m-1", "deliveries": [] }),
             _ => Value::Null,
         };
@@ -78,8 +87,10 @@ impl TeamAgentApi for Chat {
     fn call_as<'a>(&'a self, channel: &'a str, payload: Value, _: &'a Caller) -> Answer<'a, Value> {
         self.call(channel, payload)
     }
-    fn channels<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> Answer<'a, Value> {
-        Box::pin(async { Ok(Value::Null) })
+    /// The channel `c-1` has only the agent `secret`; every other one has `open`.
+    fn channels<'a>(&'a self, op: &'a str, id: Value, _: &'a Caller) -> Answer<'a, Value> {
+        let channel = if op == "get" { json!({ "id": id, "members": [{ "agentId": if id == "c-1" { "secret" } else { "open" } }] }) } else { Value::Null };
+        Box::pin(async move { Ok(channel) })
     }
     fn agent_for_request(&self, id: Value) -> BoxFuture<'_, Option<String>> {
         Box::pin(async move { id.as_str().map(str::to_owned) })
@@ -96,24 +107,129 @@ impl TeamAgentApi for Chat {
     fn resolve_avatar(&self, _: String) -> BoxFuture<'_, Option<Value>> {
         Box::pin(async { None })
     }
-    fn resolve_attachment(&self, _: String) -> Answer<'_, Option<Value>> {
-        Box::pin(async { Ok(None) })
+    fn resolve_attachment(&self, id: String) -> Answer<'_, Option<Value>> {
+        let file = |mime: &str| Some(json!({ "path": "/w/file", "mimeType": mime, "name": "file" }));
+        let found = match id.as_str() {
+            "photo" => file("image/png"),
+            "notes" => file("text/plain"),
+            _ => None,
+        };
+        Box::pin(async move { Ok(found) })
+    }
+    fn preview_image(&self, path: String, _: String) -> BoxFuture<'_, Option<(Vec<u8>, String)>> {
+        self.0.lock().unwrap().push(("preview".into(), json!(path)));
+        Box::pin(async { Some((b"\"small\"".to_vec(), "image/jpeg".to_owned())) })
     }
     fn accept_with_phone(&self, _: Value, _: bool, _: Value) -> Answer<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 }
 
-struct App(Calls);
+/// The app channels of this computer that the routes of these tests need, besides the MCP servers.
+const APP_CHANNELS: &[&str] = &[
+    "agent:admin:list-skills",
+    "agent:admin:install-skill",
+    "agent:admin:read-github-skills",
+    "agent:automation-run-command",
+    "agent:list-workspace-directory",
+    "agent:list-routines",
+    "agent:create-routine",
+    "agent:update-routine",
+    "agent:channel-routines:list",
+    "agent:channel-routines:create",
+    "agent:channel-routines:update",
+    "events:get-status",
+    "events:list-routines",
+    "events:save-routine",
+    "events:delete-routine",
+    "events:test-routine",
+    "events:rotate-secret",
+    "events:set-secret",
+    "events:give-secret-to-agent",
+    "events:send-test-event",
+    "events:list-activity",
+];
+
+const AT: &str = "2026-12-01T10:00:00.000Z";
+
+/// A routine as the routine channels give it.
+fn routine(id: &str, schedule: Value) -> Value {
+    json!({
+        "id": id, "agentId": "open", "name": id, "instruction": "Do it.", "active": true, "timezone": "UTC",
+        "trigger": { "id": "t", "routineId": id, "schedule": schedule, "nextRunAt": AT, "createdAt": AT, "updatedAt": AT },
+        "limitPolicy": "wait", "missedPolicy": "skip", "runIn": "chat", "createdAt": AT, "updatedAt": AT
+    })
+}
+
+/// The same routine as the event channels give it.
+fn event_routine(id: &str, trigger: Value) -> Value {
+    json!({
+        "id": id, "owner": { "kind": "agent", "id": "open" }, "name": id, "instruction": "Do it.", "active": true,
+        "timezone": "UTC", "trigger": trigger, "limitPolicy": "wait", "missedPolicy": "skip", "createdAt": AT, "updatedAt": AT
+    })
+}
+
+fn hook(id: &str) -> Value {
+    event_routine(id, json!({ "kind": "webhook", "url": "https://hooks.example.test/1", "eventType": "order", "filters": [] }))
+}
+
+fn hourly() -> Value {
+    json!({ "kind": "hourly", "minute": 5 })
+}
+
+fn once() -> Value {
+    json!({ "kind": "once", "date": "2030-01-02", "time": "09:00" })
+}
+
+/// A paused hourly routine, a webhook routine and a routine that runs once.
+fn event_routines() -> Value {
+    let mut paused = event_routine("daily", json!({ "kind": "schedule", "schedule": hourly() }));
+    paused["active"] = json!(false);
+    paused["pausedByRun"] = json!({ "scheduledFor": AT });
+    json!([paused, hook("hook"), event_routine("later", json!({ "kind": "schedule", "schedule": once() }))])
+}
+
+/// `page.html` of each agent is the file of the second field; every other path is refused.
+struct App(Calls, std::path::PathBuf);
 
 impl TeamAppCalls for App {
     fn call<'a>(&'a self, channel: &'a str, payload: Value) -> Answer<'a, Value> {
         self.0.lock().unwrap().push((channel.into(), payload));
-        let answer = if channel == "servers:mcp:list" { json!([]) } else { json!({}) };
+        let answer = match channel {
+            "servers:mcp:list" => json!([]),
+            "agent:admin:read-github-skills" => json!({
+                "owner": "studio", "repo": "skills", "commit": "a".repeat(40), "committedAt": "2026-12-01T10:00:00Z", "path": "",
+                "skills": [{
+                    "id": "github:studio/skills@1:one", "path": "one", "slug": "one", "name": "One", "description": "d",
+                    "instructions": "Do it.", "files": ["SKILL.md"]
+                }]
+            }),
+            "agent:automation-run-command" => json!("codebot run daily"),
+            "agent:list-workspace-directory" => json!({
+                "name": "w", "path": ".", "root": "/w", "parentPath": null, "truncated": false,
+                "entries": [{ "name": "plan.md", "path": "./plan.md", "kind": "file", "size": 4, "modifiedAt": 1 }]
+            }),
+            "agent:list-routines" | "agent:channel-routines:list" => json!([routine("daily", hourly()), routine("later", once())]),
+            "agent:create-routine" | "agent:update-routine" | "agent:channel-routines:create" | "agent:channel-routines:update" => routine("later", once()),
+            "events:get-status" => json!({ "supported": true, "connected": true }),
+            "events:list-routines" => event_routines(),
+            "events:save-routine" => json!({ "routine": hook("hook"), "secret": "whsec_new" }),
+            "events:rotate-secret" => json!({ "secret": "whsec_new" }),
+            "events:give-secret-to-agent" => json!({ "name": "WEBHOOK_SECRET_1" }),
+            "events:send-test-event" => json!({ "eventType": "order", "status": "started", "reason": null, "runId": "run-1" }),
+            "events:list-activity" => json!([]),
+            "events:delete-routine" | "events:test-routine" | "events:set-secret" => Value::Null,
+            _ => json!({}),
+        };
         Box::pin(async move { Ok(answer) })
     }
     fn has(&self, channel: &str) -> bool {
-        channel.starts_with("servers:mcp:")
+        channel.starts_with("servers:mcp:") || APP_CHANNELS.contains(&channel)
+    }
+    fn workspace_file<'a>(&'a self, agent: &'a str, path: &'a str, exact: bool) -> Answer<'a, std::path::PathBuf> {
+        self.0.lock().unwrap().push(("file".into(), json!([agent, path, exact])));
+        let found = if path == "page.html" { Ok(self.1.clone()) } else { Err(ServiceFailure::Failed("Outside.".into())) };
+        Box::pin(async move { found })
     }
     fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>> {
         Box::pin(async { None })
@@ -310,6 +426,11 @@ struct Peer {
 
 impl Peer {
     async fn send(&self, method: &str, target: &str, body: &[u8]) -> (u16, Value) {
+        let (status, _, body) = self.exchange(method, target, body).await;
+        (status, serde_json::from_str(&body).unwrap_or(Value::Null))
+    }
+    /// The status, the head in small letters and the body.
+    async fn exchange(&self, method: &str, target: &str, body: &[u8]) -> (u16, String, String) {
         let mut request = format!(
             "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nCodeBot-Protocol-Version: 10\r\n\
              CodeBot-App-Version: 1.2.3\r\nCodeBot-Capabilities: {}\r\nContent-Type: application/json\r\n\
@@ -327,7 +448,7 @@ impl Peer {
         stream.read_to_string(&mut raw).await.expect("read");
         let (head, body) = raw.split_once("\r\n\r\n").expect("a head");
         let status = head.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("a status");
-        (status, serde_json::from_str(body).unwrap_or(Value::Null))
+        (status, head.to_ascii_lowercase(), body.to_owned())
     }
     async fn get(&self, target: &str) -> (u16, Value) {
         self.send("GET", target, b"").await
@@ -361,7 +482,7 @@ async fn world(folder: &Path) -> World {
     app.team_api().install_routes(|routes| {
         routes.set_agents(Arc::new(Levels));
         routes.set_chat_agents(Arc::new(Chat(Arc::clone(&calls))));
-        routes.set_app(Arc::new(App(Arc::clone(&calls))));
+        routes.set_app(Arc::new(App(Arc::clone(&calls), folder.join("page.html"))));
         routes.set_vault(Arc::new(Vault));
         routes.set_member_prefs(Arc::new(Prefs(Arc::clone(&calls))));
         routes.set_folders(Arc::new(Folders(Arc::clone(&calls))));
@@ -424,6 +545,18 @@ async fn a_joined_server_advertises_the_names_that_its_routes_serve() {
         "agent-welcome-v1",
         "sidebar-placements-v1",
         "sidebar-archive-v1",
+        "installed-skills",
+        "github-skills-v1",
+        "events-v1",
+        "webhook-tests-v1",
+        "webhook-sender-secret-v1",
+        "webhook-agent-secret-v1",
+        "routine-run-command-v1",
+        "routine-pause-reasons-v1",
+        "routine-run-place-v1",
+        "routines-once-v1",
+        "attachment-preview-v1",
+        "workspace-directory-v1",
     ]) {
         assert!(names.contains(name), "advertises {name}");
     }
@@ -590,4 +723,222 @@ async fn each_member_keeps_their_own_places_and_archive() {
         let guest = Peer { token: String::new(), ..world.member.with(&json!("x")) };
         assert_eq!(guest.post(route, body).await.0, 401, "{route}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_sees_the_skills_of_the_agents_they_see() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = world(folder.path()).await;
+    let ids = |skills: &Value| -> Vec<String> {
+        skills.as_array().into_iter().flatten().filter_map(|skill| skill["id"].as_str().map(str::to_owned)).collect()
+    };
+    world.member.capabilities.push_str(",skill-problems-v1");
+    let (status, skills) = world.member.get("/v1/agents/seen/skills").await;
+    assert_eq!((status, ids(&skills)), (200, vec!["works".to_owned(), "broken".to_owned()]));
+    assert_eq!(world.last("agent:list-installed-skills"), "seen");
+    let before = world.count();
+    assert_eq!(world.member.get("/v1/agents/secret/skills").await.0, 404);
+    assert_eq!(world.owner.get("/v1/agents/nobody/skills").await.0, 404);
+    assert_eq!(world.count(), before);
+    world.member.capabilities = "installed-skills".into();
+    assert_eq!(ids(&world.member.get("/v1/agents/open/skills").await.1), ["works"], "an app that does not know the problems");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_reads_and_adds_skills_of_github() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let link = json!({ "link": "https://github.com/studio/skills" });
+    let install = json!({ "agentId": "open", "skillId": format!("github:studio/skills@{}:one", "a".repeat(40)) });
+    assert_eq!(world.member.post("/v1/admin/skills/github/read", link.clone()).await.0, 403);
+    assert_eq!(world.member.post("/v1/admin/skills/install", install).await.0, 403);
+    assert_eq!(world.count(), 0);
+    let (status, source) = world.owner.post("/v1/admin/skills/github/read", link).await;
+    assert_eq!((status, &source["skills"][0]["slug"]), (200, &json!("one")));
+    assert_eq!(world.last("agent:admin:read-github-skills"), "https://github.com/studio/skills");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_uses_the_webhooks_and_their_secrets() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let owner = json!({ "kind": "agent", "id": "open" });
+    let hook = json!({ "owner": owner, "id": "hook" });
+    let save = json!({
+        "owner": owner, "id": "hook", "name": "hook", "instruction": "Do it.", "active": true, "timezone": "UTC",
+        "trigger": { "kind": "webhook", "eventType": "order", "filters": [] }
+    });
+    let mut secret = hook.clone();
+    secret["secret"] = json!("whsec_from_the_sender");
+    let routes = [
+        ("/v1/admin/events/status", json!({}), "events:get-status", "connected"),
+        ("/v1/admin/events/routines/save", save.clone(), "events:save-routine", "secret"),
+        ("/v1/admin/events/routines/delete", hook.clone(), "events:delete-routine", ""),
+        ("/v1/admin/events/routines/test", hook.clone(), "events:test-routine", ""),
+        ("/v1/admin/events/routines/rotate-secret", hook.clone(), "events:rotate-secret", "secret"),
+        ("/v1/admin/events/activity", json!({ "owner": owner, "routineId": "hook" }), "events:list-activity", ""),
+        ("/v1/admin/events/routines/set-secret", secret, "events:set-secret", ""),
+        ("/v1/admin/events/routines/give-secret-to-agent", hook.clone(), "events:give-secret-to-agent", "name"),
+        ("/v1/admin/webhook-tests/send", hook.clone(), "events:send-test-event", "status"),
+    ];
+    for (route, body, _, _) in &routes {
+        assert_eq!(world.member.post(route, body.clone()).await.0, 403, "{route}");
+    }
+    let list = json!({ "owner": owner });
+    assert_eq!(world.member.post("/v1/admin/events/routines/list", list.clone()).await.0, 403);
+    assert_eq!(world.count(), 0, "a refused request reaches no service");
+    for (route, body, channel, field) in routes {
+        let (status, answer) = world.owner.post(route, body.clone()).await;
+        assert_eq!(status, 200, "{route}: {answer}");
+        assert!(field.is_empty() || !answer[field].is_null(), "{route}: {answer}");
+        let payload = world.last(channel);
+        assert!(payload == body || payload.is_null(), "{route}: {payload}");
+    }
+    let (_, routines) = world.owner.post("/v1/admin/events/routines/list", list).await;
+    let ids: Vec<&Value> = routines.as_array().expect("a list").iter().map(|routine| &routine["id"]).collect();
+    assert_eq!(ids, ["daily", "hook"], "a routine that runs once has its own routes");
+    let mut later = save;
+    later["id"] = json!("later");
+    assert_eq!(world.owner.post("/v1/admin/events/routines/save", later).await.0, 404);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_gets_the_shell_command_of_a_routine() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let route = "/v1/admin/routines/run-command";
+    let body = |agent: &str| json!({ "agentId": agent, "routineId": "daily" });
+    for agent in ["open", "own"] {
+        assert_eq!(world.member.post(route, body(agent)).await.0, 403);
+    }
+    assert_eq!(world.owner.post(route, body("nobody")).await.0, 404);
+    assert_eq!(world.count(), 0);
+    assert_eq!(world.owner.post(route, body("open")).await, (200, json!({ "command": "codebot run daily" })));
+    assert_eq!(world.last("agent:automation-run-command"), body("open"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_sees_why_a_routine_is_paused_without_the_webhooks() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let route = "/v1/routine-pause-reasons";
+    assert_eq!(world.member.post(route, json!({ "agentId": "secret" })).await.0, 404);
+    assert_eq!(world.count(), 0);
+    let reasons = json!({ "routines": [{ "routineId": "daily", "scheduledFor": AT }] });
+    assert_eq!(world.member.post(route, json!({ "agentId": "seen" })).await, (200, reasons));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_the_run_place_needs_manage() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let (list, set) = ("/v1/routine-run-places", "/v1/routine-run-places/set");
+    let place = |agent: &str, routine: &str| json!({ "agentId": agent, "routineId": routine, "runIn": "thread" });
+    assert_eq!(world.member.post(list, json!({ "agentId": "secret" })).await.0, 404);
+    assert_eq!(world.member.post(set, place("secret", "daily")).await.0, 404);
+    assert_eq!(world.member.post(set, place("open", "daily")).await.0, 403);
+    assert_eq!(world.count(), 0);
+    let daily = json!({ "routines": [{ "routineId": "daily", "runIn": "chat" }] });
+    assert_eq!(world.member.post(list, json!({ "agentId": "seen" })).await, (200, daily), "no webhook for a member");
+    assert_eq!(world.owner.post(list, json!({ "agentId": "open" })).await.1["routines"][1]["routineId"], "hook");
+    assert_eq!(world.member.post(set, place("own", "hook")).await.0, 404, "no webhook for a member");
+    let set_place = json!({ "routineId": "daily", "runIn": "thread" });
+    assert_eq!(world.member.post(set, place("own", "daily")).await, (200, set_place));
+    assert_eq!(world.last("agent:update-routine"), place("own", "daily"));
+    assert_eq!(world.owner.post(set, place("open", "hook")).await.0, 200);
+    let saved = world.last("events:save-routine");
+    assert_eq!((&saved["runIn"], &saved["trigger"]["eventType"]), (&json!("thread"), &json!("order")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_routine_that_runs_once_needs_manage_or_a_channel_they_see() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let [list, create, update] = ["list", "create", "update"].map(|action| format!("/v1/routines-once/{action}"));
+    let owner = |kind: &str, id: &str| json!({ "kind": kind, "id": id });
+    let new = |kind: &str, id: &str| {
+        json!({
+            "owner": owner(kind, id), "name": "later", "instruction": "Do it.", "active": true, "timezone": "UTC", "schedule": once()
+        })
+    };
+    let change = |kind: &str, id: &str| json!({ "owner": owner(kind, id), "id": "later", "active": false });
+    assert_eq!(world.member.post(&list, json!({ "owner": owner("agent", "secret") })).await.0, 404);
+    assert_eq!(world.member.post(&create, new("agent", "secret")).await.0, 404);
+    assert_eq!(world.member.post(&create, new("agent", "open")).await.0, 403);
+    assert_eq!(world.member.post(&update, change("agent", "seen")).await.0, 403);
+    assert_eq!(world.member.post(&create, new("channel", "c-1")).await.0, 404, "not a channel they see");
+    assert_eq!(world.member.post(&update, change("channel", "c-1")).await.0, 404);
+    assert_eq!(world.member.post(&list, json!({ "owner": owner("channel", "c-1") })).await.0, 404);
+    assert_eq!(world.count(), 0);
+
+    let (status, seen) = world.member.post(&list, json!({ "owner": owner("agent", "seen") })).await;
+    assert_eq!((status, seen["routines"].as_array().map(Vec::len), &seen["routines"][0]["id"]), (200, Some(1), &json!("later")));
+    assert_eq!(world.member.post(&create, new("agent", "own")).await.0, 201);
+    let made = world.last("agent:create-routine");
+    assert_eq!((&made["agentId"], &made["schedule"]["kind"]), (&json!("own"), &json!("once")));
+    assert_eq!(world.member.post(&update, change("agent", "own")).await.0, 200);
+    assert_eq!(world.last("agent:update-routine"), json!({ "agentId": "own", "routineId": "later", "active": false }));
+    for (peer, channel) in [(&world.member, "c-2"), (&world.owner, "c-1")] {
+        assert_eq!(peer.post(&create, new("channel", channel)).await.0, 201);
+        assert_eq!(world.last("agent:channel-routines:create")["channelId"], channel);
+        assert_eq!(peer.post(&update, change("channel", channel)).await.0, 200);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_gets_the_small_copy_of_a_picture() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let route = |id: &str| format!("/v1/attachments/{id}/preview");
+    assert_eq!(world.member.get(&route("photo")).await.0, 403);
+    assert_eq!(world.owner.get(&route("gone")).await.0, 404);
+    assert_eq!(world.owner.get(&route("notes")).await.0, 415);
+    assert_eq!(world.count(), 0);
+    assert_eq!(world.owner.get(&route("photo")).await, (200, json!("small")));
+    assert_eq!(world.last("preview"), "/w/file");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_lists_the_folder_of_an_agent() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let route = "/v1/workspace-directory";
+    let body = |agent: &str| json!({ "agentId": agent, "path": "." });
+    for agent in ["open", "own", "secret"] {
+        assert_eq!(world.member.post(route, body(agent)).await.0, 403);
+    }
+    assert_eq!(world.owner.post(route, body("nobody")).await.0, 404);
+    assert_eq!(world.count(), 0);
+    let (status, listing) = world.owner.post(route, body("open")).await;
+    assert_eq!((status, &listing["entries"][0]["name"]), (200, &json!("plan.md")));
+    assert_eq!(world.last("agent:list-workspace-directory"), body("open"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_opens_a_file_of_an_agent_and_no_browser_runs_it() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let page = "<script>alert(1)</script>";
+    std::fs::write(folder.path().join("page.html"), page).expect("a file");
+    let route = |agent: &str, path: &str| format!("/v1/workspace-files?botId={agent}&path={path}");
+    for (agent, status) in [("open", 403), ("own", 403), ("secret", 404)] {
+        assert_eq!(world.member.get(&route(agent, "page.html")).await.0, status, "{agent}");
+    }
+    assert_eq!(world.owner.get(&route("nobody", "page.html")).await.0, 404);
+    assert_eq!(world.owner.get("/v1/workspace-files?botId=open").await.0, 400);
+    assert_eq!(world.count(), 0);
+    let (status, head, body) = world.owner.exchange("GET", &format!("{}&exact=1", route("open", "page.html")), b"").await;
+    assert_eq!((status, body.as_str()), (200, page));
+    for header in [
+        "content-type: application/octet-stream",
+        "x-content-type-options: nosniff",
+        "content-disposition: attachment; filename*=utf-8''page.html",
+    ] {
+        assert!(head.contains(header), "{header}: {head}");
+    }
+    assert_eq!(world.last("file"), json!(["open", "page.html", true]));
+    assert_eq!(world.owner.get(&route("open", "../other/note.txt")).await.0, 404, "a path that the app refuses");
+    let large = std::fs::File::create(folder.path().join("page.html")).expect("a file");
+    large.set_len(100 * 1024 * 1024 + 1).expect("a large file");
+    assert_eq!(world.owner.get(&route("open", "page.html")).await.0, 413);
 }

@@ -244,6 +244,10 @@ workspace when the agent has no workspace limit, so a phone can open a file that
 `~/Desktop`. A missing path answers 404 with a
 message that names the path and the workspace. A client without the capability shows the file preview
 error. The desktop lists a local folder without the containment when the agent has no workspace limit.
+The Rust host (Mac) gives this route to owners and admins only: there the list also shows the extra folders and the
+channel folders of the agent. `GET /v1/workspace-files` has the same rule: the path checks of the explorer
+(`resolve_inside`) run on the real path, the data of the app is closed, and the file comes as a download of at most
+100 MB. The desktop hides the workspace folder from a member.
 
 ### Conversation files
 
@@ -1303,6 +1307,7 @@ host advertises a capability only when its `TeamApiAdmin` member exists.
 | `server-audit-v1` | Read the changes to the members, roles and agent access of the server (see [Audit log](#audit-log)). Protocol 9 only | `hostAdmin` |
 | `discord-access-v1` | Read and set which Discord roles can use CodeBot in a Discord server; list its roles | `messaging` |
 | `events-v1` | Manage webhook routines, their secrets, and activity | `events` |
+| `attachment-preview-v1` | One route, `GET /v1/attachments/:id/preview`: a copy of a PNG or JPEG of at most 768 pixels. An app that gets no copy loads the picture itself. The Rust host (Mac) gives it to owners and admins only | `attachmentPreviews` |
 | `routine-recovery-v1` | Read and set a routine's missed-run policy; read its runs with the missed occurrences | `events` |
 | `routine-results-v1` | List the messaging connections and their places; read and set where an agent routine sends its answers. Deliveries stay on the host | none: only the mobile app sends it |
 | `routine-results-whatsapp-v1` | No route or field of its own. The `routine-results-v1` answers can name `whatsapp`, so the options list the host's WhatsApp numbers and a routine can send its answers to one. The host sends WhatsApp only to a client that sends it. Protocol 10 only | none |
