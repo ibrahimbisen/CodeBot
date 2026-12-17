@@ -3,12 +3,13 @@
 //! `features` (SHELL-FEAT).
 //! Sizes and options mirror `src/main/main-window.ts` (main 1200x820 min 960x640; chat 560x760 min 380x480; macOS
 //! hidden title bar with the traffic lights inset 12,13 from `window-buttons.ts`).
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::fmt::Write;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::{Value, json};
-use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::ipc::{Channel, InvokeResponseBody, Response};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -284,18 +285,88 @@ fn apply_saved_interface_size(app: &AppHandle, window: &WebviewWindow) {
     }
 }
 
+const EVENT_READ_BYTES: usize = 4 * 1024 * 1024;
+
+struct PageEvents {
+    signal: Channel<InvokeResponseBody>,
+    signalled: bool,
+    waiting: VecDeque<(u64, Arc<str>)>,
+}
+
 #[derive(Default)]
-pub struct EventChannels(Mutex<HashMap<String, Channel<InvokeResponseBody>>>);
+struct EventPages {
+    sequence: u64,
+    pages: HashMap<String, PageEvents>,
+}
+
+#[derive(Default)]
+pub struct EventChannels(Mutex<EventPages>);
 
 impl EventChannels {
-    fn matching(&self, takes: &impl Fn(&str) -> bool, open: &[String]) -> Vec<(String, Channel<InvokeResponseBody>)> {
-        let mut channels = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let closed: Vec<_> = channels.extract_if(|label, _| !open.contains(label)).collect();
-        let matching =
-            channels.iter().filter(|(label, _)| takes(label)).map(|(label, channel)| (label.clone(), channel.clone())).collect();
-        drop(channels);
+    fn lock(&self) -> MutexGuard<'_, EventPages> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn any(&self, takes: &impl Fn(&str) -> bool, open: &[String]) -> bool {
+        let mut state = self.lock();
+        let closed: Vec<_> = state.pages.extract_if(|label, _| !open.contains(label)).collect();
+        let any = state.pages.keys().any(|label| takes(label));
+        drop(state);
         drop(closed);
-        matching
+        any
+    }
+
+    fn push(&self, takes: &impl Fn(&str) -> bool, text: &Arc<str>) -> Vec<String> {
+        let mut state = self.lock();
+        state.sequence += 1;
+        let sequence = state.sequence;
+        let mut sent = Vec::new();
+        let mut signals = Vec::new();
+        for (label, page) in state.pages.iter_mut().filter(|(label, _)| takes(label)) {
+            page.waiting.push_back((sequence, Arc::clone(text)));
+            if !std::mem::replace(&mut page.signalled, true) {
+                signals.push((label.clone(), page.signal.clone()));
+            }
+            sent.push(label.clone());
+        }
+        drop(state);
+        for (label, signal) in signals {
+            if signal.send(InvokeResponseBody::Json("null".into())).is_err() {
+                let gone = self.lock().pages.remove(&label);
+                drop(gone);
+                sent.retain(|done| *done != label);
+            }
+        }
+        sent
+    }
+
+    fn read(&self, label: &str, after: u64) -> String {
+        let mut state = self.lock();
+        let Some(page) = state.pages.get_mut(label) else { return "[]".into() };
+        while page.waiting.front().is_some_and(|(sequence, _)| *sequence <= after) {
+            page.waiting.pop_front();
+        }
+        page.signalled = !page.waiting.is_empty();
+        let mut size = 0;
+        let events: Vec<_> = page
+            .waiting
+            .iter()
+            .take_while(|(_, text)| {
+                let fits = size == 0 || size + text.len() <= EVENT_READ_BYTES;
+                size += text.len();
+                fits
+            })
+            .cloned()
+            .collect();
+        drop(state);
+        let mut answer = String::with_capacity(size.min(EVENT_READ_BYTES) + 64);
+        answer.push('[');
+        for (index, (sequence, text)) in events.iter().enumerate() {
+            let comma = if index == 0 { "" } else { "," };
+            let _ = write!(answer, "{comma}{{\"sequence\":{sequence},\"event\":{text}}}");
+        }
+        answer.push(']');
+        answer
     }
 }
 
@@ -305,9 +376,14 @@ pub fn app_events(
     webview: tauri::Webview,
     channel: Channel<InvokeResponseBody>,
 ) {
-    let previous =
-        channels.0.lock().unwrap_or_else(|e| e.into_inner()).insert(webview.label().to_owned(), channel);
+    let page = PageEvents { signal: channel, signalled: false, waiting: VecDeque::new() };
+    let previous = channels.lock().pages.insert(webview.label().to_owned(), page);
     drop(previous);
+}
+
+#[tauri::command(async)]
+pub fn app_events_read(channels: tauri::State<'_, EventChannels>, webview: tauri::Webview, after: u64) -> Response {
+    Response::new(channels.read(webview.label(), after))
 }
 
 fn target_label(target: &EventTarget) -> Option<&str> {
@@ -329,16 +405,10 @@ fn send_event<R: Runtime>(
     let payload = json!({ "channel": channel, "value": value });
     let open: Vec<String> = app.webviews().into_keys().collect();
     let mut sent = Vec::new();
-    if let Some(channels) = app.try_state::<EventChannels>() {
-        let matching = channels.matching(&takes, &open);
-        if !matching.is_empty() {
-            let text = payload.to_string();
-            for (label, channel) in matching {
-                if channel.send(InvokeResponseBody::Json(text.clone())).is_ok() {
-                    sent.push(label);
-                }
-            }
-        }
+    if let Some(channels) = app.try_state::<EventChannels>()
+        && channels.any(&takes, &open)
+    {
+        sent = channels.push(&takes, &Arc::from(payload.to_string()));
     }
     let waits = |label: &str| takes(label) && !sent.iter().any(|done| done == label);
     if !open.iter().any(|label| waits(label)) {
