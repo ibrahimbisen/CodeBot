@@ -836,6 +836,16 @@ pub async fn choose_installed_first(
     prefer_installed: bool,
     installed_chosen: bool,
 ) -> Result<InstalledFirstChoice, CliError> {
+    choose_among(provider, None, bundled, prefer_installed, installed_chosen).await
+}
+
+async fn choose_among(
+    provider: &str,
+    system_candidates: Option<&[String]>,
+    bundled: Option<&str>,
+    prefer_installed: bool,
+    installed_chosen: bool,
+) -> Result<InstalledFirstChoice, CliError> {
     let choose = |resolved: CliInfo, installed: Option<CliInfo>| -> InstalledFirstChoice {
         let Some(installed) = installed.filter(|installed| installed.source == CliSource::System) else {
             return InstalledFirstChoice { cli: resolved, passed_over: None };
@@ -856,12 +866,16 @@ pub async fn choose_installed_first(
     };
     if let Some(bundled) = bundled {
         let (resolved, installed) =
-            tokio::join!(resolve_cli(provider, None, Some(bundled)), resolve_cli(provider, None, None));
-        return Ok(choose(resolved?, installed.ok()));
+            tokio::join!(resolve_cli(provider, system_candidates, Some(bundled)), resolve_cli(provider, system_candidates, None));
+        // Not in TS: a copy that does not answer in time must not stop an installed program that works.
+        return match (resolved, installed) {
+            (Err(_), Ok(installed)) if prefer_installed => Ok(InstalledFirstChoice { cli: installed, passed_over: None }),
+            (resolved, installed) => Ok(choose(resolved?, installed.ok())),
+        };
     }
-    let resolved = resolve_cli(provider, None, None).await?;
+    let resolved = resolve_cli(provider, system_candidates, None).await?;
     if resolved.source == CliSource::Managed {
-        let installed = resolve_cli(provider, None, None).await.ok();
+        let installed = resolve_cli(provider, system_candidates, None).await.ok();
         return Ok(choose(resolved, installed));
     }
     Ok(InstalledFirstChoice { cli: resolved, passed_over: None })
@@ -913,6 +927,49 @@ mod tests {
         assert_eq!(parse_version("antigravity", "1.2.3\n").unwrap(), "1.2.3");
         let missing = resolve_cli("antigravity", Some(&[]), None).await.unwrap_err();
         assert_eq!((missing.message, missing.code), (text("error.provider.antigravityMissing"), "missing"));
+    }
+
+    #[cfg(unix)]
+    fn fake_claude(folder: &Path, name: &str, script: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = folder.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_installed_claude_that_works_stays_in_use() {
+        let folder = tempfile::tempdir().unwrap();
+        let says = |name: &str, version: &str| fake_claude(folder.path(), name, &format!("echo '{version} (Claude Code)'"));
+        let installed = [says("installed", "2.1.300")];
+        let no_copy = folder.path().join("no-copy").display().to_string();
+        let choose = async |copy: &str, chosen: bool| choose_among("claude", Some(&installed), Some(copy), true, chosen).await.unwrap();
+
+        for copy in [no_copy, says("same", "2.1.300"), says("older", "2.1.250"), says("too-old", "2.0.0"), fake_claude(folder.path(), "broken", "exit 1")] {
+            let choice = choose(&copy, false).await;
+            assert_eq!((choice.cli.executable.as_str(), choice.cli.source), (installed[0].as_str(), CliSource::System), "{copy}");
+            assert_eq!(choice.passed_over, None, "{copy}");
+        }
+        // Only a newer copy replaces it, and the user's choice of the installed program wins over that.
+        let newer = says("newer", "2.1.400");
+        let choice = choose(&newer, false).await;
+        assert_eq!((choice.cli.executable.as_str(), choice.cli.version.as_str()), (newer.as_str(), "2.1.400"));
+        assert_eq!(choice.passed_over.unwrap().version, "2.1.300");
+        assert_eq!(choose(&newer, true).await.cli.executable, installed[0]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_copy_that_does_not_answer_leaves_the_installed_claude_in_use() {
+        let folder = tempfile::tempdir().unwrap();
+        let installed = [fake_claude(folder.path(), "installed", "echo '2.1.300 (Claude Code)'")];
+        let slow = fake_claude(folder.path(), "slow", "exec sleep 60");
+        assert_eq!(resolve_cli("claude", Some(&installed), Some(&slow)).await.unwrap_err().code, "timeout");
+        slow_version_reads().lock().unwrap().remove(&slow);
+        let choice = choose_among("claude", Some(&installed), Some(&slow), true, false).await.unwrap();
+        assert_eq!(choice.cli.executable, installed[0]);
     }
 
     #[cfg(unix)]
