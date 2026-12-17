@@ -1474,7 +1474,7 @@ export class TeamWebRtcClientTransport extends EventEmitter<TeamWebRtcClientTran
         this.#failProtocol(hostId, sourceText("error.remote.malformedKnownEvent"));
         return;
       }
-      if (decoded.status === "known") {
+      if (decoded.status === "known" && decoded.event.type !== "project-sharing-changed") {
         if (this.#sendsWireExtensions(hostId)) {
           addSkillSuggestionNames(decoded.event, frame.payload);
           addPromptQuestionDetails(decoded.event, frame.payload);

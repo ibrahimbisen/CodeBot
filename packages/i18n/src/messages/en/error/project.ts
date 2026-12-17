@@ -37,4 +37,22 @@ export const messages = defineMessages("error.project", {
   "error.project.terminalUnavailable": "Terminals are not available in this version of the app.",
   "error.project.devServersUnavailable":
     "Dev servers and project scripts are not available in this version of the app.",
+  "error.project.sharingOwnerOnly":
+    "Only the project owner or a server admin can change who this project is shared with.",
+  "error.project.sharingStale": "Someone else changed the sharing of this project. Check the list and save again.",
+  "error.project.sharingNeedsTrust":
+    "People who can chat can make these agents run commands on this computer. Confirm that you trust them, or set the folder lock to Strict or Normal first.",
+  "error.project.sharingUnknownMember":
+    "One of these people is not a member of this server, or is an owner or admin who already has access.",
+  "error.project.sharingUnknownChat": "One of the selected chats no longer exists. Open the list again.",
+  "error.project.sharingManageNeedsAllChats":
+    'A person who can manage a project sees all its chats. Choose "All chats", or a lower level.',
+  "error.project.sharingNotShared": "This project is not shared with you by name, so you cannot leave it.",
+  "error.project.chatNotShared": "This chat is not shared with you.",
+  "error.project.sharingLimit": "A project can be shared with at most {limit} people.",
+  "error.project.sharingEntryChatLimit": "One person can have at most {limit} picked chats in a project.",
+  "error.project.sharingProjectChatLimit":
+    "A project can have at most {limit} picked and hidden chats over all people together.",
+  "error.project.sharingChatLimit":
+    'You started too many chats in this project. Ask the owner to delete old chats, or to choose "All chats".',
 });

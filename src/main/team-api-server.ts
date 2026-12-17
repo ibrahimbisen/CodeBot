@@ -273,6 +273,7 @@ import { MODEL_VISIBILITY_KEPT_CAPABILITY } from "@codebot/contracts/team-protoc
 import { type OptionalTeamEvent, optionalTeamEvent } from "@codebot/contracts/team-protocol/optional-events";
 import { OWNER_TRANSFER_CAPABILITY } from "@codebot/contracts/team-protocol/owner-transfer-v1";
 import { PROJECT_SCAFFOLD_CAPABILITY } from "@codebot/contracts/team-protocol/project-scaffold-v1";
+import { PROJECT_SHARING_CAPABILITY } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import {
   PROJECT_AGENT_PLACEMENT_CAPABILITY,
   PROJECT_PROVIDER_USE_CAPABILITY,
@@ -3202,6 +3203,7 @@ export class TeamApiServer {
           capability === PROJECT_PROVIDER_USE_CAPABILITY
         )
           return this.#options.projects !== undefined;
+        if (capability === PROJECT_SHARING_CAPABILITY) return false;
         if (capability === SLASH_COMMANDS_CAPABILITY) return this.#options.slashCommands !== undefined;
         if (capability === REPLY_RULE_CAPABILITY || capability === TURN_STEP_DETAILS_CAPABILITY)
           return this.#options.replies !== undefined;

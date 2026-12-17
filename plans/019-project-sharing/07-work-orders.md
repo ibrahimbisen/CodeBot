@@ -104,10 +104,10 @@ U: the exact cargo package names (`codebot-host`, `codebot-host-admin`, `codebot
 
 | Order | Owns |
 |---|---|
-| WO-1 | `packages/contracts/**`, `packages/i18n/src/messages/en/project.ts`, `en/error/project.ts`, `crates/team/data/*.json`, `crates/team/src/{capabilities,audit,events}.rs` and their tests, `crates/contracts/src/generated.rs`, `crates/core/src/channels/projects.rs` (the `GROUP` lists only), `src/preload/index.ts`, `src/preload/project-decoding.ts` (+ test), `src/renderer/src/preview/mock-codebot.ts`, `mock-projects.ts`, `src/main/ipc/project-handlers.ts`, `src/main/ipc/project-inputs.ts`, `src/main/team-api-server.ts` (**one line**: the served test), `scripts/fixtures/project-sharing-cases.json`, `scripts/fixtures/project-sharing-decisions.json`, `docs/rust-migration/status/tauri-ipc.md` |
-| WO-2A-1 | new `src/main/project-share-store.ts`, new `src/main/project-share-access.ts`, `src/main/team-api/route-projects.ts`, `route-explorer.ts`, `dependencies.ts`, `route-team.ts`, `src/main/application-services.ts`, `src/main/team-api-server.ts`, `src/main/team-api/unserved-capabilities.ts`, `src/backend/projects/project-service.ts`, `project-chat-queries.ts`, new `scripts/project-sharing-e2e.ts`, `scripts/folder-lock-confinement-e2e.ts` (T-SESSION), `src/backend/projects/project-operations.ts`, `src/main/host-service.ts` (read `remoteControlAccess` only), `scripts/ci-e2e-suites.ts`, `package.json` (script names only) |
-| WO-2B-1 | new `crates/host-admin/src/project_shares.rs` (+ `lib.rs`, tests), `crates/host/src/api_routes/projects.rs`, `crates/host/src/ports.rs`, `crates/host/src/api_events.rs`, `crates/host/src/api_routes/mod.rs` (`served_capabilities` only), `crates/core/src/channels/projects.rs` (handlers), `crates/core/src/channels/host/team_routes.rs`, `crates/core/src/channels/host_admin.rs`, `crates/workflow-app/src/projects/**`, `crates/team-webrtc/src/{caps,host_peer}.rs`, `crates/servers/src/{webrtc,events}.rs`, new `crates/host/tests/project_sharing.rs`, `crates/host/tests/events.rs`, new `crates/agent-host/tests/lock_session_files.rs` (T-SESSION) |
-| WO-3 | `src/renderer/src/features/projects/**`, `src/renderer/src/features/sidebar/**`, `src/renderer/src/features/conversation/**` (S-9, S-10, S-12 only), the file of `ServerAuditSection.tsx` (audit rows; the builder finds its folder), `packages/ui/src/**`, `src/renderer/src/preview/mock-projects.ts` and `mock-codebot.ts` (from stage 2 on), `src/renderer/src/features/web-client/web-runtime.ts`, Storybook stories of these |
+| WO-1 | `packages/contracts/**`, `packages/i18n/src/messages/en/project.ts`, `en/error/project.ts`, `crates/team/data/*.json`, `crates/team/src/{capabilities,audit,events}.rs` and their tests, `crates/contracts/src/generated.rs`, `crates/core/src/channels/projects.rs` (the `GROUP` lists only), `src/preload/index.ts`, `src/preload/project-decoding.ts` (+ test), `src/renderer/src/preview/mock-codebot.ts`, `mock-projects.ts`, `src/main/ipc/project-handlers.ts`, `src/main/ipc/project-inputs.ts`, `src/main/team-api-server.ts` (**one line**: the served test), `scripts/fixtures/project-sharing-cases.json`, `scripts/fixtures/project-sharing-decisions.json`, `docs/rust-migration/status/tauri-ipc.md`; by the coordinator's word (2026-12-17) the type fixes in `src/main/host-service.ts`, `src/main/remote-server-event-stream.ts`, `src/main/team-webrtc-client-transport.ts`, `packages/team-client/src/remote-peer.ts`, `packages/ui/src/features/servers/ServerAuditLog.tsx` |
+| WO-2A-1 | new `src/main/project-share-store.ts`, new `src/main/project-share-access.ts`, `src/main/team-api/route-projects.ts`, `route-explorer.ts`, `dependencies.ts`, `route-team.ts`, `src/main/application-services.ts`, `src/main/team-api-server.ts`, `src/main/team-api/unserved-capabilities.ts`, `src/backend/projects/project-service.ts`, `project-chat-queries.ts`, new `scripts/project-sharing-e2e.ts`, `scripts/folder-lock-confinement-e2e.ts` (T-SESSION), `src/backend/projects/project-operations.ts`, `src/main/host-service.ts` (read `remoteControlAccess` only), `scripts/ci-e2e-suites.ts`, `package.json` (script names only), `scripts/projects-e2e.ts` (the T-CAP step of WO-1: it then expects the capability) |
+| WO-2B-1 | new `crates/host-admin/src/project_shares.rs` (+ `lib.rs`, tests), `crates/host/src/api_routes/projects.rs`, `crates/host/src/ports.rs`, `crates/host/src/api_events.rs`, `crates/host/src/api_routes/mod.rs` (`served_capabilities` only), `crates/core/src/channels/projects.rs` (handlers), `crates/core/src/channels/host/team_routes.rs`, `crates/core/src/channels/host_admin.rs`, `crates/workflow-app/src/projects/**`, `crates/team-webrtc/src/{caps,host_peer}.rs`, `crates/servers/src/{webrtc,events}.rs`, new `crates/host/tests/project_sharing.rs`, `crates/host/tests/events.rs`, new `crates/agent-host/tests/lock_session_files.rs` (T-SESSION), `crates/core/src/channels/host/capability_guard.rs`, `crates/tauri-shell/src/contract/table.rs` and `docs/rust-migration/status/tauri-ipc.md` (both made by `ipc-coverage.ts --write`) |
+| WO-3 | `src/renderer/src/features/projects/**`, `src/renderer/src/features/sidebar/**`, `src/renderer/src/features/conversation/**` (S-9, S-10, S-12 only), the file of `ServerAuditSection.tsx` (audit rows; the builder finds its folder), `packages/ui/src/**`, `src/renderer/src/preview/mock-projects.ts` and `mock-codebot.ts` (from stage 2 on), `src/renderer/src/features/web-client/web-runtime.ts`, `packages/i18n/src/messages/en/project.ts`, Storybook stories of these |
 | WO-2A-2 | new `src/main/team-api/scope-gate.ts`, `src/main/team-api-server.ts`, `src/main/team-api/request-context.ts`, `route-files.ts`, `route-replies.ts`, `route-message-pins.ts`, `route-thread-message-search.ts`, `route-conversation-files.ts`, `route-storage.ts`, `route-agents.ts`, `route-agent-*.ts`, `route-browser.ts`, `route-pending-*.ts`, `route-phone-feedback.ts`, `src/main/push-notifications.ts`, `src/main/live-activity-push.ts`, new `scripts/project-sharing-canary-e2e.ts`, `scripts/ci-e2e-suites.ts`, `package.json` (script name only) |
 | WO-2A-3 | `src/main/application-services.ts` (the port of step 5 only), new `scripts/project-sharing-tools-e2e.ts`, `src/backend/agent/codebot-tool-router.ts`, `src/backend/agent/agent-memories.ts` (read only; no edit expected), `src/backend/agent-tasks/agent-tasks.ts`, `src/backend/mailbox-store.ts` (the in-memory audience record only), the turn requester code that the router reads |
 | WO-2B-2 | new `crates/host/src/api_routes/scope_gate.rs`, `crates/host/src/api_routes/{mod,agent_view,agents,threads,chat_more,chat_extras,browser,markers,message_cut,member_prefs,hidden_view}.rs`, `crates/host/src/api_events.rs`, `crates/host/src/ports.rs`, `crates/core/src/channels/host/team_api_routes.rs`, `crates/core/src/channels/host/team_routes.rs` (`AppAgents`: the scope port), `crates/agent-host/src/push_notifications.rs`, `crates/agent-host/src/live_activity/**`, `crates/host/tests/project_sharing.rs`, new `crates/host/tests/project_sharing_canary.rs` |
@@ -162,7 +162,7 @@ Done: `codebot/main` is an ancestor of the branch; `git status` clean; step 3 ha
 
 **Result (2026-12-17):** `codebot/main` at `525aaa469` is merged (fast-forward). All 6 branches are in it. The written
 result is `03-connection-map.md` §15; the builders of stage 2 and 3 read it first. The third batch
-(`release/batch-3`) is read and is in §15, but it is not merged: merge `codebot/main` again when it is released.
+(`release/batch-3`) is read and is in §15. It is merged too (`bc7f61f51`, v0.80.326).
 
 WO-1 can start on `caf04a496` if the user wants (it owns files that only `fix/joined-server-subagents` and
 `fix/server-folder-create` touch: `current.ts`, the registry JSON). Stage 2 must not start before the merge.
@@ -211,7 +211,8 @@ Steps:
    Add the key `"other"` with the 4 cases and the save cases of `02-contracts.md` §8, by hand. Write `scripts/fixtures/project-sharing-decisions.json`: one decision word for every route string of
    searches R1a and R1b, from `03-connection-map.md` R2 and R2.4, and the send functions of §7.2.
 9. `ipc-endpoints.ts`: the 4 requests and the event. Then all mirrors of `02-contracts.md` §9: preload, decoders,
-   mock (a real in-memory list), Electron handlers, Tauri `GROUP` names. The Electron handlers take an optional
+   mock (a real in-memory list), Electron handlers, the event name in the Tauri `GROUP` (not the 4 requests: row
+   CP-162). The Electron handlers take an optional
    `projectSharing?: ProjectSharingOperations`; when it is absent (until WO-2A-1 and WO-4) they answer
    `error.project.serverTooOld`. No client calls them, because no host advertises.
 10. `packages/i18n`: every key of `05-screens.md` and `02-contracts.md` §10.
@@ -254,7 +255,7 @@ Steps:
 4. `team-api-server.ts` `agentLevel` (`:2836-2870`): use `effectiveAccess`. A client without the capability and a
    `scoped` result: `none`. In this order, a `scoped` member with the capability gets level `none` too (**the scope
    gate does not exist yet; stage 3 opens it**). Write this as one clearly named constant that WO-2A-2 removes.
-5. `route-projects.ts`, `route-explorer.ts`: `can(project, need)`; the table of `02-contracts.md` §3; the member root
+5. `route-projects.ts`, `route-explorer.ts`: `sharing/set` refuses a save over a limit with `projectShareLimitPassed` and the key of `PROJECT_SHARE_LIMIT_ERRORS` (`02-contracts.md` §3, limits). `can(project, need)`; the table of `02-contracts.md` §3; the member root
    check only for `create` and folders; the 4 new routes; the trust gate; audit.
 6. `project-service.ts` / `project-chat-queries.ts`: the chat page (`sharing/chats`) and "chats in scope" for list, get,
    search, activity. Filter before paging.
@@ -293,14 +294,15 @@ Steps: the same steps as WO-2A-1, in Rust:
    record; all 25920 rows pass before any route uses it). Store: the same methods as WO-2A-1 step 1, with
    `add_started` (never makes or changes an entry; keeps the revision). 4. `AppAgents`
    (`team_routes.rs:65-104`) answers the level; same interim rule for `scoped` as WO-2A-1 step 4.
-5. `projects.rs`: `can`; the table; root check; 4 routes; trust gate (`lock_enforced` in `crates/workspace-app/src/agent_folders.rs`); audit. 6. Chat page and scope
+5. `projects.rs`: the 3 limits of `02-contracts.md` §3 with the same numbers and error keys; `can`; the table; root check; 4 routes; trust gate (`lock_enforced` in `crates/workspace-app/src/agent_folders.rs`); audit. 6. Chat page and scope
    queries in `crates/workflow-app/src/projects/{queries,service,store}.rs`.
 7. `served_capabilities` (`mod.rs:443-445`) and `projects::CAPABILITIES` (`projects.rs:30`).
 8. `encode_for` (`api_events.rs:151-179`), `crates/team-webrtc/src/{caps,host_peer}.rs`, `crates/servers/src/webrtc.rs`:
    the new event passes on WebSocket and WebRTC, host and client.
 9. `send_project_event` (`projects.rs:446-506`): complete list per member; drop the `project_owners` cache at each
    share change; `agents-changed` after a share change. `host_admin.rs:255`: `remove_member` also in the share store.
-   `crates/core/src/channels/projects.rs` handlers and `remote.rs` `route()` rows.
+   `crates/core/src/channels/projects.rs` handlers **and the 4 names in `GROUP.requests` and `GROUP.remote`** (row
+   CP-162), then `ipc-coverage.ts --write`; `remote.rs` `route()` rows.
 10. `exposure`: `otherAccess` from the agent access store; `remoteScreenAllMembers` from the setting that
     `allows_role` in `crates/host/src/remote_screen.rs` reads.
 
@@ -511,7 +513,12 @@ Steps:
    (`error.project.serverTooOld` without it).
 2. `project-handlers.ts`: local → the `ProjectSharingOperations` object of WO-2A-1 step 9; joined → step 1. Remove the interim answer of WO-1 step 9.
 3. `remote-server-event-stream.ts:539-545` and `team-webrtc-client-transport.ts:1468-1482`: decode
-   `project-sharing-changed`; forward it (`renderer-forwarders.ts`).
+   `project-sharing-changed`; forward it (`renderer-forwarders.ts`). WO-1 left three places that drop the event on
+   purpose, so that the type checks pass: the empty branch `event.type === "project-sharing-changed"` in
+   `remote-server-event-stream.ts`, the test `decoded.event.type !== "project-sharing-changed"` in
+   `team-webrtc-client-transport.ts`, and the same test in `packages/team-client/src/remote-peer.ts`. All three
+   must forward it. Done-check: `grep -rn '"project-sharing-changed"' src/main packages/team-client/src` shows no
+   place that drops it. T-UI on a joined server, over WebSocket and over WebRTC, fails while one of them drops it.
 4. Add `test:project-sharing-tools` (the script of WO-2A-3) and `test:project-sharing-ui` to `package.json` and
    `ci-e2e-suites.ts`.
 4b. On `project-sharing-changed` and when an agent leaves `agents-changed`: call `forget(serverId)` of

@@ -59,11 +59,11 @@ function plainJson(value: unknown, budget: { nodes: number }, depth: number): Te
   throw new Error("Invalid projects payload.");
 }
 
-const payload: AdminDecoder = (value) => plainJson(value, { nodes: 0 }, 0);
-const request = fields({}, { input: payload });
+export const projectsPayload: AdminDecoder = (value) => plainJson(value, { nodes: 0 }, 0);
+const request = fields({}, { input: projectsPayload });
 
 export const PROJECTS_V1_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map(
-  Object.values(PROJECTS_V1_ROUTES).map((path) => [path, adminRoute(request, payload)]),
+  Object.values(PROJECTS_V1_ROUTES).map((path) => [path, adminRoute(request, projectsPayload)]),
 );
 
 /** Events of the projects feature on the Team API event socket. They go to admin members whose client has `projects-v1`. */

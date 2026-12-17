@@ -56,7 +56,7 @@ Choose who on this server can use this project and its agents.
 | `save` | Save |
 | `saved` | Sharing saved. |
 | `takesAway` | {name} can use {count} of these agents through a server role today. After you save, {name} sees only the chats that you pick here, and can at most chat. |
-| `takesAwayLevel` | {name} can {highest} {count} of these agents through a server role today. After you save, {name} can only {level} them. (`{highest}` and `{level}` are the level words of S-2.) |
+| `takesAwayLevel` | This lowers the access of {name} to “{level}”. (`{level}` is the level label of S-2, as it is.) |
 | `takesAwayEveryone` | Every member can use {count} of these agents through the Everyone role today. After you save, members see only the chats that you pick here. |
 | `startedPart` | Chats that members started |
 | `everyoneRemoved` | After you save, members without their own settings lose this project. Chats that they started are no longer shared with them, also if you add "Everyone" again later. |
@@ -83,7 +83,7 @@ States:
 | A row with level set and no chat | The count shows `chats.none` in the warning colour, with the hint `nothingShared`: "This person sees no chat yet. Choose chats." |
 | Level `manage` | The chat part shows `chats.all` and "Change chats" is off, with the hint `manageAll`: "A person who can manage sees all chats." |
 | Long list (200 people) | The rows area scrolls. A filter field `filter`: "Find a person" shows above 10 rows. |
-| Limit reached | "Add people" is off, hint = `error.project.sharingLimit`. |
+| Limit reached | "Add people" is off, hint = `error.project.sharingLimit`. A pick over a chat limit: the save shows `error.project.sharingEntryChatLimit` or `error.project.sharingProjectChatLimit` (`projectShareLimitPassed` before the save). |
 | No permission (a manager sharee, a member) | The tab is not shown. |
 | Old host | The tab is not shown. |
 
@@ -358,6 +358,13 @@ client shows nothing for an automatic request and S-12 for an open chat. **No ra
 The "when" column is from the role of each file. The builder of WO-3 confirms each trigger while editing the file; T-UI
 opens a scoped agent on a joined server and fails on any error toast or any request in this table that should not be
 sent (the test reads the Team API log of the test host).
+
+## Keys that WO-1 added to the texts of this file
+
+Prefix `project.sharing.`: `row`, `removeName`, `discard.confirm`, `discard.keep`, `add.readError`,
+`pick.shareAnyway`, `pick.hide`, `pick.row`, `selected`, `notSelected`, `remove.fallsBack`, `audit.shared`,
+`audit.level`, `audit.chats`, `audit.unshared`, `audit.left`, `audit.trust`, `audit.everyone`. Plural forms exist for
+the chat count, the auto-approve notice and the trust list. The retry button uses `common.retry`.
 
 ## What the sharee never sees
 

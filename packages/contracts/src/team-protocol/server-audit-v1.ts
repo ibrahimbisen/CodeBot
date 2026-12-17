@@ -3,6 +3,7 @@ import {
   type AdminDecoder,
   adminRoute,
   boolean,
+  count,
   empty,
   fields,
   identifier,
@@ -22,6 +23,8 @@ export const SERVER_AUDIT_ROUTES = {
 const name = fields({ id: identifier, name: string(200) });
 const memberRole = oneOf("admin", "member");
 const level = oneOf("none", "view", "chat", "manage");
+const shareLevel = oneOf("view", "chat", "manage");
+const shareChats = oneOf("all", "picked");
 const kind = (value: string): AdminDecoder => oneOf(value);
 
 const KNOWN_CHANGES = new Map<string, AdminDecoder>([
@@ -33,6 +36,40 @@ const KNOWN_CHANGES = new Map<string, AdminDecoder>([
   ["role-deleted", fields({ kind: kind("role-deleted"), role: name })],
   ["role-member", fields({ kind: kind("role-member"), role: name, member: name, added: boolean })],
   ["agent-level", fields({ kind: kind("agent-level"), role: nullable(name), agent: name, from: level, to: level })],
+  [
+    "project-shared",
+    fields({
+      kind: kind("project-shared"),
+      project: name,
+      member: nullable(name),
+      level: shareLevel,
+      chats: shareChats,
+    }),
+  ],
+  [
+    "project-share-level",
+    fields({
+      kind: kind("project-share-level"),
+      project: name,
+      member: nullable(name),
+      from: shareLevel,
+      to: shareLevel,
+    }),
+  ],
+  [
+    "project-share-chats",
+    fields({
+      kind: kind("project-share-chats"),
+      project: name,
+      member: nullable(name),
+      chats: shareChats,
+      added: count,
+      removed: count,
+    }),
+  ],
+  ["project-unshared", fields({ kind: kind("project-unshared"), project: name, member: nullable(name) })],
+  ["project-left", fields({ kind: kind("project-left"), project: name, member: name })],
+  ["project-trust", fields({ kind: kind("project-trust"), project: name })],
 ]);
 
 const change: AdminDecoder = (value) => {

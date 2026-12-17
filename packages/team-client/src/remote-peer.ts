@@ -1733,15 +1733,16 @@ export function createRemoteTeamPeer(
       if (decoded.status === "invalid")
         return yield* new RemotePeerError({ message: sourceText("error.remote.malformedEvent") });
       state.lastEventSequence = frame.sequence;
-      if (decoded.status === "known") {
+      const event = decoded.status === "known" ? decoded.event : null;
+      if (event && event.type !== "project-sharing-changed") {
         if (sendsBlockExtensions(state)) {
-          addUiBlockAutoAnswers(decoded.event, frame.payload);
-          addUiBlockVaultRequests(decoded.event, frame.payload);
-          addUiBlockLocationRequests(decoded.event, frame.payload);
-          addSkillSuggestionNames(decoded.event, frame.payload);
-          addPromptQuestionDetails(decoded.event, frame.payload);
+          addUiBlockAutoAnswers(event, frame.payload);
+          addUiBlockVaultRequests(event, frame.payload);
+          addUiBlockLocationRequests(event, frame.payload);
+          addSkillSuggestionNames(event, frame.payload);
+          addPromptQuestionDetails(event, frame.payload);
         }
-        yield* RemotePeerIO.use((io) => io.teamEvent(state.hostId, decoded.event));
+        yield* RemotePeerIO.use((io) => io.teamEvent(state.hostId, event));
       }
       scheduleEventAck(state);
     })();

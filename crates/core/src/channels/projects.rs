@@ -64,7 +64,7 @@ pub const GROUP: Group = Group {
         "projects:set-chat-runtime",
         "projects:list-activity",
     ],
-    events: &["projects:changed", "projects:chats-changed", "projects:activity-changed"],
+    events: &["projects:changed", "projects:chats-changed", "projects:activity-changed", "projects:sharing-changed"],
     register,
 };
 

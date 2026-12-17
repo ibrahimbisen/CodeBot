@@ -172,6 +172,7 @@ import { PENDING_APPROVAL_CAPABILITY } from "./pending-approval-v1";
 import { PENDING_PROMPTS_CAPABILITY } from "./pending-prompts-v1";
 import { PHONE_FEEDBACK_CAPABILITY } from "./phone-feedback-v1";
 import { PROJECT_SCAFFOLD_CAPABILITY } from "./project-scaffold-v1";
+import { PROJECT_SHARING_CAPABILITY } from "./project-sharing-v1";
 import {
   PROJECT_AGENT_PLACEMENT_CAPABILITY,
   PROJECT_PROVIDER_USE_CAPABILITY,
@@ -943,6 +944,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [AGENT_FOLDER_CREATE_CAPABILITY, V10],
   [AGENT_SUBAGENT_TURNS_CAPABILITY, V10],
   [PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY, V10],
+  [PROJECT_SHARING_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

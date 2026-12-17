@@ -1751,7 +1751,7 @@ export class HostService extends EventEmitter<HostEvents> {
     return Effect.suspend(() => {
       const changes = memberAuditChanges(before, this.#options.store.listStoredMembers());
       const isTheirs = ({ change }: (typeof changes)[number]) =>
-        "member" in change && change.member.id === by?.memberId;
+        "member" in change && change.member?.id === by?.memberId;
       const theirs = changes.filter(isTheirs);
       const others = changes.filter((change) => !isTheirs(change));
       return Effect.andThen(audit.record(hostId, null, others), audit.record(hostId, by?.actor ?? null, theirs));

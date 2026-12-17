@@ -23,6 +23,7 @@ import { type LibraryFoldersEvent, libraryFoldersEvent } from "./library-folders
 import { type LiveVoiceEvent, liveVoiceEvent } from "./live-voice-v1";
 import { type MachineAlertEvent, machineAlertEvent } from "./machine-resources-v1";
 import { type MessagePinsEvent, messagePinsEvent } from "./message-pins-v1";
+import { type ProjectSharingEvent, projectSharingChangedEvent } from "./project-sharing-v1";
 import { type QuietTurnCompletedEvent, quietTurnEvent } from "./quiet-turn-v1";
 import { type RoutineFlowsEvent, routineFlowsEvent } from "./routine-flows-v1";
 import { type SidebarArchiveEvent, sidebarArchiveEvent } from "./sidebar-archive-v1";
@@ -59,6 +60,7 @@ export type OptionalTeamEvent =
   | MachineAlertEvent
   | MessagePinsEvent
   | CodeBotCreditsEvent
+  | ProjectSharingEvent
   | SidebarPinsEvent
   | SidebarPlacementsEvent
   | SidebarArchiveEvent
@@ -101,6 +103,7 @@ export function optionalTeamEvent(value: unknown, options?: OptionalTeamEventOpt
     machineAlertEvent(value) ??
     messagePinsEvent(value) ??
     codeBotCreditsEvent(value) ??
+    projectSharingChangedEvent(value) ??
     sidebarPinsEvent(value) ??
     sidebarPlacementsEvent(value) ??
     sidebarArchiveEvent(value) ??

@@ -49,6 +49,38 @@ export const PROJECT_LIMITS = {
   searchExcerpt: 320,
 } as const;
 
+export const PROJECT_SHARE_LEVELS = ["view", "chat", "manage"] as const;
+export type ProjectShareLevel = (typeof PROJECT_SHARE_LEVELS)[number];
+
+export function isProjectShareLevel(value: unknown): value is ProjectShareLevel {
+  return isOneOf(PROJECT_SHARE_LEVELS, value);
+}
+
+export const PROJECT_SHARE_LIMITS = {
+  members: 200,
+  chatsPerEntry: 2_000,
+  chatsPerProject: 7_000,
+  startedPerMember: 2_000,
+  chatsPage: 200,
+} as const;
+
+export interface ProjectSummarySharing {
+  myLevel: ProjectShareLevel | "owner";
+  shared: boolean;
+  chats: "all" | "picked";
+  ownerName: string | null;
+}
+
+export function isProjectSummarySharing(value: unknown): value is ProjectSummarySharing {
+  return (
+    isDynamicRecord(value) &&
+    (value.myLevel === "owner" || isProjectShareLevel(value.myLevel)) &&
+    isBoolean(value.shared) &&
+    isOneOf(["all", "picked"] as const, value.chats) &&
+    isNullableBoundedString(value.ownerName, 200)
+  );
+}
+
 export const DEFAULT_REPLY_RULE =
   "Reply in 1–2 short lines. Use simple, everyday words. Answer first. No intro, no recap. Write more only when I ask you to explain.";
 
@@ -162,6 +194,7 @@ export interface ProjectSummary {
   agentIds: string[];
   agentWorkspaces?: Record<string, string>;
   providerUse?: ProjectProviderUse;
+  sharing?: ProjectSummarySharing;
   ownerId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -194,6 +227,7 @@ export function isProjectSummary(value: unknown): value is ProjectSummary {
     value.agentIds.every(isIdentifier) &&
     (value.agentWorkspaces === undefined || isProjectAgentWorkspaces(value.agentWorkspaces)) &&
     (value.providerUse === undefined || isProjectProviderUse(value.providerUse)) &&
+    (value.sharing === undefined || isProjectSummarySharing(value.sharing)) &&
     (value.ownerId === null || isIdentifier(value.ownerId)) &&
     isBoundedString(value.createdAt, 160) &&
     isBoundedString(value.updatedAt, 160) &&
@@ -236,6 +270,7 @@ export interface ProjectAgent {
   avatarHue: AvatarHue | null;
   avatarColor: AvatarColor | null;
   chatCount: number;
+  mainChatShared?: boolean;
 }
 
 export function isProjectAgent(value: unknown): value is ProjectAgent {
@@ -250,7 +285,8 @@ export function isProjectAgent(value: unknown): value is ProjectAgent {
     isAvatarSeed(value.avatarSeed) &&
     (value.avatarHue === null || isAvatarHue(value.avatarHue)) &&
     (value.avatarColor === null || isAvatarColor(value.avatarColor)) &&
-    integerInRange(value.chatCount, 0, Number.MAX_SAFE_INTEGER)
+    integerInRange(value.chatCount, 0, Number.MAX_SAFE_INTEGER) &&
+    (value.mainChatShared === undefined || isBoolean(value.mainChatShared))
   );
 }
 
@@ -603,4 +639,206 @@ export interface ProjectActivityChangedEvent {
 
 export function isProjectActivityChangedEvent(value: unknown): value is ProjectActivityChangedEvent {
   return isDynamicRecord(value) && isIdentifier(value.serverId) && isProjectActivityList(value.activity);
+}
+
+export type ProjectShareChats = { all: true } | { all: false; main: string[]; tasks: string[] };
+
+export interface ProjectShareEntry {
+  level: ProjectShareLevel;
+  chats: ProjectShareChats;
+}
+
+export interface ProjectShareMember extends ProjectShareEntry {
+  memberId: string;
+}
+
+export interface ProjectShareStarted {
+  memberId: string;
+  tasks: string[];
+  hidden: string[];
+}
+
+export interface ProjectSharingExposure {
+  folderLock: ProjectAccessLevel;
+  unlockedAgents: number;
+  autoApproveAgents: number;
+  needsTrust: boolean;
+  remoteScreenAllMembers: boolean;
+  otherAccess: { memberId: string | null; agents: number; highest: ProjectShareLevel }[];
+}
+
+export interface ProjectSharing {
+  projectId: string;
+  revision: number;
+  damaged?: true;
+  everyone: ProjectShareEntry | null;
+  members: ProjectShareMember[];
+  started: ProjectShareStarted[];
+  trustedFullAccess: boolean;
+  exposure: ProjectSharingExposure;
+}
+
+export interface SetProjectSharingInput {
+  projectId: string;
+  revision: number;
+  everyone: ProjectShareEntry | null;
+  members: ProjectShareMember[];
+  hiddenStarted?: { memberId: string; hidden: string[] }[];
+  trustFullAccess?: boolean;
+}
+
+export interface ProjectShareChat {
+  agentId: string;
+  taskId: string | null;
+  title: string;
+  updatedAt: string | null;
+  archived: boolean;
+  origin: "user" | "agent" | "main";
+  startedBy: string[];
+}
+
+export interface ListProjectShareChatsInput {
+  projectId: string;
+  cursor?: string;
+}
+
+export interface ProjectShareChatsPage {
+  chats: ProjectShareChat[];
+  nextCursor: string | null;
+  total: number;
+}
+
+export interface ProjectSharingChangedEvent {
+  serverId: string;
+  projectId: string;
+}
+
+export interface ProjectSharingOperations {
+  getSharing(projectId: string): Promise<ProjectSharing>;
+  setSharing(input: SetProjectSharingInput): Promise<ProjectSharing>;
+  listShareChats(input: ListProjectShareChatsInput): Promise<ProjectShareChatsPage>;
+  leave(projectId: string): Promise<void>;
+}
+
+export type ProjectShareLimit = "members" | "chatsPerEntry" | "chatsPerProject";
+
+export const PROJECT_SHARE_LIMIT_ERRORS = {
+  members: "error.project.sharingLimit",
+  chatsPerEntry: "error.project.sharingEntryChatLimit",
+  chatsPerProject: "error.project.sharingProjectChatLimit",
+} as const satisfies Record<ProjectShareLimit, string>;
+
+function pickedChats(entry: ProjectShareEntry): number {
+  return entry.chats.all ? 0 : entry.chats.main.length + entry.chats.tasks.length;
+}
+
+export function projectShareLimitPassed(
+  input: Pick<SetProjectSharingInput, "everyone" | "members" | "hiddenStarted">,
+): ProjectShareLimit | null {
+  if (input.members.length > PROJECT_SHARE_LIMITS.members) return "members";
+  const entries: ProjectShareEntry[] = input.everyone ? [input.everyone, ...input.members] : input.members;
+  const counts = entries.map(pickedChats);
+  if (counts.some((count) => count > PROJECT_SHARE_LIMITS.chatsPerEntry)) return "chatsPerEntry";
+  const hidden = (input.hiddenStarted ?? []).reduce((sum, row) => sum + row.hidden.length, 0);
+  const total = counts.reduce((sum, count) => sum + count, hidden);
+  return total > PROJECT_SHARE_LIMITS.chatsPerProject ? "chatsPerProject" : null;
+}
+
+function isIdentifierList(value: unknown, limit: number): value is string[] {
+  return Array.isArray(value) && value.length <= limit && value.every(isIdentifier);
+}
+
+const isCount = (value: unknown): value is number => integerInRange(value, 0, Number.MAX_SAFE_INTEGER);
+
+export function isProjectShareChats(value: unknown): value is ProjectShareChats {
+  if (!isDynamicRecord(value)) return false;
+  return (
+    value.all === true ||
+    (value.all === false &&
+      isIdentifierList(value.main, PROJECT_LIMITS.agents) &&
+      isIdentifierList(value.tasks, PROJECT_SHARE_LIMITS.chatsPerEntry))
+  );
+}
+
+export function isProjectShareEntry(value: unknown): value is ProjectShareEntry {
+  return isDynamicRecord(value) && isProjectShareLevel(value.level) && isProjectShareChats(value.chats);
+}
+
+function isProjectShareMember(value: unknown): value is ProjectShareMember {
+  return isDynamicRecord(value) && isIdentifier(value.memberId) && isProjectShareEntry(value);
+}
+
+function isProjectShareStarted(value: unknown): value is ProjectShareStarted {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.memberId) &&
+    isIdentifierList(value.tasks, PROJECT_SHARE_LIMITS.startedPerMember) &&
+    isIdentifierList(value.hidden, PROJECT_SHARE_LIMITS.startedPerMember)
+  );
+}
+
+function isProjectSharingExposure(value: unknown): value is ProjectSharingExposure {
+  return (
+    isDynamicRecord(value) &&
+    isProjectAccessLevel(value.folderLock) &&
+    isCount(value.unlockedAgents) &&
+    isCount(value.autoApproveAgents) &&
+    isBoolean(value.needsTrust) &&
+    isBoolean(value.remoteScreenAllMembers) &&
+    Array.isArray(value.otherAccess) &&
+    value.otherAccess.every(
+      (other) =>
+        isDynamicRecord(other) &&
+        (other.memberId === null || isIdentifier(other.memberId)) &&
+        isCount(other.agents) &&
+        isProjectShareLevel(other.highest),
+    )
+  );
+}
+
+export function isProjectSharing(value: unknown): value is ProjectSharing {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.projectId) &&
+    isCount(value.revision) &&
+    (value.damaged === undefined || value.damaged === true) &&
+    (value.everyone === null || isProjectShareEntry(value.everyone)) &&
+    Array.isArray(value.members) &&
+    value.members.length <= PROJECT_SHARE_LIMITS.members &&
+    value.members.every(isProjectShareMember) &&
+    projectShareLimitPassed({ everyone: value.everyone, members: value.members }) === null &&
+    Array.isArray(value.started) &&
+    value.started.every(isProjectShareStarted) &&
+    isBoolean(value.trustedFullAccess) &&
+    isProjectSharingExposure(value.exposure)
+  );
+}
+
+function isProjectShareChat(value: unknown): value is ProjectShareChat {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.agentId) &&
+    (value.taskId === null || isIdentifier(value.taskId)) &&
+    isBoundedString(value.title, INPUT_LIMITS.messageText) &&
+    isNullableBoundedString(value.updatedAt, 160) &&
+    isBoolean(value.archived) &&
+    isOneOf(["user", "agent", "main"] as const, value.origin) &&
+    Array.isArray(value.startedBy) &&
+    value.startedBy.every(isIdentifier)
+  );
+}
+
+export function isProjectShareChatsPage(value: unknown): value is ProjectShareChatsPage {
+  return (
+    isDynamicRecord(value) &&
+    Array.isArray(value.chats) &&
+    value.chats.length <= PROJECT_SHARE_LIMITS.chatsPage &&
+    value.chats.every(isProjectShareChat) &&
+    isNullableBoundedString(value.nextCursor, PROJECT_LIMITS.chatCursor) &&
+    isCount(value.total)
+  );
+}
+
+export function isProjectSharingChangedEvent(value: unknown): value is ProjectSharingChangedEvent {
+  return isDynamicRecord(value) && isIdentifier(value.serverId) && isIdentifier(value.projectId);
 }

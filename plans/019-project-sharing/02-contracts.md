@@ -27,10 +27,17 @@ export type ProjectShareLevel = (typeof PROJECT_SHARE_LEVELS)[number];
 
 export const PROJECT_SHARE_LIMITS = {
   members: 200,          // entries per project
-  tasksPerEntry: 2000,   // picked threads per entry
+  chatsPerEntry: 2000,   // picked chats (main + tasks) per entry
+  chatsPerProject: 7000, // picked chats of all entries + hidden started chats of the save
   startedPerMember: 2000, // started chats (visible and hidden) of one person in one project
   chatsPage: 200,        // rows per page of the chat page
 } as const;
+
+export type ProjectShareLimit = "members" | "chatsPerEntry" | "chatsPerProject";
+export const PROJECT_SHARE_LIMIT_ERRORS: Record<ProjectShareLimit, AppTextKey>;  // the 3 keys of §10
+export function projectShareLimitPassed(
+  input: Pick<SetProjectSharingInput, "everyone" | "members" | "hiddenStarted">,
+): ProjectShareLimit | null;
 
 /** Which chats an entry opens. */
 export type ProjectShareChats =
@@ -133,6 +140,20 @@ Guards and parsers follow the style of the file (`isProjectSummary`, `parseCreat
 
 A **new** interface `ProjectSharingOperations` (same file) has `getSharing`, `setSharing`, `listShareChats`, `leave`.
 `ProjectOperations` is **not** changed in WO-1: `ProjectService` implements it, and that class belongs to WO-2A-1.
+
+### Limits of one project (coordinator's decision, 2026-12-17)
+
+At most 200 entries, at most 2,000 picked chats for one entry, and at most 7,000 picked chats over all entries
+together with the hidden started chats of the save. The coordinator asked for 20,000. Ids may have 128 letters
+(`INPUT_LIMITS.identifier`), not 36. Then a save body with 20,000 ids is about 2.6 MB. The request limit is 1 MiB
+(`JSON_LIMIT`, both hosts). With 128-letter ids the body is at most 1 MiB up to about 7,400 chats. 7,000 leaves room
+for the wrapper. The contract (`projectShareLimitPassed`, used by the Electron parser, the mock and the answer
+decoder) checks all three. Each host checks again before it saves (WO-2A-1 step 5, WO-2B-1 step 5), with the same
+error key. Test: `src/preload/project-decoding.test.ts` sends the largest allowed save with 128-letter ids through
+the route codec and under `JSON_LIMIT`.
+
+The answer of `sharing/get` and `sharing/set` also holds `started` (up to 2,000 chats and 2,000 hidden chats for each
+person). Its total has no limit yet: open question.
 
 ## 3. Team API routes (all `POST`, body `{ "input": … }`, answer JSON)
 
@@ -321,6 +342,19 @@ agent.
 | `resolve` | The route names no agent. `kind` is `attachment`, `request` or `tab`. The host finds the owner agent and chat. Hidden agent, or scoped agent with a chat outside the scope: 404. |
 | `list` | Allowed. `filter` names a response filter. |
 
+Filter names in the file (added in WO-1):
+
+| Filter | Cuts the answer or event to |
+|---|---|
+| `agentSummaries` | the agent summaries; main-chat fields are cut when the main chat is closed |
+| `tasksSnapshot` | the tasks of the scope |
+| `conversationReads`, `threadReads` | the read marks of the open main chat; of the threads of the scope |
+| `archivedThreads` | the archived threads of the scope |
+| `threadQueue`, `threadRequests` | the queue entries and the open requests of the threads of the scope |
+| `prompts` | the pending prompts of open chats |
+| `messagePins`, `messageSearch` | the pins and the search hits of open chats |
+| `runtimeSnapshot` | the turns and the attention of open chats |
+
 | Rule (event) | Meaning |
 |---|---|
 | `thread` | `thread` is the path of the thread id. Pass when it is in the scope. |
@@ -470,9 +504,10 @@ Mirrors that must change in the same commit (`packages/contracts/AGENTS.md`, "On
 | Preload bridge and decoders | `src/preload/index.ts`, `src/preload/project-decoding.ts` |
 | Preview mock (a real in-memory implementation) | `src/renderer/src/preview/mock-codebot.ts`, `src/renderer/src/preview/mock-projects.ts` |
 | Electron handlers | `src/main/ipc/project-handlers.ts`, `src/main/ipc/project-inputs.ts` |
-| Tauri core | `crates/core/src/channels/projects.rs`: `GROUP.requests`, `GROUP.remote`, `GROUP.events` (`:14-60` V) |
+| Tauri core | `crates/core/src/channels/projects.rs`: `GROUP.events` (WO-1); `GROUP.requests` and `GROUP.remote` with the handlers (WO-2B-1, row CP-162). Until then the coverage document shows 4 `PORT` rows |
 | Tauri remote client | `crates/workflow-app/src/projects/remote.rs` `route()` (`:43-73` V), with `Some("project-sharing-v1")` |
-| Generated Rust contracts | `bun run gen:rust-contracts` writes `crates/contracts/src/generated.rs` from `ipc-endpoints.ts` (`scripts/gen-rust-contracts.ts:1-3` V). Its default groups are `providers`, `explorer`, `app` (`:25` V); whether `projects` is in the checked-in output is U — run `bun run check:rust-contracts` after the change. |
+| Generated Rust contracts | `bun run gen:rust-contracts` writes `crates/contracts/src/generated.rs` from `ipc-endpoints.ts` (`scripts/gen-rust-contracts.ts:1-3` V). Its default groups are `providers`, `explorer`, `app` (`:25` V); `projects` is not in them, so the output does not change (checked in WO-1). |
+| Rust route codecs | `bun crates/team/tests/ts/record-wire.ts` writes `crates/team/data/wire-schemas.json`; it must hold the 4 new routes. `record-team.ts` in the same folder refreshes the capability fixtures. |
 | Coverage document | `bun crates/tauri-shell/tools/ipc-coverage.ts --write` refreshes `docs/rust-migration/status/tauri-ipc.md` |
 
 Local server (the host owner at the host): the handlers talk to the share store with the local owner as actor.
@@ -494,6 +529,8 @@ are in `05-screens.md`. New error texts:
 | `error.project.sharingNotShared` | This project is not shared with you by name, so you cannot leave it. |
 | `error.project.chatNotShared` | This chat is not shared with you. |
 | `error.project.sharingLimit` | A project can be shared with at most {limit} people. |
+| `error.project.sharingEntryChatLimit` | One person can have at most {limit} picked chats in a project. |
+| `error.project.sharingProjectChatLimit` | A project can have at most {limit} picked and hidden chats over all people together. |
 | `error.project.sharingChatLimit` | You started too many chats in this project. Ask the owner to delete old chats, or to choose "All chats". |
 
 Existing text that changes: `error.project.ownerOnly` stays as it is (old clients show it).

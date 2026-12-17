@@ -24,6 +24,7 @@ import {
   TEAM_PROTOCOL_VERSION_HEADER,
 } from "@codebot/contracts/team-protocol";
 import { encodeTeamCapabilitiesV10, teamCapabilitiesForProtocol } from "@codebot/contracts/team-protocol/current";
+import { PROJECT_SHARING_CAPABILITY } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import {
   PROJECTS_V1_CAPABILITY,
   PROJECTS_V1_CODECS,
@@ -928,6 +929,12 @@ try {
       "The host reports the projects-v1 capability to a protocol 10 client",
       compatibility.status === 200 && served.includes(PROJECTS_V1_CAPABILITY),
       { status: compatibility.status, body: served.slice(0, 300) },
+    );
+
+    pass(
+      "The host does not report project sharing, which it does not serve",
+      compatibility.status === 200 && !served.includes(PROJECT_SHARING_CAPABILITY),
+      { status: compatibility.status },
     );
 
     const refusedMember = await wire(PROJECTS_V1_ROUTES.list, member);

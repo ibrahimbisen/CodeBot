@@ -1684,6 +1684,11 @@
    "name": "provider-account-usage-details-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "project-sharing-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3387,7 +3392,8 @@
     "sidebar-archive-v1",
     "agent-folder-create-v1",
     "agent-subagent-turns-v1",
-    "provider-account-usage-details-v1"
+    "provider-account-usage-details-v1",
+    "project-sharing-v1"
    ]
   },
   {
@@ -3730,7 +3736,8 @@
     "sidebar-archive-v1",
     "agent-folder-create-v1",
     "agent-subagent-turns-v1",
-    "provider-account-usage-details-v1"
+    "provider-account-usage-details-v1",
+    "project-sharing-v1"
    ]
   },
   {
@@ -4073,7 +4080,8 @@
     "sidebar-archive-v1",
     "agent-folder-create-v1",
     "agent-subagent-turns-v1",
-    "provider-account-usage-details-v1"
+    "provider-account-usage-details-v1",
+    "project-sharing-v1"
    ]
   },
   {
@@ -4416,7 +4424,8 @@
     "sidebar-archive-v1",
     "agent-folder-create-v1",
     "agent-subagent-turns-v1",
-    "provider-account-usage-details-v1"
+    "provider-account-usage-details-v1",
+    "project-sharing-v1"
    ]
   }
  ],

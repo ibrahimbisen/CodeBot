@@ -8,6 +8,9 @@ import {
   isProjectDetail,
   isProjectFolderChange,
   isProjectFolderChoice,
+  isProjectShareChatsPage,
+  isProjectSharing,
+  isProjectSharingChangedEvent,
   isProjectSummary,
   isProjectSummaryList,
   isProjectsChangedEvent,
@@ -29,3 +32,6 @@ export const decodeProjectActivityChangedEvent = guardedDecoder(
   isProjectActivityChangedEvent,
   "project activity event",
 );
+export const decodeProjectSharing = guardedDecoder(isProjectSharing, "project sharing response");
+export const decodeProjectShareChatsPage = guardedDecoder(isProjectShareChatsPage, "project share chats response");
+export const decodeProjectSharingChangedEvent = guardedDecoder(isProjectSharingChangedEvent, "project sharing event");
