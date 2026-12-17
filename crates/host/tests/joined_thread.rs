@@ -41,13 +41,19 @@ impl TeamAgents for Agents {
                 "model": "opus", "reasoningEffort": "high", "threadId": "main", "workspacePath": "/work", "preview": "",
                 "updatedAt": AT, "avatarSeed": id, "avatarHue": null, "avatarUrl": null })
         };
-        vec![agent("a1"), agent("secret")]
+        vec![agent("a1"), agent("view-only"), agent("secret"), agent(PROBE)]
     }
     fn has_access(&self) -> bool {
         true
     }
     fn level(&self, _member_id: &str, role: &str, agent_id: &str) -> String {
-        if role == "member" && agent_id == "secret" { "none" } else { "manage" }.into()
+        match (role, agent_id) {
+            ("owner", _) => "manage",
+            (_, "a1" | PROBE) => "chat",
+            (_, "view-only") => "view",
+            _ => "none",
+        }
+        .into()
     }
 }
 
@@ -72,11 +78,17 @@ impl TeamAgentApi for Threads {
     }
     fn channels<'a>(
         &'a self,
-        _op: &'a str,
-        _payload: Value,
+        op: &'a str,
+        payload: Value,
         _caller: &'a Caller,
     ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
-        Box::pin(async { Ok(json!([])) })
+        let members = match (op, payload.as_str()) {
+            ("get", Some("c-open")) => json!([{ "agentId": "a1" }]),
+            ("get", Some("c-both")) => json!([{ "agentId": "secret" }, { "agentId": "view-only" }]),
+            ("get", Some("c-secret")) => json!([{ "agentId": "secret" }]),
+            _ => return Box::pin(async { Ok(Value::Null) }),
+        };
+        Box::pin(async move { Ok(json!({ "id": payload, "members": members })) })
     }
     fn agent_for_request(&self, _request_id: Value) -> BoxFuture<'_, Option<String>> {
         Box::pin(async { None })
@@ -322,6 +334,82 @@ async fn a_member_gets_no_event_of_an_agent_that_the_member_cannot_see() {
         {
             computer.wait(kind, all).await;
         }
+        computer.manager.stop().await;
+    }
+    host.api.stop().await.expect("stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_gets_the_whole_live_event_of_an_agent_that_the_member_sees() {
+    let host = host().await;
+    let owner = Computer::joined(&host, "owner").await;
+    let member = Computer::joined(&host, "member").await;
+    let queue = |agent: &str| json!({ "type": "queue-changed", "snapshot": { "agentId": agent, "deliveries": [{
+        "id": "d1", "messageId": "m9", "recipientAgentId": agent, "sender": { "kind": "user" }, "text": "Next",
+        "attachments": [], "replyToMessageId": null, "status": "queued", "position": 1, "turnId": null, "error": null,
+        "createdAt": AT,
+    }] } });
+    let talk = |agent: &str| {
+        let messages = json!([message("m1", "user", "Sent"), card(), message("m3", "assistant", "Answer")]);
+        json!({ "type": "conversation", "snapshot": conversation(agent, 4, messages) })
+    };
+    for agent in ["secret", "unknown", "a1", "view-only"] {
+        for event in [talk(agent), queue(agent), thread(agent, "running")] {
+            host.api.agent_event(&event, None);
+        }
+    }
+    let texts = |events: Vec<Value>| -> Vec<Value> {
+        events.iter().map(|event| json!([event["snapshot"]["agentId"], event["snapshot"]["messages"][0]["text"]])).collect()
+    };
+    let talks = texts(member.wait("conversation", 2).await);
+    assert_eq!(talks, [json!(["a1", "Sent"]), json!(["view-only", "Sent"])], "the chat keeps its messages");
+    host.api.agent_event(&json!({ "type": "sidebar-layout-changed", "layout": {
+        "revision": 1, "sections": [{ "id": "s1", "name": "Work" }], "order": ["people", "s1", "unassigned"],
+        "agentAssignments": { "a1": "s1", "secret": "s1" }, "agentOrder": ["secret", "a1"],
+    } }), None);
+    host.api.agent_event(&json!({ "type": "workflow-folders-changed" }), None);
+    owner.wait("workflow-folders-changed", 1).await;
+    member.wait("workflow-folders-changed", 1).await;
+
+    for kind in ["conversation", "queue-changed", "agent-tasks-changed"] {
+        let all = owner.of(kind);
+        let agent = |event: &Value| event["snapshot"]["agentId"].as_str().unwrap_or_default().to_string();
+        let visible: Vec<Value> =
+            all.into_iter().filter(|event| matches!(agent(event).as_str(), "a1" | "view-only")).collect();
+        assert_eq!(visible.len(), 2, "the owner gets the events: {kind}");
+        assert_eq!(member.of(kind), visible, "{kind}");
+    }
+    let layouts: Vec<Value> = ["sidebar-folders-changed", "sidebar-layout-changed"].iter().flat_map(|kind| member.of(kind)).collect();
+    let layout = &layouts.first().expect("the layout")["layout"];
+    assert_eq!(layout["sections"][0]["name"], json!("Work"));
+    assert_eq!(layout["agentOrder"], json!(["a1"]));
+    assert_eq!(layout["agentAssignments"], json!({ "a1": "s1" }));
+    for computer in [owner, member] {
+        computer.manager.stop().await;
+    }
+    host.api.stop().await.expect("stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_gets_the_events_of_the_channels_that_the_member_sees() {
+    let host = host().await;
+    let owner = Computer::joined(&host, "owner").await;
+    let member = Computer::joined(&host, "member").await;
+    let all = ["c-secret", "c-unknown", "c-open", "c-both"];
+    let kinds = ["channels-changed", "channel-memories-changed", "channel-routines-changed"];
+    for kind in kinds {
+        for (index, channel) in all.iter().enumerate() {
+            host.api.agent_event(&json!({ "type": kind, "channelId": channel, "revision": index }), None);
+        }
+    }
+    for kind in kinds {
+        let ids = |events: Vec<Value>| -> Vec<String> {
+            events.iter().filter_map(|event| event["channelId"].as_str().map(str::to_string)).collect()
+        };
+        assert_eq!(ids(owner.wait(kind, 4).await), all, "{kind}");
+        assert_eq!(ids(member.wait(kind, 2).await), ["c-open", "c-both"], "{kind}");
+    }
+    for computer in [owner, member] {
         computer.manager.stop().await;
     }
     host.api.stop().await.expect("stop");

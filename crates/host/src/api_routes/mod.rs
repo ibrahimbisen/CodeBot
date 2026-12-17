@@ -415,6 +415,13 @@ impl RouteServices {
         agents.call("agent:get-runtime-snapshot", Value::Null).await.ok()
     }
 
+    /// The stored channel, read as `member`; `None` when the host does not have it.
+    pub async fn channel(&self, channel_id: &str, member: &MemberSummary) -> Option<Value> {
+        let caller = agents::Caller::of(member);
+        let channel = self.chat_agents.get()?.channels("get", Value::from(channel_id), &caller).await.ok()?;
+        (!channel.is_null()).then_some(channel)
+    }
+
     /// The capabilities of `#servedCapabilities` whose option is installed and whose routes answer here.
     pub fn served_capabilities(&self) -> HashSet<String> {
         let mut served = HashSet::new();
@@ -752,7 +759,9 @@ impl RouteServices {
         Ok(None)
     }
 
-    /// The agents that `member` cannot see (`#blockedAgentIds`), as a test for the event filter.
+    /// The ids that are not an agent of `member`, as a test for the event filter; `None` when the member sees every
+    /// agent. Other than `#blockedAgentIds` it also says yes for the id of a message or a member, so ask it only about
+    /// the id of an agent.
     pub fn blocked_for(&self, member: &MemberSummary) -> Option<impl Fn(&str) -> bool + '_> {
         let port = self.agents.get()?;
         if !port.has_access() || codebot_team::auth::can_administer_server(Some(member.role)) {

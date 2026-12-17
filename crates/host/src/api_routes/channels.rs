@@ -70,8 +70,12 @@ fn members(channel: &Value) -> Vec<String> {
 
 /// `seesChannel(members, hiddenAgentIds)`.
 fn sees_channel(channel: &Value, hidden: &HashSet<String>) -> bool {
+    sees_channel_by(channel, &|id| hidden.contains(id))
+}
+
+pub(crate) fn sees_channel_by(channel: &Value, is_hidden: &dyn Fn(&str) -> bool) -> bool {
     let ids = members(channel);
-    ids.is_empty() || ids.iter().any(|id| !hidden.contains(id))
+    ids.is_empty() || ids.iter().any(|id| !is_hidden(id))
 }
 
 /// `hiddenAuthor(message, hiddenAgentIds)`.

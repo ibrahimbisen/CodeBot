@@ -12,7 +12,7 @@
 //! browser and machine alert events. A refused or invalid client event closes the socket with 1003, as in TS.
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use codebot_team::capabilities::{TEAM_PROTOCOL_V1_WEBSOCKET, registry};
@@ -24,6 +24,7 @@ use codebot_team::events::optional_team_event;
 use codebot_team::js::utf16_len;
 use codebot_team::server::{EventSocket, SocketMessage, SocketSender};
 use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::{IDENTIFIER_LIMIT, Inner};
 use crate::api_routes::markers::snapshot_for;
@@ -74,6 +75,8 @@ struct Client {
 pub(super) struct EventClients {
     clients: Mutex<Vec<Client>>,
     next_id: AtomicU64,
+    /// The channel events for the members who do not see every agent, in order ([`Inner::start_channel_events`]).
+    channel_events: OnceLock<UnboundedSender<(Value, Option<String>)>>,
 }
 
 impl EventClients {
@@ -190,11 +193,31 @@ fn optional_event_capability(kind: &str) -> Option<&'static str> {
 }
 
 fn needs_view_of_all_agents(event: &Value) -> bool {
-    match event.get("type").and_then(Value::as_str) {
-        Some("channels-changed" | "channel-memories-changed" | "channel-routines-changed") => true,
-        Some("workflows-changed") => event.get("agentId").is_none(),
-        _ => false,
+    is_channel_event(event)
+        || event.get("type").and_then(Value::as_str) == Some("workflows-changed") && event.get("agentId").is_none()
+}
+
+/// The event names a channel but no agent: [`Inner::send_channel_event`] reads who sees the channel.
+fn is_channel_event(event: &Value) -> bool {
+    matches!(
+        event.get("type").and_then(Value::as_str),
+        Some("channels-changed" | "channel-memories-changed" | "channel-routines-changed")
+    )
+}
+
+/// The usage without the limits of one account (`#eventFor`); `None` when no limit stays.
+fn shared_usage(mut event: Value) -> Option<Value> {
+    if event.get("type").and_then(Value::as_str) != Some("usage-changed") {
+        return Some(event);
     }
+    if let Some(limits) = event.pointer_mut("/usage/limits").and_then(Value::as_array_mut) {
+        let before = limits.len();
+        limits.retain(|limit| limit.get("accountId").is_none());
+        if limits.is_empty() && before > 0 {
+            return None;
+        }
+    }
+    Some(event)
 }
 
 fn encode_optional_event(event: &Value, capabilities: &HashSet<String>) -> Option<String> {
@@ -286,6 +309,7 @@ impl Inner {
         member_id: String,
         protocol: Option<String>,
     ) {
+        self.start_channel_events();
         let inner = Arc::clone(self);
         tokio::spawn(async move { inner.run_events(socket, token, member_id, protocol).await });
     }
@@ -422,6 +446,11 @@ impl Inner {
             }
             return;
         }
+        if is_channel_event(event)
+            && let Some(sender) = self.events.channel_events.get()
+        {
+            let _ = sender.send((event.clone(), member_id.map(str::to_string)));
+        }
         let conversation =
             matches!(kind, "conversation" | "agent-task-conversation" | "agent-task-conversation-delta");
         let views: std::collections::HashMap<String, Option<Value>> = self
@@ -469,8 +498,51 @@ impl Inner {
         if needs_view_of_all_agents(event) {
             return None;
         }
-        let visible = crate::api_routes::hidden_view::hidden_agent_view(event, &blocked, 9);
-        (!visible.is_null()).then_some(visible)
+        let visible = crate::api_routes::hidden_view::hidden_agent_event(event, &blocked);
+        (!visible.is_null()).then_some(visible).and_then(shared_usage)
+    }
+
+    /// Starts the one task that sends the channel events to the members who do not see every agent.
+    fn start_channel_events(self: &Arc<Self>) {
+        self.events.channel_events.get_or_init(|| {
+            let (sender, mut events) = unbounded_channel::<(Value, Option<String>)>();
+            let inner = Arc::downgrade(self);
+            tokio::spawn(async move {
+                while let Some((event, member_id)) = events.recv().await {
+                    let Some(inner) = inner.upgrade() else { return };
+                    inner.send_channel_event(&event, member_id.as_deref()).await;
+                }
+            });
+            sender
+        });
+    }
+
+    /// Sends the channel event to the members who see the channel (`seesChannel`). A channel that the host does not
+    /// have goes to nobody here.
+    async fn send_channel_event(&self, event: &Value, member_id: Option<&str>) {
+        let members: Vec<_> = {
+            let online = self.events.online_members();
+            let store = self.store.lock();
+            online.iter().filter(|id| member_id.is_none_or(|wanted| wanted == *id)).filter_map(|id| store.member(id)).collect()
+        };
+        let members: Vec<_> =
+            members.into_iter().filter(|member| self.routes.blocked_for(member).is_some()).collect();
+        let (Some(first), Some(channel_id)) = (members.first(), event.get("channelId").and_then(Value::as_str)) else {
+            return;
+        };
+        let Some(channel) = self.routes.channel(channel_id, first).await else { return };
+        let seeing: HashSet<&str> = members
+            .iter()
+            .filter(|member| {
+                self.routes
+                    .blocked_for(member)
+                    .is_some_and(|blocked| crate::api_routes::channels::sees_channel_by(&channel, &blocked))
+            })
+            .map(|member| member.id.as_str())
+            .collect();
+        self.events.send_each(|capabilities, member| {
+            seeing.contains(member).then(|| encode_for(event, capabilities)).flatten()
+        });
     }
 
     /// The `message` listener: one client event. `Err` closes the socket (the `catch` of TS).
@@ -782,6 +854,15 @@ impl Inner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_member_gets_no_usage_of_one_account() {
+        let usage = |limits: Value| json!({ "type": "usage-changed", "usage": { "limits": limits } });
+        let (shared, own) = (json!({ "id": "codex" }), json!({ "id": "codex", "accountId": "acc" }));
+        assert_eq!(shared_usage(usage(json!([shared, own]))), Some(usage(json!([shared]))));
+        assert_eq!(shared_usage(usage(json!([own]))), None);
+        assert_eq!(shared_usage(usage(json!([]))), Some(usage(json!([]))));
+    }
 
     const AT: &str = "2026-12-16T23:47:55.010Z";
 
