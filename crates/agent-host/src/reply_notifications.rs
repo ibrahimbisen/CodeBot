@@ -25,8 +25,8 @@
 //! - Channel replies: a `channels-changed` event reads the channel list (local store; a remote server that has
 //!   `channel-attention-v1`) and notifies the new settled replies of agents, when the server's level is `all`.
 //!
-//! Payload: title = the agent's name (`{agent} in {channel}` for a channel's thread), after `{server}: ` for a request
-//! when the app has more than one server; the click opens
+//! Payload: title = the agent's name (`{agent} in {channel}` for a channel's thread), after `{server}: `
+//! when the app has more than one server (not for a usage limit, a leftover or a channel reply); the click opens
 //! `{ serverId, agentId, threadId, channelId? }` (`notifications:opened-event`).
 //!
 //! Not here: the OS cannot close a notification or tell when it was clicked ([`Ports::close`] does what it can), so
@@ -285,7 +285,7 @@ impl Pipeline {
         services.servers().list().await.into_iter().find(|server| str_of(server, "id") == Some(server_id))
     }
 
-    async fn request_server_name(&self, services: &AppServices, server_id: &str) -> Option<String> {
+    async fn server_name(&self, services: &AppServices, server_id: &str) -> Option<String> {
         let servers = services.servers().list().await;
         let others = servers
             .iter()
@@ -394,8 +394,8 @@ impl Pipeline {
             }
         });
         let Some(shown) = shown else { return };
-        let title = if needs_user(event) {
-            match self.request_server_name(services, server_id).await {
+        let title = if !usage {
+            match self.server_name(services, server_id).await {
                 Some(name) => t.t("notification.onServer", &[("server", name.into()), ("title", (&shown.title).into())]),
                 None => shown.title.clone(),
             }

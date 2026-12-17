@@ -517,18 +517,26 @@ async fn a_routine_turn_notifies_and_a_plain_wrapper_does_not() {
 }
 
 #[tokio::test]
-async fn a_request_names_its_server_when_there_is_another_one() {
+async fn a_request_a_finished_and_a_failed_turn_name_their_server_when_there_is_another_one() {
     let prompt = json!({ "type": "prompt", "agentId": "a1", "threadId": "t1", "requestId": 1, "questions": [{ "question": "Which one?" }] });
     let approval = json!({ "type": "approval", "approval": { "agentId": "a1", "threadId": "t1", "requestId": 2, "kind": "command", "command": "ls", "reason": null } });
+    let subagent = json!({ "type": "subagent-failed", "agentId": "a1", "threadId": "t1", "title": "Check the logs" });
+    let routine = json!({ "type": "thread-turn-completed", "taskId": "k1", "routine": true, "turn": turn("completed") });
+    let start = json!({ "type": "error", "code": "delivery_start_failed", "agentId": "a1" });
+    let events = [prompt, approval, turn("completed"), turn("failed"), subagent, routine, start];
+    let usage = json!({ "type": "usage-limit-reached", "agentId": "a1", "provider": "claude", "agentCount": 2, "resetsAt": null });
     let title = async |world: World, event: &Value| run(&world, event, true, true, false).await[0].title.clone();
     for server_id in ["local", "s2"] {
         let two = World { server_id, other_server: Some(false), ..WORLD };
-        assert_eq!(title(two.clone(), &prompt).await, "Studio: Ada");
-        assert_eq!(title(two.clone(), &approval).await, "Studio: Ada");
-        assert_eq!(title(two, &turn("completed")).await, "Ada");
+        for event in &events {
+            assert_eq!(title(two.clone(), event).await, "Studio: Ada", "{event}");
+        }
+        assert_eq!(title(two, &usage).await, "Claude account reached its limit");
     }
-    assert_eq!(title(WORLD, &prompt).await, "Ada");
-    assert_eq!(title(World { other_server: Some(true), ..WORLD }, &prompt).await, "Ada");
+    for event in &events {
+        assert_eq!(title(WORLD, event).await, "Ada", "{event}");
+        assert_eq!(title(World { other_server: Some(true), ..WORLD }, event).await, "Ada", "{event}");
+    }
 }
 
 #[tokio::test]

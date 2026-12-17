@@ -393,7 +393,7 @@ export function createRendererForwarders({
     }
   }
 
-  function requestServerName(serverId: string): string | null {
+  function notificationServerName(serverId: string): string | null {
     const servers = getRemoteServerManager()?.list() ?? [];
     if (!servers.some((server) => server.id !== serverId && server.hidden !== true)) return null;
     return servers.find((server) => server.id === serverId)?.name.trim() || null;
@@ -442,7 +442,7 @@ export function createRendererForwarders({
             channel,
           );
     if (!content || (requestKey && !requestNotifications.has(requestKey))) return;
-    const serverName = agentEventNeedsUser(event) ? requestServerName(serverId) : null;
+    const serverName = event.type === "usage-limit-reached" ? null : notificationServerName(serverId);
     const title = serverName
       ? getTranslate()("notification.onServer", { server: serverName, title: content.title })
       : content.title;
