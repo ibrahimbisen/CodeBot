@@ -311,12 +311,16 @@
   width: calc(var(--d) * 1%);
   height: calc(var(--d) * 1%);
 }
-.channel-logo-face > .agent-avatar,
-.channel-logo-face > .person-avatar {
-  width: 100%;
-  height: 100%;
+/* Three selectors deep, to beat `.agent-row .agent-avatar` and `.conversation-title .agent-avatar`: those set the
+   size of a row avatar and lift its plush face by 14%, which would move the faces away from the icon. */
+.channel-logo .channel-logo-face > .agent-avatar,
+.channel-logo .channel-logo-face > .person-avatar {
+  --agent-avatar-optical-offset: 0px;
   --person-avatar-size: 100%;
   --agent-avatar-outline-width: 0px;
+
+  width: 100%;
+  height: 100%;
 }
 .channel-logo-face > .person-avatar {
   --channel-logo-text: calc(var(--channel-logo-size) * var(--d) * 0.004);
