@@ -1734,7 +1734,12 @@ export function createRemoteTeamPeer(
         return yield* new RemotePeerError({ message: sourceText("error.remote.malformedEvent") });
       state.lastEventSequence = frame.sequence;
       const event = decoded.status === "known" ? decoded.event : null;
-      if (event && event.type !== "project-sharing-changed") {
+      if (
+        event &&
+        event.type !== "project-sharing-changed" &&
+        event.type !== "channel-typing" &&
+        event.type !== "channel-people-changed"
+      ) {
         if (sendsBlockExtensions(state)) {
           addUiBlockAutoAnswers(event, frame.payload);
           addUiBlockVaultRequests(event, frame.payload);

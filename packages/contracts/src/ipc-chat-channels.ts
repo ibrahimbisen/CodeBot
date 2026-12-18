@@ -49,6 +49,18 @@ export const CHANNEL_ICON_NAMES = [
 
 export type ChannelIconName = (typeof CHANNEL_ICON_NAMES)[number];
 
+export const CHANNEL_TALK_MODES = ["agents", "people"] as const;
+export type ChannelTalk = (typeof CHANNEL_TALK_MODES)[number];
+export const CHANNEL_PEOPLE_LIMIT = 200;
+export const CHANNEL_MENTION_LIMIT = 50;
+
+export type ChannelPersonSince = "start" | number;
+
+export interface ChannelPerson {
+  memberId: string;
+  since?: ChannelPersonSince;
+}
+
 export interface ChannelDraft {
   name: string;
   title: string;
@@ -58,6 +70,8 @@ export interface ChannelDraft {
   isolated?: boolean;
   browser?: ChannelBrowser;
   icon?: ChannelIcon | null;
+  people?: ChannelPerson[];
+  talk?: ChannelTalk;
 }
 
 export type ChannelBrowser = { kind: "members" } | { kind: "none" } | { kind: "member"; agentId: string };
@@ -95,6 +109,7 @@ export interface Channel extends ChannelDraft {
   createdAt: string;
   imageUrl?: string | null;
   folders?: string[];
+  projectId?: string;
 }
 
 export interface SetChannelImageInput {
@@ -195,6 +210,8 @@ export type ChannelCommand =
       recipientAgentId: string | null;
       replyToMessageId: string | null;
       attachmentDraftIds: string[];
+      mentionMemberIds?: string[];
+      askAgents?: boolean;
     }
   | {
       type: "request";
@@ -266,8 +283,35 @@ export function isChannelDraft(
     (value.leadAgentId === null ||
       (isIdentifier(value.leadAgentId) && value.members.some((member) => member.agentId === value.leadAgentId))) &&
     (value.icon === undefined || value.icon === null || isChannelIcon(value.icon)) &&
+    (value.people === undefined || isChannelPeople(value.people)) &&
+    (value.talk === undefined || isOneOf(CHANNEL_TALK_MODES, value.talk)) &&
     browserIsMember(value.browser, value.members)
   );
+}
+
+function isChannelPersonSince(value: unknown): value is ChannelPersonSince {
+  return value === "start" || sequence(value);
+}
+
+function isChannelPerson(value: unknown): value is ChannelPerson {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.memberId) &&
+    (value.since === undefined || isChannelPersonSince(value.since))
+  );
+}
+
+export function isChannelPeople(value: unknown): value is ChannelPerson[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= CHANNEL_PEOPLE_LIMIT &&
+    value.every(isChannelPerson) &&
+    new Set(value.map((person) => person.memberId)).size === value.length
+  );
+}
+
+function isStoredChannelPeople(value: unknown): boolean {
+  return isChannelPeople(value) && value.every((person) => person.since !== undefined);
 }
 
 function browserIsMember(browser: unknown, members: readonly ChannelMember[]): boolean {
@@ -293,7 +337,7 @@ export function isChannelIcon(value: unknown): value is ChannelIcon {
 }
 
 function draftFields(draft: ChannelDraft): ChannelDraft {
-  const { name, title, instructions, members, leadAgentId, isolated, browser, icon } = draft;
+  const { name, title, instructions, members, leadAgentId, isolated, browser, icon, people, talk } = draft;
   return {
     name,
     title,
@@ -303,7 +347,15 @@ function draftFields(draft: ChannelDraft): ChannelDraft {
     ...(isolated === undefined ? {} : { isolated }),
     ...(browser === undefined ? {} : { browser }),
     ...(icon === undefined ? {} : { icon }),
+    ...(people === undefined ? {} : { people: people.map(personFields) }),
+    ...(talk === undefined ? {} : { talk }),
   };
+}
+
+function personFields(person: ChannelPerson): ChannelPerson {
+  return person.since === undefined
+    ? { memberId: person.memberId }
+    : { memberId: person.memberId, since: person.since };
 }
 
 function isChannelMember(value: unknown): value is ChannelMember {
@@ -314,6 +366,15 @@ function identifiers(value: unknown): value is string[] {
   return (
     Array.isArray(value) &&
     value.length <= INPUT_LIMITS.agents &&
+    value.every(isIdentifier) &&
+    new Set(value).size === value.length
+  );
+}
+
+function mentionIds(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= CHANNEL_MENTION_LIMIT &&
     value.every(isIdentifier) &&
     new Set(value).size === value.length
   );
@@ -332,7 +393,9 @@ export function isChannel(value: unknown): value is Channel {
     sequence(value.revision) &&
     isBoundedString(value.createdAt, 80) &&
     (value.imageUrl === undefined || value.imageUrl === null || isBoundedString(value.imageUrl, 2048)) &&
-    (value.folders === undefined || isChannelFolderPaths(value.folders))
+    (value.folders === undefined || isChannelFolderPaths(value.folders)) &&
+    (value.people === undefined || isStoredChannelPeople(value.people)) &&
+    (value.projectId === undefined || isIdentifier(value.projectId))
   );
 }
 
@@ -544,6 +607,8 @@ export function parseChannelCommand(value: unknown): ChannelCommand {
     (value.recipientAgentId === null || isIdentifier(value.recipientAgentId)) &&
     (value.replyToMessageId === null || isIdentifier(value.replyToMessageId)) &&
     identifiers(value.attachmentDraftIds) &&
+    (value.mentionMemberIds === undefined || mentionIds(value.mentionMemberIds)) &&
+    (value.askAgents === undefined || typeof value.askAgents === "boolean") &&
     (value.text.trim().length > 0 || value.attachmentDraftIds.length > 0)
   ) {
     return {
@@ -553,6 +618,8 @@ export function parseChannelCommand(value: unknown): ChannelCommand {
       recipientAgentId: value.recipientAgentId,
       replyToMessageId: value.replyToMessageId,
       attachmentDraftIds: value.attachmentDraftIds,
+      ...(value.mentionMemberIds === undefined ? {} : { mentionMemberIds: value.mentionMemberIds }),
+      ...(value.askAgents === true ? { askAgents: true } : {}),
     };
   }
   if (
@@ -582,4 +649,64 @@ export function parseChannelCommand(value: unknown): ChannelCommand {
     };
   }
   throw new Error("Provide a valid channel command.");
+}
+
+export interface SetChannelPeopleInput {
+  channelId: string;
+  revision: number;
+  people: ChannelPerson[];
+  talk?: ChannelTalk;
+}
+
+export interface ChannelTypingInput {
+  channelId: string;
+  typing: boolean;
+}
+
+export interface TeamPerson {
+  memberId: string;
+  name: string;
+  avatarUrl?: string | null;
+}
+
+export interface TeamPeople {
+  people: TeamPerson[];
+}
+
+export function parseSetChannelPeople(value: unknown): SetChannelPeopleInput {
+  if (
+    !isDynamicRecord(value) ||
+    !isIdentifier(value.channelId) ||
+    !sequence(value.revision) ||
+    !isChannelPeople(value.people) ||
+    !(value.talk === undefined || isOneOf(CHANNEL_TALK_MODES, value.talk))
+  )
+    throw new Error("Provide a valid chat and people list.");
+  return {
+    channelId: value.channelId,
+    revision: value.revision,
+    people: value.people.map(personFields),
+    ...(value.talk === undefined ? {} : { talk: value.talk }),
+  };
+}
+
+export function parseChannelTyping(value: unknown): ChannelTypingInput {
+  if (!isDynamicRecord(value) || !isIdentifier(value.channelId) || typeof value.typing !== "boolean")
+    throw new Error("Provide a valid chat and typing state.");
+  return { channelId: value.channelId, typing: value.typing };
+}
+
+function isTeamPerson(value: unknown): value is TeamPerson {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.memberId) &&
+    isBoundedString(value.name, INPUT_LIMITS.accountName) &&
+    (value.avatarUrl === undefined || value.avatarUrl === null || isBoundedString(value.avatarUrl, 2048))
+  );
+}
+
+export function decodeTeamPeople(value: unknown): TeamPeople {
+  if (!isDynamicRecord(value) || !Array.isArray(value.people) || !value.people.every(isTeamPerson))
+    throw new Error("Invalid people response.");
+  return { people: value.people };
 }

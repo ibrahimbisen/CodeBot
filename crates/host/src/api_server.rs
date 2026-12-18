@@ -1376,6 +1376,7 @@ fn encode(route: &RouteInfo, status: u16, value: &Value) -> HttpResponse {
             provider_account_usage_details: route.has("provider-account-usage-details-v1"),
             routine_results_whatsapp: route.has("routine-results-whatsapp-v1"),
             storage_workflow_files: route.has("storage-workflow-files-v1"),
+            group_chat: route.has("group-chat-v1"),
         };
         side.response(&route.path, status, value, &options).map(|value| codebot_team::js::stringify(&value)).ok()
     } else {

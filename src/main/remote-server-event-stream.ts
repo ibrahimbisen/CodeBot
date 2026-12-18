@@ -578,6 +578,7 @@ export class RemoteEventStream {
               this.#onLiveVoice(serverId, event);
             } else if (event.type === "client-browser-command") {
             } else if (event.type === "project-sharing-changed") {
+            } else if (event.type === "channel-typing" || event.type === "channel-people-changed") {
             } else {
               if (!agentEventsReady) {
                 if (bufferedAgentEvents.length >= REMOTE_EVENT_INITIAL_BUFFER_LIMIT) {

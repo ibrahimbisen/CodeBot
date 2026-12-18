@@ -1139,6 +1139,140 @@ pub fn with_storage_workflow_files(path: &str, projected: &Value, source: &Value
     Ok(with_key(projected, "files", Value::Array(out)))
 }
 
+// ---- group-chat-v1.ts ---------------------------------------------------------------------------------------------------
+
+pub const GROUP_CHAT_PEOPLE_LIMIT: usize = 200;
+pub const GROUP_CHAT_MENTION_LIMIT: usize = 50;
+
+fn admin_ident(value: Option<&Value>) -> Res {
+    match value {
+        Some(Value::String(text)) if !text.is_empty() && utf16_len(text) <= 128 => Ok(value.cloned().unwrap_or_default()),
+        _ => err("Invalid admin identifier."),
+    }
+}
+
+fn group_chat_since(value: &Value) -> Res {
+    match value {
+        Value::String(text) if text == "start" => Ok(value.clone()),
+        other => match num(Some(other)) {
+            Some(n) if is_safe_integer(n) && n >= 0.0 => Ok(other.clone()),
+            _ => err("Invalid chat position."),
+        },
+    }
+}
+
+pub fn group_chat_people(value: Option<&Value>) -> Res {
+    let Some(items) = value.and_then(Value::as_array).filter(|items| items.len() <= GROUP_CHAT_PEOPLE_LIMIT) else {
+        return err("Invalid admin list.");
+    };
+    let mut out = Vec::new();
+    let mut ids: Vec<Value> = Vec::new();
+    for item in items {
+        let Some(map) = item.as_object() else { return err("Invalid admin record.") };
+        let member = admin_ident(map.get("memberId"))?;
+        let mut person = Obj::new();
+        person.insert("memberId".into(), member.clone());
+        if let Some(since) = map.get("since") {
+            person.insert("since".into(), group_chat_since(since)?);
+        }
+        ids.push(member);
+        out.push(Value::Object(person));
+    }
+    let unique: HashSet<&str> = ids.iter().filter_map(Value::as_str).collect();
+    if unique.len() != ids.len() {
+        return err("Duplicate chat person.");
+    }
+    Ok(Value::Array(out))
+}
+
+fn group_chat_talk(value: &Value) -> Res {
+    match value.as_str() {
+        Some("agents" | "people") => Ok(value.clone()),
+        _ => err("Invalid admin value."),
+    }
+}
+
+fn group_chat_present(source: &Value, keys: &[&str]) -> Res {
+    let Some(map) = source.as_object() else { return Ok(Value::Object(Obj::new())) };
+    let mut out = Obj::new();
+    for key in keys {
+        let Some(value) = map.get(*key) else { continue };
+        let decoded = match *key {
+            "people" => group_chat_people(Some(value))?,
+            "talk" => group_chat_talk(value)?,
+            _ => admin_ident(Some(value))?,
+        };
+        out.insert((*key).to_string(), decoded);
+    }
+    Ok(Value::Object(out))
+}
+
+fn group_chat_stored(source: &Value) -> Res {
+    let result = group_chat_present(source, &["people"])?;
+    let missing = result
+        .get("people")
+        .and_then(Value::as_array)
+        .is_some_and(|people| people.iter().any(|person| person.get("since").is_none()));
+    if missing {
+        return err("A stored chat person has no position.");
+    }
+    Ok(result)
+}
+
+fn group_chat_channel(projected: &Value, source: &Value) -> Res {
+    if !source.is_object() {
+        return Ok(projected.clone());
+    }
+    let people = group_chat_stored(source)?;
+    let rest = group_chat_present(source, &["talk", "projectId"])?;
+    if projected.is_object() { Ok(spread(&[projected, &people, &rest])) } else { Ok(projected.clone()) }
+}
+
+pub fn with_channel_group_chat(path: &str, projected: &Value, source: &Value) -> Res {
+    with_channel_fields(&pathname(path), projected, source, false, &group_chat_channel)
+}
+
+pub fn with_channel_draft_group_chat(path: &str, projected: &Value, source: &Value) -> Res {
+    if pathname(path) != CHANNEL_COMMAND || !projected.is_object() || !source.is_object() {
+        return Ok(projected.clone());
+    }
+    match projected.get("type").and_then(Value::as_str) {
+        Some("save") => {
+            let (Some(draft), Some(source_draft)) = (projected.get("draft").filter(|d| d.is_object()), source.get("draft").filter(|d| d.is_object())) else {
+                return Ok(projected.clone());
+            };
+            let extra = group_chat_present(source_draft, &["people", "talk"])?;
+            Ok(with_key(projected, "draft", spread(&[draft, &extra])))
+        }
+        Some("send") => {
+            let mut extra = Obj::new();
+            if let Some(mentions) = source.get("mentionMemberIds") {
+                extra.insert("mentionMemberIds".into(), group_chat_mentions(mentions)?);
+            }
+            if let Some(ask) = source.get("askAgents") {
+                if !ask.is_boolean() {
+                    return err("Invalid admin flag.");
+                }
+                extra.insert("askAgents".into(), ask.clone());
+            }
+            Ok(spread(&[projected, &Value::Object(extra)]))
+        }
+        _ => Ok(projected.clone()),
+    }
+}
+
+fn group_chat_mentions(value: &Value) -> Res {
+    let Some(items) = value.as_array().filter(|items| items.len() <= GROUP_CHAT_MENTION_LIMIT) else {
+        return err("Invalid admin list.");
+    };
+    let decoded = items.iter().map(|item| admin_ident(Some(item))).collect::<Res<Vec<_>>>()?;
+    let unique: HashSet<&str> = decoded.iter().filter_map(Value::as_str).collect();
+    if unique.len() != decoded.len() {
+        return err("Duplicate mention.");
+    }
+    Ok(Value::Array(decoded))
+}
+
 // ---- side-routes.ts ----------------------------------------------------------------------------------------------------
 
 /// `TeamSideRouteOptions` (every capability the peer announced).
@@ -1157,6 +1291,7 @@ pub struct SideOptions {
     pub provider_account_usage_details: bool,
     pub routine_results_whatsapp: bool,
     pub storage_workflow_files: bool,
+    pub group_chat: bool,
 }
 
 /// Admin codecs with the limits of the "many" capabilities (`mcp-many-servers-v1`, `provider-many-accounts-v1`,
@@ -1308,7 +1443,8 @@ impl SideCodec {
                 let projected = channel_request(path, value)?;
                 let isolated = if options.channel_isolation { with_channel_draft_isolation(path, &projected, value)? } else { projected };
                 let pictured = if options.channel_picture { with_channel_draft_picture(path, &isolated, value)? } else { isolated };
-                if options.channel_browser { with_channel_draft_browser(path, &pictured, value) } else { Ok(pictured) }
+                let browser = if options.channel_browser { with_channel_draft_browser(path, &pictured, value)? } else { pictured };
+                if options.group_chat { with_channel_draft_group_chat(path, &browser, value) } else { Ok(browser) }
             }
             SideCodec::ChannelPicture => Ok(Value::Null),
             SideCodec::Mcp => mcp_request(path, value),
@@ -1343,11 +1479,12 @@ impl SideCodec {
                 let seen = if options.channel_seen_subtasks && ok { with_channel_seen_subtasks(path, &browser, value)? } else { browser };
                 let waits = if options.channel_task_waits && ok { with_channel_task_waits(path, &seen, value)? } else { seen };
                 let name = pathname(path);
-                if options.channel_attention && ok && (name == CHANNEL_LIST || name == CHANNEL_READ) {
-                    with_channel_attention(path, &waits, value)
+                let attention = if options.channel_attention && ok && (name == CHANNEL_LIST || name == CHANNEL_READ) {
+                    with_channel_attention(path, &waits, value)?
                 } else {
-                    Ok(waits)
-                }
+                    waits
+                };
+                if options.group_chat && ok { with_channel_group_chat(path, &attention, value) } else { Ok(attention) }
             }
             SideCodec::ChannelPicture => {
                 let projected = channel_response(CHANNEL_COMMAND, status, value)?;

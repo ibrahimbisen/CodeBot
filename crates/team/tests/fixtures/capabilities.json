@@ -1689,6 +1689,11 @@
    "name": "project-sharing-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "group-chat-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3393,7 +3398,8 @@
     "agent-folder-create-v1",
     "agent-subagent-turns-v1",
     "provider-account-usage-details-v1",
-    "project-sharing-v1"
+    "project-sharing-v1",
+    "group-chat-v1"
    ]
   },
   {
@@ -3737,7 +3743,8 @@
     "agent-folder-create-v1",
     "agent-subagent-turns-v1",
     "provider-account-usage-details-v1",
-    "project-sharing-v1"
+    "project-sharing-v1",
+    "group-chat-v1"
    ]
   },
   {
@@ -4081,7 +4088,8 @@
     "agent-folder-create-v1",
     "agent-subagent-turns-v1",
     "provider-account-usage-details-v1",
-    "project-sharing-v1"
+    "project-sharing-v1",
+    "group-chat-v1"
    ]
   },
   {
@@ -4425,7 +4433,8 @@
     "agent-folder-create-v1",
     "agent-subagent-turns-v1",
     "provider-account-usage-details-v1",
-    "project-sharing-v1"
+    "project-sharing-v1",
+    "group-chat-v1"
    ]
   }
  ],

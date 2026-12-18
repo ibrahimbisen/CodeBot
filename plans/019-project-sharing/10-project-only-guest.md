@@ -102,7 +102,7 @@ Rows that a guest has (all with a grant rule):
 | agents list and chat routes of the granted project | plan 019 scope gate |
 | channels list, page, read, send, typing, mention list of a granted chat | `chat` grant |
 | `POST /v1/push-notifications/registration` | own registration |
-| `GET /v1/team/people` (new): the people of the granted chats and projects | only those people |
+| `POST /v1/team/people` (new, empty body): the people of the granted chats and projects | only those people |
 | attachments of a granted chat | by owner chat (`resolve` rule of plan 019) |
 
 ### 3.3 Group chat on channels
@@ -207,9 +207,27 @@ Each computer is its own server and its owner is that computer's signed-in user 
 
 The project, the chat and the agents live on the host. When the computer is off or asleep: the guest's app shows "This computer is offline" (new text), keeps the unsent text in the composer, and cannot read old messages (the guest app keeps no copy of a chat after the stream ends; U: confirm what the desktop cache keeps and clear it at the end of access). Push cannot be sent, because the host sends it (V: the Worker only relays the sealed bytes the host sends). No message is held on any server. This is a privacy gain and a limit. A hosted always-on server (section 6) is the way to remove the limit; a relay that holds messages needs a live Worker change and stores private chats outside the computer: **the user decides**, not in this plan.
 
-## 9. Contracts (summary; WO-A0/WO-B0 write them in full)
+## 9. Contracts (written by WO-A0 for the group chat; WO-B0 writes the guest part)
 
-New: capability `group-chat-v1` and `guest-v1`; `Channel.people`, `Channel.talk`, `Channel.projectId`; routes `POST /v1/channels/people/set`, `POST /v1/channels/typing`, `GET /v1/team/people`; event `channel-typing`, `channel-people-changed`; push kind `chat-message`; guest routes `POST /v1/guests/invite`, `/v1/guests/list`, `/v1/guests/grant`, `/v1/guests/revoke`, `/v1/guests/promote`; stored file `codebot-guests-v1.json`; audit kinds `guest-invited`, `guest-joined`, `guest-grant`, `guest-revoked`, `guest-promoted`, `chat-person-added`, `chat-person-removed`; error `error.guest.*`, `error.chat.*`; file `guest-scope.json`, `guest-decisions.json`. Old versions: an old host ignores the files (downgrade risk, section 12); an old client never sees `guest` or `people` fields it cannot decode (they are optional).
+Capability `group-chat-v1` (registry end, `since` 10, not bootstrap). TS: `packages/contracts/src/team-protocol/group-chat-v1.ts`. Rust: `crates/team/src/side.rs` (`with_channel_group_chat`, `with_channel_draft_group_chat`, option `group_chat`), `events.rs`, `audit.rs`. Test: `crates/team/tests/group_chat.rs` and the steps of `scripts/team-protocol-decoder-e2e.ts`.
+
+| Part | Form |
+|---|---|
+| Channel (stored and on the wire) | `people?: { memberId, since: "start" \| sequence }[]` (at most 200, no duplicate), `talk?: "agents" \| "people"`, `projectId?`. All three optional. A stored person must have `since`. |
+| Channel draft (save command) | `people?: { memberId, since?: "start" \| sequence }[]`, `talk?`. The host keeps the `since` of a person that is already in the chat, gives the next sequence to a new person, and takes a client `since` only when it is `"start"` ("Show earlier messages"). A save with `people` is the whole list. People are set in the same save as the chat, so a private chat is never open for a moment. |
+| Send command | `mentionMemberIds?: string[]` (at most 50, no duplicate), `askAgents?: boolean` (the "Ask agents" button). |
+| Wire carry | The channel codec drops fields it does not know. The new fields pass only when the side-route option `groupChat` is true (`TeamSideRouteOptions`, `SideOptions.group_chat`), the same pattern as `channelPicture`. An old peer never gets them. |
+| `POST /v1/channels/people/set` | In `{ channelId, revision, people[], talk? }` (the whole list, a stale revision answers 409). Out `{ channelId, revision }` (the client reads the channel again). |
+| `POST /v1/channels/typing` | In `{ channelId, typing: boolean }`. Out `{}`. |
+| `POST /v1/team/people` | In `{}`. Out `{ people: { memberId, name, avatarUrl? }[] }`, at most 1000. No email. The plan said GET: optional route codecs are keyed by path and the data channel allows a body-less GET only for a fixed list, so it is a POST. |
+| Events | `channel-typing { channelId, memberId, typing }`, `channel-people-changed { channelId }`. Optional events: an old client ignores them. |
+| Push | Kind `chat-message` in `PushNotificationKind` (`packages/team-client/src/push-notification-seal.ts`), constant `GROUP_CHAT_PUSH_KIND`. |
+| Audit | `chat-person-added`, `chat-person-removed`, each `{ kind, channel: {id,name}, member: {id,name} }`. The guest kinds come with WO-B0. |
+| Errors | `error.chat.*` in `packages/i18n/src/messages/en/error/chat.ts`. Texts `channel.group.*` in `en/channel.ts`. |
+
+Not in WO-A0 (later orders): every host route, the `groupChat` option wired in each peer (hosts: `team-api-server.ts`, `team-webrtc-host-peer.ts`, `request-helpers.ts`; clients: `remote-peer.ts`, `team-webrtc-client-transport.ts`, `remote-server-manager.ts`, `remote-server-http.ts`), IPC endpoints for the renderer, the push sender, the phone.
+
+Guest part (WO-B0): capability `guest-v1`; routes `POST /v1/guests/invite`, `/v1/guests/list`, `/v1/guests/grant`, `/v1/guests/revoke`, `/v1/guests/promote`; stored file `codebot-guests-v1.json`; audit kinds `guest-invited`, `guest-joined`, `guest-grant`, `guest-revoked`, `guest-promoted`; errors `error.guest.*`; files `guest-scope.json`, `guest-decisions.json`. Old versions: an old host ignores the files (downgrade risk, section 12); an old client never sees `guest` or `people` fields it cannot decode (they are optional).
 
 ## 10. Tests that prove a guest can read nothing outside the grant
 
@@ -261,9 +279,9 @@ Stage 4                              WO-D (after WO-6 of 019)
 Shared-file rule for stage 1: **WO-B1T owns `src/main/team-api-server.ts`; WO-B1R owns `crates/host/src/api_routes/mod.rs`, `api_events.rs`, `ports.rs`.** WO-A1T and WO-A1R do **not** edit them; they put channel logic in new files and WO-A2 adds the one hook line after B1 merged.
 
 ### WO-A0. Contracts for group chat (alone in stage 0; **start now**)
-Owns: `packages/contracts/src/ipc-chat-channels.ts` (add `people`, `talk`, `projectId`, decoders), new `packages/contracts/src/team-protocol/group-chat-v1.ts`, `packages/contracts/src/team-protocol/current.ts` (append capability), `crates/team/data/capability-registry.json`, `crates/team/src/{capabilities,audit,events}.rs`, `packages/contracts/src/ipc-server-audit.ts`, `packages/i18n/src/messages/en/channel.ts`, `en/error/chat.ts`, `crates/contracts/src/generated.rs`.
-Does: writes every type, route, event, push kind, text and audit kind of section 9 for the group chat; adds the capability with the "not served yet" line; writes decode tests; runs `bun run test:team-legacy-clients`.
-Done when: both hosts compile; old clients decode a channel with the new fields.
+Owns: `packages/contracts/src/ipc-chat-channels.ts`, new `packages/contracts/src/team-protocol/group-chat-v1.ts`, `current.ts`, `optional-routes.ts`, `optional-events.ts`, `side-routes.ts`, `server-audit-v1.ts` (append only), `packages/contracts/package.json` (one export), `crates/team/data/*` (recorded), `crates/team/src/{side,events,audit}.rs`, `crates/team/tests/group_chat.rs`, `crates/team/tests/ts/wire-leaves.ts` (one leaf), `packages/contracts/src/ipc-server-audit.ts`, `packages/i18n/src/messages/en/channel.ts`, `en/error/chat.ts`, `en/source.ts`.
+Also touched, because the build breaks without it (one line or one case each): `ServerAuditLog.tsx`, `team-api-server.ts` (the "not served yet" line), `remote-peer.ts`, `remote-server-event-stream.ts`, `team-webrtc-client-transport.ts` (skip the two new events), `push-notification-seal.ts`, the `SideOptions` literals in `crates/host/src/api_server.rs`, `crates/team-webrtc/src/{caps,host_peer}.rs`, `crates/servers/src/http.rs`, `crates/team/src/host.rs`, `crates/team/tests/adapter.rs`, `scripts/team-protocol-decoder-e2e.ts`.
+Does: section 9. Done when: both hosts compile; old clients decode a channel with the new fields; `bun run test:team-protocol-decoders`, `test:team-protocol-v10` pass.
 
 ### WO-B0. Guest scope and decisions (**start now**, beside A0)
 Owns: new `packages/contracts/src/team-protocol/guest-v1.ts`, `guest-scope.json`, `guest-decisions.json`, `crates/team/data/guest-scope.json`, `scripts/fixtures/guest-decisions.json`, `scripts/guest-decisions-check.ts`, capability `guest-v1` (append), audit and text files for guests (the same shared files as A0 only after A0 merges: B0 writes new files and hands the append lines to the coordinator).
@@ -281,7 +299,7 @@ Does: the same as A1T. Same tests.
 
 ### WO-A2T. TS host: typing, person mentions, events, push
 Owns: `src/main/team-api-server.ts` (after B1T), new `src/main/team-api/channel-typing.ts`, the push service file (the builder names it), `src/backend/channel-service.ts` (mention only).
-Does: `channel-typing` and `channel-people-changed` events sent only to the chat's people; `chat-message` push; mention levels; `GET /v1/team/people`. Tests: T-CHAT-END, T-CHAT-PUSH, typing leak.
+Does: `channel-typing` and `channel-people-changed` events sent only to the chat's people; `chat-message` push; mention levels; `POST /v1/team/people`. Tests: T-CHAT-END, T-CHAT-PUSH, typing leak.
 
 ### WO-A2R. Rust host: typing, mentions, events, push
 Owns: `crates/host/src/api_events.rs`, `api_routes/push.rs`, `crates/team-webrtc/src/host_peer.rs` (event encoding by hand, V in `02-contracts.md` §1), the Rust push service. Same as A2T.
