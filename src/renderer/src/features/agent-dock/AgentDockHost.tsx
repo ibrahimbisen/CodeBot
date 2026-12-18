@@ -98,6 +98,7 @@ import { isReaderAuthor } from "../team/reader-identity";
 import { usePresence } from "../team/team-context";
 import { holdHiddenReload } from "../window/hidden-reload";
 import { startsAfterRestart } from "../window/restarted-start";
+import { createAgentDockFiles } from "./agent-dock-files";
 import { agentDockPort } from "./agent-dock-port";
 import {
   type AgentDockPlacement,
@@ -760,18 +761,24 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
     newThread(agentId: string) {
       agentThreads.startNew(agentId);
     },
-    async sendToAgent(agentId: string, text: string): Promise<AgentDockSendResult> {
+    async sendToAgent(agentId: string, text: string, attachmentDraftIds: string[]): Promise<AgentDockSendResult> {
       if (!(await confirmModels((agent) => agent.id === agentId))) return { error: t("agent.modelConfirm.notSent") };
       if (draftShown(agentId)) {
-        const started = await agentThreads.sendDraft(agentId, text, []);
+        const started = await agentThreads.sendDraft(agentId, text, attachmentDraftIds);
         return started ? { messageId: crypto.randomUUID() } : { error: t("conversation.threads.error.start") };
       }
       const thread = openThread(agentId);
-      if (!thread) return sendMessage(text, [], null, { agentId, serverId });
+      if (!thread) return sendMessage(text, attachmentDraftIds, null, { agentId, serverId });
       const message = threadSendIds([agentId, thread.id, text]);
       void agentTasks.loadLatest(agentId, thread.id);
       try {
-        await agentTasksPort(serverId).sendToTask({ agentId, taskId: thread.id, text, clientMessageId: message.id });
+        await agentTasksPort(serverId).sendToTask({
+          agentId,
+          taskId: thread.id,
+          text,
+          clientMessageId: message.id,
+          ...(attachmentDraftIds.length ? { attachmentDraftIds } : {}),
+        });
         return { messageId: message.id };
       } catch (error) {
         message.failed();
@@ -845,7 +852,7 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
       if (!disposed) appendUiError(agentId, error, t("chat.usageLimit.failed"), serverId);
       failed(answerKey("usage-limit", agentId, usageLimitAsk(agentId)?.resetsAt ?? ""));
     },
-    async sendToChannel(channelId: string, text: string): Promise<AgentDockSendResult> {
+    async sendToChannel(channelId: string, text: string, attachmentDraftIds: string[]): Promise<AgentDockSendResult> {
       const mention = leadingAddress(text).mentions[0]?.id;
       const members = new Set(
         channels.state.channels.find((channel) => channel.id === channelId)?.members.map((member) => member.agentId),
@@ -866,7 +873,7 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
           text,
           recipientAgentId: leadingAddress(text).mentions[0]?.id ?? null,
           replyToMessageId: null,
-          attachmentDraftIds: [],
+          attachmentDraftIds,
         });
         if (!disposed && openChannelId() === channelId && channels.state.page?.channel.id !== channelId)
           setReadPage(after);
@@ -888,6 +895,7 @@ function WindowAgentDock(props: { serverId: string }) {
   const dock = createServerDock(props.serverId, { readWhenHidden: false });
   const voice = createAgentDockVoice(() => props.serverId);
   const openTakeoverPage = useTakeoverPageOpener((agentId) => dock.mainTabOf(agentId));
+  const files = createAgentDockFiles(() => props.serverId, agentDockPort().agent);
   const answers: AgentDockChatAnswers = {
     approval: (approval, decision) => dock.respondToApproval(approval.agentId, approval.requestId, decision),
     prompt: (prompt, values) => dock.answerPrompt(prompt.agentId, prompt.threadId, prompt.requestId, values),
@@ -910,9 +918,12 @@ function WindowAgentDock(props: { serverId: string }) {
       onAdd={dock.add}
       onRemove={dock.remove}
       onMove={dock.move}
-      onSend={(seat, text) =>
-        seat.kind === "channel" ? dock.sendToChannel(seat.id, text) : dock.sendToAgent(seat.id, text)
+      onSend={(seat, text, attachmentDraftIds) =>
+        seat.kind === "channel"
+          ? dock.sendToChannel(seat.id, text, attachmentDraftIds)
+          : dock.sendToAgent(seat.id, text, attachmentDraftIds)
       }
+      files={files}
       onOpenInMain={(seat) =>
         seat.kind === "channel" ? void channels.open(seat.id) : selectAgent(seat.id, dock.mainTabOf(seat.id))
       }

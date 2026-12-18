@@ -59,6 +59,8 @@ pub fn dock_call(action: &DockAction) -> AgentCall {
             "text": field(value, "text"),
             "clientMessageId": field(value, "clientMessageId"),
         });
+        let mut payload = payload;
+        add_attachments(&mut payload, value);
         return AgentCall { channel: "agent:tasks:start", server_id, payload };
     }
     let seat = field(value, "seat");
@@ -71,7 +73,7 @@ pub fn dock_call(action: &DockAction) -> AgentCall {
             "text": text,
             "recipientAgentId": first_addressed_agent(text),
             "replyToMessageId": null,
-            "attachmentDraftIds": [],
+            "attachmentDraftIds": value.get("attachmentDraftIds").cloned().unwrap_or_else(|| json!([])),
         });
         return AgentCall { channel: "agent:channels:command", server_id, payload };
     }
@@ -81,7 +83,15 @@ pub fn dock_call(action: &DockAction) -> AgentCall {
     }
     payload["text"] = json!(text);
     payload["clientMessageId"] = field(value, "clientMessageId");
+    add_attachments(&mut payload, value);
     AgentCall { channel: "agent:send-message", server_id, payload }
+}
+
+/// The draft attachments of a dock message (pasted or dropped pictures and files), when it has any.
+fn add_attachments(payload: &mut Value, action: &Value) {
+    if let Some(ids) = action.get("attachmentDraftIds").filter(|ids| ids.as_array().is_some_and(|ids| !ids.is_empty())) {
+        payload["attachmentDraftIds"] = ids.clone();
+    }
 }
 
 /// `ADDRESS_SEPARATORS` of `packages/contracts/src/chat-tag-references.ts` (flags `iu`).

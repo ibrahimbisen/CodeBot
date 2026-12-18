@@ -1254,7 +1254,12 @@ export async function createApplicationServices({
         }
         const { agents, host, remoteServers } = criticalActionTargets;
         if (action.type === "start-thread") {
-          const input = { agentId: action.agentId, text: action.text, clientMessageId: action.clientMessageId };
+          const input = {
+            agentId: action.agentId,
+            text: action.text,
+            clientMessageId: action.clientMessageId,
+            ...(action.attachmentDraftIds?.length ? { attachmentDraftIds: action.attachmentDraftIds } : {}),
+          };
           const started =
             action.serverId === LOCAL_SERVER_ID
               ? agents.startTask(input, host.conversationSender()).pipe(toAgentDockFailed)
@@ -1284,7 +1289,7 @@ export async function createApplicationServices({
             text: action.text,
             recipientAgentId: leadingAddress(action.text).mentions[0]?.id ?? null,
             replyToMessageId: null,
-            attachmentDraftIds: [],
+            attachmentDraftIds: action.attachmentDraftIds ?? [],
           };
           const sent =
             action.serverId === LOCAL_SERVER_ID
@@ -1294,12 +1299,13 @@ export async function createApplicationServices({
                   .pipe(Effect.asVoid);
           return sent.pipe(toAgentDockFailed);
         }
-        if (action.taskId !== undefined) {
+        if (action.taskId !== undefined || action.attachmentDraftIds?.length) {
           const input = {
             agentId: action.seat.id,
-            taskId: action.taskId,
+            ...(action.taskId === undefined ? {} : { taskId: action.taskId }),
             text: action.text,
             clientMessageId: action.clientMessageId,
+            ...(action.attachmentDraftIds?.length ? { attachmentDraftIds: action.attachmentDraftIds } : {}),
           };
           const sent =
             action.serverId === LOCAL_SERVER_ID
