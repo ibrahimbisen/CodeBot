@@ -79,24 +79,47 @@ pub fn turn_requesters_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> R
 
 /// `#memberRequesters(agentId, turnId)`.
 pub fn member_requesters(cx: &Cx<'_>, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
+    member_requesters_in(cx.env, agent_id, turn_id)
+}
+
+/// [`member_requesters`] with only the services.
+pub fn member_requesters_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
     let mut ids: Vec<String> = Vec::new();
     let mut add = |id: String| {
         if !ids.contains(&id) {
             ids.push(id);
         }
     };
-    for context in cx.env.find_deliveries_by_turn(agent_id, turn_id)? {
+    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
         let message_id = delivery_text(&context, "messageId");
         if sender_kind(&context) == "agent" {
-            for id in cx.env.requester_ids(message_id)? {
+            for id in env.requester_ids(message_id)? {
                 add(id);
             }
             continue;
         }
-        if let Some(member) = cx.env.sender_member(message_id)?
-            && remote_member(cx, message_id)?
+        if let Some(member) = env.sender_member(message_id)?
+            && remote_member_in(env, message_id)?
         {
             add(member.get("id").and_then(Value::as_str).unwrap_or_default().to_string());
+        }
+    }
+    Ok(ids)
+}
+
+/// The members whose own message is in the turn (a `user` delivery with a sender member; not the requesters that an
+/// agent message carries). A thread that the turn starts is recorded for the limited ones of them.
+pub fn message_senders_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
+    let mut ids: Vec<String> = Vec::new();
+    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
+        if sender_kind(&context) != "user" {
+            continue;
+        }
+        if let Some(member) = env.sender_member(delivery_text(&context, "messageId"))?
+            && let Some(id) = member.get("id").and_then(Value::as_str)
+            && !ids.iter().any(|known| known == id)
+        {
+            ids.push(id.to_string());
         }
     }
     Ok(ids)

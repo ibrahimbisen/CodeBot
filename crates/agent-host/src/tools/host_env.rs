@@ -6,6 +6,7 @@ use super::env::{Fut, Res, ToolEnv};
 use super::request::ToolRequest;
 use crate::host::{AgentHost, ReportedError};
 use crate::ports::SharedClient;
+use codebot_app_services::host::SharedChat;
 use codebot_runtime::attention_approvals::registry::SurfacedUiBlock;
 use codebot_runtime::conversation_runtime::ConversationRuntime;
 use codebot_runtime::tool_catalog::Gate;
@@ -172,12 +173,24 @@ impl ToolEnv for HostEnv {
         Ok(super::history_service::history_cursor_thread(cursor))
     }
 
-    fn history_threads<'a>(&'a self, agent_id: &'a str, thread_id: &'a str, args: &'a Value) -> Fut<'a, Value> {
-        Box::pin(async move { super::history_service::threads(&self.host, agent_id, thread_id, args) })
+    fn history_threads<'a>(
+        &'a self,
+        agent_id: &'a str,
+        thread_id: &'a str,
+        args: &'a Value,
+        readable: Option<&'a dyn Fn(&str) -> bool>,
+    ) -> Fut<'a, Value> {
+        Box::pin(async move { super::history_service::threads(&self.host, agent_id, thread_id, args, readable) })
     }
 
-    fn history_search_all<'a>(&'a self, agent_id: &'a str, thread_id: &'a str, args: &'a Value) -> Fut<'a, Value> {
-        Box::pin(super::history_service::search_all(&self.host, agent_id, thread_id, args))
+    fn history_search_all<'a>(
+        &'a self,
+        agent_id: &'a str,
+        thread_id: &'a str,
+        args: &'a Value,
+        readable: Option<&'a dyn Fn(&str) -> bool>,
+    ) -> Fut<'a, Value> {
+        Box::pin(super::history_service::search_all(&self.host, agent_id, thread_id, args, readable))
     }
 
     fn history_call<'a>(&'a self, agent_id: &'a str, thread_id: &'a str, tool: &'a str, args: &'a Value) -> Fut<'a, Value> {
@@ -222,6 +235,11 @@ impl ToolEnv for HostEnv {
 
     fn tasks_handle_tool<'a>(&'a self, params: &'a Value, caller: &'a Value) -> Fut<'a, Option<Value>> {
         Box::pin(async move {
+            let agent_id = caller.get("agentId").and_then(Value::as_str).unwrap_or_default();
+            let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
+            let turn_id = params.get("turnId").and_then(Value::as_str).unwrap_or_default();
+            let audience = super::share::audience(self, agent_id, thread_id, turn_id)?;
+            let started_by = super::turn::message_senders_in(self, agent_id, turn_id)?;
             let caller = crate::threads::tasks::TaskCaller {
                 agent_id: caller.get("agentId").and_then(Value::as_str).unwrap_or_default().to_string(),
                 in_execution_thread: caller.get("inExecutionThread") == Some(&Value::Bool(true)),
@@ -230,6 +248,8 @@ impl ToolEnv for HostEnv {
                     .and_then(Value::as_array)
                     .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect())
                     .unwrap_or_default(),
+                audience_ids: audience,
+                started_by_members: started_by,
             };
             crate::threads::tasks::handle_tool(&self.host, params, &caller).await.map_err(failed)
         })
@@ -541,8 +561,9 @@ impl ToolEnv for HostEnv {
         reason: Option<&'a str>,
         caller: &'a str,
         requester_ids: &'a [String],
+        audience_ids: &'a [String],
     ) -> Fut<'a, Value> {
-        Box::pin(self.interrupt_agent_tool(params, agent_id, reason, caller, requester_ids))
+        Box::pin(self.interrupt_agent_tool(params, agent_id, reason, caller, requester_ids, audience_ids))
     }
 
     fn emit_queue(&self, agent_id: &str) -> Res<()> {
@@ -581,6 +602,27 @@ impl ToolEnv for HostEnv {
     /// `channels.hooks.personAgentLevel`: `HostService.channelPersonAgentLevel`.
     fn person_agent_level(&self, person_id: &str, agent_id: &str) -> Res<String> {
         Ok(self.host.services().host().channel_person_agent_level(person_id, agent_id))
+    }
+
+    fn sharing_readers_of(&self, agent_id: &str, chat: SharedChat<'_>) -> Res<Vec<String>> {
+        Ok(self.host.services().host().sharing_readers_of(agent_id, chat))
+    }
+
+    fn sharing_can_read(&self, member_id: &str, agent_id: &str, chat: SharedChat<'_>) -> Res<bool> {
+        Ok(self.host.services().host().sharing_can_read(member_id, agent_id, chat))
+    }
+
+    fn sharing_limited_members(&self, agent_id: &str) -> Res<Vec<String>> {
+        Ok(self.host.services().host().sharing_limited_members(agent_id))
+    }
+
+    fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) -> Res<()> {
+        self.host.services().host().sharing_add_started(agent_id, member_ids, task_id);
+        Ok(())
+    }
+
+    fn audience_ids(&self, message_id: &str) -> Res<Option<Vec<String>>> {
+        Ok(self.mailbox(|mailbox| mailbox.audience_ids(message_id)))
     }
 
     /// `crmAgentVisibleToMembers`: `HostService.agentVisibleToMembers` (SRV2).

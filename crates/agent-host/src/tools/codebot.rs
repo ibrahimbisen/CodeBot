@@ -230,7 +230,7 @@ pub async fn handle_codebot_tool(cx: &Cx<'_>, request: &ToolRequest, params: &Va
         return family().await;
     }
     if tool == "list_agents" {
-        return super::agents::list_agents(cx, sender, turn_id);
+        return super::agents::list_agents(cx, sender, thread_id, turn_id);
     }
     if tool == "start_new_chat" {
         let agent = env.store_list()?.into_iter().find(|agent| string(agent, "id") == Some(sender));

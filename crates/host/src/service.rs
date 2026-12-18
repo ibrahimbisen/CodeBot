@@ -1868,6 +1868,37 @@ impl HostService {
         }
     }
 
+    /// `readersOf(agentId, chat)` of the audience of the agent's tools.
+    pub fn sharing_readers_of(&self, agent_id: &str, chat: codebot_app_services::host::SharedChat<'_>) -> Vec<String> {
+        match self.ports.api.project_sharing() {
+            Some(sharing) => sharing.readers_of(agent_id, &shared_chat(chat)),
+            None => Vec::new(),
+        }
+    }
+
+    /// `canRead(memberId, agentId, chat)`.
+    pub fn sharing_can_read(&self, member_id: &str, agent_id: &str, chat: codebot_app_services::host::SharedChat<'_>) -> bool {
+        match self.ports.api.project_sharing() {
+            Some(sharing) => sharing.can_read_chat(member_id, agent_id, &shared_chat(chat)),
+            None => true,
+        }
+    }
+
+    /// `limitedMembers(agentId)`.
+    pub fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
+        match self.ports.api.project_sharing() {
+            Some(sharing) => sharing.limited_members(agent_id),
+            None => Vec::new(),
+        }
+    }
+
+    /// `addStarted(agentId, memberIds, taskId)`.
+    pub fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) {
+        if let Some(sharing) = self.ports.api.project_sharing() {
+            sharing.add_started_chat(agent_id, member_ids, task_id);
+        }
+    }
+
     /// `personCanAdminister(personId)`: a person at this app, or an enabled owner or admin of the team.
     pub fn person_can_administer(&self, person_id: &str) -> bool {
         if !self.channel_person_is_remote(person_id) {
@@ -1942,6 +1973,13 @@ impl HostService {
             return Vec::new();
         }
         store.list_members().unwrap_or_default().iter().filter_map(|member| serde_json::to_value(member).ok()).collect()
+    }
+}
+
+fn shared_chat(chat: codebot_app_services::host::SharedChat<'_>) -> codebot_host_admin::project_shares::Chat<'_> {
+    match chat {
+        codebot_app_services::host::SharedChat::Main => codebot_host_admin::project_shares::Chat::Main,
+        codebot_app_services::host::SharedChat::Task(id) => codebot_host_admin::project_shares::Chat::Task(id),
     }
 }
 

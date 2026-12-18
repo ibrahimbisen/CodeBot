@@ -10,7 +10,7 @@ use super::dispatch::Cx;
 use super::env::Res;
 use super::names;
 use super::request::ToolRequest;
-use super::{browser, catalog, codebot, engine, errors, history, prelude};
+use super::{browser, catalog, codebot, engine, errors, history, prelude, share};
 use codebot_runtime::tool_catalog::tool_hidden;
 use codebot_runtime::tools::{ToolError, answer_success, tool_failure};
 use serde_json::{Map, Value};
@@ -85,6 +85,10 @@ pub async fn tool_call(cx: &Cx<'_>, request: &ToolRequest) -> Res<()> {
         client.respond(&request.id, tool_failure(&crate::texts::text("error.advanced.featureOff")));
         return Ok(());
     }
+    if closed_in_limited_turn(cx, &params, namespace.as_deref(), &tool)? {
+        client.respond(&request.id, tool_failure(share::CLOSED_TEXT));
+        return Ok(());
+    }
     if namespace.as_deref() == Some("codebot") && (tool == "history_search" || tool == "history_read") {
         return history::handle(cx, request, &params).await;
     }
@@ -99,6 +103,22 @@ pub async fn tool_call(cx: &Cx<'_>, request: &ToolRequest) -> Res<()> {
         "Unsupported dynamic tool namespace: {}",
         namespace.as_deref().map_or_else(|| "null".to_string(), str::to_string)
     )))
+}
+
+/// A tool that is closed, or that nobody decided, in a turn whose audience has a limited member
+/// (`plans/019-project-sharing/01-design.md` 4.5). A tool with the decision "as today" or "by audience" is not asked.
+fn closed_in_limited_turn(cx: &Cx<'_>, params: &Value, namespace: Option<&str>, tool: &str) -> Res<bool> {
+    let namespace = namespace.unwrap_or_default();
+    if namespace != "codebot" && namespace != names::CODEBOT_BROWSER_NAMESPACE {
+        return Ok(false);
+    }
+    if matches!(share::decision(namespace, tool), Some(share::Decision::Today | share::Decision::Audience)) {
+        return Ok(false);
+    }
+    let thread_id = param(params, "threadId");
+    let Some(agent_id) = cx.env.agent_for_thread(thread_id)? else { return Ok(false) };
+    let audience = share::audience(cx.env, &agent_id, thread_id, param(params, "turnId"))?;
+    share::limited_turn(cx.env, &agent_id, &audience)
 }
 
 /// The `codebot` namespace after the gates.

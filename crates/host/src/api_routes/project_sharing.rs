@@ -309,6 +309,66 @@ impl ProjectSharing {
         self.effective(member, agent_id, capability).scope
     }
 
+    // ------------------------------------------------------------------------------- the audience of the agent's tools
+
+    fn plain_members(&self) -> Vec<MemberSummary> {
+        self.team
+            .lock()
+            .list_members()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|member| member.role == TeamRole::Member && !member.disabled)
+            .collect()
+    }
+
+    fn scoped_of(&self, member: &MemberSummary, agent_id: &str) -> Option<Scope> {
+        let scope = self.scope_of(&Actor::of(member), agent_id, true);
+        scope.is_scoped().then_some(scope)
+    }
+
+    /// `limitedMembers(agentId)`: the plain members whose scope on the agent is `scoped`.
+    pub fn limited_members(&self, agent_id: &str) -> Vec<String> {
+        if self.project_of_agent(agent_id).is_none() {
+            return Vec::new();
+        }
+        self.plain_members().into_iter().filter(|member| self.scoped_of(member, agent_id).is_some()).map(|member| member.id).collect()
+    }
+
+    /// `readersOf(agentId, chat)`: the plain members whose scope on the agent is `scoped` and holds the chat.
+    pub fn readers_of(&self, agent_id: &str, chat: &Chat<'_>) -> Vec<String> {
+        if self.project_of_agent(agent_id).is_none() {
+            return Vec::new();
+        }
+        self.plain_members()
+            .into_iter()
+            .filter(|member| self.scoped_of(member, agent_id).is_some_and(|scope| scope.can_read(chat)))
+            .map(|member| member.id)
+            .collect()
+    }
+
+    /// `canRead(memberId, agentId, chat)`. A person who is not an enabled plain member is not limited by a share.
+    pub fn can_read_chat(&self, member_id: &str, agent_id: &str, chat: &Chat<'_>) -> bool {
+        let Some(member) = self.plain_members().into_iter().find(|member| member.id == member_id) else { return true };
+        self.scope_of(&Actor::of(&member), agent_id, true).can_read(chat)
+    }
+
+    /// `addStarted(agentId, memberIds, taskId)`: only members whose scope on the agent is `scoped` get the record.
+    pub fn add_started_chat(&self, agent_id: &str, member_ids: &[String], task_id: &str) {
+        let (Some(project_id), Some(server_id)) = (self.project_of_agent(agent_id), self.server_id()) else { return };
+        let limited: Vec<String> = self
+            .plain_members()
+            .into_iter()
+            .filter(|member| member_ids.contains(&member.id) && self.scoped_of(member, agent_id).is_some())
+            .map(|member| member.id)
+            .collect();
+        if limited.is_empty() {
+            return;
+        }
+        if self.store.add_started(&server_id, &project_id, &limited, task_id).is_err() {
+            tracing::warn!(target: "project-sharing", "A chat that an agent started was not recorded for its member.");
+        }
+    }
+
     /// The member sees the project: the owner always, a sharee only with the capability.
     pub fn sees(&self, member: &Actor, project_id: &str, capability: bool) -> bool {
         let access = self.access(member, project_id, capability);

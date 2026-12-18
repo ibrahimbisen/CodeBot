@@ -11,6 +11,7 @@
 //! escapes as a JSON-RPC error).
 use super::client::{LocalFuture, ToolClient};
 use super::request::ToolRequest;
+use codebot_app_services::host::SharedChat;
 use codebot_runtime::tool_catalog::Gate;
 use codebot_runtime::tools::ToolError;
 use codebot_runtime::tools::net::browser::router::BrowserPrimer;
@@ -130,12 +131,26 @@ pub trait ToolEnv {
     fn history_cursor_thread(&self, cursor: Option<&Value>) -> Res<Option<String>> {
         gap("history.historyCursorThread")
     }
-    /// `history.threads(agentId, threadId, args)`.
-    fn history_threads<'a>(&'a self, agent_id: &'a str, thread_id: &'a str, args: &'a Value) -> Fut<'a, Value> {
+    /// `history.threads(agentId, threadId, args)`. `readable` (a thread id) keeps only the chats that the audience of
+    /// the turn may read; the chat of the call itself is always kept. The answer ends with the left-out line when a chat
+    /// was dropped.
+    fn history_threads<'a>(
+        &'a self,
+        agent_id: &'a str,
+        thread_id: &'a str,
+        args: &'a Value,
+        readable: Option<&'a dyn Fn(&str) -> bool>,
+    ) -> Fut<'a, Value> {
         ready(gap("history.threads"))
     }
-    /// `history.searchAll(agentId, threadId, args)`.
-    fn history_search_all<'a>(&'a self, agent_id: &'a str, thread_id: &'a str, args: &'a Value) -> Fut<'a, Value> {
+    /// `history.searchAll(agentId, threadId, args)`; `readable` as for [`ToolEnv::history_threads`].
+    fn history_search_all<'a>(
+        &'a self,
+        agent_id: &'a str,
+        thread_id: &'a str,
+        args: &'a Value,
+        readable: Option<&'a dyn Fn(&str) -> bool>,
+    ) -> Fut<'a, Value> {
         ready(gap("history.searchAll"))
     }
     /// `history.call(agentId, threadId, tool, args)`.
@@ -364,6 +379,28 @@ pub trait ToolEnv {
         gap("channels.hooks.personAgentLevel")
     }
 
+    // ------------------------------------------------------------------ project sharing (`SharingAudiencePort`)
+    /// `readersOf(agentId, chat)`. With no share store: none.
+    fn sharing_readers_of(&self, agent_id: &str, chat: SharedChat<'_>) -> Res<Vec<String>> {
+        Ok(Vec::new())
+    }
+    /// `canRead(memberId, agentId, chat)`. With no share store: true.
+    fn sharing_can_read(&self, member_id: &str, agent_id: &str, chat: SharedChat<'_>) -> Res<bool> {
+        Ok(true)
+    }
+    /// `limitedMembers(agentId)`. With no share store: none.
+    fn sharing_limited_members(&self, agent_id: &str) -> Res<Vec<String>> {
+        Ok(Vec::new())
+    }
+    /// `addStarted(agentId, memberIds, taskId)`.
+    fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) -> Res<()> {
+        Ok(())
+    }
+    /// The carried audience of an agent message (`None`: no record, as after a restart).
+    fn audience_ids(&self, message_id: &str) -> Res<Option<Vec<String>>> {
+        Ok(None)
+    }
+
     // ------------------------------------------------------------------ messaging (`MessagingThreads`)
     /// `messaging.store.linkForThread(threadId)`: the `MessagingLink`.
     fn link_for_thread(&self, thread_id: &str) -> Res<Option<Value>> {
@@ -571,6 +608,7 @@ pub trait ToolEnv {
         reason: Option<&'a str>,
         caller: &'a str,
         requester_ids: &'a [String],
+        audience_ids: &'a [String],
     ) -> Fut<'a, Value> {
         ready(gap("agentInterruptTool"))
     }

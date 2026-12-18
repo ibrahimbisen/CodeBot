@@ -6,6 +6,7 @@ use super::agents::{reachable_agents, unknown_agent_message};
 use super::call::param;
 use super::dispatch::Cx;
 use super::env::Res;
+use super::share;
 use super::turn;
 use crate::texts::{Param, text_with};
 use codebot_runtime::tools::{ToolError, tool_call_idempotency_key, tool_failure};
@@ -93,7 +94,8 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
         return Err(fail("An agent cannot message itself."));
     }
     let requester_ids = turn::member_requesters(cx, sender, turn_id)?;
-    let agents = reachable_agents(cx, sender, &requester_ids)?;
+    let audience = share::audience(env, sender, thread_id, turn_id)?;
+    let (agents, left_out) = reachable_agents(cx, sender, &requester_ids, &audience)?;
     for recipient in &recipients {
         if !agents.iter().any(|agent| agent.get("id").and_then(Value::as_str) == Some(recipient.as_str())) {
             let candidates: Vec<Value> = agents
@@ -101,7 +103,8 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
                 .filter(|agent| agent.get("id").and_then(Value::as_str) != Some(sender))
                 .cloned()
                 .collect();
-            return Err(fail(&unknown_agent_message(recipient, &candidates)));
+            let message = unknown_agent_message(recipient, &candidates);
+            return Err(fail(&if left_out { format!("{message} {}", share::LEFT_OUT_LINE) } else { message }));
         }
     }
     let paths: Vec<Value> = match arguments.get("paths") {
@@ -196,6 +199,7 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
     if !requester_ids.is_empty() {
         input.insert("requesterIds".into(), json!(requester_ids));
     }
+    input.insert("audienceIds".into(), json!(audience));
     input.insert("recipientAgentIds".into(), json!(recipients));
     input.insert("text".into(), json!(text));
     input.insert("sourcePaths".into(), Value::Array(paths));
