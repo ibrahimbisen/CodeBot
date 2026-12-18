@@ -1554,11 +1554,11 @@ mod sharing {
     }
 
     #[test]
-    fn a_tool_that_the_user_left_open_stays_open_in_a_limited_turn() {
+    fn the_browser_page_tools_are_closed_in_a_limited_turn() {
         let env = ShareEnv::new();
         env.user_turn("turn", "m1", BEN);
         for tool in share::BROWSER_PAGES {
-            assert!(!refused(&env, "g1-t1", "codebot_browser", tool), "browser {tool}");
+            assert!(refused(&env, "g1-t1", "codebot_browser", tool), "browser {tool}");
         }
         for tool in ["search_memories", "list_memories", "read_image", "list_projects", "list_library_folders", "attach_files_to_response"] {
             assert!(!refused(&env, "g1-t1", "codebot", tool), "{tool}");

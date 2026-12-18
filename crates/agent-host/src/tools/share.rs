@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 pub const LEFT_OUT_LINE: &str = "Some chats are left out because this chat is shared with people who cannot read them. The owner can ask in a chat that is not shared.";
 pub const REPORT_WITHHELD: &str = "A thread finished. Its result is not shared in this chat.";
+/// The answer to a call of the browser of the owner or of a connected tool in a limited turn.
+pub const OWNER_TOOLS_TEXT: &str = "This chat is shared with a person who can read only some chats. In this turn you cannot use the browser of the owner or the connected tools. Tell the person that the owner can do this work.";
 pub const CLOSED_TEXT: &str = "This tool is closed in a chat that is shared with people who can read only some chats. The owner can use it in a chat that is not shared.";
 
 /// What a tool may do in a turn whose audience has a limited member.
@@ -56,7 +58,7 @@ pub const TABLE: &[Group] = &[
     group("codebot", CLOSED_SCREEN, Decision::Closed),
     group("codebot", CLOSED_CHANNEL_WRITES, Decision::ClosedOutsideChannels),
     group("codebot_browser", BROWSER_SIGN_INS, Decision::Closed),
-    group("codebot_browser", BROWSER_PAGES, Decision::Today),
+    group("codebot_browser", BROWSER_PAGES, Decision::Closed),
 ];
 
 /// The decision for one tool, `None` when nobody decided it.
@@ -276,7 +278,7 @@ pub const BROWSER_SIGN_INS: &[&str] = &[
     "fill_card",
 ];
 
-/// The browser page tools. The user decides about them.
+/// The browser page tools. They use the signed-in browser of the owner, so they are closed in a limited turn.
 pub const BROWSER_PAGES: &[&str] = &[
     "open",
     "list_tabs",
@@ -439,6 +441,15 @@ pub fn thread_readable(env: &dyn ToolEnv, audience: &[String], agent_id: &str, t
         return Ok(true);
     }
     all_read(env, audience, agent_id, &chat_of(env, agent_id, thread_id))
+}
+
+/// The call of a thread whose turn has a limited asker (any tool, also one that no table names).
+pub fn limited_call(env: &dyn ToolEnv, params: &Value) -> Res<bool> {
+    let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
+    let turn_id = params.get("turnId").and_then(Value::as_str).unwrap_or_default();
+    let Some(agent_id) = env.agent_for_thread(thread_id)? else { return Ok(false) };
+    let audience = audience(env, &agent_id, thread_id, turn_id)?;
+    limited_turn(env, &agent_id, &audience)
 }
 
 /// A member of the audience is limited on this agent or on another one.

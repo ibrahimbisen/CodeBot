@@ -1523,6 +1523,11 @@ fn handle_result(inner: &Arc<Inner>, state: &mut State, thread_id: &str, message
     });
 }
 
+/// A tool of an MCP server that the Claude process runs itself: not one of the app's own servers.
+fn is_external_tool(tool: &str) -> bool {
+    tool.starts_with("mcp__") && !tool.starts_with("mcp__codebot__") && !tool.starts_with("mcp__codebot_browser__")
+}
+
 fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: ControlCall) {
     let state = inner.lock();
     let Some(rt) = state.threads.get(thread_id).filter(|rt| rt.serial == serial) else { return };
@@ -1573,6 +1578,12 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
             let mut approval: Option<(&str, Value, &str)> = None;
             if config.profile_generation {
                 query.respond(&call.request_id, Ok(refuse("Profile generation has no tools.".into())));
+                return;
+            }
+            if is_external_tool(&tool)
+                && let Some(text) = inner.host.external_tool_refusal(thread_id, &turn)
+            {
+                query.respond(&call.request_id, Ok(refuse(text)));
                 return;
             }
             if gate.as_ref().is_some_and(|gate| gate.shell == super::lock_gate::Shell::Ask) && super::lock_gate::is_shell_tool(&tool) {
@@ -1813,5 +1824,20 @@ mod ask_user_question_tests {
     fn refuses_when_the_card_closed_without_an_answer() {
         let answer = user_questions_answer(&input(), None, &json!("toolu_1"));
         assert_eq!(answer["behavior"], "deny");
+    }
+}
+
+#[cfg(test)]
+mod external_tool_tests {
+    use super::is_external_tool;
+
+    #[test]
+    fn only_the_tools_of_other_servers_go_to_the_per_call_gate() {
+        for tool in ["mcp__crm__find", "mcp__claude-in-chrome__navigate", "mcp__computer-use__click"] {
+            assert!(is_external_tool(tool), "{tool}");
+        }
+        for tool in ["mcp__codebot__send_message", "mcp__codebot_browser__open", "Bash", "Write", "WebFetch"] {
+            assert!(!is_external_tool(tool), "{tool}");
+        }
     }
 }

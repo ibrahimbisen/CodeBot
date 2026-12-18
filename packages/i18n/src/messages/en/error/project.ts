@@ -49,6 +49,8 @@ export const messages = defineMessages("error.project", {
     'A person who can manage a project sees all its chats. Choose "All chats", or a lower level.',
   "error.project.sharingNotShared": "This project is not shared with you by name, so you cannot leave it.",
   "error.project.chatNotShared": "This chat is not shared with you.",
+  "error.project.externalToolsClosed":
+    "This agent uses connected tools or the browser of the owner, and your share does not allow them. Ask the owner to remove the tools or to give you all chats.",
   "error.project.sharingLimit": "A project can be shared with at most {limit} people.",
   "error.project.sharingEntryChatLimit": "One person can have at most {limit} picked chats in a project.",
   "error.project.sharingProjectChatLimit":

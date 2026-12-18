@@ -86,7 +86,8 @@ pub async fn tool_call(cx: &Cx<'_>, request: &ToolRequest) -> Res<()> {
         return Ok(());
     }
     if closed_in_limited_turn(cx, &params, namespace.as_deref(), &tool)? {
-        client.respond(&request.id, tool_failure(share::CLOSED_TEXT));
+        let text = if namespace.as_deref() == Some(names::CODEBOT_BROWSER_NAMESPACE) { share::OWNER_TOOLS_TEXT } else { share::CLOSED_TEXT };
+        client.respond(&request.id, tool_failure(text));
         return Ok(());
     }
     if namespace.as_deref() == Some("codebot") && (tool == "history_search" || tool == "history_read") {

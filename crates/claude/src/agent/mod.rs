@@ -122,6 +122,11 @@ pub trait ClaudeHost: Send + Sync {
     fn redactor(&self) -> Redactor {
         Redactor::new()
     }
+    /// The refusal text for a tool that the Claude process runs itself (an `mcp__` tool of the user's servers or of a
+    /// browser plugin) in this turn, `None` when the call may run.
+    fn external_tool_refusal(&self, _thread_id: &str, _turn_id: &str) -> Option<String> {
+        None
+    }
     fn sdk_mcp_servers(&self, _thread_id: &str, _channel_tools: bool) -> Vec<(String, Value)> {
         Vec::new()
     }
