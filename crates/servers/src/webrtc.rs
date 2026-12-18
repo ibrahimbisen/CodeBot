@@ -1729,6 +1729,7 @@ mod tests {
             changed(json!(["agent-1"])),
             json!({ "type": "project-chats-changed", "projectId": "project-1", "chats": [], "removedTaskIds": [] }),
             json!({ "type": "project-activity-changed", "activity": [] }),
+            json!({ "type": "project-sharing-changed", "projectId": "project-1" }),
         ];
         for (index, event) in sent.iter().enumerate() {
             let payload = codebot_team::events::projects_event(event).unwrap().unwrap();

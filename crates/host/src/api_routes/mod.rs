@@ -49,6 +49,7 @@ pub mod provider_settings;
 pub mod push;
 pub mod providers;
 pub mod routines;
+pub mod scope_gate;
 pub mod sign_in_relay;
 pub mod slash_commands;
 pub mod threads;
@@ -223,6 +224,10 @@ pub struct RouteServices {
     /// The agents made for each `operationId` of `POST /v1/agents` (`agent-create-operation-v1`).
     create_operations: agents::CreateOperations,
     project_sharing: OnceLock<Arc<project_sharing::ProjectSharing>>,
+    /// What the scope gate learned of the chats of the agents.
+    scope: scope_gate::ScopeState,
+    /// Told when a change of the shares or of the projects changes who may read what ([`RouteServices::on_access_change`]).
+    access_hook: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl RouteServices {
@@ -268,7 +273,36 @@ impl RouteServices {
     /// The share store and the level rule of project sharing. Without it the project routes serve the project owner and
     /// the admins only, and `project-sharing-v1` is not advertised.
     pub fn set_project_sharing(&self, sharing: Arc<project_sharing::ProjectSharing>) {
+        let hook = Arc::clone(&self.access_hook);
+        sharing.subscribe(Box::new(move |_| {
+            if let Some(hook) = hook.get() {
+                hook();
+            }
+        }));
         let _ = self.project_sharing.set(sharing);
+    }
+
+    /// The event sockets ask this to send each member the agents and the runtime state that they may see now. The
+    /// first hook stays.
+    pub fn on_access_change(&self, hook: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.access_hook.set(hook);
+    }
+
+    /// A handle that does what [`RouteServices::access_changed`] does, for a callback that outlives this borrow.
+    pub fn access_notifier(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let hook = Arc::clone(&self.access_hook);
+        Arc::new(move || {
+            if let Some(hook) = hook.get() {
+                hook();
+            }
+        })
+    }
+
+    /// Tells the event sockets that who may read what has changed (a share, a project, an agent that moved).
+    pub fn access_changed(&self) {
+        if let Some(hook) = self.access_hook.get() {
+            hook();
+        }
     }
 
     pub fn project_sharing(&self) -> Option<&Arc<project_sharing::ProjectSharing>> {
@@ -602,10 +636,16 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         let view = agent_view::AgentView::new(&request, self.agents.get()).await;
+        self.scope.observe_agents(&view.agents);
         require_visible_target(&request, &view)?;
+        let gated = scope_gate::check(&request, &view, self).await?;
         let answer = self.route_groups(&request, &view).await?;
         Ok(answer.map(|answer| match answer {
-            RouteAnswer::Json(status, value) if status < 400 && !view.hidden.is_empty() => {
+            RouteAnswer::Json(status, value) if status < 400 => {
+                let value = gated.answer(value, &request, &view, self);
+                if view.hidden.is_empty() {
+                    return RouteAnswer::Json(status, value);
+                }
                 let hidden = |id: &str| view.hidden.contains(id);
                 RouteAnswer::Json(status, hidden_view::hidden_agent_view(&value, &hidden, request.protocol))
             }
@@ -799,21 +839,84 @@ impl RouteServices {
         Ok(None)
     }
 
-    /// The ids that are not an agent of `member`, as a test for the event filter; `None` when the member sees every
-    /// agent. Other than `#blockedAgentIds` it also says yes for the id of a message or a member, so ask it only about
-    /// the id of an agent.
-    pub fn blocked_for(&self, member: &MemberSummary) -> Option<impl Fn(&str) -> bool + '_> {
+    /// What the event filter needs to judge an event for `member`; `None` when the member sees every agent. Other than
+    /// `#blockedAgentIds` it also says yes for the id of a message or a member, so ask it only about the id of an agent.
+    pub fn event_member(&self, member: &MemberSummary) -> Option<EventMember<'_>> {
         let port = self.agents.get()?;
-        if !port.has_access() || codebot_team::auth::can_administer_server(Some(member.role)) {
+        if codebot_team::auth::can_administer_server(Some(member.role)) {
             return None;
         }
-        let member_id = member.id.clone();
         let role = match member.role {
             codebot_team::auth::TeamRole::Owner => "owner",
             codebot_team::auth::TeamRole::Admin => "admin",
             _ => "member",
         };
-        Some(move |agent_id: &str| port.level(&member_id, role, agent_id) == "none")
+        if !port.has_access() && !port.limited(&member.id, role) {
+            return None;
+        }
+        Some(EventMember { port, member_id: member.id.clone(), role, scope: &self.scope })
+    }
+
+    /// The ids that are not an agent of `member`, as a test for the event filter; `None` when the member sees every
+    /// agent. An agent of which the member reads only some chats counts as hidden here: only an event with a row in the
+    /// scope rules shows it, through [`scope_gate::member_event`].
+    pub fn blocked_for(&self, member: &MemberSummary) -> Option<impl Fn(&str) -> bool + '_> {
+        let access = self.event_member(member)?;
+        Some(move |agent_id: &str| access.hidden(agent_id))
+    }
+
+    /// The ids that the member's own lists must not hold (`#blockedAgentIds` as it was before project sharing): an agent
+    /// of which the member reads some chats stays in the member's sidebar.
+    pub fn blocked_for_prefs(&self, member: &MemberSummary) -> Option<impl Fn(&str) -> bool + '_> {
+        let access = self.event_member(member)?;
+        Some(move |agent_id: &str| access.level_none(agent_id))
+    }
+
+    /// The agents of the host, once, so that the scope gate knows the main thread of each (events are filtered at once).
+    pub async fn learn_agents(&self) -> Vec<Value> {
+        let Some(port) = self.agents.get() else { return Vec::new() };
+        let agents = port.list_agents().await;
+        self.scope.observe_agents(&agents);
+        agents
+    }
+}
+
+/// The level and the scope of one member on the agents, for the event filter.
+pub struct EventMember<'a> {
+    port: &'a Arc<dyn agent_view::TeamAgents>,
+    member_id: String,
+    role: &'static str,
+    scope: &'a scope_gate::ScopeState,
+}
+
+impl EventMember<'_> {
+    /// The level is `none` (an unknown agent too, when the store is open).
+    pub fn level_none(&self, agent_id: &str) -> bool {
+        self.port.has_access() && self.port.level(&self.member_id, self.role, agent_id) == "none"
+    }
+
+    pub fn scope(&self, agent_id: &str) -> codebot_host_admin::project_shares::Scope {
+        self.port.scope(&self.member_id, self.role, agent_id)
+    }
+
+    /// Hidden for an event that has no row: level `none`, or only some chats readable.
+    pub fn hidden(&self, agent_id: &str) -> bool {
+        self.level_none(agent_id) || self.scope(agent_id).is_scoped()
+    }
+
+    /// Judges an event for this member (`capability`: the client can handle a closed chat).
+    pub fn event(&self, event: &Value, capability: bool) -> Option<Value> {
+        let level_none = |id: &str| self.level_none(id);
+        let scope_of = |id: &str| self.scope(id);
+        let access = scope_gate::EventAccess {
+            level_none: &level_none,
+            scope_of: &scope_of,
+            capability,
+            limited: self.port.limited(&self.member_id, self.role),
+            state: self.scope,
+            port: Some(self.port),
+        };
+        scope_gate::member_event(event, &access)
     }
 }
 

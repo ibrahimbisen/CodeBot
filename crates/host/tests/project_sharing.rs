@@ -14,8 +14,11 @@ use codebot_host_admin::project_shares::ProjectShareStore;
 use codebot_team::auth::TeamRole;
 use codebot_team::store::{SharedTeamStore, TeamStore};
 use serde_json::{Value, json};
+use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const PASSWORD: &str = "correct horse battery";
 type Answer<'a, T> = BoxFuture<'a, Result<T, ServiceFailure>>;
@@ -126,7 +129,15 @@ struct Setup {
 }
 
 async fn setup(with_sharing: bool) -> Setup {
+    setup_in(with_sharing, false).await
+}
+
+/// `broken`: the share file of the host holds text that does not decode.
+async fn setup_in(with_sharing: bool, broken: bool) -> Setup {
     let folder = tempfile::tempdir().expect("a folder");
+    if broken {
+        std::fs::write(folder.path().join(codebot_host_admin::project_shares::PROJECT_SHARES_FILE), "{ this is not a share file").expect("write");
+    }
     let (text, tokens, ids) = tokio::task::spawn_blocking(team).await.expect("the team").clone();
     let team_file = folder.path().join("codebot-team-server-v2.json");
     std::fs::write(&team_file, text).expect("write the team file");
@@ -153,6 +164,12 @@ async fn setup(with_sharing: bool) -> Setup {
                 Arc::new(Backend),
             );
             sharing.set_projects(&[json!({ "id": "p1", "ownerId": null, "agentIds": ["a1"], "archivedAt": null })]);
+            if let Some(events) = routes.events().cloned() {
+                let sharing_events = Arc::clone(&sharing);
+                sharing.subscribe(Box::new(move |change| {
+                    codebot_host::api_routes::projects::send_sharing_changed(&events, &sharing_events, change);
+                }));
+            }
             routes.set_project_sharing(sharing);
         }
     });
@@ -274,6 +291,156 @@ async fn an_old_client_without_the_capability_sees_no_shared_project() {
     assert_eq!(serde_json::from_str::<Value>(&body).ok().and_then(|list| list.as_array().map(Vec::len)), Some(0));
     let (status, _) = setup.send_with("chatter", "POST", "/v1/projects/sharing/get", Some(json!({ "input": { "projectId": "p1" } })), "projects-v1").await;
     assert_eq!(status, 400);
+}
+
+struct Peer {
+    frames: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Peer {
+    async fn open(setup: &Setup, who: &str) -> Self {
+        let mut request = format!("ws://127.0.0.1:{}/v1/events", setup.port).into_client_request().expect("a request");
+        let protocols = format!("codebot-team-v1, codebot-token.{}", setup.tokens[who]);
+        request.headers_mut().insert("Sec-WebSocket-Protocol", protocols.parse().expect("a header"));
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("the socket opens");
+        let capabilities: Vec<String> = setup.api.served_capabilities().into_iter().collect();
+        let declare = json!({ "type": "agent-event-scope", "includeConversations": true, "capabilities": capabilities });
+        socket.send(Message::text(declare.to_string())).await.expect("send");
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let got = Arc::clone(&frames);
+        tokio::spawn(async move {
+            while let Some(Ok(frame)) = socket.next().await {
+                if let Message::Text(text) = frame {
+                    got.lock().unwrap().push(serde_json::from_str(text.as_str()).expect("JSON"));
+                }
+            }
+        });
+        Self { frames }
+    }
+
+    fn of_type(&self, kind: &str) -> Vec<Value> {
+        self.frames.lock().unwrap().iter().filter(|frame| frame["type"] == kind).cloned().collect()
+    }
+
+    fn clear(&self) {
+        self.frames.lock().unwrap().clear();
+    }
+}
+
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The project ids that the `projects-changed` events of `peer` carried in their lists.
+fn listed(peer: &Peer) -> Vec<Vec<String>> {
+    peer.of_type("projects-changed")
+        .iter()
+        .map(|event| event["projects"].as_array().into_iter().flatten().filter_map(|project| project["id"].as_str().map(str::to_string)).collect())
+        .collect()
+}
+
+/// T-EV and T-OWNER-CACHE: after a share, a level change, a pick change and an unshare, the right members get
+/// `project-sharing-changed` and a complete `projects-changed`; a stranger gets neither.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_change_tells_the_right_members_with_a_complete_project_list() {
+    let setup = setup(true).await;
+    let (admin, chatter, outsider) = (Peer::open(&setup, "admin").await, Peer::open(&setup, "chatter").await, Peer::open(&setup, "outsider").await);
+    tokio::time::sleep(SETTLE).await;
+    setup.share("chatter", "view").await;
+    tokio::time::sleep(SETTLE).await;
+    for peer in [&admin, &chatter] {
+        assert!(!peer.of_type("project-sharing-changed").is_empty());
+        assert!(listed(peer).iter().any(|ids| ids == &["p1".to_string()]), "{:?}", listed(peer));
+    }
+    assert!(outsider.of_type("project-sharing-changed").is_empty());
+    assert!(listed(&outsider).iter().all(Vec::is_empty), "{:?}", listed(&outsider));
+    for peer in [&admin, &chatter, &outsider] {
+        peer.clear();
+    }
+    setup.share("chatter", "chat").await;
+    tokio::time::sleep(SETTLE).await;
+    assert!(!chatter.of_type("project-sharing-changed").is_empty(), "a level change reaches the member");
+    assert!(outsider.of_type("project-sharing-changed").is_empty());
+    chatter.clear();
+    let (status, view) = setup.post("admin", "/v1/projects/sharing/get", json!({ "projectId": "p1" })).await;
+    assert_eq!(status, 200, "{view}");
+    let input = json!({ "projectId": "p1", "revision": view["revision"], "everyone": null, "members": [] });
+    let (status, answer) = setup.post("admin", "/v1/projects/sharing/set", input).await;
+    assert_eq!(status, 200, "{answer}");
+    tokio::time::sleep(SETTLE).await;
+    assert!(!chatter.of_type("project-sharing-changed").is_empty(), "the member who loses the share is told");
+    assert!(listed(&chatter).iter().all(Vec::is_empty), "after the unshare the complete list has no project: {:?}", listed(&chatter));
+    assert!(outsider.of_type("project-sharing-changed").is_empty());
+}
+
+/// T-STALE: a set with an old revision is refused and changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_set_with_an_old_revision_is_refused_and_changes_nothing() {
+    let setup = setup(true).await;
+    setup.share("chatter", "view").await;
+    let (_, before) = setup.post("admin", "/v1/projects/sharing/get", json!({ "projectId": "p1" })).await;
+    let input = json!({ "projectId": "p1", "revision": 0, "everyone": null, "members": [] });
+    let (status, answer) = setup.post("admin", "/v1/projects/sharing/set", input).await;
+    assert_eq!(status, 409, "{answer}");
+    let (_, after) = setup.post("admin", "/v1/projects/sharing/get", json!({ "projectId": "p1" })).await;
+    assert_eq!(before, after);
+}
+
+/// T-START: a chat that the sharee starts changes no entry and not the revision.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_start_changes_no_entry_and_not_the_revision() {
+    let setup = setup(true).await;
+    setup.share("chatter", "chat").await;
+    let (_, before) = setup.post("admin", "/v1/projects/sharing/get", json!({ "projectId": "p1" })).await;
+    let start = json!({ "projectId": "p1", "agentId": "a1", "prompt": "hi" });
+    let (status, answer) = setup.post("chatter", "/v1/projects/chats/start", start.clone()).await;
+    assert_eq!(status, 200, "{answer}");
+    let (_, after) = setup.post("admin", "/v1/projects/sharing/get", json!({ "projectId": "p1" })).await;
+    assert_eq!(before, after, "an entry or the revision changed");
+    let (status, _) = setup.post("outsider", "/v1/projects/chats/start", start.clone()).await;
+    assert!(status >= 400);
+    setup.share("viewer", "view").await;
+    let (status, _) = setup.post("viewer", "/v1/projects/chats/start", start).await;
+    assert_eq!(status, 403, "a view level cannot start a chat");
+}
+
+/// T-EXPL: an explorer read needs `view`; a write needs `manage`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_explorer_read_needs_view_and_a_write_needs_manage() {
+    let setup = setup(true).await;
+    let read = json!({ "scope": { "agentId": "a1" }, "path": "" });
+    let write = json!({ "scope": { "agentId": "a1" }, "path": "a.txt", "text": "x" });
+    for (level, read_status, write_status) in [("view", 200, 403), ("chat", 200, 403), ("manage", 200, 200)] {
+        setup.share("chatter", level).await;
+        let (status, answer) = setup.post("chatter", "/v1/explorer/list", read.clone()).await;
+        assert_eq!(status, read_status, "{level}: {answer}");
+        let (status, answer) = setup.post("chatter", "/v1/explorer/write", write.clone()).await;
+        assert_eq!(status, write_status, "{level}: {answer}");
+    }
+    let (status, _) = setup.post("outsider", "/v1/explorer/list", read).await;
+    assert_eq!(status, 403);
+}
+
+/// T-REMOTE: a share gives no role, so the remote screen answers a sharee as it answers any member.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_gives_no_access_to_the_remote_screen() {
+    let setup = setup(true).await;
+    let before = setup.send("chatter", "GET", "/v1/remote-screen/capabilities", None).await.0;
+    setup.share("chatter", "manage").await;
+    let after = setup.send("chatter", "GET", "/v1/remote-screen/capabilities", None).await.0;
+    assert_eq!(before, after);
+    assert_eq!(setup.send("outsider", "GET", "/v1/remote-screen/capabilities", None).await.0, before);
+}
+
+/// T-FALLBACK: a share file that does not decode gives no project level to any member.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_file_that_does_not_decode_gives_no_access() {
+    let setup = setup_in(true, true).await;
+    for who in ["chatter", "viewer", "outsider"] {
+        let (status, list) = setup.post(who, "/v1/projects/list", json!(null)).await;
+        assert_eq!(status, 200, "{list}");
+        assert_eq!(list.as_array().map(Vec::len), Some(0), "{who}: {list}");
+        let (status, _) = setup.post(who, "/v1/projects/get", json!({ "projectId": "p1" })).await;
+        assert!(status >= 400, "{who}");
+    }
 }
 
 #[allow(dead_code)]

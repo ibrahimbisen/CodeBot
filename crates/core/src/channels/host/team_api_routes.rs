@@ -62,21 +62,25 @@ pub fn install(
         access,
         store: store.clone(),
         sharing: Some(Arc::clone(&sharing)),
+        host: crate::channels::agent::host(context),
     }));
     routes.set_workflows(Arc::new(super::team_routes::AppWorkflows(crate::channels::workflows::shared(context))));
     {
         let observing = Arc::clone(&sharing);
         let events = routes.events().cloned();
         let relist = Arc::clone(&projects);
+        let changed = routes.access_notifier();
         projects.set_observer(Arc::new(move |name, payload| {
             let sharing = Arc::clone(&observing);
             if name == "projects:changed" {
                 // The index of the sharing rule follows the project list.
                 let relist = Arc::clone(&relist);
                 let sharing = Arc::clone(&sharing);
+                let changed = Arc::clone(&changed);
                 tokio::spawn(async move {
                     if let Ok(Value::Array(list)) = relist.answer_as("projects:list", &Value::Null, None, None).await {
                         sharing.set_projects(&list);
+                        changed();
                     }
                 });
             }
@@ -139,6 +143,7 @@ pub fn install(
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
         store: store.clone(),
         sharing: Some(Arc::clone(&sharing)),
+        host: crate::channels::agent::host(context),
     };
     let push = push_notifications(context);
     *push.ports.agents.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(agents));
@@ -221,8 +226,8 @@ impl PushPorts for AppPushPorts {
         let port = self.agents();
         let member = self.member()(member_id);
         let blocked = |agent_id: &str| match (&port, &member) {
-            (Some(port), Some(member)) if port.has_access() && !codebot_team::auth::can_administer_server(Some(member.role)) => {
-                port.level(member_id, "member", agent_id) == "none"
+            (Some(port), Some(member)) if !codebot_team::auth::can_administer_server(Some(member.role)) => {
+                (port.has_access() && port.level(member_id, "member", agent_id) == "none") || port.scope(member_id, "member", agent_id).is_scoped()
             }
             (_, None) => true,
             _ => false,
@@ -234,6 +239,23 @@ impl PushPorts for AppPushPorts {
                 (is_peer_hidden_provider(agent.get("provider"), protocol) || blocked(id)).then(|| id.to_string())
             })
             .collect()
+    }
+
+    fn chat_open(&self, member_id: &str, agent_id: &str, thread_id: Option<&str>, agents: &[Value], sharing: bool) -> bool {
+        use codebot_host::api_routes::agent_view::TeamAgents;
+        use codebot_host::api_routes::scope_gate::{chat_in_agents, chat_open};
+        let Some(port) = self.agents() else { return false };
+        let Some(member) = self.member()(member_id) else { return false };
+        if !sharing || codebot_team::auth::can_administer_server(Some(member.role)) || port.level(member_id, "member", agent_id) == "none" {
+            return false;
+        }
+        let scope = port.scope(member_id, "member", agent_id);
+        if !scope.is_scoped() {
+            return false;
+        }
+        let dyn_port: Arc<dyn TeamAgents> = port.clone();
+        let chat = thread_id.and_then(|thread| chat_in_agents(None, Some(&dyn_port), agents, agent_id, thread));
+        chat_open(&scope, chat.as_ref())
     }
 
     fn member_levels(&self, member_id: &str) -> (Option<String>, Levels) {

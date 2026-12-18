@@ -39,6 +39,7 @@ const LEGACY_SNAPSHOT_PROTOCOL: &str = "codebot-events-snapshot";
 const DIRECT_MESSAGES: &str = "direct-messages";
 const RUNTIME_SNAPSHOTS: &str = "agent-runtime-snapshots";
 const HOST_APPEARANCE_CAPABILITY: &str = "host-appearance-v1";
+const SHARING_CAPABILITY: &str = crate::api_routes::projects::SHARING_CAPABILITY;
 const CHAT_COLORS_CAPABILITY: &str = "chat-colors-v1";
 const AGENT_TASK_UI_BLOCKS_CAPABILITY: &str = "agent-task-ui-blocks-v1";
 const OPTIONAL_EVENT_LIMIT: usize = 1_024 * 1_024;
@@ -86,6 +87,14 @@ impl EventClients {
     /// The members with an open event socket (`online` in the presence).
     pub(super) fn online_members(&self) -> HashSet<String> {
         self.lock().iter().map(|client| client.member_id.clone()).collect()
+    }
+
+    /// Each member with an open event socket, once for each answer to "can the client handle a closed chat".
+    pub(super) fn members_with_capability(&self) -> HashSet<(String, bool)> {
+        self.lock()
+            .iter()
+            .map(|client| (client.member_id.clone(), client.capabilities.contains(SHARING_CAPABILITY)))
+            .collect()
     }
 
     /// The typing agent of a member's clients (`memberConnections.find(c => c.typingAgentId)`).
@@ -309,8 +318,30 @@ impl Inner {
         protocol: Option<String>,
     ) {
         self.start_channel_events();
+        self.start_access_refresh();
         let inner = Arc::clone(self);
         tokio::spawn(async move { inner.run_events(socket, token, member_id, protocol).await });
+    }
+
+    /// A change of a share, of a project or of the agents of a project: each member gets the agents that they may see now
+    /// and a new runtime snapshot. The filters read the shares at each event, so nothing is cached per connection; this
+    /// is what tells a client who showed more before.
+    fn start_access_refresh(self: &Arc<Self>) {
+        let inner = Arc::downgrade(self);
+        self.routes.on_access_change(Box::new(move || {
+            let Some(inner) = inner.upgrade() else { return };
+            if inner.events.is_empty() {
+                return;
+            }
+            tokio::spawn(async move {
+                let agents = inner.routes.learn_agents().await;
+                inner.broadcast_agent_event(&json!({ "type": "agents-changed", "agents": agents }), None);
+                let ids: Vec<u64> = inner.events.lock().iter().map(|client| client.id).collect();
+                for id in ids {
+                    inner.send_runtime_snapshot(id);
+                }
+            });
+        }));
     }
 
     async fn run_events(self: Arc<Self>, socket: EventSocket, token: String, member_id: String, protocol: Option<String>) {
@@ -411,10 +442,16 @@ impl Inner {
         }
         let inner = Arc::clone(self);
         tokio::spawn(async move {
+            inner.routes.learn_agents().await;
             let Some(snapshot) = inner.routes.runtime_snapshot().await else { return };
             let event = json!({ "type": "runtime-snapshot", "snapshot": snapshot });
-            let member = inner.events.lock().iter().find(|client| client.id == id).map(|client| client.member_id.clone());
-            let Some(visible) = member.and_then(|member| inner.member_view(&event, &member)) else { return };
+            let member = inner
+                .events
+                .lock()
+                .iter()
+                .find(|client| client.id == id)
+                .map(|client| (client.member_id.clone(), client.capabilities.contains(SHARING_CAPABILITY)));
+            let Some(visible) = member.and_then(|(member, capability)| inner.member_view(&event, &member, capability)) else { return };
             for client in inner.events.lock().iter() {
                 if client.id == id
                     && client.sender.is_open()
@@ -452,15 +489,13 @@ impl Inner {
         }
         let conversation =
             matches!(kind, "conversation" | "agent-task-conversation" | "agent-task-conversation-delta");
-        let views: std::collections::HashMap<String, Option<Value>> = self
-            .events
-            .online_members()
-            .into_iter()
-            .map(|member| {
-                let view = self.member_view(event, &member);
-                (member, view)
-            })
-            .collect();
+        self.routes.scope_state().observe_event(event);
+        let mut views: std::collections::HashMap<(String, bool), Option<Value>> = std::collections::HashMap::new();
+        for (member, capability) in self.events.members_with_capability() {
+            let view = self.member_view(event, &member, capability);
+            views.insert((member, capability), view);
+        }
+        self.routes.scope_state().forget_request(event);
         for client in self.events.lock().iter() {
             if !client.sender.is_open() || member_id.is_some_and(|member| member != client.member_id) {
                 continue;
@@ -475,7 +510,8 @@ impl Inner {
             if kind == "runtime-snapshot" && !snapshots {
                 continue;
             }
-            let Some(Some(visible)) = views.get(&client.member_id) else { continue };
+            let key = (client.member_id.clone(), client.capabilities.contains(SHARING_CAPABILITY));
+            let Some(Some(visible)) = views.get(&key) else { continue };
             let payload = sidebar_folders_payload(visible, &client.capabilities)
                 .or_else(|| encode_for(visible, &client.capabilities));
             if let Some(payload) = payload {
@@ -486,19 +522,18 @@ impl Inner {
 
     /// `#peerView(event, capabilities, blocked)`: the event without the agents that the member cannot see; `None` when
     /// nothing of it stays.
-    fn member_view(&self, event: &Value, member_id: &str) -> Option<Value> {
+    fn member_view(&self, event: &Value, member_id: &str, capability: bool) -> Option<Value> {
         let member = self.store.lock().member(member_id)?;
         if event.get("type").and_then(Value::as_str) == Some("crm-changed")
             && !codebot_team::auth::can_administer_server(Some(member.role))
         {
             return None;
         }
-        let Some(blocked) = self.routes.blocked_for(&member) else { return Some(event.clone()) };
+        let Some(access) = self.routes.event_member(&member) else { return Some(event.clone()) };
         if needs_view_of_all_agents(event) {
             return None;
         }
-        let visible = crate::api_routes::hidden_view::hidden_agent_event(event, &blocked);
-        (!visible.is_null()).then_some(visible).and_then(shared_usage)
+        access.event(event, capability).and_then(shared_usage)
     }
 
     /// Starts the one task that sends the channel events to the members who do not see every agent.
@@ -549,7 +584,19 @@ impl Inner {
         // Free the store lock first: `agent_level` locks the same store (`has_access`), and a second lock on this thread
         // never returns, which stopped the whole app.
         let member = self.store.lock().member(member_id);
-        member.is_some_and(|member| self.routes.agent_level(&member, agent_id) != "none")
+        member.is_some_and(|member| {
+            self.routes.agent_level(&member, agent_id) != "none"
+                && self.routes.event_member(&member).is_none_or(|access| {
+                    let scope = access.scope(agent_id);
+                    !scope.is_scoped() || scope.can_read(&codebot_host_admin::project_shares::Chat::Main)
+                })
+        })
+    }
+
+    /// Only some chats of the agent are readable for the member.
+    fn agent_is_scoped(&self, member_id: &str, agent_id: &str) -> bool {
+        let member = self.store.lock().member(member_id);
+        member.is_some_and(|member| self.routes.event_member(&member).is_some_and(|access| access.scope(agent_id).is_scoped()))
     }
 
     /// The `message` listener: one client event. `Err` closes the socket (the `catch` of TS).
@@ -625,7 +672,8 @@ impl Inner {
                     return Err(());
                 }
                 // `agentLevel(member, agentId) !== "none"`: always open without `options.agentAccess`.
-                let target = target.filter(|agent_id| typing && self.member_sees_agent(member_id, agent_id));
+                let sharing = capabilities(self).is_some_and(|set| set.contains(SHARING_CAPABILITY));
+                let target = target.filter(|agent_id| typing && (sharing || !self.agent_is_scoped(member_id, agent_id)) && self.member_sees_agent(member_id, agent_id));
                 self.set_client_typing(id, target);
                 Ok(())
             }
@@ -1014,5 +1062,26 @@ mod tests {
         assert!(kinds.len() > 15, "{kinds:?}");
         let dropped: Vec<&String> = kinds.iter().filter(|kind| is_dropped_by_mistake(kind)).collect();
         assert!(dropped.is_empty(), "joined computers never get these events: {dropped:?}");
+    }
+
+    #[test]
+    fn every_event_type_of_the_scope_rules_is_encoded_or_stays_on_the_host_by_design() {
+        let file: Value = serde_json::from_str(include_str!("../../team/data/project-sharing-scope.json")).expect("JSON");
+        let mut kinds: Vec<String> = file["events"].as_array().expect("rows").iter().filter_map(|row| row["type"].as_str().map(str::to_string)).collect();
+        kinds.extend(file["noAgentEvents"].as_array().expect("a list").iter().filter_map(|kind| kind.as_str().map(str::to_string)));
+        assert!(kinds.len() >= 45, "{kinds:?}");
+        let mut dropped: Vec<&str> = kinds.iter().map(String::as_str).filter(|kind| is_dropped_by_mistake(kind)).collect();
+        dropped.sort_unstable();
+        let by_design = [
+            "agent-access-changed",
+            "agent-colors-changed",
+            "agent-notification-levels-changed",
+            "chat-colors-changed",
+            "codebot-credits-changed",
+            "sidebar-pins-changed",
+            "subagent-failed",
+            "vault-changed",
+        ];
+        assert_eq!(dropped, by_design, "an event type of the scope rules that the encoder drops, and that no route sends by itself");
     }
 }
