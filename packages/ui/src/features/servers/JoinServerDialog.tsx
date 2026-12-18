@@ -36,6 +36,11 @@ interface JoinServerDialogProps {
 type DialogPhase = "idle" | "previewing" | "joining";
 
 const INVITE_URL_PLACEHOLDER = "https://codebot.example/join?…";
+const GUEST_CHAT_INVITE_PREFIX = "Chat: ";
+
+export function guestChatInviteName(serverName: string): string | null {
+  return serverName.startsWith(GUEST_CHAT_INVITE_PREFIX) ? serverName.slice(GUEST_CHAT_INVITE_PREFIX.length) : null;
+}
 
 export function JoinServerDialog(props: JoinServerDialogProps) {
   const { t, errorDetails } = useText();
@@ -59,9 +64,18 @@ export function JoinServerDialog(props: JoinServerDialogProps) {
   const page = () => (preview() ? "2" : "1");
   const previewError = () => (preview() ? null : error());
   const joinError = () => (preview() ? error() : null);
-  const dialogTitle = () => preview()?.serverName ?? t("server.join.title");
+  const guestName = () => {
+    const item = preview();
+    return item ? guestChatInviteName(item.serverName) : null;
+  };
+  const dialogTitle = () => {
+    const chat = guestName();
+    if (chat !== null) return t("guest-chat.join.title", { name: chat });
+    return preview()?.serverName ?? t("server.join.title");
+  };
   const dialogDescription = () => {
     const item = preview();
+    if (guestName() !== null) return t("guest-chat.join.description");
     return item ? t("server.join.verifiedFrom", { hostname: item.apiHostname }) : t("server.join.pasteToContinue");
   };
 
@@ -305,15 +319,33 @@ export function JoinServerDialog(props: JoinServerDialogProps) {
                         aria-label={t("server.join.verifiedInvitation")}
                       >
                         <AppLogo variant="production" class="join-server-identity-logo" />
-                        <Text class="join-server-invite-eyebrow" tone="secondary">
-                          {t("server.join.invitedToJoin")}
-                        </Text>
-                        <Heading as="h2" size="lg">
-                          {item().serverName}
-                        </Heading>
-                        <Text class="join-server-hostname" title={item().apiHostname} tone="muted" truncate>
-                          {item().apiHostname}
-                        </Text>
+                        <Show
+                          when={guestName()}
+                          fallback={
+                            <>
+                              <Text class="join-server-invite-eyebrow" tone="secondary">
+                                {t("server.join.invitedToJoin")}
+                              </Text>
+                              <Heading as="h2" size="lg">
+                                {item().serverName}
+                              </Heading>
+                              <Text class="join-server-hostname" title={item().apiHostname} tone="muted" truncate>
+                                {item().apiHostname}
+                              </Text>
+                            </>
+                          }
+                        >
+                          {(chat) => (
+                            <>
+                              <Heading as="h2" size="lg">
+                                {t("guest-chat.join.title", { name: chat() })}
+                              </Heading>
+                              <Text class="join-server-hostname" tone="muted">
+                                {t("guest-chat.join.description")}
+                              </Text>
+                            </>
+                          )}
+                        </Show>
                       </section>
                     )}
                   </Show>
@@ -348,7 +380,7 @@ export function JoinServerDialog(props: JoinServerDialogProps) {
                       loadingLabel={t("common.connecting")}
                       disabled={busy()}
                     >
-                      {t("server.join.connect")}
+                      {guestName() === null ? t("server.join.connect") : t("guest-chat.join.button")}
                     </Button>
                     <Button type="button" variant="ghost" disabled={busy()} onClick={resetInvite}>
                       {t("server.join.useAnother")}

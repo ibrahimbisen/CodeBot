@@ -61,24 +61,31 @@ export function ServerActionItems(
     menu: ServerActionMenu;
     server: ServerSummary;
     trigger: () => HTMLElement | null;
+    guestChat?: boolean | undefined;
   },
 ) {
   const { t, format } = useText();
   const muteDescription = () => serverMuteDescription(props.server, t, format);
+  const guest = () => props.guestChat === true;
   const canLeave = () => Boolean(props.onLeave) && props.server.kind === "remote" && props.server.role !== "owner";
   const canDelete = () =>
-    Boolean(props.onDelete) && props.server.kind === "remote" && Boolean(props.canDelete?.(props.server.id));
+    !guest() &&
+    Boolean(props.onDelete) &&
+    props.server.kind === "remote" &&
+    Boolean(props.canDelete?.(props.server.id));
   const canRemove = () =>
+    !guest() &&
     Boolean(props.onRemove) &&
     props.server.kind === "remote" &&
     props.server.role === "owner" &&
     Boolean(props.canRemove?.(props.server.id));
   const canRestart = () =>
+    !guest() &&
     Boolean(props.onRestart) &&
     props.server.kind === "remote" &&
     canAdministerServer(props.server.role) &&
     Boolean(props.canRestart?.(props.server.id));
-  const canHide = () => Boolean(props.onHide) && Boolean(props.canHide?.(props.server.id));
+  const canHide = () => !guest() && Boolean(props.onHide) && Boolean(props.canHide?.(props.server.id));
   const Menu = props.menu;
   return (
     <>
@@ -89,7 +96,7 @@ export function ServerActionItems(
             <Menu.Item class="server-rail-menu-detail-item" onSelect={() => props.onSetMuted?.(props.server.id, false)}>
               <Bell class="agent-context-icon size-4" aria-hidden="true" />
               <span class="server-rail-menu-label">
-                <span>{t("server.rail.unmute")}</span>
+                <span>{t(guest() ? "guest-chat.rail.unmute" : "server.rail.unmute")}</span>
                 <span class="server-rail-menu-detail">{muteDescription()}</span>
               </span>
             </Menu.Item>
@@ -98,7 +105,7 @@ export function ServerActionItems(
           <Menu.Sub>
             <Menu.SubTrigger>
               <BellOff class="agent-context-icon size-4" aria-hidden="true" />
-              <span>{t("server.rail.mute")}</span>
+              <span>{t(guest() ? "guest-chat.rail.mute" : "server.rail.mute")}</span>
               <ChevronRight class="agent-context-submenu-chevron size-4" aria-hidden="true" />
             </Menu.SubTrigger>
             <Menu.Portal>
@@ -115,7 +122,7 @@ export function ServerActionItems(
           </Menu.Sub>
         </Show>
       </Show>
-      <Show when={props.onOpenNotificationSettings}>
+      <Show when={!guest() && props.onOpenNotificationSettings}>
         <Menu.Item
           class="server-rail-menu-detail-item"
           onSelect={() => props.onOpenNotificationSettings?.(props.server.id, props.trigger())}
@@ -129,10 +136,10 @@ export function ServerActionItems(
           </span>
         </Menu.Item>
       </Show>
-      <Show when={props.onSetMuted || props.onOpenNotificationSettings}>
+      <Show when={!guest() && (props.onSetMuted || props.onOpenNotificationSettings)}>
         <Menu.Separator />
       </Show>
-      <Show when={props.onOpenSettings}>
+      <Show when={!guest() && props.onOpenSettings}>
         <Menu.Item onSelect={() => props.onOpenSettings?.(props.server.id, props.trigger())}>
           <ServerSettingsGlyph />
           <span>{t("server.rail.settings")}</span>
@@ -158,7 +165,7 @@ export function ServerActionItems(
             onSelect={() => props.onLeave?.(props.server.id, props.trigger())}
           >
             <LogOut class="agent-context-icon size-4" aria-hidden="true" />
-            <span>{t("server.rail.leave")}</span>
+            <span>{t(guest() ? "guest-chat.rail.leave" : "server.rail.leave")}</span>
           </Menu.Item>
         </Show>
         <Show when={canRemove()}>

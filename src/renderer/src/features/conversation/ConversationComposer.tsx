@@ -321,9 +321,9 @@ export function ConversationComposer() {
     return sideQuestionCommandText(draft.text);
   };
   const openVoiceConversation = () =>
-    voiceConversationAvailable() && !voiceConversationOpen() ? toggleVoiceConversation : undefined;
+    voiceConversationAvailable() && !channel?.guest && !voiceConversationOpen() ? toggleVoiceConversation : undefined;
   const sendVoice = (): ComposerSendVoice | undefined => {
-    if (!(props.agent || channel) || !voiceConversationAvailable()) return undefined;
+    if (!(props.agent || channel) || channel?.guest || !voiceConversationAvailable()) return undefined;
     if (composerHasContent() || editingDeliveryId() || sharedVoicePhase() !== "idle") return undefined;
     if (attachmentBusy() || uploadFailed() || submitting() || !agentReady() || providerUpdateRequired())
       return undefined;

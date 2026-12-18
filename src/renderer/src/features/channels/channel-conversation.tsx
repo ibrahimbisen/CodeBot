@@ -328,6 +328,7 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
 
   return {
     source,
+    group,
     loaded: () => page() !== null,
     messages,
     unreadCount,

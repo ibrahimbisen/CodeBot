@@ -1,4 +1,5 @@
-import type { AgentStatus, BrowserTakeoverRequest, CentralAuthUser } from "@codebot/contracts/ipc";
+import type { AgentStatus, BrowserTakeoverRequest, CentralAuthUser, ChatGuestView } from "@codebot/contracts/ipc";
+import { useText } from "@codebot/ui/text";
 import { createMemo, Show } from "solid-js";
 import { useNavigation } from "../../navigation";
 import { usePlatform } from "../../platform";
@@ -33,6 +34,8 @@ import { useWindowPage } from "../window/window-page-context";
 import { ChannelErrorNotice, ChannelRemovedNotice } from "./ChannelConversationParts";
 import { createChannelConversation } from "./channel-conversation";
 import { useChannels } from "./channels-context";
+import { guestAgentProfile, guestChannelSource, guestHostName } from "./GuestChatParts";
+import { guestSelfMemberId } from "./guest-chat-state";
 
 export function WorkspaceChannelConversation(props: { account: () => CentralAuthUser }) {
   const channels = useChannels();
@@ -47,8 +50,13 @@ export function WorkspaceChannelConversation(props: { account: () => CentralAuth
   );
 }
 
-function DesktopChannelConversation(props: { channelId: string; account: () => CentralAuthUser }) {
+export function DesktopChannelConversation(props: {
+  channelId: string;
+  account: () => CentralAuthUser;
+  guest?: { view: () => ChatGuestView } | undefined;
+}) {
   const channels = useChannels();
+  const { t } = useText();
   const platform = usePlatform();
   const scope = useServerScope();
   const connectors = useConnectors();
@@ -84,7 +92,7 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
   const isOwnSender = (senderId: string) => {
     const state = auth.centralAuth();
     return isReaderAuthor(senderId, {
-      memberId: readerMemberId(),
+      memberId: readerMemberId() ?? guestSelfMemberId(),
       accountUserId: state.status === "signed_in" ? state.user.id : null,
       onOwnComputer: activeServer()?.kind === "local",
     });
@@ -98,6 +106,7 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
   const prompts = createMemo(() =>
     Object.values(pendingPrompts()).flatMap((event) => (event?.type === "prompt" ? [event] : [])),
   );
+  const guest = props.guest;
   const view = createChannelConversation({
     channelId: props.channelId,
     isOwnSender,
@@ -111,15 +120,27 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
       webhookTests: () => serverSendsWebhookTests(activeServer()),
       webhookSenderSecret: () => serverSetsWebhookSenderSecret(activeServer()),
     },
-    approvals,
-    takeovers,
-    prompts,
+    approvals: guest ? () => [] : approvals,
+    takeovers: guest ? () => [] : takeovers,
+    prompts: guest ? () => [] : prompts,
     pausedAgentIds: userPausedAgentIds,
+  });
+  const guestAgents = createMemo(() => guest?.view().agents.map(guestAgentProfile) ?? []);
+  const guestMentionAgents = () => (guest?.view().mayAskAgents ? guestAgents() : []);
+  const hostOffline = () => activeServer()?.state === "offline" || activeServer()?.state === "error";
+  const channelSource = createMemo(() => {
+    if (!guest) return view.source;
+    return guestChannelSource(view.source, {
+      view: guest.view,
+      group: view.group,
+      hostName: () => guestHostName(guest.view(), t("guest-chat.hostFallback")),
+      hostOffline,
+    });
   });
   const usageLimitAskFor = useUsageLimitAsk();
   const usageLimitAsk = createMemo(() => {
     const page = channels.state.page;
-    if (page?.channel.id !== props.channelId || page.channel.archived) return undefined;
+    if (guest || page?.channel.id !== props.channelId || page.channel.archived) return undefined;
     const limits = usageLimits();
     for (const task of page.tasks) {
       const agentId = task.ownerAgentId ?? page.channel.leadAgentId;
@@ -133,12 +154,14 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
     return undefined;
   });
   trackUsageLimitShown(usageLimitAsk);
-  const shownAgentStatus = (): AgentStatus =>
-    scope.loaded() ? agentStatus() : { ...agentStatus(), phase: "starting" };
+  const shownAgentStatus = (): AgentStatus => {
+    if (guest) return { ...agentStatus(), phase: "ready" };
+    return scope.loaded() ? agentStatus() : { ...agentStatus(), phase: "starting" };
+  };
   const responseStyle = createServerResponseStyle(activeServer, window.codebot.hostAdmin);
   return (
     <Conversation
-      channel={view.source}
+      channel={channelSource()}
       notice={<ChannelErrorNotice />}
       platform={platform.appInfo()?.platform}
       connectors={connectors.active}
@@ -152,8 +175,8 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
       )}
       agentStatus={shownAgentStatus()}
       agent={undefined}
-      agents={agentList()}
-      mentionAgents={view.mentionAgents()}
+      agents={guest ? guestAgents() : agentList()}
+      mentionAgents={guest ? guestMentionAgents() : view.mentionAgents()}
       modelOptions={[]}
       messages={view.messages()}
       unreadCount={view.unreadCount()}
@@ -174,22 +197,26 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
       currentUserChatColor={props.account().chatColor}
       isOwnSender={isOwnSender}
       browserEnabled={
-        advanced.browserEnabled() && !platform.landingPreview && activeServerSupportsCapability("browser-control")
+        !guest &&
+        advanced.browserEnabled() &&
+        !platform.landingPreview &&
+        activeServerSupportsCapability("browser-control")
       }
       openLinksInBrowser={generalSettings().externalLinkTarget.kind === "codebot"}
       remoteDesktopSessionActive={Boolean(activeRemoteDesktopSession())}
       remoteDesktopVisible={remoteDesktopWorkspaceVisible()}
       remoteDesktopEnabled={
+        !guest &&
         advanced.enabled("remoteDesktop") &&
         !platform.landingPreview &&
         activeServerSupportsCapability("remote-desktop")
       }
-      prompt={view.prompt()}
-      promptUiBlock={view.promptUiBlock()}
-      approval={view.approval()}
+      prompt={guest ? undefined : view.prompt()}
+      promptUiBlock={guest ? undefined : view.promptUiBlock()}
+      approval={guest ? undefined : view.approval()}
       usageLimitAsk={usageLimitAsk()?.ask}
-      browserTakeover={view.browserTakeover()}
-      activeTurnId={view.activeTurnId()}
+      browserTakeover={guest ? undefined : view.browserTakeover()}
+      activeTurnId={guest ? null : view.activeTurnId()}
       skillsMarketplaceOpen={skillsMarketplaceOpen()}
       mcpSettingsOpen={skillsMarketplaceOpen()}
       globalOverlayOpen={
@@ -219,12 +246,12 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
       onActivateBrowserTab={activateBrowserTab}
       onCloseBrowserTab={closeBrowserTab}
       onOpenRemoteDesktop={openRemoteDesktopWorkspace}
-      onStop={view.onStop}
-      onDeleteMessage={view.deleteMessageAction()}
-      canDeleteMessage={view.canDeleteMessage}
+      onStop={guest ? () => {} : view.onStop}
+      onDeleteMessage={guest ? undefined : view.deleteMessageAction()}
+      canDeleteMessage={guest ? undefined : view.canDeleteMessage}
       onOpenMcpSignIn={(() => {
         const server = activeServer();
-        if (!server || (server.kind === "remote" && !remoteMcpSignIn(server))) return undefined;
+        if (guest || !server || (server.kind === "remote" && !remoteMcpSignIn(server))) return undefined;
         return (mcpServerId: string) => {
           setPendingMcpSignIn(mcpServerId);
           setSkillsMarketplaceOpen(true);

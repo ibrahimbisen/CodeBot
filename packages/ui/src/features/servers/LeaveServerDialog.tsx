@@ -18,6 +18,13 @@ const LEAVE_TEXT = {
     pending: "server.settings.removing",
     done: "server.settings.removedTitle",
   },
+  guest: {
+    title: "guest-chat.leave.title",
+    description: "guest-chat.leave.description",
+    confirm: "guest-chat.leave.confirm",
+    pending: "guest-chat.leave.pending",
+    done: "guest-chat.leave.done",
+  },
   delete: {
     title: "server.local.deleteConfirmTitle",
     description: "server.local.deleteConfirmDescription",
@@ -32,6 +39,7 @@ export function LeaveServerDialog(props: {
   onClose: () => void;
   removeOwned?: boolean;
   deleteLocal?: boolean;
+  guestChatName?: string | null | undefined;
   onLeave: () => Promise<void>;
   restoreFocusTarget?: HTMLElement | null | undefined;
 }) {
@@ -43,7 +51,9 @@ export function LeaveServerDialog(props: {
       if (open) setError(null);
     },
   );
-  const mode = () => (props.deleteLocal ? "delete" : props.removeOwned ? "remove" : "leave");
+  const mode = () =>
+    props.guestChatName ? "guest" : props.deleteLocal ? "delete" : props.removeOwned ? "remove" : "leave";
+  const shownName = () => props.guestChatName ?? props.server?.name ?? "";
   function close(): void {
     setError(null);
     props.onClose();
@@ -53,20 +63,22 @@ export function LeaveServerDialog(props: {
       open={props.server !== null}
       initialFocus="cancel"
       restoreFocusTarget={props.restoreFocusTarget}
-      title={t(LEAVE_TEXT[mode()].title, { name: props.server?.name ?? "" })}
+      title={t(LEAVE_TEXT[mode()].title, { name: shownName() })}
       description={t(LEAVE_TEXT[mode()].description)}
       confirmLabel={t(LEAVE_TEXT[mode()].confirm)}
       pendingLabel={t(LEAVE_TEXT[mode()].pending)}
       error={error() ?? undefined}
       onCancel={close}
       onConfirm={async () => {
-        const name = props.server?.name ?? "";
+        const name = shownName();
         const done = LEAVE_TEXT[mode()].done;
         setError(null);
         try {
           await props.onLeave();
         } catch (failure) {
-          setError(errorMessage(failure, t("server.settings.actionFailed")));
+          setError(
+            errorMessage(failure, t(props.guestChatName ? "guest-chat.leave.failed" : "server.settings.actionFailed")),
+          );
           return;
         }
         close();

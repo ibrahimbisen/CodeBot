@@ -14,7 +14,7 @@ import { useAdvancedFeatures } from "../advanced/advanced-features-context";
 import { useAgents } from "../agents/agents-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
 import { saveRemoteFrameChannels } from "../servers/remote-workspace-frame";
-import { serverRoleCanAdminister } from "../servers/server-capabilities";
+import { isGuestChatServer, serverRoleCanAdminister } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { usePresence } from "../team/team-context";
 import { useWindowPage } from "../window/window-page-context";
@@ -22,6 +22,7 @@ import { readChannelSelection, writeChannelSelection } from "./channel-selection
 import { type ChannelsController, createChannelsController } from "./channels-controller";
 import { type ChannelsPort, channelsPort } from "./channels-port";
 import { desktopGroupChat } from "./group-chat-port";
+import { guestSelfMemberId } from "./guest-chat-state";
 
 const ChannelsContext = createContext<ChannelsController>(undefined, { name: "Channels" });
 
@@ -81,7 +82,9 @@ export function ChannelsProvider(props: ParentProps) {
         writeChannelSelection(accountKey(), selectionServerId, channelId);
       }
     },
-    supported: () => advanced.enabled("channels") && activeServerSupportsCapability(CHANNEL_CHATS_CAPABILITY),
+    supported: () =>
+      (advanced.enabled("channels") || isGuestChatServer(activeServer())) &&
+      activeServerSupportsCapability(CHANNEL_CHATS_CAPABILITY),
     deletionSupported: () => activeServer()?.kind !== "remote" || serverRoleCanAdminister(activeServer()),
     taskCancelSupported: () => activeServerSupportsCapability(CHANNEL_TASK_CANCEL_CAPABILITY),
     isolationSupported: () => activeServerSupportsCapability(CHANNEL_ISOLATION_CAPABILITY),
@@ -103,7 +106,7 @@ export function ChannelsProvider(props: ParentProps) {
     },
     groupChatSupported: () => activeServerSupportsCapability(GROUP_CHAT_CAPABILITY),
     emailInvitesSupported: () => activeServerSupportsCapability(CHAT_EMAIL_INVITES_CAPABILITY),
-    selfMemberId: readerMemberId,
+    selfMemberId: () => readerMemberId() ?? guestSelfMemberId(),
     canManagePeople: () => serverRoleCanAdminister(activeServer()),
     beforeOpen: () => {
       setAgentSetupOpen(false);
