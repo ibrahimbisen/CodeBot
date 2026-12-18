@@ -1,5 +1,5 @@
 import type { ChannelSummary } from "@codebot/contracts/ipc";
-import { Archive, ContextMenu, Hash, Pin, PinOff, RotateCcw } from "@codebot/ui";
+import { Archive, ContextMenu, MessagesSquare, Pin, PinOff, RotateCcw } from "@codebot/ui";
 import { Show } from "solid-js";
 import { useText } from "../../text";
 import { DeleteIcon, EditIcon } from "./SidebarIcons";
@@ -16,7 +16,7 @@ export function SidebarChannelContextMenu(menuProps: { channel: ChannelSummary; 
       <ContextMenu.Content class="agent-context-menu" aria-label={t("sidebar.channelMenu.label")}>
         <Show when={props.onCreateChannel}>
           <ContextMenu.Item onSelect={() => props.onCreateChannel?.()}>
-            <Hash class="agent-context-icon size-4" aria-hidden="true" />
+            <MessagesSquare class="agent-context-icon size-4" aria-hidden="true" />
             <span>{t("sidebar.new.channel")}</span>
           </ContextMenu.Item>
         </Show>

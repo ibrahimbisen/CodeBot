@@ -60,3 +60,16 @@ Does: dialog with People and Agents; people list in the chat header; mention pic
 - Capability order is append-only. Do not move `group-chat-v1` in `TEAM_CAPABILITY_REGISTRY`.
 - Do not edit generated files by hand (`crates/team/data/*`, `crates/team/tests/fixtures/*`). Record them again with `bun crates/team/tests/ts/record-team.ts` and `bun crates/team/tests/ts/record-wire.ts`.
 - The released Mac app runs the Rust host. The TypeScript host (`src/backend`, `src/main`) gets no group chat work, only the small parts that keep the checks green (see the branch report).
+
+## 5. Desktop UI seam (WO-A3, branch `feature/group-chat-ui`)
+
+The renderer reaches the host through `src/renderer/src/features/channels/group-chat-port.ts`. It reads these members of `window.codebot.agent` and turns the feature off when one is missing:
+
+| Member | Form |
+|---|---|
+| `listTeamPeople()` | `Promise<TeamPerson[]>` (route `POST /v1/team/people`) |
+| `setChannelPeople(input)` | `SetChannelPeopleInput` in, `{ channelId, revision }` out (route `POST /v1/channels/people/set`) |
+| `setChannelTyping(input)` | `ChannelTypingInput` in (route `POST /v1/channels/typing`) |
+| `onGroupChatEvent(listener)` | listener gets `{ type: "typing", channelId, memberId, typing }` or `{ type: "people-changed", channelId }`; returns an unsubscribe function |
+
+The dialog saves a new chat with `people` (creator first, `since: "start"`) and `talk: "people"` when it has people, and `members` for the agents. A send carries `mentionMemberIds` (people named with `@Name` in the text) and `askAgents` (the "Ask agents" button). Removal shows when a chat with `people` leaves the channel list while it is open. The host stays the judge of rules 1 to 5.

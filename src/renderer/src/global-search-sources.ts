@@ -1,4 +1,4 @@
-import { BookMarked, Bot, CalendarClock, Hash, Server, Sparkles, Store, UsersRound } from "@codebot/ui";
+import { BookMarked, Bot, CalendarClock, MessagesSquare, Server, Sparkles, Store, UsersRound } from "@codebot/ui";
 import type {
   GlobalSearchAction,
   GlobalSearchFile,
@@ -138,7 +138,7 @@ export function useGlobalSearchSources(open: () => boolean) {
           id: "new-channel",
           label: t("sidebar.new.channel"),
           group: "actions",
-          icon: Hash,
+          icon: MessagesSquare,
           run: channels.create,
         });
       }

@@ -14,6 +14,7 @@ import type {
 } from "@codebot/contracts/ipc";
 import {
   type AccountUsage,
+  type AdvancedFeatureSettings,
   AGENT_DEFAULT_KEYS,
   AGENT_FOLDER_LIMIT,
   AGENT_INSTRUCTIONS_CHANGE_ITEM_TYPE,
@@ -254,7 +255,12 @@ import { createMockAppUpdate, type MockAppUpdateOptions } from "./mock-app-updat
 import { createMockAuth, type MockAuthOptions } from "./mock-auth";
 import { createMockBitwardenConnector } from "./mock-bitwarden-connector";
 import { createMockBrowser, type MockBrowserOptions } from "./mock-browser";
-import { createMockChannels, type MockChannelSeed } from "./mock-channels";
+import {
+  createMockChannels,
+  createMockGroupChat,
+  type MockChannelSeed,
+  type MockGroupChatEvent,
+} from "./mock-channels";
 import { createMockClaudeSettings } from "./mock-claude-settings";
 import { createMockCloudSync } from "./mock-cloud-sync";
 import { type MockCrmSeed, mockCrm } from "./mock-crm";
@@ -333,6 +339,7 @@ export interface MockCodeBotOptions
   runtimeSnapshot?: AgentRuntimeSnapshot;
   storyForeignAgent?: boolean;
   channels?: MockChannelSeed[];
+  advancedFeatures?: Partial<AdvancedFeatureSettings>;
   sidebarLayout?: SidebarLayoutSnapshot;
 }
 
@@ -421,6 +428,8 @@ export interface MockCodeBotControls {
   onPromptResponse: (listener: (input: RespondToPromptInput) => void) => () => void;
   emitAuthState: (state: CentralAuthState) => void;
   emitPresence: (snapshot: TeamPresenceSnapshot) => void;
+  emitGroupChat: (event: MockGroupChatEvent) => void;
+  failGroupChatSends: (fail: boolean) => void;
   emitDirectMessage: (event: DirectMessageRealtimeEvent) => void;
   emitDirectTyping: (event: DirectTypingRealtimeEvent) => void;
   emitInvite: (inviteUrl: string) => void;
@@ -1354,10 +1363,17 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     };
   }
 
+  const mockGroupChat = createMockGroupChat(
+    { id: "member-self", name: "Norbert" },
+    (options.presence ?? STORY_PRESENCE).members
+      .filter((member) => !member.disabled)
+      .map((member) => ({ memberId: member.id, name: member.name ?? member.username })),
+  );
   const mockChannels = createMockChannels(
     emitAgentEvent,
     (agentId) => agents.find((entry) => entry.id === agentId)?.name ?? agentId,
     options.channels,
+    mockGroupChat,
   );
   const mockProjects = createMockProjects(options.projects ?? [], {
     runtime,
@@ -3855,7 +3871,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
       restartHost: async () => {},
       ...createMockHostUpdate(options),
       ...createMockHostTimezone(),
-      ...createMockAdvancedFeatures(),
+      ...createMockAdvancedFeatures(options.advancedFeatures),
       ...createMockHostSignalHome(),
       ...createMockHostVoiceModel(),
       ...hostTurnLimits,
@@ -4178,6 +4194,12 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     },
     emitAuthState: mockAuth.emitAuthState,
     emitPresence: mockTeam.emitPresence,
+    emitGroupChat: (event) => {
+      for (const listener of mockGroupChat.listeners) listener(event);
+    },
+    failGroupChatSends: (fail) => {
+      mockGroupChat.failSends = fail;
+    },
     emitDirectMessage: mockTeam.emitDirectMessage,
     emitDirectTyping: mockTeam.emitDirectTyping,
     emitInvite: mockTeam.emitInvite,

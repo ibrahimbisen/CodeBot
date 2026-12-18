@@ -6,7 +6,9 @@ import {
   type HostAdminDesktopApi,
 } from "@codebot/contracts/ipc";
 
-export function createMockAdvancedFeatures(): Pick<
+export function createMockAdvancedFeatures(
+  initial: Partial<AdvancedFeatureSettings> = {},
+): Pick<
   HostAdminDesktopApi,
   | "getAdvancedFeatures"
   | "setAdvancedFeature"
@@ -17,7 +19,7 @@ export function createMockAdvancedFeatures(): Pick<
 > {
   let browser = { ...DEFAULT_HOST_BROWSER_SWITCH };
   let tabLimit = { ...DEFAULT_HOST_BROWSER_TAB_LIMIT };
-  let settings: AdvancedFeatureSettings = { ...DEFAULT_ADVANCED_FEATURES };
+  let settings: AdvancedFeatureSettings = { ...DEFAULT_ADVANCED_FEATURES, ...initial };
   return {
     getBrowserSwitch: async () => ({ ...browser }),
     setBrowserSwitch: async (enabled) => {

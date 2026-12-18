@@ -2,14 +2,17 @@ import {
   type AvatarImageInput,
   type ChannelCommand,
   type ChannelPage,
+  type ChannelPerson,
   type ChannelSummary,
   closedChannelTaskSequences,
   mergeChannelTasks,
+  type TeamPerson,
 } from "@codebot/contracts/ipc";
+import { GROUP_CHAT_TYPING_TIMEOUT_MS } from "@codebot/contracts/team-protocol/group-chat-v1";
 import type { AppTextKey } from "@codebot/i18n";
 import type { AgentProfile } from "@codebot/ui/data";
 import { currentText } from "@codebot/ui/text";
-import { createEffect, createStore, flush, onSettled, reconcile, snapshot, untrack } from "solid-js";
+import { createEffect, createSignal, createStore, flush, onSettled, reconcile, snapshot, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { type DesktopAnalyticsProperties, desktopAnalytics } from "../../analytics";
 import { mergeChannelPage } from "./channel-page-merge";
@@ -24,6 +27,7 @@ function takeOlderWindow(target: ChannelPage, source: ChannelPage): void {
 
 import type { ChannelFoldersMode } from "./channel-folders-port";
 import type { ChannelsPort } from "./channels-port";
+import type { GroupChatEvent } from "./group-chat-port";
 
 interface ChannelsState {
   channels: ChannelSummary[];
@@ -37,6 +41,10 @@ interface ChannelsState {
   editing: "create" | "settings" | null;
   archived: boolean;
   collapsed: boolean;
+  people: TeamPerson[];
+  peopleState: "idle" | "loading" | "ready" | "failed";
+  typing: Record<string, Record<string, number>>;
+  removed: { id: string; name: string } | null;
 }
 
 export interface ChannelsEnvironment {
@@ -55,6 +63,9 @@ export interface ChannelsEnvironment {
   pictureSupported: () => boolean;
   contextActionsSupported: () => boolean;
   foldersMode: () => ChannelFoldersMode | null;
+  groupChatSupported?: () => boolean;
+  selfMemberId?: () => string | null;
+  canManagePeople?: () => boolean;
   beforeOpen: () => void;
   canMarkRead: () => boolean;
   onList?: (channels: ChannelSummary[], scope: string) => void;
@@ -79,6 +90,8 @@ function channelAction(input: ChannelCommand, creating: boolean, page: ChannelPa
 }
 
 const KEPT_PAGES = 6;
+const TYPING_RESEND_MS = 3_000;
+const TYPING_IDLE_MS = 3_000;
 const CHANGE_READ_GAP_MS = 250;
 
 export function createChannelsController(env: ChannelsEnvironment) {
@@ -94,7 +107,14 @@ export function createChannelsController(env: ChannelsEnvironment) {
     editing: null,
     archived: false,
     collapsed: false,
+    people: [],
+    peopleState: "idle",
+    typing: {},
+    removed: null,
   });
+  const [clock, setClock] = createSignal(Date.now());
+  let clockTimer: ReturnType<typeof setInterval> | undefined;
+  let ownTyping: { channelId: string; sentAt: number; timer: ReturnType<typeof setTimeout> } | null = null;
   let disposed = false;
   let pendingCommands = 0;
   let refreshId = 0;
@@ -117,6 +137,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
   }
 
   const supported = env.supported;
+  const groupChat = () => (supported() && env.groupChatSupported?.() ? env.port().groupChat : undefined);
   let reading: Promise<void> | null = null;
   let readAgain = false;
   let readAgainPage = false;
@@ -191,6 +212,10 @@ export function createChannelsController(env: ChannelsEnvironment) {
       const page = selectedExists && withPage ? await env.port().agent.readChannel({ channelId: selected }) : null;
       if (disposed || account !== env.scopeKey() || id !== refreshId || selected !== state.selectedId) return;
       env.onList?.(channels, account);
+      const previous = state.channels.find((channel) => channel.id === selected);
+      const alreadyRemoved = state.removed?.id === selected;
+      const wasGroupChat = alreadyRemoved || (Boolean(previous?.people?.length) && groupChat() !== undefined);
+      const previousName = alreadyRemoved ? (state.removed?.name ?? "") : (previous?.name ?? "");
       let closed: number[] = [];
       const readNow = selected !== null && selected === visitRead && env.canMarkRead();
       const listed = readNow
@@ -202,7 +227,8 @@ export function createChannelsController(env: ChannelsEnvironment) {
         reconcile(listed, "id")(state.channels);
         state.listed = true;
         if (selected && !selectedExists) {
-          state.selectedId = null;
+          if (wasGroupChat) state.removed = { id: selected, name: previousName };
+          state.selectedId = wasGroupChat ? selected : null;
           state.editing = null;
           readThrough.delete(selected);
           keptPages.delete(selected);
@@ -261,7 +287,13 @@ export function createChannelsController(env: ChannelsEnvironment) {
     keptPages.delete(channelId);
     flush(() =>
       setState((state) => {
-        Object.assign(state, { selectedId: channelId, page: kept, editing: null, loading: kept === null });
+        Object.assign(state, {
+          selectedId: channelId,
+          page: kept,
+          editing: null,
+          loading: kept === null,
+          removed: null,
+        });
       }),
     );
     await refresh(channelId);
@@ -419,6 +451,10 @@ export function createChannelsController(env: ChannelsEnvironment) {
               pending: false,
               error: null,
               editing: null,
+              people: [],
+              peopleState: "idle",
+              typing: {},
+              removed: null,
             });
           }),
         );
@@ -486,6 +522,113 @@ export function createChannelsController(env: ChannelsEnvironment) {
       state.page.messages = state.page.messages.filter((message) => message.id !== messageId);
     });
   }
+  async function loadPeople(): Promise<void> {
+    const api = groupChat();
+    if (!api || state.peopleState === "loading") return;
+    const account = env.scopeKey();
+    setState((state) => {
+      state.peopleState = "loading";
+    });
+    try {
+      const people = await api.listPeople();
+      if (disposed || account !== env.scopeKey()) return;
+      setState((state) => {
+        state.people = people;
+        state.peopleState = "ready";
+      });
+    } catch {
+      if (disposed || account !== env.scopeKey()) return;
+      setState((state) => {
+        state.peopleState = "failed";
+      });
+    }
+  }
+  function tickClock(): void {
+    const now = Date.now();
+    setClock(now);
+    const live = Object.values(state.typing).some((room) => Object.values(room).some((until) => until > now));
+    if (live) return;
+    clearInterval(clockTimer);
+    clockTimer = undefined;
+    setState((state) => {
+      state.typing = {};
+    });
+  }
+  function noteTyping(channelId: string, memberId: string, typing: boolean): void {
+    setState((state) => {
+      const room = state.typing[channelId] ?? {};
+      if (typing) room[memberId] = Date.now() + GROUP_CHAT_TYPING_TIMEOUT_MS;
+      else delete room[memberId];
+      state.typing[channelId] = room;
+    });
+    setClock(Date.now());
+    if (typing && clockTimer === undefined) clockTimer = setInterval(tickClock, 1_000);
+  }
+  function handleGroupEvent(event: GroupChatEvent): void {
+    if (event.type === "typing") {
+      if (event.memberId !== env.selfMemberId?.()) noteTyping(event.channelId, event.memberId, event.typing);
+      return;
+    }
+    void loadPeople();
+    void (event.channelId === state.selectedId ? refresh(undefined, true) : refresh(undefined, false));
+  }
+  createEffect(
+    () => groupChat(),
+    (api) => {
+      if (!api) return;
+      untrack(() => void loadPeople());
+      return api.subscribe(handleGroupEvent);
+    },
+  );
+  onSettled(() => () => {
+    clearInterval(clockTimer);
+    if (ownTyping) clearTimeout(ownTyping.timer);
+  });
+  function setOwnTyping(channelId: string, typing: boolean): void {
+    const api = groupChat();
+    if (!api) return;
+    const current = ownTyping;
+    if (current && (current.channelId !== channelId || !typing)) {
+      clearTimeout(current.timer);
+      ownTyping = null;
+      void api.setTyping({ channelId: current.channelId, typing: false }).catch(() => {});
+    }
+    if (!typing) return;
+    const now = Date.now();
+    const sentAt = ownTyping && ownTyping.channelId === channelId ? ownTyping.sentAt : 0;
+    if (ownTyping) clearTimeout(ownTyping.timer);
+    const resend = now - sentAt >= TYPING_RESEND_MS;
+    if (resend) void api.setTyping({ channelId, typing: true }).catch(() => {});
+    ownTyping = {
+      channelId,
+      sentAt: resend ? now : sentAt,
+      timer: setTimeout(() => setOwnTyping(channelId, false), TYPING_IDLE_MS),
+    };
+  }
+  async function setPeople(
+    channelId: string,
+    people: ChannelPerson[],
+  ): Promise<{ ok: true } | { ok: false; message: string }> {
+    const api = groupChat();
+    const account = env.scopeKey();
+    if (!api) return { ok: false, message: currentText().t("channel.group.add.failed") };
+    const revision = state.page?.channel.id === channelId ? state.page.channel.revision : 0;
+    try {
+      await api.setPeople({ channelId, revision, people });
+      if (!disposed && account === env.scopeKey()) await refreshAfter();
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        message: currentText().errorDetails(error, currentText().t("channel.group.add.failed")).message,
+      };
+    }
+  }
+  function typingIn(channelId: string): string[] {
+    const now = clock();
+    const room = state.typing[channelId];
+    return room ? Object.keys(room).filter((memberId) => (room[memberId] ?? 0) > now) : [];
+  }
   return {
     state,
     port: env.port,
@@ -539,6 +682,14 @@ export function createChannelsController(env: ChannelsEnvironment) {
       const channelCompactAvailability = env.port().agent.channelCompactAvailability;
       return channelCompactAvailability ? (await channelCompactAvailability(channelId)).available : true;
     },
+    groupChatSupported: () => groupChat() !== undefined,
+    canManagePeople: () => groupChat() !== undefined && (env.canManagePeople?.() ?? false),
+    selfMemberId: () => env.selfMemberId?.() ?? null,
+    people: () => state.people,
+    loadPeople,
+    setPeople,
+    setTyping: setOwnTyping,
+    typingMemberIds: typingIn,
     refresh,
     retry: async (onAccepted?: (accepted: ChannelCommand) => void) => {
       const previous = failedCommand;
@@ -599,7 +750,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
     close: () => {
       env.writeSelection(null);
       setState((state) => {
-        Object.assign(state, { selectedId: null, page: null, editing: null });
+        Object.assign(state, { selectedId: null, page: null, editing: null, removed: null });
       });
     },
     edit: () =>

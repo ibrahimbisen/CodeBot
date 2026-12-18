@@ -1,4 +1,4 @@
-import { Bot, BriefcaseBusiness, Button, DropdownMenu, FolderPlus, Hash } from "@codebot/ui";
+import { Bot, BriefcaseBusiness, Button, DropdownMenu, FolderPlus, MessagesSquare } from "@codebot/ui";
 import { Show } from "solid-js";
 import { useText } from "../../text";
 import { SidebarFilterMenu } from "./SidebarFilterMenu";
@@ -50,7 +50,7 @@ export function SidebarSearch() {
               </Show>
               <Show when={props.onCreateChannel}>
                 <DropdownMenu.Item onSelectAfterClose={() => props.onCreateChannel?.()}>
-                  <Hash aria-hidden="true" />
+                  <MessagesSquare aria-hidden="true" />
                   {t("sidebar.new.channel")}
                 </DropdownMenu.Item>
               </Show>
