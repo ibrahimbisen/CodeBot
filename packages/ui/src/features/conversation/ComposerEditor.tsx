@@ -32,6 +32,7 @@ import type {
 } from "../../data";
 import { useText } from "../../text";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import { GroupPersonAvatar } from "../channels/GroupChatParts";
 import { AnchoredTooltip } from "./AnchoredTooltip";
 import { AttachmentReferenceVisual } from "./AttachmentReference";
 import {
@@ -56,6 +57,7 @@ import {
 } from "./composer-dom";
 import { shouldRestoreComposerFocus } from "./composer-focus";
 import {
+  type ComposerPersonOption,
   measurePickerFrame,
   type PickerFrame,
   type PickerOption,
@@ -98,6 +100,7 @@ import { isSendShortcutKey, isSteerShortcutKey, type SendShortcut } from "./send
 interface ComposerEditorProps {
   agentId: string | undefined;
   agents: ComposerAgent[];
+  people?: readonly ComposerPersonOption[] | undefined;
   skills?: ComposerSkill[] | undefined;
   mcpServers?: ComposerMcpServer[] | undefined;
   attachments?: DraftAttachment[] | undefined;
@@ -237,6 +240,10 @@ export function ComposerEditor(props: ComposerEditorProps) {
   const matchingAgents = createMemo(() => {
     const others = props.agents.filter((agent) => agent.id !== props.agentId);
     return rankAgentMentions(others, mention()?.query ?? "");
+  });
+  const matchingPeople = createMemo(() => {
+    const query = mention()?.query.trim().toLocaleLowerCase() ?? "";
+    return (props.people ?? []).filter((person) => !query || person.name.toLocaleLowerCase().includes(query));
   });
   const matchesEveryone = createMemo(() => {
     const query = mention()?.query.trim().toLocaleLowerCase() ?? "";
@@ -381,6 +388,11 @@ export function ComposerEditor(props: ComposerEditorProps) {
       ].filter((section) => section.options.length > 0);
     if (trigger !== "@") return [];
     const sections: PickerSection[] = [
+      {
+        id: "people",
+        title: "composer.picker.section.people",
+        options: matchingPeople().map((person) => ({ type: "person" as const, person })),
+      },
       {
         id: "agents",
         title: "composer.picker.section.agents",
@@ -846,15 +858,17 @@ export function ComposerEditor(props: ComposerEditorProps) {
           ? createMentionToken(option.agent)
           : option.type === "everyone"
             ? document.createTextNode(EVERYONE_MENTION)
-            : option.type === "skill"
-              ? createSkillToken(option.skill)
-              : option.type === "mcp"
-                ? createMcpToken(option.server)
-                : option.type === "tab"
-                  ? createTabToken(option.tab)
-                  : option.type === "thread"
-                    ? createThreadToken(option.thread)
-                    : createAttachmentToken(option.attachment, attachmentTokenActions);
+            : option.type === "person"
+              ? document.createTextNode(`@${option.person.name}`)
+              : option.type === "skill"
+                ? createSkillToken(option.skill)
+                : option.type === "mcp"
+                  ? createMcpToken(option.server)
+                  : option.type === "tab"
+                    ? createTabToken(option.tab)
+                    : option.type === "thread"
+                      ? createThreadToken(option.thread)
+                      : createAttachmentToken(option.attachment, attachmentTokenActions);
     const trailingSpace = document.createTextNode(" ");
     range.insertNode(trailingSpace);
     range.insertNode(token);
@@ -1388,6 +1402,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
                     >
                       {option.type === "agent" ? (
                         <AgentAvatar agent={option.agent} />
+                      ) : option.type === "person" ? (
+                        <GroupPersonAvatar person={option.person} />
                       ) : option.type === "everyone" ? (
                         <span class="mention-picker-skill-icon" aria-hidden="true">
                           <UsersRound />

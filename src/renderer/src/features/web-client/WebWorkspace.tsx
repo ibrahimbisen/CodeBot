@@ -3192,6 +3192,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                     showingArchivedChannels={channelsListed() && channels.state.archived}
                     onToggleArchivedChannels={channelsListed() ? channels.toggleArchived : undefined}
                     onCreateChannel={channelsListed() ? channels.create : undefined}
+                    peopleChats={channels.groupChatSupported()}
                     onMarkAllRead={
                       workspace.state.status === "online"
                         ? () => {

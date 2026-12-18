@@ -4,6 +4,7 @@ import type { ChannelMemoriesApi } from "../conversation/memories-port";
 import type { EventRoutinesApi } from "../conversation/routine-webhooks-api";
 import type { ChannelRoutinesApi } from "../conversation/routines-port";
 import type { ChannelFoldersApi } from "./channel-folders-port";
+import type { GroupChatApi } from "./group-chat-port";
 
 export interface ChannelsPort {
   agent: Pick<
@@ -31,6 +32,7 @@ export interface ChannelsPort {
       >
     >;
   eventRoutines?: EventRoutinesApi | undefined;
+  groupChat?: GroupChatApi | undefined;
   browser: Pick<CodeBotDesktopApi["browser"], "capturePreview">;
   openUrl: CodeBotDesktopApi["openUrl"];
   fileActions: "native" | "browser";

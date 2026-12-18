@@ -5,6 +5,7 @@ import type { ConversationProps, ConversationTarget } from "./conversation-types
 
 function receivers(props: ConversationProps, target: ConversationTarget, text: string) {
   if (!props.channel) return [props.agent, ...props.agents].filter((agent) => agent?.id === target.agentId).slice(0, 1);
+  if (props.channel.group?.active() && !props.channel.group.callsAgents(text)) return [];
   const mention = leadingAddress(text).mentions[0]?.id;
   const members = props.channel.memberAgentIds();
   return props.agents.filter((agent) => (mention ? agent.id === mention : members.has(agent.id)));

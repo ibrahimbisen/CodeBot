@@ -79,3 +79,11 @@ IPC (renderer, `window.codebot`). Each one works on the local server and on a jo
 - Push: "name: preview" (sealed, kind `chat-message`) goes to people who are away, not the sender. Server mute and level "nothing" stop it. A mention raises the level to "all".
 - Not done in the host: the per-chat notification level (the route `/v1/agent-notification-levels/set` takes agent ids only), a check of member ids in the local `set-people`.
 - The preview mocks `src/renderer/src/preview/mock-codebot.ts` and `mock-team.ts` got one stub line each for the new methods (the commit hook needs them). Replace the stubs when you build the screens.
+
+## 6. Desktop UI use of the host interface (WO-A3)
+
+- The renderer port `src/renderer/src/features/channels/group-chat-port.ts` calls `servers.listPeople(serverId)`, `agent.setChannelPeople` and `agent.channelTyping`. It reads `channel-typing` and `channel-people-changed` from `agent.onEvent`.
+- The save draft has no creator in `people`. The host adds the creator. `since: "start"` is sent only for people picked at creation.
+- The screens show "New group chat" and the people parts only when the server has `group-chat-v1`.
+- `AgentEvent` in `packages/contracts/src/ipc-agent-events.ts` got the two event types so the renderer can read them.
+- Open: `src/main/remote-server-event-stream.ts` drops `channel-typing` and `channel-people-changed` for joined servers (an empty branch). The typing line and the live people update need that branch to forward them.

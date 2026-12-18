@@ -1,4 +1,4 @@
-import { Bot, BriefcaseBusiness, Button, DropdownMenu, FolderPlus, Hash } from "@codebot/ui";
+import { Bot, BriefcaseBusiness, Button, DropdownMenu, FolderPlus, MessagesSquare } from "@codebot/ui";
 import { Show } from "solid-js";
 import { useText } from "../../text";
 import { SidebarFilterMenu } from "./SidebarFilterMenu";
@@ -28,7 +28,13 @@ export function SidebarSearch() {
         <DropdownMenu.Root placement="bottom-end" gutter={4}>
           <DropdownMenu.Trigger
             class="sidebar-icon-button sidebar-new-button no-drag"
-            aria-label={props.onCreateChannel ? t("sidebar.new.menuWithChannel") : t("sidebar.new.menu")}
+            aria-label={
+              props.onCreateChannel
+                ? props.peopleChats === false
+                  ? t("sidebar.new.menuWithChannelPlain")
+                  : t("sidebar.new.menuWithChannel")
+                : t("sidebar.new.menu")
+            }
             aria-hidden={props.compact ? "true" : undefined}
             tabindex={props.compact ? -1 : 0}
           >
@@ -50,8 +56,8 @@ export function SidebarSearch() {
               </Show>
               <Show when={props.onCreateChannel}>
                 <DropdownMenu.Item onSelectAfterClose={() => props.onCreateChannel?.()}>
-                  <Hash aria-hidden="true" />
-                  {t("sidebar.new.channel")}
+                  <MessagesSquare aria-hidden="true" />
+                  {props.peopleChats === false ? t("sidebar.new.channelPlain") : t("sidebar.new.channel")}
                 </DropdownMenu.Item>
               </Show>
               <Show when={layoutMutable()}>

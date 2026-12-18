@@ -529,6 +529,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         showingArchivedChannels={channelsListed() && channels.state.archived}
         onToggleArchivedChannels={channelsListed() ? channels.toggleArchived : undefined}
         onCreateChannel={channelsListed() ? channels.create : undefined}
+        peopleChats={channels.groupChatSupported()}
         onMarkAllRead={() => {
           void markAllAgentMessagesRead();
           void channels.markAllRead();

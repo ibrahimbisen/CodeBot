@@ -1,4 +1,4 @@
-import { Bot, BriefcaseBusiness, Button, CheckCheck, ContextMenu, FolderPlus, Hash } from "@codebot/ui";
+import { Bot, BriefcaseBusiness, Button, CheckCheck, ContextMenu, FolderPlus, MessagesSquare } from "@codebot/ui";
 import { For, Show } from "solid-js";
 import { useText } from "../../text";
 import { SidebarChannelRow } from "./SidebarChannelRow";
@@ -117,8 +117,8 @@ export function SidebarNav() {
               </Show>
               <Show when={props.onCreateChannel}>
                 <ContextMenu.Item onSelect={() => props.onCreateChannel?.()}>
-                  <Hash class="agent-context-icon size-4" aria-hidden="true" />
-                  <span>{t("sidebar.new.channel")}</span>
+                  <MessagesSquare class="agent-context-icon size-4" aria-hidden="true" />
+                  <span>{props.peopleChats === false ? t("sidebar.new.channelPlain") : t("sidebar.new.channel")}</span>
                 </ContextMenu.Item>
               </Show>
               <Show when={layoutMutable()}>

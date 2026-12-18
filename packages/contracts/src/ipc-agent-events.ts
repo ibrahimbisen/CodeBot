@@ -74,6 +74,8 @@ export interface AgentTurnCompletedEvent {
 
 export type AgentEvent =
   | { type: "channels-changed"; channelId: string; revision: number }
+  | { type: "channel-typing"; channelId: string; memberId: string; typing: boolean }
+  | { type: "channel-people-changed"; channelId: string }
   | { type: "status"; status: AgentStatus }
   | { type: "usage-changed"; usage: AccountUsage }
   | { type: "agents-changed"; agents: ClientAgentSummary[] }
@@ -224,6 +226,10 @@ export function isAgentEvent(value: unknown): value is AgentEvent {
         Number.isSafeInteger(value.revision) &&
         value.revision >= 0
       );
+    case "channel-typing":
+      return isIdentifier(value.channelId) && isIdentifier(value.memberId) && typeof value.typing === "boolean";
+    case "channel-people-changed":
+      return isIdentifier(value.channelId);
     case "status":
       return isDynamicRecord(value.status);
     case "usage-changed":

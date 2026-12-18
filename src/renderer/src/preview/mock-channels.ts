@@ -6,6 +6,7 @@ import type {
   ChannelMemory,
   ChannelMessage,
   ChannelPage,
+  ChannelPerson,
   ChannelRoutine,
   ChannelRoutineRun,
   ChannelSummary,
@@ -18,6 +19,8 @@ import type {
   RoutineSchedule,
   RoutineTrigger,
   SetChannelImageInput,
+  SetChannelPeopleInput,
+  TeamPerson,
   TestChannelRoutineInput,
   UpdateChannelMemoryInput,
   UpdateChannelRoutineInput,
@@ -43,16 +46,47 @@ function storedBrowser(channel: Channel | undefined): Pick<Channel, "browser"> {
   return channel?.browser === undefined ? {} : { browser: channel.browser };
 }
 
+export type MockGroupChatEvent =
+  | { type: "typing"; channelId: string; memberId: string; typing: boolean }
+  | { type: "people-changed"; channelId: string };
+
+export interface MockGroupChat {
+  self: { id: string; name: string };
+  members: TeamPerson[];
+  failSends: boolean;
+}
+
+export function createMockGroupChat(self: { id: string; name: string }, members: TeamPerson[]): MockGroupChat {
+  return { self, members, failSends: false };
+}
+
+function savedPeople(
+  previous: readonly ChannelPerson[] | undefined,
+  next: readonly ChannelPerson[] | undefined,
+  nextSequence: number,
+): ChannelPerson[] | undefined {
+  if (next === undefined) return previous === undefined ? undefined : [...previous];
+  const known = new Map((previous ?? []).map((person) => [person.memberId, person]));
+  return next.map((person) => {
+    const stored = known.get(person.memberId);
+    if (stored) return { ...stored };
+    return { memberId: person.memberId, since: person.since === "start" ? "start" : nextSequence };
+  });
+}
+
 export interface MockChannelSeed {
   channel: Channel;
   messages: ChannelMessage[];
+  unreadCount?: number;
 }
 
 export function createMockChannels(
   emit: (event: AgentEvent) => void,
   agentName: (agentId: string) => string,
   seeds: readonly MockChannelSeed[] = [],
+  group?: MockGroupChat,
 ) {
+  const unread = new Map<string, number>(seeds.map((seed) => [seed.channel.id, seed.unreadCount ?? 0]));
   const channels = new Map<string, Channel>(seeds.map((seed) => [seed.channel.id, structuredClone(seed.channel)]));
   const messages = new Map<string, ChannelMessage[]>(
     seeds.map((seed) => [seed.channel.id, structuredClone(seed.messages)]),
@@ -74,7 +108,7 @@ export function createMockChannels(
         const latest = (messages.get(channel.id) ?? []).at(-1);
         return {
           ...structuredClone(channel),
-          unreadCount: 0,
+          unreadCount: unread.get(channel.id) ?? 0,
           activeTasks: (tasks.get(channel.id) ?? []).filter((task) => task.state === "running").length,
           lastMessage: latest
             ? {
@@ -93,6 +127,7 @@ export function createMockChannels(
       throughSequence: messages.get(channelId)?.length ?? 0,
     }),
     channelCommand: async (input: ChannelCommand): Promise<Channel> => {
+      if (input.type === "read") unread.set(input.channelId, 0);
       const receipt = receipts.get(input.operationId);
       if (receipt) return structuredClone(receipt);
       let channel =
@@ -102,6 +137,16 @@ export function createMockChannels(
               ...(channels.get(input.channelId)?.isolated ? { isolated: true } : {}),
               ...storedBrowser(channels.get(input.channelId)),
               ...input.draft,
+              ...(group
+                ? (() => {
+                    const people = savedPeople(
+                      channels.get(input.channelId)?.people,
+                      input.draft.people,
+                      (messages.get(input.channelId)?.length ?? 0) + 1,
+                    );
+                    return people === undefined ? {} : { people };
+                  })()
+                : {}),
               id: input.channelId,
               revision: channels.get(input.channelId)?.revision ?? 0,
               archived: channels.get(input.channelId)?.archived ?? false,
@@ -134,39 +179,41 @@ export function createMockChannels(
         task.revision += 1;
         if (input.type === "reassign") task.ownerAgentId = input.recipientAgentId;
       }
+      if (input.type === "send" && group?.failSends) throw new Error("The message could not be sent.");
       if (input.type === "send") {
+        const peopleMode = channel.talk === "people";
         const list = messages.get(channel.id) ?? [];
         const id = crypto.randomUUID();
-        const taskId = crypto.randomUUID();
         const address = leadingAddress(input.text);
+        const memberIds = channel.members.map((member) => member.agentId);
         const recipients = [
           ...new Set([
             ...(input.recipientAgentId ? [input.recipientAgentId] : []),
-            ...address.mentions
-              .map((mention) => mention.id)
-              .filter((agentId) => channel.members.some((member) => member.agentId === agentId)),
-            ...(address.everyone ? channel.members.map((member) => member.agentId) : []),
+            ...address.mentions.map((mention) => mention.id).filter((agentId) => memberIds.includes(agentId)),
+            ...(address.everyone || (peopleMode && input.askAgents === true) ? memberIds : []),
           ]),
         ];
-        const routed = !recipients.length && channel.members.length > 1 && channel.leadAgentId !== null;
-        work.push({
-          id: taskId,
-          channelId: channel.id,
-          rootTaskId: taskId,
-          parentTaskId: null,
-          ownerAgentId: recipients[0] ?? channel.leadAgentId,
-          requestMessageId: id,
-          instruction: input.text,
-          attachmentDraftIds: input.attachmentDraftIds,
-          expectedResult: "Complete the requested work and report the result.",
-          sourceMessageIds: [id],
-          dependencies: [],
-          resources: ["host"],
-          state: "queued",
-          revision: 0,
-          assignmentCount: 0,
-          error: null,
-        });
+        const routed = !peopleMode && !recipients.length && channel.members.length > 1 && channel.leadAgentId !== null;
+        const taskId = peopleMode && !recipients.length ? null : crypto.randomUUID();
+        if (taskId)
+          work.push({
+            id: taskId,
+            channelId: channel.id,
+            rootTaskId: taskId,
+            parentTaskId: null,
+            ownerAgentId: recipients[0] ?? channel.leadAgentId,
+            requestMessageId: id,
+            instruction: input.text,
+            attachmentDraftIds: input.attachmentDraftIds,
+            expectedResult: "Complete the requested work and report the result.",
+            sourceMessageIds: [id],
+            dependencies: [],
+            resources: ["host"],
+            state: "queued",
+            revision: 0,
+            assignmentCount: 0,
+            error: null,
+          });
         for (const agentId of recipients.slice(1)) {
           const siblingId = crypto.randomUUID();
           work.push({
@@ -192,7 +239,7 @@ export function createMockChannels(
           id,
           channelId: channel.id,
           sequence: list.length + 1,
-          author: { kind: "member", id: "preview", name: "You" },
+          author: { kind: "member", id: group?.self.id ?? "preview", name: group?.self.name ?? "You" },
           taskId,
           superseded: false,
           message: {
@@ -231,6 +278,22 @@ export function createMockChannels(
       changed(channel.id, channel.revision);
       return structuredClone(channel);
     },
+    setChannelPeople: async (input: SetChannelPeopleInput): Promise<{ channelId: string; revision: number }> => {
+      const current = requireChannel(input.channelId);
+      if (input.revision !== current.revision) throw new Error("The chat changed. Open it again.");
+      const people = savedPeople(current.people, input.people, (messages.get(current.id)?.length ?? 0) + 1) ?? [];
+      const channel = {
+        ...current,
+        people,
+        ...(input.talk === undefined ? {} : { talk: input.talk }),
+        revision: current.revision + 1,
+      };
+      channels.set(channel.id, structuredClone(channel));
+      changed(channel.id, channel.revision);
+      emit({ type: "channel-people-changed", channelId: channel.id });
+      return { channelId: channel.id, revision: channel.revision };
+    },
+    channelTyping: async (): Promise<void> => undefined,
     setChannelImage: async (input: SetChannelImageInput): Promise<Channel> => {
       const current = requireChannel(input.channelId);
       const channel = {

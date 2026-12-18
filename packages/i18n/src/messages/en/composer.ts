@@ -191,6 +191,7 @@ export const messages = defineMessages("composer", {
   "composer.picker.option.tab": "{name} Browser tab",
   "composer.picker.option.thread": "{name} Thread",
   "composer.picker.section.agents": "Agents",
+  "composer.picker.section.people": "People",
   "composer.picker.section.files": "Files",
   "composer.picker.section.tabs": "Browser tabs",
   "composer.picker.section.threads": "Threads",

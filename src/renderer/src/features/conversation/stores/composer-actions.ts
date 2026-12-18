@@ -209,7 +209,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
   }
 
   function updateTeamTyping(text: string): void {
-    const agentId = deps.props.agent?.id;
+    const agentId = deps.props.agent?.id ?? (deps.props.channel?.group?.active() ? deps.props.channel.id : undefined);
     if (deps.typing.idleTimer) clearTimeout(deps.typing.idleTimer);
     if (!agentId || !text.trim()) {
       stopTeamTyping();

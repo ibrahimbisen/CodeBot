@@ -40,6 +40,8 @@ import {
   waitingChannelPrompt,
 } from "./channel-conversation-rows";
 import { useChannels } from "./channels-context";
+import { mentionedMemberIds } from "./group-chat";
+import { createGroupChatView } from "./group-chat-view";
 
 export interface ChannelConversationEnvironment {
   channelId: string;
@@ -50,6 +52,7 @@ export interface ChannelConversationEnvironment {
   takeovers: () => readonly BrowserTakeoverRequest[];
   prompts: () => readonly Extract<AgentEvent, { type: "prompt" }>[];
   pausedAgentIds: () => ReadonlySet<string>;
+  hostOffline?: () => boolean;
 }
 
 export function createChannelConversation(env: ChannelConversationEnvironment) {
@@ -83,6 +86,11 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     return agent?.name ?? authored?.author.name ?? t("chat.message.agentFallback");
   };
 
+  const group = createGroupChatView({
+    channelId,
+    page,
+    hostOffline: () => env.hostOffline?.() ?? false,
+  });
   const entries = createMemo(() => page()?.messages.filter(channelMessageHasContent) ?? []);
 
   let rowsById = new Map<string, AgentMessage>();
@@ -173,6 +181,14 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     },
   );
 
+  function groupSendFields(body: string) {
+    const mentionMemberIds = mentionedMemberIds(body, group.others());
+    return {
+      ...(mentionMemberIds.length ? { mentionMemberIds } : {}),
+      ...(group.askAgents() ? { askAgents: true } : {}),
+    };
+  }
+
   async function sendMessage(
     body: string,
     attachmentDraftIds: string[],
@@ -192,7 +208,9 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
         recipientAgentId: mention?.id ?? null,
         replyToMessageId,
         attachmentDraftIds,
+        ...(group.isGroup() ? groupSendFields(body) : {}),
       });
+      if (group.askAgents()) group.setAskAgents(false);
       const messageId = sentChannelMessageId(after, sequenceBefore, body, env.isOwnSender);
       return messageId ? { messageId } : { error: t("channel.error.action") };
     } catch (error) {
@@ -279,7 +297,17 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     },
     replyView,
     voiceAgent,
-    HeaderTitle: (props) => <ChannelHeaderTitle channelId={channelId} onOpenSettings={props.onOpenSettings} />,
+    group: {
+      active: group.isGroup,
+      mentionPeople: () => (group.isGroup() ? group.others() : []),
+      callsAgents: (text) => {
+        const address = leadingAddress(text);
+        return group.askAgents() || address.mentions.length > 0 || address.everyone;
+      },
+    },
+    HeaderTitle: (props) => (
+      <ChannelHeaderTitle channelId={channelId} group={group} onOpenSettings={props.onOpenSettings} />
+    ),
     SettingsPane: (props) => (
       <ChannelSettingsPane
         channelId={channelId}
@@ -289,8 +317,8 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
         onClose={props.onClose}
       />
     ),
-    AboveComposer: () => <ChannelAboveComposer channelId={channelId} />,
-    EmptyState: () => <ChannelEmptyState channelId={channelId} />,
+    AboveComposer: () => <ChannelAboveComposer channelId={channelId} group={group} />,
+    EmptyState: () => <ChannelEmptyState channelId={channelId} group={group} />,
   };
 
   const deleteMessage = (messageId: string) => channels.deleteMessage(channelId, messageId);

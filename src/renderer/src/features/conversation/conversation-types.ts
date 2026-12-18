@@ -37,6 +37,7 @@ import type { ConversationUiBlock } from "@codebot/contracts/ui-blocks";
 import type { AgentMessage, AgentProfile, ComposerThreadMessageMatch } from "@codebot/ui/data";
 import type { BrowserViewRuntime } from "@codebot/ui/features/browser/BrowserLiveView";
 import type { ChannelWorker } from "@codebot/ui/features/channels/ChannelActivityIndicator";
+import type { GroupPerson as ComposerPerson } from "@codebot/ui/features/channels/GroupChatParts";
 import type { AgentFolderProject } from "@codebot/ui/features/conversation/AgentFolders";
 import type { AwaitingReplyItem } from "@codebot/ui/features/conversation/AwaitingReplies";
 import type { UsageLimitAskCardProps } from "@codebot/ui/features/conversation/BackupModels";
@@ -93,6 +94,13 @@ export interface ConversationChannelSource {
   stopAwaitingReply?: ((taskId: string) => void) | undefined;
   replyView: () => ChannelReplyView;
   voiceAgent: () => AgentProfile | undefined;
+  group?:
+    | {
+        active: () => boolean;
+        mentionPeople: () => readonly ComposerPerson[];
+        callsAgents: (text: string) => boolean;
+      }
+    | undefined;
   HeaderTitle: (props: { onOpenSettings: () => void }) => JSX.Element;
   SettingsPane: (props: ConversationChannelSettingsPaneProps) => JSX.Element;
   AboveComposer: () => JSX.Element;

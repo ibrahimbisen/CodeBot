@@ -30,7 +30,7 @@ import { useSettings } from "../settings/settings-context";
 import { isReaderAuthor } from "../team/reader-identity";
 import { usePresence } from "../team/team-context";
 import { useWindowPage } from "../window/window-page-context";
-import { ChannelErrorNotice } from "./ChannelConversationParts";
+import { ChannelErrorNotice, ChannelRemovedNotice } from "./ChannelConversationParts";
 import { createChannelConversation } from "./channel-conversation";
 import { useChannels } from "./channels-context";
 
@@ -38,7 +38,11 @@ export function WorkspaceChannelConversation(props: { account: () => CentralAuth
   const channels = useChannels();
   return (
     <Show when={channels.state.selectedId} keyed>
-      {(channelId) => <DesktopChannelConversation channelId={channelId} account={props.account} />}
+      {(channelId) => (
+        <Show when={channels.state.removed?.id !== channelId} fallback={<ChannelRemovedNotice />}>
+          <DesktopChannelConversation channelId={channelId} account={props.account} />
+        </Show>
+      )}
     </Show>
   );
 }
@@ -98,6 +102,7 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
     channelId: props.channelId,
     isOwnSender,
     connectionReady: () => scope.loaded(),
+    hostOffline: () => activeServer()?.state === "offline" || activeServer()?.state === "error",
     routines: {
       localHost: () => activeServer()?.kind === "local",
       onceSchedule: () => serverSupportsCapability(activeServer(), "routines-once-v1"),
@@ -203,7 +208,7 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
       onSendMessage={view.onSendMessage}
       onMarkRead={view.onMarkRead}
       onLoadOlder={view.onLoadOlder}
-      onTypingChange={() => {}}
+      onTypingChange={(typingId, typing) => channels.setTyping(typingId, typing)}
       onAnswerPrompt={view.onAnswerPrompt}
       onRespondToApproval={view.onRespondToApproval}
       onRespondToBrowserTakeover={view.onRespondToBrowserTakeover}

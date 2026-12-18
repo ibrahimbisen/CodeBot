@@ -195,6 +195,20 @@
   opacity: 1;
 }
 
+.message-entry-timed.message-entry-user .message-action-row {
+  position: relative;
+}
+
+.message-entry-timed.message-entry-user .message-action-row > .message-actions {
+  position: absolute;
+  inset-inline-end: 100%;
+}
+
+.message-entry-timed .message-author-name > .message-time,
+.message-entry-timed.message-entry-user .message-action-row > .message-time {
+  opacity: 1;
+}
+
 .message-entry-actions-beside .message-shell {
   flex-wrap: wrap;
   row-gap: var(--codebot-space-1);

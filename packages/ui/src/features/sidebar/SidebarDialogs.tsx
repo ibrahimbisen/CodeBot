@@ -55,6 +55,7 @@ export function SidebarDialogs() {
             media={
               <ChannelAvatar
                 members={channel().members}
+                people={channel().people}
                 agents={props.agents}
                 layout="cluster"
                 icon={channel().icon}

@@ -427,6 +427,7 @@ export function ConversationTimeline() {
       name: (member ? teamMemberName(member) : sender.name.trim()) || t("chat.message.memberFallback"),
       avatarSeed: sender.id,
       chatColor: member?.chatColor,
+      ...(channel?.group?.active() ? { messenger: true, avatarUrl: member?.avatarUrl } : {}),
     };
   };
   const ownChatColor = () =>
@@ -1527,6 +1528,7 @@ export function ConversationTimeline() {
                                 : undefined
                             }
                             showTime={!continuesRun()}
+                            class={channel?.group?.active() ? "message-entry-timed" : undefined}
                             actionRow={!turnStep()}
                             actionTime={rowActionTime()}
                             steps={stepsInRow() ? stepsDisclosure() : undefined}
