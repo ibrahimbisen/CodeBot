@@ -544,6 +544,16 @@ function RailMoreMenu(props: {
     setOpen(next);
   };
   const pinned = (page: PageRailPinnablePage) => props.pinned.includes(page);
+  // After an unpin click the pointer is still over the row. Hide the pin until the pointer leaves.
+  const [held, setHeld] = createSignal<ReadonlySet<PageRailPinnablePage>>(new Set());
+  const hold = (page: PageRailPinnablePage) => setHeld((current) => new Set(current).add(page));
+  const release = (page: PageRailPinnablePage) =>
+    setHeld((current) => {
+      if (!current.has(page)) return current;
+      const next = new Set(current);
+      next.delete(page);
+      return next;
+    });
   const currentInMenu = () => props.pages.some((page) => page.id === props.current && !pinned(page.id));
   return (
     <DropdownMenu.Root
@@ -571,7 +581,13 @@ function RailMoreMenu(props: {
         <DropdownMenu.Content class="agent-context-menu window-rail-more-menu" aria-label={t("app.rail.more")}>
           <For each={props.pages} keyed={(page) => page.id}>
             {(page) => (
-              <div role="none" class="window-rail-more-row" data-pinned={pinned(page().id) ? "" : undefined}>
+              <div
+                role="none"
+                class="window-rail-more-row"
+                data-pinned={pinned(page().id) ? "" : undefined}
+                data-pin-hold={held().has(page().id) ? "" : undefined}
+                onPointerLeave={() => release(page().id)}
+              >
                 <DropdownMenu.Item
                   onPointerEnter={() => page().preload?.()}
                   onFocus={() => page().preload?.()}
@@ -585,7 +601,11 @@ function RailMoreMenu(props: {
                   class="window-rail-more-pin"
                   closeOnSelect={false}
                   checked={pinned(page().id)}
-                  onChange={(checked: boolean) => props.onPinChange(page().id, checked)}
+                  onChange={(checked: boolean) => {
+                    if (checked) release(page().id);
+                    else hold(page().id);
+                    props.onPinChange(page().id, checked);
+                  }}
                   aria-label={t("app.rail.pinPage", { name: page().label })}
                 >
                   <Pin class="agent-context-icon size-4" aria-hidden="true" />
