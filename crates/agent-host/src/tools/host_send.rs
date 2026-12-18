@@ -206,6 +206,7 @@ impl HostEnv {
         reason: Option<&str>,
         caller: &str,
         requester_ids: &[String],
+        audience_ids: &[String],
     ) -> Res<Value> {
         let host = &self.host;
         let starting = || host.mailbox().with(|mailbox| mailbox.starting_delivery_for_agent(agent_id, Some(None)));
@@ -318,6 +319,7 @@ impl HostEnv {
         let notice = json!({
             "sender": { "kind": "agent", "agentId": caller },
             "requesterIds": requester_ids,
+            "audienceIds": audience_ids,
             "recipientAgentIds": [agent_id],
             "text": lines.join("\n"),
             "replyToMessageId": null,

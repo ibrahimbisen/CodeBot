@@ -4,6 +4,7 @@ use super::call::param;
 use super::dispatch::Cx;
 use super::env::Res;
 use super::request::ToolRequest;
+use super::share;
 use crate::texts::{Param, text, text_with};
 use codebot_runtime::tools::{ToolError, tool_failure};
 use serde_json::{Map, Value, json};
@@ -59,6 +60,15 @@ pub async fn handle(cx: &Cx<'_>, request: &ToolRequest, params: &Value) -> Res<(
         }
     };
     let own_conversation = owns_thread(&scope_thread)?;
+    let limited = env.sharing_limited_members(&agent_id)?;
+    let audience =
+        if limited.is_empty() { Vec::new() } else { share::audience(env, &agent_id, thread_id, param(params, "turnId"))? };
+    let restricted = audience.iter().any(|member| limited.contains(member));
+    let audience_reads = |thread: &str| -> bool {
+        !restricted || thread == scope_thread || share::thread_readable(env, &audience, &agent_id, thread).unwrap_or(false)
+    };
+    let readable: Option<&dyn Fn(&str) -> bool> = if restricted { Some(&audience_reads) } else { None };
+    let mut left_out = false;
     let arguments = params.get("arguments");
     let record = arguments.and_then(Value::as_object);
     let task_id = record.and_then(|args| args.get("taskId"));
@@ -70,7 +80,7 @@ pub async fn handle(cx: &Cx<'_>, request: &ToolRequest, params: &Value) -> Res<(
         _ => None,
     };
     let cursor_target = match cursor_thread {
-        Some(thread) if owns_thread(&thread)? => Some(thread),
+        Some(thread) if owns_thread(&thread)? && audience_reads(&thread) => Some(thread),
         _ => None,
     };
     let target_thread = match task_id {
@@ -83,13 +93,22 @@ pub async fn handle(cx: &Cx<'_>, request: &ToolRequest, params: &Value) -> Res<(
         }
         Some(_) => None,
     };
+    let target_thread = match target_thread {
+        Some(thread) if task_id.is_some() && !audience_reads(&thread) => {
+            left_out = true;
+            None
+        }
+        other => other,
+    };
     let browse = is_history_browse(tool, arguments);
     if browse && !own_conversation {
         client.respond(&request.id, unavailable());
         return Ok(());
     }
     if !browse && target_thread.is_none() {
-        client.respond(&request.id, tool_failure(&text("error.backend.threadNotFound")));
+        let message = text("error.backend.threadNotFound");
+        let message = if left_out { format!("{message} {}", share::LEFT_OUT_LINE) } else { message };
+        client.respond(&request.id, tool_failure(&message));
         return Ok(());
     }
     let search_all = own_conversation
@@ -103,9 +122,9 @@ pub async fn handle(cx: &Cx<'_>, request: &ToolRequest, params: &Value) -> Res<(
     let null = Value::Null;
     let arguments = arguments.unwrap_or(&null);
     let history = if browse {
-        env.history_threads(&agent_id, &scope_thread, arguments).await
+        env.history_threads(&agent_id, &scope_thread, arguments, readable).await
     } else if search_all {
-        env.history_search_all(&agent_id, &scope_thread, arguments).await
+        env.history_search_all(&agent_id, &scope_thread, arguments, readable).await
     } else if reads_one {
         let mut read = Map::new();
         if let Some(limit) = record.and_then(|args| args.get("limit")).filter(|limit| limit.is_number()) {

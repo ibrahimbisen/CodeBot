@@ -1553,6 +1553,35 @@ impl MailboxStore {
         self.message(message_id).map(|m| strings_of(m, "requesterIds")).unwrap_or_default()
     }
 
+    /// The carried audience of an agent message (`None`: no record, as after a restart).
+    pub fn audience_ids(&self, message_id: &str) -> Option<Vec<String>> {
+        self.audience.get(message_id).cloned()
+    }
+
+    /// Forgets the carried audience of one message, as a restart does for all of them.
+    pub fn forget_audience(&mut self, message_id: &str) {
+        self.audience.remove(message_id);
+    }
+
+    /// The carried audience of the agent messages of a task: the union of their records. `None` when the task has no
+    /// agent message, or one of them has no record.
+    pub fn task_audience_ids(&self, task_id: &str) -> Option<Vec<String>> {
+        let mut ids: Vec<String> = Vec::new();
+        let mut found = false;
+        for message in &self.state.messages {
+            if str_of(message, "taskId") != Some(task_id) || sender_kind(message) != "agent" {
+                continue;
+            }
+            found = true;
+            for id in self.audience.get(s(message, "id"))? {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+        }
+        found.then_some(ids)
+    }
+
     /// `hasReplyFrom(agentId, messageId)`.
     pub fn has_reply_from(&self, agent_id: &str, message_id: &str) -> bool {
         self.state.messages.iter().any(|m| sender_agent(m) == Some(agent_id) && reply_to(m) == Some(message_id))

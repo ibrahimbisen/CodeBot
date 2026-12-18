@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 const THREADS_RESULT_CHARACTERS: usize = 8_000;
 const SEARCH_ALL_THREADS: usize = 8;
+const RECENT_BATCHES: usize = 50;
 const SEARCH_ALL_CHARACTERS: usize = 8_000;
 const SEARCH_SCAN_ROWS: usize = 200;
 const REQUEST_EXCERPT: usize = 200;
@@ -457,6 +458,19 @@ impl History<'_> {
         crate::threads::tasks::recent(self.host, agent_id, after, limit, last).map_err(failed)
     }
 
+    /// [`History::recent`] with only the threads that `allow` accepts. A dropped thread sets `left_out`.
+    fn recent_readable(
+        &self,
+        agent_id: &str,
+        after: Option<&str>,
+        want: usize,
+        last: Option<&ThreadListPosition>,
+        allow: &dyn Fn(&str) -> bool,
+        left_out: &mut bool,
+    ) -> Res<Vec<ThreadRecord>> {
+        readable_page(want, last, allow, left_out, |position| self.recent(agent_id, after, want, position))
+    }
+
     fn latest(&self, agent_id: &str, thread_id: &str, author: &str) -> Res<Option<Value>> {
         let page = self
             .read_history(agent_id, thread_id, &json!({ "author": author, "acrossResets": true, "limit": 1 }))
@@ -513,7 +527,9 @@ impl History<'_> {
     }
 
     /// `threads(agentId, currentThreadId, args)`.
-    fn threads(&self, agent_id: &str, current: &str, args: &Value) -> Res<Value> {
+    fn threads(&self, agent_id: &str, current: &str, args: &Value, readable: Option<&dyn Fn(&str) -> bool>) -> Res<Value> {
+        let allow = |thread: &str| thread == current || readable.is_none_or(|readable| readable(thread));
+        let mut left_out = false;
         let input = parse_search(args)?;
         if input.get("query").is_some() || input.get("taskId").is_some() {
             return Err(unavailable());
@@ -531,11 +547,22 @@ impl History<'_> {
         };
         let main_thread = if input.get("cursor").is_none() { self.main_thread_id(agent_id)? } else { None };
         let main = match &main_thread {
-            Some(thread) => Some(self.thread_entry(agent_id, current, MAIN_CHAT_TASK_ID, thread, None)?),
+            Some(thread) if allow(thread) => Some(self.thread_entry(agent_id, current, MAIN_CHAT_TASK_ID, thread, None)?),
+            Some(_) => {
+                left_out = true;
+                None
+            }
             None => None,
         };
         let main = main.filter(|entry| shown(entry));
-        let records = self.recent(agent_id, after.as_deref(), limit + 1, cursor.as_ref().and_then(|cursor| cursor.last.as_ref()))?;
+        let records = self.recent_readable(
+            agent_id,
+            after.as_deref(),
+            limit + 1,
+            cursor.as_ref().and_then(|cursor| cursor.last.as_ref()),
+            &allow,
+            &mut left_out,
+        )?;
         let take = limit.saturating_sub(usize::from(main.is_some()));
         let mut page: Vec<(&ThreadRecord, Value)> = Vec::new();
         for record in records.iter().take(take) {
@@ -576,23 +603,40 @@ impl History<'_> {
             more = true;
             result = answer(&page, more);
         }
-        Ok(result)
+        Ok(if left_out { super::share::with_left_out(result) } else { result })
     }
 
     /// `#conversations(agentId, after, limit)`.
-    fn conversations(&self, agent_id: &str, after: Option<&str>, limit: usize) -> Res<Vec<(Option<String>, String, bool)>> {
+    fn conversations(
+        &self,
+        agent_id: &str,
+        after: Option<&str>,
+        limit: usize,
+        allow: &dyn Fn(&str) -> bool,
+        left_out: &mut bool,
+    ) -> Res<Vec<(Option<String>, String, bool)>> {
         let mut out = Vec::new();
         if let Some(main) = self.main_thread_id(agent_id)? {
-            out.push((Some(MAIN_CHAT_TASK_ID.to_string()), main, false));
+            if allow(&main) {
+                out.push((Some(MAIN_CHAT_TASK_ID.to_string()), main, false));
+            } else {
+                *left_out = true;
+            }
         }
-        for record in self.recent(agent_id, after, limit, None)? {
+        for record in self.recent_readable(agent_id, after, limit, None, allow, left_out)? {
             out.push((Some(record.task_id), record.thread_id, true));
         }
         Ok(out)
     }
 
     /// `searchAll(agentId, currentThreadId, args)`.
-    async fn search_all(&self, agent_id: &str, current: &str, args: &Value) -> Res<Value> {
+    async fn search_all(
+        &self,
+        agent_id: &str,
+        current: &str,
+        args: &Value,
+        readable: Option<&dyn Fn(&str) -> bool>,
+    ) -> Res<Value> {
         let input = parse_search(args)?;
         let Some(query) = s(&input, "query").map(str::to_string) else { return Err(unavailable()) };
         if input.get("taskId").is_some() || input.get("cursor").is_some() {
@@ -601,7 +645,9 @@ impl History<'_> {
         let after_text = s(&input, "after").map(str::to_string);
         let after = after_text.as_deref().and_then(|after| window_bound(after, now_ms()));
         let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(5) as usize;
-        let conversations = self.conversations(agent_id, after.as_deref(), SEARCH_ALL_THREADS)?;
+        let allow = |thread: &str| thread == current || readable.is_none_or(|readable| readable(thread));
+        let mut left_out = false;
+        let conversations = self.conversations(agent_id, after.as_deref(), SEARCH_ALL_THREADS, &allow, &mut left_out)?;
         let mut ordered: Vec<(Option<String>, String)> = Vec::new();
         ordered.extend(conversations.iter().filter(|c| c.1 == current).map(|c| (c.0.clone(), c.1.clone())));
         ordered.extend(conversations.iter().filter(|c| c.1 != current).map(|c| (c.0.clone(), c.1.clone())));
@@ -674,7 +720,8 @@ impl History<'_> {
         if messages.is_empty() && !more {
             next = format!("{NO_MATCH_HINT} {next}");
         }
-        Ok(tool_result(&build(&messages, &next_cursor, more, &next)))
+        let result = tool_result(&build(&messages, &next_cursor, more, &next));
+        Ok(if left_out { super::share::with_left_out(result) } else { result })
     }
 
     /// `pageText(attachmentId)`: the text of a visual reply page.
@@ -1172,16 +1219,132 @@ fn decode_entities(text: &str) -> String {
 // ------------------------------------------------------------------ the entry points of `HostEnv`
 
 /// `history.threads(agentId, threadId, args)`.
-pub fn threads(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str, args: &Value) -> Res<Value> {
-    History { host }.threads(agent_id, thread_id, args)
+pub fn threads(
+    host: &Arc<AgentHost>,
+    agent_id: &str,
+    thread_id: &str,
+    args: &Value,
+    readable: Option<&dyn Fn(&str) -> bool>,
+) -> Res<Value> {
+    History { host }.threads(agent_id, thread_id, args, readable)
 }
 
 /// `history.searchAll(agentId, threadId, args)`.
-pub async fn search_all(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str, args: &Value) -> Res<Value> {
-    History { host }.search_all(agent_id, thread_id, args).await
+pub async fn search_all(
+    host: &Arc<AgentHost>,
+    agent_id: &str,
+    thread_id: &str,
+    args: &Value,
+    readable: Option<&dyn Fn(&str) -> bool>,
+) -> Res<Value> {
+    History { host }.search_all(agent_id, thread_id, args, readable).await
 }
 
 /// `history.call(agentId, threadId, tool, args)`.
 pub async fn call(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str, tool: &str, args: &Value) -> Res<Value> {
     History { host }.page(agent_id, thread_id, tool, args).await.map(|page| tool_result(&page))
+}
+
+/// `want` threads that `allow` accepts, from the pages that `fetch` gives (each page has up to `want` threads, after the
+/// position). A dropped thread sets `left_out`. The walk stops when a page is short, when `want` is reached, or after
+/// [`RECENT_BATCHES`] pages, and then counts as left out.
+fn readable_page(
+    want: usize,
+    last: Option<&ThreadListPosition>,
+    allow: &dyn Fn(&str) -> bool,
+    left_out: &mut bool,
+    mut fetch: impl FnMut(Option<&ThreadListPosition>) -> Res<Vec<ThreadRecord>>,
+) -> Res<Vec<ThreadRecord>> {
+    let mut kept: Vec<ThreadRecord> = Vec::new();
+    let mut position = last.cloned();
+    for _ in 0..RECENT_BATCHES {
+        let batch = fetch(position.as_ref())?;
+        for record in &batch {
+            if allow(&record.thread_id) {
+                if kept.len() < want {
+                    kept.push(record.clone());
+                }
+            } else {
+                *left_out = true;
+            }
+        }
+        let Some(tail) = batch.last().filter(|_| batch.len() >= want && kept.len() < want) else { return Ok(kept) };
+        position = Some(ThreadListPosition { updated_at: tail.updated_at.clone(), thread_id: tail.thread_id.clone() });
+    }
+    *left_out = true;
+    Ok(kept)
+}
+
+#[cfg(test)]
+mod readable_tests {
+    use super::*;
+
+    fn record(n: usize) -> ThreadRecord {
+        ThreadRecord {
+            task_id: format!("t{n}"),
+            agent_id: "a".into(),
+            thread_id: format!("th{n}"),
+            origin: "user".into(),
+            title: format!("title {n}"),
+            title_source: "auto".into(),
+            outcome: None,
+            error: None,
+            created_at: String::new(),
+            updated_at: format!("{n:06}"),
+            closed_at: None,
+            branch: None,
+            routine_id: None,
+        }
+    }
+
+    fn pages(all: Vec<ThreadRecord>, size: usize) -> impl FnMut(Option<&ThreadListPosition>) -> Res<Vec<ThreadRecord>> {
+        move |position| {
+            let start = match position {
+                Some(position) => all.iter().position(|record| record.thread_id == position.thread_id).map_or(all.len(), |index| index + 1),
+                None => 0,
+            };
+            Ok(all.iter().skip(start).take(size).cloned().collect())
+        }
+    }
+
+    #[test]
+    fn the_walk_skips_a_thread_that_is_not_readable_and_fills_the_page_from_the_next_one() {
+        let all: Vec<ThreadRecord> = (1..=9).map(record).collect();
+        let allow = |thread: &str| !["th1", "th2", "th3", "th4", "th5"].contains(&thread);
+        let mut left_out = false;
+        let kept = readable_page(3, None, &allow, &mut left_out, pages(all, 3)).unwrap();
+        assert_eq!(kept.iter().map(|record| record.task_id.as_str()).collect::<Vec<_>>(), ["t6", "t7", "t8"]);
+        assert!(left_out);
+    }
+
+    #[test]
+    fn nothing_is_left_out_when_every_thread_is_readable() {
+        let all: Vec<ThreadRecord> = (1..=5).map(record).collect();
+        let mut left_out = false;
+        let kept = readable_page(4, None, &|_| true, &mut left_out, pages(all, 4)).unwrap();
+        assert_eq!(kept.len(), 4);
+        assert!(!left_out);
+    }
+
+    #[test]
+    fn a_list_with_no_readable_thread_ends_empty_and_left_out() {
+        let all: Vec<ThreadRecord> = (1..=7).map(record).collect();
+        let mut left_out = false;
+        let kept = readable_page(3, None, &|_| false, &mut left_out, pages(all, 3)).unwrap();
+        assert!(kept.is_empty());
+        assert!(left_out);
+    }
+
+    #[test]
+    fn a_walk_that_never_ends_stops_and_counts_as_left_out() {
+        let mut left_out = false;
+        let mut calls = 0;
+        let kept = readable_page(2, None, &|_| false, &mut left_out, |_| {
+            calls += 1;
+            Ok(vec![record(calls), record(calls + 1000)])
+        })
+        .unwrap();
+        assert!(kept.is_empty() && left_out);
+        assert_eq!(calls, RECENT_BATCHES);
+    }
 }

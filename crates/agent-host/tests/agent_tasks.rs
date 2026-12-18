@@ -305,6 +305,7 @@ async fn agent_op(host: Arc<AgentHost>, op: String, args: Vec<Value>) -> Result<
                 agent_id: args[1]["agentId"].as_str().unwrap_or_default().to_string(),
                 in_execution_thread: args[1]["inExecutionThread"].as_bool().unwrap_or_default(),
                 requester_ids: texts(&args[1]["requesterIds"]),
+                ..TaskCaller::default()
             };
             tasks::handle_tool(h, &args[0], &caller).await?.unwrap_or(none)
         }

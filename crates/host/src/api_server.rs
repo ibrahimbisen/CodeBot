@@ -611,6 +611,10 @@ impl TeamApi for LoopbackTeamApi {
         self.inner.routes.agent_level(member, agent_id)
     }
 
+    fn project_sharing(&self) -> Option<Arc<crate::api_routes::project_sharing::ProjectSharing>> {
+        self.inner.routes.project_sharing().cloned()
+    }
+
     fn start(&self) -> BoxFuture<'_, HostResult<Option<u16>>> {
         Box::pin(async move {
             let mut slot = self.server.lock().await;
