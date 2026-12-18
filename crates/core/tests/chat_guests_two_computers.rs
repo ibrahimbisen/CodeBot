@@ -596,6 +596,7 @@ async fn a_guest_uses_one_chat_and_nothing_else_of_the_server_exists_for_them() 
 
     let (status, draft) = w.upload(&ann, "cat.png").await;
     assert!(matches!(status, 200 | 201), "{draft}");
+    assert!(!draft.to_string().contains(&w.data.display().to_string()), "no folder of the owner: {draft}");
     assert_eq!(w.send(&ann, "trip", "g2", "a picture", json!({ "attachmentDraftIds": [draft["id"]] })).await.0, 200);
     let file = files(&w.page(&ann, "trip").await.1)[0].clone();
     assert_eq!(w.call(&ann, "GET", &format!("/v1/attachments/{file}"), Value::Null).await.0, 200);
