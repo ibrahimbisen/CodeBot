@@ -143,6 +143,26 @@ A subagent that `SendMessage` resumes keeps its `task_id` and gets a new `run_id
 gives Claude the newest stored cards of the thread, so this also works after an app restart. The host sends the
 number of running subagents of all threads in `subagentTurns`. `bun scripts/claude-subagent-count-e2e.ts` checks it.
 
+A subagent can start subagents of its own (checked with Claude Code 2.1.353: main agent > helper > helper). The
+message of a helper has `parent_tool_use_id` of the helper's card and holds the `Agent` call; `subagent_cards.rs`
+(`fold_message`) opens a card for that call with `parentId` of the helper's card, to any depth. `task_started` then
+adds the `taskId`, and `task_notification` ends the card, as for a card of the main agent. `parentId` and `model`
+(the model of the helper's messages) are optional fields of `ConversationSubagent`; an older client ignores them
+and shows the cards flat, as does a saved chat without them. A nested card counts as a running subagent in the
+badge, the island and the Live Activity, as every card in the list does. The option
+`forwardNestedSubagentToolCalls` is on, so the steps of a helper's helper also reach its card (the main chat gets
+no helper text: such messages have a `parent_tool_use_id`). A card keeps only its last 40 steps. The full
+transcript is `<project>/<session>/subagents/agent-<task id>.jsonl` of Claude Code; `agent:read-subagent-transcript`
+reads it (`subagent_transcript.rs`) and tells when only a part is available.
+
+`agent:stop-subagents` stops one subagent. For Claude the host sends `stop_task` for each task ID; only that
+subagent and what it runs stop, and the card ends as stopped when the CLI sends `task_notification`. The screen asks
+for the helpers that still work under it as well, so a parent and its helpers stop together. For Codex the host
+interrupts the running turn of the child thread. Both channels are local: a joined server has no route or capability for
+them, and the screen shows no button there. The popup lists the helpers as a tree (`BackgroundActivity.tsx`,
+`subagent-tree.ts`); a branch that works starts open, a finished one starts folded, and the fold that the person
+chose stays while the list changes.
+
 A Claude background task that is not a subagent (`local_bash`, `monitor` and other `task_type` values) is a
 background process. `background-processes.ts` folds `task_started`, `task_updated`, `task_notification` and
 `background_tasks_changed` into one record for each task. A foreground command and an `ambient` task do not show.

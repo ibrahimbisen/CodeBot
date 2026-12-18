@@ -291,6 +291,7 @@ import {
   parseReadAgentTaskPage,
   parseReadConversationPage,
   parseReadPendingApprovalInput,
+  parseReadSubagentTranscript,
   parseRenameAgentTask,
   parseReorderQueue,
   parseRunQueuedMessageAsTask,
@@ -303,6 +304,7 @@ import {
   parseSidebarFolderAction,
   parseStartAgentTask,
   parseSteerQueuedMessage,
+  parseStopSubagents,
   parseUpdateAgent,
   parseUpdateQueuedMessage,
   parseWithdrawFeedback,
@@ -1663,6 +1665,24 @@ export function agentIpcHandlers({
               body: { turnId: parsed.turnId },
             }),
           ),
+      }),
+      // The Rust host answers these two channels. This TypeScript path has no provider that stops one subagent or keeps
+      // its transcript, and a joined server has no route for them.
+      stopSubagents: scopedHandler(parseStopSubagents, {
+        local: () => {
+          throw new Error("Stopping one subagent is not available here.");
+        },
+        remote: () => {
+          throw new Error("A joined server cannot stop one subagent yet.");
+        },
+      }),
+      readSubagentTranscript: scopedHandler(parseReadSubagentTranscript, {
+        local: () => {
+          throw new Error("The transcript of a subagent is not available here.");
+        },
+        remote: () => {
+          throw new Error("A joined server cannot give the transcript of a subagent yet.");
+        },
       }),
       clearContext: scopedHandler(parseAgentId, {
         local: (agentId) => runCauseEffect(service.clearAgentContext(agentId)),

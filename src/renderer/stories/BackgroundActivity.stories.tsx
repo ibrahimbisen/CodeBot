@@ -190,3 +190,129 @@ export const AllFinished: Story = {
 export const ProgramsLeftRunning: Story = {
   args: { subagents: RUNNING_SUBAGENTS, processes: RUNNING_PROCESSES, programs: PROGRAMS },
 };
+
+function helper(
+  id: string,
+  title: string,
+  status: ConversationSubagent["status"],
+  secondsAgo: number,
+  extra: Partial<ConversationSubagent> = {},
+): ConversationSubagent {
+  const running = status === "running";
+  return {
+    id,
+    title,
+    agentType: "general-purpose",
+    prompt: `${title}. Keep the answer short and name each file.`,
+    status,
+    startedAt: at(secondsAgo),
+    endedAt: running ? null : at(Math.max(0, secondsAgo - 70)),
+    steps: [],
+    error: null,
+    ...extra,
+  };
+}
+
+const TREE_SUBAGENTS: ConversationSubagent[] = [
+  helper("live", "Fix iPhone Live Activity updates", "running", 530, {
+    model: "claude-sonnet-5-5",
+    taskId: "task-live",
+    steps: [{ id: "live:0", kind: "text", text: "Two helpers read the docs and write the tests." }],
+  }),
+  helper("docs", "Read the ActivityKit docs", "completed", 480, {
+    parentId: "live",
+    model: "claude-haiku-5-5",
+    taskId: "task-docs",
+    steps: [
+      { id: "docs:0", kind: "web", text: "developer.apple.com/documentation/activitykit" },
+      { id: "docs:1", kind: "text", text: "An update needs a fresh push token every 8 h." },
+    ],
+  }),
+  helper("tests", "Write widget tests", "running", 450, {
+    parentId: "live",
+    model: "claude-sonnet-5-5",
+    taskId: "task-tests",
+    prompt:
+      "Write tests for the Live Activity update path. Cover start, update and end. Use the mock client in tests/support. Do not change app code.",
+    steps: [
+      { id: "tests:0", kind: "read", text: "Tests/LiveActivityTests.swift" },
+      { id: "tests:1", kind: "search", text: "ActivityKitMock" },
+      { id: "tests:2", kind: "edit", text: "Tests/LiveActivityUpdateTests.swift" },
+      { id: "tests:3", kind: "command", text: "cargo test -p codebot-live" },
+      { id: "tests:4", kind: "text", text: "2 of 3 tests pass. Checking the flaky one." },
+    ],
+  }),
+  helper("flaky", "Run the flaky test 3 times", "running", 70, {
+    parentId: "tests",
+    model: "claude-haiku-5-5",
+    taskId: "task-flaky",
+    steps: [{ id: "flaky:0", kind: "command", text: "cargo test live_activity_end -- --nocapture" }],
+  }),
+  helper("mini", "Why the MacBook cannot reach the Mac mini", "completed", 130, {
+    model: "claude-haiku-5-5",
+    steps: [{ id: "mini:0", kind: "text", text: "The Mac mini sleeps after 10 minutes." }],
+  }),
+  helper("invite", "Simple invite inside the group chat", "failed", 65, {
+    model: "claude-sonnet-5-5",
+    error: "Test invite_roundtrip failed: the guest never joins.",
+  }),
+  helper("invite-a", "Write the invite test", "failed", 60, { parentId: "invite", error: "The test did not compile." }),
+  helper("invite-b", "Read the join route", "completed", 55, { parentId: "invite" }),
+  helper("push", "Turn on iPhone push on server", "stopped", 180, { model: "claude-sonnet-5-5" }),
+  helper("push-a", "Check the push key", "stopped", 170, { parentId: "push" }),
+];
+
+const MANY_SUBAGENTS: ConversationSubagent[] = Array.from({ length: 16 }, (_, index) =>
+  helper(
+    `many-${index}`,
+    index % 5 === 4
+      ? "A very long name that goes on and on to prove that the row does not break the layout of the popup window"
+      : `Check module ${index + 1} of the release`,
+    index % 4 === 3 ? "completed" : "running",
+    300 - index * 10,
+    {
+      model: index % 3 === 0 ? "claude-haiku-5-5" : "claude-sonnet-5-5",
+      ...(index % 2 === 1 ? { parentId: `many-${index - 1}` } : {}),
+      steps: [{ id: `many-${index}:0`, kind: "read", text: `crates/module-${index}/src/lib.rs` }],
+    },
+  ),
+);
+
+const noop = async () => undefined;
+
+export const Tree: Story = {
+  args: {
+    subagents: TREE_SUBAGENTS,
+    processes: RUNNING_PROCESSES,
+    onStopSubagents: noop,
+    readTranscript: async () => ({ task: null, steps: [], answer: null, omitted: 0, partial: false }),
+  },
+};
+
+export const OneSubagent: Story = {
+  args: { subagents: RUNNING_SUBAGENTS.map((subagent) => ({ ...subagent, model: "claude-haiku-5-5" })) },
+};
+
+export const SixteenSubagents: Story = {
+  args: { subagents: MANY_SUBAGENTS, processes: RUNNING_PROCESSES, onStopSubagents: noop },
+};
+
+export const TranscriptOfOneHelper: Story = {
+  args: {
+    subagents: TREE_SUBAGENTS,
+    onStopSubagents: noop,
+    readTranscript: async () => ({
+      task: "Write tests for the Live Activity update path. Cover start, update and end.",
+      steps: [
+        { id: "t:0", kind: "read", text: "Tests/LiveActivityTests.swift" },
+        { id: "t:1", kind: "search", text: "ActivityKitMock" },
+        { id: "t:2", kind: "edit", text: "Tests/LiveActivityUpdateTests.swift" },
+        { id: "t:3", kind: "command", text: "cargo test -p codebot-live" },
+        { id: "t:4", kind: "text", text: "2 of 3 tests pass. Checking the flaky one." },
+      ],
+      answer: null,
+      omitted: 12,
+      partial: false,
+    }),
+  },
+};

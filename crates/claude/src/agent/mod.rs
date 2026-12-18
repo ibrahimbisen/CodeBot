@@ -4,6 +4,7 @@ mod probe;
 mod processes;
 mod stored_sign_in;
 mod subagent_cards;
+mod subagent_transcript;
 pub mod options;
 pub mod query;
 pub mod texts;
@@ -667,6 +668,8 @@ impl ClaudeAgentClient {
                     .await
                     .map_err(|error| other(error.to_string()))
             }
+            "codebot/subagents/stop" => self.stop_subagents(&params).await,
+            "codebot/subagents/transcript" => self.subagent_transcript(&params).await,
             "thread/start" => {
                 let thread_id = new_uuid();
                 let config = options::read_thread_config(&params, self.inner.host.chrome()).map_err(other)?;
@@ -891,6 +894,8 @@ impl ClaudeAgentClient {
         entries.push(("strictMcpConfig", J::Bool(true)));
         entries.push(("permissionMode", J::Str("default".into())));
         entries.push(("includePartialMessages", J::Bool(true)));
+        // The steps of a helper that a subagent started come to the cards too (checked with a real run, CLI 2.1.353).
+        entries.push(("forwardNestedSubagentToolCalls", J::Bool(true)));
         entries.push(("persistSession", J::Bool(config.persist_session)));
         entries.push(("additionalDirectories", J::Arr(options::sdk_directories(config, &sources).iter().map(|d| J::Str(d.clone())).collect())));
         if !flag_settings.is_empty() {
@@ -1288,6 +1293,53 @@ impl ClaudeAgentClient {
         }
         runtime.query.push(message).map_err(other)?;
         Ok(json!({"turnId": turn_id}))
+    }
+
+    /// The thread whose cards hold this task, and its query and folder.
+    fn thread_of_task(&self, task_id: &str) -> Option<(String, Arc<query::Query>, Option<String>)> {
+        let state = self.inner.lock();
+        let thread_id = state.subagent_cards.iter().find(|(_, cards)| cards.has_task(task_id)).map(|(id, _)| id.clone())?;
+        let runtime = state.threads.get(&thread_id);
+        let runtime = runtime?;
+        Some((thread_id, runtime.query.clone(), Some(runtime.config.cwd.clone())))
+    }
+
+    /// `stop_task` of the CLI for each task: only that subagent (and what it runs) stops. The turn and the other
+    /// subagents go on. The card ends when the CLI reports the end of the task.
+    async fn stop_subagents(&self, params: &Value) -> Result<Value, ClaudeFailure> {
+        let ids: Vec<String> = params
+            .get("taskIds")
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_str).filter(|id| subagent_transcript::is_task_id(id)).map(str::to_string).collect())
+            .unwrap_or_default();
+        let mut stopped = Vec::new();
+        let mut first_failure = None;
+        for id in &ids {
+            let Some((_, query, _)) = self.thread_of_task(id) else { continue };
+            match query.control(json!({"subtype": "stop_task", "task_id": id}), Duration::from_secs(15)).await {
+                Ok(_) => stopped.push(id.clone()),
+                Err(failure) => first_failure = first_failure.or(Some(failure)),
+            }
+        }
+        match first_failure {
+            Some(failure) if stopped.is_empty() => Err(other(failure)),
+            _ => Ok(json!({ "stopped": stopped })),
+        }
+    }
+
+    async fn subagent_transcript(&self, params: &Value) -> Result<Value, ClaudeFailure> {
+        let task_id = options::str_param(params, "taskId").ok_or_else(|| other("taskId is required."))?.to_string();
+        let (thread_id, _, cwd) = self.thread_of_task(&task_id).ok_or_else(|| other("This subagent is not known any more."))?;
+        let config = self.inner.config_directory();
+        tokio::task::spawn_blocking(move || {
+            let session = crate::history_scan::find_transcript(&thread_id, cwd.as_deref(), Some(&config), None)
+                .ok_or_else(|| "The saved chat of this subagent was not found.".to_string())?;
+            let file = subagent_transcript::path_of(&session, &task_id).ok_or_else(|| "Invalid subagent.".to_string())?;
+            subagent_transcript::read(&file).map_err(|error| format!("The transcript of this subagent is not saved ({error})."))
+        })
+        .await
+        .map_err(|error| other(error.to_string()))?
+        .map_err(other)
     }
 
     async fn interrupt_turn(&self, params: &Value) -> Result<Value, ClaudeFailure> {

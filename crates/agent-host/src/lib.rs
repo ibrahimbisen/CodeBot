@@ -92,6 +92,7 @@ pub mod threads;
 pub mod tools;
 pub mod turns;
 pub mod usage_handoff;
+pub mod subagent_control;
 pub mod usage_limits;
 pub mod usage_collect;
 pub mod waits;
@@ -126,6 +127,7 @@ const AGENT_MODULES: &[&[&str]] = &[
     channel_compact::METHODS,
     queue_steer::METHODS,
     goals::METHODS,
+    subagent_control::METHODS,
 ];
 
 /// Every app channel that the host answers.
@@ -255,6 +257,7 @@ pub fn register_agent(registry: &mut Registry, host: &Arc<AgentHost>) {
     channel_compact::register(registry, host);
     queue_steer::register(registry, host);
     goals::register(registry, host);
+    subagent_control::register(registry, host);
 }
 
 /// Registers the channels of [`background_process_methods`] (the core's `backgroundProcesses` group).

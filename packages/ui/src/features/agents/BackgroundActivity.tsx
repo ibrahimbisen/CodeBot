@@ -1,5 +1,20 @@
-import type { AgentBackgroundProcess, BackgroundProcess, ConversationSubagent } from "@codebot/contracts/ipc";
-import { Badge, Bot, Button, ChevronRight, Popover, Server, SquareTerminal, TriangleAlert } from "@codebot/ui";
+import type {
+  AgentBackgroundProcess,
+  BackgroundProcess,
+  ConversationSubagent,
+  SubagentTranscript,
+} from "@codebot/contracts/ipc";
+import {
+  ArrowLeft,
+  Badge,
+  Bot,
+  Button,
+  ChevronRight,
+  Popover,
+  Server,
+  SquareTerminal,
+  TriangleAlert,
+} from "@codebot/ui";
 import {
   createClock,
   StepGlyph,
@@ -10,8 +25,9 @@ import {
 } from "@codebot/ui/features/conversation/Subagents";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createSignal, createUniqueId, For, type ParentProps, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, onCleanup, type ParentProps, Show } from "solid-js";
 import { RunningSubagents } from "./RunningSubagents";
+import { branchRuns, buildSubagentTree, descendantsOf, type SubagentNode, subagentModelName } from "./subagent-tree";
 
 const SUBAGENT_STEP_PREVIEW = 6;
 const GENERAL_AGENT_TYPE = "general-purpose";
@@ -22,6 +38,15 @@ export interface BackgroundActivityProps {
   subagentThread?: ((subagentId: string) => string | undefined) | undefined;
   processes: readonly AgentBackgroundProcess[];
   programs?: readonly BackgroundProcess[] | undefined;
+  /**
+   * Stops these subagents (one and the helpers under it). Give it only when the provider can stop one subagent.
+   * A subagent that `canStopSubagent` refuses has no Stop button.
+   */
+  onStopSubagents?: ((subagents: readonly ConversationSubagent[]) => Promise<void>) | undefined;
+  /** Which subagents can be stopped. The default is those with a `taskId`. */
+  canStopSubagent?: ((subagent: ConversationSubagent) => boolean) | undefined;
+  /** Reads the saved transcript of a subagent. Give it only when the provider keeps one. */
+  readTranscript?: ((subagent: ConversationSubagent) => Promise<SubagentTranscript>) | undefined;
 }
 
 type Timed = Pick<ConversationSubagent, "startedAt" | "endedAt">;
@@ -39,66 +64,93 @@ export function BackgroundActivityPanel(props: BackgroundActivityProps) {
   const programs = () => props.programs ?? [];
   const now = createClock(() => runningCount(props.subagents) + runningCount(props.processes) + programs().length > 0);
   const finishedProcesses = () => props.processes.some((process) => process.status !== "running");
+  const tree = () => buildSubagentTree(props.subagents);
+  const [folds, setFolds] = createSignal<Readonly<Record<string, boolean>>>({});
+  const [transcriptOf, setTranscriptOf] = createSignal<string | undefined>();
+  const transcriptSubagent = () => props.subagents.find((subagent) => subagent.id === transcriptOf());
+  const treeContext: SubagentTreeContext = {
+    now,
+    isOpen: (node) => folds()[node.subagent.id] ?? branchRuns(node),
+    toggle: (node) => setFolds({ ...folds(), [node.subagent.id]: !(folds()[node.subagent.id] ?? branchRuns(node)) }),
+    setOpen: (node, open) => setFolds({ ...folds(), [node.subagent.id]: open }),
+    thread: (id) => props.subagentThread?.(id),
+    canStop: (subagent) => (props.canStopSubagent ? props.canStopSubagent(subagent) : Boolean(subagent.taskId)),
+    stop: props.onStopSubagents ? (subagents) => props.onStopSubagents?.(subagents) ?? Promise.resolve() : undefined,
+    openTranscript: props.readTranscript ? (subagent) => setTranscriptOf(subagent.id) : undefined,
+    titleOf: (id) => {
+      const found = props.subagents.find((subagent) => subagent.id === id);
+      return found ? found.title || found.agentType || found.id : undefined;
+    },
+  };
   return (
     <div class="background-activity">
-      <Show
-        when={props.subagents.length + props.processes.length + programs().length > 0}
-        fallback={
-          <div class="background-activity-empty" role="status">
-            <span class="background-activity-empty-mark" aria-hidden="true">
-              <Bot />
-            </span>
-            <p class="background-activity-empty-title">{t("agent.background.emptyTitle")}</p>
-            <p class="background-activity-empty-body">{t("agent.background.emptyBody")}</p>
+      <Show when={transcriptSubagent()}>
+        {(subagent) => (
+          <SubagentTranscriptView
+            subagent={subagent()}
+            read={props.readTranscript}
+            now={now()}
+            onBack={() => setTranscriptOf(undefined)}
+          />
+        )}
+      </Show>
+      <Show when={!transcriptSubagent()}>
+        <Show
+          when={props.subagents.length + props.processes.length + programs().length > 0}
+          fallback={
+            <div class="background-activity-empty" role="status">
+              <span class="background-activity-empty-mark" aria-hidden="true">
+                <Bot />
+              </span>
+              <p class="background-activity-empty-title">{t("agent.background.emptyTitle")}</p>
+              <p class="background-activity-empty-body">{t("agent.background.emptyBody")}</p>
+            </div>
+          }
+        >
+          <div class="background-activity-sections">
+            <Show when={props.subagents.length > 0}>
+              <ActivitySection
+                title={t("agent.background.subagents")}
+                running={props.subagentsRunning ?? runningCount(props.subagents)}
+                icon={<Bot aria-hidden="true" />}
+                bare
+              >
+                <SubagentBranch nodes={tree()} context={treeContext} root />
+              </ActivitySection>
+            </Show>
+            <Show when={props.processes.length > 0}>
+              <ActivitySection
+                title={t("agent.background.processes")}
+                running={runningCount(props.processes)}
+                icon={<SquareTerminal aria-hidden="true" />}
+              >
+                <For each={props.processes} keyed={(process) => process.id}>
+                  {(process) => <ProcessItem process={process()} now={now()} />}
+                </For>
+              </ActivitySection>
+            </Show>
+            <Show when={programs().length > 0}>
+              <ActivitySection
+                title={t("agent.background.programs")}
+                running={programs().length}
+                icon={<Server aria-hidden="true" />}
+              >
+                <For each={programs()} keyed={(program) => program.id}>
+                  {(program) => <ProgramItem program={program()} now={now()} />}
+                </For>
+              </ActivitySection>
+            </Show>
           </div>
-        }
-      >
-        <div class="background-activity-sections">
-          <Show when={props.subagents.length > 0}>
-            <ActivitySection
-              title={t("agent.background.subagents")}
-              running={props.subagentsRunning ?? runningCount(props.subagents)}
-              icon={<Bot aria-hidden="true" />}
-            >
-              <For each={props.subagents} keyed={(subagent) => subagent.id}>
-                {(subagent) => (
-                  <SubagentItem subagent={subagent()} thread={props.subagentThread?.(subagent().id)} now={now()} />
-                )}
-              </For>
-            </ActivitySection>
+          <Show when={finishedProcesses()}>
+            <p class="background-activity-note">{t("agent.background.kept")}</p>
           </Show>
-          <Show when={props.processes.length > 0}>
-            <ActivitySection
-              title={t("agent.background.processes")}
-              running={runningCount(props.processes)}
-              icon={<SquareTerminal aria-hidden="true" />}
-            >
-              <For each={props.processes} keyed={(process) => process.id}>
-                {(process) => <ProcessItem process={process()} now={now()} />}
-              </For>
-            </ActivitySection>
-          </Show>
-          <Show when={programs().length > 0}>
-            <ActivitySection
-              title={t("agent.background.programs")}
-              running={programs().length}
-              icon={<Server aria-hidden="true" />}
-            >
-              <For each={programs()} keyed={(program) => program.id}>
-                {(program) => <ProgramItem program={program()} now={now()} />}
-              </For>
-            </ActivitySection>
-          </Show>
-        </div>
-        <Show when={finishedProcesses()}>
-          <p class="background-activity-note">{t("agent.background.kept")}</p>
         </Show>
       </Show>
     </div>
   );
 }
 
-function ActivitySection(props: ParentProps<{ title: string; running: number; icon: JSX.Element }>) {
+function ActivitySection(props: ParentProps<{ title: string; running: number; icon: JSX.Element; bare?: boolean }>) {
   const { t } = useText();
   const headingId = createUniqueId();
   return (
@@ -112,7 +164,9 @@ function ActivitySection(props: ParentProps<{ title: string; running: number; ic
           </Badge>
         </Show>
       </h3>
-      <ul class="background-activity-list">{props.children}</ul>
+      <Show when={props.bare} fallback={<ul class="background-activity-list">{props.children}</ul>}>
+        {props.children}
+      </Show>
     </section>
   );
 }
@@ -176,25 +230,230 @@ function DetailBlock(props: ParentProps<{ label: string }>) {
   );
 }
 
-function SubagentItem(props: { subagent: ConversationSubagent; thread: string | undefined; now: number }) {
+interface SubagentTreeContext {
+  now: () => number;
+  isOpen: (node: SubagentNode) => boolean;
+  toggle: (node: SubagentNode) => void;
+  setOpen: (node: SubagentNode, open: boolean) => void;
+  thread: (id: string) => string | undefined;
+  canStop: (subagent: ConversationSubagent) => boolean;
+  stop: ((subagents: readonly ConversationSubagent[]) => Promise<void>) | undefined;
+  openTranscript: ((subagent: ConversationSubagent) => void) | undefined;
+  titleOf: (id: string) => string | undefined;
+}
+
+const ROW_SELECTOR = "[data-subagent-row]";
+
+function SubagentBranch(props: {
+  nodes: readonly SubagentNode[];
+  context: SubagentTreeContext;
+  label?: string;
+  root?: boolean;
+}) {
+  return (
+    <ul
+      class="background-activity-list background-activity-subagents"
+      data-subagent-root={props.root ? "" : undefined}
+      aria-label={props.label}
+    >
+      <For each={props.nodes} keyed={(node) => node.subagent.id}>
+        {(node) => <SubagentTreeItem node={node()} context={props.context} />}
+      </For>
+    </ul>
+  );
+}
+
+function moveFocus(from: HTMLElement, where: "next" | "previous" | "first" | "last") {
+  const root = from.closest("[data-subagent-root]");
+  const rows = Array.from(root?.querySelectorAll<HTMLElement>(ROW_SELECTOR) ?? []);
+  const at = rows.indexOf(from);
+  const target = { next: rows[at + 1], previous: rows[at - 1], first: rows[0], last: rows.at(-1) }[where];
+  target?.focus();
+}
+
+function parentRow(from: HTMLElement): HTMLElement | undefined {
+  const list = from.closest("li")?.parentElement;
+  return list?.closest("li")?.querySelector<HTMLElement>(ROW_SELECTOR) ?? undefined;
+}
+
+function SubagentTreeItem(props: { node: SubagentNode; context: SubagentTreeContext }) {
   const { t } = useText();
   const duration = useDuration();
-  const lastText = () => props.subagent.steps.findLast((step) => step.kind === "text")?.text ?? "";
-  const kind = () => (props.subagent.agentType === GENERAL_AGENT_TYPE ? null : props.subagent.agentType);
-  const detail = () => {
-    if (props.subagent.status === "failed") return [props.thread, props.subagent.error].filter(Boolean).join(" · ");
-    const last = props.subagent.steps.at(-1)?.text ?? "";
-    return [props.thread, kind(), last].filter(Boolean).join(" · ");
+  const [showDetails, setShowDetails] = createSignal(false);
+  const detailsId = createUniqueId();
+  const subagent = () => props.node.subagent;
+  const open = () => props.context.isOpen(props.node);
+  const helpers = () => descendantsOf(props.node);
+  const hasHelpers = () => props.node.children.length > 0;
+  const failedHelpers = () => helpers().filter((helper) => helper.status === "failed").length;
+  const waitingFor = () =>
+    props.node.children.filter((child) => child.subagent.status === "running" && !child.subagent.background).length;
+  const title = () => subagent().title || subagent().agentType || subagent().id;
+  const state = () => t(SUBAGENT_STATE_LABEL[subagent().status]);
+  const parentTitle = () => (subagent().parentId ? props.context.titleOf(subagent().parentId ?? "") : undefined);
+  const kind = () => (subagent().agentType === GENERAL_AGENT_TYPE ? null : subagent().agentType);
+  const activity = () => {
+    const item = subagent();
+    if (item.status === "failed") return item.error ?? "";
+    if (item.status === "running" && waitingFor() > 0) return t("agent.background.waitingFor", { count: waitingFor() });
+    const last = item.status === "stopped" ? undefined : item.steps.at(-1)?.text;
+    return last ?? (item.status === "stopped" ? state() : "");
   };
-  const steps = () => props.subagent.steps.slice(-SUBAGENT_STEP_PREVIEW);
+  const detail = () =>
+    [subagentModelName(subagent().model), props.context.thread(subagent().id), kind(), activity()]
+      .filter(Boolean)
+      .join(" · ");
+  const helpersLabel = () =>
+    failedHelpers() > 0
+      ? t("agent.background.helpersFailed", { count: helpers().length, failed: failedHelpers() })
+      : t("agent.background.helpers", { count: helpers().length });
+  const onKeyDown = (event: KeyboardEvent) => {
+    const row = event.currentTarget;
+    if (!(row instanceof HTMLElement)) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const rtl = getComputedStyle(row).direction === "rtl";
+    const key =
+      event.key === "ArrowRight"
+        ? rtl
+          ? "ArrowLeft"
+          : "ArrowRight"
+        : event.key === "ArrowLeft"
+          ? rtl
+            ? "ArrowRight"
+            : "ArrowLeft"
+          : event.key;
+    if (key === "ArrowDown") moveFocus(row, "next");
+    else if (key === "ArrowUp") moveFocus(row, "previous");
+    else if (key === "Home") moveFocus(row, "first");
+    else if (key === "End") moveFocus(row, "last");
+    else if (key === "ArrowRight" && hasHelpers()) {
+      if (!open()) props.context.setOpen(props.node, true);
+      else moveFocus(row, "next");
+    } else if (key === "ArrowLeft") {
+      if (hasHelpers() && open()) props.context.setOpen(props.node, false);
+      else parentRow(row)?.focus();
+    } else return;
+    event.preventDefault();
+  };
   return (
-    <ActivityItem
-      status={props.subagent.status}
-      title={props.subagent.title || props.subagent.agentType || props.subagent.id}
-      detail={detail()}
-      time={duration(elapsed(props.subagent, props.now))}
+    <li
+      class="background-activity-item background-activity-subagent"
+      data-open={showDetails() ? "" : undefined}
+      data-level={props.node.level}
+      style={{ "--subagent-level": props.node.level - 1 }}
     >
-      <Show when={props.subagent.prompt}>
+      <div class="background-activity-subagent-line">
+        <Show
+          when={hasHelpers()}
+          fallback={<span class="background-activity-fold background-activity-fold-spacer" aria-hidden="true" />}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            class="background-activity-fold"
+            aria-expanded={open() ? "true" : "false"}
+            aria-label={t(open() ? "agent.background.hideHelpers" : "agent.background.showHelpers", { title: title() })}
+            onClick={() => props.context.toggle(props.node)}
+          >
+            <ChevronRight aria-hidden="true" />
+          </Button>
+        </Show>
+        <Button
+          type="button"
+          variant="ghost"
+          class="background-activity-row"
+          data-subagent-row=""
+          data-state={subagent().status}
+          aria-expanded={showDetails() ? "true" : "false"}
+          aria-controls={showDetails() ? detailsId : undefined}
+          onClick={() => setShowDetails(!showDetails())}
+          onKeyDown={onKeyDown}
+        >
+          <SubagentStatus status={subagent().status} />
+          <span class="background-activity-row-copy">
+            <span class="background-activity-row-title" dir="auto">
+              {title()}
+            </span>
+            <Show when={detail()}>
+              <span class="background-activity-row-detail" dir="auto">
+                {detail()}
+              </span>
+            </Show>
+          </span>
+          <span class="background-activity-row-side">
+            <span class="background-activity-time">{duration(elapsed(subagent(), props.context.now()))}</span>
+            <Show when={hasHelpers() && !open()}>
+              <span class="background-activity-pill" data-failed={failedHelpers() > 0 ? "" : undefined}>
+                {helpersLabel()}
+              </span>
+            </Show>
+          </span>
+        </Button>
+      </div>
+      <Show when={showDetails()}>
+        <SubagentDetails
+          id={detailsId}
+          node={props.node}
+          context={props.context}
+          parentTitle={parentTitle()}
+          kind={kind()}
+          hasRunningHelpers={helpers().some((helper) => helper.status === "running")}
+        />
+      </Show>
+      <Show when={hasHelpers() && open()}>
+        <SubagentBranch
+          nodes={props.node.children}
+          context={props.context}
+          label={t("agent.background.helpersOf", { title: title() })}
+        />
+      </Show>
+    </li>
+  );
+}
+
+function SubagentDetails(props: {
+  id: string;
+  node: SubagentNode;
+  context: SubagentTreeContext;
+  parentTitle: string | undefined;
+  kind: string | null;
+  hasRunningHelpers: boolean;
+}) {
+  const { t } = useText();
+  const [stopping, setStopping] = createSignal(false);
+  const [failure, setFailure] = createSignal("");
+  const subagent = () => props.node.subagent;
+  const lastText = () => subagent().steps.findLast((step) => step.kind === "text")?.text ?? "";
+  const steps = () => subagent().steps.slice(-SUBAGENT_STEP_PREVIEW);
+  const canStop = () =>
+    props.context.stop !== undefined && subagent().status === "running" && props.context.canStop(subagent());
+  const canOpen = () => props.context.openTranscript !== undefined && Boolean(subagent().taskId);
+  const facts = () =>
+    [
+      [t("agent.background.model"), subagentModelName(subagent().model)],
+      [t("agent.background.type"), props.kind],
+      [t("agent.background.startedBy"), props.parentTitle],
+    ].filter((fact): fact is [string, string] => Boolean(fact[1]));
+  const stop = async () => {
+    const targets = [
+      ...descendantsOf(props.node)
+        .filter((helper) => helper.status === "running")
+        .reverse(),
+      subagent(),
+    ].filter((target) => props.context.canStop(target));
+    setStopping(true);
+    setFailure("");
+    try {
+      await props.context.stop?.(targets);
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error));
+    } finally {
+      setStopping(false);
+    }
+  };
+  return (
+    <div class="background-activity-details" id={props.id}>
+      <Show when={subagent().prompt}>
         {(prompt) => (
           <DetailBlock label={t("agent.background.task")}>
             <p class="background-activity-text background-activity-clamp" dir="auto">
@@ -203,7 +462,19 @@ function SubagentItem(props: { subagent: ConversationSubagent; thread: string | 
           </DetailBlock>
         )}
       </Show>
-      <Show when={props.subagent.status !== "running" && lastText()}>
+      <Show when={facts().length > 0}>
+        <dl class="background-activity-facts">
+          <For each={facts()} keyed={(fact) => fact[0]}>
+            {(fact) => (
+              <div class="background-activity-fact">
+                <dt>{fact()[0]}</dt>
+                <dd dir="auto">{fact()[1]}</dd>
+              </div>
+            )}
+          </For>
+        </dl>
+      </Show>
+      <Show when={subagent().status !== "running" && lastText()}>
         {(text) => (
           <DetailBlock label={t("agent.background.result")}>
             <p class="background-activity-text" dir="auto">
@@ -212,8 +483,8 @@ function SubagentItem(props: { subagent: ConversationSubagent; thread: string | 
           </DetailBlock>
         )}
       </Show>
-      <Show when={props.subagent.status === "running" && steps().length > 0}>
-        <DetailBlock label={t("agent.background.lastMessage")}>
+      <Show when={subagent().status === "running" && steps().length > 0}>
+        <DetailBlock label={t("agent.background.stepsNow")}>
           <ol class="background-activity-steps">
             <For each={steps()} keyed={(step) => step.id}>
               {(step) => (
@@ -226,7 +497,7 @@ function SubagentItem(props: { subagent: ConversationSubagent; thread: string | 
           </ol>
         </DetailBlock>
       </Show>
-      <Show when={props.subagent.error}>
+      <Show when={subagent().error}>
         {(error) => (
           <p class="background-activity-error">
             <TriangleAlert aria-hidden="true" />
@@ -234,7 +505,167 @@ function SubagentItem(props: { subagent: ConversationSubagent; thread: string | 
           </p>
         )}
       </Show>
-    </ActivityItem>
+      <Show when={canOpen() || canStop()}>
+        <div class="background-activity-actions">
+          <Show when={canOpen()}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => props.context.openTranscript?.(subagent())}
+            >
+              {t("agent.background.openTranscript")}
+            </Button>
+          </Show>
+          <Show when={canStop()}>
+            <Button
+              type="button"
+              variant="destructive-ghost"
+              size="sm"
+              class="background-activity-stop"
+              disabled={stopping()}
+              onClick={() => void stop()}
+            >
+              {stopping()
+                ? t("agent.background.stopping")
+                : props.hasRunningHelpers
+                  ? t("agent.background.stopWithHelpers")
+                  : t("agent.background.stop")}
+            </Button>
+          </Show>
+        </div>
+        <Show when={failure()}>
+          <p class="background-activity-error" role="alert">
+            <TriangleAlert aria-hidden="true" />
+            {t("agent.background.stopFailed", { error: failure() })}
+          </p>
+        </Show>
+      </Show>
+    </div>
+  );
+}
+
+const TRANSCRIPT_REFRESH_MS = 2_000;
+
+function SubagentTranscriptView(props: {
+  subagent: ConversationSubagent;
+  read: ((subagent: ConversationSubagent) => Promise<SubagentTranscript>) | undefined;
+  now: number;
+  onBack: () => void;
+}) {
+  const { t } = useText();
+  const duration = useDuration();
+  const [transcript, setTranscript] = createSignal<SubagentTranscript | undefined>();
+  const [failure, setFailure] = createSignal("");
+  const running = () => props.subagent.status === "running";
+  let request = 0;
+  const load = () => {
+    const current = ++request;
+    props
+      .read?.(props.subagent)
+      .then((value) => {
+        if (current !== request) return;
+        setTranscript(value);
+        setFailure("");
+      })
+      .catch((error: unknown) => {
+        if (current === request) setFailure(error instanceof Error ? error.message : String(error));
+      });
+  };
+  createEffect(
+    () => [props.subagent.id, running()] as const,
+    ([, live]) => {
+      load();
+      const timer = live ? window.setInterval(load, TRANSCRIPT_REFRESH_MS) : undefined;
+      return () => {
+        request += 1;
+        if (timer !== undefined) window.clearInterval(timer);
+      };
+    },
+  );
+  onCleanup(() => {
+    request += 1;
+  });
+  const title = () => props.subagent.title || props.subagent.agentType || props.subagent.id;
+  return (
+    <section class="background-activity-transcript" aria-label={t("agent.background.transcript")}>
+      <div class="background-activity-transcript-head">
+        <Button type="button" variant="ghost" size="sm" onClick={props.onBack}>
+          <ArrowLeft aria-hidden="true" />
+          {t("agent.background.transcriptBack")}
+        </Button>
+      </div>
+      <div class="background-activity-transcript-body">
+        <div class="background-activity-transcript-title">
+          <SubagentStatus status={props.subagent.status} />
+          <span class="background-activity-row-title" dir="auto">
+            {title()}
+          </span>
+          <span class="background-activity-time">{duration(elapsed(props.subagent, props.now))}</span>
+        </div>
+        <Show when={failure() && !transcript()}>
+          <p class="background-activity-error" role="alert">
+            <TriangleAlert aria-hidden="true" />
+            {t("agent.background.transcriptFailed", { error: failure() })}
+          </p>
+        </Show>
+        <Show when={!failure() && !transcript()}>
+          <p class="background-activity-text background-activity-muted" role="status">
+            {t("agent.background.transcriptLoading")}
+          </p>
+        </Show>
+        <Show when={transcript()}>
+          {(value) => (
+            <>
+              <Show when={value().omitted > 0 || value().partial}>
+                <p class="background-activity-note-inline" role="note">
+                  {value().omitted > 0
+                    ? t("agent.background.transcriptOmitted", { count: value().omitted })
+                    : t("agent.background.transcriptPartial")}
+                </p>
+              </Show>
+              <Show when={value().task}>
+                {(task) => (
+                  <DetailBlock label={t("agent.background.task")}>
+                    <p class="background-activity-text" dir="auto">
+                      {task()}
+                    </p>
+                  </DetailBlock>
+                )}
+              </Show>
+              <Show
+                when={value().steps.length > 0}
+                fallback={
+                  <p class="background-activity-text background-activity-muted">
+                    {t("agent.background.transcriptEmpty")}
+                  </p>
+                }
+              >
+                <ol class="background-activity-steps background-activity-transcript-steps">
+                  <For each={value().steps} keyed={(step) => step.id}>
+                    {(step) => (
+                      <li class="background-activity-step">
+                        <StepGlyph kind={step().kind} class="background-activity-step-glyph" />
+                        <span dir={step().kind === "command" ? "ltr" : "auto"}>{step().text}</span>
+                      </li>
+                    )}
+                  </For>
+                </ol>
+              </Show>
+              <Show when={!running() && value().answer}>
+                {(answer) => (
+                  <DetailBlock label={t("agent.background.answer")}>
+                    <p class="background-activity-text" dir="auto">
+                      {answer()}
+                    </p>
+                  </DetailBlock>
+                )}
+              </Show>
+            </>
+          )}
+        </Show>
+      </div>
+    </section>
   );
 }
 

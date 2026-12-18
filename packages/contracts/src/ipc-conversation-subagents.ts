@@ -36,12 +36,37 @@ export interface ConversationSubagent {
   error: string | null;
   background?: true;
   taskId?: string;
+  /** The card of the subagent that started this one. Missing for a subagent of the main agent. */
+  parentId?: string;
+  /** The model name that the provider reported for this subagent, as it gave it. */
+  model?: string;
+}
+
+/** `agent:stop-subagents`: stop these tasks (a subagent and the helpers it started). The turn goes on. */
+export interface StopSubagentsInput {
+  agentId: string;
+  taskIds: string[];
+}
+
+export interface ReadSubagentTranscriptInput {
+  agentId: string;
+  taskId: string;
+}
+
+/** The saved transcript of one subagent. `omitted` steps at its start and a cut file start are said in the view. */
+export interface SubagentTranscript {
+  task: string | null;
+  steps: ConversationSubagentStep[];
+  answer: string | null;
+  omitted: number;
+  partial: boolean;
 }
 
 export const CONVERSATION_SUBAGENT_LIMIT = 24;
 export const CONVERSATION_SUBAGENT_STEP_LIMIT = 40;
 export const CONVERSATION_SUBAGENT_TITLE_LIMIT = 300;
 const AGENT_TYPE_LIMIT = 80;
+const MODEL_LIMIT = 80;
 const PROMPT_LIMIT = 2_000;
 const STEP_TEXT_LIMIT = 500;
 const ERROR_LIMIT = 500;
@@ -66,7 +91,9 @@ function isConversationSubagent(value: unknown): value is ConversationSubagent {
     value.steps.every(isConversationSubagentStep) &&
     isNullableBoundedString(value.error, ERROR_LIMIT) &&
     (value.background === undefined || value.background === true) &&
-    (value.taskId === undefined || isIdentifier(value.taskId))
+    (value.taskId === undefined || isIdentifier(value.taskId)) &&
+    (value.parentId === undefined || isIdentifier(value.parentId)) &&
+    (value.model === undefined || isBoundedString(value.model, MODEL_LIMIT))
   );
 }
 
@@ -90,6 +117,7 @@ export function clampConversationSubagents(subagents: readonly ConversationSubag
       const text = clampText(step.text, STEP_TEXT_LIMIT);
       return text && isIdentifier(step.id) ? [{ id: step.id, kind: step.kind, text }] : [];
     });
+    const model = nullableText(subagent.model ?? null, MODEL_LIMIT);
     result.push({
       id: subagent.id,
       title: clampText(subagent.title, CONVERSATION_SUBAGENT_TITLE_LIMIT),
@@ -102,6 +130,8 @@ export function clampConversationSubagents(subagents: readonly ConversationSubag
       error: nullableText(subagent.error, ERROR_LIMIT),
       ...(subagent.background ? { background: true as const } : {}),
       ...(isIdentifier(subagent.taskId) ? { taskId: subagent.taskId } : {}),
+      ...(isIdentifier(subagent.parentId) && subagent.parentId !== subagent.id ? { parentId: subagent.parentId } : {}),
+      ...(model ? { model } : {}),
     });
   }
   return result.length ? result : null;
@@ -117,4 +147,29 @@ function nullableText(value: string | null, limit: number, oneLine = true): stri
 
 export function conversationSubagentsText(subagents: readonly ConversationSubagent[]): string {
   return subagents.map((subagent) => `- ${subagent.title || subagent.agentType || subagent.id}`).join("\n");
+}
+
+const TRANSCRIPT_STEP_LIMIT = 400;
+const TRANSCRIPT_STEP_TEXT_LIMIT = 4_000;
+const TRANSCRIPT_TASK_LIMIT = 20_000;
+
+export function isSubagentTranscript(value: unknown): value is SubagentTranscript {
+  return (
+    isDynamicRecord(value) &&
+    isNullableBoundedString(value.task, TRANSCRIPT_TASK_LIMIT) &&
+    isNullableBoundedString(value.answer, TRANSCRIPT_STEP_TEXT_LIMIT) &&
+    typeof value.omitted === "number" &&
+    Number.isSafeInteger(value.omitted) &&
+    value.omitted >= 0 &&
+    typeof value.partial === "boolean" &&
+    Array.isArray(value.steps) &&
+    value.steps.length <= TRANSCRIPT_STEP_LIMIT &&
+    value.steps.every(
+      (step) =>
+        isDynamicRecord(step) &&
+        isIdentifier(step.id) &&
+        isOneOf(CONVERSATION_SUBAGENT_STEP_KINDS, step.kind) &&
+        isBoundedString(step.text, TRANSCRIPT_STEP_TEXT_LIMIT),
+    )
+  );
 }

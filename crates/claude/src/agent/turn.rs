@@ -1216,7 +1216,7 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         }
         if let (Some(parent), Some(uuid)) = (parent.and_then(Value::as_str), s(message, "uuid")) {
             let body = message.get("message").unwrap_or(&Value::Null);
-            let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_message(parent, uuid, body));
+            let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_message(parent, uuid, body, &now_iso()));
             emit_subagents(em, thread_id, change);
         }
         return;
@@ -1311,11 +1311,9 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
             turn.stop_hook_blocked = true;
         }
         for (id, text, is_error) in message_tool_results(body) {
-            if parent.is_none() {
-                let result = message.get("tool_use_result");
-                let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_result(&id, result, is_error, &text, &now_iso()));
-                emit_subagents(em, thread_id, change);
-            }
+            let result = message.get("tool_use_result");
+            let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_result(&id, result, is_error, &text, &now_iso()));
+            emit_subagents(em, thread_id, change);
             let Some(turn) = rt.active_turn.as_mut() else { break };
             let Some(index) = turn.tool_calls.iter().position(|(call, _, _)| *call == id) else { continue };
             let (_, name, input) = turn.tool_calls.remove(index);

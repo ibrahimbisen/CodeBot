@@ -76,6 +76,8 @@ pub const GROUP: Group = Group {
         "agent:send-message",
         "agent:acknowledge-failed-turn",
         "agent:interrupt",
+        "agent:stop-subagents",
+        "agent:read-subagent-transcript",
         // attention (AGENT-ATTN)
         "agent:respond-to-prompt",
         "agent:respond-to-approval",

@@ -90,6 +90,7 @@
     "./features/agent-dock/agent-dock.css": "./src/features/agent-dock/agent-dock.css",
     "./features/agents/AgentAvatar": "./src/features/agents/AgentAvatar.tsx",
     "./features/agents/BackgroundActivity": "./src/features/agents/BackgroundActivity.tsx",
+    "./features/agents/subagent-tree": "./src/features/agents/subagent-tree.ts",
     "./features/agents/AgentPicker": "./src/features/agents/AgentPicker.tsx",
     "./features/agents/AgentSearchSelect": "./src/features/agents/AgentSearchSelect.tsx",
     "./features/agents/AgentDeleteUndoToast": "./src/features/agents/AgentDeleteUndoToast.tsx",

@@ -11,6 +11,7 @@ import { backgroundWorkKey } from "../conversation/background-work-key";
 import { canManageStorage, serverHasBackgroundProcesses } from "../files/storage-usage";
 import { useServers } from "../servers/servers-context";
 import { useRunningSubagents, useSubagentLists } from "./agent-activity";
+import { useAgents } from "./agents-context";
 import { agentsPort } from "./agents-port";
 import { backgroundSubagents, newestFirst, threadsToRead } from "./background-activity";
 import type { SubagentConversation } from "./running-subagents";
@@ -22,6 +23,7 @@ export function AgentBackgroundActivity(props: { agentId: string; conversation?:
   const agentTasks = useAgentTasks();
   const countRunning = useRunningSubagents();
   const { activeServer } = useServers();
+  const { agentList } = useAgents();
   const subagentLists = useSubagentLists();
   const [earlier, setEarlier] = createSignal<ConversationSubagent[][]>([]);
   const [programs, setPrograms] = createSignal<BackgroundProcess[]>([]);
@@ -109,6 +111,19 @@ export function AgentBackgroundActivity(props: { agentId: string; conversation?:
       current = false;
     };
   });
+  // Only an agent on this computer has the controls; a joined server has no route for them. Claude stops one subagent by
+  // its task and keeps a transcript. Codex stops the child thread (the card ID) and keeps no transcript for the screen.
+  const provider = () =>
+    activeServer()?.kind === "local" ? agentList().find((agent) => agent.id === props.agentId)?.provider : undefined;
+  const stopKey = (subagent: ConversationSubagent) => (provider() === "codex" ? subagent.id : subagent.taskId);
+  const canStop = (subagent: ConversationSubagent) =>
+    (provider() === "claude" || provider() === "codex") && stopKey(subagent) !== undefined;
+  const stopSubagents = async (stopped: readonly ConversationSubagent[]) => {
+    const taskIds = stopped.flatMap((subagent) => stopKey(subagent) ?? []);
+    if (taskIds.length > 0) await agentsPort().agent.stopSubagents({ agentId: props.agentId, taskIds });
+  };
+  const readTranscript = (subagent: ConversationSubagent) =>
+    agentsPort().agent.readSubagentTranscript({ agentId: props.agentId, taskId: subagent.taskId ?? "" });
   const ownsProcesses = () => !props.conversation?.taskId;
   const processes = createMemo(() => (ownsProcesses() ? newestFirst(backgroundProcesses()[props.agentId] ?? []) : []));
   return (
@@ -118,6 +133,9 @@ export function AgentBackgroundActivity(props: { agentId: string; conversation?:
       subagentThread={(id) => threadTitles().get(id)}
       processes={processes()}
       programs={ownsProcesses() ? programs() : []}
+      onStopSubagents={provider() === "claude" || provider() === "codex" ? stopSubagents : undefined}
+      canStopSubagent={canStop}
+      readTranscript={provider() === "claude" ? readTranscript : undefined}
     />
   );
 }
