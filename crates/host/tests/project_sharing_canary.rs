@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const PASSWORD: &str = "correct horse battery";
 const AGENT: &str = "g1";
+const OTHER_AGENT: &str = "g2";
 const MAIN_THREAD: &str = "thread-g1";
 /// The word of a chat that is not picked. It is made at run time, so no fixed string in the code can pass for it.
 fn canary() -> &'static str {
@@ -297,9 +298,10 @@ struct App {
 impl TeamAppCalls for App {
     fn call<'a>(&'a self, channel: &'a str, _: Value) -> Answer<'a, Value> {
         let answer = match channel {
-            "projects:list" => json!([{
-                "id": "p1", "name": "Shared", "ownerId": null, "agentIds": [AGENT], "archivedAt": null, "folders": []
-            }]),
+            "projects:list" => json!([
+                { "id": "p1", "name": "Shared", "ownerId": null, "agentIds": [AGENT], "archivedAt": null, "folders": [] },
+                { "id": "p2", "name": "Other", "ownerId": null, "agentIds": [OTHER_AGENT], "archivedAt": null, "folders": [] }
+            ]),
             "projects:get" => json!({ "project": { "id": "p1", "name": "Shared" } }),
             _ => json!({}),
         };
@@ -426,7 +428,10 @@ async fn setup_with(tasks: Vec<&'static str>, file: &str) -> Setup {
             Arc::new(Backend(tasks)),
         );
         if with_index {
-            sharing.set_projects(&[json!({ "id": "p1", "ownerId": null, "agentIds": [AGENT], "archivedAt": null })]);
+            sharing.set_projects(&[
+                json!({ "id": "p1", "ownerId": null, "agentIds": [AGENT], "archivedAt": null }),
+                json!({ "id": "p2", "ownerId": null, "agentIds": [OTHER_AGENT], "archivedAt": null }),
+            ]);
         }
         *set_world.sharing.lock().unwrap() = Some(Arc::clone(&sharing));
         *slot.lock().unwrap() = Some(Arc::clone(&sharing));
@@ -1729,5 +1734,156 @@ mod bodies_and_projects {
             }
         }
         assert!(broken.is_empty(), "broken:\n{}", broken.join("\n"));
+    }
+
+    /// Each route of the project and explorer groups judges the project, the agent and the chat itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_project_route_judges_project_agent_and_chat_itself() {
+        let setup = setup().await;
+        let mut wrong = Vec::new();
+        let mut expect = |name: &str, got: (u16, String), allowed: bool| {
+            let ok = if allowed { got.0 == 200 && !leaks(&got.1) } else { got.0 == 403 || got.0 == 404 };
+            if !ok {
+                wrong.push(format!("{name}: {} {}", got.0, got.1));
+            }
+        };
+        let call = |path: &'static str, input: Value| {
+            let setup = &setup;
+            async move { setup.post("ben", path, json!({ "input": input })).await }
+        };
+        for path in ["/v1/projects/chats/get", "/v1/projects/chats/pin", "/v1/projects/chats/archive", "/v1/projects/chats/runtime"] {
+            let with = |agent: &str, task: &str| json!({ "agentId": agent, "taskId": task, "pinned": true, "archived": true });
+            expect(&format!("{path} picked"), call(path, with(AGENT, OPEN_TASK)).await, true);
+            expect(&format!("{path} unpicked"), call(path, with(AGENT, SECRET_TASK)).await, false);
+            expect(&format!("{path} other project"), call(path, with(OTHER_AGENT, OPEN_TASK)).await, false);
+        }
+        for path in ["/v1/projects/chats/list", "/v1/projects/chats/search", "/v1/projects/get"] {
+            expect(&format!("{path} own project"), call(path, json!({ "projectId": "p1", "query": "x" })).await, true);
+            expect(&format!("{path} other project"), call(path, json!({ "projectId": "p2", "query": "x" })).await, false);
+        }
+        expect("start own project", call("/v1/projects/chats/start", json!({ "projectId": "p1", "agentId": AGENT, "text": "x" })).await, true);
+        expect("start other project", call("/v1/projects/chats/start", json!({ "projectId": "p2", "agentId": OTHER_AGENT, "text": "x" })).await, false);
+        expect("start with an agent of another project", call("/v1/projects/chats/start", json!({ "projectId": "p1", "agentId": OTHER_AGENT, "text": "x" })).await, false);
+        for path in ["/v1/explorer/roots", "/v1/explorer/list", "/v1/explorer/stat", "/v1/explorer/read", "/v1/explorer/git/status", "/v1/explorer/git/log", "/v1/explorer/git/commit-files", "/v1/explorer/git/diff"] {
+            let with = |agent: &str| json!({ "agentId": agent, "scope": { "agentId": agent }, "rootId": "main", "path": "" });
+            expect(&format!("{path} own agent (view)"), call(path, with(AGENT)).await, true);
+            expect(&format!("{path} other project"), call(path, with(OTHER_AGENT)).await, false);
+        }
+        for path in ["/v1/explorer/write", "/v1/explorer/create", "/v1/explorer/rename", "/v1/explorer/trash"] {
+            let with = |agent: &str| json!({ "scope": { "agentId": agent }, "rootId": "main", "path": "a" });
+            expect(&format!("{path} needs manage"), call(path, with(AGENT)).await, false);
+        }
+        let (status, body) = setup.post("ben", "/v1/projects/list", json!({ "input": null })).await;
+        let list: Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(list.as_array().map(Vec::len), Some(1), "only the shared project: {body}");
+        assert_eq!(list[0]["agentIds"], json!([AGENT]), "{body}");
+        let (_, activity) = setup.post("ben", "/v1/projects/activity", json!({ "input": null })).await;
+        assert!(!activity.contains("p2"), "{activity}");
+        // A member with the view level cannot start, pin or archive.
+        setup.share_ben(json!({ "all": false, "main": [], "tasks": [OPEN_TASK] }), "view").await;
+        expect("view starts", call("/v1/projects/chats/start", json!({ "projectId": "p1", "agentId": AGENT, "text": "x" })).await, false);
+        expect("view pins", call("/v1/projects/chats/pin", json!({ "agentId": AGENT, "taskId": OPEN_TASK, "pinned": true })).await, false);
+        expect("view reads a chat", call("/v1/projects/chats/get", json!({ "agentId": AGENT, "taskId": OPEN_TASK })).await, true);
+        expect("view reads the files", call("/v1/explorer/roots", json!({ "agentId": AGENT })).await, true);
+        assert!(wrong.is_empty(), "wrong:\n{}", wrong.join("\n"));
+    }
+
+    /// The gate and the handlers judge one body: the same name twice, two names for the agent, an id of another type, an id
+    /// in the query and another in the body, and a body that does not parse.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_that_names_two_things_is_refused_for_a_limited_member() {
+        let setup = setup().await;
+        let mut open = Vec::new();
+        let task_route = "/v1/agent-tasks/read";
+        let cases: Vec<(&str, String, &str)> = vec![
+            ("the same name twice, secret last", format!(r#"{{"agentId":"g1","taskId":"t-open","taskId":"t-secret"}}"#), task_route),
+            ("the same name twice, secret first", format!(r#"{{"agentId":"g1","taskId":"t-secret","taskId":"t-open"}}"#), task_route),
+            ("agentId and botId differ", r#"{"agentId":"g1","botId":"g2","taskId":"t-open"}"#.to_string(), task_route),
+            ("agentId and botId differ, other order", r#"{"botId":"g1","agentId":"g2","taskId":"t-open"}"#.to_string(), task_route),
+            ("agent id is a number", r#"{"agentId":1,"taskId":"t-secret"}"#.to_string(), task_route),
+            ("agent id is an array", r#"{"agentId":["g1"],"taskId":"t-secret"}"#.to_string(), task_route),
+            ("task id is a number", r#"{"agentId":"g1","taskId":7}"#.to_string(), task_route),
+            ("task id is an array", r#"{"agentId":"g1","taskId":["t-open"]}"#.to_string(), task_route),
+            ("task id is an object", r#"{"agentId":"g1","taskId":{"id":"t-open"}}"#.to_string(), task_route),
+            ("the body is cut", r#"{"agentId":"g1","taskId":"t-secret""#.to_string(), task_route),
+            ("the body is not an object", r#"["g1"]"#.to_string(), task_route),
+            ("the request id is missing", r#"{"decision":"accept"}"#.to_string(), "/v1/approvals/respond"),
+            ("the request id is null", r#"{"requestId":null,"decision":"accept"}"#.to_string(), "/v1/approvals/respond"),
+            ("the request id is an array", r#"{"requestId":["r-secret"],"decision":"accept"}"#.to_string(), "/v1/approvals/respond"),
+            ("a name in the query and another in the body", r#"{"agentId":"g1","taskId":"t-open"}"#.to_string(), "/v1/agent-tasks/read?agentId=g2"),
+            ("a name in input and another at the top", r#"{"agentId":"g1","input":{"agentId":"g2"},"taskId":"t-open"}"#.to_string(), task_route),
+        ];
+        for (name, body, path) in cases {
+            setup.forget_calls();
+            let (status, answer) = setup.bytes("ben", path, &body).await;
+            let reached: Vec<String> = setup.chat.calls.lock().unwrap().iter().filter(|(channel, _)| channel != "agent:list").map(|(channel, payload)| format!("{channel} {payload}")).collect();
+            let twice = name.starts_with("the same name twice");
+            let touched = reached.iter().any(|call| call.contains("secret")) || leaks(&answer);
+            if (twice && touched) || (!twice && (status < 400 || !reached.is_empty() || leaks(&answer))) {
+                open.push(format!("{name}: {status} {answer} {reached:?}"));
+            }
+        }
+        // A body on a route where the gate reads the query: the query and the body must not name different agents.
+        for (name, target, body) in [
+            ("search: query and body differ", "/v1/messages/search?agentId=g1&q=hit", r#"{"agentId":"g2"}"#),
+            ("search: query twice", "/v1/messages/search?agentId=g1&agentId=g2&q=hit", "{}"),
+        ] {
+            setup.forget_calls();
+            let (status, answer) = setup.bytes("ben", target, body).await;
+            if status < 400 || leaks(&answer) {
+                open.push(format!("{name}: {status} {answer}"));
+            }
+        }
+        assert!(open.is_empty(), "open:\n{}", open.join("\n"));
+    }
+
+    /// Every row that names a field says where it is, and the gate reads that place: a secret in the named place is refused
+    /// and an open chat in the named place passes the gate.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_rule_row_with_a_field_says_where_the_handler_reads_it() {
+        let setup = setup().await;
+        let file: Value = serde_json::from_str(include_str!("../../team/data/project-sharing-scope.json")).expect("JSON");
+        let mut wrong = Vec::new();
+        let mut counted = 0;
+        for row in file["routes"].as_array().expect("rows") {
+            let rule = row["rule"].as_str().unwrap_or_default();
+            let names_field = rule == "task" || rule == "byId" || (rule == "main" && row["queueIds"] == true) || (rule == "resolve" && row["kind"] == "request");
+            let path = row["path"].as_str().expect("a path").replace(":agent", AGENT);
+            let place = row["in"].as_str();
+            if !names_field {
+                if place.is_some() {
+                    wrong.push(format!("{path}: a row with no field has a place"));
+                }
+                continue;
+            }
+            counted += 1;
+            if !matches!(place, Some("top" | "input")) {
+                wrong.push(format!("{path}: no place"));
+                continue;
+            }
+            let name = match rule {
+                "task" => "taskId",
+                "byId" => "turnId",
+                "resolve" => "requestId",
+                _ => "deliveryId",
+            };
+            let secret = match rule {
+                "task" => SECRET_TASK,
+                "byId" => "turn-secret",
+                "resolve" => "r-secret",
+                _ => "d-secret",
+            };
+            let put = |value: &str| {
+                let fields = json!({ "agentId": AGENT, name: value, "text": "x", "decision": "accept", "answers": {}, "pinned": true, "messageId": "m" });
+                if place == Some("top") { fields } else { json!({ "input": fields }) }
+            };
+            let (status, answer) = setup.post("ben", &path, put(secret)).await;
+            if status < 400 || leaks(&answer) {
+                wrong.push(format!("{path}: the secret in the place `{}` passes: {status} {answer}", place.unwrap_or_default()));
+            }
+        }
+        assert!(counted >= 25, "only {counted} rows");
+        assert!(wrong.is_empty(), "wrong:\n{}", wrong.join("\n"));
     }
 }

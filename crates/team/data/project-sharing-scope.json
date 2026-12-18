@@ -7,15 +7,36 @@
     { "method": "GET", "path": "/v1/agents/:agent/conversation-page", "rule": "main" },
     { "method": "POST", "path": "/v1/agents/:agent/conversation/read", "rule": "main" },
     { "method": "POST", "path": "/v1/agents/:agent/conversation/unread", "rule": "main" },
-    { "method": "POST", "path": "/v1/agents/:agent/messages", "rule": "task", "field": "taskId", "nullIsMain": true, "in": "top" },
-    { "method": "POST", "path": "/v1/agents/:agent/interrupt", "rule": "byId", "kind": "turn", "field": "turnId", "in": "top" },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/messages",
+      "rule": "task",
+      "field": "taskId",
+      "nullIsMain": true,
+      "in": "top"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/interrupt",
+      "rule": "byId",
+      "kind": "turn",
+      "field": "turnId",
+      "in": "top"
+    },
     { "method": "GET", "path": "/v1/agents/:agent/queue", "rule": "main" },
     { "method": "POST", "path": "/v1/agents/:agent/queue/cancel", "rule": "main", "queueIds": true, "in": "top" },
     { "method": "POST", "path": "/v1/agents/:agent/queue/edit", "rule": "main", "queueIds": true, "in": "top" },
     { "method": "POST", "path": "/v1/agents/:agent/queue/steer", "rule": "main", "queueIds": true, "in": "top" },
     { "method": "POST", "path": "/v1/agents/:agent/queue/update", "rule": "main", "queueIds": true, "in": "top" },
     { "method": "POST", "path": "/v1/agents/:agent/queue/reorder", "rule": "main", "queueIds": true, "in": "top" },
-    { "method": "POST", "path": "/v1/agents/turn-step-details", "rule": "byId", "kind": "turn", "field": "turnId", "in": "top" },
+    {
+      "method": "POST",
+      "path": "/v1/agents/turn-step-details",
+      "rule": "byId",
+      "kind": "turn",
+      "field": "turnId",
+      "in": "top"
+    },
     { "method": "GET", "path": "/v1/agents/conversation-reads", "rule": "list", "filter": "conversationReads" },
     { "method": "POST", "path": "/v1/agent-tasks/list", "rule": "list", "filter": "tasksSnapshot" },
     { "method": "POST", "path": "/v1/agent-threads/reads", "rule": "list", "filter": "threadReads" },
@@ -38,10 +59,24 @@
     { "method": "POST", "path": "/v1/conversations/unread-from", "rule": "main" },
     { "method": "POST", "path": "/v1/message-pins/list", "rule": "list", "filter": "messagePins" },
     { "method": "POST", "path": "/v1/message-pins/read-thread", "rule": "task", "field": "taskId", "in": "top" },
-    { "method": "POST", "path": "/v1/message-pins/set", "rule": "task", "field": "taskId", "nullIsMain": true, "in": "top" },
+    {
+      "method": "POST",
+      "path": "/v1/message-pins/set",
+      "rule": "task",
+      "field": "taskId",
+      "nullIsMain": true,
+      "in": "top"
+    },
     { "method": "GET", "path": "/v1/messages/search", "rule": "list", "filter": "messageSearch" },
     { "method": "POST", "path": "/v1/messages/search-threads", "rule": "list", "filter": "messageSearch" },
-    { "method": "POST", "path": "/v1/side-questions/ask", "rule": "task", "field": "taskId", "nullIsMain": true, "in": "top" },
+    {
+      "method": "POST",
+      "path": "/v1/side-questions/ask",
+      "rule": "task",
+      "field": "taskId",
+      "nullIsMain": true,
+      "in": "top"
+    },
     { "method": "POST", "path": "/v1/agent-notification-levels/set", "rule": "agent", "all": true },
     { "method": "POST", "path": "/v1/hidden-agents/set", "rule": "agent", "all": true },
     { "method": "POST", "path": "/v1/sidebar-layout/actions", "rule": "agent", "all": true },
@@ -88,9 +123,21 @@
     { "method": "POST", "path": "/v1/prompts/respond", "rule": "resolve", "kind": "request", "in": "top" },
     { "method": "POST", "path": "/v1/browser-takeovers/respond", "rule": "resolve", "kind": "request", "in": "top" },
     { "method": "POST", "path": "/v1/browser-secrets/respond", "rule": "resolve", "kind": "request", "in": "top" },
-    { "method": "POST", "path": "/v1/browser-secrets/respond-and-save", "rule": "resolve", "kind": "request", "in": "top" },
+    {
+      "method": "POST",
+      "path": "/v1/browser-secrets/respond-and-save",
+      "rule": "resolve",
+      "kind": "request",
+      "in": "top"
+    },
     { "method": "POST", "path": "/v1/agent-approvals/read", "rule": "resolve", "kind": "request", "in": "top" },
-    { "method": "POST", "path": "/v1/agent-approvals/send-phone-feedback", "rule": "resolve", "kind": "request", "in": "top" }
+    {
+      "method": "POST",
+      "path": "/v1/agent-approvals/send-phone-feedback",
+      "rule": "resolve",
+      "kind": "request",
+      "in": "top"
+    }
   ],
   "events": [
     { "type": "conversation", "rule": "thread", "agent": "snapshot.agentId", "thread": "snapshot.threadId" },

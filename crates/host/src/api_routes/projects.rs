@@ -511,6 +511,11 @@ pub async fn route_projects(
         "projects:start-chat" => {
             let project_id = project_id_of(&input).map(str::to_owned);
             projects.need(project_id.as_deref(), ProjectLevel::Chat).await?;
+            if let (Some(sharing), Some(project_id), Some(agent_id)) = (sharing, project_id.as_deref(), str_of(&input, "agentId")) {
+                if !projects.admin && sharing.project_of_agent(agent_id).as_deref() != Some(project_id) {
+                    return Err(owner_only());
+                }
+            }
             if let (Some(sharing), Some(project_id)) = (sharing, project_id.as_deref()) {
                 sharing.require_room_to_start(&projects.actor, project_id, capable).map_err(shared)?;
             }
