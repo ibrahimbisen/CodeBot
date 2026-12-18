@@ -327,6 +327,10 @@ export function ChannelEditor(props: ChannelEditorProps) {
         {(current) => (
           <ChannelPictureEditor
             members={current().members}
+            people={current().people}
+            profiles={channels.people()}
+            channelId={current().id}
+            name={current().name}
             agents={agentList()}
             icon={current().icon}
             imageUrl={current().imageUrl}

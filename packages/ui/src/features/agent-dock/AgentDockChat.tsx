@@ -355,6 +355,8 @@ export function AgentDockChat(props: {
                 layout="cluster"
                 icon={shown().icon}
                 imageUrl={shown().imageUrl}
+                channelId={shown().id}
+                name={shown().name}
               />
             </span>
           )}

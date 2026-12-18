@@ -1543,6 +1543,8 @@ export function AgentDock(props: AgentDockProps) {
                                   layout="cluster"
                                   icon={channel.icon}
                                   imageUrl={channel.imageUrl}
+                                  channelId={channel.id}
+                                  name={channel.name}
                                 />
                               </span>
                               {channel.name}
@@ -1695,6 +1697,8 @@ function SeatAvatar(props: { seat: AgentDockSeat; agents: readonly ComposerAgent
             layout="cluster"
             icon={channel().icon}
             imageUrl={channel().imageUrl}
+            channelId={channel().id}
+            name={channel().name}
           />
           <SidebarAgentIndicator state={() => props.seat.state} />
         </span>

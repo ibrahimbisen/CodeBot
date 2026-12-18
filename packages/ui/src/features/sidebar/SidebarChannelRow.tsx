@@ -78,6 +78,8 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
             layout="cluster"
             icon={rowProps.channel.icon}
             imageUrl={rowProps.channel.imageUrl}
+            channelId={rowProps.channel.id}
+            name={rowProps.channel.name}
           />
           <SidebarAgentIndicator state={badgeState} />
         </span>

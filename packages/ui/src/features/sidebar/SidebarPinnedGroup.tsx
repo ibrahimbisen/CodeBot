@@ -182,6 +182,8 @@ export function SidebarPinnedGroup() {
                                     layout="cluster"
                                     icon={channel().icon}
                                     imageUrl={channel().imageUrl}
+                                    channelId={channel().id}
+                                    name={channel().name}
                                   />
                                   <SidebarAgentIndicator state={channelBadge} />
                                 </span>
