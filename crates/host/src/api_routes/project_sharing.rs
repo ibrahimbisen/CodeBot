@@ -456,6 +456,13 @@ impl ProjectSharing {
                     "chats": if access.all_chats { "all" } else { "picked" },
                     "ownerName": owner_name,
                 });
+                if level != ProjectLevel::Owner && !member.admin() {
+                    let own_entry = match &view {
+                        View::Damaged => false,
+                        View::State(state) => state.projects.get(id).is_some_and(|record| record.members.contains(&member.id)),
+                    };
+                    out["sharing"]["canLeave"] = json!(own_entry);
+                }
                 Some(out)
             })
             .collect()
