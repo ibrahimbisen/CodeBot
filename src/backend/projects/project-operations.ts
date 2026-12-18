@@ -38,6 +38,18 @@ export type ProjectServiceEvent =
   | { type: "chats-changed"; projectId: string; chats: ProjectChat[]; removedTaskIds: string[] }
   | { type: "activity-changed"; activity: ProjectActivity[] };
 
+/** Whether the caller may read one chat of a project. The service filters before it pages. */
+export type ProjectChatReadable = (agentId: string, taskId: string) => boolean;
+
+export interface ProjectChatRefRow {
+  agentId: string;
+  taskId: string;
+  title: string;
+  updatedAt: string;
+  archived: boolean;
+  origin: "user" | "agent";
+}
+
 export interface ProjectOperations {
   list(): ProjectSummary[];
   find(projectId: string): ProjectSummary | null;
@@ -56,9 +68,11 @@ export interface ProjectOperations {
   addAgent(input: ProjectAgentRef): Effect.Effect<ProjectDetail, ProjectFailed>;
   setAgentWorkspace(input: SetProjectAgentWorkspaceInput): Effect.Effect<ProjectDetail, ProjectFailed>;
   removeAgent(input: ProjectAgentRef): Effect.Effect<ProjectDetail, ProjectFailed>;
-  listChats(input: ListProjectChatsInput): ProjectChatsPage;
+  listChats(input: ListProjectChatsInput, readable?: ProjectChatReadable): ProjectChatsPage;
+  /** Every chat of the project, as the list of chats shows them. Routine chats are left out. */
+  chatRefs(projectId: string): ProjectChatRefRow[];
   getChat(input: ProjectChatRef): ProjectChat;
-  searchChats(input: SearchProjectChatsInput): ProjectChatSearchPage;
+  searchChats(input: SearchProjectChatsInput, readable?: ProjectChatReadable): ProjectChatSearchPage;
   startChat(
     input: StartProjectChatInput,
     sender: ConversationMessageSender | undefined,

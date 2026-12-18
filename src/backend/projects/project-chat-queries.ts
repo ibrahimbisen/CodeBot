@@ -170,6 +170,49 @@ export class ProjectChatQueries {
     };
   }
 
+  /** Like `page`, but only rows that `readable` accepts. It filters before it pages, so the cursor shows nothing of other rows. */
+  pageReadable(
+    agentIds: readonly string[],
+    archived: ProjectChatArchiveFilter,
+    cursor: string | undefined,
+    limit: number,
+    readable: (row: ProjectChatRow) => boolean,
+  ): ProjectChatRowPage {
+    const kept: ProjectChatRow[] = [];
+    let at = cursor;
+    for (;;) {
+      const raw = this.page(agentIds, archived, at, PROJECT_LIMITS.chatsPage);
+      for (const row of raw.rows) {
+        if (!readable(row)) continue;
+        const last = kept.at(-1);
+        if (kept.length >= limit && last)
+          return {
+            rows: kept,
+            nextCursor: encodeCursor({
+              pinned: last.settings.pinned ? 1 : 0,
+              updatedAt: last.updatedAt,
+              threadId: last.threadId,
+            }),
+          };
+        kept.push(row);
+      }
+      if (raw.nextCursor === null) return { rows: kept, nextCursor: null };
+      at = raw.nextCursor;
+    }
+  }
+
+  /** Every chat row of these agents, newest first. */
+  allRows(agentIds: readonly string[]): ProjectChatRow[] {
+    const rows: ProjectChatRow[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      const page = this.page(agentIds, "include", cursor, PROJECT_LIMITS.chatsPage);
+      rows.push(...page.rows);
+      if (page.nextCursor === null) return rows;
+      cursor = page.nextCursor;
+    }
+  }
+
   chat(agentId: string, taskId: string): ProjectChatRow | null {
     const row = this.#sql.get(
       "cqChat",
@@ -305,6 +348,33 @@ export class ProjectChatQueries {
       };
     });
     return { matches, nextCursor: rows.length > limit ? encodeCursor({ offset: offset + limit }) : null };
+  }
+}
+
+/** Like `search`, but only hits in chats that `readable` accepts. */
+export function searchReadable(
+  queries: ProjectChatQueries,
+  agentIds: readonly string[],
+  query: string,
+  cursor: string | undefined,
+  limit: number,
+  readable: (row: ProjectChatRow) => boolean,
+): ProjectChatMatchPage {
+  const kept: ProjectChatMatchRow[] = [];
+  let offset = cursor === undefined ? 0 : decodeOffsetCursor(cursor);
+  let resume = offset;
+  for (;;) {
+    const raw = queries.search(agentIds, query, encodeCursor({ offset }), PROJECT_LIMITS.chatsPage);
+    let seen = 0;
+    for (const match of raw.matches) {
+      seen += 1;
+      if (!readable(match.row)) continue;
+      if (kept.length >= limit) return { matches: kept, nextCursor: encodeCursor({ offset: resume }) };
+      kept.push(match);
+      resume = offset + seen;
+    }
+    if (raw.nextCursor === null) return { matches: kept, nextCursor: null };
+    offset += raw.matches.length;
   }
 }
 
