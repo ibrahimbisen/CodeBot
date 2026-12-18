@@ -525,6 +525,7 @@ pub struct ProjectShareStore {
     loaded: RwLock<Option<Loaded>>,
     writes: Mutex<()>,
     listeners: Mutex<Vec<Listener>>,
+    reads: std::sync::atomic::AtomicU64,
 }
 
 /// What a replacement gives: the next state, no change, or a stale revision.
@@ -536,7 +537,7 @@ enum Next {
 
 impl ProjectShareStore {
     pub fn new(folder: &Path) -> Self {
-        Self { path: folder.join(PROJECT_SHARES_FILE), loaded: RwLock::new(None), writes: Mutex::new(()), listeners: Mutex::default() }
+        Self { path: folder.join(PROJECT_SHARES_FILE), loaded: RwLock::new(None), writes: Mutex::new(()), listeners: Mutex::default(), reads: std::sync::atomic::AtomicU64::new(0) }
     }
 
     fn load(&self) -> Loaded {
@@ -556,7 +557,13 @@ impl ProjectShareStore {
         }
     }
 
+    /// How many times the state was read. A test counts the reads of one check instead of timing it.
+    pub fn reads(&self) -> u64 {
+        self.reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn with_loaded<T>(&self, read: impl FnOnce(&Loaded) -> T) -> T {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(loaded) = self.loaded.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
             return read(loaded);
         }

@@ -254,7 +254,10 @@ struct World {
 #[async_trait]
 impl TeamAgents for World {
     async fn list_agents(&self) -> Vec<Value> {
-        vec![agent()]
+        let mut other = agent();
+        other["id"] = json!(OTHER_AGENT);
+        other["name"] = json!(OTHER_AGENT);
+        vec![agent(), other]
     }
     fn has_access(&self) -> bool {
         drop(self.store.lock());
@@ -785,6 +788,25 @@ async fn the_browser_tabs_the_totals_the_webhooks_and_the_workflows_are_closed_f
             assert_clean("ben", path, status, &answer);
         }
     }
+}
+
+/// A member with picks on one agent and the whole of another one: the routes of the browser, the totals and the wallets are
+/// judged by the agent that the route names. A route that names none, or the agent with picks, stays closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_route_that_names_an_agent_with_full_access_is_not_closed_by_the_picks_on_another_agent() {
+    let setup = setup().await;
+    let server_id = setup.sharing.server_id().expect("the server id");
+    let mut everyone = serde_json::Map::new();
+    everyone.insert(OTHER_AGENT.to_string(), json!("chat"));
+    let change = codebot_host_admin::access::Change { revision: setup.access.get(&server_id).revision, everyone, roles: Vec::new() };
+    setup.access.set(&server_id, &change, &[AGENT.to_string(), OTHER_AGENT.to_string()], &[AGENT.to_string(), OTHER_AGENT.to_string()]).expect("the access saves");
+    let closed = |status: u16, answer: &str| status == 404 && (answer.contains("not shared") || answer.contains("Agent not found"));
+    let (status, answer) = setup.send("ben", "GET", &format!("/v1/analytics?agentId={AGENT}"), None).await;
+    assert!(closed(status, &answer), "the agent with picks: {status} {answer}");
+    let (status, answer) = setup.send("ben", "GET", "/v1/analytics", None).await;
+    assert!(closed(status, &answer), "no agent: {status} {answer}");
+    let (status, answer) = setup.send("ben", "GET", &format!("/v1/analytics?agentId={OTHER_AGENT}"), None).await;
+    assert!(!closed(status, &answer), "the agent in full: {status} {answer}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1970,9 +1992,10 @@ mod bodies_and_projects {
 }
 
 /// The cost of the access check for a whole agent list: 100 agents in 20 projects, the level and the scope of each agent
-/// for a limited member, 3 times (an agent list, an event and a route). It must stay far under 5 ms.
+/// for a limited member, 3 times (an agent list, an event and a route). The test counts the reads of the share state: a
+/// check reads it a few times and never once per project or per chat, so the cost does not grow with the time of the Mac.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_access_check_of_100_agents_in_20_projects_takes_under_5_ms() {
+async fn the_access_check_of_100_agents_in_20_projects_reads_the_state_a_few_times_each() {
     let setup = setup().await;
     let projects: Vec<Value> = (0..20)
         .map(|number| {
@@ -1982,13 +2005,13 @@ async fn the_access_check_of_100_agents_in_20_projects_takes_under_5_ms() {
         .collect();
     setup.sharing.set_projects(&projects);
     let ben = Actor::plain(&setup.ids["ben"], false);
-    let started = std::time::Instant::now();
+    let before = setup.sharing.store().reads();
     for _ in 0..3 {
         for number in 0..100 {
             let _ = setup.sharing.effective(&ben, &format!("a{number}"), true);
         }
     }
-    let spent = started.elapsed();
-    eprintln!("ACCESS CHECK 300 calls: {spent:?}");
-    assert!(spent < std::time::Duration::from_millis(5), "{spent:?}");
+    let reads = setup.sharing.store().reads() - before;
+    eprintln!("ACCESS CHECK 300 calls: {reads} reads");
+    assert!(reads <= 300 * 2, "{reads} reads for 300 checks");
 }

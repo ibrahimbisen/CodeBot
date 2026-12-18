@@ -573,10 +573,16 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
         return Ok(Gated::default());
     }
     let row = rules().route(request.method, request.path).filter(|_| view.sharing_capability);
-    if closed_for_limited(request.path) && rules().route(request.method, request.path).is_none() {
-        return Err(closed());
-    }
     let body = body_of(request).map_err(|_| closed())?;
+    if closed_for_limited(request.path) && rules().route(request.method, request.path).is_none() {
+        // Judged by the agent that the route names. A route that names none, or a scoped one, is closed; an agent that the
+        // member has in full is not touched by the picks on another agent.
+        let path_agent = request.path.strip_prefix("/v1/agents/").and_then(|rest| rest.split('/').next()).map(str::to_string);
+        return match named_agents(request, path_agent, &body).one() {
+            Ok(Some(agent)) if !view.scoped.contains_key(&agent) => Ok(Gated::default()),
+            _ => Err(closed()),
+        };
+    }
     let Some((row, path_agent)) = row else {
         if names_scoped_agent(&body, &view.scoped, &mut 0)? {
             return Err(agent_closed());
