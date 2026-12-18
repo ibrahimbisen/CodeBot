@@ -63,6 +63,19 @@ describe("the place where a dragged chat lands", () => {
     expect(sidebarDropTargetAt(world("a"), at(305))).toEqual({ kind: "section", sectionId: "f" });
     expect(sidebarDropTargetAt(world("a"), at(350))).toEqual({ kind: "section", sectionId: "empty" });
   });
+  it("changes nothing when a chat is dropped at its own place in the same folder", () => {
+    expect(sidebarDropTargetAt(world("d"), at(305))).toBeNull();
+    expect(sidebarDropTargetAt(world("d"), at(260))).toBeNull();
+    expect(sidebarDropTargetAt(world("b"), at(105))).toBeNull();
+    expect(sidebarDropTargetAt(world("c"), at(305))).toEqual({ kind: "section", sectionId: "f" });
+    expect(sidebarDropTargetAt(world("a"), at(2))).toBeNull();
+  });
+  it("lands first above the first row of a folder", () => {
+    expect(sidebarDropTargetAt(world("a"), at(172))).toEqual({
+      kind: "chat",
+      target: { chatId: "c", placement: "before", sectionId: "f" },
+    });
+  });
   it("does not move a chat that is dropped on its own row", () => {
     expect(sidebarDropTargetAt(world("c"), at(220))).toBeNull();
   });

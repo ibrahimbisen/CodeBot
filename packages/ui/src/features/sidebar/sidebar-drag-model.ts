@@ -314,16 +314,18 @@ export function sidebarDropTargetAt(world: SidebarDragWorld, point: SidebarDragP
     const target = targetChatAt(world, sourceId, chat.chatId, point.clientY);
     if (target) return { kind: "chat", target };
   }
+  const inSection = [...world.chatSlots.values()]
+    .filter((slot) => slot.sectionId === section.sectionId)
+    .sort((left, right) => left.top - right.top);
+  const others = inSection.filter((slot) => slot.chatId !== sourceId);
   const band = sectionHeaderBand(section, world.sectionScrollDelta);
-  if (band && point.clientY >= band.top && point.clientY <= band.bottom) {
-    let first: ChatDragSlot | null = null;
-    for (const slot of world.chatSlots.values()) {
-      if (slot.sectionId !== section.sectionId || slot.chatId === sourceId) continue;
-      if (!first || slot.top < first.top) first = slot;
-    }
-    if (first)
-      return { kind: "chat", target: { chatId: first.chatId, placement: "before", sectionId: section.sectionId } };
+  const first = others[0];
+  const aboveRows = inSection.length > 0 && point.clientY < (inSection[0]?.top ?? 0) - world.chatScrollDelta;
+  const onHeader = band !== null && point.clientY >= band.top && point.clientY <= band.bottom;
+  if ((onHeader || aboveRows) && first) {
+    return { kind: "chat", target: { chatId: first.chatId, placement: "before", sectionId: section.sectionId } };
   }
+  if (inSection.at(-1)?.chatId === sourceId) return null;
   return { kind: "section", sectionId: section.sectionId };
 }
 

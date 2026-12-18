@@ -56,6 +56,7 @@ import { archivedChannelIds, replaceArchivedChannels, setChannelArchived } from 
 import { chatPlacementKey, mergeChatPlacements, withChatPlacement } from "./chat-project-placement";
 import { DevWorktreeLabel } from "./DevWorktreeLabel";
 import { onPlacementsChanged } from "./placement-events";
+import { planProjectDrop } from "./project-chat-drop";
 import {
   folderPlacementKey,
   mergeProjectFolders,
@@ -332,38 +333,28 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const projectAgentAddSupported = () =>
     serverRoleCanAdminister(activeServer()) &&
     (activeServer()?.kind === "local" || activeServerSupportsCapability(PROJECT_AGENT_PLACEMENT_CAPABILITY));
-  const projectDrop = (action: SidebarLayoutAction): { projectId: string; agentId: string } | null => {
-    if ((action.type !== "assign" && action.type !== "move-agent") || !action.sectionId) return null;
-    const projectId = projectSectionIds().has(action.sectionId) ? projectIdOfSection(action.sectionId) : null;
-    return projectId ? { projectId, agentId: action.agentId } : null;
-  };
   const mutateLayout = (action: SidebarLayoutAction): Promise<void> => {
     const ids = projectSectionIds();
-    const drop = projectDrop(action);
+    const drop = planProjectDrop(action, {
+      projects: projects.visibleProjects(),
+      agentIds: new Set(agentList().map((agent) => agent.id)),
+      channelIds: new Set(channels.state.channels.map((channel) => channel.id)),
+      canAddAgents: projectAgentAddSupported(),
+    });
     if (drop) {
-      const target = projects.visibleProjects().find((project) => project.id === drop.projectId);
-      const known = agentList().some((agent) => agent.id === drop.agentId);
-      const place = {
-        projectSectionId: projectSectionId(drop.projectId),
-        beforeChatId: action.type === "move-agent" ? action.beforeAgentId : null,
-      };
-      if (target && channels.state.channels.some((channel) => channel.id === drop.agentId)) {
-        placeChat(drop.agentId, place);
-        return Promise.resolve();
-      }
-      if (target?.agentIds.includes(drop.agentId)) {
-        placeChat(drop.agentId, place);
-        return Promise.resolve();
-      }
-      if (!target || !known) {
+      if (drop.kind === "gone") {
         actionToast.warning(t("project.drop.gone"));
         return Promise.resolve();
       }
-      if (!projectAgentAddSupported()) {
-        actionToast.warning(t("project.drop.notAllowed", { project: target.name }));
+      if (drop.kind === "notAllowed") {
+        actionToast.warning(t("project.drop.notAllowed", { project: drop.project }));
         return Promise.resolve();
       }
-      return projects.addAgent(drop.projectId, drop.agentId).then(() => placeChat(drop.agentId, place));
+      if (drop.addToProjectId === null) {
+        placeChat(drop.chatId, drop.place);
+        return Promise.resolve();
+      }
+      return projects.addAgent(drop.addToProjectId, drop.chatId).then(() => placeChat(drop.chatId, drop.place));
     }
     if (action.type === "rename" && ids.has(action.sectionId)) {
       const projectId = projectIdOfSection(action.sectionId);

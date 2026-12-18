@@ -21,9 +21,26 @@ export function withChatPlacement(
   chatId: string,
   place: { projectSectionId: string; beforeChatId: string | null } | null,
 ): ProjectFolderPlacements {
-  const next = { ...placements };
-  if (place) next[chatPlacementKey(chatId)] = { parentId: place.projectSectionId, beforeSectionId: place.beforeChatId };
-  else delete next[chatPlacementKey(chatId)];
+  const next: ProjectFolderPlacements = { ...placements };
+  const key = chatPlacementKey(chatId);
+  const old = next[key];
+  for (const [otherKey, other] of Object.entries(next)) {
+    if (otherKey === key || chatPlacementChatId(otherKey) === null) continue;
+    if (old && other.beforeSectionId === chatId && other.parentId === old.parentId) {
+      next[otherKey] = { parentId: other.parentId, beforeSectionId: old.beforeSectionId };
+    }
+  }
+  if (!place) {
+    delete next[key];
+    return next;
+  }
+  for (const [otherKey, other] of Object.entries(next)) {
+    if (otherKey === key || chatPlacementChatId(otherKey) === null) continue;
+    if (other.parentId === place.projectSectionId && other.beforeSectionId === place.beforeChatId) {
+      next[otherKey] = { parentId: other.parentId, beforeSectionId: chatId };
+    }
+  }
+  next[key] = { parentId: place.projectSectionId, beforeSectionId: place.beforeChatId };
   return next;
 }
 
