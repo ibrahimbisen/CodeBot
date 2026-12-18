@@ -275,6 +275,16 @@ the report); with an `all` share everything works end to end on the TS host.
 
 ---
 
+**Result (WO-2A-1, TS host, 2026-12-17):** built in `feature/project-sharing`. Differences from the plan, and what is left:
+
+- The wire input of `sharing/get` and `sharing/leave` is `{ projectId }` (as `02-contracts.md` §3 says). The older project routes send the id alone. The host reads both.
+- `ProjectOperations` got `chatRefs(projectId)` and an optional `readable` filter on `listChats` and `searchChats` (the service filters before it pages; no new SQL, because the Rust SQL catalogue `db:projects.q` has fixed op names). The plan did not name them.
+- `ProjectSharingHost` (stateful: index, scope, chat page, audit, events) is in `project-share-access.ts`; the plan listed only the pure part there.
+- `HostService` got one pass-through option (`projectShares`) and calls `removeMember` of the share store in `#forgetMemberRoles`.
+- Tests that open `node:sqlite` need Node 24 or newer (`/opt/homebrew/bin/node` is 26 on this Mac; the nvm Node is 20).
+- `bun run test:team-legacy-clients` fails at step "v1 agents: the released `bot` vocabulary" on the branch base too (checked with the old `team-api-server.ts`); it is not caused by this work.
+- Not done in WO-2A-1: step 0 (T-SESSION), the T-CASES run through the real routes (1152 rows), `scripts/project-sharing-e2e.ts` as a separate script (the share flow is in `scripts/projects-e2e.ts` and in `route-projects-sharing.test.ts`), the script names in `package.json` and `ci-e2e-suites.ts`.
+
 ## WO-2B-1. Rust host: store, level, project routes
 
 **Rows**: CP-003, 004, 013 (level part), 015, 018, 019, 025, 028, 030, 031, 033 to 061, 063, 140, 141, 162, 163, 168, 210.

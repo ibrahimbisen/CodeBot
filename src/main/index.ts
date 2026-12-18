@@ -871,6 +871,7 @@ function registerIpcHandlers({
   workflowGitHub,
   crm,
   projects,
+  projectSharing,
   routineResults,
   velm,
 }: ApplicationServices): void {
@@ -1091,6 +1092,7 @@ function registerIpcHandlers({
       ...crmIpcHandlers({ crm, remoteServers }),
       ...projectIpcHandlers({
         projects,
+        projectSharing,
         remoteServers,
         sender: () => host.conversationSender(),
         getMainWindow: getDialogParent,

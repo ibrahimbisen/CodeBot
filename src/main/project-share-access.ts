@@ -11,6 +11,7 @@ import {
   type ProjectShareLevel,
   type ProjectSharing,
   type ProjectSharingExposure,
+  type ProjectSharingOperations,
   type ProjectSummary,
   type ServerAuditChange,
   type ServerAuditName,
@@ -749,4 +750,31 @@ function decodeOffset(cursor: string): number {
       return parsed.offset;
   } catch {}
   throw new ProjectSharingError(400, "error.project.cursorInvalid");
+}
+
+/** Project sharing for the person at the host computer. That person acts as the server owner. */
+export class LocalProjectSharing implements ProjectSharingOperations {
+  readonly #host: ProjectSharingHost;
+  readonly #actor: () => SharingActor;
+
+  constructor(host: ProjectSharingHost, actor: () => SharingActor) {
+    this.#host = host;
+    this.#actor = actor;
+  }
+
+  getSharing(projectId: string): Promise<ProjectSharing> {
+    return Promise.resolve().then(() => this.#host.getSharing(this.#actor(), projectId));
+  }
+
+  setSharing(input: SetProjectSharingInput): Promise<ProjectSharing> {
+    return this.#host.setSharing(this.#actor(), input);
+  }
+
+  listShareChats(input: ListProjectShareChatsInput): Promise<ProjectShareChatsPage> {
+    return Promise.resolve().then(() => this.#host.listShareChats(this.#actor(), input));
+  }
+
+  leave(projectId: string): Promise<void> {
+    return this.#host.leave(this.#actor(), projectId);
+  }
 }

@@ -16,7 +16,7 @@ import type {
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProjectChatReadable, ProjectOperations } from "../../backend/projects/project-operations";
-import { ProjectSharingHost } from "../project-share-access";
+import { LocalProjectSharing, ProjectSharingHost } from "../project-share-access";
 import { ProjectShareStore } from "../project-share-store";
 import { HttpError } from "./http-error";
 import type { TeamApiRequestContext } from "./request-context";
@@ -459,6 +459,25 @@ describe("project sharing routes", () => {
     expect(rows[0]?.origin).toBe("main");
     expect(field(page.body, "total")).toBe(5);
     expect((await call("pown", "/v1/projects/sharing/chats", { projectId: "p1", cursor: "!!" })).status).toBe(400);
+  });
+
+  it("lets the person at the host share a project as the server owner", async () => {
+    const local = new LocalProjectSharing(current.host, () => ({ id: "own", role: "owner" }));
+    const before = await local.getSharing("p1");
+    const saved = await local.setSharing({
+      projectId: "p1",
+      revision: before.revision,
+      everyone: null,
+      members: [{ memberId: "b", level: "view", chats: { all: true } }],
+    });
+    expect(saved.revision).toBe(1);
+    expect((await local.listShareChats({ projectId: "p1" })).total).toBe(5);
+    await local.leave("p1").then(
+      () => {
+        throw new Error("The owner has no entry to leave.");
+      },
+      (error: Error) => expect(error.message).toContain("cannot leave"),
+    );
   });
 
   it("opens the file tree by project level", async () => {

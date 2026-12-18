@@ -19,6 +19,7 @@ import type {
   CentralAuthUser,
   ComputerUseState,
   HostVoiceModelChange,
+  ProjectSharingOperations,
   ProviderRuntimeSnapshot,
   SpeechModelStatus,
   VoiceModelStatus,
@@ -436,7 +437,7 @@ import {
   type ProjectScaffoldControl,
   projectScaffoldControl,
 } from "./project-scaffold-preference-store";
-import { ProjectSharingHost } from "./project-share-access";
+import { LocalProjectSharing, ProjectSharingHost } from "./project-share-access";
 import { PROJECT_SHARES_FILE, ProjectShareStore } from "./project-share-store";
 import { PromptCacheTtlPreferenceStore } from "./prompt-cache-ttl-preference-store";
 import { ProviderAccountsHost } from "./provider-accounts-host";
@@ -769,6 +770,7 @@ export interface ApplicationServices {
   workflowGitHub: WorkflowGitHubDirectory;
   crm: CrmHandle;
   projects: ProjectOperations;
+  projectSharing: ProjectSharingOperations;
   routineResults: RoutineResultsHandle;
   velm: RustVelmForApp;
   providerRuntimes: ProviderRuntimeManager;
@@ -4696,6 +4698,10 @@ export async function createApplicationServices({
     workflowGitHub,
     crm,
     projects,
+    projectSharing: new LocalProjectSharing(
+      projectShares,
+      () => teamStore.listMembers().find((member) => member.role === "owner") ?? { id: "local-owner", role: "owner" },
+    ),
     routineResults: routineResultRuntime,
     velm,
     providerRuntimes,
