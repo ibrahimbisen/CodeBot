@@ -3,7 +3,7 @@ import { CHANNEL_BROWSER_CAPABILITY } from "@codebot/contracts/team-protocol/cha
 import { CHANNEL_FOLDERS_CAPABILITY } from "@codebot/contracts/team-protocol/channel-folders-v1";
 import { CHANNEL_ISOLATION_CAPABILITY } from "@codebot/contracts/team-protocol/channel-isolation-v1";
 import { CHANNEL_PICTURE_CAPABILITY } from "@codebot/contracts/team-protocol/channel-picture-v1";
-import { CHAT_EMAIL_INVITES_CAPABILITY } from "@codebot/contracts/team-protocol/chat-email-invites-v1";
+import { CHAT_GUESTS_CAPABILITY } from "@codebot/contracts/team-protocol/chat-guests-v1";
 import { CHAT_HISTORY_CAPABILITY } from "@codebot/contracts/team-protocol/chat-history-v1";
 import { GROUP_CHAT_CAPABILITY } from "@codebot/contracts/team-protocol/group-chat-v1";
 import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
@@ -102,7 +102,8 @@ export function ChannelsProvider(props: ParentProps) {
         : null;
     },
     groupChatSupported: () => activeServerSupportsCapability(GROUP_CHAT_CAPABILITY),
-    emailInvitesSupported: () => activeServerSupportsCapability(CHAT_EMAIL_INVITES_CAPABILITY),
+    guestsReady: () => activeServerSupportsCapability(CHAT_GUESTS_CAPABILITY),
+    hostName: () => activeServer()?.name ?? "",
     selfMemberId: readerMemberId,
     canManagePeople: () => serverRoleCanAdminister(activeServer()),
     beforeOpen: () => {

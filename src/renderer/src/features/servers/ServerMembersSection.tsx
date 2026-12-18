@@ -51,6 +51,7 @@ import { desktopAnalytics } from "../../analytics";
 import type { KnownPerson } from "../people/known-people";
 import { PersonSuggestionList } from "../people/PersonSuggestionList";
 import { createShareLink, ShareLinkChoices, ShareLinkToggle } from "../people/ShareLinkButtons";
+import { ServerGuestsSection } from "./ServerGuestsSection";
 import { ServerInvitesEmpty } from "./ServerInvitesEmpty";
 import type { ServerRolesSection } from "./ServerRolesSection";
 import { serverRoleCanAdminister } from "./server-capabilities";
@@ -399,6 +400,7 @@ export function createServerMembersSection(
             </ItemGroup>
           </SettingsSection>
         </Show>
+        <ServerGuestsSection host={host} />
         <Show when={canManage() && inactiveLegacyMembers().length > 0}>
           <SettingsSection
             title={t("server.members.inactiveTitle")}

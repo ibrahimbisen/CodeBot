@@ -552,6 +552,10 @@
   font-weight: var(--codebot-weight-medium);
   line-height: var(--codebot-leading-sm);
 }
+.group-guest-agents {
+  padding-inline: var(--channel-dialog-inset);
+  padding-block: var(--codebot-space-2);
+}
 .group-section-note {
   padding-inline: var(--channel-dialog-inset);
 }

@@ -16,7 +16,12 @@ export function createGroupChatView(env: GroupChatViewEnvironment) {
   const [askAgents, setAskAgents] = createSignal(false);
   const self = () => channels.selfMemberId();
   const isGroup = () => channels.groupChatSupported() && (env.page()?.channel.people?.length ?? 0) > 0;
-  const known = createMemo(() => new Map(channels.people().map((person) => [person.memberId, person])));
+  const known = createMemo(
+    () =>
+      new Map(
+        [...channels.people(), ...channels.invites.guests(env.channelId)].map((person) => [person.memberId, person]),
+      ),
+  );
   const nameOf = (memberId: string): string => {
     if (memberId === self()) return t("channel.group.you");
     const listed = known().get(memberId)?.name;

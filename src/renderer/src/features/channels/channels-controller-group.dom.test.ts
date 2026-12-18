@@ -1,7 +1,7 @@
 import type {
+  ChannelGuests,
+  ChannelGuestsInput,
   ChannelInvite,
-  ChannelInvites,
-  ChannelInvitesInput,
   ChannelPage,
   ChannelSummary,
 } from "@codebot/contracts/ipc";
@@ -40,7 +40,7 @@ async function settle() {
   }
 }
 
-function harness(options: { admin?: boolean; emailInvites?: boolean } = {}) {
+function harness(options: { admin?: boolean; guestsReady?: boolean } = {}) {
   let open: ChannelInvite[] = [];
   let listed: ChannelSummary[] = [summary("chat-1", true)];
   const listeners = new Set<(event: GroupChatEvent) => void>();
@@ -49,7 +49,7 @@ function harness(options: { admin?: boolean; emailInvites?: boolean } = {}) {
     revision: revision + 1,
   }));
   const setTyping = vi.fn(async () => undefined);
-  const invites = vi.fn(async (input: ChannelInvitesInput): Promise<ChannelInvites> => {
+  const invites = vi.fn(async (input: ChannelGuestsInput): Promise<ChannelGuests> => {
     if (input.action === "invite" && input.email === "bad@example.test") throw new Error("No.");
     if (input.action === "invite")
       open = [
@@ -63,14 +63,14 @@ function harness(options: { admin?: boolean; emailInvites?: boolean } = {}) {
         },
       ];
     else if (input.action === "cancel") open = [];
-    else open = open.map(({ inviteUrl: _link, ...invite }) => invite);
-    return { invites: open };
+    else if (input.action === "list") open = open.map(({ inviteUrl: _link, ...invite }) => invite);
+    return { invites: open, guests: [], mayAskAgents: false, canManage: true, canSetAgents: false };
   });
   const groupChat: GroupChatApi = {
     listPeople: async () => [{ memberId: "alice", name: "Alice" }],
     setPeople,
     setTyping,
-    invites,
+    guests: invites,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -110,7 +110,7 @@ function harness(options: { admin?: boolean; emailInvites?: boolean } = {}) {
       groupChatSupported: () => true,
       selfMemberId: () => "me",
       canManagePeople: () => options.admin !== false,
-      emailInvitesSupported: () => options.emailInvites !== false,
+      guestsReady: () => options.guestsReady !== false,
       beforeOpen: () => {},
       canMarkRead: () => false,
     });
@@ -150,15 +150,23 @@ describe("group chat in the channels controller", () => {
     dispose();
   });
 
-  it("asks for no invitation list for a plain member or an older server", async () => {
-    for (const options of [{ admin: false }, { emailInvites: false }]) {
-      const { controller, dispose, invites } = harness(options);
-      await settle();
-      expect(controller.invites.supported()).toBe(false);
-      expect((await controller.invites.load("chat-1")).ok).toBe(false);
-      expect(invites).not.toHaveBeenCalled();
-      dispose();
-    }
+  it("asks for no invitation list for a plain member", async () => {
+    const { controller, dispose, invites } = harness({ admin: false });
+    await settle();
+    expect(controller.invites.supported()).toBe(false);
+    expect((await controller.invites.load("chat-1")).ok).toBe(false);
+    expect(invites).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("shows the invite control but sends nothing to a host that is too old", async () => {
+    const { controller, dispose, invites } = harness({ guestsReady: false });
+    await settle();
+    expect(controller.invites.supported()).toBe(true);
+    const failed = await controller.invites.add("chat-1", ["zoe@example.test"], false);
+    expect(failed[0]?.message).toContain("Update CodeBot");
+    expect(invites).not.toHaveBeenCalled();
+    dispose();
   });
 
   it("loads the server people once the capability is on", async () => {

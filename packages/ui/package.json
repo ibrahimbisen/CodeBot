@@ -112,6 +112,7 @@
     "./features/channels/ChannelLogo": "./src/features/channels/ChannelLogo.tsx",
     "./features/channels/ChannelContextActions": "./src/features/channels/ChannelContextActions.tsx",
     "./features/channels/ChannelFolders": "./src/features/channels/ChannelFolders.tsx",
+    "./features/channels/PersonAvatar": "./src/features/channels/PersonAvatar.tsx",
     "./features/channels/GroupChatParts": "./src/features/channels/GroupChatParts.tsx",
     "./features/channels/ChannelMemberRow": "./src/features/channels/ChannelMemberRow.tsx",
     "./features/channels/ChannelPictureEditor": "./src/features/channels/ChannelPictureEditor.tsx",

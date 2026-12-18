@@ -18,7 +18,6 @@ import { ChannelMemberRow } from "@codebot/ui/features/channels/ChannelMemberRow
 import type { GroupPerson } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
 import { createStore, For, Show, snapshot } from "solid-js";
-import { PublishNotice, useServerPublished } from "../people/PublishNotice";
 import { useKnownPeople } from "../people/use-known-people";
 import { useServerSettings } from "../servers/server-settings";
 import { useServers } from "../servers/servers-context";
@@ -54,7 +53,6 @@ export function ChannelCreateDialog() {
   const peopleShown = () => channels.groupChatSupported();
   const agentList = channels.agents;
   const known = useKnownPeople();
-  const published = useServerPublished();
   const [picked, setPicked] = createStore<{
     people: string[];
     emails: string[];
@@ -89,7 +87,6 @@ export function ChannelCreateDialog() {
       ),
     });
   const ready = () =>
-    (picked.emails.length === 0 || published()) &&
     canCreateGroupChat({
       people: picked.people.length,
       agents: picked.agents.length,
@@ -199,8 +196,8 @@ export function ChannelCreateDialog() {
                         </Show>
                       }
                     />
-                    <Show when={picked.emails.length > 0}>
-                      <PublishNotice />
+                    <Show when={channels.invites.supported()}>
+                      <p class="group-chat-hint group-section-note">{t("channel.group.guest.onlyThisChat")}</p>
                     </Show>
                   </fieldset>
                 </Show>

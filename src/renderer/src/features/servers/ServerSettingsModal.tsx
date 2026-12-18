@@ -83,6 +83,7 @@ import { type CompanySignInCalls, createServerCompanySignInSection } from "./Ser
 import { ServerCrmSetting } from "./ServerCrmSetting";
 import { ServerDesktopPanel } from "./ServerDesktopPanel";
 import { createServerGeneralSection } from "./ServerGeneralSection";
+import type { ServerGuestsOptions } from "./ServerGuestsSection";
 import {
   type HermesFolderPlace,
   type ServerImportDetail,
@@ -163,6 +164,7 @@ export interface ServerSettingsModalProps {
   hostDefaultProvider?: HostDefaultProviderOptions | undefined;
   agentAccess?: ServerAgentAccessOptions | undefined;
   serverAudit?: ServerAuditOptions | undefined;
+  serverGuests?: ServerGuestsOptions | undefined;
   agentDefaults?: ServerAgentDefaultsOptions | undefined;
   routineFeed?: ServerRoutineFeedOptions | undefined;
   browserProfiles?: ServerBrowserProfilesOptions | undefined;

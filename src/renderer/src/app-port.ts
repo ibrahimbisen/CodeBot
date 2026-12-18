@@ -33,6 +33,8 @@ export interface AppPort {
     | "searchConversationFiles"
     | "listRoutines"
     | "listAgents"
+    | "serverGuests"
+    | "channelGuests"
     | "onScopedEvent"
   >;
   agentTemplates: Pick<CodeBotDesktopApi["agentTemplates"], "onOpenLink" | "takePendingLink">;

@@ -65,7 +65,8 @@ export interface ChannelsEnvironment {
   contextActionsSupported: () => boolean;
   foldersMode: () => ChannelFoldersMode | null;
   groupChatSupported?: () => boolean;
-  emailInvitesSupported?: () => boolean;
+  guestsReady?: () => boolean;
+  hostName?: () => string;
   selfMemberId?: () => string | null;
   canManagePeople?: () => boolean;
   beforeOpen: () => void;
@@ -526,9 +527,11 @@ export function createChannelsController(env: ChannelsEnvironment) {
   }
   const canManagePeople = () => groupChat() !== undefined && (env.canManagePeople?.() ?? false);
   const invites = createChannelInvites({
-    api: () => (canManagePeople() && env.emailInvitesSupported?.() ? groupChat() : undefined),
+    api: () => (canManagePeople() ? groupChat() : undefined),
     current: () => !disposed,
     scopeKey: env.scopeKey,
+    hostReady: () => env.guestsReady?.() ?? true,
+    hostName: () => env.hostName?.() ?? "",
   });
   async function loadPeople(): Promise<void> {
     const api = groupChat();

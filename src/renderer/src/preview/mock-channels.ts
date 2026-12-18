@@ -86,6 +86,9 @@ export interface MockChannelSeed {
   channel: Channel;
   messages: ChannelMessage[];
   unreadCount?: number;
+  guests?: ChatGuest[];
+  invites?: ChannelInvite[];
+  mayAskAgents?: boolean;
 }
 
 export function createMockChannels(
@@ -104,9 +107,13 @@ export function createMockChannels(
   const memories = new Map<string, ChannelMemory[]>();
   const routines = new Map<string, ChannelRoutine[]>();
   const routineRuns = new Map<string, ChannelRoutineRun[]>();
-  const invites = new Map<string, ChannelInvite[]>();
-  const guests = new Map<string, ChatGuest[]>();
-  const askAgents = new Set<string>();
+  const invites = new Map<string, ChannelInvite[]>(
+    seeds.flatMap((seed) => (seed.invites ? [[seed.channel.id, structuredClone(seed.invites)] as const] : [])),
+  );
+  const guests = new Map<string, ChatGuest[]>(
+    seeds.flatMap((seed) => (seed.guests ? [[seed.channel.id, structuredClone(seed.guests)] as const] : [])),
+  );
+  const askAgents = new Set<string>(seeds.flatMap((seed) => (seed.mayAskAgents ? [seed.channel.id] : [])));
   const promoted = new Set<string>();
   const changed = (channelId: string, revision: number) => emit({ type: "channels-changed", channelId, revision });
   const requireChannel = (id: string) => {

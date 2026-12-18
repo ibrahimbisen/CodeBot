@@ -1,4 +1,4 @@
-import type { ChannelInvite, ChannelInvitesInput } from "@codebot/contracts/ipc";
+import type { ChannelGuests, ChannelGuestsInput, ChannelInvite, ChatGuest } from "@codebot/contracts/ipc";
 import { currentText } from "@codebot/ui/text";
 import { createStore } from "solid-js";
 import type { GroupChatApi } from "./group-chat-port";
@@ -8,34 +8,62 @@ export interface FailedInvite {
   message: string;
 }
 
+export interface GuestAccess {
+  mayAskAgents: boolean;
+  canManage: boolean;
+  canSetAgents: boolean;
+}
+
 interface ChannelInvitesState {
   lists: Record<string, ChannelInvite[]>;
   links: Record<string, string>;
+  guests: Record<string, ChatGuest[]>;
+  access: Record<string, GuestAccess>;
   shared: { channelId: string; failed: FailedInvite[] } | null;
 }
 
-type InviteResult = { ok: true } | { ok: false; message: string };
+type InviteResult = { ok: true; answer?: ChannelGuests } | { ok: false; message: string };
+
+const DEFAULT_ACCESS: GuestAccess = { mayAskAgents: false, canManage: true, canSetAgents: false };
 
 export function createChannelInvites(env: {
   api: () => GroupChatApi | undefined;
   current: () => boolean;
   scopeKey: () => string;
+  hostReady: () => boolean;
+  hostName: () => string;
 }) {
-  const [state, setState] = createStore<ChannelInvitesState>({ lists: {}, links: {}, shared: null });
+  const [state, setState] = createStore<ChannelInvitesState>({
+    lists: {},
+    links: {},
+    guests: {},
+    access: {},
+    shared: null,
+  });
 
-  async function call(input: ChannelInvitesInput): Promise<InviteResult> {
-    const fallback = currentText().t("channel.group.invite.failed");
+  async function call(input: ChannelGuestsInput): Promise<InviteResult> {
+    const text = currentText();
+    const fallback = text.t("channel.group.invite.failed");
     const api = env.api();
     if (!api) return { ok: false, message: fallback };
+    if (!env.hostReady()) {
+      return { ok: false, message: text.t("error.chat.guestHostUpdate", { computer: env.hostName() }) };
+    }
     const account = env.scopeKey();
     try {
-      const { invites } = await api.invites(input);
-      if (!env.current() || account !== env.scopeKey()) return { ok: true };
+      const answer = await api.guests(input);
+      if (!env.current() || account !== env.scopeKey()) return { ok: true, answer };
       setState((draft) => {
-        draft.lists[input.channelId] = invites.map(({ inviteUrl: _link, ...invite }) => invite);
-        for (const invite of invites) if (invite.inviteUrl) draft.links[invite.inviteId] = invite.inviteUrl;
+        draft.lists[input.channelId] = answer.invites.map(({ inviteUrl: _link, ...invite }) => invite);
+        draft.guests[input.channelId] = answer.guests;
+        draft.access[input.channelId] = {
+          mayAskAgents: answer.mayAskAgents,
+          canManage: answer.canManage,
+          canSetAgents: answer.canSetAgents,
+        };
+        for (const invite of answer.invites) if (invite.inviteUrl) draft.links[invite.inviteId] = invite.inviteUrl;
       });
-      return { ok: true };
+      return { ok: true, answer };
     } catch (error) {
       return { ok: false, message: currentText().errorDetails(error, fallback).message };
     }
@@ -53,6 +81,10 @@ export function createChannelInvites(env: {
   return {
     supported: () => env.api() !== undefined,
     list: (channelId: string): readonly ChannelInvite[] => state.lists[channelId] ?? [],
+    guests: (channelId: string): readonly ChatGuest[] => state.guests[channelId] ?? [],
+    access: (channelId: string): GuestAccess => state.access[channelId] ?? DEFAULT_ACCESS,
+    setAgents: (channelId: string, mayAskAgents: boolean) => call({ channelId, action: "set-agents", mayAskAgents }),
+    removeGuest: (channelId: string, memberId: string) => call({ channelId, action: "remove", memberId }),
     link: (inviteId: string): string | null => state.links[inviteId] ?? null,
     shared: () => state.shared,
     load: (channelId: string) => call({ channelId, action: "list" }),

@@ -1,5 +1,6 @@
 import { type CentralAuthUser, LOCAL_SERVER_ID, LOCAL_SERVER_LIMIT, type ServerSummary } from "@codebot/contracts/ipc";
 import { BROWSER_PROFILES_CAPABILITY } from "@codebot/contracts/team-protocol/browser-profiles-v1";
+import { CHAT_GUESTS_CAPABILITY } from "@codebot/contracts/team-protocol/chat-guests-v1";
 import { OWNER_TRANSFER_CAPABILITY } from "@codebot/contracts/team-protocol/owner-transfer-v1";
 import { PROVIDER_DETECTION_CAPABILITY } from "@codebot/contracts/team-protocol/provider-detection-v1";
 import { VAULT_IMPORT_CAPABILITY } from "@codebot/contracts/team-protocol/vault-import-v1";
@@ -776,6 +777,14 @@ function ServerSettings() {
           hostDefaultProvider={{}}
           agentAccess={{ listAgents: () => appPort().agent.listAgents(server().id) }}
           serverAudit={{ listAgents: () => appPort().agent.listAgents(server().id) }}
+          serverGuests={
+            serverSupportsCapability(server(), CHAT_GUESTS_CAPABILITY)
+              ? {
+                  list: () => appPort().agent.serverGuests(server().id),
+                  act: (input) => appPort().agent.channelGuests(input, server().id),
+                }
+              : undefined
+          }
           agentDefaults={{ listAgents: () => appPort().agent.listAgents(server().id) }}
           initialSection={serverSettingsSection()}
           initialSectionRequest={serverSettingsOpenRequest()}

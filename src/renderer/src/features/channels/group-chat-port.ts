@@ -1,6 +1,6 @@
 import type {
-  ChannelInvites,
-  ChannelInvitesInput,
+  ChannelGuests,
+  ChannelGuestsInput,
   ChannelTypingInput,
   CodeBotDesktopApi,
   SetChannelPeopleInput,
@@ -15,7 +15,7 @@ export interface GroupChatApi {
   listPeople: () => Promise<TeamPerson[]>;
   setPeople: (input: SetChannelPeopleInput) => Promise<{ channelId: string; revision: number }>;
   setTyping: (input: ChannelTypingInput) => Promise<void>;
-  invites: (input: ChannelInvitesInput) => Promise<ChannelInvites>;
+  guests: (input: ChannelGuestsInput) => Promise<ChannelGuests>;
   subscribe: (listener: (event: GroupChatEvent) => void) => () => void;
 }
 
@@ -24,7 +24,7 @@ export function desktopGroupChat(api: CodeBotDesktopApi, serverId: () => string)
     listPeople: () => api.servers.listPeople(serverId()),
     setPeople: (input) => api.agent.setChannelPeople(input),
     setTyping: (input) => api.agent.channelTyping(input),
-    invites: (input) => api.agent.channelInvites(input),
+    guests: (input) => api.agent.channelGuests(input, serverId()),
     subscribe: (listener) =>
       api.agent.onScopedEvent(({ serverId: source, event }) => {
         if (source !== serverId()) return;
