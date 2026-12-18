@@ -964,8 +964,9 @@ impl PushNotifications {
             if server_level == "nothing" {
                 continue;
             }
+            // "nothing" is the mute of the chat: no push at all, a mention too. "needs-me" is "mentions only".
             let level = match levels.get(channel_id).map(String::as_str) {
-                Some("nothing") => "none",
+                Some("nothing") => continue,
                 Some("needs-me") => "mentions",
                 _ => "all",
             };

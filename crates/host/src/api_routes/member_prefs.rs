@@ -61,6 +61,7 @@ pub async fn route_notification_levels(
     prefs: Option<&Arc<dyn TeamMemberPrefs>>,
     view: &AgentView,
     events: Option<&TeamEvents>,
+    chats: Option<&Arc<dyn super::agents::TeamAgentApi>>,
 ) -> Result<Option<RouteAnswer>, HttpError> {
     let path = request.path;
     if request.method != "POST" || ![LEVELS_READ, LEVELS_SET, LEVELS_SERVER].contains(&path) {
@@ -95,7 +96,8 @@ pub async fn route_notification_levels(
             .ok_or_else(|| HttpError::new(400, REFUSAL))?
             .to_string();
         let level = level_of(&body, REFUSAL)?;
-        if !view.listed.contains(&agent_id) {
+        // The id may also be a chat of people that the member is in: they mute that chat the way they mute an agent.
+        if !view.listed.contains(&agent_id) && !is_own_group_chat(request, chats, &agent_id).await {
             return Err(HttpError::new(404, text("error.team.agentNotFound")));
         }
         prefs.set_level(member_id, &agent_id, level.as_deref()).await.map_err(http)?;
@@ -109,6 +111,14 @@ pub async fn route_notification_levels(
         events(EventTarget::Member { member_id, capability: LEVELS_CAPABILITY }, &event);
     }
     Ok(Some(RouteAnswer::Json(200, snapshot)))
+}
+
+/// The id is a chat of people (with `people`) that the caller is one of the people of.
+async fn is_own_group_chat(request: &RouteRequest<'_>, chats: Option<&Arc<dyn super::agents::TeamAgentApi>>, id: &str) -> bool {
+    let Some(chats) = chats else { return false };
+    let caller = super::agents::Caller::of(request.member);
+    let Ok(channel) = chats.channels("get", json!(id), &caller).await else { return false };
+    !super::channel_people::person_ids(&channel).is_empty() && super::channel_people::reader_since(&channel, &caller.id).is_some()
 }
 
 /// `{ type, ...snapshot }`.

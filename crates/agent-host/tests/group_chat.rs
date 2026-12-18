@@ -315,3 +315,33 @@ async fn point4_set_people_refuses_a_member_that_the_server_does_not_have() {
     // The person at this app is known, also with no account.
     assert!(identity::require_known_people(&host, &json!([{ "memberId": "local", "since": "start" }])).await.is_ok());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_thread_events_of_a_chat_of_people_name_their_people() {
+    let (_folder, host, _log) = new_host().await;
+    chat(&host).await;
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&seen);
+    host.services()
+        .agent_events()
+        .subscribe(move |name, args| {
+            if name == "event" {
+                sink.lock().unwrap().push(args[0].clone());
+            }
+        })
+        .keep();
+    let thread = host.run(|host| async move { store(&host).context("c1", "a1").unwrap().thread_id }).await.unwrap();
+    for event in [
+        json!({ "type": "conversation", "snapshot": { "agentId": "a1", "threadId": thread, "messages": [] } }),
+        json!({ "type": "conversation-delta", "agentId": "a1", "threadId": thread, "delta": "secret" }),
+        json!({ "type": "prompt", "requestId": "r", "agentId": "a1", "threadId": thread, "questions": [] }),
+        json!({ "type": "approval", "approval": { "requestId": "r", "agentId": "a1", "threadId": thread } }),
+        json!({ "type": "conversation-delta", "agentId": "a1", "threadId": "plain-thread", "delta": "open" }),
+    ] {
+        host.emit(event);
+    }
+    let seen = seen.lock().unwrap();
+    let only: Vec<_> = seen.iter().map(|event| event.get("onlyToMembers").cloned()).collect();
+    let people = Some(json!(["pat", "sam"]));
+    assert_eq!(only, vec![people.clone(), people.clone(), people.clone(), people, None]);
+}

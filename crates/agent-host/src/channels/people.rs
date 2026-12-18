@@ -364,3 +364,34 @@ pub async fn set_people(host: &Arc<AgentHost>, actor: Value, channel_id: &str, r
     })
     .await
 }
+
+/// The events of an agent thread that carry its text or its questions. The thread of a chat of people belongs to the
+/// chat, not to everyone who sees the agent.
+const THREAD_TEXT_EVENTS: &[&str] = &["conversation", "conversation-delta", "conversation-page", "turn-progress", "prompt", "approval"];
+
+/// The thread of an agent event that carries thread text (`None` for the other events).
+fn thread_text_event_thread(event: &Value) -> Option<&str> {
+    let kind = event.get("type").and_then(Value::as_str)?;
+    if !THREAD_TEXT_EVENTS.contains(&kind) {
+        return None;
+    }
+    ["/threadId", "/snapshot/threadId", "/approval/threadId", "/page/threadId"].iter().find_map(|path| event.pointer(path)?.as_str())
+}
+
+/// The member ids of the chat of people that an event of an agent thread belongs to, or `None` for any other event.
+/// The Team API and the window of a computer that is not in the chat get nothing of it.
+pub fn event_people(host: &AgentHost, event: &Value) -> Option<Vec<String>> {
+    let thread = thread_text_event_thread(event)?;
+    let store = store(host);
+    let channel = store.channel(&store.channel_for_thread(thread).ok().flatten()?).ok()?;
+    is_people_chat(&channel).then(|| person_ids(&channel))
+}
+
+/// The person at this app may see an event of a chat of `people`, as far as the app knows without an account lookup:
+/// the owner of the server, a signed-out person, and a person with no team member (`local-user:<accountId>`).
+pub fn local_may_see(host: &AgentHost, people: &[String]) -> bool {
+    let owner = host.owner_member_id();
+    people.iter().any(|id| id == SIGNED_OUT || id.starts_with("local-user:") || owner.as_deref() == Some(id.as_str()))
+}
+
+const SIGNED_OUT: &str = crate::identity::SIGNED_OUT_CHANNEL_MEMBER_ID;

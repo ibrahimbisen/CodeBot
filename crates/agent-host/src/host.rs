@@ -768,12 +768,24 @@ impl AgentHost {
         if stages.intercept.iter().any(|intercept| intercept(self, &event)) {
             return false;
         }
+        // The thread of a chat of people belongs to its people: the Team API sends the event only to them (and takes the
+        // list out), and this computer's window gets it only when its person may be in the chat.
+        let chat_people = crate::channels::people::event_people(self, &event);
+        let shared = match &chat_people {
+            Some(people) => {
+                let mut shared = event.clone();
+                shared["onlyToMembers"] = json!(people);
+                shared
+            }
+            None => event.clone(),
+        };
         let args = match member_id {
-            Some(member) => json!([event, member]),
-            None => json!([event]),
+            Some(member) => json!([shared, member]),
+            None => json!([shared]),
         };
         self.config.services.agent_events().publish(SERVICE_EVENT, &args);
         let sent = self.leftover_event_for_local(&event, member_id)
+            && chat_people.as_ref().is_none_or(|people| crate::channels::people::local_may_see(self, people))
             && lock(&self.events).is_some()
             && self.outbox.send(json!({ "serverId": LOCAL_SERVER_ID, "event": event })).is_ok();
         for observer in &stages.after {

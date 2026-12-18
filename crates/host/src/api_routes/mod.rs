@@ -758,7 +758,7 @@ impl RouteServices {
         if let Some(answer) = member_prefs::route_sidebar_folders(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
-        if let Some(answer) = member_prefs::route_notification_levels(request, prefs, view, events).await? {
+        if let Some(answer) = member_prefs::route_notification_levels(request, prefs, view, events, self.chat_agents.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = member_prefs::route_sidebar_pins(request, prefs, view, events).await? {

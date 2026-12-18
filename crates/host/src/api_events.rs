@@ -462,6 +462,22 @@ impl Inner {
             let _ = sender.send((event.clone(), member_id.map(str::to_string)));
             return;
         }
+        // An event of the thread of a chat of people names its people (`onlyToMembers`): nobody else gets it.
+        let only_to: Option<Vec<String>> = event
+            .get("onlyToMembers")
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect());
+        let stripped;
+        let event = if only_to.is_some() {
+            let mut copy = event.clone();
+            if let Some(fields) = copy.as_object_mut() {
+                fields.remove("onlyToMembers");
+            }
+            stripped = copy;
+            &stripped
+        } else {
+            event
+        };
         let conversation =
             matches!(kind, "conversation" | "agent-task-conversation" | "agent-task-conversation-delta");
         let views: std::collections::HashMap<String, Option<Value>> = self
@@ -475,6 +491,9 @@ impl Inner {
             .collect();
         for client in self.events.lock().iter() {
             if !client.sender.is_open() || member_id.is_some_and(|member| member != client.member_id) {
+                continue;
+            }
+            if only_to.as_ref().is_some_and(|people| !people.contains(&client.member_id)) {
                 continue;
             }
             let snapshots = client.capabilities.contains(RUNTIME_SNAPSHOTS);

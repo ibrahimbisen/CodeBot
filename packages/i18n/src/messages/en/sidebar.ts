@@ -112,6 +112,8 @@ export const messages = defineMessages("sidebar", {
   "sidebar.threads.less": "Show less",
   "sidebar.channelMenu.label": "Channel actions",
   "sidebar.channelMenu.edit": "Edit channel",
+  "sidebar.channelMenu.mute": "Mute chat",
+  "sidebar.channelMenu.unmute": "Unmute chat",
   "sidebar.channelMenu.delete": "Delete channel",
   "sidebar.channelMenu.restore": "Restore channel",
   "sidebar.channelMenu.archive": "Archive channel",
