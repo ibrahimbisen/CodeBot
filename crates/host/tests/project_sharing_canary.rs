@@ -291,7 +291,7 @@ impl TeamAppCalls for App {
     }
 }
 
-struct Backend;
+struct Backend(Vec<&'static str>);
 
 impl ProjectSharingBackend for Backend {
     fn chat_refs<'a>(&'a self, _: &'a str) -> Answer<'a, Vec<ChatRef>> {
@@ -303,7 +303,8 @@ impl ProjectSharingBackend for Backend {
             archived: false,
             origin: "user".into(),
         };
-        Box::pin(async move { Ok(vec![row(OPEN_TASK), row(SECRET_TASK)]) })
+        let rows: Vec<ChatRef> = self.0.iter().map(|task| row(task)).collect();
+        Box::pin(async move { Ok(rows) })
     }
     fn read_chats<'a>(&'a self, _: &'a str, _: Value, _: Readable) -> Answer<'a, Value> {
         Box::pin(async { Ok(json!({ "chats": [], "nextCursor": null })) })
@@ -360,12 +361,17 @@ struct Setup {
     ids: HashMap<&'static str, String>,
     chat: Arc<Chat>,
     sharing: Arc<ProjectSharing>,
+    access: Arc<AgentAccessStore>,
     _folder: tempfile::TempDir,
 }
 
-/// The host with the share of Ben: `chat`, only the thread `t-open`.
-async fn setup() -> Setup {
+/// `tasks`: the threads of the project. `file`: `ok`, `damaged` (the share file does not decode) or `noindex` (the host
+/// has not read the project list). `ownerIndex`: the project index is made by the test.
+async fn setup_with(tasks: Vec<&'static str>, file: &str) -> Setup {
     let folder = tempfile::tempdir().expect("a folder");
+    if file == "damaged" {
+        std::fs::write(folder.path().join(codebot_host_admin::project_shares::PROJECT_SHARES_FILE), "{ this is not a share file").expect("write");
+    }
     let (text, tokens, ids) = tokio::task::spawn_blocking(team).await.expect("the team").clone();
     let team_file = folder.path().join("codebot-team-server-v2.json");
     std::fs::write(&team_file, text).expect("write the team file");
@@ -382,16 +388,20 @@ async fn setup() -> Setup {
     let chat = Arc::new(Chat::default());
     let world = Arc::new(World { sharing: Mutex::new(None), store: store.clone() });
     let installed: Arc<Mutex<Option<Arc<ProjectSharing>>>> = Arc::default();
-    let (set_chat, set_world, data, slot) = (Arc::clone(&chat), Arc::clone(&world), folder.path().to_path_buf(), Arc::clone(&installed));
+    let access = Arc::new(AgentAccessStore::new(folder.path()));
+    let (set_chat, set_world, data, slot, set_access) = (Arc::clone(&chat), Arc::clone(&world), folder.path().to_path_buf(), Arc::clone(&installed), Arc::clone(&access));
+    let with_index = file != "noindex";
     api.install_routes(move |routes| {
         let sharing = ProjectSharing::new(
             Arc::new(ProjectShareStore::new(&data)),
-            Arc::new(AgentAccessStore::new(&data)),
+            set_access,
             Arc::new(ServerAuditStore::new(&data)),
             store.clone(),
-            Arc::new(Backend),
+            Arc::new(Backend(tasks)),
         );
-        sharing.set_projects(&[json!({ "id": "p1", "ownerId": null, "agentIds": [AGENT], "archivedAt": null })]);
+        if with_index {
+            sharing.set_projects(&[json!({ "id": "p1", "ownerId": null, "agentIds": [AGENT], "archivedAt": null })]);
+        }
         *set_world.sharing.lock().unwrap() = Some(Arc::clone(&sharing));
         *slot.lock().unwrap() = Some(Arc::clone(&sharing));
         routes.set_project_sharing(sharing);
@@ -401,7 +411,13 @@ async fn setup() -> Setup {
     });
     let port = api.start().await.expect("start").expect("a port");
     let sharing = installed.lock().unwrap().clone().expect("the sharing");
-    let setup = Setup { api, port, tokens, ids, chat, sharing, _folder: folder };
+    let setup = Setup { api, port, tokens, ids, chat, sharing, access, _folder: folder };
+    setup
+}
+
+/// The host with the share of Ben: `chat`, only the thread `t-open`.
+async fn setup() -> Setup {
+    let setup = setup_with(vec![OPEN_TASK, SECRET_TASK], "ok").await;
     setup.share_ben(json!({ "all": false, "main": [], "tasks": [OPEN_TASK] }), "chat").await;
     setup
 }
@@ -1078,4 +1094,226 @@ async fn no_decided_route_gives_a_scoped_member_the_word_of_a_closed_chat() {
     }
     assert!(tried > 1000, "only {tried} calls");
     setup.api.stop().await.expect("stop");
+}
+
+// ----------------------------------------------------------------------------------------------- the shared cases
+
+mod cases {
+    use super::*;
+    use codebot_host_admin::access::Change;
+    use codebot_host_admin::project_shares::{Chats, Entry, Level, RecordView, SetInput, World, WorldProject};
+
+    const FILE: &str = include_str!("../../../scripts/fixtures/project-sharing-cases.json");
+    /// A step that is prime to every size of the input lists, so the sample reaches every value of every input.
+    const STEP: usize = 53;
+    const TASKS: [&str; 4] = ["t1", "t2", "t4", "t5"];
+
+    fn entry(level: &str, chats: &str, own: bool) -> Option<Entry> {
+        let level = match level {
+            "view" => Level::View,
+            "chat" => Level::Chat,
+            _ => Level::Manage,
+        };
+        Some(Entry {
+            level,
+            chats: match (chats, own) {
+                ("all", _) => Chats::all(),
+                ("picked0", _) => Chats::picked(&[], &[]),
+                ("picked", true) => Chats::picked(&["g1"], &["t1"]),
+                _ => Chats::picked(&[], &["t2"]),
+            },
+        })
+    }
+
+    fn own_entry(name: &str) -> Option<Entry> {
+        match name {
+            "none" => None,
+            "view-picked-0" => entry("view", "picked0", true),
+            "chat-picked" => entry("chat", "picked", true),
+            "view-all" => entry("view", "all", true),
+            "chat-all" => entry("chat", "all", true),
+            "manage-all" => entry("manage", "all", true),
+            other => panic!("own entry {other}"),
+        }
+    }
+
+    fn everyone_entry(name: &str) -> Option<Entry> {
+        match name {
+            "none" => None,
+            "view-picked" => entry("view", "picked", false),
+            "chat-picked" => entry("chat", "picked", false),
+            "view-all" => entry("view", "all", false),
+            other => panic!("everyone entry {other}"),
+        }
+    }
+
+    struct Row {
+        n: usize,
+        values: HashMap<String, Value>,
+        code: char,
+    }
+
+    fn rows() -> (Value, Vec<Row>) {
+        let cases: Value = serde_json::from_str(FILE).expect("the case file");
+        let inputs: Vec<(String, Vec<Value>)> = cases["inputs"]
+            .as_array()
+            .expect("inputs")
+            .iter()
+            .map(|input| (input[0].as_str().expect("name").to_owned(), input[1].as_array().expect("values").clone()))
+            .collect();
+        let codes: Vec<char> = cases["codes"].as_str().expect("codes").chars().collect();
+        let mut chosen: Vec<usize> = (0..codes.len()).step_by(STEP).collect();
+        let mut seen: HashMap<char, usize> = HashMap::new();
+        for (n, code) in codes.iter().enumerate() {
+            let count = seen.entry(*code).or_default();
+            if *count < 4 {
+                *count += 1;
+                chosen.push(n);
+            }
+        }
+        chosen.sort_unstable();
+        chosen.dedup();
+        let rows = chosen
+            .into_iter()
+            .map(|n| {
+                let mut values = HashMap::new();
+                let mut rest = n;
+                for (name, list) in inputs.iter().rev() {
+                    values.insert(name.clone(), list[rest % list.len()].clone());
+                    rest /= list.len();
+                }
+                Row { n, values, code: codes[n] }
+            })
+            .collect();
+        (cases, rows)
+    }
+
+    fn hit(status: u16) -> bool {
+        (200..300).contains(&status)
+    }
+
+    /// The rule table (`effective_access`) holds over the real routes: for a sample of the 25920 rows, the host is set to
+    /// the row, a person asks the routes, and what they may read and write is what the row says.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_shared_case_rows_hold_over_the_real_routes() {
+        let (cases, rows) = rows();
+        let mut servers: HashMap<&str, Setup> = HashMap::new();
+        for file in ["ok", "damaged", "noindex"] {
+            servers.insert(file, setup_with(TASKS.to_vec(), file).await);
+        }
+        let (mut failures, mut ran, mut skipped) = (Vec::new(), 0, 0);
+        for row in &rows {
+            let text = |name: &str| row.values[name].as_str().unwrap_or_default().to_owned();
+            let who = text("who");
+            if who == "gone" {
+                skipped += 1;
+                continue;
+            }
+            let setup = &servers[text("file").as_str()];
+            let server_id = setup.sharing.server_id().expect("the server id");
+            let (person, member) = match who.as_str() {
+                "own" => ("olga", "ben"),
+                "adm" => ("dana", "ben"),
+                "powner" => ("cyrus", "cyrus"),
+                _ => ("ben", "ben"),
+            };
+            let member_id = setup.ids[member].clone();
+            let owner = if who == "powner" { json!(member_id) } else { Value::Null };
+            let (agents, archived) = match text("place").as_str() {
+                "outside" => (json!([]), Value::Null),
+                "archived" => (json!([AGENT]), json!("2026-01-01T00:00:00.000Z")),
+                _ => (json!([AGENT]), Value::Null),
+            };
+            if text("file") != "noindex" {
+                setup.sharing.set_projects(&[json!({ "id": "p1", "ownerId": owner, "agentIds": agents, "archivedAt": archived })]);
+            }
+            let store = setup.sharing.store();
+            let world = World {
+                member_ids: [setup.ids["ben"].clone(), setup.ids["cyrus"].clone()].into_iter().collect(),
+                projects: HashMap::from([(
+                    "p1".to_string(),
+                    WorldProject { agent_ids: [AGENT.to_string()].into(), task_ids: TASKS.iter().map(|task| task.to_string()).collect() },
+                )]),
+            };
+            let revision = |store: &codebot_host_admin::project_shares::ProjectShareStore| store.get(&server_id).revision;
+            let _ = store.remove_project(&server_id, "p1");
+            let members: Vec<(String, Entry)> = own_entry(&text("ownEntry")).map(|entry| (member_id.clone(), entry)).into_iter().collect();
+            let input = SetInput {
+                project_id: "p1".into(),
+                revision: revision(store),
+                everyone: everyone_entry(&text("everyoneEntry")),
+                members,
+                hidden_started: None,
+                trust_full_access: Some(true),
+            };
+            // A damaged file is never saved over here: the first save of a host repairs it, and the row is about the damage.
+            if text("file") != "damaged" {
+                let saved = store.set(&server_id, &input, &world, true);
+                assert!(saved.is_ok(), "{}: {saved:?}", row.n);
+            }
+            let started = text("started");
+            if started != "none" && text("file") == "damaged" {
+                skipped += 1;
+                continue;
+            }
+            if started != "none" {
+                let _ = store.add_started(&server_id, "p1", std::slice::from_ref(&member_id), "t4");
+                let has = matches!(store.record(&server_id, "p1"), RecordView::Record(record) if record.started.get(&member_id).is_some());
+                if !has {
+                    skipped += 1;
+                    continue;
+                }
+                if started == "hidden" {
+                    let again = SetInput {
+                        revision: revision(store),
+                        everyone: everyone_entry(&text("everyoneEntry")),
+                        members: own_entry(&text("ownEntry")).map(|entry| (member_id.clone(), entry)).into_iter().collect(),
+                        hidden_started: Some(vec![(member_id.clone(), vec!["t4".to_string()])]),
+                        ..input.clone()
+                    };
+                    store.set(&server_id, &again, &world, true).expect("the hidden mark saves");
+                }
+            }
+            let level = text("agentAccess");
+            let mut everyone = serde_json::Map::new();
+            if level != "none" {
+                everyone.insert(AGENT.to_string(), json!(level));
+            }
+            let change = Change { revision: setup.access.get(&server_id).revision, everyone, roles: Vec::new() };
+            setup.access.set(&server_id, &change, &[AGENT.to_string()], &[AGENT.to_string()]).expect("the agent access saves");
+            let capabilities = if row.values["capability"] == json!(true) { setup.capabilities() } else { setup.old_capabilities() };
+            let answer = &cases["answers"][row.code.to_string()];
+            let (level, scope) = (answer[0].as_str().expect("level"), answer[1].as_str().expect("scope"));
+            let main = answer[2].as_bool().expect("main");
+            let tasks: HashSet<&str> = answer[3].as_array().expect("tasks").iter().filter_map(Value::as_str).collect();
+            let sees = level != "none";
+            let reads_main = sees && (scope == "full" || main);
+            let reads = |task: &str| sees && (scope == "full" || tasks.contains(task));
+            let writes = |task: &str| reads(task) && level != "view";
+            let mut got = Vec::new();
+            let (status, _) = setup.raw(person, "GET", &format!("/v1/agents/{AGENT}/conversation"), None, &capabilities).await;
+            if hit(status) != reads_main {
+                got.push(format!("main {status}"));
+            }
+            for task in TASKS {
+                let (status, _) = setup.raw(person, "POST", "/v1/agent-tasks/read", Some(json!({ "agentId": AGENT, "taskId": task })), &capabilities).await;
+                if hit(status) != reads(task) {
+                    got.push(format!("read {task} {status}"));
+                }
+                let body = json!({ "agentId": AGENT, "taskId": task, "text": "x" });
+                let (status, _) = setup.raw(person, "POST", "/v1/agent-tasks/send", Some(body), &capabilities).await;
+                if hit(status) != writes(task) {
+                    got.push(format!("send {task} {status}"));
+                }
+            }
+            ran += 1;
+            if !got.is_empty() {
+                failures.push(format!("row {n} {who}/{place}/{file} own={own} everyone={everyone} access={access} cap={cap} started={started} expects {level}/{scope}/main={main}/{tasks:?}: {got:?}",
+                    n = row.n, place = text("place"), file = text("file"), own = text("ownEntry"), everyone = text("everyoneEntry"), access = text("agentAccess"), cap = row.values["capability"], got = got));
+            }
+        }
+        eprintln!("T-CASES over the routes: {ran} rows ran, {skipped} skipped, of {} sampled (every {STEP}th row, and the first 4 rows of each answer code)", rows.len());
+        assert!(ran > 200, "ran {ran}");
+        assert!(failures.is_empty(), "{} rows differ:\n{}", failures.len(), failures.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+    }
 }
