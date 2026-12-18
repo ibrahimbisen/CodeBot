@@ -108,6 +108,14 @@ Podman is installed (`CODEBOT_LOCK_CONTAINER=auto`, the default, uses a containe
 `CODEBOT_LOCK_CONTAINER_IMAGE`. If the engine itself runs in the Docker install above, the container
 driver needs access to a Docker or Podman socket of the host. This was not tested.
 
+## Shared projects
+
+An owner or admin shares a project with a member in Project settings, tab **People**: pick the member, the level
+(view, chat or manage) and the chats. The member sees the project, the agents and the picked chats on the desktop
+app, and the shared agents on the phone and web client. The host checks each request and each event; when a share
+ends, it stops the turns that the member started. Details: `docs/architecture/servers.md`, section "Project
+sharing". The Rust host and the TypeScript host read the same rule file.
+
 ## Who sees which data (11.6)
 
 The Team API checks the role of the member for each route: the new routes need an administrator, and

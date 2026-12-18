@@ -29,6 +29,9 @@ struct Env {
     messaging_answer: bool,
     remote_member: bool,
     deliveries: Vec<Value>,
+    /// The members that are limited on the agent, and the audience that a message from another chat carried.
+    limited: Vec<String>,
+    carried: Option<Vec<String>>,
     enqueued: RefCell<Vec<Value>>,
 }
 
@@ -48,6 +51,8 @@ impl Env {
             messaging_answer: false,
             remote_member: false,
             deliveries: vec![user_delivery()],
+            limited: Vec::new(),
+            carried: None,
             enqueued: RefCell::default(),
         }
     }
@@ -132,6 +137,12 @@ impl ToolEnv for Env {
     }
     fn requester_ids(&self, _message_id: &str) -> Res<Vec<String>> {
         Ok(Vec::new())
+    }
+    fn sharing_limited_members(&self, _agent_id: &str) -> Res<Vec<String>> {
+        Ok(self.limited.clone())
+    }
+    fn audience_ids(&self, _message_id: &str) -> Res<Option<Vec<String>>> {
+        Ok(self.carried.clone())
     }
     fn list_agents(&self) -> Res<Vec<Value>> {
         Ok(vec![json!({ "id": AGENT })])
@@ -327,4 +338,28 @@ fn a_turn_of_a_routine_or_another_person_or_an_agent_stays_closed() {
     assert!(send(&env, MAIN_THREAD, json!([AGENT]), json!({ "taskId": "t1" })).is_err(), "teammate request");
     // A started task is not a thread of the user, so it cannot start an exchange.
     assert!(send(&Env::new(), "tha", json!([AGENT]), json!({ "taskId": "main" })).is_err(), "started task");
+}
+
+#[test]
+fn a_turn_with_a_limited_asker_cannot_send_to_another_chat_of_its_agent() {
+    let mut env = Env::new();
+    env.remote_member = true;
+    env.limited = vec!["person-2".into()];
+    let error = send(&env, "th1", json!([AGENT]), json!({ "taskId": "t2" })).expect_err("closed");
+    assert!(error.contains("another chat of this agent is closed"), "{error}");
+    // A message from another chat that carries a limited person closes it too, along the chain.
+    let mut chain = Env::new();
+    chain.limited = vec!["person-2".into()];
+    chain.deliveries = vec![chat_delivery("m1", "main", true)];
+    chain.carried = Some(vec!["person-2".into()]);
+    assert!(send(&chain, "th1", json!([AGENT]), json!({ "taskId": "t2" })).is_err());
+}
+
+#[test]
+fn a_turn_without_a_limited_asker_sends_on_and_the_audience_goes_on_with_the_message() {
+    // Another limited member exists, but did not ask in this turn: the message goes, and it carries the audience record.
+    let mut env = Env::new();
+    env.limited = vec!["person-9".into()];
+    let input = send(&env, "th1", json!([AGENT]), json!({ "taskId": "t2" })).expect("sent");
+    assert_eq!(input["audienceIds"], json!([]), "the record is there, so the other chat does not take every limited member");
 }

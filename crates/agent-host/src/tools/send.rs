@@ -229,6 +229,11 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
     }
     let requester_ids = turn::member_requesters(cx, sender, turn_id)?;
     let audience = share::audience(env, sender, thread_id, turn_id)?;
+    // A message to another chat of the same agent starts work in that chat without a limit of the sender's chat: a turn that
+    // has a limited asker cannot send it.
+    if chat_target.is_some() && share::limited_turn(env, sender, &share::askers(env, sender, turn_id)?)? {
+        return Err(fail(share::OWN_CHAT_CLOSED_LINE));
+    }
     let (agents, left_out) = reachable_agents(cx, sender, &requester_ids, &audience)?;
     for recipient in &recipients {
         if !agents.iter().any(|agent| agent.get("id").and_then(Value::as_str) == Some(recipient.as_str())) {
@@ -264,6 +269,11 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
         let route = chat_route(cx, sender, thread_id, turn_id, &target, reply_to_message_id.as_deref())?;
         let mut input = Map::new();
         input.insert("sender".into(), json!({ "kind": "agent", "agentId": sender }));
+        // The people of this turn go on with the message, so that the other chat knows who asked.
+        if !requester_ids.is_empty() {
+            input.insert("requesterIds".into(), json!(requester_ids));
+        }
+        input.insert("audienceIds".into(), json!(audience));
         input.insert("recipientAgentIds".into(), json!(recipients));
         input.insert("text".into(), json!(text));
         input.insert("sourcePaths".into(), Value::Array(paths));

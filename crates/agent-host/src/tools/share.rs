@@ -9,6 +9,8 @@ use super::turn;
 use codebot_app_services::host::SharedChat;
 use serde_json::{Value, json};
 
+/// The answer of `send_message` to another chat of the same agent, in a turn that has a limited asker.
+pub const OWN_CHAT_CLOSED_LINE: &str = "A message to another chat of this agent is closed in this chat, because the chat is shared with people who cannot read the other chats.";
 pub const LEFT_OUT_LINE: &str = "Some chats are left out because this chat is shared with people who cannot read them. The owner can ask in a chat that is not shared.";
 pub const REPORT_WITHHELD: &str = "A thread finished. Its result is not shared in this chat.";
 /// The answer to a call of the browser of the owner or of a connected tool in a limited turn.
