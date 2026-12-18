@@ -57,6 +57,9 @@ impl Query {
                             process_exit_error(exit).unwrap_or_else(|| error.to_string())
                         }
                         ClientError::Spawn(spawn) => spawn.to_string(),
+                        ClientError::Timeout => {
+                            "Claude did not answer within 60 seconds while it started, so your message was not sent. Send it again. If this repeats, check that Claude's setup files (the .claude folders of the project and its parent folders) are downloaded and not only in the cloud.".to_string()
+                        }
                         other => other.to_string(),
                     };
                     let _ = started_tx.send(Some(Err(text.clone())));
