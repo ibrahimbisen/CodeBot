@@ -404,6 +404,8 @@ pub struct Gated {
     filter: Option<String>,
     agent: Option<String>,
     started: bool,
+    /// The answer shows chats of this limited agent: it may name threads that the member cannot read.
+    refs: Option<String>,
 }
 
 fn closed() -> HttpError {
@@ -508,7 +510,7 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
     let body = body_of(request);
     match row.kind {
         RowKind::Agent => Ok(Gated::default()),
-        RowKind::List => Ok(Gated { filter: row.filter.clone(), agent, started: false }),
+        RowKind::List => Ok(Gated { filter: row.filter.clone(), agent, started: false, refs: None }),
         RowKind::Main => {
             let Some(agent) = agent else { return Ok(Gated::default()) };
             let Some(scope) = scope_of(&agent) else { return Ok(Gated::default()) };
@@ -532,7 +534,7 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
                     }
                 }
             }
-            Ok(Gated::default())
+            Ok(Gated { refs: Some(agent), ..Gated::default() })
         }
         RowKind::Task => {
             let Some(agent) = agent else { return Ok(Gated::default()) };
@@ -543,7 +545,7 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
                 Some(Value::Null) | None if row.null_is_main => ChatKey::Main,
                 _ => return Err(closed()),
             };
-            if can_read(scope, &chat) { Ok(Gated::default()) } else { Err(closed()) }
+            if can_read(scope, &chat) { Ok(Gated { refs: Some(agent), ..Gated::default() }) } else { Err(closed()) }
         }
         RowKind::Create => {
             let Some(agent) = agent else { return Ok(Gated::default()) };
@@ -551,7 +553,7 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
                 return Ok(Gated::default());
             }
             view.require_level(&agent, "chat")?;
-            Ok(Gated { filter: None, agent: Some(agent), started: true })
+            Ok(Gated { filter: None, agent: Some(agent), started: true, refs: None })
         }
         RowKind::ById => {
             let Some(agent) = agent else { return Ok(Gated::default()) };
@@ -561,7 +563,7 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
             let (owner, thread) = routes.thread_of_turn(&turn).await.ok_or_else(closed)?;
             let chat = if owner == agent { routes.chat_of_thread(view, &agent, &thread) } else { None };
             match chat {
-                Some(chat) if can_read(scope, &chat) => Ok(Gated::default()),
+                Some(chat) if can_read(scope, &chat) => Ok(Gated { refs: Some(agent), ..Gated::default() }),
                 _ => Err(closed()),
             }
         }
@@ -598,6 +600,10 @@ impl Gated {
             let actor = super::project_sharing::Actor::of(request.member);
             sharing.record_started(&actor, &project, task);
             routes.scope.observe_tasks(&serde_json::json!({ "tasks": [value.clone()] }));
+        }
+        let mut value = value;
+        if let Some(scope) = self.refs.as_ref().and_then(|agent| view.scoped.get(agent)) {
+            thread_refs(&mut value, scope);
         }
         let Some(filter) = &self.filter else { return value };
         let ctx = Ctx {
@@ -741,18 +747,56 @@ fn threads_of(value: &mut Value, ctx: &Ctx<'_>) {
     retain(value, "threads", |thread| ctx.reads_task(&agent, thread["taskId"].as_str()) && thread["taskId"].is_string());
 }
 
-/// The fixed text in a message that reports a thread that the reader cannot read.
-pub fn thread_refs(value: &mut Value, ctx: &Ctx<'_>) {
-    let agent = value["agentId"].as_str().map(str::to_string).or_else(|| ctx.named.map(str::to_string));
-    let Some(agent) = agent.filter(|agent| ctx.scoped(agent)) else { return };
-    let cut = |message: &mut Value| {
-        let Some(task) = message.pointer("/exchange/senderTaskId").and_then(Value::as_str) else { return };
-        if !ctx.reads_task(&agent, Some(task)) {
-            message["text"] = Value::String(THREAD_RESULT_HIDDEN.to_string());
+/// The task ids that a text names with a `taskId` key (also inside a JSON text that sits in a string).
+fn named_tasks(text: &str) -> Vec<String> {
+    let plain = text.replace("\\\"", "\"");
+    let mut found = Vec::new();
+    let mut rest = plain.as_str();
+    while let Some(at) = rest.find("\"taskId\"") {
+        rest = &rest[at + 8..];
+        let Some(value) = rest.trim_start().strip_prefix(':').map(str::trim_start).and_then(|value| value.strip_prefix('"')) else { continue };
+        if let Some(end) = value.find('"') {
+            found.push(value[..end].to_string());
         }
-    };
-    if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {
-        messages.iter_mut().for_each(cut);
+    }
+    found
+}
+
+/// The text that replaces the input and the output of a thread card that the reader cannot read.
+pub const CARD_HIDDEN: &str = "A thread of this chat. It is not shared with you.";
+
+/// A message that reports a thread that the member cannot read gets the fixed text in place of its text, and the card of
+/// a tool call that names such a thread (`start_task`, `message_task`, `close_task`) loses its input and output. The
+/// walk looks at every part of the answer, so a conversation, a page, an event and the step details are all covered.
+pub fn thread_refs(value: &mut Value, scope: &Scope) {
+    let reads = |task: &str| scope.can_read(&Chat::Task(task));
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(|item| thread_refs(item, scope)),
+        Value::Object(object) => {
+            if let Some(task) = object.get("exchange").and_then(|exchange| exchange.get("senderTaskId")).and_then(Value::as_str)
+                && !reads(task)
+                && object.contains_key("text")
+            {
+                object.insert("text".into(), Value::String(THREAD_RESULT_HIDDEN.to_string()));
+            }
+            if object.contains_key("stepId") {
+                let names: Vec<String> = ["input", "output"]
+                    .iter()
+                    .filter_map(|key| object.get(*key).and_then(Value::as_str))
+                    .flat_map(named_tasks)
+                    .collect();
+                if names.iter().any(|task| !reads(task)) {
+                    for key in ["input", "output"] {
+                        if object.contains_key(key) {
+                            object.insert(key.into(), Value::String(CARD_HIDDEN.to_string()));
+                        }
+                    }
+                    object.remove("diffs");
+                }
+            }
+            object.values_mut().for_each(|item| thread_refs(item, scope));
+        }
+        _ => {}
     }
 }
 
@@ -773,9 +817,6 @@ pub fn apply_filter(name: &str, mut value: Value, ctx: &Ctx<'_>) -> Value {
         "archivedThreads" => {
             let agent = ctx.named.unwrap_or_default().to_string();
             retain(&mut value, "tasks", |task| task["id"].as_str().is_some_and(|task| ctx.reads_task(&agent, Some(task))));
-            if ctx.scoped(&agent) {
-                value["hasMore"] = Value::Bool(false);
-            }
         }
         "threadQueue" | "threadRequests" => threads_of(&mut value, ctx),
         "prompts" => retain(&mut value, "prompts", |prompt| {
@@ -787,9 +828,6 @@ pub fn apply_filter(name: &str, mut value: Value, ctx: &Ctx<'_>) -> Value {
         }
         "messageSearch" => {
             retain(&mut value, "results", |hit| ctx.reads_task(hit["agentId"].as_str().unwrap_or_default(), hit["taskId"].as_str()));
-            if let Some(count) = value["results"].as_array().map(Vec::len) {
-                value["total"] = count.into();
-            }
         }
         "runtimeSnapshot" => runtime_snapshot(&mut value, ctx),
         _ => {}
@@ -874,7 +912,9 @@ pub fn member_event(event: &Value, access: &EventAccess<'_>) -> Option<Value> {
             if !readable {
                 return None;
             }
-            walk(event, &|id: &str| (access.level_none)(id) || (id != agent && scoped(id)))
+            let mut shown = walk(event, &|id: &str| (access.level_none)(id) || (id != agent && scoped(id)))?;
+            thread_refs(&mut shown, &scope);
+            Some(shown)
         }
     }
 }

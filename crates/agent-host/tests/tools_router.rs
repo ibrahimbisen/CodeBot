@@ -1479,6 +1479,20 @@ mod sharing {
     }
 
     #[test]
+    fn the_reads_of_the_owners_data_outside_the_shared_chats_are_closed_in_a_limited_turn() {
+        for tool in ["crm_find", "query_data", "list_workflows"] {
+            assert_eq!(share::decision("codebot", tool), Some(Decision::Closed), "{tool}");
+            assert!(!share::CODEBOT_NO_CHAT_CONTENT.contains(&tool), "{tool}");
+            let limited = ShareEnv::new();
+            limited.user_turn("turn", "m1", BEN);
+            assert!(refused(&limited, "g1-t1", "codebot", tool), "{tool} runs for a limited member");
+            let owner = ShareEnv::new();
+            owner.user_turn("turn", "m1", OWNER);
+            assert!(!refused(&owner, "g1-t2", "codebot", tool), "{tool} is closed for the owner");
+        }
+    }
+
+    #[test]
     fn the_workflow_edit_tools_are_closed_in_a_limited_turn() {
         closed_group("codebot", share::CLOSED_WORKFLOWS);
     }

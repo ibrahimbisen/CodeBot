@@ -398,6 +398,10 @@ pub async fn route_agents(
             if let Some(cursor) = query(request, "cursor") {
                 input["cursor"] = json!(cursor);
             }
+            if !view.scoped.is_empty() {
+                let limit = input["limit"].as_i64().unwrap_or(50);
+                return Ok(Some(RouteAnswer::Json(200, super::chat_more::search_in_frame(agents, view, input, limit).await?)));
+            }
             return Ok(Some(RouteAnswer::Json(200, call("agent:search-conversation-messages", input).await?)));
         }
         ("POST", "/v1/prompts/respond") => {

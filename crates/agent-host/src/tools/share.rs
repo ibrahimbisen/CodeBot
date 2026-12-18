@@ -129,7 +129,6 @@ pub const CODEBOT_OWN_TURN: &[&str] = &[
 pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
     "list_routine_flows",
     "list_tables",
-    "query_data",
     "create_skill",
     "revise_skill",
     "list_local_skills",
@@ -137,10 +136,8 @@ pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
     "install_local_skill",
     "set_skill_enabled",
     "uninstall_skill",
-    "list_workflows",
     "read_workflow",
     "read_workflow_runs",
-    "crm_find",
     "crm_customer",
     "crm_payments",
     "list_mcp_servers",
@@ -205,8 +202,11 @@ pub const CLOSED_AGENTS_AND_PROJECTS: &[&str] = &[
     "remove_agent_from_project",
 ];
 
-/// Write or delete shared data.
+/// Write or delete shared data, and the reads that search the owner's data outside the shared chats.
 pub const CLOSED_SHARED_DATA: &[&str] = &[
+    "query_data",
+    "list_workflows",
+    "crm_find",
     "execute_data",
     "delete_table",
     "crm_propose",
