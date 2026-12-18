@@ -118,7 +118,7 @@ export function SidebarNav() {
               <Show when={props.onCreateChannel}>
                 <ContextMenu.Item onSelect={() => props.onCreateChannel?.()}>
                   <MessagesSquare class="agent-context-icon size-4" aria-hidden="true" />
-                  <span>{t("sidebar.new.channel")}</span>
+                  <span>{props.peopleChats === false ? t("sidebar.new.channelPlain") : t("sidebar.new.channel")}</span>
                 </ContextMenu.Item>
               </Show>
               <Show when={layoutMutable()}>

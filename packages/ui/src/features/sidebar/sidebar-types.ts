@@ -64,6 +64,7 @@ export interface SidebarProps {
   showingArchivedChannels?: boolean | undefined;
   onToggleArchivedChannels?: (() => void) | undefined;
   onCreateChannel?: (() => void) | undefined;
+  peopleChats?: boolean | undefined;
   onMarkAllRead?: (() => void) | undefined;
   hasUnread?: boolean | undefined;
   onEditChannel?: ((channelId: string) => void) | undefined;

@@ -136,7 +136,7 @@ export function useGlobalSearchSources(open: () => boolean) {
       if (channels.supported()) {
         list.push({
           id: "new-channel",
-          label: t("sidebar.new.channel"),
+          label: channels.groupChatSupported() ? t("sidebar.new.channel") : t("sidebar.new.channelPlain"),
           group: "actions",
           icon: MessagesSquare,
           run: channels.create,

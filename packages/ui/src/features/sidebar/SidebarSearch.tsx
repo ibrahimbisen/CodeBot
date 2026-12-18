@@ -28,7 +28,13 @@ export function SidebarSearch() {
         <DropdownMenu.Root placement="bottom-end" gutter={4}>
           <DropdownMenu.Trigger
             class="sidebar-icon-button sidebar-new-button no-drag"
-            aria-label={props.onCreateChannel ? t("sidebar.new.menuWithChannel") : t("sidebar.new.menu")}
+            aria-label={
+              props.onCreateChannel
+                ? props.peopleChats === false
+                  ? t("sidebar.new.menuWithChannelPlain")
+                  : t("sidebar.new.menuWithChannel")
+                : t("sidebar.new.menu")
+            }
             aria-hidden={props.compact ? "true" : undefined}
             tabindex={props.compact ? -1 : 0}
           >
@@ -51,7 +57,7 @@ export function SidebarSearch() {
               <Show when={props.onCreateChannel}>
                 <DropdownMenu.Item onSelectAfterClose={() => props.onCreateChannel?.()}>
                   <MessagesSquare aria-hidden="true" />
-                  {t("sidebar.new.channel")}
+                  {props.peopleChats === false ? t("sidebar.new.channelPlain") : t("sidebar.new.channel")}
                 </DropdownMenu.Item>
               </Show>
               <Show when={layoutMutable()}>
