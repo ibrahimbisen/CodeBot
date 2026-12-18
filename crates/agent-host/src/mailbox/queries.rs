@@ -73,6 +73,14 @@ pub struct EndDelivery {
     pub people: Vec<String>,
 }
 
+/// One chat that has a stored file: the main chat (no task, no thread), a task, or the thread that made a generated file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileChat {
+    pub agent_id: String,
+    pub task_id: Option<String>,
+    pub thread_id: Option<String>,
+}
+
 /// `TaskWork`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TaskWork {
@@ -1950,6 +1958,31 @@ impl MailboxStore {
             add(&mut agents, s(file, "ownerAgentId"));
         }
         (agents, channels)
+    }
+
+    /// The chats that have the file, for the access of a member who reads only some chats. A message that a person sent
+    /// counts for the chat of each recipient (its thread, or the main chat); a generated file counts for the thread that
+    /// made it. A file of an agent message, a channel or a chat app has no entry: it stays closed for a limited member.
+    pub fn attachment_chats(&self, id: &str) -> Vec<FileChat> {
+        let mut chats: Vec<FileChat> = Vec::new();
+        for message in self.state.messages.iter().filter(|message| message_files(message).iter().any(|file| s(file, "id") == id)) {
+            if sender_kind(message) != "user" || truthy(message, "channelId") || truthy(message, "messaging") {
+                continue;
+            }
+            for delivery in self.state.deliveries.iter().filter(|d| s(d, "messageId") == s(message, "id")) {
+                chats.push(FileChat {
+                    agent_id: s(delivery, "recipientAgentId").to_string(),
+                    task_id: truthy_str(message, "taskId").map(str::to_string),
+                    thread_id: None,
+                });
+            }
+        }
+        for file in self.state.generated_attachments.iter().filter(|file| s(file, "id") == id) {
+            if let Some(thread) = truthy_str(file, "ownerThreadId") {
+                chats.push(FileChat { agent_id: s(file, "ownerAgentId").to_string(), task_id: None, thread_id: Some(thread.to_string()) });
+            }
+        }
+        chats
     }
 
     /// `listStoredFiles()`.

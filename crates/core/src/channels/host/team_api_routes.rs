@@ -1175,12 +1175,40 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
         id: String,
     ) -> BoxFuture<'_, Result<codebot_host::api_routes::agents::AttachmentOwners, ServiceFailure>> {
         Box::pin(async move {
-            let (agents, channels) = self
+            let (agents, channels, chats) = self
                 .host
-                .run(move |host| async move { host.mailbox().with(|mailbox| mailbox.attachment_owners(&id)) })
+                .run(move |host| async move {
+                    let (agents, channels) = host.mailbox().with(|mailbox| mailbox.attachment_owners(&id));
+                    let chats = host.mailbox().with(|mailbox| mailbox.attachment_chats(&id));
+                    let mains: std::collections::HashMap<String, String> = host
+                        .store()
+                        .map(|store| {
+                            store
+                                .list()
+                                .into_iter()
+                                .filter_map(|agent| Some((agent.get("id")?.as_str()?.to_string(), agent.get("threadId")?.as_str()?.to_string())))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut named = Vec::new();
+                    for chat in chats {
+                        match (chat.task_id, chat.thread_id) {
+                            (Some(task), _) => named.push((chat.agent_id, Some(task))),
+                            (None, None) => named.push((chat.agent_id, None)),
+                            (None, Some(thread)) => {
+                                if mains.get(&chat.agent_id) == Some(&thread) {
+                                    named.push((chat.agent_id, None));
+                                } else if let Ok(Some(task)) = codebot_agent_host::threads::tasks::task_for_thread(&host, &thread) {
+                                    named.push((chat.agent_id, Some(task)));
+                                }
+                            }
+                        }
+                    }
+                    (agents, channels, named)
+                })
                 .await
                 .map_err(|error| ServiceFailure::Failed(error.message))?;
-            Ok(codebot_host::api_routes::agents::AttachmentOwners { agents, channels })
+            Ok(codebot_host::api_routes::agents::AttachmentOwners { agents, channels, chats })
         })
     }
 

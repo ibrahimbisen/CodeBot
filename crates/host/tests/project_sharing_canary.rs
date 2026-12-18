@@ -132,6 +132,7 @@ impl Chat {
                     { "messageId": "m-pin-main", "taskId": Value::Null, "threadTitle": Value::Null, "pinnedAt": AT, "pinnedBy": { "kind": "agent", "agentId": AGENT }, "author": "user", "sender": null, "senderAgentId": null, "createdAt": AT, "text": secret("main pin") }
                 ]
             }),
+            "agent:search-conversation-messages" if payload["cursor"].is_string() => json!({ "results": [], "total": 12, "nextCursor": null }),
             "agent:search-conversation-messages" => json!({
                 "results": [
                     { "agentId": AGENT, "message": message("m-s1", &format!("{} hit", open_word())), "taskId": OPEN_TASK },
@@ -194,12 +195,19 @@ impl TeamAgentApi for Chat {
         Box::pin(async { None })
     }
     fn resolve_attachment(&self, id: String) -> Answer<'_, Option<Value>> {
-        let found = id.starts_with("file-").then(|| json!({ "path": "/nonexistent", "mimeType": "text/plain", "name": "note.txt" }));
+        let found = id.starts_with("file-").then(|| json!({ "path": concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"), "mimeType": "text/plain", "name": "note.txt" }));
         Box::pin(async move { Ok(found) })
     }
     fn attachment_owners(&self, id: String) -> Answer<'_, AttachmentOwners> {
-        let agents = if id == "file-secret" || id == "file-open" { vec![AGENT.to_string()] } else { Vec::new() };
-        Box::pin(async move { Ok(AttachmentOwners { agents, channels: Vec::new() }) })
+        let agents = if id.starts_with("file-") { vec![AGENT.to_string()] } else { Vec::new() };
+        let chats = match id.as_str() {
+            "file-open" => vec![(AGENT.to_string(), Some(OPEN_TASK.to_string()))],
+            "file-secret" => vec![(AGENT.to_string(), Some(SECRET_TASK.to_string()))],
+            "file-main" => vec![(AGENT.to_string(), None)],
+            "file-unnamed" => Vec::new(),
+            _ => Vec::new(),
+        };
+        Box::pin(async move { Ok(AttachmentOwners { agents, channels: Vec::new(), chats }) })
     }
     fn accept_with_phone(&self, _: Value, _: bool, _: Value) -> Answer<'_, ()> {
         Box::pin(async { Ok(()) })
@@ -616,13 +624,19 @@ async fn pins_search_reads_and_files_show_only_the_picked_chat() {
     let found: Value = serde_json::from_str(&body).expect("JSON");
     assert_eq!(found["results"].as_array().map(Vec::len), Some(1));
     assert_eq!(found["total"], 1);
+    assert!(found["nextCursor"].is_null(), "the cursor of the service must not tell that hidden chats match: {body}");
     let (status, body) = setup.send("ben", "GET", "/v1/agents/conversation-reads", None).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(serde_json::from_str::<Value>(&body).expect("JSON"), json!({}), "the main chat is closed");
-    for file in ["file-secret", "file-open"] {
+    // A file opens only when it belongs to a chat that the member reads. Every other file looks like a missing file.
+    for file in ["file-secret", "file-main", "file-unnamed"] {
         let (status, body) = setup.send("ben", "GET", &format!("/v1/attachments/{file}"), None).await;
         assert_eq!(status, 404, "{file}: {body}");
+        assert_eq!((status, body), setup.send("ben", "GET", "/v1/attachments/nothing-here", None).await, "{file} looks like a missing file");
     }
+    let (status, body) = setup.send("ben", "GET", "/v1/attachments/file-open", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("codebot-host"), "the picked chat's file is served");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
