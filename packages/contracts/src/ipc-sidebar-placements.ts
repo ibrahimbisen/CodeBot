@@ -6,7 +6,11 @@ export interface SidebarPlacement {
   beforeSectionId: string | null;
 }
 
-/** The key is a project id, or `folder:<section id>` for a server folder that sits in a project. */
+/**
+ * The key is a project id, `folder:<section id>` for a server folder that sits in a project, or `chat:<chat id>` for a
+ * chat that this person shows in a project: `parentId` is the project section (`project:<id>`), `beforeSectionId` is the
+ * chat id that it sits before (null: at the end). A chat place is layout only. Readers ignore keys they do not know.
+ */
 export type SidebarPlacements = Record<string, SidebarPlacement>;
 
 /** The places that one person keeps on a server. `updatedAt` is null until the first save. */

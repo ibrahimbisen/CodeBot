@@ -19,7 +19,7 @@ export interface SidebarDragWriters {
 
 export function createSidebarDragStateStore(deps: {
   chatKind: (chatId: string) => "agent" | "channel" | null;
-  sectionAcceptsChat: (sectionId: string, chatId?: string) => boolean;
+  sectionAcceptsChat: (sectionId: string) => boolean;
 }) {
   const { chatKind, sectionAcceptsChat } = deps;
 
@@ -98,7 +98,7 @@ export function createSidebarDragStateStore(deps: {
       if (target.kind === "chat") {
         return { chatId: target.target.chatId, placement: target.target.placement };
       }
-      if (target.kind === "section" && sectionAcceptsChat(target.sectionId, source.id)) {
+      if (target.kind === "section" && sectionAcceptsChat(target.sectionId)) {
         return { sectionId: target.sectionId };
       }
       return null;
@@ -119,8 +119,7 @@ export function createSidebarDragStateStore(deps: {
     const target = sectionDropTarget();
     return {
       "sidebar-section-agent-drop-target":
-        (chatDropSectionId() === sectionId && sectionAcceptsChat(sectionId, draggedChatId() ?? undefined)) ||
-        sectionIntoId() === sectionId,
+        (chatDropSectionId() === sectionId && sectionAcceptsChat(sectionId)) || sectionIntoId() === sectionId,
       "sidebar-section-dragging": draggedSectionId() === sectionId,
       "sidebar-drag-shifting": dragOffset(sectionId).y !== 0,
       "sidebar-section-drop-before":

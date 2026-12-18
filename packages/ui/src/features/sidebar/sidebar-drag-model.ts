@@ -127,7 +127,7 @@ export interface SidebarDragWorld {
   personSlots: Map<string, PersonDragSlot>;
   pinnedSlots: DragSlot[];
   chatsSorted: boolean;
-  sectionAcceptsChat: (sectionId: string, chatId: string) => boolean;
+  sectionAcceptsChat: (sectionId: string) => boolean;
   sectionScrollDelta: number;
   sectionSlots: Map<string, SectionDragSlot>;
   folders: SidebarDragFolders | null;
@@ -303,7 +303,7 @@ export function sidebarDropTargetAt(world: SidebarDragWorld, point: SidebarDragP
   }
 
   const sourceId = session.source.id;
-  if (!world.sectionAcceptsChat(section.sectionId, sourceId)) return null;
+  if (!world.sectionAcceptsChat(section.sectionId)) return null;
   const sourceSection = world.chatSlots.get(sourceId)?.sectionId;
   if (world.chatsSorted) {
     return sourceSection === section.sectionId ? null : { kind: "section", sectionId: section.sectionId };

@@ -26,7 +26,7 @@ function world(source: string, over: Partial<SidebarDragWorld> = {}): SidebarDra
     geometry: { list: rect(0, 1000), pinned: null },
     personSlots: new Map(),
     pinnedSlots: [],
-    sectionAcceptsChat: (id, chatId) => !(id === "project" && chatId === "chan"),
+    sectionAcceptsChat: () => true,
     sectionScrollDelta: 0,
     sectionSlots: new Map([
       ["unassigned", section("unassigned", 0, 110)],
@@ -66,8 +66,8 @@ describe("the place where a dragged chat lands", () => {
   it("does not move a chat that is dropped on its own row", () => {
     expect(sidebarDropTargetAt(world("c"), at(220))).toBeNull();
   });
-  it("keeps a group chat out of a project but not an agent", () => {
-    expect(sidebarDropTargetAt(world("chan"), at(400))).toBeNull();
+  it("lets a group chat and an agent land in a project", () => {
+    expect(sidebarDropTargetAt(world("chan"), at(400))).toEqual({ kind: "section", sectionId: "project" });
     expect(sidebarDropTargetAt(world("a"), at(400))).toEqual({ kind: "section", sectionId: "project" });
   });
   it("drops on the folder only when the list is sorted by time", () => {

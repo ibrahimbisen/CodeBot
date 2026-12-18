@@ -139,6 +139,24 @@ mod tests {
     }
 
     #[test]
+    fn places_of_chats_in_a_project_stay_after_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = SidebarPlacementStore::load(folder.path()).unwrap();
+        let places = parse_set_sidebar_placements_input(&json!({ "placements": {
+            "project-1": { "parentId": null, "beforeSectionId": "unassigned" },
+            "chat:group-1": { "parentId": "project:project-1", "beforeSectionId": "agent-2" },
+            "chat:agent-2": { "parentId": "project:project-1", "beforeSectionId": null },
+        } }))
+        .unwrap();
+        assert!(store.set(OWNER_KEY, places.clone()).unwrap());
+        drop(store);
+        let restarted = SidebarPlacementStore::load(folder.path()).unwrap();
+        let saved = restarted.snapshot(OWNER_KEY);
+        assert_eq!(saved["placements"], Value::Object(places));
+        assert_eq!(saved["placements"]["chat:group-1"]["beforeSectionId"], "agent-2");
+    }
+
+    #[test]
     fn refuses_bad_requests() {
         assert!(parse_set_sidebar_placements_input(&json!({ "placements": {}, "x": 1 })).is_err());
         assert!(parse_set_sidebar_placements_input(&json!({ "placements": { "p": { "parentId": 1, "beforeSectionId": null } } })).is_err());

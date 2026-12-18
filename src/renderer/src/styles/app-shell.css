@@ -2295,17 +2295,15 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
 }
 
 .sidebar-pinned-group.sidebar-pinned-group-empty-target {
-  display: grid;
+  position: sticky;
+  top: 0;
   z-index: 4;
+  display: block;
   width: 100%;
-  grid-template-rows: 1fr;
+  margin-bottom: -124px;
   padding: 0;
+  background: var(--codebot-bg-sidebar);
   opacity: 1;
-  transition: grid-template-rows var(--codebot-duration-normal) var(--codebot-ease-out);
-
-  @starting-style {
-    grid-template-rows: 0fr;
-  }
 }
 
 .sidebar-pinned-group-empty-target .sidebar-pinned-list {

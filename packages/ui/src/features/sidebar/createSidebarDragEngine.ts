@@ -39,7 +39,7 @@ export interface SidebarDragEngineDeps {
   chatKind: (chatId: string) => "agent" | "channel" | null;
   props: SidebarProps;
   scrollFades: ReturnType<typeof createScrollFades>;
-  sectionAcceptsChat: (sectionId: string, chatId: string) => boolean;
+  sectionAcceptsChat: (sectionId: string) => boolean;
   folders: () => SidebarDragFolders | null;
   sectionIsCollapsed: (sectionId: string) => boolean;
   visiblePinnedKeys: () => string[];
