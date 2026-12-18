@@ -24,7 +24,7 @@ import {
   sidebarDropTargetsEqual,
 } from "./sidebar-drag-model";
 import type { SidebarPinnedItem } from "./sidebar-pins";
-import type { SidebarChatItem, SidebarProps } from "./sidebar-types";
+import { type SidebarChatItem, type SidebarProps, sidebarChatOrderSortsSections } from "./sidebar-types";
 import type { SidebarDragWriters } from "./stores/drag-state-store";
 
 export interface SidebarDragEngineDeps {
@@ -39,7 +39,7 @@ export interface SidebarDragEngineDeps {
   chatKind: (chatId: string) => "agent" | "channel" | null;
   props: SidebarProps;
   scrollFades: ReturnType<typeof createScrollFades>;
-  sectionAcceptsChat: (sectionId: string) => boolean;
+  sectionAcceptsChat: (sectionId: string, chatId: string) => boolean;
   folders: () => SidebarDragFolders | null;
   sectionIsCollapsed: (sectionId: string) => boolean;
   visiblePinnedKeys: () => string[];
@@ -244,6 +244,7 @@ export function createSidebarDragEngine(deps: SidebarDragEngineDeps) {
       chatScrollDelta: scrollTop - chatDragStartScrollTop,
       chatSlots: chatDragSlots,
       canPinDraggedItem,
+      chatsSorted: sidebarChatOrderSortsSections(deps.props.chatOrder),
       geometry: dragGeometry,
       personSlots: personDragSlots,
       pinnedSlots: pinnedDragSlots,

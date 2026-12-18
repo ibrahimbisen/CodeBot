@@ -16,6 +16,7 @@ export function SidebarAgentSection(sectionProps: { sectionId: string; depth: nu
     props,
     sectionChildren,
     sectionDragClasses,
+    sectionDropEnd,
     sectionIsCollapsed,
     sectionLabel,
   } = useSidebarScope();
@@ -51,7 +52,10 @@ export function SidebarAgentSection(sectionProps: { sectionId: string; depth: nu
           aria-hidden={collapsed() ? "true" : undefined}
           inert={collapsed() ? true : undefined}
         >
-          <div id={`sidebar-section-body-${sectionId()}`} class="sidebar-section-body">
+          <div
+            id={`sidebar-section-body-${sectionId()}`}
+            class={["sidebar-section-body", { "sidebar-drop-line-end": sectionDropEnd(sectionId()) }]}
+          >
             <For each={chats()}>
               {(chat) => (
                 <Switch>

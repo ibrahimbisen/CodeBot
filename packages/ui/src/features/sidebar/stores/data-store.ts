@@ -437,7 +437,8 @@ export function createSidebarDataStore(deps: {
     return visibleSectionIds().indexOf(sectionId);
   }
 
-  function sectionAcceptsChat(sectionId: string): boolean {
+  function sectionAcceptsChat(sectionId: string, chatId?: string): boolean {
+    if (chatId !== undefined && props.lockedSectionIds?.has(sectionId) && chatKind(chatId) === "channel") return false;
     return sectionId === SIDEBAR_UNASSIGNED_SECTION_ID || customSectionById().has(sectionId);
   }
 

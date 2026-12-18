@@ -1754,6 +1754,52 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   bottom: -4px;
 }
 
+.sidebar-drop-line-before::before,
+.sidebar-drop-line-after::after,
+.sidebar-section-body.sidebar-drop-line-end::after {
+  position: absolute;
+  z-index: 4;
+  right: 7px;
+  left: 7px;
+  height: 2px;
+  border-radius: var(--codebot-radius-pill);
+  background: var(--codebot-accent-text);
+  box-shadow: 0 0 0 1px var(--codebot-bg-sidebar);
+  content: "";
+  pointer-events: none;
+}
+
+.sidebar-drop-line-before::before {
+  top: -3px;
+}
+
+.sidebar-drop-line-after::after {
+  bottom: -3px;
+}
+
+.sidebar-agent-item:first-child.sidebar-drop-line-before::before {
+  top: 0;
+}
+
+.sidebar-agent-item:last-child.sidebar-drop-line-after::after {
+  bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-agent-item,
+  .sidebar-section {
+    transition-duration: 0.01ms;
+  }
+}
+
+.sidebar-section-body {
+  position: relative;
+}
+
+.sidebar-section-body.sidebar-drop-line-end::after {
+  bottom: 0;
+}
+
 .sidebar-section-dragging {
   opacity: 0;
   transition: none;
