@@ -806,6 +806,11 @@ impl Git {
         let mut args = arguments(&["log", "-z", "--no-show-signature", "--no-color", "--no-decorate"]);
         args.push(format!("--pretty=tformat:%H{FIELD}%h{FIELD}%an{FIELD}%at{FIELD}{FIELD}%P{FIELD}%s"));
         args.extend(range.iter().cloned());
+        // The folder of the agent can be a part of the repository: the history shows only what touched this folder, as the
+        // status, the files of a commit and the diff do.
+        if repo.folder != repo.top {
+            args.extend(["--".to_owned(), ".".to_owned()]);
+        }
         self.run(&repo.folder, &args, GIT_OUTPUT_BYTES, timeout).await
     }
 
