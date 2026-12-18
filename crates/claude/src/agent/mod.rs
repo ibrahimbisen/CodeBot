@@ -122,6 +122,11 @@ pub trait ClaudeHost: Send + Sync {
     fn redactor(&self) -> Redactor {
         Redactor::new()
     }
+    /// The refusal text for a tool that the Claude process runs itself (an `mcp__` tool of the user's servers or of a
+    /// browser plugin) in this turn, `None` when the call may run.
+    fn external_tool_refusal(&self, _thread_id: &str, _turn_id: &str) -> Option<String> {
+        None
+    }
     fn sdk_mcp_servers(&self, _thread_id: &str, _channel_tools: bool) -> Vec<(String, Value)> {
         Vec::new()
     }
@@ -910,12 +915,22 @@ impl ClaudeAgentClient {
         if let Some(sandbox) = sandbox {
             entries.push(("sandbox", j(sandbox)));
         }
+        let mut pre_tool: Vec<Value> = Vec::new();
         if config.workspace_only && !config.profile_generation {
-            let hook = match lock {
-                Some(_) => json!({ "PreToolUse": [{ "hookCallbackIds": [lock_gate::LOCK_HOOK] }] }),
-                None => json!({ "PreToolUse": [{ "matcher": "Write|Edit|MultiEdit|NotebookEdit", "hookCallbackIds": [lock_gate::WORKSPACE_HOOK] }] }),
-            };
-            entries.push(("hooks", j(hook)));
+            pre_tool.push(match lock {
+                Some(_) => json!({ "hookCallbackIds": [lock_gate::LOCK_HOOK] }),
+                None => json!({ "matcher": "Write|Edit|MultiEdit|NotebookEdit", "hookCallbackIds": [lock_gate::WORKSPACE_HOOK] }),
+            });
+        }
+        if !config.profile_generation {
+            // Runs before the allow rules of the user's own settings, so a pre-allowed tool of another server still comes
+            // to the host (`external_tool_refusal`).
+            pre_tool.push(json!({ "matcher": "mcp__.*", "hookCallbackIds": [lock_gate::EXTERNAL_HOOK] }));
+        }
+        if !pre_tool.is_empty() {
+            entries.push(("hooks", j(json!({ "PreToolUse": pre_tool }))));
+        }
+        if config.workspace_only && !config.profile_generation {
             entries.push(("managedSettings", j(json!({ "allowManagedHooksOnly": true }))));
         }
         entries.push(("mcpServers", J::Obj(inline_servers)));

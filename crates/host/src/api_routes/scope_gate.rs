@@ -34,6 +34,7 @@ pub enum RowKind {
     Main,
     Task,
     Create,
+    Project,
     ById,
     Resolve,
 }
@@ -49,6 +50,14 @@ pub struct RouteRow {
     pub queue_ids: bool,
     pub all: bool,
     pub what: Option<String>,
+    pub place: Option<Place>,
+}
+
+/// Where the handler of a row reads its field: at the top of the body, or in `input`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Top,
+    Input,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +114,7 @@ fn parse(rules: &str) -> Rules {
                 Some("main") => RowKind::Main,
                 Some("task") => RowKind::Task,
                 Some("create") => RowKind::Create,
+                Some("project") => RowKind::Project,
                 Some("byId") => RowKind::ById,
                 Some("resolve") => RowKind::Resolve,
                 other => panic!("unknown route rule {other:?}"),
@@ -119,6 +129,12 @@ fn parse(rules: &str) -> Rules {
                 queue_ids: flag(row, "queueIds"),
                 all: flag(row, "all"),
                 what: string(row, "kind"),
+                place: match row["in"].as_str() {
+                    Some("top") => Some(Place::Top),
+                    Some("input") => Some(Place::Input),
+                    None => None,
+                    other => panic!("unknown place {other:?}"),
+                },
             }
         })
         .collect();
@@ -357,26 +373,77 @@ pub fn chat_in_agents(
 
 // ---------------------------------------------------------------------------------------------------- the routes
 
-fn field<'a>(body: &'a Value, name: &str) -> Option<&'a Value> {
-    body.get(name).or_else(|| body.get("input").and_then(|input| input.get(name)))
+/// The field of the body that the handler of the row reads. A row that names a field says where it is.
+fn field<'a>(body: &'a Value, row: &RouteRow, name: &str) -> Option<&'a Value> {
+    match row.place {
+        Some(Place::Top) => body.get(name),
+        Some(Place::Input) => body.get("input").and_then(|input| input.get(name)),
+        None => None,
+    }
 }
 
-fn body_of(request: &RouteRequest<'_>) -> Value {
-    request.raw_body().and_then(|bytes| serde_json::from_slice(bytes).ok()).unwrap_or(Value::Null)
+/// The body that the handler reads: the same parser and the same codec (`RouteRequest::body`). No body is `Null`. A body
+/// that does not parse is an error, as it is for the handler.
+fn body_of(request: &RouteRequest<'_>) -> Result<Value, HttpError> {
+    match request.raw_body() {
+        None => Ok(Value::Null),
+        Some(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Ok(Value::Null),
+        Some(_) if !is_json(request) => Ok(Value::Null),
+        Some(_) => request.body().map(Value::Object),
+    }
 }
 
-fn query_of<'a>(request: &'a RouteRequest<'_>, name: &str) -> Option<&'a str> {
-    request.query.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+/// A body that the routes read as JSON: a route of the rule file, or a body that says so. Other bodies are uploads.
+fn is_json(request: &RouteRequest<'_>) -> bool {
+    rules().route(request.method, request.path).is_some_and(|(row, _)| !(row.kind == RowKind::Resolve && row.what.as_deref() == Some("attachment")))
+        || request.header("content-type").is_some_and(|kind| kind.to_ascii_lowercase().starts_with("application/json"))
 }
 
-/// The one agent that the request names: the agent of the path, then the query, then the body.
-fn named_agent(request: &RouteRequest<'_>, path_agent: Option<String>) -> Option<String> {
-    path_agent
-        .or_else(|| ["agentId", "botId"].iter().find_map(|name| query_of(request, name)).map(str::to_string))
-        .or_else(|| {
-            let body = body_of(request);
-            ["agentId", "botId"].iter().find_map(|name| field(&body, name).and_then(Value::as_str)).map(str::to_string)
-        })
+/// Every agent that the request names, at every place that a handler may read it: the path, the query, the top of the
+/// body and `input`. `bad` is set when a name is not a string. A request that names two different agents is refused.
+#[derive(Default)]
+struct Named {
+    ids: Vec<String>,
+    bad: bool,
+}
+
+impl Named {
+    fn add(&mut self, id: &str) {
+        if !self.ids.iter().any(|known| known == id) {
+            self.ids.push(id.to_string());
+        }
+    }
+
+    fn one(&self) -> Result<Option<String>, HttpError> {
+        if self.bad || self.ids.len() > 1 {
+            return Err(agent_closed());
+        }
+        Ok(self.ids.first().cloned())
+    }
+}
+
+fn named_agents(request: &RouteRequest<'_>, path_agent: Option<String>, body: &Value) -> Named {
+    let mut named = Named::default();
+    if let Some(id) = path_agent {
+        named.add(&id);
+    }
+    for name in ["agentId", "botId"] {
+        for (key, value) in request.query {
+            if key == name {
+                named.add(value);
+            }
+        }
+    }
+    for holder in [Some(body), body.get("input")].into_iter().flatten() {
+        for name in ["agentId", "botId"] {
+            match holder.get(name) {
+                None | Some(Value::Null) => {}
+                Some(Value::String(id)) => named.add(id),
+                Some(_) => named.bad = true,
+            }
+        }
+    }
+    named
 }
 
 /// The scoped agents that the rule row of the request opens. A client without `project-sharing-v1` opens nothing.
@@ -386,15 +453,15 @@ pub fn opened(request: &RouteRequest<'_>, scoped: &HashMap<String, Scope>) -> Ha
     }
     let Some((row, path_agent)) = rules().route(request.method, request.path) else { return HashSet::new() };
     let every = || scoped.keys().cloned().collect();
-    let one = |named: Option<String>| named.into_iter().filter(|id| scoped.contains_key(id)).collect();
+    let body = body_of(request).unwrap_or(Value::Null);
+    let named = named_agents(request, path_agent, &body);
+    let some: HashSet<String> = named.ids.iter().filter(|id| scoped.contains_key(*id)).cloned().collect();
     match row.kind {
         RowKind::Agent if row.all => every(),
-        RowKind::List => match named_agent(request, path_agent) {
-            Some(agent) => one(Some(agent)),
-            None => every(),
-        },
+        RowKind::Project => every(),
+        RowKind::List if named.ids.is_empty() => every(),
         RowKind::Resolve if row.what.as_deref() == Some("attachment") => HashSet::new(),
-        _ => one(named_agent(request, path_agent)),
+        _ => some,
     }
 }
 
@@ -406,6 +473,14 @@ pub struct Gated {
     started: bool,
     /// The answer shows chats of this limited agent: it may name threads that the member cannot read.
     refs: Option<String>,
+}
+
+/// Routes with no row that a limited member never uses: the owner's browser, the totals of the host, the wallets and
+/// the workflows. They name no chat, so the gate closes them by path.
+const CLOSED_FOR_LIMITED: [&str; 4] = ["/v1/browser/", "/v1/workflow", "/v1/analytics", "/v1/usage-credits/"];
+
+fn closed_for_limited(path: &str) -> bool {
+    CLOSED_FOR_LIMITED.iter().any(|prefix| path.starts_with(prefix))
 }
 
 fn closed() -> HttpError {
@@ -498,16 +573,18 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
         return Ok(Gated::default());
     }
     let row = rules().route(request.method, request.path).filter(|_| view.sharing_capability);
+    if closed_for_limited(request.path) && rules().route(request.method, request.path).is_none() {
+        return Err(closed());
+    }
+    let body = body_of(request).map_err(|_| closed())?;
     let Some((row, path_agent)) = row else {
-        let body = body_of(request);
         if names_scoped_agent(&body, &view.scoped, &mut 0)? {
             return Err(agent_closed());
         }
         return Ok(Gated::default());
     };
-    let agent = named_agent(request, path_agent);
+    let agent = named_agents(request, path_agent, &body).one()?;
     let scope_of = |id: &str| view.scoped.get(id);
-    let body = body_of(request);
     match row.kind {
         RowKind::Agent => Ok(Gated::default()),
         RowKind::List => Ok(Gated { filter: row.filter.clone(), agent, started: false, refs: None }),
@@ -520,10 +597,10 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
             if row.queue_ids {
                 let mut wanted: Vec<String> = Vec::new();
                 for name in ["deliveryId", "expectedDeliveryId"] {
-                    wanted.extend(field(&body, name).and_then(Value::as_str).map(str::to_string));
+                    wanted.extend(field(&body, row, name).and_then(Value::as_str).map(str::to_string));
                 }
                 wanted.extend(
-                    field(&body, "deliveryIds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string),
+                    field(&body, row, "deliveryIds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string),
                 );
                 if !wanted.is_empty() {
                     let chat = routes.chat_agents.get().ok_or_else(closed)?;
@@ -540,13 +617,14 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
             let Some(agent) = agent else { return Ok(Gated::default()) };
             let Some(scope) = scope_of(&agent) else { return Ok(Gated::default()) };
             let name = row.field.as_deref().unwrap_or("taskId");
-            let chat = match field(&body, name) {
+            let chat = match field(&body, row, name) {
                 Some(Value::String(id)) if !id.is_empty() => ChatKey::Task(id.clone()),
                 Some(Value::Null) | None if row.null_is_main => ChatKey::Main,
                 _ => return Err(closed()),
             };
             if can_read(scope, &chat) { Ok(Gated { refs: Some(agent), ..Gated::default() }) } else { Err(closed()) }
         }
+        RowKind::Project => Ok(Gated::default()),
         RowKind::Create => {
             let Some(agent) = agent else { return Ok(Gated::default()) };
             if !view.scoped.contains_key(&agent) {
@@ -559,7 +637,7 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
             let Some(agent) = agent else { return Ok(Gated::default()) };
             let Some(scope) = scope_of(&agent) else { return Ok(Gated::default()) };
             let name = row.field.as_deref().unwrap_or("turnId");
-            let turn = field(&body, name).cloned().unwrap_or(Value::Null);
+            let turn = field(&body, row, name).cloned().unwrap_or(Value::Null);
             let (owner, thread) = routes.thread_of_turn(&turn).await.ok_or_else(closed)?;
             let chat = if owner == agent { routes.chat_of_thread(view, &agent, &thread) } else { None };
             match chat {
@@ -571,7 +649,10 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
             if row.what.as_deref() == Some("attachment") {
                 return Ok(Gated::default());
             }
-            let id = field(&body, "requestId").cloned().unwrap_or(Value::Null);
+            let id = field(&body, row, "requestId").cloned().unwrap_or(Value::Null);
+            if request_key(&id).is_none() {
+                return Err(closed());
+            }
             let owner = match routes.chat_agents.get() {
                 Some(chat) => chat.agent_for_request(id.clone()).await,
                 None => None,

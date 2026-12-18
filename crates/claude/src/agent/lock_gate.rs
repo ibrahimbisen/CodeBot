@@ -22,6 +22,8 @@ use std::time::Duration;
 /// The hook callback of a Workspace only thread without a folder lock.
 pub(crate) const WORKSPACE_HOOK: &str = "codebot_workspace";
 /// The hook callback of a thread with a folder lock.
+/// The hook that sends each call of a tool of another MCP server to the host.
+pub(crate) const EXTERNAL_HOOK: &str = "codebot_external";
 pub(crate) const LOCK_HOOK: &str = "codebot_lock";
 
 const WRITE_TOOLS: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
@@ -185,7 +187,7 @@ pub(crate) fn excluded_write_message(path: &str) -> String {
 }
 
 /// The answer of a PreToolUse hook (`hookSpecificOutput`), `{}` for no opinion.
-fn hook_answer(verdict: &Verdict, ask_reason: &str) -> Value {
+pub(crate) fn hook_answer(verdict: &Verdict, ask_reason: &str) -> Value {
     match verdict {
         Verdict::Allow => json!({}),
         Verdict::Deny(message) => json!({

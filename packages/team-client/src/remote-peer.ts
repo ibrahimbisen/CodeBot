@@ -36,7 +36,7 @@ import {
 } from "@codebot/contracts/team-protocol";
 import type { LiveVoiceEvent } from "@codebot/contracts/team-protocol/live-voice-v1";
 import { optionalTeamEvent, optionalTeamEventToCurrent } from "@codebot/contracts/team-protocol/optional-events";
-import { type ProjectsWireEvent, projectsWireEvent } from "@codebot/contracts/team-protocol/projects-v1";
+import { type RemoteProjectEvent, remoteProjectEvent } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import { addPromptQuestionDetails } from "@codebot/contracts/team-protocol/prompt-detail-v1";
 import { teamSideRouteCodec } from "@codebot/contracts/team-protocol/side-routes";
 import { addSkillSuggestionNames } from "@codebot/contracts/team-protocol/skill-learning-v1";
@@ -103,7 +103,7 @@ import { createTeamRequestId } from "./request-id";
 import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "./webrtc-framing";
 
 /** `ProjectsWireEvent`: a project change on the host. A client with `projects-v1` gets it. */
-export type RemoteTeamEvent = AgentEvent | TeamRealtimeEvent | LiveVoiceEvent | ProjectsWireEvent;
+export type RemoteTeamEvent = AgentEvent | TeamRealtimeEvent | LiveVoiceEvent | RemoteProjectEvent;
 
 export type RemoteLargeDownload = {
   maxBytes: number;
@@ -1721,7 +1721,7 @@ export function createRemoteTeamPeer(
         diagnose(state, "event-gap", `expected ${state.lastEventSequence + 1}, got ${frame.sequence}`);
         return yield* new RemotePeerError({ message: sourceText("error.remote.eventStreamGap") });
       }
-      const project = projectsWireEvent(frame.payload);
+      const project = remoteProjectEvent(frame.payload);
       const channel = project
         ? null
         : yield* peerDecode(() => optionalTeamEvent(frame.payload, { agentTaskUiBlocks: true }));
@@ -1734,7 +1734,7 @@ export function createRemoteTeamPeer(
         return yield* new RemotePeerError({ message: sourceText("error.remote.malformedEvent") });
       state.lastEventSequence = frame.sequence;
       const event = decoded.status === "known" ? decoded.event : null;
-      if (event && event.type !== "project-sharing-changed") {
+      if (event) {
         if (sendsBlockExtensions(state)) {
           addUiBlockAutoAnswers(event, frame.payload);
           addUiBlockVaultRequests(event, frame.payload);

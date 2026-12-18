@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 pub const LEFT_OUT_LINE: &str = "Some chats are left out because this chat is shared with people who cannot read them. The owner can ask in a chat that is not shared.";
 pub const REPORT_WITHHELD: &str = "A thread finished. Its result is not shared in this chat.";
+/// The answer to a call of the browser of the owner or of a connected tool in a limited turn.
+pub const OWNER_TOOLS_TEXT: &str = "This chat is shared with a person who can read only some chats. In this turn you cannot use the browser of the owner or the connected tools. Tell the person that the owner can do this work.";
 pub const CLOSED_TEXT: &str = "This tool is closed in a chat that is shared with people who can read only some chats. The owner can use it in a chat that is not shared.";
 
 /// What a tool may do in a turn whose audience has a limited member.
@@ -56,7 +58,7 @@ pub const TABLE: &[Group] = &[
     group("codebot", CLOSED_SCREEN, Decision::Closed),
     group("codebot", CLOSED_CHANNEL_WRITES, Decision::ClosedOutsideChannels),
     group("codebot_browser", BROWSER_SIGN_INS, Decision::Closed),
-    group("codebot_browser", BROWSER_PAGES, Decision::Today),
+    group("codebot_browser", BROWSER_PAGES, Decision::Closed),
 ];
 
 /// The decision for one tool, `None` when nobody decided it.
@@ -114,7 +116,6 @@ pub const CODEBOT_OWN_TURN: &[&str] = &[
     "suggest_marketplace_app",
     "send_feedback",
     "withdraw_feedback",
-    "start_new_chat",
     "interrupt_agent",
     "routine_no_update",
     "routine_report_failure",
@@ -122,7 +123,6 @@ pub const CODEBOT_OWN_TURN: &[&str] = &[
     "close_wait",
     "list_waits",
     "workflow_answer",
-    "list_routines",
 ];
 
 /// Reference reads that show no data of the owner: the model list and the local skill texts.
@@ -171,8 +171,10 @@ pub const CLOSED_OWNER_SERVER: &[&str] = &[
     "project_scripts",
 ];
 
-/// Routine writes.
+/// Routine reads and writes, and the start of a new chat.
 pub const CLOSED_ROUTINES: &[&str] = &[
+    "list_routines",
+    "start_new_chat",
     "create_routine",
     "create_webhook_routine",
     "update_webhook_routine",
@@ -276,7 +278,7 @@ pub const BROWSER_SIGN_INS: &[&str] = &[
     "fill_card",
 ];
 
-/// The browser page tools. The user decides about them.
+/// The browser page tools. They use the signed-in browser of the owner, so they are closed in a limited turn.
 pub const BROWSER_PAGES: &[&str] = &[
     "open",
     "list_tabs",
@@ -396,6 +398,22 @@ pub fn thread_audience(env: &dyn ToolEnv, agent_id: &str, task_id: &str, carried
     Ok(ids)
 }
 
+/// The members of the audience who are limited on this agent, or who read nothing of it: a person who is no longer an
+/// enabled member, or whose scope ended, counts as limited for the rest of the turn.
+pub fn limited_ids(env: &dyn ToolEnv, agent_id: &str, audience: &[String]) -> Res<Vec<String>> {
+    if audience.is_empty() {
+        return Ok(Vec::new());
+    }
+    let limited = env.sharing_limited_members(agent_id)?;
+    let mut out = Vec::new();
+    for member in audience {
+        if limited.contains(member) || !env.sharing_can_read(member, agent_id, SharedChat::Main)? {
+            out.push(member.clone());
+        }
+    }
+    Ok(out)
+}
+
 /// Every member of the audience reads the chat. A chat that cannot be named is read only when no member of the audience
 /// is limited on the agent.
 pub fn all_read(env: &dyn ToolEnv, audience: &[String], agent_id: &str, chat: &Chat) -> Res<bool> {
@@ -412,8 +430,7 @@ pub fn all_read(env: &dyn ToolEnv, audience: &[String], agent_id: &str, chat: &C
             Ok(true)
         }
         None => {
-            let limited = env.sharing_limited_members(agent_id)?;
-            Ok(!audience.iter().any(|member| limited.contains(member)))
+            Ok(limited_ids(env, agent_id, audience)?.is_empty())
         }
     }
 }
@@ -426,12 +443,21 @@ pub fn thread_readable(env: &dyn ToolEnv, audience: &[String], agent_id: &str, t
     all_read(env, audience, agent_id, &chat_of(env, agent_id, thread_id))
 }
 
+/// The call of a thread whose turn has a limited asker (any tool, also one that no table names).
+pub fn limited_call(env: &dyn ToolEnv, params: &Value) -> Res<bool> {
+    let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
+    let turn_id = params.get("turnId").and_then(Value::as_str).unwrap_or_default();
+    let Some(agent_id) = env.agent_for_thread(thread_id)? else { return Ok(false) };
+    let audience = audience(env, &agent_id, thread_id, turn_id)?;
+    limited_turn(env, &agent_id, &audience)
+}
+
 /// A member of the audience is limited on this agent or on another one.
 pub fn limited_turn(env: &dyn ToolEnv, agent_id: &str, audience: &[String]) -> Res<bool> {
     if audience.is_empty() {
         return Ok(false);
     }
-    if env.sharing_limited_members(agent_id)?.iter().any(|member| audience.contains(member)) {
+    if !limited_ids(env, agent_id, audience)?.is_empty() {
         return Ok(true);
     }
     for agent in env.list_agents()? {

@@ -9,7 +9,7 @@ import {
   type TeamMemberSummary,
 } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
-import { createStore, untrack } from "solid-js";
+import { createStore, flush, untrack } from "solid-js";
 import {
   draftIsDirty,
   draftOf,
@@ -312,6 +312,7 @@ export function createProjectSharing(deps: SharingDeps) {
   }
 
   async function save(options: { confirmed?: boolean; trusted?: boolean } = {}): Promise<boolean> {
+    flush();
     const base = untrack(() => state.sharing);
     const mine = untrack(() => state.draft);
     if (!base || !mine || untrack(() => state.saving)) return false;

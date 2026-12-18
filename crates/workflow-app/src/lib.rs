@@ -34,7 +34,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 const MODULES: &[&[&str]] =
-    &[projects::METHODS, projects::SHELL_METHODS, routine_results::METHODS, routine_feed::METHODS];
+    &[
+    projects::METHODS,
+    projects::SHARING_METHODS,
+    projects::SHELL_METHODS,
+    routine_results::METHODS,
+    routine_feed::METHODS,
+];
 const EVENT_MODULES: &[&[&str]] = &[projects::EVENTS, routine_results::EVENTS, routine_feed::EVENTS];
 const INTERNAL: &[&str] = &[projects::FOLDER_DIALOG, projects::CHECK_FOLDER];
 
@@ -93,7 +99,18 @@ pub struct WorkflowApp {
     picker: RwLock<Option<PickFolder>>,
     /// [`WorkflowApp::set_observer`].
     observer: RwLock<Option<Emit>>,
+    /// [`WorkflowApp::set_local_sharing`].
+    sharing: RwLock<Option<LocalSharing>>,
 }
+
+/// The sharing requests of the local server (`ProjectSharingOperations`): the channel and its checked payload, for
+/// the person at this computer (the server owner). The core gives it; without it the request fails with
+/// `error.project.serverTooOld`.
+pub type LocalSharing = Arc<
+    dyn Fn(&'static str, Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Outcome<Value>> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// `pickFolder(mainWindow, options)` of the app: the chosen folder, or `None` when the user cancelled or another folder
 /// dialog of the app is open. The core gives the one picker of the app (`codebot_workspace_app::ports::FolderPicker`).
@@ -174,6 +191,7 @@ impl WorkflowApp {
             picking: Arc::new(AtomicBool::new(false)),
             picker: RwLock::new(None),
             observer: RwLock::new(None),
+            sharing: RwLock::new(None),
         });
         let weak = Arc::downgrade(&app);
         app.agents.set_wake(Arc::new(move || {
@@ -187,6 +205,11 @@ impl WorkflowApp {
     /// Uses the app's one folder dialog for `projects:choose-folder` (one folder dialog of the app at a time).
     pub fn set_folder_picker(&self, picker: PickFolder) {
         *self.picker.write().unwrap_or_else(PoisonError::into_inner) = Some(picker);
+    }
+
+    /// Answers the sharing requests of the local server.
+    pub fn set_local_sharing(&self, sharing: LocalSharing) {
+        *self.sharing.write().unwrap_or_else(PoisonError::into_inner) = Some(sharing);
     }
 
     pub fn project_contexts(&self) -> ProjectContexts {
@@ -407,7 +430,7 @@ impl WorkflowApp {
 /// Registers the project channels and the internal methods of the shell (the routine results and the routine feed
 /// register with their own services: [`routine_results::register`], [`routine_feed::register`]).
 pub fn register(registry: &mut Registry, app: &Arc<WorkflowApp>) {
-    for method in projects::METHODS.iter().chain(projects::SHELL_METHODS).chain(INTERNAL) {
+    for method in projects::METHODS.iter().chain(projects::SHARING_METHODS).chain(projects::SHELL_METHODS).chain(INTERNAL) {
         let app = Arc::clone(app);
         registry.register(method, move |call: Call| {
             let app = Arc::clone(&app);
@@ -430,6 +453,16 @@ impl WorkflowApp {
             let servers = self.services.servers();
             return projects::remote::call(&*servers, &server_id, channel, &parsed).await.map_err(RpcError::from);
         }
+        if let Some(sharing) = projects::SHARING_METHODS.iter().copied().find(|name| *name == channel) {
+            let port = self.sharing.read().unwrap_or_else(PoisonError::into_inner).clone();
+            let Some(port) = port else { return Err(RpcError::from(Failure::text(text::text("error.project.serverTooOld")))) };
+            let payload = match parsed {
+                projects::Parsed::Nothing => Value::Null,
+                projects::Parsed::Id(id) => Value::String(id),
+                projects::Parsed::Input(input) => input,
+            };
+            return port(sharing, payload).await.map_err(RpcError::from);
+        }
         if let Err(failure) = require_granted_folder(channel, &parsed) {
             return Err(RpcError::from(failure));
         }
@@ -439,7 +472,23 @@ impl WorkflowApp {
             self.observe(name, &payload);
             events.emit(name, payload).await;
         }
-        result.map_err(RpcError::from)
+        drop(_turn);
+        let answer = result.map_err(RpcError::from)?;
+        Ok(if channel == "projects:list" { self.with_owner_sharing(answer).await } else { answer })
+    }
+
+    /// The `sharing` part of each project of the local server for its owner (`myLevel: "owner"`), as the host gives it
+    /// to a joined person. A project that the share store does not know stays without it.
+    async fn with_owner_sharing(&self, mut projects: Value) -> Value {
+        let port = self.sharing.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let (Some(port), Some(list)) = (port, projects.as_array_mut()) else { return projects };
+        for project in list {
+            let Some(id) = project["id"].as_str().map(str::to_owned) else { continue };
+            let Ok(current) = port("projects:get-sharing", Value::String(id)).await else { continue };
+            let shared = !current["everyone"].is_null() || current["members"].as_array().is_some_and(|members| !members.is_empty());
+            project["sharing"] = serde_json::json!({ "myLevel": "owner", "shared": shared, "chats": "all", "ownerName": null });
+        }
+        projects
     }
 
     /// `projects:choose-folder`: the dialog options of the project, the system folder dialog of the main window (one

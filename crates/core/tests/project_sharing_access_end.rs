@@ -56,8 +56,12 @@ struct FakeCodex {
     threads: AtomicU64,
     requests: Arc<Mutex<Vec<String>>>,
     answers: Arc<Mutex<Vec<(Value, Value)>>>,
+    /// The next stops fail.
+    no_stop: Arc<AtomicBool>,
     /// Turns whose `turn/started` was sent: a process never ends a turn before it announced it.
     started: Arc<Mutex<Vec<String>>>,
+    /// The thread and the turn of each turn start.
+    turn_ids: Arc<Mutex<Vec<(Value, String)>>>,
 }
 
 impl FakeCodex {
@@ -74,7 +78,11 @@ impl FakeCodex {
             note("turn/started", json!({ "threadId": thread, "turn": { "id": turn } }));
             lock(&started).push(turn.clone());
             for (number, tool) in tools.iter().enumerate() {
-                let params = json!({ "threadId": thread, "turnId": turn, "callId": format!("call-{number}"), "namespace": "codebot", "tool": tool, "arguments": {} });
+                let (namespace, name) = match tool.strip_prefix("browser_") {
+                    Some(name) => ("codebot_browser", name),
+                    None => ("codebot", tool.as_str()),
+                };
+                let params = json!({ "threadId": thread, "turnId": turn, "callId": format!("call-{number}"), "namespace": namespace, "tool": name, "arguments": {} });
                 let _ = sender.send(RuntimeEvent::Request { id: json!(format!("{turn}-{tool}")), method: "item/tool/call".into(), params });
             }
             if hang {
@@ -134,9 +142,11 @@ impl RuntimeClient for FakeCodex {
                 let subagent = params.to_string().contains("fake-subagent-run");
                 let text = params.to_string();
                 let tools: Vec<String> = text.split("calltool:").skip(1).map(|rest| rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()).collect();
+                lock(&self.turn_ids).push((params["threadId"].clone(), turn.clone()));
                 self.run_turn(params["threadId"].clone(), turn.clone(), hang, subagent, tools);
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
             }
+            "turn/interrupt" if self.no_stop.load(Ordering::SeqCst) => return Err(ClientFailure::Rpc { code: 1, message: "no stop".into(), data: None }),
             "turn/interrupt" => {
                 let note = json!({ "threadId": params["threadId"], "turn": { "id": params["turnId"], "status": "interrupted" } });
                 let (sender, started, turn) = (self.sender.clone(), self.started.clone(), params["turnId"].as_str().unwrap_or_default().to_string());
@@ -172,6 +182,10 @@ impl RuntimeClient for FakeCodex {
 struct FakeFactory {
     requests: Arc<Mutex<Vec<String>>>,
     answers: Arc<Mutex<Vec<(Value, Value)>>>,
+    no_stop: Arc<AtomicBool>,
+    turn_ids: Arc<Mutex<Vec<(Value, String)>>>,
+    /// The per-call gate of the context that the provider got.
+    gate: Mutex<Option<Arc<dyn codebot_agent_host::providers::ExternalToolGate>>>,
 }
 
 impl ClientFactory for FakeFactory {
@@ -180,8 +194,9 @@ impl ClientFactory for FakeFactory {
         provider: &str,
         _cli: &CliInfo,
         _request_timeout: Duration,
-        _context: &dyn ProviderContext,
+        context: &dyn ProviderContext,
     ) -> Result<Arc<dyn RuntimeClient>, String> {
+        *lock(&self.gate) = context.external_tool_gate();
         let (sender, receiver) = mpsc::unbounded_channel();
         Ok(Arc::new(FakeCodex {
             provider: provider.to_string(),
@@ -192,7 +207,9 @@ impl ClientFactory for FakeFactory {
             threads: AtomicU64::new(0),
             requests: Arc::clone(&self.requests),
             answers: Arc::clone(&self.answers),
+            no_stop: Arc::clone(&self.no_stop),
             started: Arc::default(),
+            turn_ids: Arc::clone(&self.turn_ids),
         }))
     }
 }
@@ -364,6 +381,9 @@ impl codebot_app_services::host::HostService for Adapter {
     fn sharing_can_write(&self, member_id: &str, agent_id: &str, chat: SharedChat<'_>) -> bool {
         self.0.sharing_can_write(member_id, agent_id, chat)
     }
+    fn sharing_ready(&self) -> bool {
+        self.0.sharing_ready()
+    }
     fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
         self.0.sharing_limited_members(agent_id)
     }
@@ -418,12 +438,22 @@ fn project(agents: &[&str], archived: bool) -> Value {
 }
 
 async fn world() -> World {
+    world_with(true, false).await
+}
+
+/// `indexed`: the app told its project list. `open`: every member has the chat level of the agent by the agent access.
+async fn world_with(indexed: bool, open: bool) -> World {
     let folder = tempfile::tempdir().expect("a folder");
     let (text, tokens, ids) = tokio::task::spawn_blocking(team).await.expect("the team").clone();
     let team_file = folder.path().join("codebot-team-server-v2.json");
     std::fs::write(&team_file, text).expect("write the team file");
     let mut store = TeamStore::open(&team_file);
     store.initialize().expect("initialize");
+    if open {
+        let server = store.identity().expect("an identity").server_id;
+        let file = json!({ "version": 1, "servers": { server: { "revision": 1, "everyone": { AGENT: "chat" }, "roles": [] } } });
+        std::fs::write(folder.path().join("codebot-agent-access-v1.json"), file.to_string()).expect("write the access file");
+    }
     let store = SharedTeamStore::new(store);
     let api = Arc::new(LoopbackTeamApi::new(store.clone(), Arc::new(IdleRemoteScreen::new("darwin", false, false, None)), Arc::new(NoBrowser), None, None));
 
@@ -477,7 +507,9 @@ async fn world() -> World {
             set_store.clone(),
             Arc::new(set_tasks),
         );
-        sharing.set_projects(&[project(&[AGENT], false)]);
+        if indexed {
+            sharing.set_projects(&[project(&[AGENT], false)]);
+        }
         routes.set_project_sharing(Arc::clone(&sharing));
         routes.set_chat_agents(agent_routes(set_host.clone(), registry));
         routes.set_agents(app_agents(set_services, Arc::clone(&set_access), set_store, Arc::clone(&sharing), set_host.clone()));
@@ -682,18 +714,118 @@ async fn a_limited_member_who_writes_in_a_shared_thread_gets_the_tool_rules_in_t
     let world = ready().await;
     let one = world.thread("one").await;
     world.share(&[("ben", "chat", picked(&[&one]))]).await;
-    assert_eq!(world.say("ben", "calltool:crm_find calltool:read_agent calltool:list_models please hang", Some(&one)).await, 202);
-    wait_for("three answers", || lock(&world.factory.answers).len() >= 3).await;
+    assert_eq!(world.say("ben", "calltool:crm_find calltool:read_agent calltool:list_models calltool:browser_open calltool:browser_snapshot please hang", Some(&one)).await, 202);
+    wait_for("five answers", || lock(&world.factory.answers).len() >= 5).await;
     let answers: Vec<(String, bool)> = lock(&world.factory.answers).iter().map(|(id, result)| (id.as_str().unwrap_or_default().to_string(), result.to_string().contains(CLOSED_TEXT))).collect();
     let closed = |tool: &str| answers.iter().find(|(id, _)| id.ends_with(tool)).map(|(_, closed)| *closed);
     assert_eq!(closed("crm_find"), Some(true), "{answers:?}");
     assert_eq!(closed("read_agent"), Some(true), "{answers:?}");
     assert_eq!(closed("list_models"), Some(false), "{answers:?}");
+    let owner_browser = |tool: &str| lock(&world.factory.answers).iter().any(|(id, result)| id.as_str().is_some_and(|id| id.ends_with(tool)) && result.to_string().contains(codebot_agent_host::tools::share::OWNER_TOOLS_TEXT));
+    assert!(owner_browser("open") && owner_browser("snapshot"), "a limited turn gets the closed browser text: {answers:?}");
     world.share(&[("ben", "view", picked(&[&one]))]).await;
     world.ends("the turn of Ben stops").await;
     let before = lock(&world.factory.answers).len();
     assert_eq!(world.say("olga", "calltool:crm_find please hang", None).await, 202);
     wait_for("the owner's tool answer", || lock(&world.factory.answers).len() > before).await;
     assert!(lock(&world.factory.answers)[before..].iter().all(|(_, result)| !result.to_string().contains(CLOSED_TEXT)), "the owner's turn has no closed tool");
+    world.api.stop().await.expect("stop");
+}
+
+/// A server with no share: the messages of a plain member stay when a sweep runs before the project list is known.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sweep_before_the_project_list_is_known_ends_no_work() {
+    for indexed in [true, false] {
+        let world = world_with(indexed, true).await;
+        start_agent(&world.host).await;
+        let ben = json!({ "id": world.ids["ben"], "name": "Ben" });
+        send(&world.host, "please hang", None, Some(ben.clone())).await;
+        running_turn_of(&world, "ben").await;
+        send(&world.host, "and then this", None, Some(ben)).await;
+        assert_eq!(world.of("ben").len(), 2, "{:?}", world.rows());
+        (world.ended)();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!((world.stops(), world.of("ben").len()), (0, 2), "indexed {indexed}: {:?}", world.rows());
+    }
+}
+
+/// The turn of a removed member has the tool rules until it ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removed_member_reads_no_chat_through_the_tools() {
+    let world = ready().await;
+    let one = world.thread("one").await;
+    world.share(&[("ben", "chat", picked(&[&one]))]).await;
+    let before = (world.sharing.limited_members(AGENT), world.sharing.can_read_chat(&world.ids["ben"], AGENT, &codebot_host_admin::project_shares::Chat::Main));
+    assert_eq!(before, (vec![world.ids["ben"].clone()], false));
+    let (status, body) = world.http("dana", "DELETE", &format!("/v1/team/members/{}", world.ids["ben"]), None).await;
+    assert_eq!(status, 204, "{body}");
+    assert!(!world.sharing.can_read_chat(&world.ids["ben"], AGENT, &codebot_host_admin::project_shares::Chat::Main), "a removed member reads the main chat through the tools");
+}
+
+/// A stop that fails is tried again later, with no other change of access.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_that_fails_is_tried_again() {
+    let world = ready().await;
+    world.share(&[("ben", "chat", all())]).await;
+    assert_eq!(world.say("ben", "please hang", None).await, 202);
+    running_turn_of(&world, "ben").await;
+    world.factory.no_stop.store(true, Ordering::SeqCst);
+    world.share(&[]).await;
+    wait_for("the first stop", || world.stops() >= 1).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    world.factory.no_stop.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(35)).await;
+    assert!(world.of("ben").is_empty(), "{} stops, the turn still runs: {:?}", world.stops(), world.rows());
+}
+
+/// A provider that runs the tools of the owner's servers in its own process takes no message of a limited person when
+/// the agent has such servers; a message of the owner, and a message to an agent without such servers, go through.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_limited_person_sends_nothing_to_an_agent_with_connected_tools_on_a_provider_without_a_per_call_refusal() {
+    let world = ready().await;
+    let one = world.thread("one").await;
+    world.share(&[("ben", "chat", picked(&[&one]))]).await;
+    assert_eq!(world.say("ben", "hello", Some(&one)).await, 202, "no tools: the message goes through");
+    wait_for("the turn ends", || world.of("ben").is_empty()).await;
+    let config = json!({
+        "id": "", "name": "s1", "transport": "stdio", "enabled": true, "command": "c", "args": [], "env": [],
+        "envPassthrough": [], "workingDirectory": "", "url": "", "headers": [],
+    });
+    world
+        .host
+        .run(move |host| async move { codebot_agent_host::service_parts::mcp::save_mcp_server(&host, &json!({ "config": config })).await })
+        .await
+        .expect("the agent thread runs")
+        .expect("the server is saved");
+    codebot_agent_host::service_parts::mcp::set_agent_access(&world.host, Arc::new(|_, _| true));
+    let (status, body) = world.http("ben", "POST", "/v1/agent-tasks/send", Some(json!({ "agentId": AGENT, "taskId": one, "text": "hello again" }))).await;
+    assert_ne!(status, 202, "{body}");
+    assert!(body.contains("connected tools"), "{body}");
+    assert!(world.of("ben").is_empty(), "the refused message started no work");
+    let (status, body) = world.http("dana", "POST", &format!("/v1/agents/{AGENT}/messages"), Some(json!({ "text": "owner" }))).await;
+    assert_eq!(status, 202, "{body}");
+}
+
+/// The per-call gate that a provider with its own tool process asks: closed in a turn with a limited asker, also when the
+/// limited person joins a running turn; open in a turn of the owner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_gate_for_tools_that_the_provider_runs_itself_follows_the_askers_of_the_turn() {
+    let world = ready().await;
+    let one = world.thread("one").await;
+    world.share(&[("ben", "chat", picked(&[&one]))]).await;
+    let gate = lock(&world.factory.gate).clone().expect("the provider got a gate");
+    let last = || lock(&world.factory.turn_ids).last().cloned().expect("a turn");
+    assert_eq!(world.say("ben", "please hang", Some(&one)).await, 202);
+    running_turn_of(&world, "ben").await;
+    let (thread, turn) = last();
+    let thread = thread.as_str().unwrap_or_default().to_string();
+    assert_eq!(gate.refusal(&thread, &turn).as_deref(), Some(codebot_agent_host::tools::share::OWNER_TOOLS_TEXT), "a turn of a limited person is closed");
+    world.share(&[]).await;
+    world.ends("the turn of Ben stops").await;
+    assert_eq!(world.say("olga", "please hang", None).await, 202);
+    wait_for("the owner's turn runs", || !world.of("olga").is_empty()).await;
+    let (thread, turn) = last();
+    let thread = thread.as_str().unwrap_or_default().to_string();
+    assert_eq!(gate.refusal(&thread, &turn), None, "a turn with no limited asker is open");
     world.api.stop().await.expect("stop");
 }

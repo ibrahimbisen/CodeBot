@@ -310,6 +310,7 @@ export function noticeLines(exposure: ProjectSharingExposure, level: ProjectShar
       { key: "project.sharing.pick.notice.cost" },
       { key: "project.sharing.pick.notice.others" },
       { key: "project.sharing.pick.notice.projects" },
+      { key: "project.sharing.pick.notice.tools" },
     );
   }
   lines.push({ key: "project.sharing.pick.notice.channels" }, { key: "project.sharing.pick.notice.sharedFolder" });

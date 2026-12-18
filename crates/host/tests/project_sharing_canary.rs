@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const PASSWORD: &str = "correct horse battery";
 const AGENT: &str = "g1";
+const OTHER_AGENT: &str = "g2";
 const MAIN_THREAD: &str = "thread-g1";
 /// The word of a chat that is not picked. It is made at run time, so no fixed string in the code can pass for it.
 fn canary() -> &'static str {
@@ -297,9 +298,10 @@ struct App {
 impl TeamAppCalls for App {
     fn call<'a>(&'a self, channel: &'a str, _: Value) -> Answer<'a, Value> {
         let answer = match channel {
-            "projects:list" => json!([{
-                "id": "p1", "name": "Shared", "ownerId": null, "agentIds": [AGENT], "archivedAt": null, "folders": []
-            }]),
+            "projects:list" => json!([
+                { "id": "p1", "name": "Shared", "ownerId": null, "agentIds": [AGENT], "archivedAt": null, "folders": [] },
+                { "id": "p2", "name": "Other", "ownerId": null, "agentIds": [OTHER_AGENT], "archivedAt": null, "folders": [] }
+            ]),
             "projects:get" => json!({ "project": { "id": "p1", "name": "Shared" } }),
             _ => json!({}),
         };
@@ -426,10 +428,14 @@ async fn setup_with(tasks: Vec<&'static str>, file: &str) -> Setup {
             Arc::new(Backend(tasks)),
         );
         if with_index {
-            sharing.set_projects(&[json!({ "id": "p1", "ownerId": null, "agentIds": [AGENT], "archivedAt": null })]);
+            sharing.set_projects(&[
+                json!({ "id": "p1", "ownerId": null, "agentIds": [AGENT], "archivedAt": null }),
+                json!({ "id": "p2", "ownerId": null, "agentIds": [OTHER_AGENT], "archivedAt": null }),
+            ]);
         }
         *set_world.sharing.lock().unwrap() = Some(Arc::clone(&sharing));
         *slot.lock().unwrap() = Some(Arc::clone(&sharing));
+        sharing.set_index_wait(std::time::Duration::from_millis(20));
         routes.set_project_sharing(sharing);
         routes.set_agents(set_world);
         routes.set_chat_agents(set_chat);
@@ -570,7 +576,10 @@ async fn the_main_chat_and_its_queue_are_closed_and_the_picked_thread_opens() {
     let (status, _) = setup.post("ben", "/v1/agents/g1/messages", json!({ "text": "hello" })).await;
     closed(status);
     assert_eq!(setup.chat.reached("agent:send-message"), sent, "a closed message reaches no service");
-    let (status, body) = setup.post("ben", "/v1/agents/g1/messages", message(json!(OPEN_TASK))).await;
+    // The main-chat route has no `taskId` for the handler, so the gate judges it as the main chat, which is closed.
+    let (status, _) = setup.post("ben", "/v1/agents/g1/messages", message(json!(OPEN_TASK))).await;
+    closed(status);
+    let (status, body) = setup.post("ben", "/v1/agent-tasks/send", json!({ "agentId": AGENT, "taskId": OPEN_TASK, "text": "hello" })).await;
     assert_eq!(status, 202, "{body}");
 }
 
@@ -731,6 +740,51 @@ async fn a_route_with_no_row_is_closed_for_the_scoped_agent_whatever_the_body_sa
     assert_eq!(setup.chat.reached("agent:clear-context"), 0);
     assert_eq!(setup.chat.reached("agent:delete-history"), 0);
     assert_eq!(setup.chat.reached("agent:tasks:delete"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_browser_tabs_the_totals_the_webhooks_and_the_workflows_are_closed_for_the_scoped_agent() {
+    let setup = setup().await;
+    let routes = [
+        ("GET", "/v1/browser/tabs"),
+        ("GET", "/v1/browser/tab-profiles"),
+        ("GET", "/v1/browser/visible"),
+        ("GET", "/v1/browser/page-state"),
+        ("GET", "/v1/browser/preview"),
+        ("GET", "/v1/browser/view/sessions"),
+        ("GET", "/v1/browser/view/sessions/abc/stream"),
+        ("POST", "/v1/browser/open"),
+        ("POST", "/v1/browser/navigate"),
+        ("POST", "/v1/browser/close"),
+        ("POST", "/v1/browser/control"),
+        ("POST", "/v1/browser/user-control/take"),
+        ("POST", "/v1/browser/sign-in/storage"),
+        ("POST", "/v1/browser/permissions/answer"),
+        ("POST", "/v1/browser/view/sessions"),
+        ("GET", "/v1/analytics"),
+        ("POST", "/v1/analytics"),
+        ("POST", "/v1/usage-credits/list"),
+        ("GET", "/v1/agents/g1/usage"),
+        ("POST", "/v1/webhooks/list"),
+        ("POST", "/v1/webhooks/create"),
+        ("POST", "/v1/workflows/list"),
+        ("POST", "/v1/workflows/get"),
+        ("POST", "/v1/workflows/create"),
+        ("POST", "/v1/workflows/decide"),
+        ("POST", "/v1/workflows/export"),
+        ("POST", "/v1/workflows/github/history"),
+        ("POST", "/v1/workflows/delete"),
+        ("GET", "/v1/workflow-folders"),
+        ("POST", "/v1/workflow-folders/actions"),
+    ];
+    for (method, path) in routes {
+        for body in [json!(null), json!({ "agentId": AGENT, "taskId": OPEN_TASK })] {
+            let body = (!body.is_null()).then_some(body);
+            let (status, answer) = setup.send("ben", method, path, body).await;
+            assert_eq!(status, 404, "{method} {path}: {answer}");
+            assert_clean("ben", path, status, &answer);
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1060,9 +1114,11 @@ fn every_route_of_the_host_has_a_gate_decision() {
         .filter(|path| !path.ends_with('/') && path.as_str() != "/v1/events" && !rows.iter().any(|row| matches(path, row)))
         .collect();
     assert!(without_row.is_empty(), "decisions `rule` with no row in the rule file: {without_row:?}");
-    let without_decision: Vec<&String> = rows.iter().filter(|row| !rule_decisions.iter().any(|path| matches(path, row))).collect();
+    let row_decisions: std::collections::BTreeSet<String> =
+        routes.iter().filter(|(_, word)| *word == "rule" || *word == "project").map(|(path, _)| shape(path)).collect();
+    let without_decision: Vec<&String> = rows.iter().filter(|row| !row_decisions.iter().any(|path| matches(path, row))).collect();
     assert!(without_decision.is_empty(), "rows with no decision `rule`: {without_decision:?}");
-    assert_eq!(file["routes"].as_array().map(Vec::len), Some(68));
+    assert_eq!(file["routes"].as_array().map(Vec::len), Some(90));
 }
 
 /// T-COMPLETE-E: every event type of the agent service is in exactly one list of the rule file, and every function of
@@ -1586,4 +1642,318 @@ mod diff_and_log {
             assert!(!log.contains(line), "the log holds a line of the share file: {line}");
         }
     }
+}
+
+/// The body that the gate reads, and the project routes of a member with a pick.
+mod bodies_and_projects {
+    use super::*;
+
+    impl Setup {
+        /// As `raw`, with a body that is sent as it is written.
+        async fn bytes(&self, who: &str, target: &str, body: &str) -> (u16, String) {
+            let request = format!(
+                "POST {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nCodeBot-Protocol-Version: 10\r\n\
+                 CodeBot-App-Version: 1.2.3\r\nCodeBot-Capabilities: {}\r\nAuthorization: Bearer {}\r\n\
+                 Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                self.port, self.capabilities(), self.tokens[who], body.len()
+            );
+            let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.expect("connect");
+            stream.write_all(request.as_bytes()).await.expect("write");
+            let mut raw = Vec::new();
+            stream.read_to_end(&mut raw).await.expect("read");
+            let text = String::from_utf8_lossy(&raw).to_string();
+            let (head, body) = text.split_once("\r\n\r\n").expect("a head");
+            (head.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("a status"), body.to_string())
+        }
+
+        fn forget_calls(&self) {
+            self.chat.calls.lock().unwrap().clear();
+        }
+
+        /// The calls that name the secret thread, request or delivery.
+        fn secret_calls(&self) -> Vec<String> {
+            let calls = self.chat.calls.lock().unwrap();
+            calls.iter().filter(|(_, payload)| payload.to_string().contains("secret")).map(|(channel, payload)| format!("{channel} {payload}")).collect()
+        }
+    }
+
+    /// The gate and the handler must read the same body. A lone surrogate is JSON for the handler.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_body_with_a_lone_surrogate_is_judged_like_any_other_body() {
+        let setup = setup().await;
+        let mut open = Vec::new();
+        let lone = "\\ud800";
+        let rows = [
+            ("/v1/approvals/respond", format!(r#"{{"requestId":"r-secret","decision":"accept","x":"{lone}"}}"#)),
+            ("/v1/prompts/respond", format!(r#"{{"requestId":"r-secret","answers":{{"q":["{lone}"]}}}}"#)),
+            ("/v1/browser-takeovers/respond", format!(r#"{{"requestId":"r-secret","decision":"complete","x":"{lone}"}}"#)),
+        ];
+        for (path, body) in &rows {
+            setup.forget_calls();
+            let (status, answer) = setup.bytes("ben", path, body).await;
+            let calls = setup.secret_calls();
+            if status < 400 || !calls.is_empty() {
+                open.push(format!("{path}: {status} {answer} {calls:?}"));
+            }
+        }
+        setup.share_ben(json!({ "all": false, "main": [AGENT], "tasks": [OPEN_TASK] }), "chat").await;
+        let rows = [
+            ("/v1/agents/g1/messages", format!(r#"{{"text":"hi {lone}","taskId":"t-secret"}}"#)),
+            ("/v1/agents/g1/queue/cancel", format!(r#"{{"deliveryId":"d-secret","x":"{lone}"}}"#)),
+            ("/v1/agents/g1/queue/update", format!(r#"{{"deliveryId":"d-secret","text":"{lone}"}}"#)),
+            ("/v1/side-questions/ask?agentId=g1", format!(r#"{{"agentId":"g1","taskId":"t-secret","question":"What is said here? {lone}"}}"#)),
+            ("/v1/side-questions/ask?agentId=g1", format!(r#"{{"input":{{"agentId":"g1","taskId":"t-secret","question":"What is said here? {lone}"}}}}"#)),
+            ("/v1/message-pins/set?agentId=g1", format!(r#"{{"agentId":"g1","taskId":"t-secret","messageId":"m","pinned":true,"x":"{lone}"}}"#)),
+            ("/v1/agent-tasks/read?agentId=g1", format!(r#"{{"agentId":"g1","taskId":"t-secret","x":"{lone}"}}"#)),
+        ];
+        for (path, body) in &rows {
+            setup.forget_calls();
+            let (status, answer) = setup.bytes("ben", path, body).await;
+            let calls = setup.secret_calls();
+            println!("{path}: {status} {answer} {calls:?}");
+            if !calls.is_empty() {
+                open.push(format!("{path}: {status} {answer} {calls:?}"));
+            }
+        }
+        assert!(open.is_empty(), "open:\n{}", open.join("\n"));
+    }
+
+    /// The gate reads `taskId` at the top of the body or in `input`. The handler must not read the other one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_second_task_id_in_the_body_is_not_a_way_past_the_check() {
+        let setup = setup().await;
+        let mut open = Vec::new();
+        let file: Value = serde_json::from_str(include_str!("../../team/data/project-sharing-scope.json")).expect("JSON");
+        let fields = |task: Value| json!({
+            "agentId": AGENT, "taskId": task, "text": "x", "title": "x", "question": "x", "throughMessageId": "m", "beforeMessageId": "m",
+            "messageId": "m", "replyToMessageId": "m", "attachmentDraftIds": [], "pinned": true
+        });
+        for row in file["routes"].as_array().expect("rows").iter().filter(|row| row["rule"] == "task") {
+            let path = row["path"].as_str().expect("a path").replace(":agent", AGENT);
+            for (top, inner) in [(json!(OPEN_TASK), json!(SECRET_TASK)), (json!(SECRET_TASK), json!(OPEN_TASK))] {
+                let mut body = fields(top.clone());
+                body["input"] = fields(inner);
+                setup.forget_calls();
+                let (status, answer) = setup.post("ben", &path, body).await;
+                let calls = setup.secret_calls();
+                if !calls.is_empty() {
+                    open.push(format!("{path} top={top}: {status} {answer} {calls:?}"));
+                }
+            }
+            // No task at the top: the handler takes the main chat, which is closed.
+            let mut body = fields(Value::Null);
+            body.as_object_mut().expect("an object").remove("taskId");
+            body["input"] = fields(json!(OPEN_TASK));
+            setup.forget_calls();
+            let (status, answer) = setup.post("ben", &path, body).await;
+            let calls: Vec<String> = setup.chat.calls.lock().unwrap().iter().filter(|(channel, payload)| channel != "agent:list" && payload["agentId"] == AGENT && payload.get("taskId").is_none_or(Value::is_null)).map(|(channel, payload)| format!("{channel} {payload}")).collect();
+            if !calls.is_empty() {
+                open.push(format!("{path} main by absence: {status} {answer} {calls:?}"));
+            }
+        }
+        assert!(open.is_empty(), "open:\n{}", open.join("\n"));
+    }
+
+    /// The sharee's own project page: the agent and the picked chat must be there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_project_routes_work_for_a_member_with_a_pick() {
+        let setup = setup().await;
+        let mut broken = Vec::new();
+        let (status, body) = setup.post("ben", "/v1/projects/list", json!({ "input": null })).await;
+        let list: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        if status != 200 || list[0]["agentIds"] != json!([AGENT]) {
+            broken.push(format!("projects/list: {status} {body}"));
+        }
+        for (path, input) in [
+            ("/v1/projects/chats/get", json!({ "agentId": AGENT, "taskId": OPEN_TASK })),
+            ("/v1/projects/chats/pin", json!({ "agentId": AGENT, "taskId": OPEN_TASK, "pinned": true })),
+            ("/v1/projects/chats/archive", json!({ "agentId": AGENT, "taskId": OPEN_TASK, "archived": true })),
+            ("/v1/projects/chats/start", json!({ "projectId": "p1", "agentId": AGENT, "text": "hello" })),
+            ("/v1/projects/chats/list", json!({ "projectId": "p1", "agentId": AGENT })),
+            ("/v1/explorer/roots", json!({ "agentId": AGENT })),
+            ("/v1/explorer/list", json!({ "scope": { "agentId": AGENT }, "rootId": "main", "path": "" })),
+        ] {
+            let (owner, _) = setup.post("olga", path, json!({ "input": input.clone() })).await;
+            let (status, body) = setup.post("ben", path, json!({ "input": input })).await;
+            if status != 200 {
+                broken.push(format!("{path}: ben {status} {body}, the owner {owner}"));
+            }
+        }
+        assert!(broken.is_empty(), "broken:\n{}", broken.join("\n"));
+    }
+
+    /// Each route of the project and explorer groups judges the project, the agent and the chat itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_project_route_judges_project_agent_and_chat_itself() {
+        let setup = setup().await;
+        let mut wrong = Vec::new();
+        let mut expect = |name: &str, got: (u16, String), allowed: bool| {
+            let ok = if allowed { got.0 == 200 && !leaks(&got.1) } else { got.0 == 403 || got.0 == 404 };
+            if !ok {
+                wrong.push(format!("{name}: {} {}", got.0, got.1));
+            }
+        };
+        let call = |path: &'static str, input: Value| {
+            let setup = &setup;
+            async move { setup.post("ben", path, json!({ "input": input })).await }
+        };
+        for path in ["/v1/projects/chats/get", "/v1/projects/chats/pin", "/v1/projects/chats/archive", "/v1/projects/chats/runtime"] {
+            let with = |agent: &str, task: &str| json!({ "agentId": agent, "taskId": task, "pinned": true, "archived": true });
+            expect(&format!("{path} picked"), call(path, with(AGENT, OPEN_TASK)).await, true);
+            expect(&format!("{path} unpicked"), call(path, with(AGENT, SECRET_TASK)).await, false);
+            expect(&format!("{path} other project"), call(path, with(OTHER_AGENT, OPEN_TASK)).await, false);
+        }
+        for path in ["/v1/projects/chats/list", "/v1/projects/chats/search", "/v1/projects/get"] {
+            expect(&format!("{path} own project"), call(path, json!({ "projectId": "p1", "query": "x" })).await, true);
+            expect(&format!("{path} other project"), call(path, json!({ "projectId": "p2", "query": "x" })).await, false);
+        }
+        expect("start own project", call("/v1/projects/chats/start", json!({ "projectId": "p1", "agentId": AGENT, "text": "x" })).await, true);
+        expect("start other project", call("/v1/projects/chats/start", json!({ "projectId": "p2", "agentId": OTHER_AGENT, "text": "x" })).await, false);
+        expect("start with an agent of another project", call("/v1/projects/chats/start", json!({ "projectId": "p1", "agentId": OTHER_AGENT, "text": "x" })).await, false);
+        for path in ["/v1/explorer/roots", "/v1/explorer/list", "/v1/explorer/stat", "/v1/explorer/read", "/v1/explorer/git/status", "/v1/explorer/git/log", "/v1/explorer/git/commit-files", "/v1/explorer/git/diff"] {
+            let with = |agent: &str| json!({ "agentId": agent, "scope": { "agentId": agent }, "rootId": "main", "path": "" });
+            expect(&format!("{path} own agent (view)"), call(path, with(AGENT)).await, true);
+            expect(&format!("{path} other project"), call(path, with(OTHER_AGENT)).await, false);
+        }
+        for path in ["/v1/explorer/write", "/v1/explorer/create", "/v1/explorer/rename", "/v1/explorer/trash"] {
+            let with = |agent: &str| json!({ "scope": { "agentId": agent }, "rootId": "main", "path": "a" });
+            expect(&format!("{path} needs manage"), call(path, with(AGENT)).await, false);
+        }
+        let (status, body) = setup.post("ben", "/v1/projects/list", json!({ "input": null })).await;
+        let list: Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(list.as_array().map(Vec::len), Some(1), "only the shared project: {body}");
+        assert_eq!(list[0]["agentIds"], json!([AGENT]), "{body}");
+        let (_, activity) = setup.post("ben", "/v1/projects/activity", json!({ "input": null })).await;
+        assert!(!activity.contains("p2"), "{activity}");
+        // A member with the view level cannot start, pin or archive.
+        setup.share_ben(json!({ "all": false, "main": [], "tasks": [OPEN_TASK] }), "view").await;
+        expect("view starts", call("/v1/projects/chats/start", json!({ "projectId": "p1", "agentId": AGENT, "text": "x" })).await, false);
+        expect("view pins", call("/v1/projects/chats/pin", json!({ "agentId": AGENT, "taskId": OPEN_TASK, "pinned": true })).await, false);
+        expect("view reads a chat", call("/v1/projects/chats/get", json!({ "agentId": AGENT, "taskId": OPEN_TASK })).await, true);
+        expect("view reads the files", call("/v1/explorer/roots", json!({ "agentId": AGENT })).await, true);
+        assert!(wrong.is_empty(), "wrong:\n{}", wrong.join("\n"));
+    }
+
+    /// The gate and the handlers judge one body: the same name twice, two names for the agent, an id of another type, an id
+    /// in the query and another in the body, and a body that does not parse.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_that_names_two_things_is_refused_for_a_limited_member() {
+        let setup = setup().await;
+        let mut open = Vec::new();
+        let task_route = "/v1/agent-tasks/read";
+        let cases: Vec<(&str, String, &str)> = vec![
+            ("the same name twice, secret last", format!(r#"{{"agentId":"g1","taskId":"t-open","taskId":"t-secret"}}"#), task_route),
+            ("the same name twice, secret first", format!(r#"{{"agentId":"g1","taskId":"t-secret","taskId":"t-open"}}"#), task_route),
+            ("agentId and botId differ", r#"{"agentId":"g1","botId":"g2","taskId":"t-open"}"#.to_string(), task_route),
+            ("agentId and botId differ, other order", r#"{"botId":"g1","agentId":"g2","taskId":"t-open"}"#.to_string(), task_route),
+            ("agent id is a number", r#"{"agentId":1,"taskId":"t-secret"}"#.to_string(), task_route),
+            ("agent id is an array", r#"{"agentId":["g1"],"taskId":"t-secret"}"#.to_string(), task_route),
+            ("task id is a number", r#"{"agentId":"g1","taskId":7}"#.to_string(), task_route),
+            ("task id is an array", r#"{"agentId":"g1","taskId":["t-open"]}"#.to_string(), task_route),
+            ("task id is an object", r#"{"agentId":"g1","taskId":{"id":"t-open"}}"#.to_string(), task_route),
+            ("the body is cut", r#"{"agentId":"g1","taskId":"t-secret""#.to_string(), task_route),
+            ("the body is not an object", r#"["g1"]"#.to_string(), task_route),
+            ("the request id is missing", r#"{"decision":"accept"}"#.to_string(), "/v1/approvals/respond"),
+            ("the request id is null", r#"{"requestId":null,"decision":"accept"}"#.to_string(), "/v1/approvals/respond"),
+            ("the request id is an array", r#"{"requestId":["r-secret"],"decision":"accept"}"#.to_string(), "/v1/approvals/respond"),
+            ("a name in the query and another in the body", r#"{"agentId":"g1","taskId":"t-open"}"#.to_string(), "/v1/agent-tasks/read?agentId=g2"),
+            ("a name in input and another at the top", r#"{"agentId":"g1","input":{"agentId":"g2"},"taskId":"t-open"}"#.to_string(), task_route),
+        ];
+        for (name, body, path) in cases {
+            setup.forget_calls();
+            let (status, answer) = setup.bytes("ben", path, &body).await;
+            let reached: Vec<String> = setup.chat.calls.lock().unwrap().iter().filter(|(channel, _)| channel != "agent:list").map(|(channel, payload)| format!("{channel} {payload}")).collect();
+            let twice = name.starts_with("the same name twice");
+            let touched = reached.iter().any(|call| call.contains("secret")) || leaks(&answer);
+            if (twice && touched) || (!twice && (status < 400 || !reached.is_empty() || leaks(&answer))) {
+                open.push(format!("{name}: {status} {answer} {reached:?}"));
+            }
+        }
+        // A body on a route where the gate reads the query: the query and the body must not name different agents.
+        for (name, target, body) in [
+            ("search: query and body differ", "/v1/messages/search?agentId=g1&q=hit", r#"{"agentId":"g2"}"#),
+            ("search: query twice", "/v1/messages/search?agentId=g1&agentId=g2&q=hit", "{}"),
+        ] {
+            setup.forget_calls();
+            let (status, answer) = setup.bytes("ben", target, body).await;
+            if status < 400 || leaks(&answer) {
+                open.push(format!("{name}: {status} {answer}"));
+            }
+        }
+        assert!(open.is_empty(), "open:\n{}", open.join("\n"));
+    }
+
+    /// Every row that names a field says where it is, and the gate reads that place: a secret in the named place is refused
+    /// and an open chat in the named place passes the gate.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_rule_row_with_a_field_says_where_the_handler_reads_it() {
+        let setup = setup().await;
+        let file: Value = serde_json::from_str(include_str!("../../team/data/project-sharing-scope.json")).expect("JSON");
+        let mut wrong = Vec::new();
+        let mut counted = 0;
+        for row in file["routes"].as_array().expect("rows") {
+            let rule = row["rule"].as_str().unwrap_or_default();
+            let names_field = rule == "task" || rule == "byId" || (rule == "main" && row["queueIds"] == true) || (rule == "resolve" && row["kind"] == "request");
+            let path = row["path"].as_str().expect("a path").replace(":agent", AGENT);
+            let place = row["in"].as_str();
+            if !names_field {
+                if place.is_some() {
+                    wrong.push(format!("{path}: a row with no field has a place"));
+                }
+                continue;
+            }
+            counted += 1;
+            if !matches!(place, Some("top" | "input")) {
+                wrong.push(format!("{path}: no place"));
+                continue;
+            }
+            let name = match rule {
+                "task" => "taskId",
+                "byId" => "turnId",
+                "resolve" => "requestId",
+                _ => "deliveryId",
+            };
+            let secret = match rule {
+                "task" => SECRET_TASK,
+                "byId" => "turn-secret",
+                "resolve" => "r-secret",
+                _ => "d-secret",
+            };
+            let put = |value: &str| {
+                let fields = json!({ "agentId": AGENT, name: value, "text": "x", "decision": "accept", "answers": {}, "pinned": true, "messageId": "m" });
+                if place == Some("top") { fields } else { json!({ "input": fields }) }
+            };
+            let (status, answer) = setup.post("ben", &path, put(secret)).await;
+            if status < 400 || leaks(&answer) {
+                wrong.push(format!("{path}: the secret in the place `{}` passes: {status} {answer}", place.unwrap_or_default()));
+            }
+        }
+        assert!(counted >= 25, "only {counted} rows");
+        assert!(wrong.is_empty(), "wrong:\n{}", wrong.join("\n"));
+    }
+}
+
+/// The cost of the access check for a whole agent list: 100 agents in 20 projects, the level and the scope of each agent
+/// for a limited member, 3 times (an agent list, an event and a route). It must stay far under 5 ms.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_access_check_of_100_agents_in_20_projects_takes_under_5_ms() {
+    let setup = setup().await;
+    let projects: Vec<Value> = (0..20)
+        .map(|number| {
+            let agents: Vec<String> = (0..5).map(|agent| format!("a{}", number * 5 + agent)).collect();
+            json!({ "id": format!("p{number}"), "ownerId": null, "agentIds": agents, "archivedAt": null })
+        })
+        .collect();
+    setup.sharing.set_projects(&projects);
+    let ben = Actor::plain(&setup.ids["ben"], false);
+    let started = std::time::Instant::now();
+    for _ in 0..3 {
+        for number in 0..100 {
+            let _ = setup.sharing.effective(&ben, &format!("a{number}"), true);
+        }
+    }
+    let spent = started.elapsed();
+    eprintln!("ACCESS CHECK 300 calls: {spent:?}");
+    assert!(spent < std::time::Duration::from_millis(5), "{spent:?}");
 }

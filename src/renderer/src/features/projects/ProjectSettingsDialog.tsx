@@ -32,6 +32,7 @@ import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { useAgents } from "../agents/agents-context";
 import { useServers } from "../servers/servers-context";
+import { serverAdminPort } from "../servers/servers-port";
 import { AccessLevelPicker, ProjectColorPicker, ProjectRoleInput } from "./ProjectFormParts";
 import { ProjectModelPicker } from "./ProjectModelPicker";
 import { ProjectProvidersSection } from "./ProjectProvidersSection";
@@ -60,7 +61,10 @@ export function ProjectSettingsDialog(props: { projectId: string; onClose: () =>
   const sharing = createProjectSharing({
     projectId: props.projectId,
     port: projects.port,
-    loadMembers: () => window.codebot.servers.listMembers(activeServerId()),
+    loadMembers: () => {
+      const server = activeServer();
+      return server ? serverAdminPort(server).listMembers() : window.codebot.servers.listMembers(activeServerId());
+    },
     messageOf: (cause) => errorMessage(cause, t("project.settings.failed")),
     onSaved: () => {
       void projects.refreshProjects();

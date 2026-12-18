@@ -609,10 +609,10 @@ impl ProjectShareStore {
         next: impl FnOnce(&ServerState) -> Next,
     ) -> Result<ServerState, ShareFailure> {
         let _one_at_a_time = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
-        let (current, servers) = self.with_loaded(|loaded| {
+        let (current, servers, was_damaged) = self.with_loaded(|loaded| {
             let servers = if loaded.damaged { Vec::new() } else { loaded.servers.clone() };
             let current = servers.iter().find(|(id, _)| id == server_id).map(|(_, state)| (**state).clone()).unwrap_or_default();
-            (current, servers)
+            (current, servers, loaded.damaged)
         });
         let replacement = match next(&current) {
             Next::Stale => return Err(ShareFailure::Stale),
@@ -626,6 +626,9 @@ impl ProjectShareStore {
             Some(known) => known.1 = shared,
             None => servers.push((server_id.to_owned(), shared)),
         }
+        if was_damaged {
+            self.keep_damaged_copy()?;
+        }
         let file: Map<String, Value> = servers.iter().map(|(id, state)| (id.clone(), server_value(state))).collect();
         files::write_json_atomically(&self.path, &json!({ "version": 1, "servers": file })).map_err(|failure| ShareFailure::Write(failure.message))?;
         *self.loaded.write().unwrap_or_else(PoisonError::into_inner) = Some(Loaded { servers, damaged: false });
@@ -633,6 +636,21 @@ impl ProjectShareStore {
             listener(server_id, project_id);
         }
         Ok(saved)
+    }
+
+    /// Copies the damaged file next to it before the first save, so the shares of all servers stay on the disk.
+    fn keep_damaged_copy(&self) -> Result<(), ShareFailure> {
+        if !self.path.exists() {
+            return Ok(());
+        }
+        let name = self.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        for number in 0..1000 {
+            let copy = self.path.with_file_name(format!("{name}.damaged-{number}"));
+            if !copy.exists() {
+                return std::fs::copy(&self.path, &copy).map(|_| ()).map_err(|failure| ShareFailure::Write(failure.to_string()));
+            }
+        }
+        Ok(())
     }
 
     /// `set`: saves the whole list of a project. `trusted` is the stored trust confirmation after the save.

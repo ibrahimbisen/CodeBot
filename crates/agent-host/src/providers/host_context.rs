@@ -44,6 +44,22 @@ impl McpServerSource for HostMcpServers {
     }
 }
 
+/// The limited asker of a turn: the tools that the provider runs itself are closed in it.
+struct HostToolGate(Weak<AgentHost>);
+
+impl super::ExternalToolGate for HostToolGate {
+    fn refusal(&self, thread_id: &str, turn_id: &str) -> Option<String> {
+        let host = self.0.upgrade()?;
+        let env = crate::tools::host_env::HostEnv::detached(&host);
+        let params = serde_json::json!({ "threadId": thread_id, "turnId": turn_id });
+        // A failure to decide closes the call.
+        match crate::tools::share::limited_call(&env, &params) {
+            Ok(false) => None,
+            _ => Some(crate::tools::share::OWNER_TOOLS_TEXT.to_string()),
+        }
+    }
+}
+
 impl ProviderContext for HostContext {
     fn api_key(&self, provider: &str) -> Option<String> {
         self.inner.api_key(provider)
@@ -136,6 +152,12 @@ impl ProviderContext for HostContext {
             return self.inner.mcp_servers();
         }
         Some(Arc::new(HostMcpServers(self.host.clone())))
+    }
+    fn external_tool_gate(&self) -> Option<Arc<dyn super::ExternalToolGate>> {
+        if self.host.upgrade().is_none() {
+            return self.inner.external_tool_gate();
+        }
+        Some(Arc::new(HostToolGate(self.host.clone())))
     }
     fn history(&self, provider: &str) -> Option<Arc<dyn ProviderHistory>> {
         if self.host.upgrade().is_none() {

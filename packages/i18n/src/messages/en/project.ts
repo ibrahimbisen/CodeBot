@@ -281,6 +281,8 @@ export const messages = defineMessages("project", {
     "A person who can chat can stop a reply and change waiting messages of other people in a chat that both can read.",
   "project.sharing.pick.notice.screen":
     "This server lets every member control this computer's screen. {name} can see every chat there. Change it in Server settings, Remote desktop.",
+  "project.sharing.pick.notice.tools":
+    "In a turn that this person asks for, the agent does not use your signed-in browser or your connected tools. An agent that cannot hold them back one call at a time takes no message from this person while it has connected tools.",
   "project.sharing.pick.notice.channels":
     "In a channel, these agents answer from their memories, as for every member of the channel.",
   "project.sharing.pick.notice.approve": "A person who can chat can also answer the agent's approval questions.",

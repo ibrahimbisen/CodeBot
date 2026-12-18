@@ -129,6 +129,10 @@ pub async fn resolve(cx: &Cx<'_>, request: &ToolRequest, params: &Value) -> Res<
     let gate = cx.env.gate();
     let resolved = resolve_deferred_tool(params, &provider, &gate);
     if resolved.is_null() {
+        if provider == "antigravity" && super::share::limited_call(cx.env, params)? {
+            cx.client.respond(&request.id, tool_failure(super::share::OWNER_TOOLS_TEXT));
+            return Ok(None);
+        }
         let mcp_result = if provider == "antigravity" { cx.env.user_mcp_tool(cx.client, request, params).await? } else { None };
         if request.aborted() || !cx.client.running() {
             return Ok(None);

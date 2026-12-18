@@ -260,6 +260,10 @@ pub trait ProviderContext: Send + Sync {
     fn mcp_servers(&self) -> Option<Arc<dyn McpServerSource>> {
         None
     }
+    /// The per-call decision about the tools of the user's MCP servers that the provider runs itself.
+    fn external_tool_gate(&self) -> Option<Arc<dyn ExternalToolGate>> {
+        None
+    }
     /// `context.history(provider)`: the app's store of the provider's turns (`providerHistoryPersistence`).
     fn history(&self, _provider: &str) -> Option<Arc<dyn ProviderHistory>> {
         None
@@ -396,6 +400,9 @@ impl ProviderContext for ConfinedContext {
     fn mcp_servers(&self) -> Option<Arc<dyn McpServerSource>> {
         self.inner.mcp_servers()
     }
+    fn external_tool_gate(&self) -> Option<Arc<dyn ExternalToolGate>> {
+        self.inner.external_tool_gate()
+    }
     fn history(&self, provider: &str) -> Option<Arc<dyn ProviderHistory>> {
         self.inner.history(provider)
     }
@@ -422,6 +429,12 @@ impl ProviderContext for ConfinedContext {
     fn opencode_server(&self) -> Option<codebot_providers::opencode_remote::Connection> {
         self.inner.opencode_server()
     }
+}
+
+/// The per-call decision about a tool that the provider runs itself (the tools of the user's MCP servers, the
+/// connectors and the browser plugins): the text that the agent gets when the turn has a limited asker, else `None`.
+pub trait ExternalToolGate: Send + Sync {
+    fn refusal(&self, thread_id: &str, turn_id: &str) -> Option<String>;
 }
 
 /// The user's MCP servers as the provider clients get them (`McpServerSource`, `usableMcpServers`,

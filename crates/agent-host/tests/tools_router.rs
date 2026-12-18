@@ -1292,7 +1292,7 @@ mod sharing {
             let limited = ShareEnv::new();
             limited.user_turn("turn", "m1", BEN);
             let text = text_of(&call_in("codebot_browser", &limited, "g1-t1", "turn", tool, json!({})));
-            assert!(text.contains(share::CLOSED_TEXT), "{tool}: {text}");
+            assert!(text.contains(share::CLOSED_TEXT) || text.contains(share::OWNER_TOOLS_TEXT), "{tool}: {text}");
             let owner = ShareEnv::new();
             owner.user_turn("turn", "m1", OWNER);
             let text = text_of(&call_in("codebot_browser", &owner, "g1-t2", "turn", tool, json!({})));
@@ -1425,6 +1425,7 @@ mod sharing {
 
     fn refused(env: &ShareEnv, thread: &str, namespace: &str, tool: &str) -> bool {
         text_of(&call_in(namespace, env, thread, "turn", tool, json!({}))).contains(share::CLOSED_TEXT)
+            || text_of(&call_in(namespace, env, thread, "turn", tool, json!({}))).contains(share::OWNER_TOOLS_TEXT)
     }
 
     fn closed_group(namespace: &str, tools: &[&str]) {
@@ -1554,11 +1555,11 @@ mod sharing {
     }
 
     #[test]
-    fn a_tool_that_the_user_left_open_stays_open_in_a_limited_turn() {
+    fn the_browser_page_tools_are_closed_in_a_limited_turn() {
         let env = ShareEnv::new();
         env.user_turn("turn", "m1", BEN);
         for tool in share::BROWSER_PAGES {
-            assert!(!refused(&env, "g1-t1", "codebot_browser", tool), "browser {tool}");
+            assert!(refused(&env, "g1-t1", "codebot_browser", tool), "browser {tool}");
         }
         for tool in ["search_memories", "list_memories", "read_image", "list_projects", "list_library_folders", "attach_files_to_response"] {
             assert!(!refused(&env, "g1-t1", "codebot", tool), "{tool}");

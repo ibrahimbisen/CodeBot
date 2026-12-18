@@ -635,6 +635,12 @@ impl RouteServices {
         if let Some(answer) = host_borrow::route_machine_load(&request, self.host_borrow.get()).await? {
             return Ok(Some(answer));
         }
+        if let Some(sharing) = self.project_sharing()
+            && !sharing.has_index()
+            && !codebot_team::auth::can_administer_server(Some(member.role))
+        {
+            sharing.wait_for_index(sharing.index_wait()).await;
+        }
         let view = agent_view::AgentView::new(&request, self.agents.get()).await;
         self.scope.observe_agents(&view.agents);
         require_visible_target(&request, &view)?;
