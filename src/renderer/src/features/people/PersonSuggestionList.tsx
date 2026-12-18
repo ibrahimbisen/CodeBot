@@ -2,7 +2,9 @@ import { Button } from "@codebot/ui";
 import { GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
 import { createMemo, For, Show } from "solid-js";
-import { type KnownPerson, suggestPeople } from "./known-people";
+import { ContactsPrompt } from "./ContactsPrompt";
+import { type KnownPerson, mergeContacts, suggestPeople } from "./known-people";
+import { useContacts } from "./local-people";
 
 export function PersonSuggestionList(props: {
   query: string;
@@ -14,10 +16,14 @@ export function PersonSuggestionList(props: {
 }) {
   const { t } = useText();
   const typed = () => props.query.trim().toLowerCase();
-  const found = createMemo(() => suggestPeople({ query: props.query, known: props.known, taken: props.members }));
+  const contacts = useContacts(() => props.query);
+  const found = createMemo(() =>
+    suggestPeople({ query: props.query, known: mergeContacts(props.known, contacts.matches()), taken: props.members }),
+  );
   const people = () => found().known.filter((person) => person.email !== typed());
   return (
     <fieldset class="person-suggestions" aria-label={t("people.search.suggestions")}>
+      <ContactsPrompt access={contacts.access()} onAsk={() => void contacts.ask()} />
       <For each={people()} keyed={(person) => person.email}>
         {(person) => (
           <Button type="button" variant="ghost" class="person-suggestion" onClick={() => props.onPick(person().email)}>
@@ -46,6 +52,11 @@ export function PersonSuggestionList(props: {
             />
           </Button>
         )}
+      </Show>
+      <Show when={typed() !== "" && found().known.length === 0 && !found().invite && !props.members.has(typed())}>
+        <p class="person-suggestion-note" role="status">
+          {t("people.search.none")}
+        </p>
       </Show>
       <Show when={props.members.has(typed())}>
         <p class="person-suggestion-note" role="status">

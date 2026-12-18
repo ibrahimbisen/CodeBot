@@ -10,6 +10,7 @@ import { render } from "@solidjs/web";
 
 import { installDropPaths } from "./drop-paths";
 import { installEyeDropper } from "./eye-dropper";
+import { installLocalPeople } from "./local-people";
 import { handOverFirst } from "./mock-handover";
 // Overlay windows (Dynamic Island, agent dock, Picture in Picture) when the shell has them on.
 import { overlayGroups, useOverlayGroups } from "./overlays/groups";
@@ -28,6 +29,7 @@ installWindowDrag();
 installDropPaths();
 installScrollFloor();
 installEyeDropper();
+installLocalPeople();
 
 const params = new URLSearchParams(location.search);
 const mode = params.get("mode") ?? "mock";

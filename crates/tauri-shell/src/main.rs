@@ -26,6 +26,7 @@ mod browser;
 mod bundle_name;
 // The colour sampler for the page's eyedropper (macOS).
 mod color_pick;
+mod contacts;
 // The renderer's IPC contract (generated table): kinds and server scopes of the channels.
 mod contract;
 mod core;
@@ -592,6 +593,10 @@ fn main() {
             drops::shell_drop_path_kinds,
             drops::shell_drop_mint,
             color_pick::shell_pick_color,
+            contacts::shell_contacts_status,
+            contacts::shell_contacts_ask,
+            contacts::shell_contacts_find,
+            contacts::shell_share_link,
             migration::migration_renderer_backdrop,
             migration::migration_renderer_seeded,
             browser::browser_frames,

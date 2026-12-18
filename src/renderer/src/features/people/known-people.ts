@@ -65,3 +65,17 @@ export function suggestPeople(input: {
   const isNew = typed !== null && !input.taken.has(typed) && !matches.some((person) => person.email === typed);
   return { known: matches, invite: isNew ? typed : null };
 }
+
+export function mergeContacts(known: readonly KnownPerson[], contacts: readonly KnownPerson[]): KnownPerson[] {
+  if (contacts.length === 0) return [...known];
+  const byEmail = new Map(known.map((person) => [person.email, person]));
+  for (const contact of contacts) {
+    const held = byEmail.get(contact.email);
+    byEmail.set(contact.email, {
+      email: contact.email,
+      name: held?.name ?? contact.name,
+      avatarUrl: held?.avatarUrl ?? contact.avatarUrl,
+    });
+  }
+  return [...byEmail.values()];
+}

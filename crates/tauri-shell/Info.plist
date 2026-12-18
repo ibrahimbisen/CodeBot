@@ -51,6 +51,8 @@
     <string>CodeBot lets the agents that you start read and change the files of your projects on network drives.</string>
     <key>NSFileProviderDomainUsageDescription</key>
     <string>CodeBot lets the agents that you start read and change the files of your projects in cloud folders, for example iCloud Drive, Dropbox or OneDrive.</string>
+    <key>NSContactsUsageDescription</key>
+    <string>CodeBot shows matching names and emails from your Contacts while you add people to a chat or a server. It reads them on this Mac only when you ask, and does not store or send them.</string>
     <key>NSRemindersUsageDescription</key>
     <string>CodeBot lets the commands that an agent runs use your reminders.</string>
   </dict>

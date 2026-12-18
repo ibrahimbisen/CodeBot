@@ -485,6 +485,11 @@ else
   done
   icon_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$plist" 2>/dev/null || true)"
   [ "$icon_name" = "Icon" ] && ok "CFBundleIconName=Icon" || bad "CFBundleIconName=$icon_name (want Icon)"
+  contacts_text="$(/usr/libexec/PlistBuddy -c 'Print :NSContactsUsageDescription' "$plist" 2>/dev/null || true)"
+  [ -n "$contacts_text" ] && ok "NSContactsUsageDescription is set" || bad "NSContactsUsageDescription is missing"
+  entitlements_text="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null || true)"
+  echo "$entitlements_text" | grep -q "com.apple.security.personal-information.addressbook" \
+    && ok "entitlement personal-information.addressbook is signed in" || bad "entitlement personal-information.addressbook is missing"
   v1="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
   v2="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
   [ "$v1" = "$version" ] && ok "CFBundleShortVersionString=$v1" || bad "CFBundleShortVersionString=$v1 (want $version)"

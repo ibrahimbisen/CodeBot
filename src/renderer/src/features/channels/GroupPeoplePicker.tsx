@@ -3,7 +3,9 @@ import { type GroupPerson, GroupPersonRow } from "@codebot/ui/features/channels/
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createMemo, createStore, For, onSettled, Show } from "solid-js";
-import { type KnownPerson, personMatchRank, suggestPeople } from "../people/known-people";
+import { ContactsPrompt } from "../people/ContactsPrompt";
+import { type KnownPerson, mergeContacts, personMatchRank, suggestPeople } from "../people/known-people";
+import { useContacts } from "../people/local-people";
 
 export function matchesPersonSearch(person: GroupPerson, search: string): boolean {
   return !search.trim() || personMatchRank(search, person.name, person.email ?? null) !== null;
@@ -43,6 +45,7 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
     if (props.focusSearch) input?.focus();
   });
   const typed = () => view.search.trim();
+  const contacts = useContacts(() => (props.emails ? view.search : ""));
   const searchLabel = () => (props.emails ? t("people.search.label") : t("channel.group.create.searchPeople"));
   const emailRow = (email: string, known: KnownPerson | undefined): PickerRow => ({
     key: `email:${email}`,
@@ -66,7 +69,7 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
     const find = (email: string) => emails.known.find((person) => person.email === email);
     if (!typed()) return [...emails.picked.map((email) => emailRow(email, find(email))), ...members];
     const taken = new Set([...emails.taken, ...props.people.flatMap((person) => person.email?.toLowerCase() ?? [])]);
-    const found = suggestPeople({ query: view.search, known: emails.known, taken });
+    const found = suggestPeople({ query: view.search, known: mergeContacts(emails.known, contacts.matches()), taken });
     const invite = found.invite;
     return [
       ...members,
@@ -129,6 +132,9 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
           </label>
         </Show>
         <div class="group-people-list">
+          <Show when={props.emails}>
+            <ContactsPrompt access={contacts.access()} onAsk={() => void contacts.ask()} />
+          </Show>
           <For each={rows()} keyed={(row) => row.key}>
             {(row) => {
               const id = () => `${props.idPrefix}-${row().person.memberId}`;

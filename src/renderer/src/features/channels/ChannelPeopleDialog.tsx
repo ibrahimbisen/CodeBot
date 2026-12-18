@@ -5,8 +5,6 @@ import { useText } from "@codebot/ui/text";
 import { createMemo, createStore, For, Show } from "solid-js";
 import { PublishNotice, useServerPublished } from "../people/PublishNotice";
 import { useKnownPeople } from "../people/use-known-people";
-import { useServerSettings } from "../servers/server-settings";
-import { useServers } from "../servers/servers-context";
 import { usePresence } from "../team/team-context";
 import { useServerPeople } from "./ChannelCreateDialog";
 import { ChannelInviteRows } from "./ChannelInviteRows";
@@ -33,8 +31,6 @@ export function ChannelPeopleDialog(props: {
 }) {
   const channels = useChannels();
   const { t, format } = useText();
-  const { activeServerId } = useServers();
-  const { openServerSettings } = useServerSettings();
   const serverPeople = useServerPeople();
   const { teamPresence } = usePresence();
   const published = useServerPublished();
@@ -126,10 +122,6 @@ export function ChannelPeopleDialog(props: {
         draft.confirming = null;
       }),
     );
-  const invite = () => {
-    props.onClose();
-    openServerSettings(activeServerId(), null, "members");
-  };
   return (
     <Dialog.Root
       open
@@ -181,16 +173,9 @@ export function ChannelPeopleDialog(props: {
                           <UsersRound aria-hidden="true" />
                           <p>
                             {serverPeople().length === 0
-                              ? t("channel.group.noPeople.title")
+                              ? t("channel.group.noPeople.forMember")
                               : t("channel.group.add.none")}
                           </p>
-                          <Show when={serverPeople().length === 0}>
-                            <span>{t("channel.group.noPeople.hint")}</span>
-                            <Button type="button" variant="secondary" onClick={invite}>
-                              <UserPlus aria-hidden="true" />
-                              {t("channel.group.noPeople.invite")}
-                            </Button>
-                          </Show>
                         </div>
                       }
                     />
@@ -350,6 +335,13 @@ export function ChannelPeopleDialog(props: {
                 >
                   {t("channel.group.add.back")}
                 </Button>
+                <span class="group-chat-hint" role="status">
+                  {state.picked.length + state.emails.length === 0
+                    ? t("channel.group.add.pickOne")
+                    : state.emails.length > 0 && !published()
+                      ? t("people.publish.needed")
+                      : ""}
+                </span>
                 <Button
                   type="button"
                   loading={state.pending}

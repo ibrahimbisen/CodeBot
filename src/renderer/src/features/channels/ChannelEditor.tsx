@@ -33,9 +33,6 @@ import { GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { ContentExitMotion } from "@codebot/ui/menu-motion";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, createStore, For, onSettled, Show } from "solid-js";
-import { useServerSettings } from "../servers/server-settings";
-import { useServers } from "../servers/servers-context";
-import { useServerPeople } from "./ChannelCreateDialog";
 import { ChannelPeopleDialog } from "./ChannelPeopleDialog";
 import { useChannels } from "./channels-context";
 import { matchesAgentSearch, toggleChannelMember } from "./channels-draft";
@@ -55,9 +52,6 @@ export function ChannelEditor(props: ChannelEditorProps) {
   const { t } = useText();
   const agentList = channels.agents;
   const channel = () => channels.state.page?.channel;
-  const { activeServerId } = useServers();
-  const { openServerSettings } = useServerSettings();
-  const serverPeople = useServerPeople();
   const [peopleOpen, setPeopleOpen] = createSignal(false);
   const groupView = createGroupChatView({
     channelId: channels.state.page?.channel.id ?? "",
@@ -461,25 +455,10 @@ export function ChannelEditor(props: ChannelEditorProps) {
           <ItemGroup class="channel-member-list">
             <For each={groupView.people()}>{(person) => <GroupPersonRow person={person} />}</For>
             <Show when={canAddPeople()}>
-              <Show
-                when={serverPeople().length > 0 || chatPeople().length > 0}
-                fallback={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    class="channel-member-add"
-                    onClick={() => openServerSettings(activeServerId(), null, "members")}
-                  >
-                    <UserPlus aria-hidden="true" />
-                    {t("channel.group.noPeople.invite")}
-                  </Button>
-                }
-              >
-                <Button type="button" variant="ghost" class="channel-member-add" onClick={() => setPeopleOpen(true)}>
-                  <UserPlus aria-hidden="true" />
-                  {t("channel.group.peopleAdd")}
-                </Button>
-              </Show>
+              <Button type="button" variant="ghost" class="channel-member-add" onClick={() => setPeopleOpen(true)}>
+                <UserPlus aria-hidden="true" />
+                {t("channel.group.peopleAdd")}
+              </Button>
             </Show>
           </ItemGroup>
           <Show when={chatPeople().length === 0}>

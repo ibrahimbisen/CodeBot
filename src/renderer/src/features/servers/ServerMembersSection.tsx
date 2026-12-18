@@ -50,6 +50,7 @@ import { createEffect, createMemo, createSignal, createStore, For, onCleanup, Sh
 import { desktopAnalytics } from "../../analytics";
 import type { KnownPerson } from "../people/known-people";
 import { PersonSuggestionList } from "../people/PersonSuggestionList";
+import { createShareLink, ShareLinkChoices, ShareLinkToggle } from "../people/ShareLinkButtons";
 import { ServerInvitesEmpty } from "./ServerInvitesEmpty";
 import type { ServerRolesSection } from "./ServerRolesSection";
 import { serverRoleCanAdminister } from "./server-capabilities";
@@ -144,6 +145,11 @@ export function createServerMembersSection(
         !panels.invite.result.permanent &&
         props.invites.some((invite) => invite.id === panels.invite.result?.id && invite.usedAt),
     );
+  const inviteShare = createShareLink({
+    link: () => panels.invite.result?.inviteUrl ?? "",
+    chatName: () => props.server.name,
+    email: () => panels.invite.result?.email,
+  });
   const inviteExpired = () =>
     Boolean(
       panels.invite.result && !panels.invite.result.permanent && Date.parse(panels.invite.result.expiresAt) <= now(),
@@ -588,6 +594,7 @@ export function createServerMembersSection(
                         onCopy={() => trackInvite("invite_link_copied")}
                         onCopyError={host.showCopyError}
                       />
+                      <ShareLinkToggle share={inviteShare} />
                       <Button
                         size="icon-sm"
                         variant="default"
@@ -607,6 +614,7 @@ export function createServerMembersSection(
                 )}
               </Show>
             </div>
+            <ShareLinkChoices share={inviteShare} />
             <Show when={panels.invite.mode === "email" && !inviteBlocked() ? knownPeople() : undefined}>
               {(known) => (
                 <>

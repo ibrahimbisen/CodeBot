@@ -594,6 +594,12 @@ an image, the phone requests the link from its website and reads only the respon
 link is an image, the phone downloads it and attaches it in place of the link. It stops a download
 after 10 MB, and a larger image stays a link.
 
+On a Mac, the people fields of a chat and of Server settings > Members can suggest names and emails from your
+Contacts. CodeBot asks macOS for access only after you select "Suggest from my contacts". It reads the Contacts on
+this Mac while you type, shows matches in the window, and keeps no copy, writes no log and sends nothing over the
+network. No agent tool, other member, remote client or web client can read them. Only the email address that you pick
+goes into the invitation.
+
 Mobile dictation and voice conversations listen only after you press the microphone. They use the
 recognizer chosen under **Speech recognition** in **Settings → Voice**:
 

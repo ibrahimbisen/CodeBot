@@ -2,11 +2,16 @@ import { Alert, AlertDescription, Button, CopyButton, Dialog, IconButton, X } fr
 import { GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
 import { createStore, For, onSettled, Show } from "solid-js";
+import { createShareLink, ShareLinkChoices, ShareLinkToggle } from "../people/ShareLinkButtons";
 import { useChannels } from "./channels-context";
 
 export function ChannelInviteRows(props: { channelId: string }) {
-  const { invites } = useChannels();
+  const { invites, state: channelState } = useChannels();
   const { t, format } = useText();
+  const chatName = () =>
+    channelState.page?.channel.id === props.channelId
+      ? channelState.page.channel.name
+      : t("channel.group.invite.thisChat");
   const [state, setState] = createStore<{ pending: string | null; error: string | null }>({
     pending: null,
     error: null,
@@ -43,68 +48,79 @@ export function ChannelInviteRows(props: { channelId: string }) {
         </Show>
         <div class="group-people-list">
           <For each={invites.list(props.channelId)} keyed={(invite) => invite.inviteId}>
-            {(invite) => (
-              <div class="group-person-entry">
-                <GroupPersonRow
-                  person={{ memberId: invite().email, name: invite().email }}
-                  description={
-                    invite().expired
-                      ? t("channel.group.invite.expired")
-                      : t("channel.group.invite.until", {
-                          time: format.date(new Date(invite().expiresAt), {
-                            month: "short",
-                            day: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          }),
-                        })
-                  }
-                  actions={
-                    <span class="group-person-confirm">
-                      <Show
-                        when={invite().expired ? null : invites.link(invite().inviteId)}
-                        fallback={
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            loading={state.pending === invite().inviteId}
-                            disabled={state.pending !== null}
-                            onClick={() => void renew(invite().inviteId, invite().email, invite().showEarlier)}
-                          >
-                            {t("channel.group.invite.newLink")}
-                          </Button>
-                        }
-                      >
-                        {(link) => (
-                          <CopyButton
-                            size="sm"
-                            variant="secondary"
-                            value={link()}
-                            label={t("server.invite.copyLink")}
-                            aria-label={t("channel.group.invite.copyFor", { email: invite().email })}
-                            onCopyError={() =>
-                              setState((draft) => {
-                                draft.error = t("server.settings.copyFailed");
-                              })
-                            }
-                          />
-                        )}
-                      </Show>
-                      <IconButton
-                        label={t("channel.group.invite.cancel", { email: invite().email })}
-                        variant="ghost"
-                        class="group-person-remove"
-                        disabled={state.pending !== null}
-                        onClick={() => void cancel(invite().inviteId)}
-                      >
-                        <X />
-                      </IconButton>
-                    </span>
-                  }
-                />
-              </div>
-            )}
+            {(invite) => {
+              const share = createShareLink({
+                link: () => invites.link(invite().inviteId) ?? "",
+                chatName,
+                email: () => invite().email,
+              });
+              return (
+                <div class="group-person-entry">
+                  <GroupPersonRow
+                    person={{ memberId: invite().email, name: invite().email }}
+                    description={
+                      invite().expired
+                        ? t("channel.group.invite.expired")
+                        : t("channel.group.invite.until", {
+                            time: format.date(new Date(invite().expiresAt), {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            }),
+                          })
+                    }
+                    actions={
+                      <span class="group-person-confirm">
+                        <Show
+                          when={invite().expired ? null : invites.link(invite().inviteId)}
+                          fallback={
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              loading={state.pending === invite().inviteId}
+                              disabled={state.pending !== null}
+                              onClick={() => void renew(invite().inviteId, invite().email, invite().showEarlier)}
+                            >
+                              {t("channel.group.invite.newLink")}
+                            </Button>
+                          }
+                        >
+                          {(link) => (
+                            <>
+                              <CopyButton
+                                size="sm"
+                                variant="secondary"
+                                value={link()}
+                                label={t("server.invite.copyLink")}
+                                aria-label={t("channel.group.invite.copyFor", { email: invite().email })}
+                                onCopyError={() =>
+                                  setState((draft) => {
+                                    draft.error = t("server.settings.copyFailed");
+                                  })
+                                }
+                              />
+                              <ShareLinkToggle share={share} />
+                            </>
+                          )}
+                        </Show>
+                        <IconButton
+                          label={t("channel.group.invite.cancel", { email: invite().email })}
+                          variant="ghost"
+                          class="group-person-remove"
+                          disabled={state.pending !== null}
+                          onClick={() => void cancel(invite().inviteId)}
+                        >
+                          <X />
+                        </IconButton>
+                      </span>
+                    }
+                  />
+                  <ShareLinkChoices share={share} />
+                </div>
+              );
+            }}
           </For>
         </div>
         <Show when={invites.list(props.channelId).length > 0}>
