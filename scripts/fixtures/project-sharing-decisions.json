@@ -603,6 +603,7 @@
     "/v1/leftover-limits/settings": "own",
     "/v1/library-folders": "none",
     "/v1/library-folders/actions": "none",
+    "/v1/live-activity/computer": "none",
     "/v1/live-activity/registration": "none",
     "/v1/live-activity/registration/remove": "none",
     "/v1/live-pages/": "admin",

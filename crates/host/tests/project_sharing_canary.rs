@@ -1582,7 +1582,8 @@ mod diff_and_log {
         }
         assert!(differ.is_empty(), "{} answers differ:\n{}", differ.len(), differ.join("\n"));
         let normal = |frames: Vec<Value>| -> Vec<String> {
-            frames.into_iter().filter(|frame| frame["type"] != "team-presence").map(|mut frame| { plain(&mut frame); frame.to_string() }).collect()
+            // The host sends these two on its own clock, one or two times: they say nothing about chats.
+            frames.into_iter().filter(|frame| frame["type"] != "team-presence" && frame["type"] != "chat-colors-changed").map(|mut frame| { plain(&mut frame); frame.to_string() }).collect()
         };
         let (a_frames, b_frames) = (normal(a_frames), normal(b_frames));
         assert!(a_frames.len() > 3, "Ben got {} events", a_frames.len());
