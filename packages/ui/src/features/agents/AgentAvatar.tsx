@@ -17,6 +17,7 @@ import { documentFocused } from "../../document-focus";
 import { documentStillFaces } from "../../document-rendering";
 import { frameBudgetExceeded, watchFrameBudget } from "../../frame-budget";
 import { observeOnScreen } from "../../on-screen";
+import "../../plush-tint";
 
 const AVATAR_FPS = 60;
 const BACKGROUND_AVATAR_FPS = 30;
