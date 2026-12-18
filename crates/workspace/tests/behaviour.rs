@@ -611,7 +611,7 @@ async fn windows_server_processes_read_control_lines_from_descriptor_3() {
 
 /// The folder of an agent can be a part of a repository: the history shows only the commits that touched the folder.
 #[tokio::test]
-async fn the_log_of_a_part_of_a_repository_shows_only_the_commits_of_that_part() {
+async fn the_log_of_a_part_of_a_repository_is_cut_to_that_part_when_asked() {
     if !git_available() {
         return;
     }
@@ -627,7 +627,9 @@ async fn the_log_of_a_part_of_a_repository_shows_only_the_commits_of_that_part()
     git(&root, &["commit", "-q", "-m", "inside"]);
     // The folder of the agent is `sub`, a part of the repository.
     h.root = root.join("sub");
-    let log = h.ok("explorer:git-log", json!({ "scope": scope(), "root": h.p(""), "skip": 0, "limit": 10 })).await;
+    let whole = h.ok("explorer:git-log", json!({ "scope": scope(), "root": h.p(""), "skip": 0, "limit": 10 })).await;
+    assert_eq!(whole["commits"].as_array().unwrap().len(), 2, "the owner sees the whole history");
+    let log = h.ok("explorer:git-log", json!({ "scope": scope(), "root": h.p(""), "skip": 0, "limit": 10, "folderOnly": true })).await;
     let subjects: Vec<&str> = log["commits"].as_array().unwrap().iter().map(|c| c["subject"].as_str().unwrap()).collect();
     assert_eq!(subjects, ["inside"]);
 }

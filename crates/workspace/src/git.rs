@@ -82,6 +82,10 @@ pub struct LogInput {
     /// Run `git fetch --all` before the log, so new remote commits show.
     #[serde(default)]
     pub fetch: Option<bool>,
+    /// Show only the commits that touched the folder, when the folder is a part of the repository. The host sets it for a
+    /// member who has a share of this folder only.
+    #[serde(rename = "folderOnly", default)]
+    pub folder_only: Option<bool>,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct CommitInput {
@@ -796,7 +800,7 @@ impl Git {
         if all_branches {
             range.extend(arguments(&ALL_BRANCHES));
         }
-        if !same_path(&repo.folder, &repo.top) {
+        if input.folder_only == Some(true) && !same_path(&repo.folder, &repo.top) {
             range.extend(arguments(&["--", "."]));
         }
         range
@@ -806,11 +810,8 @@ impl Git {
         let mut args = arguments(&["log", "-z", "--no-show-signature", "--no-color", "--no-decorate"]);
         args.push(format!("--pretty=tformat:%H{FIELD}%h{FIELD}%an{FIELD}%at{FIELD}{FIELD}%P{FIELD}%s"));
         args.extend(range.iter().cloned());
-        // The folder of the agent can be a part of the repository: the history shows only what touched this folder, as the
-        // status, the files of a commit and the diff do.
-        if repo.folder != repo.top {
-            args.extend(["--".to_owned(), ".".to_owned()]);
-        }
+        // For a member with a share of a part of the repository: only what touched this folder, as the status, the files of a
+        // commit and the diff do. The owner and the members with all chats see the whole history.
         self.run(&repo.folder, &args, GIT_OUTPUT_BYTES, timeout).await
     }
 
@@ -1054,7 +1055,7 @@ mod tests {
         for bad in ["abc", "ABCD", "--output=x", "abcg", &"a".repeat(65)] {
             assert!(!is_git_hash(bad), "{bad}");
         }
-        let log = |skip, limit| LogInput { root: "/r".into(), skip, limit, all_branches: None, repository: None, fetch: None };
+        let log = |skip, limit| LogInput { root: "/r".into(), skip, limit, all_branches: None, repository: None, fetch: None, folder_only: None };
         assert!(log(0, 1).validate().is_ok() && log(MAX_SAFE_INTEGER, 200).validate().is_ok());
         for (skip, limit) in [(0, 0), (0, 201), (MAX_SAFE_INTEGER + 1, 1), (0, u64::MAX)] {
             assert!(matches!(log(skip, limit).validate(), Err(Error::InvalidParams(_))), "{skip} {limit}");
@@ -1173,7 +1174,7 @@ mod tests {
         assert!(git.refs_paused(&repo.top));
         let started = Instant::now();
         assert!(git.commit_refs(&repo, &[]).await.is_empty());
-        let input = LogInput { root: s(dir.path()), skip: 0, limit: 10, all_branches: Some(true), repository: None, fetch: None };
+        let input = LogInput { root: s(dir.path()), skip: 0, limit: 10, all_branches: Some(true), repository: None, fetch: None, folder_only: None };
         assert!(git.all_branches_log(&repo, &input).await.ok().unwrap().is_none(), "a paused repository reads one branch");
         assert!(started.elapsed() < Duration::from_secs(1), "paused refs do not run git");
         assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 1);

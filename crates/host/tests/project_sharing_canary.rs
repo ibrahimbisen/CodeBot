@@ -296,10 +296,14 @@ impl TeamAgents for World {
 #[derive(Default)]
 struct App {
     owner_id: String,
+    log_inputs: Arc<Mutex<Vec<Value>>>,
 }
 
 impl TeamAppCalls for App {
-    fn call<'a>(&'a self, channel: &'a str, _: Value) -> Answer<'a, Value> {
+    fn call<'a>(&'a self, channel: &'a str, payload: Value) -> Answer<'a, Value> {
+        if channel == "explorer:git-log" {
+            self.log_inputs.lock().unwrap().push(payload);
+        }
         let answer = match channel {
             "projects:list" => json!([
                 { "id": "p1", "name": "Shared", "ownerId": null, "agentIds": [AGENT], "archivedAt": null, "folders": [] },
@@ -391,6 +395,7 @@ struct Setup {
     tokens: HashMap<&'static str, String>,
     ids: HashMap<&'static str, String>,
     chat: Arc<Chat>,
+    log_inputs: Arc<Mutex<Vec<Value>>>,
     sharing: Arc<ProjectSharing>,
     access: Arc<AgentAccessStore>,
     _folder: tempfile::TempDir,
@@ -417,6 +422,8 @@ async fn setup_with(tasks: Vec<&'static str>, file: &str) -> Setup {
         None,
     );
     let chat = Arc::new(Chat::default());
+    let log_inputs: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let set_log = Arc::clone(&log_inputs);
     let world = Arc::new(World { sharing: Mutex::new(None), store: store.clone() });
     let installed: Arc<Mutex<Option<Arc<ProjectSharing>>>> = Arc::default();
     let access = Arc::new(AgentAccessStore::new(folder.path()));
@@ -442,11 +449,11 @@ async fn setup_with(tasks: Vec<&'static str>, file: &str) -> Setup {
         routes.set_project_sharing(sharing);
         routes.set_agents(set_world);
         routes.set_chat_agents(set_chat);
-        routes.set_app(Arc::new(App::default()));
+        routes.set_app(Arc::new(App { log_inputs: set_log, ..App::default() }));
     });
     let port = api.start().await.expect("start").expect("a port");
     let sharing = installed.lock().unwrap().clone().expect("the sharing");
-    let setup = Setup { api, port, tokens, ids, chat, sharing, access, _folder: folder };
+    let setup = Setup { api, port, tokens, ids, chat, log_inputs, sharing, access, _folder: folder };
     setup
 }
 
@@ -1802,6 +1809,25 @@ mod bodies_and_projects {
             }
         }
         assert!(broken.is_empty(), "broken:\n{}", broken.join("\n"));
+    }
+
+    /// The log of a part of a repository is cut to the folder for a limited member only.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_git_log_is_cut_to_the_folder_for_a_limited_member_only() {
+        let setup = setup().await;
+        let input = json!({ "scope": { "agentId": AGENT }, "root": "/r", "skip": 0, "limit": 10 });
+        let flags = |setup: &Setup| -> Vec<Value> {
+            setup.log_inputs.lock().unwrap().iter().map(|payload| payload["folderOnly"].clone()).collect()
+        };
+        setup.share_ben(json!({ "all": false, "main": [], "tasks": [OPEN_TASK] }), "chat").await;
+        for who in ["olga", "dana", "ben"] {
+            setup.post(who, "/v1/explorer/git/log", json!({ "input": input.clone() })).await;
+        }
+        assert_eq!(flags(&setup), [Value::Null, Value::Null, json!(true)], "owner, admin and limited member");
+        setup.log_inputs.lock().unwrap().clear();
+        setup.share_ben(json!({ "all": true, "main": [], "tasks": [] }), "chat").await;
+        setup.post("ben", "/v1/explorer/git/log", json!({ "input": input })).await;
+        assert_eq!(flags(&setup), [Value::Null], "a full member");
     }
 
     /// Each route of the project and explorer groups judges the project, the agent and the chat itself.

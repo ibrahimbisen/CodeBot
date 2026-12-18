@@ -613,6 +613,16 @@ pub async fn route_explorer(
             return Err(HttpError::new(403, text("error.team.adminRequired")));
         }
     }
+    let mut input = input;
+    if channel == "explorer:git-log"
+        && !can_administer_server(Some(request.member.role))
+        && let (Some(sharing), Some(agent_id)) = (routes.project_sharing(), scope_agent_id(channel, &input))
+        && sharing.limited_members(agent_id).contains(&request.member.id)
+        && let Some(fields) = input.as_object_mut()
+    {
+        // A member with picks on this agent sees the history of the shared folder only.
+        fields.insert("folderOnly".into(), Value::Bool(true));
+    }
     let answer = app.call(channel, input).await.map_err(failed)?;
     if channel == "explorer:trash" {
         return Ok(Some(RouteAnswer::Json(200, json!({}))));

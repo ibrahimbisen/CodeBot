@@ -314,6 +314,12 @@ pub trait McpHost: Send + Sync {
 
 // ---------------------------------------------------------------- contracts (ipc-mcp-servers.ts)
 
+/// A key that is exactly the name of an own MCP server (the old, narrow `isReservedMcpServerName`). The host uses it to
+/// choose the key of a server in the config of a provider.
+pub fn is_own_mcp_server_key(name: &str) -> bool {
+    RESERVED_MCP_SERVER_NAMES.contains(&js_trim(name).to_lowercase().as_str())
+}
+
 /// `isReservedMcpServerName`.
 pub fn is_reserved_mcp_server_name(name: &str) -> bool {
     // The name that the provider sees: each character outside `[A-Za-z0-9_-]` becomes `_`. A name that is not exactly an

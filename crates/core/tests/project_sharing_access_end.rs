@@ -62,6 +62,8 @@ struct FakeCodex {
     started: Arc<Mutex<Vec<String>>>,
     /// The thread and the turn of each turn start.
     turn_ids: Arc<Mutex<Vec<(Value, String)>>>,
+    /// The parameters of each `thread/start`.
+    starts: Arc<Mutex<Vec<Value>>>,
 }
 
 impl FakeCodex {
@@ -134,7 +136,10 @@ impl RuntimeClient for FakeCodex {
                 "data": [{ "id": "gpt-5.5", "model": "gpt-5.5", "displayName": "GPT-5.5" }],
                 "nextCursor": null,
             }),
-            "thread/start" => json!({ "thread": { "id": format!("thr_{}", self.threads.fetch_add(1, Ordering::SeqCst) + 1) } }),
+            "thread/start" => {
+                lock(&self.starts).push(params.clone());
+                json!({ "thread": { "id": format!("thr_{}", self.threads.fetch_add(1, Ordering::SeqCst) + 1) } })
+            }
             "thread/resume" => json!({ "thread": { "id": params["threadId"] } }),
             "turn/start" => {
                 let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
@@ -184,6 +189,7 @@ struct FakeFactory {
     answers: Arc<Mutex<Vec<(Value, Value)>>>,
     no_stop: Arc<AtomicBool>,
     turn_ids: Arc<Mutex<Vec<(Value, String)>>>,
+    starts: Arc<Mutex<Vec<Value>>>,
     /// The per-call gate of the context that the provider got.
     gate: Mutex<Option<Arc<dyn codebot_agent_host::providers::ExternalToolGate>>>,
 }
@@ -210,6 +216,7 @@ impl ClientFactory for FakeFactory {
             no_stop: Arc::clone(&self.no_stop),
             started: Arc::default(),
             turn_ids: Arc::clone(&self.turn_ids),
+            starts: Arc::clone(&self.starts),
         }))
     }
 }
@@ -993,4 +1000,26 @@ mod later_ways_to_the_connected_tools {
         let (thread, turn) = lock(&world.factory.turn_ids).last().cloned().expect("a turn");
         assert_eq!(gate.refusal(thread.as_str().unwrap_or_default(), &turn), None);
     }
+}
+
+/// A Codex thread that started with the apps of the owner on is replaced at the next start, when the agent is shared with a
+/// limited person; and when the share ends, the next start gives the apps back. A running turn is not cut.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_codex_thread_that_started_before_the_share_starts_again_with_the_apps_off_and_back_on() {
+    let world = ready().await;
+    let apps_off = |starts: &[Value]| starts.last().is_some_and(|start| start.to_string().contains("features.apps"));
+    let first = lock(&world.factory.starts).clone();
+    assert!(!first.is_empty() && !apps_off(&first), "the first thread has the apps: {first:?}");
+    let one = world.thread("one").await;
+    world.share(&[("ben", "chat", picked(&[&one]))]).await;
+    assert_eq!(world.say("olga", "hello", None).await, 202);
+    wait_for("the turn ends", || world.rows().is_empty()).await;
+    let shared = lock(&world.factory.starts).clone();
+    assert!(shared.len() > first.len() && apps_off(&shared), "the thread after the share has the apps off: {shared:?}");
+    world.share(&[]).await;
+    assert_eq!(world.say("olga", "hello again", None).await, 202);
+    wait_for("the turn ends", || world.rows().is_empty()).await;
+    let back = lock(&world.factory.starts).clone();
+    assert!(back.len() > shared.len() && !apps_off(&back), "the thread after the share ends has the apps again: {back:?}");
+    world.api.stop().await.expect("stop");
 }

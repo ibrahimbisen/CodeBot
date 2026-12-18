@@ -374,6 +374,13 @@ impl ThreadLifecycle {
             let level = sync(ports, "lockLevel.agentLockLevel", std::slice::from_ref(agent))?;
             identity.push(json!(format!("lock-{}", text_of(Some(&level)))));
         }
+        // A Codex thread that started with the apps of the owner on is not the thread of an agent that is shared with a limited
+        // person: the fingerprint changes, so the next start makes a new thread (a running turn is not cut).
+        if agent.get("provider").and_then(Value::as_str) == Some("codex")
+            && sync(ports, "options.sharedWithLimited", std::slice::from_ref(&agent["id"])).ok().and_then(|value| value.as_bool()) == Some(true)
+        {
+            identity.push(json!("apps-off"));
+        }
         if !arr(&folders).is_empty() {
             let mut entry = vec![json!("folders")];
             entry.extend(arr(&folders).iter().cloned());
