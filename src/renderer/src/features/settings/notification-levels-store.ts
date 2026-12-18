@@ -11,7 +11,7 @@ import type {
   NotificationMatrixServer,
 } from "@codebot/ui/features/settings/NotificationMatrix";
 import { createEffect, createMemo, createStore, onSettled } from "solid-js";
-import { serverSupportsCapability } from "../servers/server-capabilities";
+import { guestChatName, isGuestChatServer, serverSupportsCapability } from "../servers/server-capabilities";
 import { settingsPort } from "./settings-port";
 
 interface ServerLevelsEntry {
@@ -116,7 +116,7 @@ export function createNotificationLevelsStore(options: {
       ...options.servers().filter((server) => server.kind === "remote"),
     ].map((server) => ({
       id: server.id,
-      name: server.name,
+      name: isGuestChatServer(server) ? guestChatName(server.name) : server.name,
       logoUrl: server.logoUrl,
       level: server.notificationLevel,
       muted: server.notificationsMuted,

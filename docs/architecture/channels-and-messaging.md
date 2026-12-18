@@ -209,7 +209,9 @@ Archiving stops channel work and retains its records. Restore makes the chat ava
 ### Group chats
 
 A group chat is a channel with `people` (`[{ memberId, since }]`) in `channel_json` and the capability
-`group-chat-v1`. Plan: [020](../../plans/020-group-chat.md). An owner or admin in the chat can invite a new person by email (`chat-email-invites-v1`, section 8 of the plan).
+`group-chat-v1`. Plan: [020](../../plans/020-group-chat.md). An owner or admin in the chat can
+invite a new person by email. That person is a guest of this one chat, not a member of the server (`chat-guests-v1`,
+section 9 of the plan, and "Chats for guests" in [servers](servers.md)).
 
 - Only its people read it. The owner and the admins get 404 for a chat that they are not in. `since` is the first
   sequence that a person may read. A new person gets the next sequence, or `start` with "Show earlier messages". A

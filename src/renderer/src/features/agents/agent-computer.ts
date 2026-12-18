@@ -23,7 +23,7 @@ import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, flush, untrack } from "solid-js";
 import { useI18n } from "../../i18n-context";
 import { machinePreference, newAgentComputerChoice, setNewAgentComputerChoice } from "../servers/machine-preferences";
-import { serverSupportsCapability } from "../servers/server-capabilities";
+import { isGuestChatServer, serverSupportsCapability } from "../servers/server-capabilities";
 import { useServerSelection } from "../servers/server-selection";
 import { useServers } from "../servers/servers-context";
 import { createWithOperationId, newAgentInput } from "./agent-create-input";
@@ -64,7 +64,7 @@ export function createAgentComputer(deps: {
   const i18n = useI18n();
   const [manual, setManual] = createSignal<string | null>(null);
   const [note, setNote] = createSignal<string | null>(null);
-  const computers = createMemo(() => servers().filter((server) => !server.hidden));
+  const computers = createMemo(() => servers().filter((server) => !server.hidden && !isGuestChatServer(server)));
   const activeId = () => activeServer()?.id ?? LOCAL_SERVER_ID;
   const shown = () => computers().length > 1 && !deps.projectChosen();
   const value = () => {

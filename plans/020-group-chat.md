@@ -109,3 +109,29 @@ the chat. The link is only in the answer that made it.
   only when the invitation was used, a member has that email, and the inviter is still an admin in the chat. Then it
   removes the entry, so a person who is removed later does not come back.
 - **Email.** Not sent. This needs an SMTP account for the account service. The user copies the link.
+
+## 9. Chat guests: one chat and nothing else
+
+Since this change, an invitation by email from a chat does not make a member of the server. It makes a guest of that chat
+(`chat-guests-v1`, `POST /v1/channels/guests`, IPC `agent:channels:guests`). Section 8 stays only for a host that cannot
+open a chat for guests. The old route makes a guest too when the host can.
+
+- **One address for each chat.** The host registers a second, small host at the account service, with the name
+  `Chat: <name>`. It has its own team file, its own gateway and its own Team API (`crates/host/src/guest_chats.rs`). A guest
+  is a member of that address only. The account service needs no change. The server does not know the guest's id, so no
+  route, list or push of the server can include them. An app that does not know guests never opens the address, so an old
+  host gives a guest nothing.
+- **Closed by default.** `crates/host/src/guest_door.rs` lists what a guest may call. Each call checks again that the guest
+  is in the people of the chat. The answers are copied field by field. A route or event that is not on the list is closed.
+  `crates/host/tests/guest_decisions.rs` fails when a route or an event has no decision in `guest-decisions.json`.
+- **Versions.** The guest's app must send `chat-guest-view-v1`, else the answer is 426. The inviter's app makes no
+  invitation when the host has no `chat-guests-v1`.
+- **Agents.** Off by default. The owner turns on "Guests may ask the agents in this chat" per chat. When it is off, a send
+  has `noAgents` and starts nothing. A guest sees no task, approval or question.
+- **Removal.** The guest leaves the people of the chat first, so all reads stop at once. Then the sessions and the
+  connections close, the open invitations are cancelled, and the membership at the account service ends. If the account
+  service is down, the host tries again. The address of a chat without guests and invitations is removed.
+- **Full member.** Only in Server settings > Members. It makes a normal server invitation. When the person accepts it, the
+  member takes the place of the guest in the chat, and the guest access ends.
+- **What a guest can still learn.** The account service lists the names and emails of the people of the address: the owner
+  and the other guests of the same chat. The agents' messages in the chat are visible. Guests on the phone get no push yet.

@@ -6,6 +6,7 @@ import { usePlatform } from "../../platform";
 import { useAdvancedFeatures } from "../advanced/advanced-features-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { remoteStreamSettings } from "../remote-desktop/remote-stream-preference";
+import { isGuestChatServer } from "../servers/server-capabilities";
 import { useServerSettings } from "../servers/server-settings";
 import { useServers } from "../servers/servers-context";
 import { useUpdates } from "../updates/updates-context";
@@ -160,18 +161,20 @@ export function ComputersPage(): JSX.Element {
 
   const computers = createMemo((): ComputerRow[] =>
     orderComputers(
-      servers().map((server) => {
-        const thisComputer = isThisComputer(server);
-        return {
-          server,
-          thisComputer,
-          platform: thisComputer ? localPlatform() : (server.platform ?? null),
-          stats: computerStats(server, readings[server.id]),
-          block: remoteDesktopBlock(server, remoteDesktopOn()),
-          settings: computerSettings(server, remoteDesktopAllowed[server.id], remoteDesktopOn()),
-          update: computerUpdate(server, newest(), ownVersion()),
-        };
-      }),
+      servers()
+        .filter((server) => !isGuestChatServer(server))
+        .map((server) => {
+          const thisComputer = isThisComputer(server);
+          return {
+            server,
+            thisComputer,
+            platform: thisComputer ? localPlatform() : (server.platform ?? null),
+            stats: computerStats(server, readings[server.id]),
+            block: remoteDesktopBlock(server, remoteDesktopOn()),
+            settings: computerSettings(server, remoteDesktopAllowed[server.id], remoteDesktopOn()),
+            update: computerUpdate(server, newest(), ownVersion()),
+          };
+        }),
     ),
   );
 

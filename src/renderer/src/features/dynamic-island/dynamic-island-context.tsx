@@ -6,6 +6,7 @@ import { currentText } from "@codebot/ui/text";
 import { createEffect, flush, onCleanup, onSettled, untrack } from "solid-js";
 import { usePlatform } from "../../platform";
 import { createSimpleContext } from "../../simple-context";
+import { isGuestChatServer } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { useSettings } from "../settings/settings-context";
 import { archivedAgentIds } from "../sidebar/archived-agents";
@@ -47,7 +48,9 @@ const DynamicIsland = createSimpleContext({
 
     function islandServers(): DynamicIslandServerSource[] {
       const hideLocal = localServerHidden();
-      return servers().map((server) => (hideLocal && server.kind === "local" ? { ...server, hidden: true } : server));
+      return servers()
+        .filter((server) => !isGuestChatServer(server))
+        .map((server) => (hideLocal && server.kind === "local" ? { ...server, hidden: true } : server));
     }
 
     function islandCanShow(): boolean {

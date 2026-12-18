@@ -42,6 +42,7 @@ struct Account {
     hidden: Mutex<Vec<String>>,
     removed: Mutex<Vec<String>>,
     down: AtomicBool,
+    mail_down: AtomicBool,
     signed_in: AtomicBool,
 }
 
@@ -121,7 +122,7 @@ impl CentralAuth for Account {
         Ok(())
     }
     async fn send_team_invite_email(&self, _: Value) -> Result<(), ServiceError> {
-        Ok(())
+        if self.mail_down.load(Ordering::SeqCst) { Err(ServiceError::new("No mail.")) } else { Ok(()) }
     }
     async fn set_remote_host_hidden(&self, host_id: &str, hidden: bool) -> Result<(), ServiceError> {
         self.up()?;
@@ -839,6 +840,11 @@ async fn a_link_for_one_person_is_not_a_link_for_the_server() {
     let email = json!({ "channelId": "trip", "action": "invite", "email": "old-app@example.test", "showEarlier": false });
     w.local("agent:channels:invites", email).await.expect("the request of an older app");
     assert!(w.team.invites.lock().unwrap().is_empty(), "an older app of the inviter also makes a guest, not a member");
+
+    w.account.mail_down.store(true, Ordering::SeqCst);
+    assert!(w.guests(json!({ "channelId": "trip", "action": "invite", "email": "mail@example.test" })).await.is_err());
+    let left = w.account.invites.lock().unwrap().iter().any(|invite| invite["email"] == "mail@example.test" && invite["revokedAt"].is_null());
+    assert!(!left, "a failed invitation is not left open");
 
     w.account.down.store(true, Ordering::SeqCst);
     assert!(w.guests(json!({ "channelId": "trip", "action": "invite", "email": "down@example.test" })).await.is_err());

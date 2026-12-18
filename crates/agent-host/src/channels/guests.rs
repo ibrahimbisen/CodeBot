@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const FILE: &str = "codebot-chat-guest-invites-v1.json";
-const INVITE_LIMIT: usize = 50;
+const INVITE_LIMIT: usize = 49;
 const RETRY: Duration = Duration::from_secs(15);
 const GUESTS_EVENT: &str = "chat-guests";
 

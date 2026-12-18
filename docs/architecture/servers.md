@@ -2386,3 +2386,16 @@ and replaces it when the host answers (`src/renderer/src/features/servers/remote
   change the roster. The frame of a server is deleted when the host ends access
   (revoke), and when the server leaves the account's server list. All frames are deleted on
   sign-out.
+
+## Chats for guests
+
+A person who is invited to one group chat is not a member of the server. The host opens a separate address for that chat
+(`crates/host/src/guest_chats.rs`): an own `TeamStore` in `guest-chats/<id>/`, an own quiet `HostService`, an own WebRTC
+gateway and a `LoopbackTeamApi::for_guests` with a `GuestGate` (`guest_door.rs`). The gate has no `RouteServices`, so a
+new route of the server cannot open there. `codebot-chat-guests-v1.json` keeps the addresses of the account, the choice
+"may ask the agents", and the removals that still wait for the account service.
+
+The address needs the sign-in of the owner, not "Publish this server". It is hidden in the owner's list of servers. It stops
+at sign-out and opens again at sign-in. Add a route for guests only with a check in `guest_door.rs`, a decision in
+`crates/host/tests/fixtures/guest-decisions.json` and a case in `crates/core/tests/chat_guests_two_computers.rs`.
+See [plan 020](../../plans/020-group-chat.md), section 9.

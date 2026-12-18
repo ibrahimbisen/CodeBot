@@ -1679,46 +1679,52 @@ impl HostService {
             }
             let account = self.services.account();
             let invite = account.create_remote_invite(&identity.server_id, Value::Object(input)).await.map_err(from_service)?;
-            self.assert_still_active_host(&identity.server_id)?;
-            let token = invite.get("token").and_then(Value::as_str).unwrap_or_default();
-            let payload = invite::InvitePayload {
-                api_url: api_url.clone(),
-                server_id: identity.server_id.clone(),
-                fingerprint: identity.fingerprint.clone(),
-                token: token.to_string(),
-            };
-            let options = invite::InviteOptions { self_hosted_api_origin: self_hosted, ..Default::default() };
-            let invite_url = invite::create_invite_url(&payload, &options).map_err(HostError::plain)?;
-            let expires = invite.get("expiresAt").and_then(Value::as_f64).unwrap_or(f64::NAN);
-            let mut result = Map::new();
-            result.insert("id".into(), invite.get("inviteId").cloned().unwrap_or(Value::Null));
-            result.insert("role".into(), Value::String(role_name.clone()));
-            result.insert("expiresAt".into(), Value::String(iso_of(expires)?));
-            result.insert("usedAt".into(), Value::Null);
-            result.insert("inviteUrl".into(), Value::String(invite_url.clone()));
-            result.insert("email".into(), email.clone().map_or(Value::Null, Value::String));
-            result.insert("permanent".into(), invite.get("permanent").cloned().unwrap_or(Value::Bool(false)));
-            result.insert("useCount".into(), invite.get("useCount").cloned().unwrap_or(json!(0)));
-            if let Some(email) = email.as_ref().filter(|_| delivers_email) {
-                let sent = account
-                    .send_team_invite_email(json!({
-                        "email": email,
-                        "serverName": identity.server_name,
-                        "inviteUrl": invite_url,
-                        "role": role_name,
-                    }))
-                    .await
-                    .map_err(from_service);
-                if let Err(error) = sent {
-                    if self.is_active_host(&identity.server_id) {
-                        let invite_id = invite.get("inviteId").and_then(Value::as_str).unwrap_or_default();
-                        account.revoke_remote_invite(invite_id).await.map_err(from_service)?;
-                    }
-                    return Err(error);
+            let made = async {
+                self.assert_still_active_host(&identity.server_id)?;
+                let token = invite.get("token").and_then(Value::as_str).unwrap_or_default();
+                let payload = invite::InvitePayload {
+                    api_url: api_url.clone(),
+                    server_id: identity.server_id.clone(),
+                    fingerprint: identity.fingerprint.clone(),
+                    token: token.to_string(),
+                };
+                let options = invite::InviteOptions {
+                    allow_local_development_api_url: cfg!(debug_assertions),
+                    self_hosted_api_origin: self_hosted,
+                };
+                let invite_url = invite::create_invite_url(&payload, &options).map_err(HostError::plain)?;
+                let expires = invite.get("expiresAt").and_then(Value::as_f64).unwrap_or(f64::NAN);
+                let mut result = Map::new();
+                result.insert("id".into(), invite.get("inviteId").cloned().unwrap_or(Value::Null));
+                result.insert("role".into(), Value::String(role_name.clone()));
+                result.insert("expiresAt".into(), Value::String(iso_of(expires)?));
+                result.insert("usedAt".into(), Value::Null);
+                result.insert("inviteUrl".into(), Value::String(invite_url.clone()));
+                result.insert("email".into(), email.clone().map_or(Value::Null, Value::String));
+                result.insert("permanent".into(), invite.get("permanent").cloned().unwrap_or(Value::Bool(false)));
+                result.insert("useCount".into(), invite.get("useCount").cloned().unwrap_or(json!(0)));
+                if let Some(email) = email.as_ref().filter(|_| delivers_email) {
+                    account
+                        .send_team_invite_email(json!({
+                            "email": email,
+                            "serverName": identity.server_name,
+                            "inviteUrl": invite_url,
+                            "role": role_name,
+                        }))
+                        .await
+                        .map_err(from_service)?;
+                }
+                self.assert_still_active_host(&identity.server_id)?;
+                Ok(Value::Object(result))
+            }
+            .await;
+            if made.is_err() && self.is_active_host(&identity.server_id) {
+                let invite_id = invite.get("inviteId").and_then(Value::as_str).unwrap_or_default();
+                if let Err(error) = account.revoke_remote_invite(invite_id).await {
+                    tracing::warn!(error = %error.message, "An unfinished invitation was not revoked.");
                 }
             }
-            self.assert_still_active_host(&identity.server_id)?;
-            return Ok(Value::Object(result));
+            return made;
         }
         let Some(port) = self.ports.api.port() else { return Err(HostError::text("error.host.publishBeforeInvite")) };
         let local_api_url = format!("http://localhost:{port}");
