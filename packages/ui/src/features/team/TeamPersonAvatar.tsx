@@ -1,24 +1,23 @@
 import type { TeamPresenceMember } from "@codebot/contracts/ipc";
-import type { AvatarMotion } from "../../bloub-avatar";
-import { AgentAvatar } from "../agents/AgentAvatar";
+import { PersonAvatar } from "../channels/PersonAvatar";
 
-export function TeamPersonAvatar(props: { member: TeamPresenceMember; large?: boolean; motion?: AvatarMotion }) {
-  const avatarSeed = () => teamMemberSeed(props.member);
-
+/** The round person avatar, the same as in group chats: the member's own photo, else initials in their color. */
+export function TeamPersonAvatar(props: { member: TeamPresenceMember; large?: boolean }) {
   return (
-    <span class={["person-avatar", { large: Boolean(props.large) }]} aria-hidden="true">
-      <AgentAvatar
-        seed={avatarSeed()}
-        url={props.member.avatarUrl}
-        motion={props.motion ?? "idle"}
-        class="person-avatar-generated"
-      />
-    </span>
+    <PersonAvatar
+      large={props.large}
+      person={{
+        memberId: props.member.id,
+        name: props.member.name?.trim() || props.member.username,
+        avatarUrl: props.member.avatarUrl,
+      }}
+    />
   );
 }
 
+/** The seed of the color of a person. It is the member id, as in group chats, so the color is the same everywhere. */
 export function teamMemberSeed(member: TeamPresenceMember): string {
-  return member.email ?? member.username ?? member.id;
+  return member.id;
 }
 
 export function teamMemberName(member: TeamPresenceMember): string {

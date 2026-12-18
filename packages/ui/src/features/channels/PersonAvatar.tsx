@@ -10,12 +10,12 @@ export interface PersonProfile {
   avatarUrl?: string | null | undefined;
 }
 
-export function PersonAvatar(props: { person: PersonProfile }): JSX.Element {
+export function PersonAvatar(props: { person: PersonProfile; large?: boolean }): JSX.Element {
   const name = () => props.person.name?.trim() ?? "";
   const avatarUrl = () => props.person.avatarUrl ?? null;
   return (
     <span
-      class="person-avatar"
+      class={["person-avatar", { large: Boolean(props.large) }]}
       style={{ "--person-avatar-hue": avatarHeadColor(props.person.memberId, null) }}
       aria-hidden="true"
     >
