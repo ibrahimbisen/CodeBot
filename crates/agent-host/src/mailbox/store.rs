@@ -532,7 +532,7 @@ impl MailboxStore {
                 context.insert(key.into(), value.clone());
             }
         }
-        for key in ["channelId", "senderTaskId"] {
+        for key in ["channelId", "senderTaskId", "senderChat"] {
             if let Some(value) = message.get(key).filter(|v| js_truthy(Some(v))) {
                 context.insert(key.into(), value.clone());
             }

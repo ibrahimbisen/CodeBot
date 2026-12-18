@@ -474,6 +474,10 @@
       "expectsReply": {
        "type": "boolean",
        "description": "True, the default, for a request, question or delegated task: CodeBot sends the recipient's result back. False for information that the recipient must not answer, such as a status or your own reply to a task; it ends the exchange."
+      },
+      "taskId": {
+        "type": "string",
+        "description": "Only to reach another chat of your own agent: set recipientAgentIds to your own agent id, and set taskId to main for the main chat or to the taskId of an open thread. It cannot name the chat that you write from. The message shows as from your chat, not from the user. Then expectsReply is false unless you set it to true."
       }
      },
      "required": [
@@ -4134,6 +4138,10 @@
       "expectsReply": {
        "type": "boolean",
        "description": "True, the default, for a request, question or delegated task: CodeBot sends the recipient's result back. False for information that the recipient must not answer, such as a status or your own reply to a task; it ends the exchange."
+      },
+      "taskId": {
+        "type": "string",
+        "description": "Only to reach another chat of your own agent: set recipientAgentIds to your own agent id, and set taskId to main for the main chat or to the taskId of an open thread. It cannot name the chat that you write from. The message shows as from your chat, not from the user. Then expectsReply is false unless you set it to true."
       }
      },
      "required": [
@@ -4541,6 +4549,10 @@
       "expectsReply": {
        "type": "boolean",
        "description": "True, the default, for a request, question or delegated task: CodeBot sends the recipient's result back. False for information that the recipient must not answer, such as a status or your own reply to a task; it ends the exchange."
+      },
+      "taskId": {
+        "type": "string",
+        "description": "Only to reach another chat of your own agent: set recipientAgentIds to your own agent id, and set taskId to main for the main chat or to the taskId of an open thread. It cannot name the chat that you write from. The message shows as from your chat, not from the user. Then expectsReply is false unless you set it to true."
       }
      },
      "required": [
@@ -8751,7 +8763,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -10374,7 +10386,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "a59f36b47a920fa01c0ce0915a5681bb762b3e6c228a63ac21a163b4d72db2f7\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"}}],[\"codebot_notion\",{\"search\":{\"approval_mode\":\"approve\"}}],[\"codebot_linear\",{}],[\"computer_use\",{}],[\"codebot_github\",{}],[\"codebot_CodeBot_\",{}],[\"codebot_old\",{}],[\"codebot_ghost\",{}],[\"codebot_a_b\",{}],[\"codebot_a_b\",{}],[\"codebot_1234\",{}]]",
+        "411b9d61c3ae89e5be267ffaa0e22b1f591a79f1dec6311b28c07908d6e90e96\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"}}],[\"codebot_notion\",{\"search\":{\"approval_mode\":\"approve\"}}],[\"codebot_linear\",{}],[\"computer_use\",{}],[\"codebot_github\",{}],[\"codebot_CodeBot_\",{}],[\"codebot_old\",{}],[\"codebot_ghost\",{}],[\"codebot_a_b\",{}],[\"codebot_a_b\",{}],[\"codebot_1234\",{}]]",
         {
          "mode": 384
         }
@@ -10583,7 +10595,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "a59f36b47a920fa01c0ce0915a5681bb762b3e6c228a63ac21a163b4d72db2f7\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"}}],[\"codebot_notion\",{\"search\":{\"approval_mode\":\"approve\"}}],[\"codebot_linear\",{}],[\"computer_use\",{}],[\"codebot_github\",{}],[\"codebot_CodeBot_\",{}],[\"codebot_old\",{}],[\"codebot_ghost\",{}],[\"codebot_a_b\",{}],[\"codebot_a_b\",{}],[\"codebot_1234\",{}]]"
+       "r": "411b9d61c3ae89e5be267ffaa0e22b1f591a79f1dec6311b28c07908d6e90e96\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"}}],[\"codebot_notion\",{\"search\":{\"approval_mode\":\"approve\"}}],[\"codebot_linear\",{}],[\"computer_use\",{}],[\"codebot_github\",{}],[\"codebot_CodeBot_\",{}],[\"codebot_old\",{}],[\"codebot_ghost\",{}],[\"codebot_a_b\",{}],[\"codebot_a_b\",{}],[\"codebot_1234\",{}]]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -12625,7 +12637,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bf6a7103c42098dc13142ee61327741c780553c499cd204951f526816038c508\n[[\"codebot_files\",{}],[\"computer_use\",{}]]",
+        "d515525a2de5cca6f971054820ac5228e16bf562949d2422840ef0f1a22d6322\n[[\"codebot_files\",{}],[\"computer_use\",{}]]",
         {
          "mode": 384
         }
@@ -14020,7 +14032,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "ad9684f176b0d3d04ce6d0cd8611f35ef9903683bb65c57d4261499fa012db97\n[[\"codebot_files\",{}],[\"codebot_wiki\",{\"x\":{\"approval_mode\":\"prompt\"}}]]",
+        "2c7b94da6bf732c5e56821ae15426b5db9497c8b1c944fc06d25ebb9840af4bb\n[[\"codebot_files\",{}],[\"codebot_wiki\",{\"x\":{\"approval_mode\":\"prompt\"}}]]",
         {
          "mode": 384
         }
@@ -15558,7 +15570,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "49a10e8f85eddff5c593b6456981b24e16ee765369ea0a7a181d94a47b0936f4\n[[\"alpha\",{}],[\"codebot_beta\",{}],[\"codebot_gamma\",{}]]",
+        "db6dec4951cbe16cae897cc40ffdb003f6efd3a6c32cf1323f1ebf0caa8fac54\n[[\"alpha\",{}],[\"codebot_beta\",{}],[\"codebot_gamma\",{}]]",
         {
          "mode": 384
         }
@@ -18395,7 +18407,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "add20f13a902300864b823991eccbe1e991f788ec5e4279ac2775c4a581baeac\n[[\"codebot_ghost\",{}],[\"codebot_off\",{}]]",
+        "2eaf1480ad4680c4a4b835c6fb40e29cc4a701ccf207d874aba40a96a8e2762c\n[[\"codebot_ghost\",{}],[\"codebot_off\",{}]]",
         {
          "mode": 384
         }
@@ -20122,7 +20134,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "706c5ee3088e034bc43f8503cdd30f84d16aa4b7d7ee087ac74c0d49bfb1661d\n[]",
+        "e898311b68fa95166516d7f553e32b6141358ad7e722c8bde8d62e2c454dbfe4\n[]",
         {
          "mode": 384
         }
@@ -21960,7 +21972,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "6ddfe7bc54a3d0abd83bced678d43d9aa6300d94c2e28bdc7d1815c8de18689f\n[]",
+        "cde57c0382a642dcce3fa4dd325ebebb1238f8a660177a6a651680eddf7cdca5\n[]",
         {
          "mode": 384
         }
@@ -23087,7 +23099,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "978933d4db8522739cbe54e3560fa06cff3bf3766a5c056c8f4959a0fa480627\n[]",
+        "edc6db2c943bfae2d185a84d24c5651e20f661ce74345b1e63d24b5d951f79e6\n[]",
         {
          "mode": 384
         }
@@ -24406,7 +24418,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "8f6803662f30296b5263216b7444f3e01262196acd143599b795c873566b888f\n[[\"codebot_files\",{}]]",
+        "a4693628730ce61c6f995397d61c6ed818f095170e83f600e8730e07647fe27e\n[[\"codebot_files\",{}]]",
         {
          "mode": 384
         }
@@ -25789,7 +25801,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "578d9d3e3605de7b63cb0a0817c08b3d4ebbad40026d15a19b07a24bef783d3b\n[[\"codebot_files\",{}]]",
+        "dd2723fc247e82401a89b2a666413c350b31daea830e69b8582fdfd77dc66221\n[[\"codebot_files\",{}]]",
         {
          "mode": 384
         }
@@ -31188,7 +31200,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "24b420c759f9ea38e8e554e74958ebaa695fce39dffd8e4ab98a01f85817434b\n[[\"codebot__eta\",{}],[\"codebot___tools\",{}],[\"codebot__n__code\",{}],[\"codebot_zeta\",{}]]",
+        "d7605e0cd5996430a7d81bcd0ea51e88cee62262bccf12086f96a1da5711b733\n[[\"codebot__eta\",{}],[\"codebot___tools\",{}],[\"codebot__n__code\",{}],[\"codebot_zeta\",{}]]",
         {
          "mode": 384
         }
@@ -37606,7 +37618,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "3e878c105be40ca487055f72f13c33d6c86edbd315b85ac2faee63a431f52fbd\n[[\"codebot_files\",{}]]",
+        "b3c45c236378cd6ad6ffc4f3c8b8e5c0d4cb5c97ab8a7a15da767142112e8410\n[[\"codebot_files\",{}]]",
         {
          "mode": 384
         }
@@ -39127,7 +39139,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "f69d4a92864e8ee1f12eb179dbd8a4df06e081f744c67449bc1a6b5d9b6702f0\n[[\"computer_use\",{}]]",
+        "08349b228bdde7a83328a6957208713764d02329fe881156d330a5d521e8aa07\n[[\"computer_use\",{}]]",
         {
          "mode": 384
         }
@@ -40910,7 +40922,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/4a20cbe9814feda6c5012e72d3f8afe51de4cc1fe57aed1859d7a036f2d8a19a",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -41895,7 +41907,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/ca7fcc7e57b3946ce7caf8704d575324488f5d3ca67baf8cac102e7afb63a356",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -43004,7 +43016,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -44259,7 +44271,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -45351,7 +45363,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/4a20cbe9814feda6c5012e72d3f8afe51de4cc1fe57aed1859d7a036f2d8a19a",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -46458,7 +46470,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -48365,7 +48377,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -49481,7 +49493,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -50606,7 +50618,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -52456,7 +52468,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -54301,7 +54313,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -54510,7 +54522,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -56435,7 +56447,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -56644,7 +56656,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -60510,7 +60522,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -61510,7 +61522,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -66049,7 +66061,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/7d6abe0a949e6aeaab1e5677025d2c4f413b3085ec35319909c3f47c856e2b05",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -67805,7 +67817,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -69077,7 +69089,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "578d9d3e3605de7b63cb0a0817c08b3d4ebbad40026d15a19b07a24bef783d3b\n[[\"codebot_files\",{}]]",
+        "dd2723fc247e82401a89b2a666413c350b31daea830e69b8582fdfd77dc66221\n[[\"codebot_files\",{}]]",
         {
          "mode": 384
         }
@@ -69286,7 +69298,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "578d9d3e3605de7b63cb0a0817c08b3d4ebbad40026d15a19b07a24bef783d3b\n[[\"codebot_files\",{}]]"
+       "r": "dd2723fc247e82401a89b2a666413c350b31daea830e69b8582fdfd77dc66221\n[[\"codebot_files\",{}]]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -69987,7 +69999,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "578d9d3e3605de7b63cb0a0817c08b3d4ebbad40026d15a19b07a24bef783d3b\n[[\"codebot_files\",{}]]"
+       "r": "dd2723fc247e82401a89b2a666413c350b31daea830e69b8582fdfd77dc66221\n[[\"codebot_files\",{}]]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -72255,7 +72267,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -72472,7 +72484,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -74248,7 +74260,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/4a20cbe9814feda6c5012e72d3f8afe51de4cc1fe57aed1859d7a036f2d8a19a",
-        "578d9d3e3605de7b63cb0a0817c08b3d4ebbad40026d15a19b07a24bef783d3b\n[[\"codebot_files\",{}]]",
+        "dd2723fc247e82401a89b2a666413c350b31daea830e69b8582fdfd77dc66221\n[[\"codebot_files\",{}]]",
         {
          "mode": 384
         }
@@ -75426,7 +75438,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -75782,7 +75794,7 @@
         "/obc-user/provider-toolsets/4c4afe32eedbefa769db75d3ecf5aa2d73414c3a609c54b016c46d0122812f04",
         "utf8"
        ],
-       "r": "8746f75c0a233f23193bea43a840b56544f1c688f172c435a85d730b01fd575e"
+       "r": "823b9fcc9891c9d646d696607e18de83a7b75e550f29163cfe906cd8f0653234"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -76303,7 +76315,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/4c4afe32eedbefa769db75d3ecf5aa2d73414c3a609c54b016c46d0122812f04",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -76510,7 +76522,7 @@
         "/obc-user/provider-toolsets/4c4afe32eedbefa769db75d3ecf5aa2d73414c3a609c54b016c46d0122812f04",
         "utf8"
        ],
-       "r": "23cc44bd7d957bb868745a82bc0ba73eec628f96c2b4da3e5a1ae9f64e8061f0\n[[\"codebot_files\",{\"write\":{\"approval_mode\":\"prompt\"}}]]"
+       "r": "f6f1a47b1714527e081b0360e50c54b34d5c4c17872fdb2e6e92bcb805000145\n[[\"codebot_files\",{\"write\":{\"approval_mode\":\"prompt\"}}]]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -77160,7 +77172,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/4c4afe32eedbefa769db75d3ecf5aa2d73414c3a609c54b016c46d0122812f04",
-        "6425ae00bdec9b8b55d8b27bc331d639ccfde6a258808e16557e737d652733ad\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"},\"write\":{\"approval_mode\":\"prompt\"}}]]",
+        "d91b2fa74196ffe7272b99274a428e6d1e031090fabfc7f151f0285bc9547529\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"},\"write\":{\"approval_mode\":\"prompt\"}}]]",
         {
          "mode": 384
         }
@@ -77353,7 +77365,7 @@
         "/obc-user/provider-toolsets/4c4afe32eedbefa769db75d3ecf5aa2d73414c3a609c54b016c46d0122812f04",
         "utf8"
        ],
-       "r": "89638924cef7ab24ba82a7691256790bd9e14b53c8e0a8a9a45d46a021317288\n[[\"codebot_files\",{\"write\":{\"approval_mode\":\"prompt\"}}]]"
+       "r": "7a1e1e8dc3d241dbb333b1b56bf7e43b4fd90ea13fd260a9e92c127c50e13f71\n[[\"codebot_files\",{\"write\":{\"approval_mode\":\"prompt\"}}]]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -78371,7 +78383,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/4c4afe32eedbefa769db75d3ecf5aa2d73414c3a609c54b016c46d0122812f04",
-        "6425ae00bdec9b8b55d8b27bc331d639ccfde6a258808e16557e737d652733ad\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"},\"write\":{\"approval_mode\":\"prompt\"}}]]",
+        "d91b2fa74196ffe7272b99274a428e6d1e031090fabfc7f151f0285bc9547529\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"},\"write\":{\"approval_mode\":\"prompt\"}}]]",
         {
          "mode": 384
         }
@@ -80107,7 +80119,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "6425ae00bdec9b8b55d8b27bc331d639ccfde6a258808e16557e737d652733ad\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"},\"write\":{\"approval_mode\":\"prompt\"}}]]",
+        "d91b2fa74196ffe7272b99274a428e6d1e031090fabfc7f151f0285bc9547529\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"},\"write\":{\"approval_mode\":\"prompt\"}}]]",
         {
          "mode": 384
         }
@@ -81984,7 +81996,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "6425ae00bdec9b8b55d8b27bc331d639ccfde6a258808e16557e737d652733ad\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"},\"write\":{\"approval_mode\":\"prompt\"}}]]",
+        "d91b2fa74196ffe7272b99274a428e6d1e031090fabfc7f151f0285bc9547529\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\"},\"write\":{\"approval_mode\":\"prompt\"}}]]",
         {
          "mode": 384
         }
@@ -82332,7 +82344,7 @@
         "/obc-user/provider-toolsets/4c4afe32eedbefa769db75d3ecf5aa2d73414c3a609c54b016c46d0122812f04",
         "utf8"
        ],
-       "r": "49bcfd725026e5fb23c97755d6c4e6f171284515ed7c06f1425a34a57991e8b1\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\",\"weight\":1e+21},\"write\":{\"approval_mode\":\"prompt\",\"limit\":100000000000000000000,\"step\":5e-7}}]]"
+       "r": "5f42da4186b1e8e00a747b79920c4af00e65f46b21f229053e8557a5586c38d3\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\",\"weight\":1e+21},\"write\":{\"approval_mode\":\"prompt\",\"limit\":100000000000000000000,\"step\":5e-7}}]]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -84009,7 +84021,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "49bcfd725026e5fb23c97755d6c4e6f171284515ed7c06f1425a34a57991e8b1\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\",\"weight\":1e+21},\"write\":{\"approval_mode\":\"prompt\",\"limit\":100000000000000000000,\"step\":5e-7}}]]",
+        "5f42da4186b1e8e00a747b79920c4af00e65f46b21f229053e8557a5586c38d3\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\",\"weight\":1e+21},\"write\":{\"approval_mode\":\"prompt\",\"limit\":100000000000000000000,\"step\":5e-7}}]]",
         {
          "mode": 384
         }
@@ -84218,7 +84230,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "49bcfd725026e5fb23c97755d6c4e6f171284515ed7c06f1425a34a57991e8b1\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\",\"weight\":1e+21},\"write\":{\"approval_mode\":\"prompt\",\"limit\":100000000000000000000,\"step\":5e-7}}]]"
+       "r": "5f42da4186b1e8e00a747b79920c4af00e65f46b21f229053e8557a5586c38d3\n[[\"codebot_files\",{\"read\":{\"approval_mode\":\"approve\",\"weight\":1e+21},\"write\":{\"approval_mode\":\"prompt\",\"limit\":100000000000000000000,\"step\":5e-7}}]]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -86801,7 +86813,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -88330,7 +88342,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/4a20cbe9814feda6c5012e72d3f8afe51de4cc1fe57aed1859d7a036f2d8a19a",
-        "5a8908d33222880476adc3fe3fa8a50d19909159179a3658b0fc0170d41e1b71\n[]",
+        "9995011c4f353e0da0914897636e58c795afe543123bfbfff7aa97c527c49593\n[]",
         {
          "mode": 384
         }
@@ -89869,7 +89881,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/ca7fcc7e57b3946ce7caf8704d575324488f5d3ca67baf8cac102e7afb63a356",
-        "5a8908d33222880476adc3fe3fa8a50d19909159179a3658b0fc0170d41e1b71\n[]",
+        "9995011c4f353e0da0914897636e58c795afe543123bfbfff7aa97c527c49593\n[]",
         {
          "mode": 384
         }
@@ -91280,7 +91292,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -96441,7 +96453,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -96650,7 +96662,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -97849,7 +97861,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -99165,7 +99177,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -99374,7 +99386,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -101424,7 +101436,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -101633,7 +101645,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -103530,7 +103542,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/4a20cbe9814feda6c5012e72d3f8afe51de4cc1fe57aed1859d7a036f2d8a19a",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -115147,7 +115159,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -115357,7 +115369,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -119656,7 +119668,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -119857,7 +119869,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -124926,7 +124938,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -131002,7 +131014,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -132060,7 +132072,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -138640,7 +138652,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -138931,7 +138943,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -140016,7 +140028,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -141075,7 +141087,7 @@
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
         "utf8"
        ],
-       "r": "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]"
+       "r": "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]"
       },
       {
        "k": "workspace.checkAgentFolders",
@@ -145140,7 +145152,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -146486,7 +146498,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/4a20cbe9814feda6c5012e72d3f8afe51de4cc1fe57aed1859d7a036f2d8a19a",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -147805,7 +147817,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -148944,7 +148956,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }
@@ -152239,7 +152251,7 @@
        "k": "fs.writeFile",
        "a": [
         "/obc-user/provider-toolsets/c304b71afff32baed4eeae9eb776cd62b55035066e9b93e2cf2be3b3fa1e5412",
-        "bd5c553c611c2edb08e34d09a278af4f584c9c4783757c19ee87c8631bebc452\n[]",
+        "6fadbebab694bc570acc341cf7950165eb685507c31e867c31c2f608ae13fc47\n[]",
         {
          "mode": 384
         }

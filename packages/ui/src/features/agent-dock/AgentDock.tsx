@@ -1089,10 +1089,12 @@ export function AgentDock(props: AgentDockProps) {
   );
 
   async function send(id = state.open, draft?: string) {
-    if (!id || state.sending[id]) return;
+    // `state` shows a write only after the next flush, so a second press in the same tick would send the same files again.
+    if (!id || sendingNow.has(id) || state.sending[id]) return;
     if (pasting[id]) return;
     const typed = (draft ?? state.drafts[id] ?? "").trim();
-    const files = state.files[id] ?? [];
+    // A picture that an earlier send used is gone on the host, even when a late paste or a restore brought it back.
+    const files = (state.files[id] ?? []).filter((file) => !used.has(file.id));
     const named = attachmentReferenceIds(typed);
     // The pictures always go; another file goes when its name is still in the text (as in the main chat).
     const sent = files.filter((file) => file.kind === "image" || named.has(file.id));
@@ -1102,9 +1104,10 @@ export function AgentDock(props: AgentDockProps) {
     const seat = refOfKey(id);
     const after = props.chat(seat).messages.at(-1)?.id ?? null;
     const sentIds = new Set(sent.map((file) => file.id));
+    sendingNow.add(id);
     setState((draft) => {
       draft.drafts[id] = "";
-      const rest = (draft.files[id] ?? []).filter((file) => !sentIds.has(file.id));
+      const rest = (draft.files[id] ?? []).filter((file) => !sentIds.has(file.id) && !used.has(file.id));
       if (rest.length) draft.files[id] = rest;
       else delete draft.files[id];
       draft.errors[id] = null;
@@ -1114,29 +1117,48 @@ export function AgentDock(props: AgentDockProps) {
         { key, text, messageId: null, after, ...(sent.length ? { attachments: sent } : {}) },
       ];
     });
-    const result = await props.onSend(
-      seat,
-      text,
-      sent.map((file) => file.id),
-    );
+    let result: AgentDockSendResult;
+    try {
+      result = await props.onSend(
+        seat,
+        text,
+        sent.map((file) => file.id),
+      );
+    } finally {
+      sendingNow.delete(id);
+    }
     setState((draft) => {
       draft.sending[id] = false;
       const pending = draft.pending[id] ?? [];
       const index = pending.findIndex((message) => message.key === key);
       if ("error" in result) {
+        const failure = result.error;
         if (index >= 0) pending.splice(index, 1);
         draft.errors[id] = result.error;
-        // The text and the files stay, so the user can send again.
-        if (!draft.drafts[id]) draft.drafts[id] = typed;
-        if (sent.length) draft.files[id] = [...sent, ...(draft.files[id] ?? [])];
+        // The text and the files stay, so the user can send again. A picture that the host names as gone (used or
+        // cleaned up) cannot be sent again: it is dropped and the text stays.
+        const gone = sent.filter((file) => failure.includes(file.id));
+        const goneIds = new Set(gone.map((file) => file.id));
+        // Text that the user typed while the send ran stays too, after the text of the failed message.
+        const now = draft.drafts[id] ?? "";
+        if (!now) draft.drafts[id] = typed;
+        else if (!now.includes(typed)) draft.drafts[id] = `${typed}\n${now}`;
+        const kept = sent.filter((file) => !goneIds.has(file.id) && !used.has(file.id));
+        const present = new Set((draft.files[id] ?? []).map((file) => file.id));
+        const back = [...kept.filter((file) => !present.has(file.id)), ...(draft.files[id] ?? [])];
+        if (back.length) draft.files[id] = back;
+        if (gone.length) draft.errors[id] = t("agent.dock.pictureGone");
         return;
       }
+      for (const file of sent) used.add(file.id);
       const delivered = pending[index];
       if (delivered) delivered.messageId = result.messageId;
     });
   }
 
   const pasting: Record<string, boolean> = {};
+  const sendingNow = new Set<string>();
+  const used = new Set<string>();
   const [previews, setPreviews] = createSignal<readonly AgentDockPastePreview[]>([]);
 
   async function pasteFiles(

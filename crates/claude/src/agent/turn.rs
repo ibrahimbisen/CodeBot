@@ -912,6 +912,12 @@ fn with_stderr(error: &str, stderr: &str) -> String {
     if tail.is_empty() { error.to_string() } else { format!("{error}. stderr: {tail}") }
 }
 
+/// Whether the failure means that no chat can start (Claude can't be run at all), not just this chat.
+fn provider_unusable(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("failed to spawn") || lower.contains("no such file or directory") || lower.contains("not found")
+}
+
 fn end_failed_query(inner: &Inner, state: &mut State, thread_id: &str, error: String) {
     let no_sandbox = sandbox_unavailable(&error);
     let answered = state.threads.get(thread_id).is_some_and(|rt| rt.answered);
@@ -919,9 +925,19 @@ fn end_failed_query(inner: &Inner, state: &mut State, thread_id: &str, error: St
         if state.threads.get(thread_id).is_some_and(|rt| rt.active_turn.is_some()) {
             complete_turn(inner, state, thread_id, "failed", Some(error.clone()), false);
         }
-        if state.running {
-            state.running = false;
-            inner.emitter.exit(error);
+        if provider_unusable(&error) {
+            if state.running {
+                state.running = false;
+                inner.emitter.exit(error);
+            }
+            return;
+        }
+        // The start of one chat failed (no answer, a failed resume, a setup file in the cloud). The other chats go on:
+        // end this chat's run only, and keep the provider.
+        tracing::warn!(thread_id, error = %redact_text(&error), "A Claude chat failed before it answered; the other chats go on.");
+        stop_background_cards(&inner.emitter, state, thread_id);
+        if let Some(rt) = state.threads.remove(thread_id) {
+            rt.query.close();
         }
         return;
     }
@@ -1813,5 +1829,17 @@ mod ask_user_question_tests {
     fn refuses_when_the_card_closed_without_an_answer() {
         let answer = user_questions_answer(&input(), None, &json!("toolu_1"));
         assert_eq!(answer["behavior"], "deny");
+    }
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::provider_unusable;
+
+    #[test]
+    fn only_a_missing_claude_takes_the_provider_down() {
+        assert!(provider_unusable("Failed to spawn Claude Code process: x"));
+        assert!(!provider_unusable("control request timed out"));
+        assert!(!provider_unusable("Claude Code process exited with code 1. stderr: No conversation found with session ID: a"));
     }
 }

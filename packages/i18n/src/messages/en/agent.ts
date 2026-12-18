@@ -107,6 +107,8 @@ export const messages = defineMessages("agent", {
   "agent.dock.openPage": "Open {title}",
   "agent.dock.remove": "Remove from the dock",
   "agent.dock.send": "Send",
+  "agent.dock.pictureGone":
+    "A picture could not be sent, so it was removed. Your text is still here. Paste the picture again.",
   "agent.dock.working": "Working…",
   "agent.dock.writing": "{name} is writing",
   "agent.dock.empty": "No messages yet. Write to {name}.",

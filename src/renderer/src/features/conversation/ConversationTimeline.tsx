@@ -443,7 +443,14 @@ export function ConversationTimeline() {
   const exchangeAuthor = (message: AgentMessage): ChatMessageAuthor => {
     const agentId = message.exchange?.senderAgentId;
     const agent = props.agents.find((candidate) => candidate.id === agentId);
-    return { kind: "agent", name: agent?.name ?? t("chat.message.agentFallback"), agent, avatarSeed: agentId };
+    const name = agent?.name ?? t("chat.message.agentFallback");
+    const chat = message.exchange?.senderChat;
+    return {
+      kind: "agent",
+      name: chat ? t("chat.message.fromOwnChat", { agent: name, title: chat.title }) : name,
+      agent,
+      avatarSeed: agentId,
+    };
   };
   const exchangeRequest = (replyToMessageId: string | null | undefined) =>
     replyToMessageId
@@ -492,7 +499,10 @@ export function ConversationTimeline() {
               referencedAuthorName={quotedAuthorName()}
               onSelectAgent={(agentId) =>
                 agentId === current().exchange?.senderAgentId
-                  ? props.onSelectAgent(agentId, current().exchange?.senderTaskId ?? MAIN_THREAD_ID)
+                  ? props.onSelectAgent(
+                      agentId,
+                      current().exchange?.senderChat?.id ?? current().exchange?.senderTaskId ?? MAIN_THREAD_ID,
+                    )
                   : props.onSelectAgent(agentId)
               }
               onOpenLink={(url) => void openExternalMessageUrl(url)}

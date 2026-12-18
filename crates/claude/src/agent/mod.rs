@@ -989,6 +989,8 @@ impl ClaudeAgentClient {
                         return Ok(());
                     }
                     tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
+                    // The old process ends with its background subagents: they must not stay "running".
+                    turn::stop_background_cards(&self.inner.emitter, &mut state, thread_id);
                     state.threads.remove(thread_id)
                 }
             }
@@ -1028,6 +1030,14 @@ impl ClaudeAgentClient {
             None => Launch::Direct,
         };
         let (query, outputs) = Query::start(spawn, launch);
+        if !resume {
+            // A new session counts as started only when Claude answers `initialize`. A failed start must not
+            // leave a session id that the app saves and resumes later ("No conversation found").
+            if let Err(text) = query.initialization().await {
+                query.close();
+                return Err(other(text));
+            }
+        }
         let serial = self.inner.serials.fetch_add(1, Ordering::SeqCst);
         let profile_generation = config.profile_generation;
         {

@@ -471,7 +471,8 @@ export function ConversationComposer() {
     updateCurrentDraft({ text: "" });
     start().catch((error) => {
       updateCurrentDraft({ text: draft.text });
-      toast.error(errorMessage(error, t("agentSettings.newChat.failed")));
+      // One id: the same failure again updates the open toast and does not stack another.
+      toast.error(errorMessage(error, t("agentSettings.newChat.failed")), { id: "new-chat-failed" });
     });
   };
   const newChatMenuItem = () => {

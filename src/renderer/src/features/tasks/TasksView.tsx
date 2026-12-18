@@ -545,7 +545,20 @@ export function TasksView(props: TasksViewProps) {
     }
   }
 
+  // A task that is sending now. A second press in the same tick reads the same files, so it must wait.
+  const sendingTasks = new Set<string>();
+
   async function sendToTask(taskId: string, text: string): Promise<boolean> {
+    if (sendingTasks.has(taskId)) return false;
+    sendingTasks.add(taskId);
+    try {
+      return await sendToTaskNow(taskId, text);
+    } finally {
+      sendingTasks.delete(taskId);
+    }
+  }
+
+  async function sendToTaskNow(taskId: string, text: string): Promise<boolean> {
     const task = taskOf(taskId);
     if (!task || task.id.startsWith("pending:")) return false;
     const confirmModel = taskModelConfirm(task.agentId);
