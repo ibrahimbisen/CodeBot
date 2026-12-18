@@ -188,9 +188,14 @@ impl Projects<'_> {
     async fn list(&self) -> Result<Vec<Value>, HttpError> {
         let ticket = self.sharing.map(|sharing| sharing.list_ticket());
         let projects = self.call("projects:list", Value::Null).await?.as_array().cloned().unwrap_or_default();
-        remember_owners(&projects);
-        if let (Some(sharing), Some(ticket)) = (self.sharing, ticket) {
-            sharing.set_projects_at(ticket, &projects);
+        match (self.sharing, ticket) {
+            (Some(sharing), Some(ticket)) => {
+                // An older list is dropped as a whole, also the owners.
+                if sharing.set_projects_at(ticket, &projects) {
+                    remember_owners(&projects);
+                }
+            }
+            _ => remember_owners(&projects),
         }
         Ok(projects)
     }

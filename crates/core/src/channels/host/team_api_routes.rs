@@ -109,8 +109,9 @@ pub fn install(
             let ticket = startup.list_ticket();
             match listing.answer_as("projects:list", &Value::Null, None, None).await {
                 Ok(Value::Array(projects)) => {
-                    startup.set_projects_at(ticket, &projects);
-                    codebot_host::api_routes::projects::remember_owners(&projects);
+                    if startup.set_projects_at(ticket, &projects) {
+                        codebot_host::api_routes::projects::remember_owners(&projects);
+                    }
                     startup.prune().await;
                     startup_end();
                     break;
