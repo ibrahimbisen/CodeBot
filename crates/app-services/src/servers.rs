@@ -161,6 +161,8 @@ pub trait RemoteServers: Send + Sync {
         not_found()
     }
 
+    fn hide_servers(&self, server_ids: Vec<String>) {}
+
     /// `syncRemoteHosts()` as far as this app has it: the account's host list is fetched (`GET /v2/remote/hosts/`), as
     /// the signed-in branch of `index.ts` does. No servers: nothing to synchronize.
     async fn sync_remote_hosts(&self) -> Result<(), ServiceError> {

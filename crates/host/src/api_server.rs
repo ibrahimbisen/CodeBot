@@ -41,6 +41,7 @@ use serde_json::{Map, Value, json};
 
 use crate::api_routes::{RouteAnswer, RouteServices};
 use crate::error::HostError;
+use crate::guest_door::GuestGate;
 
 #[path = "api_events.rs"]
 mod api_events;
@@ -100,6 +101,11 @@ fn front_config(app_version: Option<String>, chat: bool, host: bool, routes: &Ro
     }
 }
 
+fn guest_front_config(app_version: Option<String>) -> FrontConfig {
+    let served = crate::guest_door::CAPABILITIES.iter().map(|name| (*name).to_string()).collect();
+    FrontConfig { served_capabilities: Some(served), ..front_config(app_version, false, false, &RouteServices::default()) }
+}
+
 /// The Team API server of the host.
 pub struct LoopbackTeamApi {
     inner: Arc<Inner>,
@@ -135,6 +141,7 @@ struct Inner {
     host_restart: Mutex<Option<Value>>,
     /// The services of the route groups (`options.vault`, ...).
     routes: RouteServices,
+    guests: Option<Arc<GuestGate>>,
 }
 
 #[derive(Default)]
@@ -152,7 +159,27 @@ impl LoopbackTeamApi {
         app_version: Option<String>,
         on_presence: Option<PresenceListener>,
     ) -> Self {
-        let front = TeamHost::new(store.clone(), front_config(app_version.clone(), false, false, &RouteServices::default()));
+        Self::serving(store, screen, browser, app_version, on_presence, None)
+    }
+
+    pub fn for_guests(store: SharedTeamStore, app_version: Option<String>, on_presence: Option<PresenceListener>, guests: Arc<GuestGate>) -> Self {
+        let screen: Arc<dyn RemoteScreen> = Arc::new(crate::ports::IdleRemoteScreen::new(crate::ports::app_platform(), false, false, None));
+        Self::serving(store, screen, Arc::new(crate::ports::NoBrowser), app_version, on_presence, Some(guests))
+    }
+
+    fn serving(
+        store: SharedTeamStore,
+        screen: Arc<dyn RemoteScreen>,
+        browser: Arc<dyn BrowserControl>,
+        app_version: Option<String>,
+        on_presence: Option<PresenceListener>,
+        guests: Option<Arc<GuestGate>>,
+    ) -> Self {
+        let config = match &guests {
+            Some(_) => guest_front_config(app_version.clone()),
+            None => front_config(app_version.clone(), false, false, &RouteServices::default()),
+        };
+        let front = TeamHost::new(store.clone(), config);
         Self {
             inner: Arc::new(Inner {
                 store,
@@ -172,6 +199,7 @@ impl LoopbackTeamApi {
                 browser_private: Mutex::default(),
                 host_restart: Mutex::default(),
                 routes: RouteServices::default(),
+                guests,
             }),
             server: tokio::sync::Mutex::new(None),
             port: Mutex::new(None),
@@ -257,6 +285,9 @@ impl LoopbackTeamApi {
 
     /// `#servedCapabilities`: what the server advertises now (the chat store and the installed route groups).
     pub fn served_capabilities(&self) -> HashSet<String> {
+        if self.inner.guests.is_some() {
+            return crate::guest_door::CAPABILITIES.iter().map(|name| (*name).to_string()).collect();
+        }
         served_capabilities(self.inner.chat.get().is_some(), self.inner.host.get().is_some(), &self.inner.routes)
     }
 }
@@ -264,6 +295,9 @@ impl LoopbackTeamApi {
 impl Inner {
     /// The front's configuration for the options installed so far (the chat store, the route groups).
     fn refresh_front_config(&self) {
+        if self.guests.is_some() {
+            return;
+        }
         let (chat, host) = (self.chat.get().is_some(), self.host.get().is_some());
         self.front.set_config(front_config(self.app_version.clone(), chat, host, &self.routes));
     }
@@ -579,6 +613,9 @@ impl Inner {
 
     /// The presence for one member: typing to an agent that the member cannot see shows as no typing.
     fn presence_for(&self, snapshot: &Value, member_id: &str) -> Value {
+        if let Some(guests) = &self.guests {
+            return guests.presence_for(snapshot.clone(), member_id);
+        }
         let mut snapshot = snapshot.clone();
         for entry in snapshot.get_mut("members").and_then(Value::as_array_mut).into_iter().flatten() {
             if entry.get("typingAgentId").and_then(Value::as_str).is_some_and(|agent| !self.member_sees_agent(member_id, agent)) {
@@ -811,6 +848,15 @@ impl Inner {
         if request.upgrade {
             return self.upgrade(&request);
         }
+        if let Some(guests) = &self.guests {
+            let route = RouteInfo::of(&request);
+            return match self.guest_answer(guests, &request, &route.path).await {
+                Ok(Answer::Json(status, value)) => encode(&route, status, &value),
+                Ok(Answer::Empty(status)) => HttpResponse { status, headers: base_headers(), body: Vec::new(), accept: None },
+                Ok(Answer::Raw(response)) => response,
+                Err(error) => encode(&route, error.status, &json!({ "error": error.message })),
+            };
+        }
         // `remoteScreen.handlesHttp(url)`: the viewer page and its grant, without a bearer token.
         if let Some(path) = split_target(&request.target).map(|(path, _)| path)
             && crate::remote_screen::handles_http(&path)
@@ -842,6 +888,9 @@ impl Inner {
         if self.app_version.is_some() && path == EVENTS_ROUTE && !offers(WEBSOCKET_PROTOCOL) {
             return HttpResponse::refused_upgrade(426);
         }
+        if self.guests.is_some() && (path != EVENTS_ROUTE || !offers(WEBSOCKET_PROTOCOL)) {
+            return HttpResponse::refused_upgrade(404);
+        }
         // `browserView.handlesUpgrade(url)`: the live view stream authenticates with its session.
         if let Some(session_id) = crate::browser_view::stream_session_id(&path) {
             let Some(gateway) = self.routes.browser_view() else { return HttpResponse::refused_upgrade(401) };
@@ -858,7 +907,7 @@ impl Inner {
         }
         let token = protocols.iter().find_map(|value| value.strip_prefix("codebot-token.")).unwrap_or_default();
         let member = if token.len() <= 512 { self.store.lock().authenticate(token) } else { None };
-        if member.is_none() {
+        if member.as_ref().is_none_or(|member| self.guests.is_some() && member.role != TeamRole::Member) {
             return HttpResponse::refused_upgrade(401);
         }
         let legacy = self.app_version.is_none() && TEST_LEGACY_PROTOCOLS.iter().any(|name| offers(name));
@@ -883,6 +932,30 @@ impl Inner {
             return HttpResponse::refused_upgrade(426);
         }
         HttpResponse::refused_upgrade(404)
+    }
+
+    async fn guest_answer(&self, guests: &Arc<GuestGate>, request: &HttpRequest, path: &str) -> Result<Answer, HttpError> {
+        if crate::guest_door::front_route(&request.method, path) {
+            return self.route(request).await;
+        }
+        let token = bearer_token(first_header_value(&request.headers, "authorization").as_deref());
+        let session = token.as_deref().and_then(|token| self.store.lock().authenticate_session(token));
+        let Some(session) = session else { return Err(HttpError::new(401, MSG_AUTHENTICATION_REQUIRED)) };
+        let (path, query) = split_target(&request.target).unwrap_or_else(|| ("/".to_string(), Vec::new()));
+        let host_request = HostRequest {
+            method: request.method.clone(),
+            target: request.target.clone(),
+            headers: request.headers.clone(),
+            body: Some(body_of(request)),
+            remote_address: request.remote_address.clone(),
+            presence: None,
+            session: None,
+            public_only: false,
+            rate_limit_source: None,
+        };
+        let request = crate::api_routes::RouteRequest::new(&self.front, &host_request, &path, &query, &session.member)
+            .with_session(Some(session.session_id.as_str()));
+        guests.answer(&request, &|_| self.presence()).await.map(Into::into)
     }
 
     /// The front, then the routes the front leaves to the host.

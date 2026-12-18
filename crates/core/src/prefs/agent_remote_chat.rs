@@ -9,6 +9,8 @@ use super::remote::Remote;
 mod capability {
     pub const GROUP_CHAT: &str = "group-chat-v1";
     pub const CHAT_INVITES: &str = "chat-email-invites-v1";
+    pub const CHAT_GUESTS: &str = "chat-guests-v1";
+    pub const CHAT_GUEST_VIEW: &str = "chat-guest-view-v1";
     pub const AGENT_TASKS: &str = "agent-tasks-v1";
     pub const THREAD_FILES: &str = "agent-thread-files-v1";
     pub const THREAD_REPLIES: &str = "agent-thread-replies-v1";
@@ -110,6 +112,9 @@ mod route {
     pub const CHANNELS_PEOPLE_SET: &str = "/v1/channels/people/set";
     pub const CHANNELS_TYPING: &str = "/v1/channels/typing";
     pub const CHANNELS_PEOPLE_INVITES: &str = "/v1/channels/people/invites";
+    pub const CHANNELS_GUESTS: &str = "/v1/channels/guests";
+    pub const TEAM_GUESTS: &str = "/v1/team/guests";
+    pub const CHANNELS_GUEST_VIEW: &str = "/v1/channels/guest-view";
 
     pub fn agent(agent_id: &str, rest: &str) -> String {
         format!("/v1/agents/{}{rest}", codebot_servers::urls::encode_uri_component(agent_id))
@@ -958,6 +963,27 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
             }
             remote.post(route::CHANNELS_PEOPLE_INVITES, action.wire(&channel_id), object)
         }),
+        "agent:channels:guests" => checked(codebot_agent_host::channels::guests::parse, payload).and_then(|(channel_id, action)| {
+            if !remote.supports(capability::CHAT_GUESTS) {
+                return Err(Failure::text(codebot_agent_host::texts::text_with(
+                    "error.chat.guestHostUpdate",
+                    &[("computer", codebot_agent_host::texts::Param::Text(&remote.server_name()))],
+                )));
+            }
+            remote.post(route::CHANNELS_GUESTS, action.wire(&channel_id), object)
+        }),
+        "agent:channels:server-guests" => {
+            if !remote.supports(capability::CHAT_GUESTS) {
+                return Some(Ok(json!({ "guests": [] })));
+            }
+            remote.post(route::TEAM_GUESTS, json!({}), object)
+        }
+        "agent:channels:guest-view" => {
+            if !remote.supports(capability::CHAT_GUEST_VIEW) {
+                return Some(Err(Failure::text(text("error.chat.guestNotFound"))));
+            }
+            remote.post(route::CHANNELS_GUEST_VIEW, json!({}), object)
+        }
         "agent:channels:compact-availability" => checked(channel_inputs::parse_channel_id, payload).and_then(|channel_id| {
             if !remote.supports(capability::CHANNEL_COMPACT_AVAILABILITY) {
                 return Ok(json!({ "available": true }));

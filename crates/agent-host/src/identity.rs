@@ -169,7 +169,7 @@ pub async fn reader_ids(host: &Arc<AgentHost>) -> AgentResult<Vec<String>> {
 
 /// A chat of people names only members of this server (point 4): an enabled team member, or the person at this app.
 /// `people` is the list of a save or of `set-people`; a person who is not known is `error.chat.unknownPerson`.
-pub async fn require_known_people(host: &Arc<AgentHost>, people: &Value) -> AgentResult<()> {
+pub async fn require_known_people(host: &Arc<AgentHost>, channel_id: &str, people: &Value) -> AgentResult<()> {
     let Some(list) = people.as_array() else { return Ok(()) };
     let mut known: std::collections::HashSet<String> = local_person_ids(host).await?.into_iter().collect();
     for member in host.services().host().team_members().await {
@@ -178,6 +178,7 @@ pub async fn require_known_people(host: &Arc<AgentHost>, people: &Value) -> Agen
         }
         known.extend(text(&member, "id").map(str::to_string));
     }
+    known.extend(crate::channels::guests::guest_ids(host, channel_id).await);
     if list.iter().all(|person| text(person, "memberId").is_some_and(|id| known.contains(id))) {
         Ok(())
     } else {

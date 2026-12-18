@@ -111,6 +111,10 @@ pub async fn route_attachment_preview(
     let Some(attachment) = agents.resolve_attachment(id).await.map_err(ServiceFailure::into_http)? else {
         return Err(HttpError::new(404, text("error.team.attachmentNotFound")));
     };
+    preview_answer(agents, &attachment).await.map(Some)
+}
+
+pub(crate) async fn preview_answer(agents: &Arc<dyn TeamAgentApi>, attachment: &Value) -> Result<RouteAnswer, HttpError> {
     let field = |name: &str| attachment.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
     let mime_type = field("mimeType");
     if !mime_type.starts_with("image/") {
@@ -125,5 +129,5 @@ pub async fn route_attachment_preview(
         ("content-disposition".to_string(), "attachment".to_string()),
         ("x-content-type-options".to_string(), "nosniff".to_string()),
     ];
-    Ok(Some(RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None })))
+    Ok(RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None }))
 }

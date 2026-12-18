@@ -167,6 +167,16 @@ impl Remote<'_> {
         wait(self.servers.supports_capability(self.server, capability))
     }
 
+    pub(super) fn server_name(&self) -> String {
+        let servers = wait(self.servers.list());
+        servers
+            .iter()
+            .find(|server| server["id"] == self.server)
+            .and_then(|server| server["name"].as_str())
+            .unwrap_or(self.server)
+            .to_string()
+    }
+
     /// `runCauseEffect(remoteServers.request(serverId, path, decoder, { method: "POST", body }))`.
     pub(super) fn post(&self, path: &str, body: Value, decode: Decoder) -> Outcome<Value> {
         Ok(wait(self.servers.request_decoded(self.server, path, RemoteRequestInit::post(body), decode))?)

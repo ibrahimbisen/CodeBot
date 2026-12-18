@@ -72,7 +72,7 @@ pub fn parse(value: &Value) -> AgentResult<(String, Action)> {
     Ok((channel_id, action))
 }
 
-fn clean_email(value: &str) -> Option<String> {
+pub(super) fn clean_email(value: &str) -> Option<String> {
     let email = value.trim().to_lowercase();
     let (local, domain) = email.split_once('@')?;
     let labels: Vec<&str> = domain.split('.').collect();
@@ -94,7 +94,10 @@ fn read(host: &AgentHost) -> AgentResult<Vec<Pending>> {
 }
 
 fn write(host: &AgentHost, list: &[Pending]) -> AgentResult<()> {
-    let path = path(host);
+    write_file(&path(host), list)
+}
+
+pub(super) fn write_file(path: &std::path::Path, content: &(impl Serialize + ?Sized)) -> AgentResult<()> {
     let temporary = path.with_extension("json.tmp");
     let options = || {
         let mut options = std::fs::OpenOptions::new();
@@ -103,14 +106,14 @@ fn write(host: &AgentHost, list: &[Pending]) -> AgentResult<()> {
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         options
     };
-    serde_json::to_vec_pretty(list)
+    serde_json::to_vec_pretty(content)
         .map_err(std::io::Error::other)
         .and_then(|bytes| std::io::Write::write_all(&mut options().open(&temporary)?, &bytes))
-        .and_then(|()| std::fs::rename(&temporary, &path))
+        .and_then(|()| std::fs::rename(&temporary, path))
         .map_err(|error| AgentError::new(format!("The chat invitations were not saved: {error}")))
 }
 
-fn field<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(super) fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
@@ -122,7 +125,7 @@ async fn server_id(host: &Arc<AgentHost>) -> AgentResult<String> {
     host.services().host().team_server_id().await.ok_or_else(|| AgentError::text("error.chat.inviteNotPublished"))
 }
 
-async fn member_with_email(host: &Arc<AgentHost>, email: &str) -> Option<String> {
+pub(super) async fn member_with_email(host: &Arc<AgentHost>, email: &str) -> Option<String> {
     host.services()
         .host()
         .team_members()
@@ -132,7 +135,7 @@ async fn member_with_email(host: &Arc<AgentHost>, email: &str) -> Option<String>
         .map(|member| field(member, "id").to_string())
 }
 
-fn now_iso() -> String {
+pub(super) fn now_iso() -> String {
     codebot_db::schema::iso_from_millis(codebot_db::schema::now_millis())
 }
 
@@ -162,6 +165,26 @@ fn answer(list: &[Pending], server: &str, channel_id: &str, link: Option<(&str, 
     json!({ "invites": invites })
 }
 
+pub(super) async fn listed(host: &Arc<AgentHost>, channel_id: &str) -> AgentResult<Vec<Value>> {
+    let Some(server) = host.services().host().team_server_id().await else { return Ok(Vec::new()) };
+    Ok(answer(&read(host)?, &server, channel_id, None)["invites"].as_array().cloned().unwrap_or_default())
+}
+
+pub(super) async fn cancel_for_email(host: &Arc<AgentHost>, channel_id: &str, email: &str) {
+    let _turn = host.channels().invites.turn.lock().await;
+    let Ok(mut list) = read(host) else { return };
+    let old: Vec<String> = list.iter().filter(|pending| pending.channel_id == channel_id && pending.email == email).map(|pending| pending.invite_id.clone()).collect();
+    for id in old {
+        match host.services().host().revoke_invite(&id).await {
+            Ok(()) => list.retain(|pending| pending.invite_id != id),
+            Err(error) => tracing::warn!(error = %error.message, "The older invitation to a chat was not revoked."),
+        }
+    }
+    if let Err(error) = write(host, &list) {
+        tracing::warn!(error = %error.message, "The older invitations to a chat were not saved.");
+    }
+}
+
 pub async fn act(host: &Arc<AgentHost>, actor: Value, channel_id: &str, action: Action) -> AgentResult<Value> {
     let actor_id = field(&actor, "id").to_string();
     if !host.services().host().person_can_administer(&actor_id) {
@@ -169,6 +192,16 @@ pub async fn act(host: &Arc<AgentHost>, actor: Value, channel_id: &str, action: 
     }
     let (id, reader) = (channel_id.to_string(), actor_id.clone());
     host.run(move |host| async move { people::require_reader(&store(&host).channel(&id)?, &reader) }).await??;
+    if let Action::Invite { email, show_earlier } = &action
+        && host.services().host().chat_guests_available()
+    {
+        if member_with_email(host, email).await.is_some() {
+            return Err(AgentError::text("error.chat.inviteIsMember"));
+        }
+        let action = super::guests::Action::Invite { email: email.clone(), show_earlier: *show_earlier };
+        let answer = Box::pin(super::guests::act(host, actor, channel_id, action)).await?;
+        return Ok(json!({ "invites": answer["invites"] }));
+    }
     let server = match (&action, host.services().host().team_server_id().await) {
         (Action::List, None) => return Ok(json!({ "invites": [] })),
         (_, Some(server)) => server,
@@ -231,7 +264,7 @@ pub async fn act(host: &Arc<AgentHost>, actor: Value, channel_id: &str, action: 
     }
 }
 
-async fn make_private(host: &Arc<AgentHost>, actor: &Value, channel_id: &str) -> AgentResult<()> {
+pub(super) async fn make_private(host: &Arc<AgentHost>, actor: &Value, channel_id: &str) -> AgentResult<()> {
     let (id, actor) = (channel_id.to_string(), actor.clone());
     host.run(move |host| async move {
         let channel = store(&host).channel(&id)?;

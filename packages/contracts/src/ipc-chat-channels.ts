@@ -683,6 +683,52 @@ export interface ChannelInvites {
   invites: ChannelInvite[];
 }
 
+export type ChannelGuestsInput =
+  | { channelId: string; action: "list" }
+  | { channelId: string; action: "invite"; email: string; showEarlier: boolean }
+  | { channelId: string; action: "cancel"; inviteId: string }
+  | { channelId: string; action: "set-agents"; mayAskAgents: boolean }
+  | { channelId: string; action: "remove" | "make-member"; memberId: string };
+
+export interface ChatGuest {
+  memberId: string;
+  name: string;
+  avatarUrl?: string | null;
+  email?: string;
+}
+
+export interface ChannelGuests extends ChannelInvites {
+  guests: ChatGuest[];
+  mayAskAgents: boolean;
+  canManage: boolean;
+  canSetAgents: boolean;
+  addedMemberId?: string;
+  memberInviteUrl?: string;
+}
+
+export interface ServerGuest {
+  memberId: string;
+  name: string;
+  email: string;
+  avatarUrl?: string | null;
+  channelId: string;
+  chatName: string | null;
+  memberInvited: boolean;
+}
+
+export interface ServerGuests {
+  guests: ServerGuest[];
+}
+
+export interface ChatGuestView {
+  channelId: string;
+  memberId: string;
+  chatName: string;
+  hostName: string;
+  mayAskAgents: boolean;
+  agents: { id: string; name: string }[];
+}
+
 export interface TeamPerson {
   memberId: string;
   name: string;
@@ -758,4 +804,90 @@ export function decodeTeamPeople(value: unknown): TeamPeople {
   if (!isDynamicRecord(value) || !Array.isArray(value.people) || !value.people.every(isTeamPerson))
     throw new Error("Invalid people response.");
   return { people: value.people };
+}
+
+export function parseChannelGuests(value: unknown): ChannelGuestsInput {
+  const invalid = () => new Error("Provide a valid chat guest request.");
+  if (!isDynamicRecord(value) || !isIdentifier(value.channelId)) throw invalid();
+  const { channelId, action } = value;
+  if (action === "list" || action === "invite" || action === "cancel") return parseChannelInvites(value);
+  if (action === "set-agents" && typeof value.mayAskAgents === "boolean")
+    return { channelId, action, mayAskAgents: value.mayAskAgents };
+  if ((action === "remove" || action === "make-member") && isIdentifier(value.memberId))
+    return { channelId, action, memberId: value.memberId };
+  throw invalid();
+}
+
+function isChatGuest(value: unknown): value is ChatGuest {
+  return (
+    isTeamPerson(value) &&
+    (!isDynamicRecord(value) || value.email === undefined || isBoundedString(value.email, INPUT_LIMITS.email))
+  );
+}
+
+export function decodeChannelGuests(value: unknown): ChannelGuests {
+  const { invites } = decodeChannelInvites(value);
+  if (
+    !isDynamicRecord(value) ||
+    !Array.isArray(value.guests) ||
+    !value.guests.every(isChatGuest) ||
+    typeof value.mayAskAgents !== "boolean" ||
+    typeof value.canManage !== "boolean" ||
+    typeof value.canSetAgents !== "boolean" ||
+    !(value.addedMemberId === undefined || isIdentifier(value.addedMemberId)) ||
+    !(value.memberInviteUrl === undefined || isBoundedString(value.memberInviteUrl, 4096))
+  )
+    throw new Error("Invalid chat guests.");
+  return {
+    invites,
+    guests: value.guests,
+    mayAskAgents: value.mayAskAgents,
+    canManage: value.canManage,
+    canSetAgents: value.canSetAgents,
+    ...(value.addedMemberId === undefined ? {} : { addedMemberId: value.addedMemberId }),
+    ...(value.memberInviteUrl === undefined ? {} : { memberInviteUrl: value.memberInviteUrl }),
+  };
+}
+
+function isServerGuest(value: unknown): value is ServerGuest {
+  return (
+    isTeamPerson(value) &&
+    isDynamicRecord(value) &&
+    isBoundedString(value.email, INPUT_LIMITS.email) &&
+    isIdentifier(value.channelId) &&
+    (value.chatName === null || isBoundedString(value.chatName, 200)) &&
+    typeof value.memberInvited === "boolean"
+  );
+}
+
+export function decodeServerGuests(value: unknown): ServerGuests {
+  if (!isDynamicRecord(value) || !Array.isArray(value.guests) || !value.guests.every(isServerGuest))
+    throw new Error("Invalid server guests.");
+  return { guests: value.guests };
+}
+
+function isGuestAgent(value: unknown): value is { id: string; name: string } {
+  return isDynamicRecord(value) && isIdentifier(value.id) && isBoundedString(value.name, 200);
+}
+
+export function decodeChatGuestView(value: unknown): ChatGuestView {
+  if (
+    !isDynamicRecord(value) ||
+    !isIdentifier(value.channelId) ||
+    !isIdentifier(value.memberId) ||
+    !isBoundedString(value.chatName, 200) ||
+    !isBoundedString(value.hostName, INPUT_LIMITS.accountName) ||
+    typeof value.mayAskAgents !== "boolean" ||
+    !Array.isArray(value.agents) ||
+    !value.agents.every(isGuestAgent)
+  )
+    throw new Error("Invalid guest chat.");
+  return {
+    channelId: value.channelId,
+    memberId: value.memberId,
+    chatName: value.chatName,
+    hostName: value.hostName,
+    mayAskAgents: value.mayAskAgents,
+    agents: value.agents,
+  };
 }

@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::error::HostError;
 use crate::events::EventsApp;
+use crate::guest_chats::{GuestChats, GuestChatsConfig};
 use crate::api_server::LoopbackTeamApi;
 use crate::ports::{NoBrowser, NoMemberStores, NoRuntimeLockedAccess, app_platform};
 use crate::service::{HostConfig, HostOptions, HostPorts, HostService, StatusListener, central_user};
@@ -40,6 +41,7 @@ pub struct HostAppOptions {
     /// The host admin's Signal home choice (`hostSignalHome`): the gateway returns to the chosen home, and every
     /// ticket request names it. Without it the account picks the home.
     pub signal_home: Option<crate::webrtc::SignalHomeChoice>,
+    pub guest_gateway: Option<crate::guest_chats::GatewayFactory>,
 }
 
 /// `() => remoteNetworkRoute.get().route === "private"`.
@@ -58,6 +60,7 @@ pub struct HostApp {
     /// The Team API server of the host (the app installs the route groups' services on it).
     api: Arc<LoopbackTeamApi>,
     access_levels: Arc<OnceLock<AgentAccessLevels>>,
+    guests: Arc<GuestChats>,
 }
 
 pub type AgentAccessLevels = Arc<dyn Fn(&str) -> Value + Send + Sync>;
@@ -121,6 +124,18 @@ impl HostApp {
                 options.signal_home.clone(),
             )
         };
+        let guests = GuestChats::new(GuestChatsConfig {
+            user_data: user_data.to_path_buf(),
+            services: services.clone(),
+            app_version: options.app_version.clone(),
+            main_store: store.clone(),
+            gateway: if options.local_server_child {
+                None
+            } else {
+                options.guest_gateway.clone().or_else(|| gateway.as_ref().map(|_| crate::webrtc::guest_gateways(&services, &options)))
+            },
+            signal_home: options.signal_home.clone(),
+        });
         let ports = HostPorts {
             screen,
             api: Arc::clone(&api) as Arc<dyn crate::ports::TeamApi>,
@@ -165,6 +180,7 @@ impl HostApp {
         }));
         // `agents.on("event", ...)`: the events of the agent service go to the Team API's event sockets.
         let listening = Arc::downgrade(&api);
+        let guest_events = Arc::downgrade(&guests);
         services
             .agent_events()
             .subscribe(move |name, args| {
@@ -173,6 +189,9 @@ impl HostApp {
                 }
                 let Some(api) = listening.upgrade() else { return };
                 let Some(event) = args.get(0) else { return };
+                if let Some(guests) = guest_events.upgrade() {
+                    guests.agent_event(event);
+                }
                 api.agent_event(event, args.get(1).and_then(Value::as_str));
             })
             .keep();
@@ -192,7 +211,12 @@ impl HostApp {
             events: Arc::new(OnceLock::new()),
             api,
             access_levels: Arc::new(OnceLock::new()),
+            guests,
         })
+    }
+
+    pub fn guest_chats(&self) -> &Arc<GuestChats> {
+        &self.guests
     }
 
     /// The Team API server of the host: the app installs the services of the route groups with
@@ -218,6 +242,7 @@ impl HostApp {
             events: Arc::clone(&self.events),
             api: Arc::clone(&self.api),
             access_levels: Arc::clone(&self.access_levels),
+            guests: Arc::clone(&self.guests),
             api_started_for_test: std::sync::atomic::AtomicBool::new(false),
         }));
         if self.service.password_owner() {
@@ -246,6 +271,9 @@ impl HostApp {
         let applied = match state.get("status").and_then(Value::as_str) {
             Some("signed_in") => {
                 let user = state.get("user").and_then(central_user);
+                let guests = Arc::clone(&self.guests);
+                let guest_user = user.clone();
+                tokio::spawn(async move { guests.apply_account(guest_user).await });
                 self.service.apply_signed_in_account(user).await
             }
             Some("signed_out") => self.service.apply_signed_in_account(None).await,
@@ -280,6 +308,7 @@ impl HostApp {
             let service = &this.service;
             if status.as_deref() != Some("signed_in") {
                 if status.as_deref() == Some("signed_out") {
+                    this.guests.apply_account(None).await;
                     if let Err(error) = service.stop(false).await {
                         tracing::error!(error = %error.message, "Unable to stop the host while signing out");
                     }
@@ -289,6 +318,9 @@ impl HostApp {
                 }
                 return;
             }
+            let guests = Arc::clone(&this.guests);
+            let guest_user = user.clone();
+            tokio::spawn(async move { guests.apply_account(guest_user).await });
             if let Err(error) = service.apply_signed_in_account(user).await {
                 tracing::error!(error = %error.message, "Unable to synchronize the signed-in account");
                 return;
@@ -310,6 +342,7 @@ impl HostApp {
 
     /// `host.shutdown()` (`TEARDOWN_ORDER.host`).
     pub async fn shutdown(&self) {
+        self.guests.shutdown().await;
         if let Err(error) = self.service.shutdown().await {
             tracing::warn!(error = %error.message, "The host did not stop cleanly");
         }
@@ -322,6 +355,7 @@ pub struct SharedHost {
     events: Arc<OnceLock<Arc<EventsApp>>>,
     api: Arc<LoopbackTeamApi>,
     access_levels: Arc<OnceLock<AgentAccessLevels>>,
+    guests: Arc<GuestChats>,
     /// The Team API was started for a live test of this computer (the host was not running).
     api_started_for_test: std::sync::atomic::AtomicBool,
 }
@@ -514,6 +548,43 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.revoke_invite(invite_id).await.map_err(service_error)
     }
 
+    fn chat_guests_available(&self) -> bool {
+        self.guests.available()
+    }
+
+    async fn chat_guest_invite(&self, channel_id: &str, chat_name: &str, email: &str) -> Result<Value, ServiceError> {
+        self.guests.invite(channel_id, chat_name, email).await.map_err(service_error)
+    }
+
+    async fn chat_guest_invites(&self, channel_id: &str) -> Result<Value, ServiceError> {
+        self.guests.invites(channel_id).await.map_err(service_error)
+    }
+
+    async fn chat_guest_revoke_invite(&self, channel_id: &str, invite_id: &str) -> Result<(), ServiceError> {
+        self.guests.revoke_invite(channel_id, invite_id).await.map_err(service_error)
+    }
+
+    async fn chat_guests(&self, channel_id: Option<&str>, refresh: bool) -> Vec<Value> {
+        self.guests.guests(channel_id, refresh).await
+    }
+
+    async fn chat_guests_end(&self, channel_id: &str, member_ids: Vec<String>) -> Result<(), ServiceError> {
+        self.guests.end(channel_id, &member_ids).await.map_err(service_error)
+    }
+
+    async fn chat_guests_close(&self, channel_id: &str, only_empty: bool) -> Result<(), ServiceError> {
+        let closed = if only_empty { self.guests.close_empty(channel_id).await } else { self.guests.close(channel_id).await };
+        closed.map_err(service_error)
+    }
+
+    fn chat_guests_may_ask_agents(&self, channel_id: &str) -> bool {
+        self.guests.may_ask_agents(channel_id)
+    }
+
+    fn set_chat_guests_may_ask_agents(&self, channel_id: &str, may_ask: bool) -> Result<(), ServiceError> {
+        self.guests.set_may_ask_agents(channel_id, may_ask).map_err(service_error)
+    }
+
     async fn signal_home(&self) -> Option<String> {
         self.service.signal_home()
     }
@@ -629,6 +700,7 @@ impl codebot_app_services::HostService for SharedHost {
     }
 
     async fn apply_network_route(&self) -> Result<(), ServiceError> {
+        self.guests.apply_network_route().await;
         self.service.apply_network_route().await.map_err(service_error)
     }
 

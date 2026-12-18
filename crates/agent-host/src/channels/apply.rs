@@ -379,6 +379,7 @@ pub(crate) async fn people_changed(host: &Arc<AgentHost>, channel: &Value, added
         event["alsoTo"] = json!(removed);
     }
     host.emit(event);
+    super::guests::people_left(host, &channel_id, removed);
     // The app adds the member names from the team store when it writes the audit entry.
     let name = |id: &String| json!({ "id": id });
     let changes: Vec<Value> = added
@@ -477,6 +478,9 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
     let current_id = s(&current, "id").to_string();
     // People mode (plan 020, rule 1): a message between people starts no agent. Only a leading `@Agent` or
     // `@everyone-agents`, a named recipient, or the "Ask agents" button reaches an agent; nothing is routed otherwise.
+    if command["noAgents"] == true {
+        return stored_person_message(host, current, command, actor, operation_id, id, attached, &text);
+    }
     if people::people_mode(&current) && command["askAgents"] != true && command["recipientAgentId"].as_str().is_none_or(str::is_empty) {
         let eligible = eligible_members(host, &current);
         if recipients(host, &eligible, &text, None).is_empty() {

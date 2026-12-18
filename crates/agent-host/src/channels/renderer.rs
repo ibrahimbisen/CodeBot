@@ -21,12 +21,15 @@ pub const DELETE_HISTORY: &str = "agent:channels:delete-history";
 pub const SET_PEOPLE: &str = "agent:channels:set-people";
 pub const TYPING: &str = "agent:channels:typing";
 pub const INVITES: &str = "agent:channels:invites";
+pub const GUESTS: &str = "agent:channels:guests";
+pub const SERVER_GUESTS: &str = "agent:channels:server-guests";
+pub const GUEST_VIEW: &str = "agent:channels:guest-view";
 
 pub const DELETE: &str = "agent:channels:delete";
 pub const LIST: &str = "agent:channels:list";
 pub const COMMAND: &str = "agent:channels:command";
 
-pub const METHODS: &[&str] = &[READ, LIST, COMMAND, DELETE, DELETE_MESSAGE, SET_IMAGE, CLEAR_CONTEXT, DELETE_HISTORY, SET_PEOPLE, TYPING, INVITES];
+pub const METHODS: &[&str] = &[READ, LIST, COMMAND, DELETE, DELETE_MESSAGE, SET_IMAGE, CLEAR_CONTEXT, DELETE_HISTORY, SET_PEOPLE, TYPING, INVITES, GUESTS, SERVER_GUESTS, GUEST_VIEW];
 
 /// `INPUT_LIMITS.identifier`.
 const IDENTIFIER_LIMIT: usize = 128;
@@ -135,7 +138,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         async move {
             host.remember(&call);
             let (channel_id, revision, people, talk) = parse_set_channel_people(&scoped_payload(&call.params)?)?;
-            crate::identity::require_known_people(&host, &people).await?;
+            crate::identity::require_known_people(&host, &channel_id, &people).await?;
             let person = crate::identity::chat_actor(&host, Some(&channel_id), true).await?;
             Ok(host
                 .run(move |host| async move { crate::channels::people::set_people(&host, person, &channel_id, revision, people, talk).await })
@@ -152,6 +155,26 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             Ok(super::invites::act(&host, person, &channel_id, action).await?)
         }
     });
+    let guests_host = Arc::clone(host);
+    registry.register(GUESTS, move |call| {
+        let host = Arc::clone(&guests_host);
+        async move {
+            host.remember(&call);
+            let (channel_id, action) = super::guests::parse(&scoped_payload(&call.params)?)?;
+            let person = crate::identity::chat_actor(&host, Some(&channel_id), true).await?;
+            Ok(super::guests::act(&host, person, &channel_id, action).await?)
+        }
+    });
+    let server_guests_host = Arc::clone(host);
+    registry.register(SERVER_GUESTS, move |call| {
+        let host = Arc::clone(&server_guests_host);
+        async move {
+            host.remember(&call);
+            let ids = crate::identity::local_person_ids(&host).await?;
+            Ok(super::guests::server_guests(&host, &ids).await?)
+        }
+    });
+    registry.register(GUEST_VIEW, move |_| async move { Err(AgentError::text("error.chat.guestNotFound").into()) });
     let typing_host = Arc::clone(host);
     registry.register(TYPING, move |call| {
         let host = Arc::clone(&typing_host);
@@ -206,7 +229,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             }
             if input["type"] == "save" {
                 if let Some(people) = input["draft"].get("people") {
-                    crate::identity::require_known_people(&host, people).await?;
+                    crate::identity::require_known_people(&host, input["channelId"].as_str().unwrap_or_default(), people).await?;
                 }
             }
             let person = crate::identity::chat_actor(&host, input["channelId"].as_str(), input["type"] == "save" && input["draft"].get("people").is_some()).await?;

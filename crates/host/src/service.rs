@@ -46,6 +46,7 @@ pub struct HostOptions {
     pub local_development_host: bool,
     /// `passwordOwner` (`localServerChild !== null`; false in the app).
     pub password_owner: bool,
+    pub quiet: bool,
 }
 
 /// The ports of the host.
@@ -424,6 +425,9 @@ impl HostService {
 
     /// `this.emit("changed", this.getStatus())`.
     fn emit_changed(&self) {
+        if self.options.quiet {
+            return;
+        }
         let status = self.status_value();
         // Electron's `forwardHostStatus` sends `host:event` before the `servers:event` that a listener of the hub sends.
         if let Some(listener) = &self.on_status {
@@ -434,6 +438,9 @@ impl HostService {
 
     /// `emit("remoteControlChanged", names)`: the members who control this computer now (the tray shows them).
     pub(crate) fn publish_remote_control(&self, names: &[String]) {
+        if self.options.quiet {
+            return;
+        }
         self.services.host_events().publish("remoteControlChanged", &json!([names]));
     }
 
@@ -1528,6 +1535,10 @@ impl HostService {
     }
 
     /// `#revokeMemberSessions(memberId)`.
+    pub(crate) async fn end_member_sessions(&self, member_id: &str) -> HostResult<()> {
+        self.revoke_member_sessions(member_id).await
+    }
+
     async fn revoke_member_sessions(&self, member_id: &str) -> HostResult<()> {
         let sessions = self.store.lock().list_sessions()?;
         for session in sessions.iter().filter(|session| session.member_id == member_id) {

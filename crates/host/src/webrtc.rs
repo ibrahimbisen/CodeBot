@@ -246,3 +246,15 @@ impl WebRtcGateway for AppGateway {
         self.gateway.schedule_signal_home_follow();
     }
 }
+
+pub(crate) fn guest_gateways(services: &AppServices, options: &crate::app::HostAppOptions) -> crate::guest_chats::GatewayFactory {
+    let services = services.clone();
+    let version = options.app_version.clone();
+    let private_network = options.private_network.clone();
+    let signal_home = options.signal_home.clone();
+    Arc::new(move |folder, store| {
+        let gateway = AppGateway::of_app(folder, &services, store, version.as_deref(), private_network.clone(), signal_home.clone())?;
+        let port = Arc::clone(&gateway) as Arc<dyn WebRtcGateway>;
+        Some((port, Box::new(move |host: &Arc<HostService>| gateway.attach(host)) as crate::guest_chats::GatewayAttach))
+    })
+}

@@ -44,6 +44,7 @@ pub mod events;
 pub mod interrupt;
 pub mod limit;
 pub mod markdown;
+pub mod guests;
 pub mod invites;
 pub mod people;
 pub mod renderer;
@@ -91,6 +92,7 @@ pub struct Channels {
     /// The people of group chats who type now.
     pub typing: people::TypingState,
     pub invites: invites::InviteState,
+    pub guests: guests::GuestState,
     /// The hooks a test installed ([`set_hooks`]); none: [`hooks::ServiceHooks`].
     hooks: Mutex<Option<Arc<dyn hooks::ChannelHooks>>>,
 }

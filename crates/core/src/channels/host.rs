@@ -84,6 +84,7 @@ pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
                     }),
                 }
             }),
+            guest_gateway: None,
         };
         let app = HostApp::with_options(&context.user_data, context.services.clone(), Some(on_status), options);
         app.bind();
@@ -95,6 +96,12 @@ pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
         // The services of the Team API route groups (`options.vault`, `options.admin`, ...).
         let store = app.team_api().store();
         app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store));
+        if let Some(chats) = app.team_api().routes().chat_agents() {
+            app.guest_chats().set_chats(Arc::clone(chats));
+            if app.guest_chats().available() {
+                app.team_api().install_routes(|routes| routes.set_chat_guests());
+            }
+        }
         let stopping = Arc::clone(&app);
         context.on_shutdown(TEARDOWN_ORDER, "host", move || async move { stopping.shutdown().await });
         AppHost(app)

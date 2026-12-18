@@ -5,6 +5,8 @@
 #![allow(clippy::result_large_err)]
 pub mod error;
 pub mod events;
+pub mod guest_chats;
+pub mod guest_door;
 pub mod ports;
 pub mod preference;
 pub mod remote_control;

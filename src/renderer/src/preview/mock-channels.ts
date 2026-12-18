@@ -3,6 +3,8 @@ import type {
   AgentEvent,
   Channel,
   ChannelCommand,
+  ChannelGuests,
+  ChannelGuestsInput,
   ChannelInvite,
   ChannelInvites,
   ChannelInvitesInput,
@@ -14,6 +16,8 @@ import type {
   ChannelRoutineRun,
   ChannelSummary,
   ChannelTask,
+  ChatGuest,
+  ChatGuestView,
   CreateChannelMemoryInput,
   CreateChannelRoutineInput,
   DeleteChannelMemoryInput,
@@ -21,6 +25,7 @@ import type {
   ListChannelRoutineRunsInput,
   RoutineSchedule,
   RoutineTrigger,
+  ServerGuests,
   SetChannelImageInput,
   SetChannelPeopleInput,
   TeamPerson,
@@ -100,6 +105,9 @@ export function createMockChannels(
   const routines = new Map<string, ChannelRoutine[]>();
   const routineRuns = new Map<string, ChannelRoutineRun[]>();
   const invites = new Map<string, ChannelInvite[]>();
+  const guests = new Map<string, ChatGuest[]>();
+  const askAgents = new Set<string>();
+  const promoted = new Set<string>();
   const changed = (channelId: string, revision: number) => emit({ type: "channels-changed", channelId, revision });
   const requireChannel = (id: string) => {
     const channel = channels.get(id);
@@ -324,6 +332,78 @@ export function createMockChannels(
         invites: (invites.get(input.channelId) ?? []).map((invite) =>
           invite.inviteId === link?.inviteId ? { ...invite, inviteUrl: link.inviteUrl } : { ...invite },
         ),
+      };
+    },
+    channelGuests: async (input: ChannelGuestsInput): Promise<ChannelGuests> => {
+      const { channelId } = input;
+      let link: { inviteId: string; inviteUrl: string } | null = null;
+      let memberInviteUrl: string | null = null;
+      const open = invites.get(channelId) ?? [];
+      const inside = guests.get(channelId) ?? [];
+      if (input.action === "cancel") {
+        invites.set(
+          channelId,
+          open.filter((invite) => invite.inviteId !== input.inviteId),
+        );
+      } else if (input.action === "invite") {
+        const inviteId = crypto.randomUUID();
+        link = { inviteId, inviteUrl: `https://account.example.test/join?invite=${inviteId}` };
+        invites.set(channelId, [
+          ...open.filter((invite) => invite.email !== input.email),
+          {
+            inviteId,
+            email: input.email,
+            expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1_000).toISOString(),
+            expired: false,
+            showEarlier: input.showEarlier,
+          },
+        ]);
+      } else if (input.action === "set-agents") {
+        if (input.mayAskAgents) askAgents.add(channelId);
+        else askAgents.delete(channelId);
+      } else if (input.action === "remove") {
+        guests.set(
+          channelId,
+          inside.filter((guest) => guest.memberId !== input.memberId),
+        );
+      } else if (input.action === "make-member") {
+        promoted.add(input.memberId);
+        memberInviteUrl = `https://account.example.test/join?invite=${crypto.randomUUID()}`;
+      }
+      return {
+        invites: (invites.get(channelId) ?? []).map((invite) =>
+          invite.inviteId === link?.inviteId ? { ...invite, inviteUrl: link.inviteUrl } : { ...invite },
+        ),
+        guests: structuredClone(guests.get(channelId) ?? []),
+        mayAskAgents: askAgents.has(channelId),
+        canManage: true,
+        canSetAgents: true,
+        ...(memberInviteUrl ? { memberInviteUrl } : {}),
+      };
+    },
+    serverGuests: async (): Promise<ServerGuests> => ({
+      guests: [...guests].flatMap(([channelId, list]) =>
+        list.map((guest) => ({
+          memberId: guest.memberId,
+          name: guest.name,
+          email: guest.email ?? "",
+          avatarUrl: guest.avatarUrl ?? null,
+          channelId,
+          chatName: channels.get(channelId)?.name ?? null,
+          memberInvited: promoted.has(guest.memberId),
+        })),
+      ),
+    }),
+    chatGuestView: async (): Promise<ChatGuestView> => {
+      const channel = [...channels.values()].find((item) => item.people?.length) ?? [...channels.values()][0];
+      if (!channel) throw new Error(sourceText("error.chat.guestNotFound"));
+      return {
+        channelId: channel.id,
+        memberId: "preview",
+        chatName: channel.name,
+        hostName: "Ada",
+        mayAskAgents: askAgents.has(channel.id),
+        agents: [],
       };
     },
     setChannelImage: async (input: SetChannelImageInput): Promise<Channel> => {

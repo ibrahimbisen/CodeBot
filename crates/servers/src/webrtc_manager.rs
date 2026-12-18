@@ -13,6 +13,8 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+const CHAT_SERVER_NAME_PREFIX: &str = "Chat: ";
+
 /// The account's view of the hosts (`#accountHidden`, `#keyChangedAt`).
 #[derive(Default)]
 pub(crate) struct WebRtcHosts {
@@ -234,6 +236,17 @@ impl Inner {
             .flatten()
     }
 
+    fn drop_unlisted(&self, hosts: &mut Vec<Value>) {
+        let unlisted = lock(&self.unlisted_servers).clone();
+        hosts.retain(|host| {
+            let text = |key: &str| host.get(key).and_then(Value::as_str).unwrap_or_default();
+            let own_chat = text("role") == "owner"
+                && host.get("hidden").and_then(Value::as_bool) == Some(true)
+                && text("name").starts_with(CHAT_SERVER_NAME_PREFIX);
+            !own_chat && !unlisted.contains(text("hostId"))
+        });
+    }
+
     /// `#syncWebRtcHosts()`: the account's host list becomes the `webrtc-v2` servers of the list.
     pub(crate) async fn sync_webrtc_hosts(self: &Arc<Self>) -> Outcome<()> {
         let account = self.config.services.account();
@@ -242,7 +255,8 @@ impl Inner {
             return Ok(());
         }
         let _permit = self.directory_permit.lock().await;
-        let hosts = account.list_remote_hosts().await?;
+        let mut hosts = account.list_remote_hosts().await?;
+        self.drop_unlisted(&mut hosts);
         let email = account_email(&self.config.services).await?;
         let local_host_id = self.local_host_id().await;
         lock(&self.webrtc_hosts).local_member_limit = local_host_id.as_deref().and_then(|local| {
@@ -358,6 +372,9 @@ impl Inner {
     pub(crate) async fn join_account_invite(self: &Arc<Self>, invite: &crate::invite::InvitePayload) -> Outcome<Value> {
         let account = self.config.services.account();
         let preview = account.preview_remote_invite(&invite.token).await?;
+        if lock(&self.unlisted_servers).contains(&invite.server_id) {
+            return Err(Failure::text("error.chat.guestSelf"));
+        }
         if preview.get("hostId").and_then(Value::as_str) != Some(invite.server_id.as_str()) {
             return Err(Failure::text("error.remote.inviteHostMismatch"));
         }

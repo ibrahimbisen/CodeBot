@@ -121,6 +121,42 @@ pub trait HostService: Send + Sync {
         not_ready()
     }
 
+    fn chat_guests_available(&self) -> bool {
+        false
+    }
+
+    async fn chat_guest_invite(&self, channel_id: &str, chat_name: &str, email: &str) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
+    async fn chat_guest_invites(&self, channel_id: &str) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
+    async fn chat_guest_revoke_invite(&self, channel_id: &str, invite_id: &str) -> Result<(), ServiceError> {
+        not_ready()
+    }
+
+    async fn chat_guests(&self, channel_id: Option<&str>, refresh: bool) -> Vec<Value> {
+        Vec::new()
+    }
+
+    async fn chat_guests_end(&self, channel_id: &str, member_ids: Vec<String>) -> Result<(), ServiceError> {
+        not_ready()
+    }
+
+    async fn chat_guests_close(&self, channel_id: &str, only_empty: bool) -> Result<(), ServiceError> {
+        not_ready()
+    }
+
+    fn chat_guests_may_ask_agents(&self, channel_id: &str) -> bool {
+        false
+    }
+
+    fn set_chat_guests_may_ask_agents(&self, channel_id: &str, may_ask: bool) -> Result<(), ServiceError> {
+        not_ready()
+    }
+
     async fn create_invite(&self, role: &str, email: Option<&str>) -> Result<Value, ServiceError> {
         not_ready()
     }

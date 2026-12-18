@@ -168,6 +168,10 @@ impl RemoteServers for RemoteServerManager {
             .map_err(service_error)
     }
 
+    fn hide_servers(&self, server_ids: Vec<String>) {
+        self.set_unlisted_servers(server_ids);
+    }
+
     async fn sync_remote_hosts(&self) -> Result<(), ServiceError> {
         RemoteServerManager::sync_remote_hosts(self).await.map_err(service_error)
     }

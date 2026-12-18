@@ -263,7 +263,7 @@ pub async fn route_channels(
             view.require_level(agent_id, "chat")?;
         }
         if let Some(people) = body.get("draft").and_then(|draft| draft.get("people")) {
-            super::channel_people::require_known_people(request, people)?;
+            super::channel_people::require_known_people(request, agents, &channel_id, people).await?;
             if let Some(stored) = stored.as_ref().filter(|_| people.as_array().is_some_and(|list| !list.is_empty())) {
                 super::channel_people::require_manager_for_conversion(admin, stored)?;
             }
@@ -512,6 +512,17 @@ fn json_bytes(value: &Value) -> usize {
 
 /// The page of `routeChannels` read: the newest messages that fit in one WebRTC frame (100, then 50, ...), only the
 /// tasks of the page when that is needed, the visible waits, and the message texts cut when one message is too large.
+pub(crate) async fn guest_sized_page(
+    request: &RouteRequest<'_>,
+    agents: &Arc<dyn TeamAgentApi>,
+    caller: Caller,
+    channel_id: &str,
+    page: Value,
+) -> Result<Value, HttpError> {
+    let none = HashSet::new();
+    sized_page(request, &Channels { agents, caller }, channel_id, page, false, &none, &none).await
+}
+
 async fn sized_page(
     request: &RouteRequest<'_>,
     channels: &Channels<'_>,

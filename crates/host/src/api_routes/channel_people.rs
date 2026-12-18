@@ -23,11 +23,14 @@ pub const CAPABILITY: &str = "group-chat-v1";
 /// The capabilities these routes serve.
 pub const CAPABILITIES: &[&str] = &[CAPABILITY];
 pub const INVITES_CAPABILITY: &str = "chat-email-invites-v1";
+pub const GUESTS_CAPABILITY: &str = "chat-guests-v1";
 /// `GROUP_CHAT_ROUTES`.
 const SET_PEOPLE: &str = "/v1/channels/people/set";
 const TYPING: &str = "/v1/channels/typing";
 const PEOPLE: &str = "/v1/team/people";
 const INVITES: &str = "/v1/channels/people/invites";
+const GUESTS: &str = "/v1/channels/guests";
+const SERVER_GUESTS: &str = "/v1/team/guests";
 /// `GROUP_CHAT_PEOPLE_LIST_LIMIT`.
 const PEOPLE_LIST_LIMIT: usize = 1_000;
 /// `CHANNEL_PEOPLE_LIMIT`.
@@ -84,9 +87,16 @@ fn people_of(members: &[MemberSummary]) -> Vec<Value> {
 }
 
 /// Each person of a list is an enabled member of this server.
-pub fn require_known_people(request: &RouteRequest<'_>, people: &Value) -> Result<(), HttpError> {
+pub async fn require_known_people(
+    request: &RouteRequest<'_>,
+    agents: &Arc<dyn TeamAgentApi>,
+    channel_id: &str,
+    people: &Value,
+) -> Result<(), HttpError> {
     let members = request.members();
-    let known = |id: &str| members.iter().any(|member| member.id == id && !member.disabled);
+    let guests = agents.channels("guest-ids", json!(channel_id), &Caller::of(request.member)).await.unwrap_or(Value::Null);
+    let guest = |id: &str| guests.as_array().is_some_and(|ids| ids.iter().any(|guest| guest.as_str() == Some(id)));
+    let known = |id: &str| guest(id) || members.iter().any(|member| member.id == id && !member.disabled);
     let all = people.as_array().into_iter().flatten().all(|person| person.get("memberId").and_then(Value::as_str).is_some_and(known));
     if all { Ok(()) } else { Err(refuse("error.chat.unknownPerson")) }
 }
@@ -133,7 +143,7 @@ pub async fn route_channel_people(
     agents: Option<&Arc<dyn TeamAgentApi>>,
     view: &AgentView,
 ) -> Result<Option<RouteAnswer>, HttpError> {
-    if request.method != "POST" || ![SET_PEOPLE, TYPING, PEOPLE, INVITES].contains(&request.path) {
+    if request.method != "POST" || ![SET_PEOPLE, TYPING, PEOPLE, INVITES, GUESTS, SERVER_GUESTS].contains(&request.path) {
         return Ok(None);
     }
     let Some(agents) = agents.filter(|_| request.has(CAPABILITY)) else {
@@ -143,11 +153,26 @@ pub async fn route_channel_people(
     if request.path == PEOPLE {
         return Ok(Some(RouteAnswer::Json(200, json!({ "people": people_of(&request.members()) }))));
     }
+    if (request.path == GUESTS || request.path == SERVER_GUESTS) && !request.has(GUESTS_CAPABILITY) {
+        return Err(HttpError::new(400, text("error.chat.serverTooOld")));
+    }
+    if request.path == SERVER_GUESTS {
+        if !codebot_team::auth::can_administer_server(Some(request.member.role)) {
+            return Err(HttpError::new(403, text("error.chat.inviteManage")));
+        }
+        let answer = agents.channels("server-guests", Value::Null, &Caller::of(request.member)).await.map_err(http)?;
+        return Ok(Some(RouteAnswer::Json(200, answer)));
+    }
     let channel_id = string_field(&body, "channelId", false, 128)?;
     let caller = Caller::of(request.member);
     let admin = codebot_team::auth::can_administer_server(Some(request.member.role));
     let empty = std::collections::HashSet::new();
     let hidden = if admin { &empty } else { &view.hidden };
+    let managed = matches!(body.get("action").and_then(Value::as_str), Some("remove" | "make-member"));
+    if request.path == GUESTS && admin && managed {
+        let answer = agents.channels("guests", Value::Object(body), &caller).await.map_err(http)?;
+        return Ok(Some(RouteAnswer::Json(200, answer)));
+    }
     let stored = agents.channels("get", json!(channel_id), &caller).await.map_err(http)?;
     if stored.is_null() || reader_since(&stored, &caller.id).is_none() || (!hidden.is_empty() && !super::channels::sees_channel_by(&stored, &|id| hidden.contains(id))) {
         return Err(not_found());
@@ -156,6 +181,13 @@ pub async fn route_channel_people(
         let typing = body.get("typing").and_then(Value::as_bool).ok_or_else(|| HttpError::new(400, "Provide a valid chat and typing state."))?;
         agents.channels("typing", json!({ "channelId": channel_id, "typing": typing }), &caller).await.map_err(http)?;
         return Ok(Some(RouteAnswer::Json(200, json!({}))));
+    }
+    if request.path == GUESTS {
+        if !admin && body.get("action").and_then(Value::as_str) != Some("list") {
+            return Err(HttpError::new(403, text("error.chat.inviteManage")));
+        }
+        let answer = agents.channels("guests", Value::Object(body), &caller).await.map_err(http)?;
+        return Ok(Some(RouteAnswer::Json(200, answer)));
     }
     if request.path == INVITES {
         if !admin {
@@ -171,7 +203,7 @@ pub async fn route_channel_people(
         Some(Value::String(talk)) if talk == "agents" || talk == "people" => Some(json!(talk)),
         Some(_) => return Err(HttpError::new(400, "Provide a valid chat and people list.")),
     };
-    require_known_people(request, &people)?;
+    require_known_people(request, agents, &channel_id, &people).await?;
     require_manager_for_conversion(admin, &stored)?;
     if stored.get("revision").and_then(Value::as_i64).unwrap_or(0) != revision {
         return Err(HttpError::new(409, text("error.chat.peopleStale")));

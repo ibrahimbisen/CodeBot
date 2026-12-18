@@ -201,6 +201,7 @@ pub struct RouteServices {
     workflows: OnceLock<Arc<dyn workflows::TeamWorkflows>>,
     chat_agents: OnceLock<Arc<dyn agents::TeamAgentApi>>,
     chat_invites: OnceLock<()>,
+    chat_guests: OnceLock<()>,
     app: OnceLock<Arc<dyn app_calls::TeamAppCalls>>,
     member_prefs: OnceLock<Arc<dyn app_calls::TeamMemberPrefs>>,
     events: OnceLock<app_calls::TeamEvents>,
@@ -263,6 +264,14 @@ impl RouteServices {
     /// `options.agents`: the chat routes of the agents (conversation, messages, answers, attachments).
     pub fn set_chat_agents(&self, agents: Arc<dyn agents::TeamAgentApi>) {
         let _ = self.chat_agents.set(agents);
+    }
+
+    pub fn chat_agents(&self) -> Option<&Arc<dyn agents::TeamAgentApi>> {
+        self.chat_agents.get()
+    }
+
+    pub fn set_chat_guests(&self) {
+        let _ = self.chat_guests.set(());
     }
 
     pub fn set_chat_invites(&self) {
@@ -458,6 +467,9 @@ impl RouteServices {
             served.extend(channel_people::CAPABILITIES.iter().map(|name| (*name).to_string()));
             if self.chat_invites.get().is_some() {
                 served.insert(channel_people::INVITES_CAPABILITY.to_string());
+            }
+            if self.chat_guests.get().is_some() {
+                served.insert(channel_people::GUESTS_CAPABILITY.to_string());
             }
             served.insert(member_prefs::FOLDERS_CAPABILITY.to_string());
             served.extend(threads::CAPABILITIES.iter().map(|name| (*name).to_string()));

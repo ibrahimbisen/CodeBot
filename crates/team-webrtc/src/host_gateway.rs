@@ -167,6 +167,7 @@ struct Inner {
     pending_connections: Arc<Tasks>,
     retiring: Arc<Tasks>,
     next_id: AtomicU64,
+    serving: crate::Serving,
 }
 
 /// `TeamWebRtcHostGateway`. Cheap to clone.
@@ -184,6 +185,7 @@ impl HostGateway {
             pending_connections: Arc::default(),
             retiring: Arc::default(),
             next_id: AtomicU64::new(1),
+            serving: crate::Serving::default(),
         }));
         let weak = Arc::downgrade(&gateway.0);
         let listener = gateway.bridge().on(Arc::new(move |event: &BridgeEvent| {
@@ -280,7 +282,7 @@ impl HostGateway {
             state.local_api_port = Some(input.local_api_port);
         }
         // Until the stop, the host must stay reachable, also while the display sleeps.
-        crate::serving(true);
+        self.0.serving.set(true);
         self.start_signal_home_return_check();
         let gateway = self.clone();
         let work = async move { gateway.signal_connect(&input.host_id, &input.signal_url, &input.ticket).await }.boxed();
@@ -363,7 +365,7 @@ impl HostGateway {
             (host_id, state.connecting.clone(), state.signal_recovery.clone())
         };
         if host_id.is_some() {
-            crate::serving(false);
+            self.0.serving.set(false);
         }
         for task in [connecting, recovery].into_iter().flatten() {
             task.abort.abort();
@@ -610,7 +612,7 @@ impl HostGateway {
         if terminal {
             tracing::warn!(target: LOG, "Host Signal socket closed with code {code}; it does not connect again.");
             // Nothing is reachable now: the computer may sleep when idle (the next ready sets it again).
-            crate::serving(false);
+            self.0.serving.set(false);
             self.cancel_signal_move();
             self.cancel_signal_lost_report();
         } else {
@@ -637,7 +639,7 @@ impl HostGateway {
             }
             std::mem::take(&mut state.signal_lost_reported)
         };
-        crate::serving(true);
+        self.0.serving.set(true);
         if report {
             tracing::info!(target: LOG, "Host Signal socket is ready again.");
             self.hooks().on_signal_lost(false);

@@ -438,6 +438,16 @@ impl Inner {
     /// `#broadcastAgentEvent(event, memberId)`: an event of the agent service to the clients that take it.
     pub(super) fn broadcast_agent_event(&self, event: &Value, member_id: Option<&str>) {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+        if let Some(guests) = &self.guests {
+            let here = event.get("channelId").and_then(Value::as_str) == Some(guests.channel_id());
+            if here
+                && crate::guest_door::guest_event_kind(kind)
+                && let Some(sender) = self.events.channel_events.get()
+            {
+                let _ = sender.send((event.clone(), None));
+            }
+            return;
+        }
         if stays_on_the_host(kind) {
             return;
         }
@@ -552,6 +562,21 @@ impl Inner {
     /// does not hear their own typing. A channel that the host does not have goes to the members of its last known
     /// people, or, when it never was a chat of people, to the members who sat in front of it before.
     async fn send_channel_event(&self, event: &Value, member_id: Option<&str>) {
+        if let Some(guests) = &self.guests {
+            let online: Vec<_> = {
+                let ids = self.events.online_members();
+                let store = self.store.lock();
+                ids.iter().filter_map(|id| store.member(id)).collect()
+            };
+            let Some((event, to)) = guests.event_for(event, &online).await else { return };
+            self.events.send_each(|capabilities, member| {
+                (to.contains(member) && capabilities.contains(crate::guest_door::VIEW_CAPABILITY)).then(|| encode_for(&event, capabilities)).flatten()
+            });
+            if event["type"] == "channel-people-changed" {
+                self.publish_presence();
+            }
+            return;
+        }
         let members: Vec<_> = {
             let online = self.events.online_members();
             let store = self.store.lock();
@@ -628,8 +653,11 @@ impl Inner {
             ClientEvent::AgentEventScope { include_conversations, capabilities: declared } if supports_snapshots => {
                 if accepts_declaration {
                     let declared = declared.ok_or(())?;
-                    let current: HashSet<String> =
+                    let mut current: HashSet<String> =
                         declared.into_iter().filter(|name| registry().is_current(name)).collect();
+                    if self.guests.is_some() {
+                        current = crate::guest_door::event_capabilities(current);
+                    }
                     let (appearance_was_sent, colors_were_sent, snapshots_were_on) = {
                         let mut clients = self.events.lock();
                         let client = clients.iter_mut().find(|client| client.id == id).ok_or(())?;
@@ -669,6 +697,7 @@ impl Inner {
                 self.set_client_direct_typing(id, member_id, typing.then_some(recipient_member_id));
                 Ok(())
             }
+            ClientEvent::TeamTyping { .. } if self.guests.is_some() => Ok(()),
             ClientEvent::TeamTyping { target, typing } => {
                 if typing && target.as_deref().is_none_or(|agent| agent.is_empty() || utf16_len(agent) > IDENTIFIER_LIMIT) {
                     return Err(());

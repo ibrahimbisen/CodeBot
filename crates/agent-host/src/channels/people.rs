@@ -373,6 +373,41 @@ pub async fn set_people(host: &Arc<AgentHost>, actor: Value, channel_id: &str, r
     .await
 }
 
+pub async fn drop_person(host: &Arc<AgentHost>, actor: Value, channel_id: &str, member_id: &str) -> AgentResult<()> {
+    change_people(host, actor, channel_id, member_id, None).await
+}
+
+pub async fn replace_person(host: &Arc<AgentHost>, actor: Value, channel_id: &str, member_id: &str, by: &str) -> AgentResult<()> {
+    change_people(host, actor, channel_id, member_id, Some(by)).await
+}
+
+async fn change_people(host: &Arc<AgentHost>, actor: Value, channel_id: &str, member_id: &str, by: Option<&str>) -> AgentResult<()> {
+    let (id, member, by) = (channel_id.to_string(), member_id.to_string(), by.map(str::to_string));
+    super::commands::serialize(host, channel_id, move |host| async move {
+        let channels = store(&host);
+        let channel = channels.channel(&id)?;
+        let before = people(&channel).to_vec();
+        let Some(since) = before.iter().find(|person| person["memberId"].as_str() == Some(member.as_str())).map(|person| person["since"].clone()) else {
+            return Ok(());
+        };
+        let mut next: Vec<Value> = before.iter().filter(|person| person["memberId"].as_str() != Some(member.as_str())).cloned().collect();
+        if let Some(by) = by.filter(|by| !next.iter().any(|person| person["memberId"].as_str() == Some(by.as_str()))) {
+            next.push(json!({ "memberId": by, "since": since }));
+        }
+        if next.is_empty() {
+            return Ok(());
+        }
+        let (added, removed) = changes(&before, &next);
+        let mut updated = channel.clone();
+        updated["people"] = Value::Array(next);
+        let operation = format!("people:{}:{}", actor["id"].as_str().unwrap_or_default(), channels.uuid());
+        let result = channels.update(&updated, super::writes::ChannelChange::default(), Some(&operation))?;
+        super::commands::publish(&host, &id)?;
+        super::apply::people_changed(&host, &result, &added, &removed, &actor).await
+    })
+    .await
+}
+
 pub fn agent_floor(channel: &Value) -> i64 {
     people(channel).iter().map(since_of).max().map_or(0, |since| (since - 1).max(0))
 }

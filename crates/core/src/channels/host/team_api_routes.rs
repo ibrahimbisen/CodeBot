@@ -96,6 +96,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     audit_chat_people(context, &crate::channels::agent::host(context), store.clone());
     if context.local_server_child.is_none() {
         codebot_agent_host::channels::invites::watch(&crate::channels::agent::host(context));
+        codebot_agent_host::channels::guests::watch(&crate::channels::agent::host(context));
         routes.set_chat_invites();
     }
     let push = push_notifications(context);
@@ -122,8 +123,12 @@ fn audit_chat_people(context: &Context, host: &Arc<codebot_agent_host::host::Age
                 let Some(server_id) = services.host().get_status().await.ok().and_then(|status| status["serverId"].as_str().map(str::to_string)) else {
                     return;
                 };
+                let guests = services.host().chat_guests(None, false).await;
                 let named = |member: &Value| -> Value {
                     let id = member["id"].as_str().unwrap_or_default();
+                    if let Some(guest) = guests.iter().find(|guest| guest["memberId"] == id) {
+                        return json!({ "id": id, "name": guest["name"] });
+                    }
                     let name = store.lock().member(id).map(|member| member.name.filter(|name| !name.trim().is_empty()).unwrap_or(member.username));
                     json!({ "id": id, "name": name.unwrap_or_else(|| id.to_string()) })
                 };
@@ -1075,10 +1080,26 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     let (channel_id, action) = codebot_agent_host::channels::invites::parse(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
                     Ok(codebot_agent_host::channels::invites::act(&self.host, person, &channel_id, action).await)
                 }
+                "guests" => {
+                    let (channel_id, action) = codebot_agent_host::channels::guests::parse(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
+                    Ok(codebot_agent_host::channels::guests::act(&self.host, person, &channel_id, action).await)
+                }
+                "server-guests" => Ok(codebot_agent_host::channels::guests::server_guests(&self.host, &[member_id]).await),
+                "guest-ids" => {
+                    let ids = codebot_agent_host::channels::guests::guest_ids(&self.host, payload.as_str().unwrap_or_default()).await;
+                    Ok(Ok(json!(ids)))
+                }
+                "leave" => {
+                    let channel_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host.run(move |host| async move { people::drop_person(&host, person, &channel_id, &member_id).await.map(|()| json!({})) }).await
+                }
                 "command" => {
                     let mut input = apply::parse_command(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
                     if let Some(closed) = payload.get("closedAgentIds") {
                         input["closedAgentIds"] = closed.clone();
+                    }
+                    if payload.get("noAgents") == Some(&Value::Bool(true)) {
+                        input["noAgents"] = json!(true);
                     }
                     self.host.run(move |host| async move { apply::command(&host, input, person).await }).await
                 }

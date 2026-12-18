@@ -120,6 +120,7 @@ pub(crate) struct Inner {
     presence: Mutex<HashMap<String, Value>>,
     pub(crate) this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) registered_this_computer_servers: Mutex<HashSet<String>>,
+    pub(crate) unlisted_servers: Mutex<HashSet<String>>,
     this_computer_members_changed: Mutex<Option<MembersListener>>,
     selections: tokio::sync::Mutex<()>,
     mute_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -211,6 +212,7 @@ impl RemoteServerManager {
             presence: Mutex::new(HashMap::new()),
             this_computer_servers: Mutex::new(HashSet::new()),
             registered_this_computer_servers: Mutex::new(HashSet::new()),
+            unlisted_servers: Mutex::new(HashSet::new()),
             this_computer_members_changed: Mutex::new(None),
             selections: tokio::sync::Mutex::new(()),
             mute_timer: Mutex::new(None),
@@ -1047,6 +1049,10 @@ impl RemoteServerManager {
     }
 
     /// `setRegisteredThisComputerServers(serverIds)`.
+    pub fn set_unlisted_servers(&self, server_ids: impl IntoIterator<Item = String>) {
+        *lock(&self.0.unlisted_servers) = server_ids.into_iter().collect();
+    }
+
     pub fn set_registered_this_computer_servers(&self, server_ids: impl IntoIterator<Item = String>) {
         *lock(&self.0.registered_this_computer_servers) = server_ids.into_iter().collect();
     }

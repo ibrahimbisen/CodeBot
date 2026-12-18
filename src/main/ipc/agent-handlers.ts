@@ -24,6 +24,7 @@ import {
   parseAgentGoalInput,
   parseAskSideQuestion,
   parseChannelCommand,
+  parseChannelGuests,
   parseChannelInvites,
   parseChannelRead,
   parseChannelTyping,
@@ -759,6 +760,18 @@ export function agentIpcHandlers({
         remote: () => Promise.resolve(),
       }),
       channelInvites: scopedHandler(parseChannelInvites, {
+        local: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+        remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+      }),
+      channelGuests: scopedHandler(parseChannelGuests, {
+        local: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+        remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+      }),
+      serverGuests: scopedQueryHandler({
+        local: () => Promise.resolve({ guests: [] }),
+        remote: () => Promise.resolve({ guests: [] }),
+      }),
+      chatGuestView: scopedQueryHandler({
         local: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
         remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
       }),

@@ -43,9 +43,25 @@ pub fn set_serving_listener(listener: impl Fn(bool) + Send + Sync + 'static) {
     let _ = SERVING_LISTENER.set(Box::new(listener));
 }
 
-/// The host gateway starts (`true`) or stops (`false`) to serve.
-pub(crate) fn serving(on: bool) {
-    if let Some(listener) = SERVING_LISTENER.get() {
-        listener(on);
+#[derive(Default)]
+pub(crate) struct Serving(std::sync::atomic::AtomicBool);
+
+static SERVING: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+impl Serving {
+    pub(crate) fn set(&self, on: bool) {
+        let mut serving = SERVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.0.swap(on, std::sync::atomic::Ordering::SeqCst) != on {
+            *serving = if on { *serving + 1 } else { serving.saturating_sub(1) };
+        }
+        if let Some(listener) = SERVING_LISTENER.get() {
+            listener(*serving > 0);
+        }
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.set(false);
     }
 }

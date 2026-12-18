@@ -124,6 +124,9 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:channels:set-people",
     "agent:channels:typing",
     "agent:channels:invites",
+    "agent:channels:guests",
+    "agent:channels:server-guests",
+    "agent:channels:guest-view",
 ];
 
 /// The `backgroundProcesses` channels with a remote branch answered here.

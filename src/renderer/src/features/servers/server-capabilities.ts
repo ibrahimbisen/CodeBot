@@ -27,6 +27,8 @@ export function serverSupportsCapability(
       capability === "channel-chats-v1" ||
       capability === "group-chat-v1" ||
       capability === "chat-email-invites-v1" ||
+      capability === "chat-guests-v1" ||
+      capability === "chat-guest-view-v1" ||
       capability === "channel-delete-v1" ||
       capability === "channel-attention-v1" ||
       capability === "channel-isolation-v1" ||
@@ -329,4 +331,17 @@ export function remoteUpdateServer(server: ServerSummary | undefined): ServerSum
   return serverSupportsCapability(server, "host-member-update-v1")
     ? server
     : remoteAdminServer(server, "host-update-v1");
+}
+
+export const GUEST_CHAT_NAME_PREFIX = "Chat: ";
+
+export function isGuestChatServer(server: ServerSummary | undefined): boolean {
+  if (!server || server.kind !== "remote" || server.role === "owner") return false;
+  const known = server.compatibility?.capabilities ?? [];
+  if (known.length > 0) return known.some((capability) => capability === "chat-guest-view-v1");
+  return server.name.startsWith(GUEST_CHAT_NAME_PREFIX);
+}
+
+export function guestChatName(name: string): string {
+  return name.startsWith(GUEST_CHAT_NAME_PREFIX) ? name.slice(GUEST_CHAT_NAME_PREFIX.length) : name;
 }

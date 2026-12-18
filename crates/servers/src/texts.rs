@@ -17,6 +17,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("error.remote.requestTimeout", "The remote request timed out."),
     ("error.remote.serverAnswerTimeout", "The server did not answer in time. CodeBot connects again automatically."),
     ("error.remote.signInConnectionClosed", "The connection to the server closed during sign-in. If this continues, make sure that the date and time are correct on the server and on this device."),
+    ("error.chat.guestSelf", "This is your own email address."),
     ("error.attachment.previewTooLarge", "The file exceeds the 100 MB limit."),
     ("error.host.borrowAccountNotYours", "This account is not yours, so you cannot remove it."),
     ("error.host.borrowUnsupported", "This server cannot share its computer yet. Update the server."),

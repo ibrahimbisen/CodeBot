@@ -724,7 +724,7 @@ fn queue_snapshot(request: &RouteRequest<'_>, snapshot: Value) -> Value {
 }
 
 /// `POST /v1/attachments?name=&mime=`: the body is the file.
-async fn upload(request: &RouteRequest<'_>, agents: &Arc<dyn TeamAgentApi>) -> Result<RouteAnswer, HttpError> {
+pub(crate) async fn upload(request: &RouteRequest<'_>, agents: &Arc<dyn TeamAgentApi>) -> Result<RouteAnswer, HttpError> {
     let name = query(request, "name").map(str::trim).unwrap_or_default().to_string();
     let mime_type = query(request, "mime").unwrap_or("application/octet-stream").to_string();
     if name.is_empty() || name.contains('/') || name.contains('\\') || name.len() > ATTACHMENT_NAME_LIMIT {
@@ -815,6 +815,10 @@ async fn download(
     let Some(attachment) = agents.resolve_attachment(id).await.map_err(http)? else {
         return Err(HttpError::new(404, text("error.team.attachmentNotFound")));
     };
+    file_answer(&attachment).await
+}
+
+pub(crate) async fn file_answer(attachment: &Value) -> Result<RouteAnswer, HttpError> {
     let path = attachment.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
     let mime_type = attachment
         .get("mimeType")

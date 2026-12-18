@@ -367,10 +367,10 @@ async fn point3_an_agent_tool_cannot_use_a_chat_of_people() {
 async fn point4_set_people_refuses_a_member_that_the_server_does_not_have() {
     let (_folder, host, _log) = new_host().await;
     let unknown = json!([{ "memberId": "ghost", "since": "start" }]);
-    let error = identity::require_known_people(&host, &unknown).await.unwrap_err();
+    let error = identity::require_known_people(&host, "c", &unknown).await.unwrap_err();
     assert!(error.message.contains("error.chat.unknownPerson") || error.message.contains("member of this server"), "{}", error.message);
     // The person at this app is known, also with no account.
-    assert!(identity::require_known_people(&host, &json!([{ "memberId": "local", "since": "start" }])).await.is_ok());
+    assert!(identity::require_known_people(&host, "c", &json!([{ "memberId": "local", "since": "start" }])).await.is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]
