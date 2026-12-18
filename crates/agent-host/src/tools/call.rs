@@ -117,6 +117,12 @@ fn closed_in_limited_turn(cx: &Cx<'_>, params: &Value, namespace: Option<&str>, 
     }
     let thread_id = param(params, "threadId");
     let Some(agent_id) = cx.env.agent_for_thread(thread_id)? else { return Ok(false) };
+    if share::decision(namespace, tool) == Some(share::Decision::ClosedOutsideChannels) {
+        let execution = cx.env.public_thread_id(&agent_id, thread_id)?;
+        if share::chat_of(cx.env, &agent_id, &execution) == share::Chat::Outside {
+            return Ok(false);
+        }
+    }
     let audience = share::audience(cx.env, &agent_id, thread_id, param(params, "turnId"))?;
     share::limited_turn(cx.env, &agent_id, &audience)
 }

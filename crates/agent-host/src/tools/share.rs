@@ -13,30 +13,69 @@ pub const LEFT_OUT_LINE: &str = "Some chats are left out because this chat is sh
 pub const REPORT_WITHHELD: &str = "A thread finished. Its result is not shared in this chat.";
 pub const CLOSED_TEXT: &str = "This tool is closed in a chat that is shared with people who can read only some chats. The owner can use it in a chat that is not shared.";
 
+/// What a tool may do in a turn whose audience has a limited member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
+    /// As before.
     Today,
+    /// Filtered by the audience.
     Audience,
+    /// Refused.
     Closed,
+    /// Refused, except in the work of a channel or a chat app, where it runs as before.
+    ClosedOutsideChannels,
 }
 
-pub const CODEBOT_AUDIENCE: &[&str] = &["history_search", "history_read", "list_agents", "send_message", "start_task", "message_task", "close_task"];
+/// One group of tools of one namespace with one decision.
+pub struct Group {
+    pub namespace: &'static str,
+    pub tools: &'static [&'static str],
+    pub decision: Decision,
+}
 
-pub const CODEBOT_CLOSED: &[&str] = &[
-    "create_routine",
-    "create_webhook_routine",
-    "update_webhook_routine",
-    "update_routine",
-    "delete_routine",
-    "test_routine",
-    "connect_routine_agents",
-    "disconnect_routine_agents",
-    "channel_history",
-    "messaging_history",
-    "messaging_list_places",
+const fn group(namespace: &'static str, tools: &'static [&'static str], decision: Decision) -> Group {
+    Group { namespace, tools, decision }
+}
+
+/// The table of decisions. Each tool is in exactly one group. A tool that is in no group is closed in a limited turn.
+/// To switch a group, change its decision here: for the browser page tools, change `BROWSER_PAGES`.
+pub const TABLE: &[Group] = &[
+    group("codebot", CODEBOT_AUDIENCE, Decision::Audience),
+    group("codebot", CODEBOT_MEMORY_FILES_AND_PROJECT_LIST, Decision::Today),
+    group("codebot", CODEBOT_CHANNEL_READS, Decision::Today),
+    group("codebot", CODEBOT_OWN_TURN, Decision::Today),
+    group("codebot", CODEBOT_NO_CHAT_CONTENT, Decision::Today),
+    group("codebot", CODEBOT_NO_CHAT_CONTENT_MORE, Decision::Today),
+    group("codebot", CLOSED_ROUTINES, Decision::Closed),
+    group("codebot", CLOSED_API_KEYS, Decision::Closed),
+    group("codebot", CLOSED_AGENTS_AND_PROJECTS, Decision::Closed),
+    group("codebot", CLOSED_SHARED_DATA, Decision::Closed),
+    group("codebot", CLOSED_WORKFLOWS, Decision::Closed),
+    group("codebot", CLOSED_SETTINGS, Decision::Closed),
+    group("codebot", CLOSED_DEV_SERVERS, Decision::Closed),
+    group("codebot", CLOSED_SCREEN, Decision::Closed),
+    group("codebot", CLOSED_CHANNEL_WRITES, Decision::ClosedOutsideChannels),
+    group("codebot_browser", BROWSER_SIGN_INS, Decision::Closed),
+    group("codebot_browser", BROWSER_PAGES, Decision::Today),
 ];
 
-pub const CODEBOT_PLAN_UNCHANGED: &[&str] = &[
+/// The decision for one tool, `None` when nobody decided it.
+pub fn decision(namespace: &str, tool: &str) -> Option<Decision> {
+    TABLE.iter().find(|group| group.namespace == namespace && group.tools.contains(&tool)).map(|group| group.decision)
+}
+
+pub const CODEBOT_AUDIENCE: &[&str] = &[
+    "history_search",
+    "history_read",
+    "list_agents",
+    "send_message",
+    "start_task",
+    "message_task",
+    "close_task",
+];
+
+/// The plan keeps these as before (`01-design.md` 4.5 and 6.2).
+pub const CODEBOT_MEMORY_FILES_AND_PROJECT_LIST: &[&str] = &[
     "search_memories",
     "list_memories",
     "set_memory_inclusion",
@@ -50,43 +89,20 @@ pub const CODEBOT_PLAN_UNCHANGED: &[&str] = &[
     "html_preview",
     "html_render",
     "set_backdrop",
-    "capture_screen",
-    "list_capture_sources",
     "list_projects",
-    "create_project",
-    "update_project",
-    "add_agent_to_project",
-    "remove_agent_from_project",
     "tool_search",
     "tool_describe",
     "tool_call",
     "web_search",
 ];
 
-pub const CODEBOT_KNOWN_LIMITS: &[&str] = &[
-    "channel_assign",
-    "channel_transfer",
-    "channel_result",
-    "channel_reply",
-    "channel_cancel",
-    "channel_remember",
-    "channel_forget_memory",
-    "channel_add_member",
-    "channel_remove_member",
-    "channel_set_instructions",
+/// Known limits of `agent-access-v1` that stay (`01-design.md` 6.4): the reads of channels.
+pub const CODEBOT_CHANNEL_READS: &[&str] = &[
     "channel_list_routines",
-    "channel_create_routine",
-    "channel_update_routine",
-    "channel_delete_routine",
     "list_channels",
-    "send_to_channel",
-    "create_channel",
-    "update_channel",
-    "messaging_remember",
-    "messaging_forget_memory",
-    "messaging_post",
 ];
 
+/// Tools that act on the own turn of the caller.
 pub const CODEBOT_OWN_TURN: &[&str] = &[
     "ask_user",
     "ask_ui",
@@ -109,12 +125,11 @@ pub const CODEBOT_OWN_TURN: &[&str] = &[
     "list_routines",
 ];
 
+/// Tools with no chat content.
 pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
     "list_routine_flows",
     "list_tables",
     "query_data",
-    "execute_data",
-    "delete_table",
     "create_skill",
     "revise_skill",
     "list_local_skills",
@@ -124,14 +139,10 @@ pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
     "uninstall_skill",
     "list_workflows",
     "read_workflow",
-    "edit_workflow",
-    "delete_workflow",
-    "run_workflow",
     "read_workflow_runs",
     "crm_find",
     "crm_customer",
     "crm_payments",
-    "crm_propose",
     "list_mcp_servers",
     "save_mcp_server",
     "test_mcp_server",
@@ -144,16 +155,6 @@ pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
     "assign_agent_section",
     "list_models",
     "read_agent",
-    "create_agent",
-    "update_profile",
-    "update_agents",
-    "set_browser_profile",
-    "set_commit_co_author",
-    "delete_agent",
-    "request_api_key",
-    "list_api_keys",
-    "save_api_key",
-    "remove_api_key",
     "velm_list_boards",
     "velm_read_board",
     "velm_open_board",
@@ -164,15 +165,107 @@ pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
     "velm_arrange_items",
     "velm_export_board",
     "velm_import_miro",
-    "dev_server_start",
     "dev_server_list",
     "dev_server_logs",
-    "dev_server_stop",
 ];
 
-pub const CODEBOT_NO_CHAT_CONTENT_MORE: &[&str] = &["dev_server_restart", "project_scripts"];
+pub const CODEBOT_NO_CHAT_CONTENT_MORE: &[&str] = &[
+    "project_scripts",
+];
 
-pub const BROWSER_CLOSED: &[&str] = &[
+/// Routine writes.
+pub const CLOSED_ROUTINES: &[&str] = &[
+    "create_routine",
+    "create_webhook_routine",
+    "update_webhook_routine",
+    "update_routine",
+    "delete_routine",
+    "test_routine",
+    "connect_routine_agents",
+    "disconnect_routine_agents",
+];
+
+/// API keys.
+pub const CLOSED_API_KEYS: &[&str] = &[
+    "request_api_key",
+    "list_api_keys",
+    "save_api_key",
+    "remove_api_key",
+];
+
+/// Make, change or delete an agent or a project.
+pub const CLOSED_AGENTS_AND_PROJECTS: &[&str] = &[
+    "create_agent",
+    "update_profile",
+    "update_agents",
+    "delete_agent",
+    "create_project",
+    "update_project",
+    "add_agent_to_project",
+    "remove_agent_from_project",
+];
+
+/// Write or delete shared data.
+pub const CLOSED_SHARED_DATA: &[&str] = &[
+    "execute_data",
+    "delete_table",
+    "crm_propose",
+];
+
+/// Workflow edits and runs.
+pub const CLOSED_WORKFLOWS: &[&str] = &[
+    "edit_workflow",
+    "delete_workflow",
+    "run_workflow",
+];
+
+/// Agent settings of the owner.
+pub const CLOSED_SETTINGS: &[&str] = &[
+    "set_browser_profile",
+    "set_commit_co_author",
+];
+
+/// Dev servers.
+pub const CLOSED_DEV_SERVERS: &[&str] = &[
+    "dev_server_start",
+    "dev_server_stop",
+    "dev_server_restart",
+];
+
+/// Screen capture.
+pub const CLOSED_SCREEN: &[&str] = &[
+    "capture_screen",
+    "list_capture_sources",
+];
+
+/// Channel and chat-app reads of history and all channel writes. Open only in channel work.
+pub const CLOSED_CHANNEL_WRITES: &[&str] = &[
+    "channel_history",
+    "messaging_history",
+    "messaging_list_places",
+    "channel_assign",
+    "channel_transfer",
+    "channel_result",
+    "channel_reply",
+    "channel_cancel",
+    "channel_remember",
+    "channel_forget_memory",
+    "channel_add_member",
+    "channel_remove_member",
+    "channel_set_instructions",
+    "channel_create_routine",
+    "channel_update_routine",
+    "channel_delete_routine",
+    "send_to_channel",
+    "create_channel",
+    "update_channel",
+    "messaging_remember",
+    "messaging_forget_memory",
+    "messaging_post",
+];
+
+/// The saved sign-ins and cards of the owner.
+pub const BROWSER_SIGN_INS: &[&str] = &[
     "submit_secret",
     "list_logins",
     "list_vault_items",
@@ -182,7 +275,8 @@ pub const BROWSER_CLOSED: &[&str] = &[
     "fill_card",
 ];
 
-pub const BROWSER_TODAY: &[&str] = &[
+/// The browser page tools. The user decides about them.
+pub const BROWSER_PAGES: &[&str] = &[
     "open",
     "list_tabs",
     "status",
@@ -210,36 +304,6 @@ pub const BROWSER_TODAY: &[&str] = &[
     "handle_dialog",
     "close_tab",
 ];
-
-/// The decision for one tool, `None` when nobody decided it.
-pub fn decision(namespace: &str, tool: &str) -> Option<Decision> {
-    match namespace {
-        "codebot_browser" => {
-            if BROWSER_CLOSED.contains(&tool) {
-                Some(Decision::Closed)
-            } else {
-                BROWSER_TODAY.contains(&tool).then_some(Decision::Today)
-            }
-        }
-        "codebot" => {
-            if CODEBOT_AUDIENCE.contains(&tool) {
-                Some(Decision::Audience)
-            } else if CODEBOT_CLOSED.contains(&tool) {
-                Some(Decision::Closed)
-            } else if CODEBOT_PLAN_UNCHANGED.contains(&tool)
-                || CODEBOT_KNOWN_LIMITS.contains(&tool)
-                || CODEBOT_OWN_TURN.contains(&tool)
-                || CODEBOT_NO_CHAT_CONTENT.contains(&tool)
-                || CODEBOT_NO_CHAT_CONTENT_MORE.contains(&tool)
-            {
-                Some(Decision::Today)
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
 
 /// A chat of the agent that a call or a thread belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]

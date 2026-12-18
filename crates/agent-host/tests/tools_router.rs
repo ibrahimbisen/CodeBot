@@ -733,6 +733,8 @@ mod sharing {
     const CAT: &str = "cat";
     const ANN: &str = "ann";
     const OWNER: &str = "local";
+    const ADMIN: &str = "root";
+    const CHANNEL_THREAD: &str = "chan-1";
 
     #[derive(Clone, Debug)]
     enum Scope {
@@ -871,7 +873,7 @@ mod sharing {
             text.to_string()
         }
         fn agent_for_thread(&self, thread_id: &str) -> Res<Option<String>> {
-            Ok(self.thread(thread_id).map(|row| row.1.to_string()))
+            Ok(if thread_id == CHANNEL_THREAD { Some("g1".to_string()) } else { self.thread(thread_id).map(|row| row.1.to_string()) })
         }
         fn public_thread_id(&self, _agent_id: &str, thread_id: &str) -> Res<String> {
             Ok(thread_id.to_string())
@@ -885,8 +887,8 @@ mod sharing {
         fn list_agents(&self) -> Res<Vec<Value>> {
             self.store_list()
         }
-        fn channel_for_thread(&self, _thread_id: &str) -> Res<Option<String>> {
-            Ok(None)
+        fn channel_for_thread(&self, thread_id: &str) -> Res<Option<String>> {
+            Ok((thread_id == CHANNEL_THREAD).then(|| "channel-1".to_string()))
         }
         fn link_for_thread(&self, _thread_id: &str) -> Res<Option<Value>> {
             Ok(None)
@@ -1286,7 +1288,7 @@ mod sharing {
 
     #[test]
     fn the_saved_sign_in_tools_of_the_browser_are_refused_in_a_limited_turn() {
-        for tool in share::BROWSER_CLOSED {
+        for tool in share::BROWSER_SIGN_INS {
             let limited = ShareEnv::new();
             limited.user_turn("turn", "m1", BEN);
             let text = text_of(&call_in("codebot_browser", &limited, "g1-t1", "turn", tool, json!({})));
@@ -1297,7 +1299,7 @@ mod sharing {
             assert!(!text.contains(share::CLOSED_TEXT), "{tool}: {text}");
         }
         for tool in ["list_logins", "list_vault_items", "request_vault_item", "save_vault_item", "delete_vault_item", "fill_card", "submit_secret"] {
-            assert!(share::BROWSER_CLOSED.contains(&tool), "{tool}");
+            assert!(share::BROWSER_SIGN_INS.contains(&tool), "{tool}");
         }
     }
 
@@ -1411,29 +1413,144 @@ mod sharing {
     #[test]
     fn no_decision_names_a_tool_that_does_not_exist() {
         let (codebot, browser) = catalog_names();
-        let listed: Vec<&str> = [
-            share::CODEBOT_AUDIENCE,
-            share::CODEBOT_CLOSED,
-            share::CODEBOT_PLAN_UNCHANGED,
-            share::CODEBOT_KNOWN_LIMITS,
-            share::CODEBOT_OWN_TURN,
-            share::CODEBOT_NO_CHAT_CONTENT,
-            share::CODEBOT_NO_CHAT_CONTENT_MORE,
-        ]
-        .concat();
-        for tool in &listed {
-            assert!(codebot.iter().any(|known| known == tool), "{tool} is in no catalog");
-        }
-        for tool in share::BROWSER_TODAY.iter().chain(share::BROWSER_CLOSED) {
-            assert!(browser.iter().any(|known| known == tool), "browser {tool} is in no catalog");
-            assert!(
-                share::BROWSER_TODAY.contains(tool) != share::BROWSER_CLOSED.contains(tool),
-                "browser {tool} has two decisions"
-            );
-        }
         let mut seen = HashSet::new();
-        for tool in &listed {
-            assert!(seen.insert(*tool), "{tool} has two decisions");
+        for group in share::TABLE {
+            let known = if group.namespace == "codebot" { &codebot } else { &browser };
+            for tool in group.tools {
+                assert!(known.iter().any(|name| name == tool), "{}.{tool} is in no catalog", group.namespace);
+                assert!(seen.insert((group.namespace, *tool)), "{}.{tool} has two decisions", group.namespace);
+            }
+        }
+    }
+
+    fn refused(env: &ShareEnv, thread: &str, namespace: &str, tool: &str) -> bool {
+        text_of(&call_in(namespace, env, thread, "turn", tool, json!({}))).contains(share::CLOSED_TEXT)
+    }
+
+    fn closed_group(namespace: &str, tools: &[&str]) {
+        assert!(!tools.is_empty());
+        for tool in tools {
+            assert_eq!(share::decision(namespace, tool).map(|d| d != Decision::Today && d != Decision::Audience), Some(true), "{tool}");
+            let limited = ShareEnv::new();
+            limited.user_turn("turn", "m1", BEN);
+            assert!(refused(&limited, "g1-t1", namespace, tool), "{tool} runs for a limited member");
+            assert!(limited.families.borrow().is_empty(), "{tool} did not run");
+            let carried = ShareEnv::new();
+            carried.set(BEN, "g2", Scope::Scoped { main: false, tasks: vec![] });
+            carried.agent_turn("turn", "m-sent", "g2");
+            carried.carried.borrow_mut().insert("m-sent".to_string(), vec![BEN.to_string()]);
+            assert!(refused(&carried, "g1-t2", namespace, tool), "{tool} runs for a carried limited member");
+            for (who, scope) in [(OWNER, None), (ADMIN, None), (ANN, Some(Scope::Full))] {
+                let open = ShareEnv::new();
+                if let Some(scope) = scope {
+                    open.set(who, "g1", scope);
+                }
+                open.user_turn("turn", "m1", who);
+                assert!(!refused(&open, "g1-t2", namespace, tool), "{tool} is closed for {who}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_routine_tools_are_closed_in_a_limited_turn() {
+        closed_group("codebot", share::CLOSED_ROUTINES);
+    }
+
+    #[test]
+    fn the_api_key_tools_are_closed_in_a_limited_turn() {
+        assert_eq!(share::CLOSED_API_KEYS, ["request_api_key", "list_api_keys", "save_api_key", "remove_api_key"]);
+        closed_group("codebot", share::CLOSED_API_KEYS);
+    }
+
+    #[test]
+    fn the_tools_that_make_change_or_delete_agents_and_projects_are_closed_in_a_limited_turn() {
+        for tool in ["create_agent", "update_profile", "update_agents", "delete_agent", "create_project", "update_project", "add_agent_to_project", "remove_agent_from_project"] {
+            assert!(share::CLOSED_AGENTS_AND_PROJECTS.contains(&tool), "{tool}");
+        }
+        closed_group("codebot", share::CLOSED_AGENTS_AND_PROJECTS);
+    }
+
+    #[test]
+    fn the_tools_that_write_shared_data_are_closed_in_a_limited_turn() {
+        for tool in ["execute_data", "delete_table", "crm_propose"] {
+            assert!(share::CLOSED_SHARED_DATA.contains(&tool), "{tool}");
+        }
+        closed_group("codebot", share::CLOSED_SHARED_DATA);
+    }
+
+    #[test]
+    fn the_workflow_edit_tools_are_closed_in_a_limited_turn() {
+        closed_group("codebot", share::CLOSED_WORKFLOWS);
+    }
+
+    #[test]
+    fn the_settings_tools_are_closed_in_a_limited_turn() {
+        for tool in ["set_browser_profile", "set_commit_co_author"] {
+            assert!(share::CLOSED_SETTINGS.contains(&tool), "{tool}");
+        }
+        closed_group("codebot", share::CLOSED_SETTINGS);
+    }
+
+    #[test]
+    fn the_dev_server_tools_are_closed_in_a_limited_turn() {
+        closed_group("codebot", share::CLOSED_DEV_SERVERS);
+    }
+
+    #[test]
+    fn the_screen_capture_tools_are_closed_in_a_limited_turn() {
+        closed_group("codebot", share::CLOSED_SCREEN);
+    }
+
+    #[test]
+    fn the_saved_sign_in_tools_are_closed_for_the_three_kinds_of_people_too() {
+        closed_group("codebot_browser", share::BROWSER_SIGN_INS);
+    }
+
+    #[test]
+    fn the_channel_write_tools_are_closed_in_a_limited_turn_that_is_not_channel_work() {
+        for tool in ["send_to_channel", "create_channel", "update_channel", "messaging_post", "channel_create_routine", "channel_update_routine", "channel_delete_routine"] {
+            assert!(share::CLOSED_CHANNEL_WRITES.contains(&tool), "{tool}");
+        }
+        closed_group("codebot", share::CLOSED_CHANNEL_WRITES);
+    }
+
+    #[test]
+    fn the_channel_write_tools_run_as_before_in_channel_work() {
+        for tool in share::CLOSED_CHANNEL_WRITES {
+            for who in [BEN, OWNER, ADMIN, ANN] {
+                let env = ShareEnv::new();
+                env.user_turn("turn", "m1", who);
+                assert!(!refused(&env, CHANNEL_THREAD, "codebot", tool), "{tool} is closed in channel work for {who}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tool_that_the_user_left_open_stays_open_in_a_limited_turn() {
+        let env = ShareEnv::new();
+        env.user_turn("turn", "m1", BEN);
+        for tool in share::BROWSER_PAGES {
+            assert!(!refused(&env, "g1-t1", "codebot_browser", tool), "browser {tool}");
+        }
+        for tool in ["search_memories", "list_memories", "read_image", "list_projects", "list_library_folders", "attach_files_to_response"] {
+            assert!(!refused(&env, "g1-t1", "codebot", tool), "{tool}");
+        }
+    }
+
+    #[test]
+    fn an_owner_an_admin_and_a_member_with_all_chats_keep_every_tool() {
+        for group in share::TABLE {
+            for tool in group.tools {
+                for (who, scope) in [(OWNER, None), (ADMIN, None), (ANN, Some(Scope::Full))] {
+                    let env = ShareEnv::new();
+                    if let Some(scope) = scope {
+                        env.set(who, "g1", scope);
+                    }
+                    env.user_turn("turn", "m1", who);
+                    assert!(!refused(&env, "g1-t2", group.namespace, tool), "{}.{tool} is closed for {who}", group.namespace);
+                    assert!(!refused(&env, "g1-main", group.namespace, tool), "{}.{tool} is closed for {who} in the main chat", group.namespace);
+                }
+            }
         }
     }
 
