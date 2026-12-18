@@ -13,6 +13,9 @@
 //     from the Mac files of the release (CodeBot-<version>-arm64.app.tar.gz and its .sig).
 //   bun scripts/release/tauri-feed.ts check --tag v<x.y.z> --require darwin-aarch64,windows-x86_64 [--repository ...]
 //     Exit code 0 when the tauri-latest.json of the release has the version of the tag and every named platform.
+//   bun scripts/release/tauri-feed.ts carry-manifests --out <dir> [--repository <owner/name>]
+//     For a release with Mac files only: writes latest.yml and latest-linux.yml of the newest release that has them, with
+//     full download addresses, so Windows and Linux apps that read the latest release see their last version and no error.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -277,12 +280,70 @@ function check(argv: string[]): void {
   process.stdout.write(`${FEED_NAME} of ${values.tag} has: ${Object.keys(feed?.platforms ?? {}).join(", ")}\n`);
 }
 
+export const CARRIED_MANIFESTS = ["latest.yml", "latest-linux.yml"] as const;
+
+/** `path:` stays a file name: the Linux server script accepts nothing else. electron-updater reads `files[].url`. */
+export function carriedManifest(text: string, repository: string, tag: string): string {
+  return text.replace(
+    /^(\s*-\s+url:\s*)(?!https:\/\/)(\S+)\s*$/gmu,
+    (_line, start: string, name: string) => `${start}${releaseAssetUrl(repository, tag.replace(/^v/u, ""), name)}`,
+  );
+}
+
+function carryManifests(argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: { out: { type: "string" }, repository: { type: "string", default: DEFAULT_REPOSITORY } },
+    strict: true,
+  });
+  if (!values.out) fail("Usage: carry-manifests --out <dir>");
+  const repository = values.repository ?? DEFAULT_REPOSITORY;
+  const out = resolve(values.out);
+  mkdirSync(out, { recursive: true });
+  const listed = spawnSync(
+    "gh",
+    [
+      "api",
+      `repos/${repository}/releases?per_page=100`,
+      "--jq",
+      ".[]|select((.draft or .prerelease)|not)|{tag:.tag_name,files:[.assets[].name]}",
+    ],
+    { encoding: "utf8" },
+  );
+  if (listed.status !== 0) fail(`Cannot list the releases: ${listed.stderr.trim()}`);
+  const releases = listed.stdout
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line): { tag: string; files: string[] } => JSON.parse(line));
+  for (const name of CARRIED_MANIFESTS) {
+    const release = releases.find(({ files }) => files.includes(name));
+    if (!release) fail(`None of the last ${releases.length} releases has ${name}.`);
+    const result = gh([
+      "release",
+      "download",
+      release.tag,
+      "--repo",
+      repository,
+      "--pattern",
+      name,
+      "--dir",
+      out,
+      "--clobber",
+    ]);
+    if (!result.ok) fail(`Cannot download ${name} of ${release.tag}: ${result.stderr.trim()}`);
+    const path = join(out, name);
+    writeFileSync(path, carriedManifest(readFileSync(path, "utf8"), repository, release.tag));
+    process.stdout.write(`${name}: carried from ${release.tag}\n`);
+  }
+}
+
 function main(): void {
   const [command, ...rest] = process.argv.slice(2);
   if (command === "package-windows") packageWindows(rest);
   else if (command === "publish") publish(rest);
   else if (command === "check") check(rest);
-  else fail("Usage: bun scripts/release/tauri-feed.ts package-windows|publish|check ...");
+  else if (command === "carry-manifests") carryManifests(rest);
+  else fail("Usage: bun scripts/release/tauri-feed.ts package-windows|publish|check|carry-manifests ...");
 }
 
 if (import.meta.main) main();

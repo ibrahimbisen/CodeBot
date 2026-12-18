@@ -1,13 +1,38 @@
 # Releases through GitHub
 
-Decision D22. The code is in `https://github.com/ibrahimbisen/CodeBot`. Each push to `main`
-makes a new version of the desktop app, and the installed apps get it from the GitHub Releases of that
-repository.
+Decision D22. The code is in `https://github.com/ibrahimbisen/CodeBot`, and the installed apps get their updates
+from the GitHub Releases of that repository. The releases are made on the owner's Mac, for macOS only.
 
-## What a push to main does
+## Release from the Mac
 
-The workflow `.github/workflows/release.yml` runs on each push to `main` (and when you start it by hand
-in the Actions tab). Only one release runs at a time; a newer push cancels the older run.
+```sh
+scripts/release/mac-local.sh --publish --push   # the committed HEAD of this clone
+scripts/release/mac-local.sh --dry-run          # the same build and checks, uploads nothing
+```
+
+`--publish` picks the next version (one more than the highest build number of all releases, drafts and tags), builds,
+signs and checks the app, pushes the commit to `main` (`--push`, fast-forward only), makes the release with the Mac
+files, sets it as Latest and waits until the update feed answers with the new version. Then Settings > Updates >
+Check for updates finds it. The app is signed, not notarized, as before.
+
+- Everything is in `~/OBC-Dev/release` (`OBC`). Keep that folder: its cargo cache makes a small release fast. Velm is
+  built again only when its pinned commit or the toolchain changes.
+- The default compiler settings are for a fast rebuild. `--full-optimize` uses the settings of `Cargo.toml` (smaller
+  program, some minutes slower). The comment "Compiler settings" in the script has the measured numbers.
+- The Mac needs the Developer ID certificate in the keychain, the updater key in `~/.tauri`, `gh` with a login, `jq`,
+  Bun, Rust and the Xcode Command Line Tools. The script stops with a message when the key or the certificate is missing.
+- Windows and Linux get no new files. `latest.yml` and `latest-linux.yml` of the last release that had them are carried
+  forward, so those apps see no update. The feed `tauri-latest.json` has only the Mac entry (the Windows app treats that
+  as no update). The download page sends Windows and Linux visitors to the releases page.
+- The script does not run while a GitHub Release run is active, or when `release.yml` starts on a push to `main`.
+
+To let GitHub build the releases again, restore the `push` trigger in `release.yml` and raise the minor version in
+`package.json`: GitHub uses its run number as the last part of the version, which is lower than the versions from the Mac.
+
+## What the GitHub workflow does
+
+The workflow `.github/workflows/release.yml` builds macOS, Windows and Linux. It runs only when you start it by hand
+in the Actions tab. Only one release runs at a time; a newer push cancels the older run.
 
 1. **Create draft release.** The job computes the version and makes a draft GitHub Release with the tag
    `v<version>`. Users do not see a draft.
@@ -25,7 +50,7 @@ where the Mac app is built:
 - Not `local` (since 2026-12-16): the jobs **Build Velm (macOS)** and **Build macOS (Tauri)** build it on `macos-latest`.
   They check the signing identity, the Computer Use driver, the voice runtime and the update files, and add a signed DMG.
   **Publish release** waits for macOS, Windows and Linux, so users see one complete release or none.
-- `local`: `scripts/release/mac-local.sh` builds the Mac files on the developer's Mac and publishes the release at once, as
+- `local`: `scripts/release/mac-local.sh --publish v<version>` builds the Mac files on the developer's Mac and publishes the release at once, as
   Latest. It does not wait for Windows or Linux: the Windows job adds its files and its feed entry to the published
   release later, and until then the Windows app sees no update (`TargetNotFound` counts as "no update").
 

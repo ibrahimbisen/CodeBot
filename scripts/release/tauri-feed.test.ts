@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Feed, mergeFeeds, missingEntries, parseFeed, windowsInstallerName } from "./tauri-feed";
+import { carriedManifest, type Feed, mergeFeeds, missingEntries, parseFeed, windowsInstallerName } from "./tauri-feed";
 
 const mac: Feed = {
   version: "0.80.300",
@@ -41,5 +41,17 @@ describe("tauri-feed", () => {
 
   it("names the installer as the download page expects", () => {
     expect(windowsInstallerName("0.80.300")).toBe("CodeBot-0.80.300-x64.exe");
+  });
+});
+
+describe("carriedManifest", () => {
+  it("points the files at their own release, keeps the path for the server script, and changes nothing the second time", () => {
+    const text =
+      "version: 0.80.326\nfiles:\n  - url: CodeBot-0.80.326-x64.exe\n    sha512: abc\n    size: 5\npath: CodeBot-0.80.326-x64.exe\nsha512: abc\nreleaseDate: '2026-12-17T20:14:05.729Z'\n";
+    const carried = carriedManifest(text, "owner/name", "v0.80.326");
+    expect(carried).toBe(
+      text.replace("- url: CodeBot", "- url: https://github.com/owner/name/releases/download/v0.80.326/CodeBot"),
+    );
+    expect(carriedManifest(carried, "owner/name", "v0.80.327")).toBe(carried);
   });
 });

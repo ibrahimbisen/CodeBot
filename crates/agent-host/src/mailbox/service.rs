@@ -51,6 +51,13 @@ pub async fn prepare_imported_attachments(host: &AgentHost, paths: Vec<String>, 
     .await
 }
 
+pub async fn prepare_uploaded_attachment(host: &AgentHost, file: AttachmentData) -> AgentResult<Vec<Value>> {
+    on_agent_thread(host, move |host| async move {
+        host.mailbox().prepare_imported_attachments(Vec::new(), vec![file], false, Io::Spawn).await
+    })
+    .await
+}
+
 /// `prepareVoiceRecording(audio)`: the draft of a voice recording (`voice.webm`, `audio/webm`).
 pub async fn prepare_voice_recording(host: &AgentHost, audio: Vec<u8>) -> AgentResult<Vec<Value>> {
     let data = vec![AttachmentData { name: "voice.webm".into(), mime_type: "audio/webm".into(), bytes: audio }];

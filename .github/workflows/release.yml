@@ -1,8 +1,8 @@
 name: Release
 
+# Started by hand only. The releases are made on the owner's Mac with `scripts/release/mac-local.sh --publish` (docs/codebot/
+# releases.md), which refuses to run while a push to `main` also starts this workflow.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       dry_run:

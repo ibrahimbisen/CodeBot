@@ -254,27 +254,10 @@ pub fn byte_array(value: &Value) -> Option<Vec<u8>> {
 
 /// Standard base64 with padding (`Buffer.from(text, "base64")` of a well-formed text); None for any other text.
 fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    if !text.len().is_multiple_of(4) {
-        return None;
-    }
-    let body = text.trim_end_matches('=');
-    if text.len() - body.len() > 2 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(body.len() * 3 / 4);
-    let (mut bits, mut count) = (0u32, 0u32);
-    for byte in body.bytes() {
-        let value = ALPHABET.iter().position(|c| *c == byte)? as u32;
-        bits = (bits << 6) | value;
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            out.push((bits >> count) as u8);
-            bits &= (1 << count) - 1;
-        }
-    }
-    Some(out)
+    use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
+    const ENGINE: GeneralPurpose =
+        GeneralPurpose::new(&base64::alphabet::STANDARD, GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true));
+    base64::Engine::decode(&ENGINE, text).ok()
 }
 
 #[cfg(test)]
@@ -367,5 +350,19 @@ mod tests {
         assert_eq!(byte_array(&json!({ "$bytes": "iVBORw==" })), Some(vec![0x89, 0x50, 0x4e, 0x47]));
         assert_eq!(byte_array(&json!({ "0": 1, "2": 3 })), None);
         assert_eq!(byte_array(&json!({ "00": 1 })), None);
+    }
+    #[test]
+    fn base64_decode_keeps_the_old_rules() {
+        assert_eq!(base64_decode(""), Some(vec![]));
+        assert_eq!(base64_decode("aGk="), Some(b"hi".to_vec()));
+        assert_eq!(base64_decode("aGVsbG8="), Some(b"hello".to_vec()));
+        assert_eq!(base64_decode("aGk"), None, "length not a multiple of 4");
+        assert_eq!(base64_decode("a==="), None, "3 padding letters");
+        assert_eq!(base64_decode("aG k"), None, "a space");
+        assert_eq!(base64_decode("aG-_"), None, "the url alphabet");
+        assert_eq!(base64_decode("aGl="), Some(b"hi".to_vec()), "trailing bits are ignored, as before");
+        let all: Vec<u8> = (0..=255).collect();
+        let text = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &all);
+        assert_eq!(base64_decode(&text), Some(all));
     }
 }

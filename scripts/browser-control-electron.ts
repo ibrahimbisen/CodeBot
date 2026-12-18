@@ -239,7 +239,7 @@ async function main(): Promise<void> {
   const idleSince = Date.now();
   await until("an idle agent tab closes", () => idleHost.listTabs().length === 0);
   assert.ok(Date.now() - idleSince >= IDLE_CLOSE_MS - 100);
-  assert.equal(pageCount(`${origin}/idle`), 0);
+  await until("the page of the idle tab closes", () => pageCount(`${origin}/idle`) === 0);
   const closedForIdle = await tool(idleHost, "agent-a", "snapshot", { tabId: idle.id });
   assert.equal(closedForIdle.success, false);
   assert.match(resultText(closedForIdle), /no agent used it for 1 minute/);
