@@ -435,6 +435,7 @@ async fn setup_with(tasks: Vec<&'static str>, file: &str) -> Setup {
         }
         *set_world.sharing.lock().unwrap() = Some(Arc::clone(&sharing));
         *slot.lock().unwrap() = Some(Arc::clone(&sharing));
+        sharing.set_index_wait(std::time::Duration::from_millis(20));
         routes.set_project_sharing(sharing);
         routes.set_agents(set_world);
         routes.set_chat_agents(set_chat);
@@ -739,6 +740,51 @@ async fn a_route_with_no_row_is_closed_for_the_scoped_agent_whatever_the_body_sa
     assert_eq!(setup.chat.reached("agent:clear-context"), 0);
     assert_eq!(setup.chat.reached("agent:delete-history"), 0);
     assert_eq!(setup.chat.reached("agent:tasks:delete"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_browser_tabs_the_totals_the_webhooks_and_the_workflows_are_closed_for_the_scoped_agent() {
+    let setup = setup().await;
+    let routes = [
+        ("GET", "/v1/browser/tabs"),
+        ("GET", "/v1/browser/tab-profiles"),
+        ("GET", "/v1/browser/visible"),
+        ("GET", "/v1/browser/page-state"),
+        ("GET", "/v1/browser/preview"),
+        ("GET", "/v1/browser/view/sessions"),
+        ("GET", "/v1/browser/view/sessions/abc/stream"),
+        ("POST", "/v1/browser/open"),
+        ("POST", "/v1/browser/navigate"),
+        ("POST", "/v1/browser/close"),
+        ("POST", "/v1/browser/control"),
+        ("POST", "/v1/browser/user-control/take"),
+        ("POST", "/v1/browser/sign-in/storage"),
+        ("POST", "/v1/browser/permissions/answer"),
+        ("POST", "/v1/browser/view/sessions"),
+        ("GET", "/v1/analytics"),
+        ("POST", "/v1/analytics"),
+        ("POST", "/v1/usage-credits/list"),
+        ("GET", "/v1/agents/g1/usage"),
+        ("POST", "/v1/webhooks/list"),
+        ("POST", "/v1/webhooks/create"),
+        ("POST", "/v1/workflows/list"),
+        ("POST", "/v1/workflows/get"),
+        ("POST", "/v1/workflows/create"),
+        ("POST", "/v1/workflows/decide"),
+        ("POST", "/v1/workflows/export"),
+        ("POST", "/v1/workflows/github/history"),
+        ("POST", "/v1/workflows/delete"),
+        ("GET", "/v1/workflow-folders"),
+        ("POST", "/v1/workflow-folders/actions"),
+    ];
+    for (method, path) in routes {
+        for body in [json!(null), json!({ "agentId": AGENT, "taskId": OPEN_TASK })] {
+            let body = (!body.is_null()).then_some(body);
+            let (status, answer) = setup.send("ben", method, path, body).await;
+            assert_eq!(status, 404, "{method} {path}: {answer}");
+            assert_clean("ben", path, status, &answer);
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

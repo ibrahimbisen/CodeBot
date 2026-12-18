@@ -186,9 +186,6 @@ impl<'a> RouteRequest<'a> {
 
 /// The services of the route groups (the `TeamApiOptions` of `team-api-server.ts` this crate serves), installed once
 /// by the app.
-/// How long a request of a plain member waits for the first project list of the app, at the start of the host.
-const INDEX_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
-
 #[derive(Default)]
 pub struct RouteServices {
     vault: OnceLock<Arc<dyn vault::TeamApiVault>>,
@@ -642,7 +639,7 @@ impl RouteServices {
             && !sharing.has_index()
             && !codebot_team::auth::can_administer_server(Some(member.role))
         {
-            sharing.wait_for_index(INDEX_WAIT).await;
+            sharing.wait_for_index(sharing.index_wait()).await;
         }
         let view = agent_view::AgentView::new(&request, self.agents.get()).await;
         self.scope.observe_agents(&view.agents);

@@ -475,6 +475,14 @@ pub struct Gated {
     refs: Option<String>,
 }
 
+/// Routes with no row that a limited member never uses: the owner's browser, the totals of the host, the wallets and
+/// the workflows. They name no chat, so the gate closes them by path.
+const CLOSED_FOR_LIMITED: [&str; 4] = ["/v1/browser/", "/v1/workflow", "/v1/analytics", "/v1/usage-credits/"];
+
+fn closed_for_limited(path: &str) -> bool {
+    CLOSED_FOR_LIMITED.iter().any(|prefix| path.starts_with(prefix))
+}
+
 fn closed() -> HttpError {
     HttpError::new(404, text("error.project.chatNotShared"))
 }
@@ -565,6 +573,9 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
         return Ok(Gated::default());
     }
     let row = rules().route(request.method, request.path).filter(|_| view.sharing_capability);
+    if closed_for_limited(request.path) && rules().route(request.method, request.path).is_none() {
+        return Err(closed());
+    }
     let body = body_of(request).map_err(|_| closed())?;
     let Some((row, path_agent)) = row else {
         if names_scoped_agent(&body, &view.scoped, &mut 0)? {

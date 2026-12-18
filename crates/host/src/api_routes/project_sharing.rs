@@ -148,6 +148,8 @@ pub struct ProjectSharing {
     listeners: Mutex<Vec<Listener>>,
     issued: std::sync::atomic::AtomicU64,
     index_ready: tokio::sync::Notify,
+    /// How long a request waits for the first project list, in milliseconds.
+    index_wait_ms: std::sync::atomic::AtomicU64,
 }
 
 fn str_of<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
@@ -185,7 +187,7 @@ impl ProjectSharing {
         team: SharedTeamStore,
         backend: Arc<dyn ProjectSharingBackend>,
     ) -> Arc<Self> {
-        let this = Arc::new(Self { store, access, audit, team, backend, cache: RwLock::default(), listeners: Mutex::default(), issued: Default::default(), index_ready: Default::default() });
+        let this = Arc::new(Self { store, access, audit, team, backend, cache: RwLock::default(), listeners: Mutex::default(), issued: Default::default(), index_ready: Default::default(), index_wait_ms: std::sync::atomic::AtomicU64::new(3_000) });
         let weak = Arc::downgrade(&this);
         this.store.subscribe(Box::new(move |_, project_id| {
             if let (Some(this), Some(project_id)) = (weak.upgrade(), project_id) {
@@ -246,6 +248,15 @@ impl ProjectSharing {
     pub fn set_projects(&self, projects: &[Value]) {
         let ticket = self.list_ticket();
         self.set_projects_at(ticket, projects);
+    }
+
+    /// How long a request waits for the first project list.
+    pub fn index_wait(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.index_wait_ms.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub fn set_index_wait(&self, wait: std::time::Duration) {
+        self.index_wait_ms.store(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Waits until the app told its project list, at most `limit`.
