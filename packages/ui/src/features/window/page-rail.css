@@ -368,9 +368,19 @@
 }
 
 .ui-action-menu.window-rail-more-menu
-  .window-rail-more-row:is([data-pinned], :hover, :focus-within)
+  .window-rail-more-row:is([data-pinned], :hover, :has(:focus-visible))
   .window-rail-more-pin {
+  opacity: 0.45;
+}
+
+.ui-action-menu.window-rail-more-menu .window-rail-more-row[data-pinned] .window-rail-more-pin {
   opacity: 1;
+}
+
+.ui-action-menu.window-rail-more-menu
+  .window-rail-more-row[data-pin-hold]:not([data-pinned], :has(:focus-visible))
+  .window-rail-more-pin {
+  opacity: 0;
 }
 
 @media (hover: none) and (pointer: coarse) {
