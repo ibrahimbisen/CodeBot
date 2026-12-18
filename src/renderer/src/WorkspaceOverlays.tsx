@@ -45,6 +45,8 @@ import { OwnerTransferPrompt } from "./features/servers/OwnerTransferPrompt";
 import type { ServerCopyOptions } from "./features/servers/ServerTransferPanel";
 import { useServerActions } from "./features/servers/server-actions";
 import {
+  guestChatName,
+  isGuestChatServer,
   serverCanAdminister,
   serverRotatesHostKey,
   serverSupportsCapability,
@@ -322,6 +324,10 @@ function AddServer() {
   );
 }
 
+function guestChatLeaveName(server: ServerSummary | null): string | null {
+  return server && isGuestChatServer(server) ? guestChatName(server.name) : null;
+}
+
 function LeaveServer() {
   const { leaveConfirmServer, leaveRestoreTarget, cancelLeaveServer, leaveConfirmedServer } = useServerSettings();
   return (
@@ -329,6 +335,7 @@ function LeaveServer() {
       server={leaveConfirmServer()}
       removeOwned={leaveConfirmServer()?.role === "owner"}
       deleteLocal={leaveConfirmServer()?.thisComputer === true}
+      guestChatName={guestChatLeaveName(leaveConfirmServer())}
       onClose={cancelLeaveServer}
       onLeave={leaveConfirmedServer}
       restoreFocusTarget={leaveRestoreTarget()}

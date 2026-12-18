@@ -485,11 +485,11 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
       ? (props.agent?.id ?? null)
       : null;
   const sidePanelPanes = createMemo((): SidePanelPane[] => [
-    ...(props.browserEnabled !== false && channelBrowserPane() ? (["browser"] as const) : []),
+    ...(props.browserEnabled !== false && channelBrowserPane() && !channel?.guest ? (["browser"] as const) : []),
     ...(filesServer() && filesSource() ? (["files"] as const) : []),
     ...(explorerAgentId() ? (["explorer", "git"] as const) : []),
     ...(props.agent && !channel && props.threads ? (["threads"] as const) : []),
-    ...(props.agent || channel ? (["settings"] as const) : []),
+    ...((props.agent || channel) && !channel?.guest ? (["settings"] as const) : []),
     ...(props.agent && !channel && sideQuestionAvailable() ? (["question"] as const) : []),
   ]);
   const panelSubagent = createMemo(() => {

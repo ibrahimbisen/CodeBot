@@ -23,6 +23,7 @@ import { messages as dialog } from "./dialog";
 import { messages as explorerArea } from "./explorer";
 import { messages as extension } from "./extension";
 import { messages as files } from "./files";
+import { messages as guestChat } from "./guest-chat";
 import { messages as importAgent } from "./import";
 import { messages as island } from "./island";
 import { messages as livePages } from "./livePages";
@@ -115,6 +116,7 @@ export const en = {
   ...usage,
   ...sidebar,
   ...channel,
+  ...guestChat,
   ...workflow,
   ...agent,
   ...agentTemplate,

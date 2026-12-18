@@ -80,6 +80,7 @@ export interface PromptAnswerOptions {
 
 export interface ConversationChannelSource {
   id: string;
+  guest?: true | undefined;
   name: () => string;
   readOnly: () => boolean;
   author: (message: AgentMessage) => ChatMessageAuthor;

@@ -8,6 +8,7 @@ import {
   DropdownMenu,
   Eye,
   Folder,
+  MessageCircle,
   Plus,
   ServerPlushLogo,
   Tooltip,
@@ -167,6 +168,7 @@ interface ServerRailProps extends ServerActionCallbacks {
   onCreateLocal?: (() => void) | undefined;
   hiddenServers?: HiddenServer[] | undefined;
   stacked?: ServerLayoutChoice | undefined;
+  guestChatName?: ((server: ServerSummary) => string | null) | undefined;
 }
 
 export function serverStackRows(
@@ -414,6 +416,7 @@ export function ServerRail(props: ServerRailProps) {
               onSetMuted={props.onSetMuted}
               onOpenNotificationSettings={props.onOpenNotificationSettings}
               stacked={props.stacked}
+              guestChatName={props.guestChatName}
             />
           )}
         </For>
@@ -470,6 +473,7 @@ export function ServerRail(props: ServerRailProps) {
                     onSetMuted={props.onSetMuted}
                     onOpenNotificationSettings={props.onOpenNotificationSettings}
                     stacked={props.stacked}
+                    guestChatName={props.guestChatName}
                     onMove={(direction) => moveServer(server().id, direction)}
                   />
                 </li>
@@ -585,13 +589,20 @@ function ServerRailButton(
     onSelect: (serverId: string) => void;
     onMove?: (direction: -1 | 1) => void;
     stacked?: ServerLayoutChoice | undefined;
+    guestChatName?: ((server: ServerSummary) => string | null) | undefined;
   },
 ) {
   const { t, format } = useText();
   const [overlay, setOverlay] = createStore({ tooltipOpen: false, menuOpen: false });
   let trigger: HTMLElement | null = null;
+  const guestName = () => props.guestChatName?.(props.server) ?? null;
   const buttonLabel = () =>
-    [t("server.rail.buttonLabel", { name: props.server.name }), ...serverStatusLabels(props.server, t)].join(", ");
+    [
+      guestName() === null
+        ? t("server.rail.buttonLabel", { name: props.server.name })
+        : t("guest-chat.rail.button", { name: guestName() ?? "" }),
+      ...serverStatusLabels(props.server, t),
+    ].join(", ");
   const muteDescription = () => serverMuteDescription(props.server, t, format);
   return (
     <Tooltip.Root
@@ -659,15 +670,21 @@ function ServerRailButton(
             }}
           >
             <span class="server-rail-mark" aria-hidden="true" />
-            <ServerMark server={props.server} />
+            <Show when={guestName() !== null} fallback={<ServerMark server={props.server} />}>
+              <GuestChatMark server={props.server} />
+            </Show>
             <Show when={props.server.notificationsMuted}>
               <BellOff class="server-rail-muted size-3" aria-hidden="true" />
             </Show>
           </ContextMenu.Trigger>
           <ContextMenu.Portal>
-            <ContextMenu.Content class="agent-context-menu" aria-label={t("server.rail.actions")}>
+            <ContextMenu.Content
+              class="agent-context-menu"
+              aria-label={t(guestName() === null ? "server.rail.actions" : "guest-chat.rail.actions")}
+            >
               <ServerActionItems
                 menu={ContextMenu}
+                guestChat={guestName() !== null}
                 server={props.server}
                 trigger={() => trigger}
                 onSetMuted={props.onSetMuted}
@@ -697,12 +714,28 @@ function ServerRailButton(
       </Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content class="server-rail-tooltip">
-          {props.server.name}
-          {` · ${serverPlaceLabel(props.server, t)}`}
+          {guestName() ?? props.server.name}
+          {guestName() === null ? ` · ${serverPlaceLabel(props.server, t)}` : ""}
           {props.server.notificationsMuted ? ` · ${muteDescription()}` : ""}
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>
+  );
+}
+
+function GuestChatMark(props: { server: Pick<ServerSummary, "logoUrl"> }) {
+  const [failed, setFailed] = createSignal(false);
+  return (
+    <Show
+      when={!failed() ? props.server.logoUrl : null}
+      fallback={
+        <span class="server-rail-monogram server-rail-chat-mark" aria-hidden="true">
+          <MessageCircle class="size-5" />
+        </span>
+      }
+    >
+      {(url) => <img class="server-rail-logo" src={url()} alt="" draggable={false} onError={() => setFailed(true)} />}
+    </Show>
   );
 }
 

@@ -44,7 +44,7 @@ import {
   readRemoteWorkspaceFrame,
   saveRemoteWorkspaceFrame,
 } from "./remote-workspace-frame";
-import { serverSupportsCapability } from "./server-capabilities";
+import { isGuestChatServer, serverSupportsCapability } from "./server-capabilities";
 import { useServerSwitch } from "./server-switch";
 import { useServers } from "./servers-context";
 import { serversPort } from "./servers-port";
@@ -257,24 +257,27 @@ const ServerScope = createSimpleContext({
         // Another computer: the agent list first, so the workspace opens as soon as it comes. The status, the models
         // and the read marks come after it and are read again if they fail; they do not hold the workspace.
         const account = loadedAccount;
-        loadLater(
-          () => serversPort().agent.getStatus(serverId),
-          (status) => setAgentStatus(status),
-          isCurrent,
-        );
-        loadLater(
-          () => serversPort().agent.listModels(serverId),
-          (models) => {
-            setModelOptions(models);
-            if (account) saveRemoteWorkspaceFrame(account, serverId, { models });
-          },
-          isCurrent,
-        );
-        loadLater(
-          () => serversPort().agent.listConversationReads(serverId),
-          (reads) => applyConversationReads(reads),
-          isCurrent,
-        );
+        const guestChat = isGuestChatServer(server);
+        if (!guestChat) {
+          loadLater(
+            () => serversPort().agent.getStatus(serverId),
+            (status) => setAgentStatus(status),
+            isCurrent,
+          );
+          loadLater(
+            () => serversPort().agent.listModels(serverId),
+            (models) => {
+              setModelOptions(models);
+              if (account) saveRemoteWorkspaceFrame(account, serverId, { models });
+            },
+            isCurrent,
+          );
+          loadLater(
+            () => serversPort().agent.listConversationReads(serverId),
+            (reads) => applyConversationReads(reads),
+            isCurrent,
+          );
+        }
         const agents = await serversPort().agent.listAgents(serverId);
         if (!isCurrent()) return;
         applyStoredAgents(agents);
@@ -288,7 +291,7 @@ const ServerScope = createSimpleContext({
           draft.failure = null;
           draft.failureTitle = null;
         });
-        if (account) saveRemoteWorkspaceFrame(account, serverId, { agents });
+        if (account && !guestChat) saveRemoteWorkspaceFrame(account, serverId, { agents });
         afterWorkspaceLoad(serverId, isCurrent);
         return;
       }
@@ -359,6 +362,21 @@ const ServerScope = createSimpleContext({
           });
       };
       const account = server?.kind === "remote" ? untrack(signedInAccount) : null;
+      if (isGuestChatServer(server)) {
+        if (server && serverSupportsCapability(server, AGENT_NOTIFICATION_LEVELS_CAPABILITY)) {
+          const appliedBefore = ownAgentLevelsApplied();
+          void serversPort()
+            .agent.listAgentNotificationLevels(server.id)
+            .then((value) => {
+              if (isCurrent() && ownAgentLevelsApplied() === appliedBefore) applyOwnAgentLevels(value);
+            })
+            .catch(() => undefined);
+        }
+        setConnection((draft) => {
+          draft.panelsLoading = false;
+        });
+        return;
+      }
       const reads = [
         loadSidebarLayout(server)
           .then((value) => {
