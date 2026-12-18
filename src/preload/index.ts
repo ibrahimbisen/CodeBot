@@ -173,6 +173,7 @@ import {
   decodeSidebarPinsFromMain,
   decodeSidebarPlacementsFromMain,
   decodeSideQuestionAnswer,
+  decodeSubagentTranscript,
   decodeTables,
 } from "./agent-decoding";
 import {
@@ -835,6 +836,8 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   updateQueuedMessage: decodeVoid,
   reorderQueue: decodeVoid,
   interrupt: decodeVoid,
+  stopSubagents: decodeVoid,
+  readSubagentTranscript: decodeSubagentTranscript,
   clearContext: decodeVoid,
   deleteHistory: decodeVoid,
   compactContext: decodeVoid,

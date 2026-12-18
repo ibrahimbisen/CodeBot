@@ -3718,6 +3718,8 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
           status: "interrupted",
         });
       },
+      stopSubagents: async () => undefined,
+      readSubagentTranscript: async () => ({ task: null, steps: [], answer: null, omitted: 0, partial: false }),
       clearContext: async (agentId: string) => {
         updateSnapshot(agentId, (snapshot) => {
           snapshot.messages.push({

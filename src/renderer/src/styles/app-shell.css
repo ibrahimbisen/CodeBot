@@ -3253,3 +3253,14 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   font-size: var(--codebot-text-sm);
   line-height: var(--codebot-leading-sm);
 }
+
+/* A server that cannot be reached: no color, dimmed, still clear enough to find and click. */
+.server-rail-button[data-unreachable] > :is(.server-rail-logo, .ui-server-plush-logo),
+.server-menu-mark[data-unreachable] > * {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.server-menu-place[data-state="unreachable"] {
+  color: var(--codebot-text-tertiary, var(--codebot-text-secondary));
+}

@@ -23,6 +23,7 @@ import {
   serverPlaceLabel,
   serverStatusLabels,
 } from "./ServerRail";
+import { createServerUnreachable } from "./server-reachability";
 
 export interface ServerMenuProps extends ServerActionCallbacks, ServerLayoutChoice {
   servers: ServerSummary[];
@@ -108,10 +109,12 @@ export function ServerMenu(props: ServerMenuProps) {
           const id = untrack(() => server().id);
           const entering = markId !== undefined && markId !== id;
           markId = id;
+          const unreachable = createServerUnreachable(server);
           return (
             <span
               class="server-menu-mark sidebar-server-name-mark"
               data-entering={entering ? "" : undefined}
+              data-unreachable={unreachable() ? "" : undefined}
               aria-hidden="true"
             >
               <ServerMark server={server()} />
@@ -172,64 +175,73 @@ export function ServerMenu(props: ServerMenuProps) {
               </div>
               <div class="server-menu-list">
                 <For each={props.servers} keyed={(server) => server.id}>
-                  {(server) => (
-                    <DropdownMenu.Sub>
-                      <DropdownMenu.SubTrigger
-                        class="server-menu-row"
-                        aria-label={[
-                          server().name,
-                          serverPlaceLabel(server(), t),
-                          ...serverStatusLabels(server(), t),
-                        ].join(", ")}
-                        aria-current={server().active ? "true" : undefined}
-                        data-cuelume-navigate=""
-                        onClick={() => selectServer(server())}
-                        ref={(row) => selectOnKey(row, server)}
-                      >
-                        <ServerMenuCheck checked={server().active} />
-                        <span class="server-menu-mark" aria-hidden="true">
-                          <ServerMark server={server()} />
-                        </span>
-                        <span class="server-menu-text">
-                          <span class="server-menu-name">{server().name}</span>
-                          <span
-                            class="server-menu-place"
-                            data-state={server().kind === "local" ? "local" : server().state}
-                          >
-                            {serverPlaceLabel(server(), t)}
-                          </span>
-                        </span>
-                        <Show when={server().notificationsMuted}>
-                          <BellOff class="server-menu-muted size-3" aria-hidden="true" />
-                        </Show>
-                        <ChevronRight class="agent-context-submenu-chevron size-4" aria-hidden="true" />
-                      </DropdownMenu.SubTrigger>
-                      <DropdownMenu.Portal>
-                        <DropdownMenu.SubContent
-                          class="ui-action-menu agent-context-menu server-submenu"
-                          aria-label={t("server.rail.actions")}
+                  {(server) => {
+                    const unreachable = createServerUnreachable(server);
+                    return (
+                      <DropdownMenu.Sub>
+                        <DropdownMenu.SubTrigger
+                          class="server-menu-row"
+                          aria-label={[
+                            server().name,
+                            serverPlaceLabel(server(), t, unreachable()),
+                            ...serverStatusLabels(server(), t, unreachable()),
+                          ].join(", ")}
+                          aria-current={server().active ? "true" : undefined}
+                          data-cuelume-navigate=""
+                          onClick={() => selectServer(server())}
+                          ref={(row) => selectOnKey(row, server)}
                         >
-                          <ServerActionItems
-                            menu={DropdownMenu}
-                            server={server()}
-                            trigger={() => trigger ?? null}
-                            onSetMuted={props.onSetMuted}
-                            onOpenNotificationSettings={props.onOpenNotificationSettings}
-                            onOpenSettings={props.onOpenSettings}
-                            onLeave={props.onLeave}
-                            onDelete={props.onDelete}
-                            canDelete={props.canDelete}
-                            onRestart={props.onRestart}
-                            canRestart={props.canRestart}
-                            onRemove={props.onRemove}
-                            canRemove={props.canRemove}
-                            onHide={props.onHide}
-                            canHide={props.canHide}
-                          />
-                        </DropdownMenu.SubContent>
-                      </DropdownMenu.Portal>
-                    </DropdownMenu.Sub>
-                  )}
+                          <ServerMenuCheck checked={server().active} />
+                          <span
+                            class="server-menu-mark"
+                            data-unreachable={unreachable() ? "" : undefined}
+                            aria-hidden="true"
+                          >
+                            <ServerMark server={server()} />
+                          </span>
+                          <span class="server-menu-text">
+                            <span class="server-menu-name">{server().name}</span>
+                            <span
+                              class="server-menu-place"
+                              data-state={
+                                server().kind === "local" ? "local" : unreachable() ? "unreachable" : server().state
+                              }
+                            >
+                              {serverPlaceLabel(server(), t, unreachable())}
+                            </span>
+                          </span>
+                          <Show when={server().notificationsMuted}>
+                            <BellOff class="server-menu-muted size-3" aria-hidden="true" />
+                          </Show>
+                          <ChevronRight class="agent-context-submenu-chevron size-4" aria-hidden="true" />
+                        </DropdownMenu.SubTrigger>
+                        <DropdownMenu.Portal>
+                          <DropdownMenu.SubContent
+                            class="ui-action-menu agent-context-menu server-submenu"
+                            aria-label={t("server.rail.actions")}
+                          >
+                            <ServerActionItems
+                              menu={DropdownMenu}
+                              server={server()}
+                              trigger={() => trigger ?? null}
+                              onSetMuted={props.onSetMuted}
+                              onOpenNotificationSettings={props.onOpenNotificationSettings}
+                              onOpenSettings={props.onOpenSettings}
+                              onLeave={props.onLeave}
+                              onDelete={props.onDelete}
+                              canDelete={props.canDelete}
+                              onRestart={props.onRestart}
+                              canRestart={props.canRestart}
+                              onRemove={props.onRemove}
+                              canRemove={props.canRemove}
+                              onHide={props.onHide}
+                              canHide={props.canHide}
+                            />
+                          </DropdownMenu.SubContent>
+                        </DropdownMenu.Portal>
+                      </DropdownMenu.Sub>
+                    );
+                  }}
                 </For>
                 <HiddenServerFolderItem servers={props.hiddenServers ?? []} />
               </div>

@@ -348,3 +348,209 @@
     transition: none;
   }
 }
+
+/* Subagent tree */
+.background-activity-subagent-line {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+}
+
+.background-activity-subagent-line > .background-activity-row {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.background-activity-fold {
+  display: inline-flex;
+  width: var(--codebot-icon-md);
+  min-width: var(--codebot-icon-md);
+  height: var(--codebot-icon-md);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-block-start: var(--codebot-space-2);
+  border: 0;
+  border-radius: var(--codebot-radius-sm);
+  background: transparent;
+  padding: 0;
+  color: var(--codebot-text-muted);
+}
+
+.background-activity-fold:hover {
+  background: var(--codebot-hover);
+  color: var(--codebot-text-primary);
+}
+
+.background-activity-fold:focus-visible {
+  outline: 0;
+  box-shadow: var(--codebot-focus-ring);
+}
+
+.background-activity-fold > svg {
+  width: var(--codebot-icon-xs);
+  height: var(--codebot-icon-xs);
+  transition: rotate var(--codebot-duration-fast) var(--codebot-ease-out);
+}
+
+.background-activity-fold[aria-expanded="true"] > svg {
+  rotate: 90deg;
+}
+
+:dir(rtl) .background-activity-fold > svg {
+  transform: scaleX(-1);
+}
+
+.background-activity-fold-spacer {
+  display: inline-block;
+  margin: 0;
+}
+
+/* The rows of a helper stand under their parent, with a line at the start. */
+.background-activity-subagent > .background-activity-subagents {
+  margin-inline-start: calc(var(--codebot-icon-md) / 2);
+  border-inline-start: 1px solid var(--codebot-border);
+  padding-inline-start: var(--codebot-space-1);
+}
+
+.background-activity-subagent > .background-activity-details {
+  margin-inline-start: var(--codebot-icon-md);
+}
+
+.background-activity-subagent .background-activity-row[data-state="running"] .background-activity-row-detail {
+  color: var(--codebot-accent-text);
+}
+
+.background-activity-subagent .background-activity-row[data-state="failed"] .background-activity-row-title,
+.background-activity-subagent .background-activity-row[data-state="failed"] .background-activity-row-detail {
+  color: var(--codebot-danger-text);
+}
+
+.background-activity-row-side {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--codebot-space-1);
+}
+
+.background-activity-subagent .background-activity-row {
+  grid-template-columns: var(--codebot-icon-sm) minmax(0, 1fr) auto;
+}
+
+.background-activity-pill {
+  max-width: 14em;
+  overflow: hidden;
+  border-radius: var(--codebot-radius-pill);
+  background: var(--codebot-bg-control-hover);
+  padding: 0 var(--codebot-space-2);
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  font-weight: var(--codebot-weight-medium);
+  line-height: var(--codebot-leading-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.background-activity-pill[data-failed] {
+  background: var(--codebot-danger-soft);
+  color: var(--codebot-danger-text);
+}
+
+.background-activity-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--codebot-space-1) var(--codebot-space-3);
+  margin: 0;
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+}
+
+.background-activity-fact {
+  display: flex;
+  min-width: 0;
+  gap: var(--codebot-space-1);
+}
+
+.background-activity-fact dt {
+  color: var(--codebot-text-muted);
+}
+
+.background-activity-fact dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--codebot-text-primary);
+  font-weight: var(--codebot-weight-medium);
+}
+
+.background-activity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--codebot-space-2);
+}
+
+.background-activity-transcript {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.background-activity-transcript-head {
+  flex: 0 0 auto;
+  padding: var(--codebot-space-1) var(--codebot-space-2);
+}
+
+.background-activity-transcript-body {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--codebot-space-2);
+  overflow: hidden auto;
+  padding: var(--codebot-space-1) var(--codebot-space-3) var(--codebot-space-3);
+  overscroll-behavior: contain;
+}
+
+.background-activity-transcript-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--codebot-space-2);
+}
+
+.background-activity-transcript-title .background-activity-row-title {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.background-activity-note-inline {
+  margin: 0;
+  border-radius: var(--codebot-radius-sm);
+  background: var(--codebot-bg-surface);
+  padding: var(--codebot-space-1-5) var(--codebot-space-2);
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .background-activity-fold > svg {
+    transition: none;
+  }
+}
+
+.background-activity-actions .ui-button,
+.background-activity-transcript-head .ui-button {
+  height: auto;
+  min-height: var(--codebot-control-sm, 28px);
+  padding-block: var(--codebot-space-1);
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+  white-space: normal;
+}
+
+.background-activity-actions .background-activity-stop {
+  color: var(--codebot-danger-text);
+}

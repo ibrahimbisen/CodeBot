@@ -26,6 +26,8 @@ export interface AgentsPort {
     | "getRuntimeSnapshot"
     | "listPendingPrompts"
     | "readConversationPage"
+    | "readSubagentTranscript"
+    | "stopSubagents"
     | "setAgentHidden"
     | "setAgentNotificationLevel"
     | "setAvatar"

@@ -345,6 +345,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -1266,6 +1267,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -2209,6 +2211,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -3159,6 +3162,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -4109,6 +4113,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -5038,6 +5043,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -6068,6 +6074,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -7132,6 +7139,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -8353,6 +8361,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -8992,6 +9001,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {
@@ -9948,6 +9958,7 @@
               "type": "control_request",
               "request": {
                 "subtype": "initialize",
+                "forwardNestedSubagentToolCalls": true,
                 "sdkMcpServers": ["codebot", "codebot_browser"],
                 "sdkMcpServerManifests": {
                   "codebot": {

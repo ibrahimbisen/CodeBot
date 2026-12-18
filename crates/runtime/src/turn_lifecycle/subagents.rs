@@ -24,6 +24,7 @@ const SUBAGENT_LIMIT: usize = 24;
 const SUBAGENT_STEP_LIMIT: usize = 40;
 const SUBAGENT_TITLE_LIMIT: usize = 300;
 const AGENT_TYPE_LIMIT: usize = 80;
+const MODEL_LIMIT: usize = 80;
 const PROMPT_LIMIT: usize = 2_000;
 const STEP_TEXT_LIMIT: usize = 500;
 const ERROR_LIMIT: usize = 500;
@@ -148,6 +149,8 @@ fn is_subagent(value: &Value) -> bool {
         && nullable_bounded(value.get("error"), ERROR_LIMIT)
         && value.get("background").is_none_or(|b| b == &json!(true))
         && value.get("taskId").is_none_or(|t| is_identifier(Some(t)))
+        && value.get("parentId").is_none_or(|t| is_identifier(Some(t)))
+        && value.get("model").is_none_or(|m| bounded(Some(m), MODEL_LIMIT))
 }
 
 /// `isConversationSubagents(value)`.
@@ -209,6 +212,12 @@ pub fn clamp_conversation_subagents(subagents: &[Value]) -> Option<Vec<Value>> {
         }
         if is_identifier(subagent.get("taskId")) {
             out.insert("taskId".into(), subagent["taskId"].clone());
+        }
+        if is_identifier(subagent.get("parentId")) && subagent.get("parentId") != subagent.get("id") {
+            out.insert("parentId".into(), subagent["parentId"].clone());
+        }
+        if let Value::String(model) = nullable_text(subagent.get("model"), MODEL_LIMIT, true) {
+            out.insert("model".into(), json!(model));
         }
         result.push(Value::Object(out));
     }
@@ -537,5 +546,20 @@ mod tests {
         assert_eq!(list[0]["title"], json!("Look"));
         let ended = end_codex_child(&list, "c1", Some("failed"), "later").unwrap();
         assert_eq!(ended[0]["status"], json!("failed"));
+    }
+
+    #[test]
+    fn a_helper_keeps_its_parent_and_model_and_a_card_without_them_stays_as_it_was() {
+        let card = |id: &str, extra: Value| {
+            let mut card = json!({ "id": id, "title": "T", "agentType": null, "prompt": null, "status": "running", "startedAt": "t", "endedAt": null, "steps": [], "error": null });
+            card.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            card
+        };
+        let list = vec![card("a", json!({})), card("b", json!({ "parentId": "a", "model": "claude-haiku-5-5" })), card("c", json!({ "parentId": "c" }))];
+        assert!(is_conversation_subagents(Some(&Value::Array(list.clone()))));
+        let clamped = clamp_conversation_subagents(&list).unwrap();
+        assert_eq!(clamped[0].get("parentId"), None);
+        assert_eq!((clamped[1]["parentId"].clone(), clamped[1]["model"].clone()), (json!("a"), json!("claude-haiku-5-5")));
+        assert_eq!(clamped[2].get("parentId"), None, "a card is not its own parent");
     }
 }

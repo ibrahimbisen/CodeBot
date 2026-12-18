@@ -318,6 +318,7 @@ import type {
 } from "./ipc-claude-settings";
 import type { ClaudeUserSetupSetting } from "./ipc-claude-user-setup";
 import type { CloudSyncConnectInput, CloudSyncStatus } from "./ipc-cloud-sync";
+import type { ReadSubagentTranscriptInput, StopSubagentsInput, SubagentTranscript } from "./ipc-conversation-subagents";
 import type {
   CancelMessageLinkInput,
   ConversationFileSearchPage,
@@ -1856,6 +1857,10 @@ export const IPC_ENDPOINTS = {
     updateQueuedMessage: scopedRequest<UpdateQueuedMessageInput, void>()("agent:update-queued-message"),
     reorderQueue: scopedRequest<ReorderQueueInput, void>()("agent:reorder-queue"),
     interrupt: scopedRequest<InterruptTurnInput, void>()("agent:interrupt"),
+    stopSubagents: scopedRequest<StopSubagentsInput, void>()("agent:stop-subagents"),
+    readSubagentTranscript: scopedRequest<ReadSubagentTranscriptInput, SubagentTranscript>()(
+      "agent:read-subagent-transcript",
+    ),
     clearContext: scopedRequest<string, void>()("agent:clear-context"),
     deleteHistory: scopedRequest<string, void>()("agent:delete-history"),
     compactContext: scopedRequest<string, void>()("agent:compact-context"),

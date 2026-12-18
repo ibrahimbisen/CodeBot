@@ -45,6 +45,7 @@ import {
   isSidebarLayoutSnapshot,
   isSidebarPinsSnapshot,
   isSidebarPlacementsSnapshot,
+  isSubagentTranscript,
   MAX_PROVIDER_ACCOUNTS,
   type ProviderApiKeyState,
   type ProviderCodeLoginStart,
@@ -267,3 +268,5 @@ export function decodeAgentNotificationLevelsFromMain(value: unknown): AgentNoti
 }
 export const decodeGitTextDraft = guardedDecoder(isGitTextDraft, "git text draft");
 export const decodeAgentGoal = guardedDecoder(isAgentGoalOrNull, "agent goal");
+
+export const decodeSubagentTranscript = guardedDecoder(isSubagentTranscript, "subagent transcript");

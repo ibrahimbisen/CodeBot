@@ -20,6 +20,7 @@ import { createVerticalDragPreview } from "../../components/createVerticalDragPr
 import { useText } from "../../text";
 import { type ServerActionCallbacks, ServerActionItems, serverMuteDescription } from "./ServerActionItems";
 import { type ServerLayoutChoice, ServerLayoutSubmenu } from "./ServerLayoutSubmenu";
+import { createServerUnreachable } from "./server-reachability";
 
 const SERVER_RAIL_TOOLTIP_OPEN_DELAY = 150;
 
@@ -34,10 +35,15 @@ const SERVER_STATE_LABELS = {
 export function serverStatusLabels(
   server: Pick<ServerSummary, "notificationsMuted" | "state">,
   t: AppTranslate,
+  unreachable = false,
 ): string[] {
   return [
     ...(server.notificationsMuted ? [t("server.rail.notificationsMuted")] : []),
-    ...(server.state === "online" ? [] : [t(SERVER_STATE_LABELS[server.state])]),
+    ...(unreachable
+      ? [t("server.state.unreachable")]
+      : server.state === "online"
+        ? []
+        : [t(SERVER_STATE_LABELS[server.state])]),
   ];
 }
 
@@ -45,9 +51,12 @@ export function serverStatusLabels(
 export function serverPlaceLabel(
   server: Pick<ServerSummary, "kind" | "state" | "thisComputer">,
   t: AppTranslate,
+  unreachable = false,
 ): string {
   if (server.kind === "local" || server.thisComputer) return t("server.place.thisComputer");
-  return t("server.place.otherComputer", { state: t(SERVER_STATE_LABELS[server.state]) });
+  return t("server.place.otherComputer", {
+    state: t(unreachable ? "server.state.unreachable" : SERVER_STATE_LABELS[server.state]),
+  });
 }
 
 export function addServerLabel(props: {
@@ -595,13 +604,14 @@ function ServerRailButton(
   const { t, format } = useText();
   const [overlay, setOverlay] = createStore({ tooltipOpen: false, menuOpen: false });
   let trigger: HTMLElement | null = null;
+  const unreachable = createServerUnreachable(() => props.server);
   const guestName = () => props.guestChatName?.(props.server) ?? null;
   const buttonLabel = () =>
     [
       guestName() === null
         ? t("server.rail.buttonLabel", { name: props.server.name })
         : t("guest-chat.rail.button", { name: guestName() ?? "" }),
-      ...serverStatusLabels(props.server, t),
+      ...serverStatusLabels(props.server, t, unreachable()),
     ].join(", ");
   const muteDescription = () => serverMuteDescription(props.server, t, format);
   return (
@@ -633,6 +643,7 @@ function ServerRailButton(
             class={buttonVariants({ variant: "ghost", class: "server-rail-button" })}
             aria-label={buttonLabel()}
             aria-pressed={props.server.active ? "true" : "false"}
+            data-unreachable={unreachable() ? "" : undefined}
             aria-keyshortcuts={props.onMove ? "Shift+F10 Alt+ArrowUp Alt+ArrowDown" : "Shift+F10"}
             data-cuelume-navigate=""
             onClick={() => props.onSelect(props.server.id)}
@@ -715,7 +726,7 @@ function ServerRailButton(
       <Tooltip.Portal>
         <Tooltip.Content class="server-rail-tooltip">
           {guestName() ?? props.server.name}
-          {guestName() === null ? ` · ${serverPlaceLabel(props.server, t)}` : ""}
+          {guestName() === null ? ` · ${serverPlaceLabel(props.server, t, unreachable())}` : ""}
           {props.server.notificationsMuted ? ` · ${muteDescription()}` : ""}
         </Tooltip.Content>
       </Tooltip.Portal>

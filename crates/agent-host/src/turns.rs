@@ -1123,6 +1123,18 @@ impl TurnRoute {
         if any { children } else { Vec::new() }
     }
 
+    /// The turn that a Codex subagent runs now, and the client that runs it. None when the child of this agent does not work.
+    pub fn codex_child_turn(&self, host: &Arc<AgentHost>, agent_id: &str, child_thread_id: &str) -> Option<(String, SharedClient)> {
+        let state = self.state();
+        let parent = state.probe.codex_children.get(child_thread_id)?;
+        if parent.get("agentId").and_then(Value::as_str) != Some(agent_id) {
+            return None;
+        }
+        let child = state.probe.codex_child_turns.get(child_thread_id)?;
+        let client = child.get("clientId").and_then(Value::as_str).and_then(|id| host.ports().client_of_id(id))?;
+        Some((child.get("turnId").and_then(Value::as_str)?.to_string(), client))
+    }
+
     /// `codexSubagentParent(childThreadId)`: `{agentId, threadId, turnId}`.
     pub fn codex_subagent_parent(&self, child_thread_id: &str) -> Option<Value> {
         self.state().probe.codex_children.get(child_thread_id).cloned()

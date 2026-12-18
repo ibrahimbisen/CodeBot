@@ -49,7 +49,7 @@ fn in_background(subagent: &Value) -> bool {
     subagent.get("background") == Some(&json!(true))
 }
 
-fn tool_step(name: &str, input: &Value) -> (&'static str, String) {
+pub(crate) fn tool_step(name: &str, input: &Value) -> (&'static str, String) {
     let field = |key: &str| text(input, key).unwrap_or_default().to_string();
     let either = |first: &str, second: &str| {
         let value = field(first);
@@ -88,6 +88,13 @@ fn reopen(subagent: &mut Value, now: &str) {
 }
 
 impl SubagentCards {
+    /// True when a card of this task is here: running, or finished in one of the last turns.
+    pub(crate) fn has_task(&self, task_id: &str) -> bool {
+        let running = self.turns.iter().flat_map(|(_, turn)| turn.subagents.iter());
+        let finished = self.finished.iter().flat_map(|(_, subagents)| subagents.iter());
+        running.chain(finished).any(|subagent| text(subagent, "taskId") == Some(task_id))
+    }
+
     fn turn_at(&self, turn_id: &str) -> Option<usize> {
         self.turns.iter().position(|(id, _)| id == turn_id)
     }
@@ -154,6 +161,64 @@ impl SubagentCards {
         if !SUBAGENT_TOOLS.contains(&name) || self.turn_of.contains_key(id) {
             return None;
         }
+        let subagent = Self::new_card(id, input, now);
+        self.start(turn_id, subagent)
+    }
+
+    /// A subagent message: its steps go on its card. A call of the Agent tool in it starts a card under it (`parentId`),
+    /// to any depth. The model of the message is the model of the card.
+    pub(crate) fn fold_message(&mut self, parent: &str, message_id: &str, message: &Value, now: &str) -> Option<SubagentChange> {
+        let blocks = message.get("content").and_then(Value::as_array)?;
+        let turn_id = self.turn_of.get(parent).cloned()?;
+        let model = text(message, "model").filter(|model| !model.is_empty() && !model.starts_with('<')).map(str::to_string);
+        let subagent = self.subagent_for(Some(parent))?;
+        let mut changed = false;
+        if let Some(model) = model
+            && text(subagent, "model") != Some(model.as_str())
+        {
+            subagent["model"] = json!(model);
+            changed = true;
+        }
+        let mut nested: Vec<(String, Value)> = Vec::new();
+        for (index, block) in blocks.iter().enumerate().filter(|(_, block)| block.is_object()) {
+            let id = format!("{message_id}:{index}");
+            let step = match text(block, "type") {
+                Some("thinking") => text(block, "thinking").map(|thinking| (id, "thinking", thinking.to_string())),
+                Some("text") => text(block, "text").map(|text| (id, "text", text.to_string())),
+                Some("tool_use") if text(block, "name").is_some_and(|name| SUBAGENT_TOOLS.contains(&name)) => {
+                    if let Some(call) = text(block, "id") {
+                        nested.push((call.to_string(), block.get("input").cloned().unwrap_or(Value::Null)));
+                    }
+                    None
+                }
+                Some("tool_use") => text(block, "name").map(|name| {
+                    let (kind, step) = tool_step(name, block.get("input").unwrap_or(&Value::Null));
+                    (text(block, "id").map_or(id, str::to_string), kind, step)
+                }),
+                _ => None,
+            };
+            if let Some((id, kind, step)) = step
+                && push_subagent_step(subagent, &id, kind, &step)
+            {
+                changed = true;
+            }
+        }
+        let mut started = false;
+        for (call, input) in nested {
+            if self.turn_of.contains_key(&call) {
+                continue;
+            }
+            let Some(at) = self.turn_at(&turn_id) else { continue };
+            let mut card = Self::new_card(&call, &input, now);
+            card["parentId"] = json!(parent);
+            self.turns[at].1.subagents.push(card);
+            self.turn_of.insert(call, turn_id.clone());
+            started = true;
+        }
+        if changed || started { self.change_of(parent) } else { None }
+    }
+
+    fn new_card(id: &str, input: &Value, now: &str) -> Value {
         let agent_type = text(input, "subagent_type").map(str::to_string);
         let title = text(input, "description").map(str::to_string).or_else(|| agent_type.clone()).unwrap_or_default();
         let mut subagent = json!({
@@ -170,31 +235,7 @@ impl SubagentCards {
         if input.get("run_in_background") == Some(&json!(true)) {
             subagent["background"] = json!(true);
         }
-        self.start(turn_id, subagent)
-    }
-
-    pub(crate) fn fold_message(&mut self, parent: &str, message_id: &str, message: &Value) -> Option<SubagentChange> {
-        let blocks = message.get("content").and_then(Value::as_array)?;
-        let subagent = self.subagent_for(Some(parent))?;
-        let mut changed = false;
-        for (index, block) in blocks.iter().enumerate().filter(|(_, block)| block.is_object()) {
-            let id = format!("{message_id}:{index}");
-            let step = match text(block, "type") {
-                Some("thinking") => text(block, "thinking").map(|thinking| (id, "thinking", thinking.to_string())),
-                Some("text") => text(block, "text").map(|text| (id, "text", text.to_string())),
-                Some("tool_use") => text(block, "name").map(|name| {
-                    let (kind, step) = tool_step(name, block.get("input").unwrap_or(&Value::Null));
-                    (text(block, "id").map_or(id, str::to_string), kind, step)
-                }),
-                _ => None,
-            };
-            if let Some((id, kind, step)) = step
-                && push_subagent_step(subagent, &id, kind, &step)
-            {
-                changed = true;
-            }
-        }
-        if changed { self.change_of(parent) } else { None }
+        subagent
     }
 
     pub(crate) fn fold_result(
@@ -441,7 +482,7 @@ mod tests {
         assert!(cards.fold_result("call-1", Some(&json!({ "status": "async_launched" })), false, "", "t1").is_none());
         assert!(cards.end_turn("turn-1", "t1").is_none(), "a background subagent does not stop with its turn");
         let step = json!({ "content": [{ "type": "tool_use", "id": "use-1", "name": "Read", "input": { "file_path": "/tmp/log" } }] });
-        assert_eq!(cards.fold_message("call-1", "m1", &step).map(|change| running(&change)), Some(1));
+        assert_eq!(cards.fold_message("call-1", "m1", &step, "t1").map(|change| running(&change)), Some(1));
         let done = json!({ "type": "system", "subtype": "task_notification", "task_id": "task-1", "status": "completed", "summary": "Done" });
         let ended = cards.fold_task(&done, "t2", None).expect("the end");
         assert_eq!((running(&ended), text(&ended.subagents[0], "status")), (0, Some("completed")));

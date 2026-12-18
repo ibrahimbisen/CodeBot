@@ -59,6 +59,7 @@ import {
   type ReadAgentTaskPageInput,
   type ReadConversationPageInput,
   type ReadPendingApprovalInput,
+  type ReadSubagentTranscriptInput,
   type RenameAgentTaskInput,
   type ReorderQueueInput,
   type RespondToApprovalInput,
@@ -83,6 +84,7 @@ import {
   type SidebarLayoutAction,
   type StartAgentTaskInput,
   type SteerQueuedMessageInput,
+  type StopSubagentsInput,
   type TestChannelRoutineInput,
   type TestRoutineInput,
   type UpdateAgentInput,
@@ -1098,6 +1100,21 @@ export function parseInterrupt(value: unknown): InterruptTurnInput {
     agentId: requireString(value.agentId, "agentId"),
     turnId: requireString(value.turnId, "turnId"),
   };
+}
+
+export function parseStopSubagents(value: unknown): StopSubagentsInput {
+  if (!isObject(value) || !Array.isArray(value.taskIds) || value.taskIds.length === 0 || value.taskIds.length > 24) {
+    throw new Error("Invalid subagent stop request.");
+  }
+  return {
+    agentId: requireString(value.agentId, "agentId"),
+    taskIds: value.taskIds.map((id) => requireString(id, "taskIds")),
+  };
+}
+
+export function parseReadSubagentTranscript(value: unknown): ReadSubagentTranscriptInput {
+  if (!isObject(value)) throw new Error("Invalid subagent transcript request.");
+  return { agentId: requireString(value.agentId, "agentId"), taskId: requireString(value.taskId, "taskId") };
 }
 
 export function parsePromptResponse(value: unknown): RespondToPromptInput {
