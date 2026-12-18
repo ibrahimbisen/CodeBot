@@ -3,15 +3,20 @@
 # CI jobs `build-velm-macos` and `build-macos-tauri` of .github/workflows/release.yml do, then packages with
 # scripts/package-tauri-mac.ts (the same script as CI).
 #
-#   scripts/release/mac-local.sh --dry-run --version 0.80.9999 [--commit <sha>]
-#       Build and check only. Files go to $OBC/build/out/<version>/. Nothing is uploaded.
-#   scripts/release/mac-local.sh --publish v0.80.123 [--commit <sha>] [--no-wait-timeout]
-#       Build (or reuse the checked files of the same commit), upload the Mac files to the draft release of that tag,
-#       then publish it and set it as Latest at once. It does not wait for the Windows or Linux files: the Windows CI
-#       job adds its installer and its tauri-latest.json entry to the published release later. The version is the tag
-#       without "v". tauri-latest.json is merged, not replaced (scripts/release/tauri-feed.ts): the Windows CI job adds
-#       its windows-x86_64 entry the same way, so the build that uploads second keeps both entries.
-#       The commit defaults to the commit the draft release points to.
+#   scripts/release/mac-local.sh --publish [--push] [--commit <sha>]
+#       The whole release in one command: pick the next version, build, sign, check, make the GitHub release with the
+#       Mac files, set it as Latest and wait until the update feed answers with it. The commit (default: HEAD) must be
+#       on main of the remote `codebot`; --push puts it there (fast-forward only) after the checks pass.
+#       Windows and Linux get no new files: latest.yml and latest-linux.yml of the last release that had them are
+#       carried forward (scripts/release/tauri-feed.ts), so those apps see no update instead of an error.
+#   scripts/release/mac-local.sh --dry-run [--version 0.80.9999] [--commit <sha>]
+#       Build and check only. Files go to $OBC/build/out/<version>/. Nothing is uploaded. A --publish of the same
+#       commit, version and settings then uses these files.
+#   scripts/release/mac-local.sh --publish v0.80.123 [--commit <sha>]
+#       Add the Mac files to a draft release that GitHub made (release.yml started by hand, with the repository variable
+#       CODEBOT_MAC_BUILD=local), then publish it. tauri-latest.json is merged, not replaced, so the Windows job can add
+#       its entry before or after.
+#   --full-optimize   Use the slower compiler settings of Cargo.toml (smaller app, slower build). See "Compiler settings".
 #   scripts/release/mac-local.sh --clean [--all]
 #       Delete the worktrees, the cargo target dirs and the temp files in $OBC/build. --all also deletes build/out.
 #
@@ -20,14 +25,14 @@
 # dead process is removed automatically. MAC_LOCAL_LOCK_TEST=<seconds> only takes the lock, sleeps and exits (test).
 #
 # The DMG (CodeBot-<version>-arm64.dmg) is made from the signed app with hdiutil and signed with the same identity.
-# Everything lives in $OBC (default ~/OBC-Finish). To remove it all: scripts/release/mac-local.sh --clean --all
+# Everything lives in $OBC (default ~/OBC-Dev/release). To remove it all: scripts/release/mac-local.sh --clean --all
 # Signing: Developer ID Application, by SHA-1 identity (two certificates share the name). Signed only, not notarized
 # (same as CI today). The updater key is read from ~/.tauri here and goes only to the environment of `tauri build`.
 # This script never turns on `set -x` and never prints the key or its password.
 set -euo pipefail
 set +x
 
-OBC="${OBC:-$HOME/OBC-Finish}"
+OBC="${OBC:-$HOME/OBC-Dev/release}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REPOSITORY="ibrahimbisen/CodeBot"
 REMOTE="codebot"
@@ -42,15 +47,19 @@ JOBS="${CODEBOT_BUILD_JOBS:-8}"            # 12 cores: leave 4 free
 BUILD="$OBC/build"
 APP_SRC="$BUILD/src/app"
 VELM_SRC="$BUILD/src/velm"
+VELM_CACHE="$BUILD/velm-cache"
+VELM_URL="https://github.com/ibrahimbisen/Velm.git"
 TARGET="$BUILD/target"
 WORK="$BUILD/tmp"
 
-mode=""; version=""; commit=""; tag=""; clean_all=0
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+mode=""; version=""; commit=""; tag=""; clean_all=0; push=0; new_release=0; full_optimize=0
+usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) mode=dry ;;
-    --publish) mode=publish; tag="${2:-}"; shift ;;
+    --publish) mode=publish; case "${2:-}" in v*) tag="$2"; shift ;; esac ;;
+    --push) push=1 ;;
+    --full-optimize) full_optimize=1 ;;
     --clean) mode=clean ;;
     --all) clean_all=1 ;;
     --version) version="${2:-}"; shift ;;
@@ -138,7 +147,7 @@ if [ "$mode" = clean ]; then
     git -C "${pair%%:*}" worktree remove --force "${pair#*:}" 2>/dev/null || true
     git -C "${pair%%:*}" worktree prune
   done
-  rm -rf "$BUILD/src" "$TARGET" "$WORK"
+  rm -rf "$BUILD/src" "$TARGET" "$WORK" "$VELM_CACHE"
   if [ "$clean_all" = 1 ]; then rm -rf "$BUILD/out"; fi
   rmdir "$BUILD" 2>/dev/null || true
   echo "Cleaned $BUILD (all=$clean_all)."
@@ -147,16 +156,50 @@ fi
 
 # ---- input checks ---------------------------------------------------------------------------------------------
 case "$OBC" in "$HOME"/*) ;; *) die "OBC must be under \$HOME." ;; esac
-if [ "$mode" = publish ]; then
+command -v gh >/dev/null || die "gh is not installed."
+# The next version: major.minor of package.json and one more than the highest build number of any release, draft or tag.
+next_version() { # <commit>
+  local base highest releases tags
+  base="$(git -C "$REPO_ROOT" show "$1:package.json" | jq -r .version | cut -d. -f1,2)"
+  releases="$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" --jq '.[].tag_name')" || return 1
+  tags="$(git -C "$REPO_ROOT" ls-remote --tags "$REMOTE" | sed 's|.*refs/tags/||')" || return 1
+  highest="$(printf '%s\n' "$releases" "$tags" \
+    | sed -nE 's/^v[0-9]+\.[0-9]+\.([0-9]+)$/\1/p' | sort -n | tail -n 1)"
+  [ -n "$highest" ] || return 1
+  echo "$base.$((highest + 1))"
+}
+if [ "$mode" = publish ] && [ -z "$tag" ]; then
+  new_release=1
+  [ -z "$version" ] || die "--publish picks the version itself. Leave out --version."
+  commit="$(git -C "$REPO_ROOT" rev-parse "${commit:-HEAD}^{commit}")" || die "Unknown commit."
+  git -C "$REPO_ROOT" fetch -q "$REMOTE" main || die "Cannot fetch main of $REMOTE."
+  remote_main="$(git -C "$REPO_ROOT" rev-parse FETCH_HEAD)"
+  if git -C "$REPO_ROOT" merge-base --is-ancestor "$commit" "$remote_main"; then push=0
+  elif [ "$push" = 0 ]; then die "Commit $commit is not on main of $REMOTE. Add --push to put it there."
+  elif ! git -C "$REPO_ROOT" merge-base --is-ancestor "$remote_main" "$commit"; then
+    die "main of $REMOTE has commits that $commit lacks. Merge them first."
+  fi
+  # A GitHub build of the same push would publish a second release.
+  if git -C "$REPO_ROOT" show "$commit:.github/workflows/release.yml" | sed -n '/^on:/,/^permissions:/p' | grep -q '^  push:'; then
+    die "release.yml of $commit still starts a GitHub release on each push to main."
+  fi
+  # A GitHub release run that ends later would make its older version Latest again.
+  running="$(gh run list --repo "$REPOSITORY" --workflow release.yml --limit 20 --json status --jq '[.[]|select(.status!="completed")]|length')" \
+    || die "Cannot read the GitHub runs."
+  [ "$running" = 0 ] || die "A GitHub Release run is not finished. Wait for it or cancel it, then run again."
+elif [ "$mode" = publish ]; then
   case "$tag" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--publish needs a tag like v0.80.123." ;; esac
   [ -z "$version" ] || [ "$version" = "${tag#v}" ] || die "--version and --publish tag disagree."
   version="${tag#v}"
-  command -v gh >/dev/null || die "gh is not installed."
   is_draft="$(gh release view "$tag" --repo "$REPOSITORY" --json isDraft --jq .isDraft)" || die "No release $tag."
   [ "$is_draft" = true ] || die "Release $tag is not a draft."
   if [ -z "$commit" ]; then commit="$(gh release view "$tag" --repo "$REPOSITORY" --json targetCommitish --jq .targetCommitish)"; fi
 fi
-[ -n "$version" ] || die "--version is needed (for example 0.80.9999)."
+if [ -z "$version" ]; then
+  version="$(next_version "${commit:-HEAD}")" || die "Cannot find the next version."
+fi
+[ "$new_release" = 0 ] || tag="v$version"
+echo "Version $version"
 printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[1-9][0-9]{0,8}$' || die "Version $version is not major.minor.build."
 build_number="${version##*.}"
 [ -n "$commit" ] || commit="$(git -C "$REPO_ROOT" rev-parse HEAD)"
@@ -167,6 +210,7 @@ commit="$(git -C "$REPO_ROOT" rev-parse "$commit^{commit}")"
 velm_ref="${VELM_REF:-$VELM_DEFAULT_REF}"
 printf '%s' "$velm_ref" | grep -Eq '^[0-9a-f]{40}$' || die "VELM_REF must be a full 40-character commit SHA."
 
+mkdir -p "$OBC"
 free_gb="$(df -g "$OBC" | awk 'NR==2{print $4}')"
 [ "${free_gb:-100}" -ge 25 ] || die "Only ${free_gb} GB free; refusing to build."
 for f in "$KEY_FILE" "$PUBKEY_FILE"; do [ -r "$f" ] || die "Missing $f."; done
@@ -179,7 +223,8 @@ OUT="$BUILD/out/$version"
 mkdir -p "$BUILD" "$WORK"
 
 # ---- environment: every cache and temp file stays in $OBC -------------------------------------------------------
-. "$OBC/tools/env.sh"
+if [ -f "$OBC/tools/env.sh" ]; then . "$OBC/tools/env.sh"; fi
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 export CARGO_BUILD_JOBS="$JOBS"
 export TMPDIR="$WORK"
 export PATH="$HOME/.cargo/bin:$HOME/.bun/bin:$HOME/.nvm/versions/node/v24.22.2/bin:$CARGO_HOME/bin:$PATH"
@@ -196,10 +241,24 @@ echo "Toolchain: DEVELOPER_DIR=${DEVELOPER_DIR:-<xcode-select>} linker=$TOOLCHAI
 mkdir -p "$TARGET"
 if [ "$(cat "$TARGET/.toolchain" 2>/dev/null || true)" != "$TOOLCHAIN" ]; then
   echo "Toolchain changed: clearing $TARGET"
-  rm -rf "$TARGET/app" "$TARGET/velm"
+  rm -rf "$TARGET/app-fast" "$TARGET/app-full" "$TARGET/velm"
   printf '%s\n' "$TOOLCHAIN" > "$TARGET/.toolchain"
 fi
 NICE=(nice -n 10)
+# ---- Compiler settings ------------------------------------------------------------------------------------------
+# Fast (default): our own crates compile in parts (incremental, no link-time optimization), so a release after a small
+# fix recompiles only what changed. Other people's crates rarely change and keep codegen-units 1. Measured on an Apple
+# M6 (12 cores, 8 jobs): this step takes 14 to 18 s after a small change (2 min after a change in 25 crates) instead of
+# 6 min; the program is 160 MB instead of 139 MB and the update download 126 MB instead of 122 MB. How much slower the
+# program runs is not measured. --full-optimize uses Cargo.toml as it is (thin LTO, 1 codegen unit), in its own target dir.
+CARGO_ARGS=(); PROFILE_ENV=()
+if [ "$full_optimize" = 1 ]; then
+  SETTINGS=full; APP_TARGET="$TARGET/app-full"
+else
+  SETTINGS=fast; APP_TARGET="$TARGET/app-fast"
+  PROFILE_ENV=(CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 CARGO_PROFILE_RELEASE_INCREMENTAL=true)
+  CARGO_ARGS=(-- --config 'profile.release.package."*".codegen-units=1')
+fi
 
 # ---- step timing ------------------------------------------------------------------------------------------------
 TIMINGS=()
@@ -224,7 +283,8 @@ T0="$(date +%s)"
 
 # ---- build (skipped in publish mode when the same commit was already built and checked) -------------------------------
 MARK="$OUT/.checked"
-if [ "$mode" = publish ] && [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$commit" ]; then
+BUILD_KEY="$commit $velm_ref $SETTINGS"
+if [ "$mode" = publish ] && [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$BUILD_KEY" ]; then
   echo "Reusing the checked files in $OUT (commit $commit)."
 else
   rm -rf "$OUT"; mkdir -p "$OUT"
@@ -255,14 +315,22 @@ else
       git -C "$repo" worktree add --detach "$dir" "$sha" >/dev/null
     fi
   }
-  git -C "$OBC/velm" cat-file -e "$velm_ref^{commit}" 2>/dev/null || git -C "$OBC/velm" fetch origin "$velm_ref"
+  # Velm is built only when its commit or the toolchain changes; the finished files stay in $VELM_CACHE.
+  velm_dir="$VELM_CACHE/$velm_ref"
+  velm_key="$RUSTUP_TOOLCHAIN $TOOLCHAIN"
+  velm_cached=0
+  [ "$(cat "$velm_dir/.complete" 2>/dev/null || true)" = "$velm_key" ] && velm_cached=1
+  if [ "$velm_cached" = 0 ]; then
+    [ -e "$OBC/velm/.git" ] || git clone -q "$VELM_URL" "$OBC/velm"
+    git -C "$OBC/velm" cat-file -e "$velm_ref^{commit}" 2>/dev/null || git -C "$OBC/velm" fetch origin "$velm_ref"
+    prepare_worktree "$OBC/velm" "$VELM_SRC" "$velm_ref"
+  fi
   prepare_worktree "$REPO_ROOT" "$APP_SRC" "$commit"
-  prepare_worktree "$OBC/velm" "$VELM_SRC" "$velm_ref"
   [ "$(git -C "$APP_SRC" rev-parse HEAD)" = "$commit" ] || die "App worktree is not at $commit."
   [ -z "$(git -C "$APP_SRC" status --porcelain)" ] || die "App worktree is not clean."
 
   step "Velm: web client and velmd"
-  (
+  if [ "$velm_cached" = 1 ]; then echo "Velm $velm_ref is built already."; else (
     cd "$VELM_SRC"
     rustup target add wasm32-unknown-unknown >/dev/null 2>&1 || true
     wasm_version="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/[",]/,""); print $3; exit}' Cargo.lock)"
@@ -273,10 +341,14 @@ else
     fi
     export CARGO_TARGET_DIR="$TARGET/velm"
     "${NICE[@]}" scripts/build-web.sh
-    "${NICE[@]}" cargo build --release -p velmd
-  )
-  VELMD="$TARGET/velm/release/velmd"
-  [ -x "$VELMD" ] && [ -f "$VELM_SRC/web/dist/index.html" ] || die "The Velm build is incomplete."
+    "${NICE[@]}" cargo build --release --locked -p velmd
+    rm -rf "$velm_dir"; mkdir -p "$velm_dir/web"
+    cp -R web/dist "$velm_dir/web/dist"
+    cp "$TARGET/velm/release/velmd" "$velm_dir/velmd"
+    printf '%s\n' "$velm_key" > "$velm_dir/.complete"
+  ); fi
+  VELMD="$velm_dir/velmd"
+  [ -x "$VELMD" ] && [ -f "$velm_dir/web/dist/index.html" ] || die "The Velm build is incomplete."
 
   step "bun install (tauri cli and app)"
   (
@@ -306,7 +378,7 @@ else
   step "Stage Velm, page of the shell"
   (
     cd "$APP_SRC"
-    bun scripts/stage-velm-web.ts --source "$VELM_SRC/web/dist" --require
+    bun scripts/stage-velm-web.ts --source "$velm_dir/web/dist" --require
     bun scripts/stage-rust-binaries.ts --profile release --velmd "$VELMD" --tauri
     # After the stage: Vite copies src/renderer/public (the staged /velm/ pages) into the page at build time. A page
     # built before the stage ships without Velm ("Velm does not respond", v0.80.56).
@@ -320,20 +392,34 @@ else
     cd "$APP_SRC/crates/tauri-shell"
     # Signed only: never set the Apple notarization variables.
     unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
-    jq -n --arg key "$(tr -d '\n' < "$PUBKEY_FILE")" '{plugins: {updater: {pubkey: $key}}}' > "$WORK/updater-key.json"
+    # The version is in this config on purpose: cargo does not watch package.json, so with a warm cache the app would
+    # keep the version of the last build inside and offer its own update for ever. A changed config rebuilds the shell.
+    jq -n --arg key "$(tr -d '\n' < "$PUBKEY_FILE")" --arg version "$version" '{version: $version, plugins: {updater: {pubkey: $key}}}' > "$WORK/updater-key.json"
     configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$WORK/updater-key.json" --config tauri.velm.conf.json --config tauri.cua-driver.mac.conf.json)
     if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
     # The secrets are read here and exist only in the environment of this one command.
     TAURI_SIGNING_PRIVATE_KEY="$(cat "$KEY_FILE")" \
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat "$PASSWORD_FILE")" \
     APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY" \
-    CARGO_TARGET_DIR="$TARGET/app" \
-      "${NICE[@]}" tauri build "${configs[@]}" --features updater --target aarch64-apple-darwin --bundles app
+    CARGO_TARGET_DIR="$APP_TARGET" \
+      "${NICE[@]}" env ${PROFILE_ENV[@]+"${PROFILE_ENV[@]}"} tauri build "${configs[@]}" --features updater \
+      --target aarch64-apple-darwin --bundles app ${CARGO_ARGS[@]+"${CARGO_ARGS[@]}"}
   )
-  BUNDLE="$TARGET/app/aarch64-apple-darwin/release/bundle/macos"
+  BUNDLE="$APP_TARGET/aarch64-apple-darwin/release/bundle/macos"
   APP="$BUNDLE/CodeBot.app"
 
-  step "Package (ZIP, latest-mac.yml, tauri-latest.json, archive, sig)"
+  step "Package (ZIP, feeds, DMG)"
+  DMG="$OUT/CodeBot-$version-arm64.dmg"
+  make_dmg() { # The DMG: drag to Applications, signed.
+    local stage="$WORK/dmg-stage"
+    rm -rf "$stage" && mkdir -p "$stage" && ditto "$APP" "$stage/CodeBot.app" && ln -s /Applications "$stage/Applications" \
+      && hdiutil create -quiet -volname "CodeBot" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$DMG" \
+      && rm -rf "$stage" \
+      && { codesign --force --sign "$SIGNING_IDENTITY" --timestamp "$DMG" || codesign --force --sign "$SIGNING_IDENTITY" --timestamp=none "$DMG"; }
+  }
+  make_dmg &
+  dmg_pid=$!
+  package_ok=1
   (
     cd "$APP_SRC"
     bun scripts/package-tauri-mac.ts \
@@ -342,17 +428,9 @@ else
       --version "$version" \
       --notes "CodeBot v$version" \
       --out "$OUT"
-  )
-
-  step "DMG (drag to Applications, signed)"
-  DMG="$OUT/CodeBot-$version-arm64.dmg"
-  stage="$WORK/dmg-stage"; rm -rf "$stage"; mkdir -p "$stage"
-  ditto "$APP" "$stage/CodeBot.app"
-  ln -s /Applications "$stage/Applications"
-  rm -f "$DMG"
-  hdiutil create -quiet -volname "CodeBot" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$DMG"
-  rm -rf "$stage"
-  codesign --force --sign "$SIGNING_IDENTITY" --timestamp "$DMG" || codesign --force --sign "$SIGNING_IDENTITY" --timestamp=none "$DMG"
+  ) || package_ok=0
+  wait "$dmg_pid" || die "The DMG was not made."
+  [ "$package_ok" = 1 ] || die "The update files were not made."
 
   step "Checks"
   fail=0
@@ -412,6 +490,10 @@ else
   [ "$v1" = "$version" ] && ok "CFBundleShortVersionString=$v1" || bad "CFBundleShortVersionString=$v1 (want $version)"
   [ "$v2" = "$version" ] && ok "CFBundleVersion=$v2" || bad "CFBundleVersion=$v2 (want $version)"
   exe="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+  # The program gets its version at compile time. The compiler can turn a short version text into number instructions, so
+  # a search in the program proves nothing; cargo's record of the last build of the shell names the config it used.
+  grep -qsF "\\\"version\\\":\\\"$version\\\"" "$APP_TARGET"/aarch64-apple-darwin/release/.fingerprint/codebot-tauri-shell-*/run-build-script-*.json \
+    && ok "the program was compiled as version $version" || bad "the program was compiled as another version (stale build cache)"
   grep -aq "The updater is on." "$exe" && ok "updater compiled in (\"The updater is on.\")" || bad "updater not compiled in"
   # The voice libraries must carry the app's team signature, and the app's own voice host must load them: the speech
   # detector of the bundled runtime then hears no speech in one second of silence (a load failure answers true).
@@ -438,8 +520,8 @@ else
     bad "update files"
   fi
   [ "$fail" = 0 ] || { report; die "Checks failed. Nothing was uploaded."; }
-  echo "$commit" > "$MARK"
-  { echo "version $version"; echo "commit $commit"; echo "velm $velm_ref"; report; } > "$OUT/BUILD-REPORT.txt"
+  echo "$BUILD_KEY" > "$MARK"
+  { echo "version $version"; echo "commit $commit"; echo "velm $velm_ref"; echo "compiler settings $SETTINGS"; report; } > "$OUT/BUILD-REPORT.txt"
 fi
 
 ls -la "$OUT"
@@ -458,6 +540,31 @@ files=("$OUT"/*.zip "$OUT"/latest-mac.yml "$OUT"/*.app.tar.gz "$OUT"/*.app.tar.g
 dmgs=("$OUT"/*.dmg)
 if [ "${#dmgs[@]}" -eq 1 ] && [ -f "${dmgs[0]}" ]; then files+=("${dmgs[0]}")
 else echo "WARNING: no DMG in $OUT (built before the DMG step existed); uploading without it." >&2; fi
+
+if [ "$new_release" = 1 ]; then
+  FEED=(bun "$APP_SRC/scripts/release/tauri-feed.ts")
+  carried="$WORK/carried"; rm -rf "$carried"
+  "${FEED[@]}" carry-manifests --out "$carried" --repository "$REPOSITORY" || die "Cannot carry the Windows and Linux files forward."
+  if [ "$push" = 1 ]; then git -C "$REPO_ROOT" push "$REMOTE" "$commit:refs/heads/main" || die "The push to main failed. Nothing is published."; fi
+  gh release create "$tag" "${files[@]}" "$OUT/tauri-latest.json" "$carried"/*.yml --repo "$REPOSITORY" --draft \
+    --target "$commit" --title "CodeBot $tag" --generate-notes
+  "${FEED[@]}" check --tag "$tag" --require darwin-aarch64 --repository "$REPOSITORY" || die "The draft $tag has no correct feed. It stays a draft."
+  step "Publish the release"
+  gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest
+  # What the installed apps read: the feed of the latest release.
+  live=""
+  for _ in $(seq 30); do
+    live="$(curl -fsSL "https://github.com/$REPOSITORY/releases/latest/download/tauri-latest.json" 2>/dev/null | jq -r .version 2>/dev/null || true)"
+    [ "$live" = "$version" ] && break
+    sleep 2
+  done
+  # Keep the files of the last 3 versions.
+  find "$BUILD/out" -mindepth 1 -maxdepth 1 -type d -print0 | xargs -0 ls -dt | tail -n +4 | while IFS= read -r old; do rm -rf "$old"; done
+  report
+  [ "$live" = "$version" ] || die "$tag is published, but the update feed still answers '$live'. Check it in a few minutes."
+  echo "Published $tag. Press Update in the app (Settings > Updates > Check for updates; the app looks by itself each hour)."
+  exit 0
+fi
 gh release upload "$tag" "${files[@]}" --repo "$REPOSITORY" --clobber
 # Merge the darwin-aarch64 entry into the release's tauri-latest.json; never replace the windows-x86_64 entry.
 FEED=(bun "$REPO_ROOT/scripts/release/tauri-feed.ts")
