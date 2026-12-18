@@ -387,6 +387,8 @@ fn it_treats_a_damaged_file_as_closed_and_does_not_write_it_on_a_chat_start() {
     assert_eq!(std::fs::read_to_string(&path).expect("read"), "{not json");
     store.set(SERVER, &input(0, vec![]), &world(), false).expect("saved");
     assert!(!store.damaged());
+    let copy = folder.path().join("codebot-project-shares-v1.json.damaged-0");
+    assert_eq!(std::fs::read_to_string(copy).expect("the copy"), "{not json");
 }
 
 #[test]
