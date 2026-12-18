@@ -49,6 +49,7 @@ export interface AgentLiveActivityProps {
   /** The working agents and the dev servers of the computers that `computers` does not list. */
   computersMoreAgents?: number;
   computersMoreServers?: number;
+  computersMoreSubagents?: number;
   /**
    * `true` when the phone shows more computers than this update has: the host pushes only its own computer while the
    * phone app is closed. The layout can say that the list is not complete.
@@ -384,6 +385,7 @@ export function liveActivityShorterProps(props: AgentLiveActivityProps): AgentLi
     computersMore: _more,
     computersMoreAgents: _ma,
     computersMoreServers: _ms,
+    computersMoreSubagents: _msub,
     computersPartial: _partial,
     ...noComputers
   } = props;

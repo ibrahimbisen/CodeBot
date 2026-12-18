@@ -562,7 +562,7 @@ pub fn view(presentation: &Value, input: &ViewInput<'_>) -> Option<Value> {
 pub fn shorter(props: &Value) -> Vec<Value> {
     let mut no_computers = props.clone();
     if let Some(map) = no_computers.as_object_mut() {
-        for key in ["computers", "computersMore", "computersMoreAgents", "computersMoreServers", "computersPartial"] {
+        for key in ["computers", "computersMore", "computersMoreAgents", "computersMoreServers", "computersMoreSubagents", "computersPartial"] {
             map.remove(key);
         }
     }

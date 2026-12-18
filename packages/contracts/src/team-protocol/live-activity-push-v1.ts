@@ -62,6 +62,8 @@ export interface LiveActivityComputer {
   agents: LiveActivityComputerAgent[];
   /** All working agents of this computer: `agentCount - agents.length` agents are not listed. */
   agentCount: number;
+  /** The running subagents of all working agents of this computer, the agents that are not listed included. */
+  subagentCount: number;
   servers: LiveActivityComputerServer[];
   /** All dev servers of this computer that are starting, running or failed. */
   serverCount: number;
@@ -137,6 +139,7 @@ const computer = fields({
   name: string(80),
   agents: list(computerAgent, 20),
   agentCount: count,
+  subagentCount: count,
   servers: list(computerServer, 20),
   serverCount: count,
 });

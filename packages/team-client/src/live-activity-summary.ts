@@ -84,6 +84,7 @@ export function liveActivitySummaryProps(
               computersMore: computers.more,
               computersMoreAgents: computers.moreAgents,
               computersMoreServers: computers.moreServers,
+              computersMoreSubagents: computers.moreSubagents,
             }
           : {}),
         ...(options.partial ? { computersPartial: true } : {}),
@@ -149,6 +150,7 @@ export function capLiveActivityComputers(computers: readonly LiveActivityCompute
   more: number;
   moreAgents: number;
   moreServers: number;
+  moreSubagents: number;
 } {
   const limits = LIVE_ACTIVITY_COMPUTER_LIMITS;
   const active = computers
@@ -174,6 +176,7 @@ export function capLiveActivityComputers(computers: readonly LiveActivityCompute
     more: hidden.length,
     moreAgents: hidden.reduce((sum, computer) => sum + computer.agentCount, 0),
     moreServers: hidden.reduce((sum, computer) => sum + computer.serverCount, 0),
+    moreSubagents: hidden.reduce((sum, computer) => sum + computer.subagentCount, 0),
   };
 }
 
@@ -218,6 +221,7 @@ export function liveActivityLocalComputer(server: LiveActivitySummaryServer): Li
       subagents: agent.subagents,
     })),
     agentCount: server.agents.length,
+    subagentCount: server.agents.reduce((sum, agent) => sum + agent.subagents, 0),
     servers: [],
     serverCount: 0,
   };

@@ -91,6 +91,7 @@ pub fn computer_of(id: &str, name: &str, agents: &[SummaryAgent], servers: &[Sum
             "subagents": agent.subagents,
         })).collect::<Vec<_>>(),
         "agentCount": agents.len(),
+        "subagentCount": agents.iter().map(|agent| agent.subagents).sum::<i64>(),
         "servers": servers.iter().take(COMPUTER_SERVERS).map(|server| json!({
             "name": server.name,
             "status": server.status,
@@ -255,6 +256,7 @@ mod tests {
         let computer = computer_of("host", "MacBook Pro", &agents, &servers);
         assert_eq!(computer["agents"].as_array().map(Vec::len), Some(5));
         assert_eq!(computer["agentCount"], 6);
+        assert_eq!(computer["subagentCount"], 0);
         assert_eq!(computer["servers"].as_array().map(Vec::len), Some(3));
         assert_eq!(computer["serverCount"], 7);
         assert_eq!(computer_of("host", "MacBook Pro", &[], &[]), Value::Null);
