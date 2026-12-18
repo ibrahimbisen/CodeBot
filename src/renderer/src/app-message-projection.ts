@@ -395,6 +395,7 @@ function chatActionMarker(
   hostedSiteEvent: ReturnType<typeof hostedSiteConversationEvent>,
 ): ChatActionMarkerModel | null {
   if (message.exchange) {
+    const markerThread = message.exchange.senderChat?.id ?? message.exchange.senderTaskId;
     const targetDeliveries = message.exchange.deliveries.map((delivery) => ({
       agentId: delivery.recipientAgentId,
       status: delivery.status,
@@ -413,7 +414,7 @@ function chatActionMarker(
       messageId: message.exchange.messageId,
       replyToMessageId: message.exchange.replyToMessageId,
       expectsReply: message.exchange.expectsReply !== false,
-      ...(message.exchange.senderTaskId === undefined ? {} : { senderTaskId: message.exchange.senderTaskId }),
+      ...(markerThread === undefined ? {} : { senderTaskId: markerThread }),
     };
   }
   if (isContextResetMarker(message)) return { kind: "context-reset", timestamp: message.createdAt };

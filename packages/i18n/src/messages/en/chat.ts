@@ -362,6 +362,7 @@ export const messages = defineMessages("chat", {
   "chat.video.unmute": "Unmute video",
   "chat.message.you": "You",
   "chat.message.agentFallback": "Agent",
+  "chat.message.fromOwnChat": '{agent}, from the chat "{title}"',
   "chat.message.memberFallback": "Team member",
   "chat.message.attachment": "Attachment",
   "chat.message.showFull": "Show full message",

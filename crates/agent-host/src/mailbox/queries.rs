@@ -1034,6 +1034,9 @@ impl MailboxStore {
                     if let Some(task) = message.get("senderTaskId").filter(|v| js_truthy(Some(v))) {
                         exchange.insert("senderTaskId".into(), task.clone());
                     }
+                    if let Some(chat) = message.get("senderChat").filter(|v| js_truthy(Some(v))) {
+                        exchange.insert("senderChat".into(), chat.clone());
+                    }
                     let list: Vec<Value> = deliveries
                         .iter()
                         .map(|other| {
