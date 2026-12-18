@@ -410,6 +410,7 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
             hue={props.value.avatarHue}
             color={props.value.avatarColor ?? null}
             motion="idle"
+            transition="cut"
           />
           <h1 aria-live="polite">{displayName()}</h1>
         </div>
@@ -512,6 +513,7 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
                       hue={props.value.avatarHue}
                       color={props.value.avatarColor ?? null}
                       motion="idle"
+                      transition="cut"
                       animationOffset={index() * 0.16}
                       eyeScale={FACE_CHOICE_EYE_SCALE}
                     />
