@@ -1,4 +1,4 @@
-import type { ConversationSubagent } from "@codebot/contracts/ipc";
+import { type ConversationSubagent, clampConversationSubagents, isConversationSubagents } from "@codebot/contracts/ipc";
 import {
   branchRuns,
   buildSubagentTree,
@@ -55,5 +55,16 @@ describe("subagentModelName", () => {
     expect(subagentModelName("claude-sonnet-5")).toBe("Sonnet 5");
     expect(subagentModelName("gpt-5.1")).toBe("gpt-5.1");
     expect(subagentModelName(undefined)).toBeNull();
+  });
+});
+
+describe("the subagent contract", () => {
+  it("keeps parentId and model, drops a card as its own parent, and accepts a card without them", () => {
+    const list = [card("a"), { ...card("b", "a"), model: "claude-haiku-5-5" }, card("c", "c")];
+    expect(isConversationSubagents(list)).toBe(true);
+    const clamped = clampConversationSubagents(list);
+    expect(clamped?.[0]).not.toHaveProperty("parentId");
+    expect(clamped?.[1]).toMatchObject({ parentId: "a", model: "claude-haiku-5-5" });
+    expect(clamped?.[2]).not.toHaveProperty("parentId");
   });
 });
