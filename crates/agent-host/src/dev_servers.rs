@@ -130,7 +130,11 @@ pub struct DevServers {
     servers: Mutex<HashMap<String, Server>>,
     emit: Mutex<Option<Emit>>,
     state_file: Mutex<Option<PathBuf>>,
+    /// Called after each change of the list (the Live Activities of the phones listen).
+    listeners: Mutex<Vec<Listener>>,
 }
+
+type Listener = Arc<dyn Fn() + Send + Sync>;
 
 pub fn dev_servers() -> &'static DevServers {
     static MANAGER: OnceLock<DevServers> = OnceLock::new();
@@ -470,10 +474,19 @@ impl DevServers {
         }
     }
 
+    /// Calls `listener` after each change of a server (start, stop, status or port). It must return fast.
+    pub fn on_changed(&self, listener: Listener) {
+        self.listeners.lock().unwrap_or_else(PoisonError::into_inner).push(listener);
+    }
+
     fn changed(&self) {
         let servers = self.list(None);
         self.emit(CHANGED, json!({ "servers": servers }));
         self.save();
+        let listeners: Vec<Listener> = self.listeners.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        for listener in listeners {
+            listener();
+        }
     }
 
     fn saved_servers(&self) -> Vec<SavedServer> {

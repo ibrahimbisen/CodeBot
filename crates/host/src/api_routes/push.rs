@@ -4,6 +4,7 @@ use codebot_team::error::HttpError;
 use serde_json::{Value, json};
 
 use super::{RouteAnswer, RouteRequest};
+use crate::ports::BoxFuture;
 use crate::texts::text;
 
 pub const PUSH_NOTIFICATIONS_CAPABILITY: &str = "push-notifications-v1";
@@ -15,6 +16,7 @@ const COMPUTER_ACTIVITY_ROUTE: &str = "/v1/client/activity";
 pub const LIVE_ACTIVITY_CAPABILITY: &str = "live-activity-push-v1";
 const LIVE_ACTIVITY_REGISTER: &str = "/v1/live-activity/registration";
 const LIVE_ACTIVITY_REMOVE: &str = "/v1/live-activity/registration/remove";
+const LIVE_ACTIVITY_COMPUTER: &str = "/v1/live-activity/computer";
 
 pub const CAPABILITIES: &[&str] = &[
     PUSH_NOTIFICATIONS_CAPABILITY,
@@ -109,6 +111,9 @@ pub trait TeamLiveActivity: Send + Sync {
     fn remove(&self, session_id: &str);
     fn disconnected(&self, session_id: &str);
     fn reconnected(&self, session_id: &str);
+    /// The computer of this host as the summary Live Activity shows it (`LiveActivityComputer` or `null`), for the
+    /// phone app while it is open. Its text is the same as the text of a push.
+    fn computer<'a>(&'a self, session_id: Option<&'a str>, viewer: PushViewer, body: &'a Value) -> BoxFuture<'a, Value>;
 }
 
 /// `routeLiveActivityPush`.
@@ -116,13 +121,23 @@ pub async fn route_live_activity(
     request: &RouteRequest<'_>,
     port: Option<&Arc<dyn TeamLiveActivity>>,
 ) -> Result<Option<RouteAnswer>, HttpError> {
-    if request.method != "POST" || (request.path != LIVE_ACTIVITY_REGISTER && request.path != LIVE_ACTIVITY_REMOVE) {
+    let known = [LIVE_ACTIVITY_REGISTER, LIVE_ACTIVITY_REMOVE, LIVE_ACTIVITY_COMPUTER];
+    if request.method != "POST" || !known.contains(&request.path) {
         return Ok(None);
     }
     let Some(port) = port.filter(|_| request.has(LIVE_ACTIVITY_CAPABILITY)) else {
         return Err(HttpError::new(400, text("error.team.liveActivityUnsupported")));
     };
     let body = Value::Object(request.body()?);
+    if request.path == LIVE_ACTIVITY_COMPUTER {
+        let viewer = PushViewer {
+            member_id: request.member.id.clone(),
+            protocol: request.protocol,
+            capabilities: request.capabilities().iter().cloned().collect(),
+        };
+        let computer = port.computer(request.session_id(), viewer, &body).await;
+        return Ok(Some(RouteAnswer::Json(200, json!({ "computer": computer }))));
+    }
     let Some(session_id) = request.session_id() else {
         return Err(HttpError::new(400, text("error.team.liveActivityUnsupported")));
     };
