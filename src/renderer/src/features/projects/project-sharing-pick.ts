@@ -72,6 +72,19 @@ export function overLimit(selection: PickSelection): boolean {
   return pickedCount(selection) >= PROJECT_SHARE_LIMITS.chatsPerEntry;
 }
 
+/** The chats that a search shows: a chat matches by its title, the main chat of an agent by the name of the agent. */
+export function chatsOfSearch(
+  chats: readonly ProjectShareChat[],
+  query: string,
+  agentNames: ReadonlyMap<string, string>,
+): ProjectShareChat[] {
+  const wanted = query.trim().toLowerCase();
+  if (wanted === "") return [...chats];
+  return chats.filter((chat) =>
+    (chat.taskId === null ? (agentNames.get(chat.agentId) ?? "") : chat.title).toLowerCase().includes(wanted),
+  );
+}
+
 export function buildPickRows(
   chats: readonly ProjectShareChat[],
   selection: PickSelection,

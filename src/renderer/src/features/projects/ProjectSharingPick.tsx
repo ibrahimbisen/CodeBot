@@ -27,6 +27,7 @@ import {
   buildPickRows,
   chatKey,
   chatsOfAgent,
+  chatsOfSearch,
   chatsOfSelection,
   isPicked,
   isRowKind,
@@ -198,7 +199,8 @@ export function ProjectSharingPick(props: {
 
   function flipAgent(agentId: string): void {
     if (off() || mode() === "all") return;
-    const chats = chatsOfAgent(pager.state.chats, agentId);
+    const shown = new Set(chatsOfSearch(pager.state.chats, query(), props.agentNames));
+    const chats = chatsOfAgent(pager.state.chats, agentId).filter((chat) => shown.has(chat));
     const allOn = chats.length > 0 && chats.every((chat) => isPicked(selection(), chat));
     setSelection(toggleChats(selection(), chats, !allOn));
   }
@@ -219,7 +221,7 @@ export function ProjectSharingPick(props: {
       setSelection(
         toggleChats(
           selection(),
-          pager.state.chats.filter((chat) => personOf(chat) === null),
+          chatsOfSearch(pager.state.chats, query(), props.agentNames).filter((chat) => personOf(chat) === null),
           true,
         ),
       );
@@ -452,7 +454,8 @@ export function ProjectSharingPick(props: {
                             disabled={off() || mode() === "all"}
                             limited={limitReached()}
                             agentTicked={(agentId) => {
-                              const chats = chatsOfAgent(pager.state.chats, agentId);
+                              const shown = new Set(chatsOfSearch(pager.state.chats, query(), props.agentNames));
+                              const chats = chatsOfAgent(pager.state.chats, agentId).filter((chat) => shown.has(chat));
                               return chats.length > 0 && chats.every((chat) => isPicked(selection(), chat));
                             }}
                             onFocus={(key) => setFocusedKey(key)}
