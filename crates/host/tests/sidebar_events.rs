@@ -74,7 +74,7 @@ async fn the_sidebar_of_a_joined_computer_follows_the_host() {
     for agents in [json!([]), json!(["agent-1"])] {
         let projects = json!([{ "id": "project-1", "name": "Xpm City", "ownerId": member, "agentIds": agents }]);
         let changed = json!({ "serverId": "local", "projectId": "project-1", "projects": projects });
-        send_project_event(&events, "projects:changed", &changed);
+        send_project_event(&events, "projects:changed", &changed, None);
         assert_eq!(next(&mut socket, "projects-changed").await["projects"], projects);
     }
 

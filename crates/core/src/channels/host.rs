@@ -94,7 +94,7 @@ pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
         }));
         // The services of the Team API route groups (`options.vault`, `options.admin`, ...).
         let store = app.team_api().store();
-        app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store));
+        app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store, Arc::clone(&app.service)));
         let stopping = Arc::clone(&app);
         context.on_shutdown(TEARDOWN_ORDER, "host", move || async move { stopping.shutdown().await });
         AppHost(app)

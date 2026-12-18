@@ -66,7 +66,11 @@ pub(super) struct AppAgents {
     pub(super) services: AppServices,
     pub(super) access: Arc<AgentAccessStore>,
     pub(super) store: SharedTeamStore,
+    pub(super) sharing: Option<Arc<codebot_host::api_routes::project_sharing::ProjectSharing>>,
 }
+
+/// Until the scope gate of stage 3 exists, a member of a project with `scoped` access gets level `none`.
+const SCOPED_MEMBERS_CLOSED: bool = true;
 
 impl AppAgents {
     fn server_id(&self) -> Option<String> {
@@ -85,10 +89,15 @@ impl TeamAgents for AppAgents {
     }
 
     fn level(&self, member_id: &str, role: &str, agent_id: &str) -> String {
-        match self.server_id() {
-            Some(server_id) => level(&self.access.levels(&server_id), member_id, role, agent_id).to_string(),
-            None => "manage".to_string(),
+        let Some(server_id) = self.server_id() else { return "manage".to_string() };
+        let own = level(&self.access.levels(&server_id), member_id, role, agent_id).to_string();
+        let Some(sharing) = &self.sharing else { return own };
+        let actor = codebot_host::api_routes::project_sharing::Actor::plain(member_id, role == "owner" || role == "admin");
+        let effective = sharing.effective(&actor, agent_id, true);
+        if SCOPED_MEMBERS_CLOSED && matches!(effective.scope, codebot_host_admin::project_shares::Scope::Scoped { .. }) {
+            return "none".to_string();
         }
+        effective.level.to_string()
     }
 
     fn claim(&self, member_id: &str, agent_ids: &[String]) {

@@ -50,7 +50,7 @@ pub const CHOOSE_FOLDER: &str = "projects:choose-folder";
 pub const SHELL_METHODS: &[&str] = &[CHOOSE_FOLDER];
 
 /// The project events (`forwardProjectEvent`).
-pub const EVENTS: &[&str] = &["projects:changed", "projects:chats-changed", "projects:activity-changed"];
+pub const EVENTS: &[&str] = &["projects:changed", "projects:chats-changed", "projects:activity-changed", "projects:sharing-changed"];
 
 /// Internal: the dialog options of `projects:choose-folder` for a payload (`{ title, defaultPath }`, or the error of
 /// the payload or of a missing project).
@@ -80,6 +80,10 @@ pub fn remote_project_event(server_id: &str, event: &Value) -> Option<(&'static 
         "project-activity-changed" => {
             payload.insert("activity".to_owned(), event["activity"].clone());
             "projects:activity-changed"
+        }
+        "project-sharing-changed" => {
+            payload.insert("projectId".to_owned(), event["projectId"].clone());
+            "projects:sharing-changed"
         }
         _ => return None,
     };

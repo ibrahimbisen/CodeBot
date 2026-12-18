@@ -266,6 +266,12 @@ pub(crate) fn projects_wire_event(value: &Value) -> Option<Value> {
             record.get("activity")?.as_array()?;
             Some(json!({ "type": "project-activity-changed", "activity": record.get("activity") }))
         }
+        "project-sharing-changed" => {
+            if !identifier(record.get("projectId")) {
+                return None;
+            }
+            Some(json!({ "type": "project-sharing-changed", "projectId": record.get("projectId") }))
+        }
         _ => None,
     }
 }

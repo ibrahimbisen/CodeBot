@@ -26,7 +26,12 @@ use serde_json::{Value, json};
 use crate::channels::Context;
 
 /// Installs the route services of the app on the host's Team API (`options.vault`, ...).
-pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::store::SharedTeamStore) {
+pub fn install(
+    context: &Context,
+    routes: &RouteServices,
+    store: codebot_team::store::SharedTeamStore,
+    service: Arc<codebot_host::service::HostService>,
+) {
     routes.set_vault(Arc::new(VaultRoutes(Arc::clone(crate::channels::vault::connectors(context).vault()))));
     let voice_model = context.local_server_child.is_some();
     routes.set_host_settings(Arc::new(HostSettingsRoutes { admin: crate::channels::host_admin::host_admin(context), voice_model }));
@@ -42,18 +47,59 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     host.set_client_browser(routes.client_browser().clone());
     routes.set_chat_agents(Arc::new(AgentRoutes { host, registry }));
     let access = Arc::clone(crate::channels::host_admin::host_admin(context).access());
-    routes.set_agents(Arc::new(super::team_routes::AppAgents { services: context.services.clone(), access, store: store.clone() }));
-    routes.set_workflows(Arc::new(super::team_routes::AppWorkflows(crate::channels::workflows::shared(context))));
     let projects = Arc::clone(&crate::channels::projects::projects(context).0);
-    if let Some(events) = routes.events().cloned() {
+    let admin = crate::channels::host_admin::host_admin(context);
+    let sharing = codebot_host::api_routes::project_sharing::ProjectSharing::new(
+        Arc::clone(admin.project_shares()),
+        Arc::clone(admin.access()),
+        Arc::clone(admin.audit()),
+        store.clone(),
+        Arc::new(SharingBackend { context: context.clone(), projects: Arc::clone(&projects), service }),
+    );
+    routes.set_project_sharing(Arc::clone(&sharing));
+    routes.set_agents(Arc::new(super::team_routes::AppAgents {
+        services: context.services.clone(),
+        access,
+        store: store.clone(),
+        sharing: Some(Arc::clone(&sharing)),
+    }));
+    routes.set_workflows(Arc::new(super::team_routes::AppWorkflows(crate::channels::workflows::shared(context))));
+    {
+        let observing = Arc::clone(&sharing);
+        let events = routes.events().cloned();
+        let relist = Arc::clone(&projects);
         projects.set_observer(Arc::new(move |name, payload| {
-            codebot_host::api_routes::projects::send_project_event(&events, name, &payload);
+            let sharing = Arc::clone(&observing);
+            if name == "projects:changed" {
+                // The index of the sharing rule follows the project list.
+                let relist = Arc::clone(&relist);
+                let sharing = Arc::clone(&sharing);
+                tokio::spawn(async move {
+                    if let Ok(Value::Array(list)) = relist.answer_as("projects:list", &Value::Null, None, None).await {
+                        sharing.set_projects(&list);
+                    }
+                });
+            }
+            if let Some(events) = &events {
+                codebot_host::api_routes::projects::send_project_event(events, name, &payload, Some(&sharing));
+            }
         }));
+        if let Some(events) = routes.events().cloned() {
+            let sharing_events = Arc::clone(&sharing);
+            sharing.subscribe(Box::new(move |change| {
+                codebot_host::api_routes::projects::send_sharing_changed(&events, &sharing_events, change);
+            }));
+        }
     }
     let listing = Arc::clone(&projects);
+    let startup = Arc::clone(&sharing);
     tokio::spawn(async move {
         match listing.answer_as("projects:list", &Value::Null, None, None).await {
-            Ok(Value::Array(projects)) => codebot_host::api_routes::projects::remember_owners(&projects),
+            Ok(Value::Array(projects)) => {
+                startup.set_projects(&projects);
+                codebot_host::api_routes::projects::remember_owners(&projects);
+                startup.prune().await;
+            }
             Ok(_) => {}
             Err(failure) => tracing::warn!(message = %failure.message, "the project owners did not load"),
         }
@@ -92,6 +138,7 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         services: context.services.clone(),
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
         store: store.clone(),
+        sharing: Some(Arc::clone(&sharing)),
     };
     let push = push_notifications(context);
     *push.ports.agents.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(agents));
@@ -379,6 +426,59 @@ impl TeamPush for PushRoutes {
 
 /// The app's channels for the Team API routes (`codebot_host::api_routes::app_calls`): the channel handlers of the
 /// app, called in this process for the local server; their events go to the app windows.
+/// What project sharing reads of the app: the project chats, the agent lock, the approval setting, the screen policy.
+struct SharingBackend {
+    context: Context,
+    projects: Arc<codebot_workflow_app::WorkflowApp>,
+    service: Arc<codebot_host::service::HostService>,
+}
+
+impl codebot_host::api_routes::project_sharing::ProjectSharingBackend for SharingBackend {
+    fn chat_refs<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<codebot_host::api_routes::project_sharing::ChatRef>, ServiceFailure>> {
+        Box::pin(async move {
+            let rows = self.projects.chat_refs(project_id).await.map_err(|failure| ServiceFailure::Failed(failure.message))?;
+            Ok(rows.iter().filter_map(codebot_host::api_routes::project_sharing::ChatRef::of).collect())
+        })
+    }
+
+    fn read_chats<'a>(
+        &'a self,
+        channel: &'a str,
+        payload: Value,
+        readable: codebot_host::api_routes::project_sharing::Readable,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            self.projects
+                .answer_readable(channel, &payload, readable)
+                .await
+                .map_err(|failure| ServiceFailure::Failed(failure.message))
+        })
+    }
+
+    fn lock_enforced(&self, agent_id: &str, project: &Value) -> bool {
+        let agent = json!({ "id": agent_id });
+        codebot_workspace_app::agent_folders::lock_enforced(&agent, Some(project))
+    }
+
+    fn auto_approves(&self, agent_id: &str) -> bool {
+        let Ok(store) = crate::channels::agent::host(&self.context).store() else { return false };
+        let known: Vec<String> =
+            store.list().iter().filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_owned)).collect();
+        crate::prefs::Prefs::shared(&self.context).approval().auto_approves(agent_id, &known).unwrap_or(false)
+    }
+
+    fn remote_screen_all_members(&self) -> bool {
+        self.service
+            .get_remote_control_policy()
+            .ok()
+            .and_then(|policy| policy.get("access").and_then(Value::as_str).map(|access| access == "members"))
+            .unwrap_or(false)
+    }
+}
+
 pub struct AppCalls {
     context: Context,
     projects: Arc<codebot_workflow_app::WorkflowApp>,
@@ -423,8 +523,10 @@ impl TeamAppCalls for AppCalls {
     }
 
     fn has(&self, channel: &str) -> bool {
-        // The explorer's channels have no group module (`routes_remote`).
-        crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
+        // The sharing channels are Team API only: they have no renderer channel.
+        matches!(channel, "projects:get-sharing" | "projects:set-sharing" | "projects:list-share-chats" | "projects:leave")
+            // The explorer's channels have no group module (`routes_remote`).
+            || crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
     }
 
     fn workspace_file<'a>(

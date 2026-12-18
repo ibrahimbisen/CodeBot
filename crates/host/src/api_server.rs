@@ -327,18 +327,11 @@ impl Inner {
             }
             EventTarget::Members { capability, event_for } => {
                 let admins = self.admin_ids();
-                let answers: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> = Default::default();
                 self.events.send_each(|capabilities, member| {
                     if !capabilities.contains(*capability) {
                         return None;
                     }
-                    answers
-                        .borrow_mut()
-                        .entry(member.to_string())
-                        .or_insert_with(|| {
-                            event_for(member, admins.contains(member)).map(|event| codebot_team::js::stringify(&event))
-                        })
-                        .clone()
+                    event_for(member, admins.contains(member), capabilities).map(|event| codebot_team::js::stringify(&event))
                 });
             }
         }

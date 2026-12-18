@@ -299,6 +299,53 @@ impl WorkflowApp {
         result
     }
 
+    /// `projects:list-chats` or `projects:search-chats` for a team member who reads only some chats: the page holds the
+    /// chats that `readable(agentId, taskId)` accepts, and the cursor shows nothing of the others.
+    pub async fn answer_readable(
+        self: &Arc<Self>,
+        channel: &str,
+        payload: &Value,
+        readable: Arc<dyn Fn(&str, &str) -> bool + Send + Sync>,
+    ) -> Outcome<Value> {
+        let params = serde_json::json!({ "serverId": projects::LOCAL_SERVER_ID, "payload": payload });
+        let parsed = projects::check(channel, &params)?;
+        let projects::Parsed::Input(input) = parsed else { return Err(Failure::text("Invalid project request.")) };
+        let _turn = self.turn.lock().await;
+        let worker = Arc::clone(self);
+        let channel = channel.to_owned();
+        let ran = tokio::task::spawn_blocking(move || {
+            worker.with_projects(|service| match channel.as_str() {
+                "projects:list-chats" => service.list_chats_readable(&input, &*readable),
+                "projects:search-chats" => service.search_chats_readable(&input, &*readable),
+                other => Err(Failure::text(format!("Unknown project channel {other}"))),
+            })
+        })
+        .await;
+        let (result, events, settle) = ran.map_err(|error| Failure::text(error.to_string()))?;
+        if settle {
+            self.schedule_wake();
+        }
+        for (name, payload) in events {
+            self.observe(name, &payload);
+            (self.emit)(name, payload);
+        }
+        result
+    }
+
+    /// Every chat of a project: `{ agentId, taskId, title, updatedAt, archived, origin }` (`chatRefs`).
+    pub async fn chat_refs(self: &Arc<Self>, project_id: &str) -> Outcome<Vec<Value>> {
+        let _turn = self.turn.lock().await;
+        let worker = Arc::clone(self);
+        let project_id = project_id.to_owned();
+        let ran = tokio::task::spawn_blocking(move || worker.with_projects(|service| service.chat_refs(&project_id))).await;
+        let (result, events, _) = ran.map_err(|error| Failure::text(error.to_string()))?;
+        for (name, payload) in events {
+            self.observe(name, &payload);
+            (self.emit)(name, payload);
+        }
+        result
+    }
+
     /// The listener of every project event (`projects.subscribe(listener)`): the Team API of this host.
     pub fn set_observer(&self, observer: Emit) {
         *self.observer.write().unwrap_or_else(PoisonError::into_inner) = Some(observer);

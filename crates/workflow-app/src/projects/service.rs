@@ -1487,6 +1487,48 @@ impl ProjectService {
         Ok(json!({ "chats": self.chat_views(&page.rows)?, "nextCursor": page.next_cursor }))
     }
 
+    /// `listChats(input, readable)`: only the chats that `readable` accepts, filtered before the page is cut.
+    pub fn list_chats_readable(&self, input: &Value, readable: &dyn Fn(&str, &str) -> bool) -> Outcome<Value> {
+        let project = self.require(str_of(input, "projectId"))?;
+        let limit = input["limit"].as_u64().map_or(DEFAULT_PAGE, |l| l as usize).min(project_limits::CHATS_PAGE);
+        let page = self.queries.page_readable(
+            &strings(&project["agentIds"]),
+            input["archived"].as_str().unwrap_or("exclude"),
+            input["cursor"].as_str(),
+            limit,
+            &|row| readable(&row.agent_id, &row.task_id),
+        )?;
+        Ok(json!({ "chats": self.chat_views(&page.rows)?, "nextCursor": page.next_cursor }))
+    }
+
+    /// `chatRefs(projectId)`: every chat of the project, as the list of chats shows them (routine chats are left out).
+    pub fn chat_refs(&self, project_id: &str) -> Outcome<Vec<Value>> {
+        let project = self.require(project_id)?;
+        let agent_ids = strings(&project["agentIds"]);
+        let mut origins: HashMap<String, String> = HashMap::new();
+        for agent_id in &agent_ids {
+            for task in self.agents.list_tasks(agent_id) {
+                origins.insert(str_of(&task, "threadId").to_owned(), str_of(&task, "origin").to_owned());
+            }
+        }
+        Ok(self
+            .queries
+            .all_rows(&agent_ids)?
+            .into_iter()
+            .map(|row| {
+                let origin = if origins.get(&row.thread_id).map(String::as_str) == Some("agent") { "agent" } else { "user" };
+                json!({
+                    "agentId": row.agent_id,
+                    "taskId": row.task_id,
+                    "title": row.title,
+                    "updatedAt": row.updated_at,
+                    "archived": row.settings.archived || row.closed_at.is_some(),
+                    "origin": origin,
+                })
+            })
+            .collect())
+    }
+
     fn require_chat_row(&self, agent_id: &str, task_id: &str) -> Outcome<(Value, ChatRow)> {
         let Some(project) = self.project_of_agent(agent_id).cloned() else { return refuse("error.project.chatNotFound") };
         match self.queries.chat(agent_id, task_id)? {
@@ -1506,6 +1548,15 @@ impl ProjectService {
 
     /// `searchChats(input)`.
     pub fn search_chats(&self, input: &Value) -> Outcome<Value> {
+        self.search_chats_with(input, None)
+    }
+
+    /// `searchChats(input, readable)`: only the hits in chats that `readable` accepts, filtered before the page is cut.
+    pub fn search_chats_readable(&self, input: &Value, readable: &dyn Fn(&str, &str) -> bool) -> Outcome<Value> {
+        self.search_chats_with(input, Some(readable))
+    }
+
+    fn search_chats_with(&self, input: &Value, readable: Option<&dyn Fn(&str, &str) -> bool>) -> Outcome<Value> {
         let projects: Vec<Value> = match input.get("projectId").and_then(Value::as_str) {
             None => self.projects.clone(),
             Some(project_id) => vec![self.require(project_id)?],
@@ -1513,7 +1564,12 @@ impl ProjectService {
         let agent_ids: Vec<String> = projects.iter().flat_map(|p| strings(&p["agentIds"])).collect();
         let limit = input["limit"].as_u64().map_or(DEFAULT_PAGE, |l| l as usize).min(project_limits::CHATS_PAGE);
         let query = str_of(input, "query");
-        let page = self.queries.search(&agent_ids, query, input["cursor"].as_str(), limit)?;
+        let page = match readable {
+            Some(readable) => self.queries.search_readable(&agent_ids, query, input["cursor"].as_str(), limit, &|row| {
+                readable(&row.agent_id, &row.task_id)
+            })?,
+            None => self.queries.search(&agent_ids, query, input["cursor"].as_str(), limit)?,
+        };
         let rows: Vec<ChatRow> = page.matches.iter().map(|m| m.row.clone()).collect();
         let views: HashMap<String, Value> =
             self.chat_views(&rows)?.into_iter().map(|chat| (str_of(&chat, "threadId").to_owned(), chat)).collect();

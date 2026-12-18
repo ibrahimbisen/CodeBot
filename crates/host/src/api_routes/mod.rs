@@ -42,6 +42,7 @@ pub mod velm;
 pub mod host_sign_in;
 pub mod member_prefs;
 pub mod message_cut;
+pub mod project_sharing;
 pub mod projects;
 pub mod provider_accounts;
 pub mod provider_settings;
@@ -221,6 +222,7 @@ pub struct RouteServices {
     sign_in_relay: Arc<sign_in_relay::SignInRelayHost>,
     /// The agents made for each `operationId` of `POST /v1/agents` (`agent-create-operation-v1`).
     create_operations: agents::CreateOperations,
+    project_sharing: OnceLock<Arc<project_sharing::ProjectSharing>>,
 }
 
 impl RouteServices {
@@ -261,6 +263,16 @@ impl RouteServices {
     /// The app's channels for the route groups without a port of their own (projects, explorer, ...).
     pub fn set_app(&self, app: Arc<dyn app_calls::TeamAppCalls>) {
         let _ = self.app.set(app);
+    }
+
+    /// The share store and the level rule of project sharing. Without it the project routes serve the project owner and
+    /// the admins only, and `project-sharing-v1` is not advertised.
+    pub fn set_project_sharing(&self, sharing: Arc<project_sharing::ProjectSharing>) {
+        let _ = self.project_sharing.set(sharing);
+    }
+
+    pub fn project_sharing(&self) -> Option<&Arc<project_sharing::ProjectSharing>> {
+        self.project_sharing.get()
     }
 
     /// `options.agentNotificationLevels` and `options.sidebarPins`.
@@ -452,6 +464,9 @@ impl RouteServices {
         if let Some(app) = self.app.get() {
             if app.has("projects:list") {
                 served.extend(projects::CAPABILITIES.iter().filter(|name| **name != projects::EXPLORER_CAPABILITY).map(|name| (*name).to_string()));
+                if self.project_sharing.get().is_some() && app.has("projects:get-sharing") {
+                    served.insert(projects::SHARING_CAPABILITY.to_string());
+                }
             }
             if app.has("agent:admin:list-skills") {
                 served.insert(admin_tools::SKILLS_CAPABILITY.to_string());
@@ -769,7 +784,7 @@ impl RouteServices {
         if let Some(answer) = projects::route_projects(request, self.app.get(), self).await? {
             return Ok(Some(answer));
         }
-        if let Some(answer) = projects::route_explorer(request, self.app.get()).await? {
+        if let Some(answer) = projects::route_explorer(request, self.app.get(), self).await? {
             return Ok(Some(answer));
         }
         if path.starts_with("/v1/workflow") {
