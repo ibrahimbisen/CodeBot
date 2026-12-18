@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { IpcCounts } from "./electron-app";
 import { REPO } from "./paths";
 
-export const TAURI_IPC_DOC = join(REPO, "docs", "rust-migration", "status", "tauri-ipc.md");
+export const TAURI_IPC_DOC = join(REPO, "crates", "tauri-shell", "tools", "tauri-ipc.md");
 
 const STATUSES = ["TAURI", "TAURI-FLAG", "PORT", "SHELL-FEAT"] as const;
 export type TauriStatus = (typeof STATUSES)[number] | "unknown";
