@@ -200,7 +200,7 @@ fn form(params: &[(&str, &str)]) -> String {
     params.iter().map(|(name, value)| format!("{}={}", encode(name), encode(value))).collect::<Vec<_>>().join("&")
 }
 
-fn open_url(server_id: &str, agent_id: &str, thread_id: Option<&str>) -> String {
+pub(super) fn open_url(server_id: &str, agent_id: &str, thread_id: Option<&str>) -> String {
     let mut params = vec![("server", server_id), ("agent", agent_id)];
     if let Some(thread) = thread_id {
         params.push((THREAD_PARAM, thread));
@@ -224,7 +224,7 @@ fn action_url(action: &Value, key: &[u8; 32], command: Option<&str>, thread_id: 
 }
 
 /// `limit(value, length)`: the spaces as one, cut with `…`.
-fn limit(value: &str, length: usize) -> String {
+pub(super) fn limit(value: &str, length: usize) -> String {
     let mut text = String::new();
     let mut space = false;
     for character in codebot_runtime::js_text::js_trim(value).chars() {
@@ -268,7 +268,7 @@ fn agent_text(source: &str, lead: usize, max: usize) -> String {
     markdown(&crate::reply_notifications::summary_of(&redact(source), lead), max)
 }
 
-fn plain(source: &str, max: usize) -> String {
+pub(super) fn plain(source: &str, max: usize) -> String {
     limit(&crate::reply_notifications::hide_redaction_marks(&redact(source)), max)
 }
 
@@ -557,9 +557,16 @@ pub fn view(presentation: &Value, input: &ViewInput<'_>) -> Option<Value> {
     Some(Value::Object(props))
 }
 
-/// `liveActivityShorterProps(props)`.
+/// `liveActivityShorterProps(props)`: the least important data goes first (tasks, then avatars and links, then the
+/// computer lists with their counts kept, then the computers, then the lists of agents).
 pub fn shorter(props: &Value) -> Vec<Value> {
-    let mut without_lists = props.clone();
+    let mut no_computers = props.clone();
+    if let Some(map) = no_computers.as_object_mut() {
+        for key in ["computers", "computersMore", "computersMoreAgents", "computersMoreServers", "computersMoreSubagents", "computersPartial"] {
+            map.remove(key);
+        }
+    }
+    let mut without_lists = no_computers.clone();
     without_lists["agents"] = json!([]);
     without_lists["agentCount"] = json!(0);
     without_lists["moreLabel"] = json!("");
@@ -567,6 +574,31 @@ pub fn shorter(props: &Value) -> Vec<Value> {
     let mut least = without_lists.clone();
     least["buttons"] = json!([]);
     least["detail"] = json!("");
-    vec![props.clone(), without_lists, least]
+    let mut candidates = vec![props.clone()];
+    if props.get("computers").is_some() {
+        let each_agent = |change: &dyn Fn(&mut Value)| {
+            let mut next = props.clone();
+            for computer in next["computers"].as_array_mut().into_iter().flatten() {
+                for agent in computer["agents"].as_array_mut().into_iter().flatten() {
+                    change(agent);
+                }
+            }
+            next
+        };
+        candidates.push(each_agent(&|agent| agent["task"] = json!("")));
+        candidates.push(each_agent(&|agent| {
+            agent["task"] = json!("");
+            agent["avatar"] = json!("");
+        }));
+        let mut counts = props.clone();
+        for computer in counts["computers"].as_array_mut().into_iter().flatten() {
+            computer["agents"] = json!([]);
+            computer["servers"] = json!([]);
+        }
+        candidates.push(counts);
+        candidates.push(no_computers);
+    }
+    candidates.push(without_lists);
+    candidates.push(least);
+    candidates
 }
-

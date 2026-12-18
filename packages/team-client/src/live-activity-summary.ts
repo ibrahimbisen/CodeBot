@@ -1,4 +1,8 @@
 import type { AgentRuntimeSnapshot } from "@codebot/contracts/ipc";
+import {
+  LIVE_ACTIVITY_COMPUTER_LIMITS,
+  type LiveActivityComputer,
+} from "@codebot/contracts/team-protocol/live-activity-push-v1";
 import type { MobileTranslate } from "@codebot/i18n/mobile";
 import { type AgentLiveActivityProps, LIVE_ACTIVITY_LIST_URL } from "./live-activity-props";
 
@@ -12,6 +16,8 @@ export interface LiveActivitySummaryAgent {
 
 /** One server (a computer) with the agents that work on it. */
 export interface LiveActivitySummaryServer {
+  /** The server ID. It is the ID of the computer in `computers`. */
+  id?: string;
   name: string;
   agents: readonly LiveActivitySummaryAgent[];
 }
@@ -31,7 +37,18 @@ const IDLE_TINT = "#8E8E93";
  */
 export function liveActivitySummaryProps(
   servers: readonly LiveActivitySummaryServer[],
-  options: { t: MobileTranslate; scope: LiveActivitySummaryScope; idle: "idle" | "end" },
+  options: {
+    t: MobileTranslate;
+    scope: LiveActivitySummaryScope;
+    idle: "idle" | "end";
+    /**
+     * The computers with their agents and dev servers (the host builds them, see `capLiveActivityComputers`). Without
+     * them the props have no `computers` field, as an older Mac app sends them.
+     */
+    computers?: readonly LiveActivityComputer[];
+    /** The phone shows more computers than `computers` has: only for a push from one host. */
+    partial?: boolean;
+  },
 ): AgentLiveActivityProps | null {
   const { t, scope } = options;
   const working = servers.filter((server) => server.agents.length > 0);
@@ -58,10 +75,26 @@ export function liveActivitySummaryProps(
     staleLabel: t("mobile.liveActivity.stale.label"),
     staleDetail: t("mobile.liveActivity.stale.detail"),
   };
+  const computers = options.computers && capLiveActivityComputers(options.computers);
+  const withComputers = computers
+    ? {
+        computers: computers.computers,
+        ...(computers.more > 0
+          ? {
+              computersMore: computers.more,
+              computersMoreAgents: computers.moreAgents,
+              computersMoreServers: computers.moreServers,
+              computersMoreSubagents: computers.moreSubagents,
+            }
+          : {}),
+        ...(options.partial ? { computersPartial: true } : {}),
+      }
+    : {};
   if (agentCount === 0) {
     if (options.idle === "end") return null;
     return {
       ...base,
+      ...withComputers,
       label: label || t("mobile.liveActivity.summary.label"),
       symbol: "checkmark.circle.fill",
       tint: IDLE_TINT,
@@ -94,6 +127,7 @@ export function liveActivitySummaryProps(
     .slice(0, SUMMARY_ROWS);
   return {
     ...base,
+    ...withComputers,
     label,
     symbol: "sparkles",
     tint: WORKING_TINT,
@@ -102,6 +136,94 @@ export function liveActivitySummaryProps(
     compact: String(agentCount),
     compactTint: "#FFFFFF",
     rows,
+  };
+}
+
+/**
+ * The computers of one activity, capped to `LIVE_ACTIVITY_COMPUTER_LIMITS`: a computer with a working agent or a
+ * dev server comes first (the one with the longest running agent first), at most 3 computers are listed, and the agents and the
+ * servers share their totals (9 agents, 10 servers) between the computers, one by one in turn. The counts of a computer
+ * stay the real totals, so the layout can write "+2 more". `more` is the number of computers that are not listed.
+ */
+export function capLiveActivityComputers(computers: readonly LiveActivityComputer[]): {
+  computers: LiveActivityComputer[];
+  more: number;
+  moreAgents: number;
+  moreServers: number;
+  moreSubagents: number;
+} {
+  const limits = LIVE_ACTIVITY_COMPUTER_LIMITS;
+  const active = computers
+    .filter((computer) => computer.agentCount > 0 || computer.serverCount > 0)
+    .sort((a, b) => oldestStart(a) - oldestStart(b) || a.name.localeCompare(b.name));
+  const listed = active.slice(0, limits.computers);
+  const hidden = active.slice(limits.computers);
+  const agents = shares(
+    listed.map((computer) => Math.min(computer.agents.length, limits.perComputerAgents)),
+    limits.agents,
+  );
+  const servers = shares(
+    listed.map((computer) => Math.min(computer.servers.length, limits.perComputerServers)),
+    limits.servers,
+  );
+  return {
+    computers: listed.map((computer, index) => ({
+      ...computer,
+      name: limit(computer.name, SERVER_LIMIT),
+      agents: computer.agents.slice(0, agents[index]),
+      servers: computer.servers.slice(0, servers[index]),
+    })),
+    more: hidden.length,
+    moreAgents: hidden.reduce((sum, computer) => sum + computer.agentCount, 0),
+    moreServers: hidden.reduce((sum, computer) => sum + computer.serverCount, 0),
+    moreSubagents: hidden.reduce((sum, computer) => sum + computer.subagentCount, 0),
+  };
+}
+
+/** The start of the longest running agent of a computer. A computer without a known start goes last. */
+function oldestStart(computer: LiveActivityComputer): number {
+  const starts = computer.agents.map((agent) => agent.startedAt).filter((start) => start > 0);
+  return starts.length > 0 ? Math.min(...starts) : Number.MAX_SAFE_INTEGER;
+}
+
+/** Gives each wish one by one in turn until `total` is used: `[4, 4, 4]` of 7 gives `[3, 2, 2]`. */
+function shares(wishes: readonly number[], total: number): number[] {
+  const given = wishes.map(() => 0);
+  let left = total;
+  for (let progress = true; progress && left > 0; ) {
+    progress = false;
+    for (const [index, wish] of wishes.entries()) {
+      if (left > 0 && (given[index] ?? 0) < wish) {
+        given[index] = (given[index] ?? 0) + 1;
+        left -= 1;
+        progress = true;
+      }
+    }
+  }
+  return given;
+}
+
+/**
+ * The computer of a server that the phone builds itself, for a host that cannot send its computer (an older Mac app):
+ * the agents have no avatar, task, start time or dev servers.
+ */
+export function liveActivityLocalComputer(server: LiveActivitySummaryServer): LiveActivityComputer {
+  const serverId = server.id ?? "";
+  return {
+    id: serverId,
+    name: limit(server.name, SERVER_LIMIT),
+    agents: server.agents.map((agent) => ({
+      id: agent.id ?? "",
+      name: limit(agent.name, LIVE_ACTIVITY_COMPUTER_LIMITS.agentName),
+      avatar: "",
+      task: "",
+      startedAt: 0,
+      subagents: agent.subagents,
+    })),
+    agentCount: server.agents.length,
+    subagentCount: server.agents.reduce((sum, agent) => sum + agent.subagents, 0),
+    servers: [],
+    serverCount: 0,
   };
 }
 

@@ -241,7 +241,8 @@ impl Island {
             || self.background_work.get(agent_id).copied().unwrap_or(0) > 0
     }
 
-    fn current_task(&self, agent_id: &str, text: &IslandText) -> String {
+    /// What the agent does now (`current_task`): the running delivery text or a general line.
+    pub fn current_task(&self, agent_id: &str, text: &IslandText) -> String {
         let delivery = self.running_delivery(agent_id).and_then(|delivery| text_of(delivery, "text")).map(trim).unwrap_or_default();
         let task = if !delivery.is_empty() {
             delivery.to_string()
