@@ -102,8 +102,8 @@ less than 1.5 GB of memory. The load that the check rules prevent comes from the
 which starts all projects at the same time. The hook used it until it selected projects: about
 33 CPU-seconds and 8 GB of memory for each commit of code.
 
-The source of truth for CI is [.github/workflows/ci.yml](../.github/workflows/ci.yml).
-Its main jobs are:
+This repository has no CI workflow now: GitHub builds and checks are removed. Run the commands below on a
+computer. The CI jobs of the upstream project were:
 
 | Job | Runner | Commands |
 | --- | --- | --- |

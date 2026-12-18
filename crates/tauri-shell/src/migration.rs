@@ -559,11 +559,6 @@ mod tests {
         assert!(stage.contains("const SOURCE = resolve(\".codebot-build/voice/runtime\");"));
         assert!(stage.contains("const TARGET = resolve(\".codebot-build/tauri-resources/voice/runtime\");"));
         assert!(stage.contains("entry.name === VOICE_RUNTIME_ADDON) continue;"), "the Node addon stays out");
-        let workflow = read("../../.github/workflows/rust-shell-package.yml");
-        let prepare =
-            workflow.find("bun crates/tauri-shell/tools/stage-voice-runtime.ts").expect("the workflow stages");
-        assert!(workflow[..prepare].contains("bun scripts/prepare-voice.ts --runtime-only"));
-        assert!(workflow[prepare..].contains("cargo tauri build --config tauri.release.conf.json"));
         assert!(read("../../.gitignore").lines().any(|line| line == ".codebot-build/"));
     }
 

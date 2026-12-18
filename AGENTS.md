@@ -199,6 +199,7 @@ Do not run broad checks locally. They overload the user's computer. This explici
 replaces the previous full lint and typecheck defaults. Leave repository-wide lint, aggregate
 `bun run typecheck`, full UI checks, builds, and full test suites to CI. Do not request these checks
 as a routine completion or PR step.
+This repository has no CI now, so say in your report which broad checks did not run.
 
 1. In a fresh worktree, run `bun install --frozen-lockfile` first.
 2. Run only the narrowest relevant test file and lint the changed files. Run checks one at a time, with one test worker where supported.
@@ -390,21 +391,15 @@ risks since the last release.
 - `*.test.ts` uses Node; `*.test.tsx` uses JSX and jsdom; `*.dom.test.ts` uses DOM without a
   component.
 
-### E2E on GitHub
+### E2E scripts
 
-Run E2E scripts and broad checks on GitHub, not on this computer.
+GitHub does not run checks or E2E scripts for this repository. A push to a `test/` branch starts nothing.
 
-1. Push your branch as `test/<name>`: `git push codebot HEAD:refs/heads/test/<name>`. Never push
-   to `main` for a test: releases are made from `main` (`docs/codebot/releases.md`).
-2. The push starts `CI` (types, lint, unit tests) and `E2E` (`.github/workflows/e2e.yml`). To run
-   only some scripts, run `gh workflow run E2E -R ibrahimbisen/CodeBot --ref test/<name>
-   -f scripts=<names>`; `bun scripts/ci-e2e.ts --list` prints the names and groups.
-3. Watch with `gh run list -R ibrahimbisen/CodeBot --branch test/<name>` and
-   `gh run watch <id> -R ibrahimbisen/CodeBot`. The job summary has one row per script.
-4. Read the artifacts: `gh run download <id> -R ibrahimbisen/CodeBot -D <folder>`.
-   `e2e-reports-*` holds each `report.json` and screenshot of `.codebot-build/`; `e2e-logs-*` holds the
-   log of each script when a job fails.
-5. Delete the branch when your work is merged or dropped: `git push codebot --delete test/<name>`.
+1. `bun scripts/ci-e2e.ts --list` prints the names and groups of the E2E scripts.
+2. `bun scripts/ci-e2e.ts --group=<name> --only=<names>` runs them, one at a time, and writes
+   `.codebot-build/ci-e2e/<group>-<shard>/summary.json` and one log per script. Run only the scripts
+   that your change can affect.
+3. State the broad checks and scripts that nobody ran.
 
 To add a script to the E2E run, add it to `scripts/ci-e2e-suites.ts`. It must need no real provider
 account and no other computer: use the fakes of `scripts/provider-fakes/` or
