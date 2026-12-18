@@ -1884,6 +1884,41 @@ mod bodies_and_projects {
         assert!(open.is_empty(), "open:\n{}", open.join("\n"));
     }
 
+    /// More shapes of one request: no id, an empty id, an escaped name, another body type, a request id as a number.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn more_shapes_of_a_request_do_not_pass_the_check() {
+        let setup = setup().await;
+        let mut open = Vec::new();
+        for (name, body, path) in [
+            ("an empty task id", r#"{"agentId":"g1","taskId":""}"#, "/v1/agent-tasks/read"),
+            ("a null task id", r#"{"agentId":"g1","taskId":null}"#, "/v1/agent-tasks/read"),
+            ("no task id", r#"{"agentId":"g1"}"#, "/v1/agent-tasks/read"),
+            ("an escaped name", r#"{"agentId":"g1","task\u0049d":"t-secret"}"#, "/v1/agent-tasks/read"),
+            ("an escaped value", r#"{"agentId":"g1","taskId":"t-\u0073ecret"}"#, "/v1/agent-tasks/read"),
+            ("only botId", r#"{"botId":"g1","taskId":"t-secret"}"#, "/v1/agent-tasks/read"),
+            ("no agent", r#"{"taskId":"t-secret"}"#, "/v1/agent-tasks/read"),
+            ("a null agent", r#"{"agentId":null,"taskId":"t-secret"}"#, "/v1/agent-tasks/read"),
+            ("an empty agent", r#"{"agentId":"","taskId":"t-secret"}"#, "/v1/agent-tasks/read"),
+            ("agent id with spaces", r#"{"agentId":" g1 ","taskId":"t-secret"}"#, "/v1/agent-tasks/read"),
+            ("task id with spaces", r#"{"agentId":"g1","taskId":" t-secret "}"#, "/v1/agent-tasks/read"),
+            ("the main chat by a task route", r#"{"agentId":"g1","text":"x"}"#, "/v1/agent-tasks/send"),
+            ("input is a list", r#"{"agentId":"g1","taskId":"t-secret","input":["g1"]}"#, "/v1/agent-tasks/read"),
+            ("input is a text", r#"{"agentId":"g1","taskId":"t-secret","input":"{}"}"#, "/v1/agent-tasks/read"),
+            ("the project route with a second place", r#"{"agentId":"g1","taskId":"t-open","input":{"agentId":"g1","taskId":"t-secret"}}"#, "/v1/projects/chats/get"),
+            ("the project route by botId", r#"{"input":{"botId":"g1","taskId":"t-secret"}}"#, "/v1/projects/chats/get"),
+            ("the project route, no task", r#"{"input":{"agentId":"g1"}}"#, "/v1/projects/chats/get"),
+            ("the project route, null task", r#"{"input":{"agentId":"g1","taskId":null}}"#, "/v1/projects/chats/get"),
+            ("the sharing of the project", r#"{"input":{"projectId":"p1"}}"#, "/v1/projects/sharing/get"),
+        ] {
+            setup.forget_calls();
+            let (status, answer) = setup.bytes("ben", path, body).await;
+            if status < 400 || leaks(&answer) || !setup.secret_calls().is_empty() {
+                open.push(format!("{name}: {status} {answer} {:?}", setup.secret_calls()));
+            }
+        }
+        assert!(open.is_empty(), "open:\n{}", open.join("\n"));
+    }
+
     /// Every row that names a field says where it is, and the gate reads that place: a secret in the named place is refused
     /// and an open chat in the named place passes the gate.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

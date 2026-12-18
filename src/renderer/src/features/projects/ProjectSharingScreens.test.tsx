@@ -401,3 +401,36 @@ describe("the choose chats screen", () => {
     expect(await screen.findByRole("tree")).toBeTruthy();
   });
 });
+
+describe("the search of the chat list and the buttons that tick many chats", () => {
+  async function openAndSearch() {
+    const mounted = mount({
+      sharing: stored({ members: [{ memberId: "anna", level: "view", chats: { all: false, main: [], tasks: [] } }] }),
+    });
+    await screen.findByText("Anna Lee");
+    click(screen.getByRole("button", { name: "Change chats" }));
+    await screen.findByText("Tax notes");
+    input(screen.getByRole("searchbox", { name: "Search chats" }), { target: { value: "login" } });
+    await waitFor(() => expect(screen.queryByText("Tax notes")).toBeNull());
+    return mounted;
+  }
+
+  it("Select all ticks only the chats that the search shows", async () => {
+    const { saved } = await openAndSearch();
+    click(screen.getByRole("button", { name: "Select all" }));
+    await waitFor(() => expect(screen.queryByText("0 of 4 selected")).toBeNull());
+    click(screen.getByRole("button", { name: "Done" }));
+    click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]?.members[0]?.chats).toEqual({ all: false, main: [], tasks: ["t1"] });
+  });
+
+  it("All of an agent ticks only the chats that the search shows", async () => {
+    const { saved } = await openAndSearch();
+    click(screen.getByRole("button", { name: "All of Ada" }));
+    click(screen.getByRole("button", { name: "Done" }));
+    click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]?.members[0]?.chats).toEqual({ all: false, main: [], tasks: ["t1"] });
+  });
+});

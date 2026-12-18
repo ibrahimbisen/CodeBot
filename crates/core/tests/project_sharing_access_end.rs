@@ -829,3 +829,155 @@ async fn the_gate_for_tools_that_the_provider_runs_itself_follows_the_askers_of_
     assert_eq!(gate.refusal(&thread, &turn), None, "a turn with no limited asker is open");
     world.api.stop().await.expect("stop");
 }
+
+/// More ways to a turn with a limited asker on a provider that offers no per-call refusal.
+mod later_ways_to_the_connected_tools {
+    use super::*;
+
+    async fn connect_tools(world: &World) {
+        let config = json!({
+            "id": "", "name": "s1", "transport": "stdio", "enabled": true, "command": "c", "args": [], "env": [],
+            "envPassthrough": [], "workingDirectory": "", "url": "", "headers": [],
+        });
+        world
+            .host
+            .run(move |host| async move { codebot_agent_host::service_parts::mcp::save_mcp_server(&host, &json!({ "config": config })).await })
+            .await
+            .expect("the agent thread runs")
+            .expect("the server is saved");
+        codebot_agent_host::service_parts::mcp::set_agent_access(&world.host, Arc::new(|_, _| true));
+    }
+
+    /// A message to a busy agent waits in the queue.
+    async fn queue_mode(world: &World) {
+        world
+            .host
+            .run(move |host| async move {
+                let input = json!({ "agentId": AGENT, "busyMessageMode": "queue" });
+                host.store()?.update_agent(input.as_object().expect("an object"), None).map(|_| ())
+            })
+            .await
+            .expect("the agent thread runs")
+            .expect("the agent is updated");
+    }
+
+    fn turns(world: &World) -> usize {
+        lock(&world.factory.turn_ids).len()
+    }
+
+    async fn stop_turn(world: &World) {
+        let (_, turn) = lock(&world.factory.turn_ids).last().cloned().expect("a turn");
+        let (status, body) = world.http("olga", "POST", &format!("/v1/agents/{AGENT}/interrupt"), Some(json!({ "turnId": turn }))).await;
+        assert!(status < 300, "{status} {body}");
+    }
+
+    /// The message waits; the owner connects a tool; the message runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_waiting_message_of_a_limited_person_does_not_run_after_a_tool_is_connected() {
+        let world = ready().await;
+        queue_mode(&world).await;
+        let one = world.thread("one").await;
+        world.share(&[("ben", "chat", json!({ "all": false, "main": [AGENT], "tasks": [one] }))]).await;
+        assert_eq!(world.say("olga", "please hang", None).await, 202);
+        running_turn_of(&world, "olga").await;
+        assert_eq!(world.say("ben", "from ben, please hang", None).await, 202);
+        let before = turns(&world);
+        connect_tools(&world).await;
+        eprintln!("ROWS {:?}", world.rows());
+        stop_turn(&world).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let running = world.of("ben").iter().any(|row| row.turn_id.is_some());
+        assert!(!running && turns(&world) == before, "the turn of Ben runs with the connected tools: {:?}", world.rows());
+    }
+
+    /// The owner's message waits; the limited person writes another text into it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_limited_person_does_not_put_a_text_into_a_waiting_message_of_the_owner() {
+        let world = ready().await;
+        queue_mode(&world).await;
+        world.share(&[("ben", "chat", json!({ "all": false, "main": [AGENT], "tasks": [] }))]).await;
+        connect_tools(&world).await;
+        assert_eq!(world.say("olga", "please hang", None).await, 202);
+        running_turn_of(&world, "olga").await;
+        assert_eq!(world.say("olga", "wait for me", None).await, 202);
+        let (_, queue) = world.http("ben", "GET", &format!("/v1/agents/{AGENT}/queue"), None).await;
+        let queue: Value = serde_json::from_str(&queue).expect("JSON");
+        let waiting = queue["deliveries"].as_array().into_iter().flatten().find(|row| row["text"] == "wait for me").cloned().unwrap_or_else(|| panic!("{queue}"));
+        let edit = |action: &str| json!({ "deliveryId": waiting["id"], "editId": "11111111-1111-4111-8111-111111111111", "action": action, "text": "the text of ben, please hang", "keepAttachmentIds": [], "attachmentDraftIds": [] });
+        let begin = world.http("ben", "POST", &format!("/v1/agents/{AGENT}/queue/edit"), Some(edit("begin"))).await;
+        let save = world.http("ben", "POST", &format!("/v1/agents/{AGENT}/queue/edit"), Some(edit("save"))).await;
+        eprintln!("EDIT {begin:?} {save:?}");
+        stop_turn(&world).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let running = world.of("ben").iter().any(|row| row.turn_id.is_some());
+        assert!(!running, "the text of Ben runs with the connected tools: {:?}", world.rows());
+    }
+
+    /// Another agent passes the request of the limited person on, with the audience record that the tools write.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_agent_message_with_a_limited_audience_does_not_start_a_turn_with_the_connected_tools() {
+        let world = ready().await;
+        world.share(&[("ben", "chat", json!({ "all": false, "main": [AGENT], "tasks": [] }))]).await;
+        connect_tools(&world).await;
+        let before = turns(&world);
+        let ben = world.ids["ben"].clone();
+        let input = json!({
+            "sender": { "kind": "agent", "agentId": "agent-2" }, "recipientAgentIds": [AGENT], "text": "ben asks, please hang",
+            "requesterIds": [ben], "audienceIds": [ben]
+        });
+        let result = world
+            .host
+            .run(move |host| async move {
+                let result = host.mailbox().enqueue(codebot_agent_host::mailbox::ops::EnqueueInput::from_value(&input), codebot_agent_host::mailbox::Io::Spawn).await.map(|_| ()).map_err(|error| format!("{error:?}"));
+                host.schedule_drain(AGENT);
+                result
+            })
+            .await
+            .expect("the agent thread runs");
+        eprintln!("ENQUEUE {result:?}");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let gate = lock(&world.factory.gate).clone().expect("a gate");
+        let (thread, turn) = lock(&world.factory.turn_ids).last().cloned().expect("a turn");
+        eprintln!("GATE {:?}", gate.refusal(thread.as_str().unwrap_or_default(), &turn));
+        assert_eq!(turns(&world), before, "a turn for Ben runs with the connected tools: {:?}", world.rows());
+    }
+
+    /// The stop of one person keeps failing; another person loses access meanwhile.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_that_keeps_failing_does_not_delay_the_access_end_of_another_person() {
+        let world = ready().await;
+        let (one, two) = (world.thread("one").await, world.thread("two").await);
+        world.share(&[("ben", "chat", picked(&[&one])), ("cat", "chat", picked(&[&two]))]).await;
+        assert_eq!(world.say("ben", "please hang", Some(&one)).await, 202);
+        running_turn_of(&world, "ben").await;
+        assert_eq!(world.say("cat", "please hang", Some(&two)).await, 202);
+        running_turn_of(&world, "cat").await;
+        world.factory.no_stop.store(true, Ordering::SeqCst);
+        world.share(&[("cat", "chat", picked(&[&two]))]).await;
+        wait_for("three stops of Ben fail", || world.stops() >= 3).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        world.factory.no_stop.store(false, Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        world.share(&[]).await;
+        while !world.of("cat").is_empty() && started.elapsed() < Duration::from_secs(40) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let spent = started.elapsed();
+        eprintln!("CAT ENDED AFTER {spent:?}");
+        assert!(spent < Duration::from_secs(3), "{spent:?}");
+    }
+
+    /// The text of the dialog: "In a turn that this person asks for". A turn that the owner asks for in a chat that the
+    /// person only reads is not such a turn.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turn_of_the_owner_in_a_chat_that_a_limited_person_only_reads_keeps_the_connected_tools() {
+        let world = ready().await;
+        let one = world.thread("one").await;
+        world.share(&[("ben", "view", picked(&[&one]))]).await;
+        assert_eq!(world.say("olga", "please hang", Some(&one)).await, 202);
+        running_turn_of(&world, "olga").await;
+        let gate = lock(&world.factory.gate).clone().expect("a gate");
+        let (thread, turn) = lock(&world.factory.turn_ids).last().cloned().expect("a turn");
+        assert_eq!(gate.refusal(thread.as_str().unwrap_or_default(), &turn), None);
+    }
+}

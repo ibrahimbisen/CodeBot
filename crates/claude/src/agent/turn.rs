@@ -1850,4 +1850,20 @@ mod external_tool_tests {
             assert!(!is_external_tool(tool), "{tool}");
         }
     }
+    /// The CLI's own tools that list and read the resources of every connected MCP server have no `mcp__` name.
+    #[test]
+    fn the_tools_that_read_the_resources_of_other_servers_are_external() {
+        for tool in ["ListMcpResourcesTool", "ReadMcpResourceTool"] {
+            let closed = is_external_tool(tool)
+                || super::super::options::CLAUDE_HOST_TOOLS.contains(&tool)
+                || super::super::options::CLAUDE_DUPLICATE_TOOLS.contains(&tool);
+            assert!(closed, "{tool} passes the gate and is not disallowed");
+        }
+    }
+
+    /// The name of the owner's server "codebot: files" for the CLI is `codebot__files`.
+    #[test]
+    fn a_server_whose_name_starts_like_the_apps_own_server_is_external() {
+        assert!(is_external_tool("mcp__codebot__files__read_file"));
+    }
 }
