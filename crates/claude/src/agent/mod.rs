@@ -989,6 +989,8 @@ impl ClaudeAgentClient {
                         return Ok(());
                     }
                     tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
+                    // The old process ends with its background subagents: they must not stay "running".
+                    turn::stop_background_cards(&self.inner.emitter, &mut state, thread_id);
                     state.threads.remove(thread_id)
                 }
             }

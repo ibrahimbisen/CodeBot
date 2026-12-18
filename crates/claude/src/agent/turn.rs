@@ -935,6 +935,7 @@ fn end_failed_query(inner: &Inner, state: &mut State, thread_id: &str, error: St
         // The start of one chat failed (no answer, a failed resume, a setup file in the cloud). The other chats go on:
         // end this chat's run only, and keep the provider.
         tracing::warn!(thread_id, error = %redact_text(&error), "A Claude chat failed before it answered; the other chats go on.");
+        stop_background_cards(&inner.emitter, state, thread_id);
         if let Some(rt) = state.threads.remove(thread_id) {
             rt.query.close();
         }
