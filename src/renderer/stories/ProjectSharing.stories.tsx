@@ -3,6 +3,7 @@ import type { MockProjectSeed, MockSharingSeed } from "../src/preview/mock-proje
 import {
   manyPeople,
   offlineServers,
+  oldServers,
   ownerProject,
   SHARE_AGENTS,
   SHARE_PEOPLE,
@@ -158,3 +159,23 @@ export const TrustGate = story(
   [...OPEN, "levelFirst", "save"],
   { project: { accessLevel: "open" } },
 );
+
+export const PeopleNoPermission: Story = {
+  render: () => (
+    <SharingStory
+      projects={[
+        {
+          ...ownerProject({ viewer: { myLevel: "manage", shared: true, chats: "all", ownerName: "Anna" } }),
+          id: "share-docs",
+          name: "Docs site",
+        },
+      ]}
+    />
+  ),
+  play: sharingPlay("Docs site", ["settings"]),
+};
+
+export const PeopleOldServer: Story = {
+  render: () => <SharingStory projects={[ownerProject({})]} options={{ servers: oldServers() }} />,
+  play: sharingPlay(NAME, ["settings"]),
+};

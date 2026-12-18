@@ -26,7 +26,7 @@ import type { UsageLimitAskCardProps } from "@codebot/ui/features/conversation/B
 import { unloadedHistory } from "@codebot/ui/features/conversation/ChatScrollRail";
 import { sidebarAgentWaits } from "@codebot/ui/features/sidebar/sidebar-agent-states";
 import { useText } from "@codebot/ui/text";
-import { createMemo } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import { ProviderSignInDialogs } from "../../components/ProviderSignInDialogs";
 import { useNavigation } from "../../navigation";
 import { usePlatform } from "../../platform";
@@ -88,6 +88,9 @@ import {
   desktopAgentMessageDeleteAccess,
   readerCanDeleteMessage,
 } from "./message-delete-access";
+import { EndedChat } from "./ProjectChatNotices";
+import { createEndedChat } from "./project-ended-chat";
+import { memberBelowManage, scopedAgent, viewOnlyAgent } from "./project-scope";
 import { trackUsageLimitShown, usageLimitAskFrom } from "./usage-limit-ask";
 
 export function WorkspaceConversation(props: { account: () => CentralAuthUser }) {
@@ -136,6 +139,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     agentList,
     agentListConnecting,
     activeAgent,
+    activeAgentId,
     userPausedAgentIds,
     modelOptions,
     settingsRequest,
@@ -259,6 +263,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   const remoteAgentAdmin = createRemoteAgentAdmin(() => {
     const server = activeServer();
     const agent = activeAgent();
+    if (agent && memberBelowManage(agent.id)) return null;
     return server && agent ? { server, agentId: agent.id, updatedAt: agent.updatedAt ?? null } : null;
   });
   const remoteAgentSettings = remoteAgentAdmin.settings;
@@ -266,7 +271,8 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   const clearActiveAgentContext = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
-    if (!agent || !server || !serverSupportsCapability(server, "context-reset-v1")) return undefined;
+    if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "context-reset-v1"))
+      return undefined;
     return () => turnsPort().agent.clearContext(agent.id, server.id);
   });
 
@@ -275,7 +281,8 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   const deleteActiveAgentHistory = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
-    if (!agent || !server || !serverSupportsCapability(server, "chat-history-v1")) return undefined;
+    if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "chat-history-v1"))
+      return undefined;
     if (!deletesAnyAgentMessage(agent.id)) return undefined;
     return async () => {
       await turnsPort().agent.deleteHistory(agent.id, server.id);
@@ -284,12 +291,14 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   });
 
   const { deleteAgent } = useAgentActions();
-  const deleteAgentAllowed = () => !platform.chatWindow && serverRoleCanAdminister(activeServer());
+  const deleteAgentAllowed = () =>
+    !platform.chatWindow && serverRoleCanAdminister(activeServer()) && !memberBelowManage(activeAgent()?.id);
 
   const compactActiveAgentContext = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
-    if (!agent || !server || !serverSupportsCapability(server, "context-compact-v1")) return undefined;
+    if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "context-compact-v1"))
+      return undefined;
     return () => turnsPort().agent.compactContext(agent.id, server.id);
   });
 
@@ -425,7 +434,8 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     const agentId = activeAgent()?.id;
     return agentId ? deleteAgentMessage(agentId, messageId) : Promise.resolve();
   };
-  const deleteMessageAction = () => (messageDeleteSupported() ? deleteActiveAgentMessage : undefined);
+  const deleteMessageAction = () =>
+    messageDeleteSupported() && !scopedAgent(activeAgent()?.id) ? deleteActiveAgentMessage : undefined;
   const conversationRewind = createConversationRewind({
     agentId: () => activeAgent()?.id,
     serverId: () => activeServer()?.id ?? LOCAL_SERVER_ID,
@@ -434,7 +444,9 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     deleteMessage: (agentId, messageId) => deleteAgentMessage(agentId, messageId),
   });
   const rewindAction = () =>
-    messageDeleteSupported() && (activeServer()?.id ?? LOCAL_SERVER_ID) === LOCAL_SERVER_ID
+    messageDeleteSupported() &&
+    !scopedAgent(activeAgent()?.id) &&
+    (activeServer()?.id ?? LOCAL_SERVER_ID) === LOCAL_SERVER_ID
       ? conversationRewind
       : undefined;
   const messagePinsAction = () => (activeServerSupportsCapability(MESSAGE_PINS_CAPABILITY) ? messagePins : undefined);
@@ -455,7 +467,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   const threads = createMemo((): ConversationThreads | undefined => {
     const agent = activeAgent();
     if (!agent || !agentTasks.available()) return undefined;
-    return conversationThreads({
+    const built = conversationThreads({
       agent: { id: agent.id, updatedAt: agent.updatedAt ?? agent.time },
       tasks: agentTasks,
       tabs: agentThreads,
@@ -470,6 +482,9 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
       onOpenMainMessage: (messageId) => openAgentMessage(agent.id, messageId),
       subagents: (task) => countRunningSubagents.of(agent.id, { threadId: task.threadId, taskId: task.id }),
     });
+    if (!scopedAgent(agent.id)) return built;
+    const { onBranch: _branch, onDeleteMessage: _delete, ...kept } = built;
+    return kept;
   });
   const openThreadId = () => threads()?.open?.threadId;
   const shownThreadId = () => {
@@ -550,220 +565,233 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     };
   });
 
+  const endedChat = createEndedChat();
   return (
     <>
-      <Conversation
-        agentFolderProject={agentFolderProject()}
-        contextState={contextStates()[activeAgent()?.id ?? ""]}
-        platform={platform.appInfo()?.platform}
-        onOpenMarketplace={() => setSkillsMarketplaceOpen(true)}
-        connectors={connectors.active}
-        onOpenMarketplaceApp={(request) => {
-          setPendingPluginConnect(request.connect);
-          setPendingPluginSlug(request.appId);
-          setSkillsMarketplaceOpen(true);
-        }}
-        appSettingOpener={appSettingRowOpener(
-          () => ({
-            platform: platform.appInfo()?.platform,
-            chatWindow: platform.chatWindow !== null,
-            advanced: advanced.settings(),
-          }),
-          openAppSettingRow,
-        )}
-        onOpenMcpSignIn={(() => {
-          const server = activeServer();
-          if (!server || (server.kind === "remote" && !remoteMcpSignIn(server))) return undefined;
-          return (mcpServerId: string) => {
-            setPendingMcpSignIn(mcpServerId);
-            setSkillsMarketplaceOpen(true);
-          };
-        })()}
-        mcpSignedIn={(mcpServerId) => {
-          const known = mcpSignIns();
-          return known?.serverId === activeServer()?.id && known?.states[mcpServerId]?.signedIn === true;
-        }}
-        refreshMcpSignIns={() => refreshMcpSignIns(activeServer()?.id)}
-        onOpenUsage={(trigger) => usage.openUsage(activeServer()?.id ?? "local", trigger, activeAgent()?.id)}
-        agentStatus={panelAgentStatus()}
-        agentsConnecting={agentListConnecting() || (remoteLoading() && activeServer()?.state === "online")}
-        accountUsage={withHostAccountUsage(auth.accountUsage(), hostAccountLimits())}
-        providerRuntimeStatuses={providerDownloads() ? providerRuntimeStatuses() : undefined}
-        customProviders={activeCustomProviders()}
-        onUpdateCustomProvider={activeServer()?.kind === "local" ? localEndpoints.updateCustomProvider : undefined}
-        customAgents={activeServer()?.kind === "local" ? customAgents() : undefined}
-        onDownloadProvider={providerDownloads() ? downloadProviderRuntime : undefined}
-        onCancelProviderDownload={providerDownloads() ? cancelProviderRuntimeDownload : undefined}
-        onConnectProvider={localProviderDownloads() || providerAdminServerId() ? connectFromComposer : undefined}
-        canConnectProvider={(provider) => connection.connectKind(provider) !== null}
-        onSignInProvider={composerSignIn() ? connectFromComposer : undefined}
-        onSignInWithCodeProvider={composerCodeSignIn() ? signInWithCode : undefined}
-        onManageProviders={manageProviders() ? openProviderSettings : undefined}
-        onManageBrowserProfiles={manageBrowserProfiles() ? openBrowserProfileSettings : undefined}
-        onOpenNotificationSettings={openNotificationLevels}
-        agent={conversationAgent()}
-        agents={agentList()}
-        mentionAgents={agentList().filter((agent) => !userPausedAgentIds().has(agent.id))}
-        availableRoutineIds={activeRoutineIds()}
-        routines={activeRoutines()}
-        modelOptions={modelOptions()}
-        messages={activeMessages()}
-        messageReferences={activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.references ?? {}) : {}}
-        missingMessageReferences={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.missingReferences : undefined}
-        unreadCount={activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.read?.unreadCount ?? 0) : 0}
-        firstUnreadMessageId={
-          activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.read?.firstUnreadMessageId ?? null) : null
+      <Show
+        when={endedChat.ended()?.agentId === activeAgentId() ? endedChat.ended() : undefined}
+        fallback={
+          <Conversation
+            agentFolderProject={agentFolderProject()}
+            contextState={contextStates()[activeAgent()?.id ?? ""]}
+            platform={platform.appInfo()?.platform}
+            onOpenMarketplace={() => setSkillsMarketplaceOpen(true)}
+            connectors={connectors.active}
+            onOpenMarketplaceApp={(request) => {
+              setPendingPluginConnect(request.connect);
+              setPendingPluginSlug(request.appId);
+              setSkillsMarketplaceOpen(true);
+            }}
+            appSettingOpener={appSettingRowOpener(
+              () => ({
+                platform: platform.appInfo()?.platform,
+                chatWindow: platform.chatWindow !== null,
+                advanced: advanced.settings(),
+              }),
+              openAppSettingRow,
+            )}
+            onOpenMcpSignIn={(() => {
+              const server = activeServer();
+              if (!server || (server.kind === "remote" && !remoteMcpSignIn(server))) return undefined;
+              return (mcpServerId: string) => {
+                setPendingMcpSignIn(mcpServerId);
+                setSkillsMarketplaceOpen(true);
+              };
+            })()}
+            mcpSignedIn={(mcpServerId) => {
+              const known = mcpSignIns();
+              return known?.serverId === activeServer()?.id && known?.states[mcpServerId]?.signedIn === true;
+            }}
+            refreshMcpSignIns={() => refreshMcpSignIns(activeServer()?.id)}
+            onOpenUsage={(trigger) => usage.openUsage(activeServer()?.id ?? "local", trigger, activeAgent()?.id)}
+            agentStatus={panelAgentStatus()}
+            agentsConnecting={agentListConnecting() || (remoteLoading() && activeServer()?.state === "online")}
+            accountUsage={withHostAccountUsage(auth.accountUsage(), hostAccountLimits())}
+            providerRuntimeStatuses={providerDownloads() ? providerRuntimeStatuses() : undefined}
+            customProviders={activeCustomProviders()}
+            onUpdateCustomProvider={activeServer()?.kind === "local" ? localEndpoints.updateCustomProvider : undefined}
+            customAgents={activeServer()?.kind === "local" ? customAgents() : undefined}
+            onDownloadProvider={providerDownloads() ? downloadProviderRuntime : undefined}
+            onCancelProviderDownload={providerDownloads() ? cancelProviderRuntimeDownload : undefined}
+            onConnectProvider={localProviderDownloads() || providerAdminServerId() ? connectFromComposer : undefined}
+            canConnectProvider={(provider) => connection.connectKind(provider) !== null}
+            onSignInProvider={composerSignIn() ? connectFromComposer : undefined}
+            onSignInWithCodeProvider={composerCodeSignIn() ? signInWithCode : undefined}
+            onManageProviders={manageProviders() ? openProviderSettings : undefined}
+            onManageBrowserProfiles={manageBrowserProfiles() ? openBrowserProfileSettings : undefined}
+            onOpenNotificationSettings={openNotificationLevels}
+            agent={conversationAgent()}
+            agents={agentList()}
+            mentionAgents={agentList().filter((agent) => !userPausedAgentIds().has(agent.id))}
+            availableRoutineIds={activeRoutineIds()}
+            routines={activeRoutines()}
+            modelOptions={modelOptions()}
+            messages={activeMessages()}
+            messageReferences={activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.references ?? {}) : {}}
+            missingMessageReferences={
+              activeAgent() ? conversations[activeAgent()?.id ?? ""]?.missingReferences : undefined
+            }
+            unreadCount={activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.read?.unreadCount ?? 0) : 0}
+            firstUnreadMessageId={
+              activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.read?.firstUnreadMessageId ?? null) : null
+            }
+            loaded={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.loaded === true : false}
+            hasOlder={
+              activeServerSupportsCapability("conversation-pagination") && activeAgent()
+                ? (conversations[activeAgent()?.id ?? ""]?.page?.hasOlder ?? false)
+                : false
+            }
+            unloadedHistory={activeAgent() ? unloadedHistory(conversations[activeAgent()?.id ?? ""]?.page) : undefined}
+            discontinuous={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.windowMode === "around" : false}
+            loadingOlder={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.olderLoading === true : false}
+            olderError={activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.olderError ?? null) : null}
+            queue={mainQueue()}
+            browserTabs={browserTabs()}
+            noticedBrowserTabIds={browserTabNoticeShown() ? (noticedBrowserTabIds() ?? undefined) : undefined}
+            onNoticeBrowserTabs={noticeBrowserTabs}
+            activeBrowserTabId={activeBrowserTabId()}
+            browserVisibilitySuspended={browserVisibilitySuspended()}
+            workspaceCovered={windowPage.conversationCovered()}
+            browserControlState={browserControlState()}
+            server={activeServer()}
+            responseStyle={responseStyle()}
+            presence={teamPresence()}
+            currentUserEmail={props.account().email}
+            currentUserChatColor={props.account().chatColor}
+            isOwnSender={isOwnSender}
+            browserEnabled={
+              advanced.browserEnabled() &&
+              !scopedAgent(activeAgent()?.id) &&
+              !platform.landingPreview &&
+              !platform.chatWindow &&
+              activeServerSupportsCapability("browser-control")
+            }
+            openLinksInBrowser={generalSettings().externalLinkTarget.kind === "codebot"}
+            remoteDesktopSessionActive={Boolean(activeRemoteDesktopSession())}
+            remoteDesktopVisible={remoteDesktopWorkspaceVisible()}
+            remoteDesktopEnabled={
+              advanced.enabled("remoteDesktop") &&
+              !platform.landingPreview &&
+              !platform.chatWindow &&
+              activeServerSupportsCapability("remote-desktop")
+            }
+            prompt={viewOnlyAgent(activeAgent()?.id) ? undefined : activePrompt()}
+            promptUiBlock={activePromptUiBlock()}
+            approval={viewOnlyAgent(activeAgent()?.id) ? undefined : activeApproval()}
+            usageLimitAsk={usageLimitAsk()}
+            usageLimited={usageLimitsShown() ? usageLimited : undefined}
+            providerFailed={usageLimitsShown() ? providerFailed : undefined}
+            browserTakeover={activeBrowserTakeover()}
+            activeTurnId={activeAgent() ? activeTurns()[activeAgent()?.id ?? ""] : null}
+            subagentTurnId={stoppableSubagentTurn(activeAgent())}
+            runningSubagents={runningSubagents()}
+            runningProcesses={runningProcesses()}
+            backgroundActivity={(taskId) => {
+              const agent = activeAgent();
+              if (!agent) return null;
+              const threadId = () =>
+                taskId === null
+                  ? agent.threadId
+                  : agentTasks.snapshot(agent.id)?.tasks.find((task) => task.id === taskId)?.threadId;
+              return <AgentBackgroundActivity agentId={agent.id} conversation={{ threadId: threadId(), taskId }} />;
+            }}
+            activityDetail={activeAgent() ? turnProgress()[activeAgent()?.id ?? ""]?.detail : undefined}
+            activityRunning={activeAgent() ? turnProgress()[activeAgent()?.id ?? ""]?.running : undefined}
+            activityKind={activeAgent() ? turnProgress()[activeAgent()?.id ?? ""]?.activity : undefined}
+            backgroundWorkSince={(taskId) => {
+              const agentId = activeAgent()?.id;
+              return agentId ? backgroundWork()[backgroundWorkKey(agentId, taskId)] : undefined;
+            }}
+            turnStepLines={turnStepLines()}
+            skillsMarketplaceOpen={skillsMarketplaceOpen()}
+            mcpSettingsOpen={skillsMarketplaceOpen()}
+            globalOverlayOpen={
+              globalSearchOpen() ||
+              joinServerOpen() ||
+              serverSettingsOpen() ||
+              appSettingsOpen() ||
+              skillsMarketplaceOpen() ||
+              quitShortcutHintShown()
+            }
+            settingsRequest={settingsRequest()}
+            messageFocusRequest={messageFocusRequest()}
+            onSelectAgent={selectAgent}
+            agentWaits={agentWaits()}
+            agentTakeoverTabIds={agentTakeoverTabs()}
+            onUpdateAgent={updateConversationAgent}
+            onSetAgentAvatar={setAgentAvatar}
+            onSendMessage={sendMessage}
+            onMarkRead={() => markAgentMessagesRead()}
+            onMarkUnread={
+              activeServerSupportsCapability(CONVERSATION_UNREAD_FROM_CAPABILITY)
+                ? (messageId) => {
+                    const agentId = activeAgent()?.id;
+                    return agentId ? markAgentMessagesUnread(agentId, messageId) : Promise.resolve();
+                  }
+                : undefined
+            }
+            onDeleteMessage={deleteMessageAction()}
+            canDeleteMessage={canDeleteAgentMessage}
+            rewind={rewindAction()}
+            messagePins={messagePinsAction()}
+            sendToChannel={sendToChannel()}
+            onLoadOlder={() => void loadOlderAgentMessages()}
+            onLoadLatest={() => (activeAgent() ? loadLatestAgentMessages(activeAgent()?.id ?? "") : Promise.resolve())}
+            onSearchMessages={(query) =>
+              activeAgent()
+                ? searchAgentMessages(activeAgent()?.id ?? "", query)
+                : Promise.resolve({ messageIds: [], total: 0 })
+            }
+            onSearchThreads={searchThreadsAction()}
+            onOpenSearchMessage={async (messageId) => {
+              const agentId = activeAgent()?.id;
+              if (agentId) await openAgentMessage(agentId, messageId);
+            }}
+            onTypingChange={setTeamTyping}
+            onAnswerPrompt={(answers, options) => answerPrompt(answers, options, openThreadId())}
+            onPromptResolutionPresented={presentPromptResolution}
+            onRespondToApproval={respondToApproval}
+            onAlwaysAllowApproval={alwaysAllowApproval()}
+            agentAutoApproves={activeAgentAutoApproves()}
+            remoteBackupModelsLoaded={remoteAgentAdmin.backupModels() !== undefined}
+            remotePlanCardLoaded={remoteAgentAdmin.quickAcknowledgement() !== undefined}
+            remoteBuiltinMemoryLoaded={remoteAgentAdmin.memory() !== undefined}
+            remoteComputerUseLoaded={remoteAgentAdmin.computerUse() !== undefined}
+            remoteNewChatLoaded={remoteAgentAdmin.allowNewChat() !== undefined}
+            remoteBusyMessageModeLoaded={remoteAgentAdmin.busyMessageMode() !== undefined}
+            onUpdateAgentPermissions={permissionsEditable() ? writeAgentPermissions : undefined}
+            defaultBusyMessageMode={
+              activeServer()?.kind === "remote"
+                ? remoteAgentAdmin.defaultBusyMessageMode()
+                : generalSettings().busyMessageMode
+            }
+            agentDefaults={generalSettings().agentDefaults}
+            agentMemoryLimit={generalSettings().agentMemoryLimit}
+            onClearAgentContext={clearActiveAgentContext()}
+            onDeleteAgentHistory={deleteActiveAgentHistory()}
+            onDeleteAgent={deleteAgentAllowed() ? (agentId) => deleteAgent(agentId) : undefined}
+            onCompactAgentContext={compactActiveAgentContext()}
+            onChangeContextLimit={changeContextLimit()}
+            onRespondToBrowserTakeover={(decision, options) =>
+              respondToBrowserTakeover(decision, openThreadId(), options)
+            }
+            onCancelQueuedMessage={cancelQueuedMessage}
+            waits={activeWaits()}
+            threads={threads()}
+            onCancelWait={cancelWait}
+            onSteerQueuedMessage={steerQueuedMessage}
+            onSendQueuedMessageNow={sendQueuedMessageNow}
+            onUpdateQueuedMessage={updateQueuedMessage}
+            onReorderQueue={reorderQueue}
+            onActivateBrowserTab={activateBrowserTab}
+            onCloseBrowserTab={closeBrowserTab}
+            onOpenRemoteDesktop={openRemoteDesktopWorkspace}
+            onStop={stopActiveTurn}
+          />
         }
-        loaded={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.loaded === true : false}
-        hasOlder={
-          activeServerSupportsCapability("conversation-pagination") && activeAgent()
-            ? (conversations[activeAgent()?.id ?? ""]?.page?.hasOlder ?? false)
-            : false
-        }
-        unloadedHistory={activeAgent() ? unloadedHistory(conversations[activeAgent()?.id ?? ""]?.page) : undefined}
-        discontinuous={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.windowMode === "around" : false}
-        loadingOlder={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.olderLoading === true : false}
-        olderError={activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.olderError ?? null) : null}
-        queue={mainQueue()}
-        browserTabs={browserTabs()}
-        noticedBrowserTabIds={browserTabNoticeShown() ? (noticedBrowserTabIds() ?? undefined) : undefined}
-        onNoticeBrowserTabs={noticeBrowserTabs}
-        activeBrowserTabId={activeBrowserTabId()}
-        browserVisibilitySuspended={browserVisibilitySuspended()}
-        workspaceCovered={windowPage.conversationCovered()}
-        browserControlState={browserControlState()}
-        server={activeServer()}
-        responseStyle={responseStyle()}
-        presence={teamPresence()}
-        currentUserEmail={props.account().email}
-        currentUserChatColor={props.account().chatColor}
-        isOwnSender={isOwnSender}
-        browserEnabled={
-          advanced.browserEnabled() &&
-          !platform.landingPreview &&
-          !platform.chatWindow &&
-          activeServerSupportsCapability("browser-control")
-        }
-        openLinksInBrowser={generalSettings().externalLinkTarget.kind === "codebot"}
-        remoteDesktopSessionActive={Boolean(activeRemoteDesktopSession())}
-        remoteDesktopVisible={remoteDesktopWorkspaceVisible()}
-        remoteDesktopEnabled={
-          advanced.enabled("remoteDesktop") &&
-          !platform.landingPreview &&
-          !platform.chatWindow &&
-          activeServerSupportsCapability("remote-desktop")
-        }
-        prompt={activePrompt()}
-        promptUiBlock={activePromptUiBlock()}
-        approval={activeApproval()}
-        usageLimitAsk={usageLimitAsk()}
-        usageLimited={usageLimitsShown() ? usageLimited : undefined}
-        providerFailed={usageLimitsShown() ? providerFailed : undefined}
-        browserTakeover={activeBrowserTakeover()}
-        activeTurnId={activeAgent() ? activeTurns()[activeAgent()?.id ?? ""] : null}
-        subagentTurnId={stoppableSubagentTurn(activeAgent())}
-        runningSubagents={runningSubagents()}
-        runningProcesses={runningProcesses()}
-        backgroundActivity={(taskId) => {
-          const agent = activeAgent();
-          if (!agent) return null;
-          const threadId = () =>
-            taskId === null
-              ? agent.threadId
-              : agentTasks.snapshot(agent.id)?.tasks.find((task) => task.id === taskId)?.threadId;
-          return <AgentBackgroundActivity agentId={agent.id} conversation={{ threadId: threadId(), taskId }} />;
-        }}
-        activityDetail={activeAgent() ? turnProgress()[activeAgent()?.id ?? ""]?.detail : undefined}
-        activityRunning={activeAgent() ? turnProgress()[activeAgent()?.id ?? ""]?.running : undefined}
-        activityKind={activeAgent() ? turnProgress()[activeAgent()?.id ?? ""]?.activity : undefined}
-        backgroundWorkSince={(taskId) => {
-          const agentId = activeAgent()?.id;
-          return agentId ? backgroundWork()[backgroundWorkKey(agentId, taskId)] : undefined;
-        }}
-        turnStepLines={turnStepLines()}
-        skillsMarketplaceOpen={skillsMarketplaceOpen()}
-        mcpSettingsOpen={skillsMarketplaceOpen()}
-        globalOverlayOpen={
-          globalSearchOpen() ||
-          joinServerOpen() ||
-          serverSettingsOpen() ||
-          appSettingsOpen() ||
-          skillsMarketplaceOpen() ||
-          quitShortcutHintShown()
-        }
-        settingsRequest={settingsRequest()}
-        messageFocusRequest={messageFocusRequest()}
-        onSelectAgent={selectAgent}
-        agentWaits={agentWaits()}
-        agentTakeoverTabIds={agentTakeoverTabs()}
-        onUpdateAgent={updateConversationAgent}
-        onSetAgentAvatar={setAgentAvatar}
-        onSendMessage={sendMessage}
-        onMarkRead={() => markAgentMessagesRead()}
-        onMarkUnread={
-          activeServerSupportsCapability(CONVERSATION_UNREAD_FROM_CAPABILITY)
-            ? (messageId) => {
-                const agentId = activeAgent()?.id;
-                return agentId ? markAgentMessagesUnread(agentId, messageId) : Promise.resolve();
-              }
-            : undefined
-        }
-        onDeleteMessage={deleteMessageAction()}
-        canDeleteMessage={canDeleteAgentMessage}
-        rewind={rewindAction()}
-        messagePins={messagePinsAction()}
-        sendToChannel={sendToChannel()}
-        onLoadOlder={() => void loadOlderAgentMessages()}
-        onLoadLatest={() => (activeAgent() ? loadLatestAgentMessages(activeAgent()?.id ?? "") : Promise.resolve())}
-        onSearchMessages={(query) =>
-          activeAgent()
-            ? searchAgentMessages(activeAgent()?.id ?? "", query)
-            : Promise.resolve({ messageIds: [], total: 0 })
-        }
-        onSearchThreads={searchThreadsAction()}
-        onOpenSearchMessage={async (messageId) => {
-          const agentId = activeAgent()?.id;
-          if (agentId) await openAgentMessage(agentId, messageId);
-        }}
-        onTypingChange={setTeamTyping}
-        onAnswerPrompt={(answers, options) => answerPrompt(answers, options, openThreadId())}
-        onPromptResolutionPresented={presentPromptResolution}
-        onRespondToApproval={respondToApproval}
-        onAlwaysAllowApproval={alwaysAllowApproval()}
-        agentAutoApproves={activeAgentAutoApproves()}
-        remoteBackupModelsLoaded={remoteAgentAdmin.backupModels() !== undefined}
-        remotePlanCardLoaded={remoteAgentAdmin.quickAcknowledgement() !== undefined}
-        remoteBuiltinMemoryLoaded={remoteAgentAdmin.memory() !== undefined}
-        remoteComputerUseLoaded={remoteAgentAdmin.computerUse() !== undefined}
-        remoteNewChatLoaded={remoteAgentAdmin.allowNewChat() !== undefined}
-        remoteBusyMessageModeLoaded={remoteAgentAdmin.busyMessageMode() !== undefined}
-        onUpdateAgentPermissions={permissionsEditable() ? writeAgentPermissions : undefined}
-        defaultBusyMessageMode={
-          activeServer()?.kind === "remote"
-            ? remoteAgentAdmin.defaultBusyMessageMode()
-            : generalSettings().busyMessageMode
-        }
-        agentDefaults={generalSettings().agentDefaults}
-        agentMemoryLimit={generalSettings().agentMemoryLimit}
-        onClearAgentContext={clearActiveAgentContext()}
-        onDeleteAgentHistory={deleteActiveAgentHistory()}
-        onDeleteAgent={deleteAgentAllowed() ? (agentId) => deleteAgent(agentId) : undefined}
-        onCompactAgentContext={compactActiveAgentContext()}
-        onChangeContextLimit={changeContextLimit()}
-        onRespondToBrowserTakeover={(decision, options) => respondToBrowserTakeover(decision, openThreadId(), options)}
-        onCancelQueuedMessage={cancelQueuedMessage}
-        waits={activeWaits()}
-        threads={threads()}
-        onCancelWait={cancelWait}
-        onSteerQueuedMessage={steerQueuedMessage}
-        onSendQueuedMessageNow={sendQueuedMessageNow}
-        onUpdateQueuedMessage={updateQueuedMessage}
-        onReorderQueue={reorderQueue}
-        onActivateBrowserTab={activateBrowserTab}
-        onCloseBrowserTab={closeBrowserTab}
-        onOpenRemoteDesktop={openRemoteDesktopWorkspace}
-        onStop={stopActiveTurn}
-      />
+      >
+        {(ended) => <EndedChat owner={ended().owner} project={ended().project} onClose={endedChat.close} />}
+      </Show>
       <ProviderSignInDialogs api={connection} opener="composer" />
     </>
   );

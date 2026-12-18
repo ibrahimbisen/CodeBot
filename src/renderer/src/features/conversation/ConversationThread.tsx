@@ -33,6 +33,8 @@ import { useThreadMarketplaceSuggestionCard } from "./MarketplaceSuggestionChatC
 import { useThreadMcpSignInCard } from "./McpSignInChatCard";
 import { useMessageBackdropAction } from "./message-backdrop";
 import { narrationRows, naturalThreadRows } from "./narration-rows";
+import { ViewOnlyNote } from "./ProjectChatNotices";
+import { agentProjectScope, viewOnlyAgent } from "./project-scope";
 import { useThreadSettingLinkCard } from "./SettingLinkChatCard";
 import { stepDetailsLoader } from "./step-details-loader";
 import { withQuestionContext } from "./stores/scroll-store";
@@ -322,7 +324,12 @@ export function ConversationThread() {
             imageCopies={imageCopies()}
             downloads={attachmentDownloads}
             macWindowControls={props.platform === "darwin"}
-            approval={current().threads.approval}
+            approval={viewOnlyAgent(props.agent?.id) ? undefined : current().threads.approval}
+            readOnlyNote={
+              viewOnlyAgent(props.agent?.id) ? (
+                <ViewOnlyNote owner={agentProjectScope(props.agent?.id)?.ownerName ?? null} />
+              ) : undefined
+            }
             onRespondApproval={(decision) =>
               current().threads.onRespondApproval(decision, failureToast("prompt.approval.answerFailed"))
             }

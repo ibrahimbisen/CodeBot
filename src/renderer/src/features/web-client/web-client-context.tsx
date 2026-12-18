@@ -19,6 +19,8 @@ import type {
   ConversationReadState,
   HiddenAgent,
   MemberChatColorEntry,
+  ProjectDetail,
+  ProjectSummary,
   ProviderModelSourceEntry,
   QueueSnapshot,
   RespondToApprovalInput,
@@ -43,6 +45,7 @@ import { FOCUS_USE_CAPABILITY } from "@codebot/contracts/team-protocol/focus-use
 import { HOST_APPEARANCE_CAPABILITY, type ServerAppearance } from "@codebot/contracts/team-protocol/host-appearance-v1";
 import { HOST_RESTART_CAPABILITY } from "@codebot/contracts/team-protocol/host-restart-v1";
 import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
+import { PROJECT_SHARING_CAPABILITY } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import { supportsSidebarLayout } from "@codebot/contracts/team-protocol/sidebar-folders-v1";
 import { SIDEBAR_PINS_CAPABILITY } from "@codebot/contracts/team-protocol/sidebar-pins-v1";
 import { cleanAgentMessageText } from "@codebot/team-client/agent-message-text";
@@ -75,6 +78,7 @@ import {
 } from "../conversation/conversation-merge";
 import { latestIncomingConversationMessage } from "../conversation/conversation-read-state";
 import type { PromptAnswerOptions } from "../conversation/conversation-types";
+import { publishProjectScope } from "../conversation/project-scope";
 import { appendTurnStepLine, type TurnStepLines } from "../conversation/turn-step-lines";
 import {
   deleteRemoteWorkspaceFrame,
@@ -443,11 +447,57 @@ export function createWebWorkspace(
       })
       .catch(() => undefined);
   }
+  const [projectScope, setProjectScope] = createStore<{
+    projects: ProjectSummary[];
+    details: Record<string, ProjectDetail>;
+  }>({ projects: [], details: {} });
+  let projectScopeRead = 0;
+  async function refreshProjectScope(known?: ProjectSummary[]): Promise<void> {
+    const read = ++projectScopeRead;
+    const current = generation;
+    if (!runtime.listProjects || !runtime.getProject || !state.capabilities.includes(PROJECT_SHARING_CAPABILITY)) {
+      setProjectScope((draft) => {
+        draft.projects = [];
+        draft.details = {};
+      });
+      return;
+    }
+    try {
+      const projects = known ?? (await runtime.listProjects());
+      const picked = projects.filter(
+        (project) =>
+          project.sharing !== undefined && project.sharing.myLevel !== "owner" && project.sharing.chats === "picked",
+      );
+      const details = await Promise.all(
+        picked.map((project) =>
+          runtime.getProject?.(project.id).then(
+            (detail) => [project.id, detail] as const,
+            () => null,
+          ),
+        ),
+      );
+      if (disposed || read !== projectScopeRead || current !== generation) return;
+      setProjectScope((draft) => {
+        draft.projects = projects;
+        draft.details = Object.fromEntries(details.filter((entry) => entry !== null && entry !== undefined));
+      });
+    } catch {
+      if (disposed || read !== projectScopeRead) return;
+    }
+  }
+  const stopProjectScope = publishProjectScope({
+    serverId: "web",
+    projects: () => projectScope.projects,
+    detail: (projectId) => projectScope.details[projectId],
+  });
   const runtime = (props.createRuntime ?? createWebWorkspaceRuntime)(
     props.accountId,
     {
       accountChanged: props.onSessionCheck,
       serversChanged: retryHosts,
+      projectsChanged(id, projects) {
+        if (!disposed && id === hostId) void refreshProjectScope(projects);
+      },
       accessDenied(id, error) {
         if (!disposed && id === hostId) blockAccess(error);
       },
@@ -1442,6 +1492,7 @@ export function createWebWorkspace(
         draft.status = "online";
       });
       syncedAt = Date.now();
+      void refreshProjectScope();
       markRemoteSync("workspace-ready");
       saveRemoteWorkspaceFrame(props.accountId, host.hostId, { agents, models });
       if (capabilities.includes(SIDEBAR_PINS_CAPABILITY)) pinScopes.add(pinScope());
@@ -2116,6 +2167,7 @@ export function createWebWorkspace(
     window.addEventListener("blur", pageFocus);
     return () => {
       disposed = true;
+      stopProjectScope();
       generation += 1;
       if (readsTimer) clearTimeout(readsTimer);
       readsTimer = null;

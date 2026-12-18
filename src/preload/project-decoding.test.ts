@@ -81,6 +81,16 @@ describe("project sharing payloads", () => {
     expect(decodeProjectSummary(later)).toEqual(later);
   });
 
+  it("reads the leave mark of a summary and refuses a wrong one", () => {
+    for (const canLeave of [true, false]) {
+      const marked = { ...summary, sharing: { ...summarySharing, canLeave } };
+      expect(decodeProjectSummary(marked)).toEqual(marked);
+    }
+    expect(() => decodeProjectSummary({ ...summary, sharing: { ...summarySharing, canLeave: "no" } })).toThrow(
+      "project response",
+    );
+  });
+
   it.each([
     null,
     true,

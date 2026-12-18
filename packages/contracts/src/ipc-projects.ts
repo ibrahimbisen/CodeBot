@@ -69,6 +69,7 @@ export interface ProjectSummarySharing {
   shared: boolean;
   chats: "all" | "picked";
   ownerName: string | null;
+  canLeave?: boolean;
 }
 
 export function isProjectSummarySharing(value: unknown): value is ProjectSummarySharing {
@@ -77,7 +78,8 @@ export function isProjectSummarySharing(value: unknown): value is ProjectSummary
     (value.myLevel === "owner" || isProjectShareLevel(value.myLevel)) &&
     isBoolean(value.shared) &&
     isOneOf(["all", "picked"] as const, value.chats) &&
-    isNullableBoundedString(value.ownerName, 200)
+    isNullableBoundedString(value.ownerName, 200) &&
+    (value.canLeave === undefined || isBoolean(value.canLeave))
   );
 }
 
