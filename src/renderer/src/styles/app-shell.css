@@ -1052,10 +1052,7 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   }
 
   .app-frame-edge .direct-conversation-person .person-avatar {
-    --agent-avatar-optical-offset: calc(26px * -0.14);
-
-    width: 26px;
-    height: 26px;
+    --person-avatar-size: 26px;
   }
 
   .app-frame-edge .remote-compatibility-screen {
@@ -2298,17 +2295,15 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
 }
 
 .sidebar-pinned-group.sidebar-pinned-group-empty-target {
-  display: grid;
+  position: sticky;
+  top: 0;
   z-index: 4;
+  display: block;
   width: 100%;
-  grid-template-rows: 1fr;
+  margin-bottom: -124px;
   padding: 0;
+  background: var(--codebot-bg-sidebar);
   opacity: 1;
-  transition: grid-template-rows var(--codebot-duration-normal) var(--codebot-ease-out);
-
-  @starting-style {
-    grid-template-rows: 0fr;
-  }
 }
 
 .sidebar-pinned-group-empty-target .sidebar-pinned-list {
@@ -2398,10 +2393,13 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   flex-basis: var(--sidebar-pinned-avatar-size);
 }
 
-.agent-row.sidebar-pinned-row .agent-avatar,
-.agent-row.sidebar-pinned-row.person-row .person-avatar {
+.agent-row.sidebar-pinned-row .agent-avatar {
   width: var(--sidebar-pinned-avatar-size);
   height: var(--sidebar-pinned-avatar-size);
+}
+
+.agent-row.sidebar-pinned-row.person-row .person-avatar {
+  --person-avatar-size: var(--sidebar-pinned-avatar-size);
 }
 
 .sidebar-pinned-copy {
@@ -2477,42 +2475,12 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   transition: none;
 }
 
-.person-avatar {
-  position: relative;
-  display: grid;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: var(--codebot-radius-md);
-  color: var(--codebot-success);
-  font-size: var(--codebot-text-sm);
-  font-weight: 680;
-  letter-spacing: 0.02em;
-}
-
-.person-avatar > img,
-.person-avatar > .person-avatar-generated {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-}
-
-.person-avatar > img {
-  object-fit: cover;
-}
-
 .person-avatar.large {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--codebot-radius-lg);
-  font-size: var(--codebot-text-md);
+  --person-avatar-size: 48px;
 }
 
 .person-row .person-avatar {
-  width: 34px;
-  height: 34px;
+  --person-avatar-size: 34px;
 }
 
 .agent-row {
@@ -2621,8 +2589,7 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
 }
 
 .person-row .person-avatar {
-  width: var(--agent-row-avatar-size);
-  height: var(--agent-row-avatar-size);
+  --person-avatar-size: var(--agent-row-avatar-size);
 }
 
 .conversation-title .agent-avatar {

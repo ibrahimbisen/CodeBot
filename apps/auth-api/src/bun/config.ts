@@ -1,4 +1,6 @@
+import { createPrivateKey } from "node:crypto";
 import { type DynamicRecord, isDynamicRecord, isString } from "@codebot/contracts/runtime-values";
+import type { ApnsConfig } from "../server/live-activity-relay";
 
 export type AccountEnvironment = Record<string, string | undefined>;
 
@@ -59,6 +61,10 @@ export interface AccountConfig {
     telegramBotId: string | null;
     telegramBotUsername: string | null;
   };
+  /** The Apple push key for iPhone notifications and Live Activities; null: the push routes answer 503. */
+  apns: ApnsConfig | null;
+  /** Why the Apple push settings cannot be used. The service runs without push then. */
+  apnsProblems: string[];
 }
 
 export class AccountConfigError extends Error {
@@ -75,10 +81,13 @@ const SECRET_NAMES = [
   "REMOTE_AUTH_WEBHOOK_SECRET",
   "SLACK_ROUTE_PRIVATE_JWK",
   "DISCORD_ROUTE_PRIVATE_JWK",
+  "APNS_PRIVATE_KEY",
 ] as const;
 
 const VERSION_PATTERN = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$/u;
 const KEY_ID_PATTERN = /^[A-Za-z0-9:_-]{1,128}$/u;
+const APPLE_ID_PATTERN = /^[A-Z0-9]{10}$/u;
+const APNS_TOPIC = "run.codebot.mobile";
 const SCOPE_PATTERN = /^[\x21\x23-\x5B\x5D-\x7E]+(?: [\x21\x23-\x5B\x5D-\x7E]+)*$/u;
 
 export function accountSecretValues(environment: AccountEnvironment): string[] {
@@ -266,9 +275,41 @@ export function readAccountConfig(environment: AccountEnvironment): AccountConfi
       telegramBotId: read("TELEGRAM_BOT_ID"),
       telegramBotUsername: read("TELEGRAM_BOT_USERNAME"),
     },
+    ...readApnsConfig(environment),
   };
   if (problems.length > 0) throw new AccountConfigError(problems);
   return config;
+}
+
+// A wrong push setting must not stop the sign-in and the connections of all users, so it is not a configuration error.
+function readApnsConfig(environment: AccountEnvironment): Pick<AccountConfig, "apns" | "apnsProblems"> {
+  const read = (name: string) => environment[name]?.trim() || null;
+  const privateKey = read("APNS_PRIVATE_KEY")?.replaceAll("\\n", "\n") ?? null;
+  const keyId = read("APNS_KEY_ID");
+  const teamId = read("APNS_TEAM_ID");
+  if (!privateKey && !keyId && !teamId) return { apns: null, apnsProblems: [] };
+  const problems: string[] = [];
+  if (!privateKey) problems.push("APNS_PRIVATE_KEY is missing.");
+  else if (!isApplePushKey(privateKey)) problems.push("APNS_PRIVATE_KEY is not the text of an Apple .p8 key.");
+  if (!keyId || !APPLE_ID_PATTERN.test(keyId)) problems.push("APNS_KEY_ID must be the 10-character ID of the key.");
+  if (!teamId || !APPLE_ID_PATTERN.test(teamId)) problems.push("APNS_TEAM_ID must be the 10-character Apple team ID.");
+  if (problems.length > 0 || !privateKey || !keyId || !teamId) return { apns: null, apnsProblems: problems };
+  // Only the tests set an address, and only on this computer: a push never goes to another server than Apple's.
+  const origin = read("APNS_ORIGIN");
+  const local = origin && URL.canParse(origin) && isLoopbackHost(new URL(origin).hostname) ? origin : null;
+  return {
+    apns: { privateKey, keyId, teamId, topic: read("APNS_TOPIC") ?? APNS_TOPIC, ...(local ? { origin: local } : {}) },
+    apnsProblems: [],
+  };
+}
+
+function isApplePushKey(text: string): boolean {
+  try {
+    const key = createPrivateKey(text);
+    return key.asymmetricKeyType === "ec" && text.includes("-----BEGIN PRIVATE KEY-----");
+  } catch {
+    return false;
+  }
 }
 
 function ticketKeyProblems(keyId: string, privateJwk: string, publicJwks: string): string[] {

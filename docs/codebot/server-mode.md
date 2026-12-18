@@ -205,7 +205,8 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
   app is away, the host sends the activity's state (the island of the member: a question, an approval, a browser step,
   a failure, the working agents or the unread replies) and its end through the account service
   (`/v2/remote/hosts/<host id>/live-activity`). A notification that the activity shows is not sent. The phone starts
-  the activity itself; the host has no push-to-start token.
+  the activity itself; the host has no push-to-start token. The registrations are in
+  `codebot-live-activities-v1.json`, so that the updates go on after a restart.
 - Storage (`storage-v1`, `storage-disk-v1`, `storage-user-files-v1`, `storage-channel-v1`). A member sees
   the storage of visible agents, the files of visible channels, and the workflow tags of the workflows they
   see.

@@ -163,7 +163,7 @@ fn push_notifications(context: &Context) -> Arc<SharedPush> {
             host: Arc::clone(&host),
         });
         let service = PushNotifications::new(&host, tokio::runtime::Handle::current(), ports.clone(), &context.user_data);
-        let live = LiveActivityPush::new(&host, tokio::runtime::Handle::current(), ports.clone());
+        let live = LiveActivityPush::new(&host, tokio::runtime::Handle::current(), ports.clone(), &context.user_data);
         live.start();
         service.set_live_activities(Arc::new(LiveActivityShowsOf(Arc::downgrade(&live))));
         service.start();

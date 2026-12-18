@@ -24,6 +24,7 @@ import {
   ItemContent,
   ItemDescription,
   ItemGroup,
+  ItemMedia,
   ItemTitle,
   QrCode,
   RefreshCw,
@@ -41,7 +42,7 @@ import {
   Trash2,
 } from "@codebot/ui";
 import { MemberRoleMenu } from "@codebot/ui/features/servers/ServerRoles";
-import { teamMemberName } from "@codebot/ui/features/team/TeamPersonAvatar";
+import { TeamPersonAvatar, teamMemberName } from "@codebot/ui/features/team/TeamPersonAvatar";
 import { useText } from "@codebot/ui/text";
 import { prefersReducedMotion } from "@codebot/ui/utils";
 import type { JSX } from "@solidjs/web";
@@ -688,6 +689,9 @@ export function createServerMembersSection(
   function memberRow(member: TeamPresenceMember) {
     return (
       <Item class="server-settings-member-row" data-disabled={member.disabled ? "" : undefined}>
+        <ItemMedia>
+          <TeamPersonAvatar member={member} />
+        </ItemMedia>
         <ItemContent>
           <ItemTitle>{teamMemberName(member)}</ItemTitle>
           <ItemDescription class="server-settings-member-meta">{member.email ?? member.username}</ItemDescription>

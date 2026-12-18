@@ -93,7 +93,7 @@ export function SidebarPeopleSection(sectionProps: { sectionId: string }) {
                         }}
                       >
                         <span class="agent-row-avatar">
-                          <TeamPersonAvatar member={member} motion="hover" />
+                          <TeamPersonAvatar member={member} />
                           <SidebarAgentIndicator state={unreadBadge} />
                         </span>
                         <span class="agent-row-copy">

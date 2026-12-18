@@ -87,11 +87,7 @@
 }
 
 .direct-conversation-person .person-avatar {
-  --agent-avatar-optical-offset: calc(30px * -0.14);
-
-  width: 30px;
-  height: 30px;
-  border-radius: var(--codebot-radius-md);
+  --person-avatar-size: 30px;
 }
 
 .direct-conversation-person h1 {

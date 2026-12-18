@@ -524,6 +524,7 @@
     "test:account-marketplace": "bun scripts/account-marketplace-e2e.ts",
     "test:account-user-disabled": "bun scripts/account-user-disabled-e2e.ts",
     "test:account-remote-access": "bun scripts/account-remote-access-e2e.ts",
+    "test:account-push": "bun scripts/account-push-e2e.ts",
     "test:account-signal": "bun scripts/account-signal-e2e.ts",
     "test:turn-self-hosted": "bun scripts/turn-self-hosted-e2e.ts",
     "test:account-desktop": "bun scripts/account-desktop-e2e.ts",

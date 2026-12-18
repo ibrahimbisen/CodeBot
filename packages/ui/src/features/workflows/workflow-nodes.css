@@ -4060,20 +4060,7 @@ svg.wfn-shape-surface {
 }
 
 .wfn-presence-person .person-avatar {
-  width: var(--codebot-control-sm);
-  height: var(--codebot-control-sm);
-  overflow: hidden;
-  border-radius: var(--codebot-radius-pill);
-  background: color-mix(in srgb, var(--wfn-peer, var(--codebot-text-primary)) 16%, transparent);
-}
-
-.wfn-stage .wfn-hud-presence .wfn-presence-person .person-avatar-generated > svg {
-  width: 100%;
-  height: 100%;
-}
-
-.wfn-presence-person .person-avatar > i {
-  display: none;
+  --person-avatar-size: var(--codebot-control-sm);
 }
 
 .wfn-presence-person[aria-pressed="true"] .person-avatar {

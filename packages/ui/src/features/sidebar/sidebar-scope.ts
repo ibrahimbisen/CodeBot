@@ -259,7 +259,6 @@ export function createSidebarScope(props: SidebarProps) {
     scrollFades,
     sectionDeleteTarget,
     sectionCanNest,
-    sectionAcceptsChat,
     sectionChatCount,
     sectionChildren,
     sectionDragClasses: dragState.sectionDragClasses,

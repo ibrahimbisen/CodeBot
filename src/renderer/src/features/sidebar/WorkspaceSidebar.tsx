@@ -53,6 +53,7 @@ import { onArchiveChanged } from "./archive-events";
 import { type ArchiveServer, archiveAfterRemoteChange, loadArchive } from "./archive-sync";
 import { archivedAgentIds, replaceArchivedAgents, setAgentArchived } from "./archived-agents";
 import { archivedChannelIds, replaceArchivedChannels, setChannelArchived } from "./archived-channels";
+import { chatPlacementKey, mergeChatPlacements, withChatPlacement } from "./chat-project-placement";
 import { DevWorktreeLabel } from "./DevWorktreeLabel";
 import { onPlacementsChanged } from "./placement-events";
 import {
@@ -281,6 +282,9 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     for (const [sectionId, placement] of changed) {
       next[projectIdOfSection(sectionId) ?? folderPlacementKey(sectionId)] = placement;
     }
+    savePlacements(next);
+  };
+  const savePlacements = (next: ProjectFolderPlacements) => {
     setPlacements(next);
     writeLocalPlacements(next);
     if (placementsOnServer()) {
@@ -289,6 +293,18 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         .write(next)
         .catch(() => actionToast.warning(t("project.placement.notSaved")));
     }
+  };
+  /** The place of a chat in a project is layout only, kept with the places of this person. */
+  const placeChat = (chatId: string, place: { projectSectionId: string; beforeChatId: string | null } | null) => {
+    const current = placements()[chatPlacementKey(chatId)];
+    if (
+      current?.parentId === (place?.projectSectionId ?? undefined) &&
+      current?.beforeSectionId === (place?.beforeChatId ?? undefined)
+    ) {
+      return;
+    }
+    if (!current && !place) return;
+    savePlacements(withChatPlacement(placements(), chatId, place));
   };
   const mergedLayout = createMemo((): SidebarLayoutSnapshot => {
     const base = sidebarLayout();
@@ -306,7 +322,12 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
       sectionId: projectSectionId(project.id),
       name: project.name,
     }));
-    return { ...base, ...mergeProjectFolders(base, folders, placements()), agentAssignments: assignments };
+    return mergeChatPlacements(
+      { ...base, ...mergeProjectFolders(base, folders, placements()), agentAssignments: assignments },
+      projectSectionIds(),
+      new Set(channels.state.channels.map((channel) => channel.id)),
+      placements(),
+    );
   });
   const projectAgentAddSupported = () =>
     serverRoleCanAdminister(activeServer()) &&
@@ -322,11 +343,18 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     if (drop) {
       const target = projects.visibleProjects().find((project) => project.id === drop.projectId);
       const known = agentList().some((agent) => agent.id === drop.agentId);
-      if (!known && channels.state.channels.some((channel) => channel.id === drop.agentId)) {
-        actionToast.warning(t("project.drop.channel"));
+      const place = {
+        projectSectionId: projectSectionId(drop.projectId),
+        beforeChatId: action.type === "move-agent" ? action.beforeAgentId : null,
+      };
+      if (target && channels.state.channels.some((channel) => channel.id === drop.agentId)) {
+        placeChat(drop.agentId, place);
         return Promise.resolve();
       }
-      if (target?.agentIds.includes(drop.agentId)) return Promise.resolve();
+      if (target?.agentIds.includes(drop.agentId)) {
+        placeChat(drop.agentId, place);
+        return Promise.resolve();
+      }
       if (!target || !known) {
         actionToast.warning(t("project.drop.gone"));
         return Promise.resolve();
@@ -335,7 +363,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         actionToast.warning(t("project.drop.notAllowed", { project: target.name }));
         return Promise.resolve();
       }
-      return projects.addAgent(drop.projectId, drop.agentId);
+      return projects.addAgent(drop.projectId, drop.agentId).then(() => placeChat(drop.agentId, place));
     }
     if (action.type === "rename" && ids.has(action.sectionId)) {
       const projectId = projectIdOfSection(action.sectionId);
@@ -363,6 +391,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
       warnProjectAgentMove(action);
       return Promise.resolve();
     }
+    if (action.type === "assign" || action.type === "move-agent") placeChat(action.agentId, null);
     return mutateSidebarLayout(action);
   };
   /** An agent of a project stays in its project when it is dragged out: say so, and offer the project settings. */

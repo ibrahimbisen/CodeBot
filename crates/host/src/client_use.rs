@@ -145,6 +145,7 @@ const PASSIVE_ROUTES: &[&str] = &[
     "/v1/host/update/status",
     "/v1/host/working-style",
     "/v1/library-folders",
+    "/v1/live-activity/computer",
     "/v1/live-activity/registration",
     "/v1/live-activity/registration/remove",
     "/v1/message-pins/list",
@@ -259,6 +260,7 @@ mod tests {
         assert!(!is_client_use("POST", "/v1/agents/a1/conversation/read"));
         assert!(!is_client_use("POST", "/v1/direct/conversations/d1/read"));
         assert!(!is_client_use("POST", "/v1/push-notifications/registration"));
+        assert!(!is_client_use("POST", "/v1/live-activity/computer"));
         assert!(is_client_use("POST", "/v1/agents/a1/messages"));
     }
 }
