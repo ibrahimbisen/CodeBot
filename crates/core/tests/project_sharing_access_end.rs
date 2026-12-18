@@ -942,6 +942,19 @@ mod later_ways_to_the_connected_tools {
         assert_eq!(turns(&world), before, "a turn for Ben runs with the connected tools: {:?}", world.rows());
     }
 
+    /// A tool that is connected while the turn of a limited person runs must not reach the turn: the turn stops.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_tool_that_is_connected_while_the_turn_of_a_limited_person_runs_stops_the_turn() {
+        let world = ready().await;
+        let one = world.thread("one").await;
+        world.share(&[("ben", "chat", picked(&[&one]))]).await;
+        assert_eq!(world.say("ben", "please hang", Some(&one)).await, 202);
+        running_turn_of(&world, "ben").await;
+        connect_tools(&world).await;
+        wait_for("the turn of Ben stops", || world.stops() >= 1).await;
+        wait_for("Ben has no open work", || world.of("ben").is_empty()).await;
+    }
+
     /// The stop of one person keeps failing; another person loses access meanwhile.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_stop_that_keeps_failing_does_not_delay_the_access_end_of_another_person() {
