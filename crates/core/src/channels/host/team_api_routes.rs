@@ -58,17 +58,7 @@ pub fn install(
         Arc::new(SharingBackend { context: context.clone(), projects: Arc::clone(&projects), service }),
     );
     routes.set_project_sharing(Arc::clone(&sharing));
-    let access_end: Arc<dyn Fn() + Send + Sync> = {
-        let ending = crate::channels::agent::host(context);
-        Arc::new(move || codebot_agent_host::access_end::schedule(&ending))
-    };
-    service_for_end.on_access_end(Arc::clone(&access_end));
-    {
-        let hook = Arc::clone(&access_end);
-        sharing.subscribe(Box::new(move |_| hook()));
-        let hook = Arc::clone(&access_end);
-        admin.access().subscribe(Box::new(move |_, _| hook()));
-    }
+    let access_end = connect_access_end(&crate::channels::agent::host(context), &service_for_end, &sharing, admin.access());
     routes.set_agents(Arc::new(super::team_routes::AppAgents {
         services: context.services.clone(),
         access,
@@ -93,9 +83,7 @@ pub fn install(
                 let ended = Arc::clone(&access_end_for_projects);
                 tokio::spawn(async move {
                     if let Ok(Value::Array(list)) = relist.answer_as("projects:list", &Value::Null, None, None).await {
-                        sharing.set_projects(&list);
-                        changed();
-                        ended();
+                        follow_project_list(&sharing, &changed, &ended, &list);
                     }
                 });
             }
@@ -167,6 +155,52 @@ pub fn install(
     let _ = push.ports.session_use.set(Arc::clone(routes.session_use()));
     routes.set_push(Arc::new(PushRoutes(Arc::clone(&push.service))));
     routes.set_live_activity(Arc::new(LiveActivityRoutes(Arc::clone(&push.live))));
+}
+
+/// The end of access: every change of a share, of a member, of an access level or of the project list schedules a
+/// sweep of the open work of the agent host (`codebot_agent_host::access_end`). Returns the hook for other changes.
+pub fn connect_access_end(
+    host: &Arc<codebot_agent_host::AgentHost>,
+    service: &Arc<codebot_host::service::HostService>,
+    sharing: &Arc<codebot_host::api_routes::project_sharing::ProjectSharing>,
+    access: &Arc<codebot_host_admin::access::AgentAccessStore>,
+) -> Arc<dyn Fn() + Send + Sync> {
+    let ending = Arc::clone(host);
+    let access_end: Arc<dyn Fn() + Send + Sync> = Arc::new(move || codebot_agent_host::access_end::schedule(&ending));
+    service.on_access_end(Arc::clone(&access_end));
+    let hook = Arc::clone(&access_end);
+    sharing.subscribe(Box::new(move |_| hook()));
+    let hook = Arc::clone(&access_end);
+    access.subscribe(Box::new(move |_, _| hook()));
+    access_end
+}
+
+/// The project list changed: the index of the sharing rule follows it, the clients learn it, and the access end runs.
+pub fn follow_project_list(
+    sharing: &codebot_host::api_routes::project_sharing::ProjectSharing,
+    changed: &Arc<dyn Fn() + Send + Sync>,
+    ended: &Arc<dyn Fn() + Send + Sync>,
+    list: &[Value],
+) {
+    sharing.set_projects(list);
+    changed();
+    ended();
+}
+
+/// The agent routes of the Team API over an agent host with its channels.
+pub fn agent_routes(host: Arc<codebot_agent_host::AgentHost>, registry: codebot_bridge::server::Registry) -> Arc<dyn codebot_host::api_routes::agents::TeamAgentApi> {
+    Arc::new(AgentRoutes { host, registry })
+}
+
+/// The agent list and the levels of the agents for the routes, over the app services and the share rule.
+pub fn app_agents(
+    services: AppServices,
+    access: Arc<codebot_host_admin::access::AgentAccessStore>,
+    store: codebot_team::store::SharedTeamStore,
+    sharing: Arc<codebot_host::api_routes::project_sharing::ProjectSharing>,
+    host: Arc<codebot_agent_host::AgentHost>,
+) -> Arc<dyn codebot_host::api_routes::agent_view::TeamAgents> {
+    Arc::new(super::team_routes::AppAgents { services, access, store, sharing: Some(sharing), host })
 }
 
 struct SharedPush {
