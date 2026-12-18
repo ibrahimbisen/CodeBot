@@ -124,7 +124,12 @@ fn closed_in_limited_turn(cx: &Cx<'_>, params: &Value, namespace: Option<&str>, 
             return Ok(false);
         }
     }
-    let audience = share::audience(cx.env, &agent_id, thread_id, param(params, "turnId"))?;
+    // The browser of the owner closes for the askers of the turn only; the other closed tools also for the readers.
+    let audience = if namespace == names::CODEBOT_BROWSER_NAMESPACE && share::BROWSER_PAGES.contains(&tool) {
+        share::askers(cx.env, &agent_id, param(params, "turnId"))?
+    } else {
+        share::audience(cx.env, &agent_id, thread_id, param(params, "turnId"))?
+    };
     share::limited_turn(cx.env, &agent_id, &audience)
 }
 

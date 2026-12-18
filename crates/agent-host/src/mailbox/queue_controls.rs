@@ -251,12 +251,17 @@ pub fn cancel(host: &Arc<AgentHost>, agent_id: &str, delivery_id: &str) -> Resul
 
 /// `queue.edit(agentId, input, sender)`: the queue snapshot after the edit.
 pub fn edit(host: &Arc<AgentHost>, agent_id: &str, input: &Value, sender: Option<&Value>) -> Result<Value, QueueFailure> {
-    run(host, |controls, ports| controls.edit(ports, agent_id, input, sender))
+    let answer = run(host, |controls, ports| controls.edit(ports, agent_id, input, sender));
+    // The editor of a waiting message is its asker now.
+    crate::access_end::schedule(host);
+    answer
 }
 
 /// `queue.update(input, sender)`.
 pub fn update(host: &Arc<AgentHost>, input: &Value, sender: Option<&Value>) -> Result<(), QueueFailure> {
-    run(host, |controls, ports| controls.update(ports, input, sender))
+    let answer = run(host, |controls, ports| controls.update(ports, input, sender));
+    crate::access_end::schedule(host);
+    answer
 }
 
 /// `queue.reorder(input)`.

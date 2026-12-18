@@ -523,31 +523,14 @@ async fn send_message_once(
     result
 }
 
-/// A provider that runs the tools of the user's servers inside its own process, and offers the host no per-call
-/// refusal, cannot take a message of a limited person when the agent has such tools (Claude and Antigravity: the host
-/// refuses each call instead).
-fn refuse_external_tools_for_limited(host: &Arc<AgentHost>, agent_id: &str, provider: &str, sender: Option<&Value>) -> AgentResult<()> {
-    if matches!(provider, "claude" | "antigravity") {
-        return Ok(());
-    }
+/// A provider that runs the tools of the owner's servers in its own process takes no message of a limited person while
+/// the agent has such tools ([`crate::external_tools`]).
+fn refuse_external_tools_for_limited(host: &Arc<AgentHost>, agent_id: &str, _provider: &str, sender: Option<&Value>) -> AgentResult<()> {
     let Some(id) = sender.and_then(|sender| sender.get("id")).and_then(Value::as_str) else { return Ok(()) };
-    let env = crate::tools::host_env::HostEnv::detached(host);
-    let limited = crate::tools::share::limited_ids(&env, agent_id, &[id.to_string()]).map_err(|error| AgentError::new(error.display_text()))?;
-    if limited.is_empty() || !agent_has_external_tools(host, agent_id) {
-        return Ok(());
+    if crate::external_tools::refuses(host, agent_id, &[id.to_string()]) {
+        return Err(AgentError::new(crate::external_tools::text()));
     }
-    Err(AgentError::text("error.project.externalToolsClosed"))
-}
-
-/// The agent has enabled MCP servers or connectors, or Computer Use: its provider can run them.
-fn agent_has_external_tools(host: &Arc<AgentHost>, agent_id: &str) -> bool {
-    let Ok(configs) = crate::service_parts::mcp::enabled_mcp_servers(host, Some(agent_id)) else { return true };
-    let computer_use = host
-        .store()
-        .ok()
-        .and_then(|store| store.get(agent_id))
-        .is_none_or(|agent| codebot_runtime::thread_lifecycle::provider::computer_use_enabled(&Value::Object(agent)));
-    !codebot_runtime::thread_lifecycle::mcp::agent_mcp_servers(configs, computer_use).is_empty()
+    Ok(())
 }
 
 /// `#sendUserMessage(input, sender, timezone, idempotencyKey)` of a person's message (not a welcome, an agent setup,

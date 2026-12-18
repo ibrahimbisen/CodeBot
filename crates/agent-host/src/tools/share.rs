@@ -386,6 +386,25 @@ pub fn audience(env: &dyn ToolEnv, agent_id: &str, thread_id: &str, turn_id: &st
     Ok(ids)
 }
 
+/// The askers of the turn of a call: the people whose messages the turn answers, and the people that another agent
+/// passes on. People who can only read the chat are not askers. The browser of the owner and the connected tools close
+/// for the askers only.
+pub fn askers(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
+    let mut ids: Vec<String> = Vec::new();
+    add_all(&mut ids, turn::member_requesters_in(env, agent_id, turn_id)?);
+    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
+        if context.pointer("/delivery/sender/kind").and_then(Value::as_str) != Some("agent") {
+            continue;
+        }
+        let message_id = context.pointer("/delivery/messageId").and_then(Value::as_str).unwrap_or_default();
+        match env.audience_ids(message_id)? {
+            Some(carried) => add_all(&mut ids, carried),
+            None => add_all(&mut ids, env.sharing_limited_members(agent_id)?),
+        }
+    }
+    Ok(ids)
+}
+
 /// The audience for a message that no tool call causes (a thread report, the release of held requests): the readers of
 /// the thread and the carried audience of the messages of the thread; with no record, every limited member of the agent.
 pub fn thread_audience(env: &dyn ToolEnv, agent_id: &str, task_id: &str, carried: Option<Vec<String>>) -> Res<Vec<String>> {
@@ -447,9 +466,10 @@ pub fn thread_readable(env: &dyn ToolEnv, audience: &[String], agent_id: &str, t
 pub fn limited_call(env: &dyn ToolEnv, params: &Value) -> Res<bool> {
     let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
     let turn_id = params.get("turnId").and_then(Value::as_str).unwrap_or_default();
-    let Some(agent_id) = env.agent_for_thread(thread_id)? else { return Ok(false) };
-    let audience = audience(env, &agent_id, thread_id, turn_id)?;
-    limited_turn(env, &agent_id, &audience)
+    // A thread of no known agent has no asker that the host can judge: it is closed.
+    let Some(agent_id) = env.agent_for_thread(thread_id)? else { return Ok(true) };
+    let askers = askers(env, &agent_id, turn_id)?;
+    limited_turn(env, &agent_id, &askers)
 }
 
 /// A member of the audience is limited on this agent or on another one.

@@ -18,6 +18,9 @@ const ROUNDS: usize = 4;
 /// How long a turn that the sweep asked to stop is left alone, while it ends.
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// The most time that one stop gets in a sweep.
+const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 static ASKED: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
 
 /// True once for a turn in each grace time: a second sweep does not ask a turn to stop that is already stopping.
@@ -92,7 +95,15 @@ pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
     let mut tried: HashSet<String> = HashSet::new();
     for _ in 0..ROUNDS {
         let rows = host.mailbox().with(|mailbox| mailbox.access_end_deliveries());
-        let lost: Vec<&EndDelivery> = rows.iter().filter(|row| ended(service.as_ref(), row)).collect();
+        // A row is out when its people lost access, or when a limited person asks a provider that runs connected tools
+        // by itself ([`crate::external_tools`]).
+        let tools: HashSet<String> = rows
+            .iter()
+            .filter(|row| !row.people.is_empty() && crate::external_tools::refuses(host, &row.agent_id, &row.people))
+            .map(|row| row.id.clone())
+            .collect();
+        let out = |row: &EndDelivery| ended(service.as_ref(), row) || tools.contains(&row.id);
+        let lost: Vec<&EndDelivery> = rows.iter().filter(|row| out(row)).collect();
         let mut acted = false;
         for row in lost.iter().filter(|row| row.queued) {
             if !tried.insert(format!("cancel:{}", row.id)) {
@@ -104,18 +115,29 @@ pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
                 Err(_) => total.failed += 1,
             }
         }
-        let mut turns: HashMap<(&str, &str), (bool, Option<&str>)> = HashMap::new();
+        // A turn stops when every delivery of it lost access, or when one delivery of it has a limited asker and
+        // connected tools that cannot be held back.
+        let mut turns: HashMap<(&str, &str), (bool, bool, Option<&str>)> = HashMap::new();
         for row in rows.iter().filter(|row| !row.queued) {
             let Some(turn) = row.turn_id.as_deref() else { continue };
-            let entry = turns.entry((row.agent_id.as_str(), turn)).or_insert((true, row.task_id.as_deref()));
+            let entry = turns.entry((row.agent_id.as_str(), turn)).or_insert((true, false, row.task_id.as_deref()));
             entry.0 &= ended(service.as_ref(), row);
+            entry.1 |= tools.contains(&row.id);
         }
-        for ((agent_id, turn_id), (all_ended, task_id)) in turns {
-            if !all_ended || !tried.insert(format!("stop:{agent_id}:{turn_id}")) || !first_ask(host, agent_id, turn_id) {
+        let mut stops = Vec::new();
+        for ((agent_id, turn_id), (all_ended, with_tools, task_id)) in turns {
+            if !(all_ended || with_tools) || !tried.insert(format!("stop:{agent_id}:{turn_id}")) || !first_ask(host, agent_id, turn_id) {
                 continue;
             }
             acted = true;
-            if stop_turn(host, agent_id, turn_id, task_id).await {
+            stops.push(async move {
+                // One stop that fails or is slow must not delay the others.
+                let done = tokio::time::timeout(STOP_LIMIT, stop_turn(host, agent_id, turn_id, task_id)).await.unwrap_or(false);
+                (agent_id, turn_id, done)
+            });
+        }
+        for (agent_id, turn_id, done) in futures_util::future::join_all(stops).await {
+            if done {
                 total.stopped += 1;
             } else {
                 total.failed += 1;
@@ -134,6 +156,13 @@ pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
 
 static RUNNING: Mutex<Option<HashMap<usize, bool>>> = Mutex::new(None);
 
+/// Wakes the wait of a sweep that tries again, when a new change comes.
+static WAKE: Mutex<Option<HashMap<usize, Arc<tokio::sync::Notify>>>> = Mutex::new(None);
+
+fn wake_of(key: usize) -> Arc<tokio::sync::Notify> {
+    Arc::clone(WAKE.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).entry(key).or_default())
+}
+
 /// Runs a sweep on the agent thread without waiting. Calls that arrive while one runs make it run once more.
 pub fn schedule(host: &Arc<AgentHost>) {
     let key = Arc::as_ptr(host) as usize;
@@ -142,6 +171,8 @@ pub fn schedule(host: &Arc<AgentHost>) {
         let map = running.get_or_insert_with(HashMap::new);
         if let Some(dirty) = map.get_mut(&key) {
             *dirty = true;
+            drop(running);
+            wake_of(key).notify_one();
             return;
         }
         map.insert(key, false);
@@ -154,7 +185,12 @@ pub fn schedule(host: &Arc<AgentHost>) {
                 retries = 0;
             } else if let Some(wait) = RETRY_WAITS.get(retries) {
                 retries += 1;
-                tokio::time::sleep(*wait).await;
+                // A new change ends the wait: other people must not wait for a stop that fails.
+                let wake = wake_of(key);
+                tokio::select! {
+                    () = tokio::time::sleep(*wait) => {}
+                    () = wake.notified() => { retries = 0; }
+                }
                 continue;
             } else {
                 retries = 0;

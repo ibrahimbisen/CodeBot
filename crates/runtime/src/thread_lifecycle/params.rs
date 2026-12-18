@@ -298,6 +298,11 @@ impl ThreadLifecycle {
         }
         config.insert("tools".into(), json!({ "update_plan": { "enabled": true }, "experimental_request_user_input": { "enabled": false } }));
         put(&mut config, "model_reasoning_effort", agent.get("reasoningEffort"));
+        // Codex apps (the connectors of the ChatGPT account) are tools of the owner that the host cannot hold back one call at
+        // a time. An agent that is shared with a limited person starts its threads with them off.
+        if sync(ports, "options.sharedWithLimited", std::slice::from_ref(&agent["id"])).ok().and_then(|value| value.as_bool()) == Some(true) {
+            config.insert("features.apps".into(), json!(false));
+        }
         config.insert("features.goals".into(), json!(false));
         config.insert("features.request_permissions_tool".into(), json!(false));
         config.insert("features.multi_agent_v2_dynamic_tools".into(), json!(true));

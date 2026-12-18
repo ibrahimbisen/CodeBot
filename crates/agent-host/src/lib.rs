@@ -16,6 +16,7 @@
 //! [`status`]); REV-THREADS, with AGENT-STORE while it is away ([`threads`], [`channels`], [`reads`], [`admin`],
 //! [`identity`], [`files`], `ports::threads`).
 pub mod access_end;
+pub mod external_tools;
 pub mod admin;
 pub mod analytics; // RT-WIRE3-B
 pub mod skill_learning; // GAPS2
