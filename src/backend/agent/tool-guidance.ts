@@ -199,7 +199,7 @@ function codebotGuidance(namespace: string, tool: string): string {
       return [
         RECIPIENT_RULE,
         "Replies are never forwarded automatically. In a channel task, use channel_assign, channel_transfer, channel_reply, or channel_result instead of codebot.send_message.",
-        "With expectsReply true, CodeBot sends the result back once, in a later turn. Provider tools such as wait_agent wait only for provider subagents. Never send a request only to thank, to confirm receipt, or to say that you are done.",
+        "With expectsReply true, CodeBot sends the result back once, in a later turn. Provider tools such as wait_agent wait only for provider subagents. Never send a request only to thank, to confirm receipt, or to say that you are done. To reach another chat of your own agent, such as the main chat or a thread that the user opened, call codebot.send_message with your own agent id in recipientAgentIds and taskId main or the thread's taskId, only when the user asks for it. Ask for a reply only once: a reply ends the exchange.",
       ].join("\n");
     case "list_channels":
     case "send_to_channel":
