@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use codebot_host_admin::project_shares::Chat;
 use codebot_team::error::HttpError;
 use codebot_team::host::string_field;
 use serde_json::{Map, Value, json};
@@ -163,6 +164,10 @@ fn string_array(body: &Map<String, Value>, field: &str, limit: usize) -> Result<
 fn byte_len(value: &Value) -> usize {
     codebot_team::js::stringify(value).len()
 }
+
+/// One page of archived chats, and how many raw pages a limited member's read looks at.
+const ARCHIVED_PAGE: usize = 50;
+const ARCHIVED_RAW_PAGES: usize = 100;
 
 /// The thread routes; `None` when no route matches.
 pub async fn route_threads(
@@ -368,7 +373,33 @@ pub async fn route_threads(
                 }
                 _ => Value::Null,
             };
-            RouteAnswer::Json(200, call("agent:tasks:list-archived", json!({ "agentId": agent_id, "before": before })).await?)
+            let Some(scope) = view.scoped.get(&agent_id) else {
+                return Ok(Some(RouteAnswer::Json(
+                    200,
+                    call("agent:tasks:list-archived", json!({ "agentId": agent_id, "before": before })).await?,
+                )));
+            };
+            // A limited member: read raw pages until a page of readable chats is full. `hasMore` is true only when a
+            // readable chat is left, so it never tells that hidden chats exist.
+            let mut tasks: Vec<Value> = Vec::new();
+            let mut cursor = before;
+            for _ in 0..ARCHIVED_RAW_PAGES {
+                let page = call("agent:tasks:list-archived", json!({ "agentId": agent_id, "before": cursor })).await?;
+                let rows = page.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
+                tasks.extend(rows.iter().filter(|task| task["id"].as_str().is_some_and(|id| scope.can_read(&Chat::Task(id)))).cloned());
+                let more = page.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+                let last = rows.last();
+                if !more || last.is_none() {
+                    break;
+                }
+                if tasks.len() > ARCHIVED_PAGE {
+                    break;
+                }
+                cursor = json!({ "updatedAt": last.map(|row| row["updatedAt"].clone()), "threadId": last.map(|row| row["threadId"].clone()) });
+            }
+            let more = tasks.len() > ARCHIVED_PAGE;
+            tasks.truncate(ARCHIVED_PAGE);
+            RouteAnswer::Json(200, json!({ "tasks": tasks, "hasMore": more }))
         }
         "/v1/agent-threads/read-older" => {
             let task_id = task_id()?;

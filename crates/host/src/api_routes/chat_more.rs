@@ -461,7 +461,7 @@ async fn route_agent_reads(
             if let Some(cursor) = nullable_string(&body, "cursor", 512)? {
                 input["cursor"] = json!(cursor);
             }
-            let mut page = search_in_frame(agents, input, search_limit(&body)).await?;
+            let mut page = search_in_frame(agents, view, input, search_limit(&body)).await?;
             if let Some(results) = page.get_mut("results").and_then(Value::as_array_mut) {
                 for result in results.iter_mut().filter_map(Value::as_object_mut) {
                     if result.get("taskId").is_none_or(Value::is_null) {
@@ -597,12 +597,72 @@ fn queues_in_frame(queues: Vec<Value>) -> Value {
 
 /// `searchPageWithinFrame(search, limit)`: a smaller page when the page is too large for a frame, then the largest
 /// message texts are cut.
-async fn search_in_frame(agents: &Arc<dyn TeamAgentApi>, input: Value, limit: i64) -> Result<Value, HttpError> {
+/// How many raw pages of 100 hits a limited member's search reads at most.
+const LIMITED_SEARCH_RAW_PAGES: usize = 50;
+
+/// A hit that the member may see: a hit of a limited agent needs its chat in the scope; an agent that is hidden has none.
+fn readable_hit(view: &AgentView, hit: &Value) -> bool {
+    let agent = hit.get("agentId").and_then(Value::as_str).unwrap_or_default();
+    match view.scoped.get(agent) {
+        Some(scope) => match hit.get("taskId").and_then(Value::as_str) {
+            Some(task) => scope.can_read(&codebot_host_admin::project_shares::Chat::Task(task)),
+            None => scope.can_read(&codebot_host_admin::project_shares::Chat::Main),
+        },
+        None => !view.hidden.contains(agent),
+    }
+}
+
+/// The search of a member who is limited on an agent. The service pages over every chat; a page that lost hits to the
+/// filter, a `total` or a `nextCursor` would tell that hidden chats match. So this reads the raw pages itself, keeps the
+/// readable hits, and pages them with its own cursor (`s<number>`: the readable hits already given).
+async fn limited_search(agents: &Arc<dyn TeamAgentApi>, input: &Value, view: &AgentView, limit: i64) -> Result<Value, HttpError> {
+    let skip = match input.get("cursor").and_then(Value::as_str) {
+        None | Some("") => 0,
+        Some(cursor) => match cursor.strip_prefix('s').and_then(|number| number.parse::<usize>().ok()) {
+            Some(skip) => skip,
+            None => return Err(HttpError::new(400, "The search cursor is invalid.")),
+        },
+    };
+    let limit = usize::try_from(limit).unwrap_or(1).max(1);
+    let mut raw_input = input.clone();
+    raw_input["limit"] = json!(100);
+    raw_input.as_object_mut().map(|object| object.remove("cursor"));
+    let mut kept: Vec<Value> = Vec::new();
+    let mut next: Option<String> = None;
+    for _ in 0..LIMITED_SEARCH_RAW_PAGES {
+        let mut page_input = raw_input.clone();
+        if let Some(cursor) = &next {
+            page_input["cursor"] = json!(cursor);
+        }
+        let page = agents.call("agent:search-conversation-messages", page_input).await.map_err(http)?;
+        kept.extend(page.get("results").and_then(Value::as_array).into_iter().flatten().filter(|hit| readable_hit(view, hit)).cloned());
+        next = page.get("nextCursor").and_then(Value::as_str).filter(|cursor| !cursor.is_empty()).map(str::to_string);
+        if next.is_none() {
+            break;
+        }
+        if kept.len() > skip + limit {
+            break;
+        }
+    }
+    let total = kept.len();
+    let results: Vec<Value> = kept.into_iter().skip(skip).take(limit).collect();
+    let after = skip + results.len();
+    Ok(json!({ "results": results, "total": total, "nextCursor": (after < total).then(|| format!("s{after}")) }))
+}
+
+pub(super) async fn search_in_frame(agents: &Arc<dyn TeamAgentApi>, view: &AgentView, input: Value, limit: i64) -> Result<Value, HttpError> {
     let budget = super::threads::BODY_BUDGET;
+    let limited = !view.scoped.is_empty();
     let search = |limit: i64| {
         let mut input = input.clone();
         input["limit"] = json!(limit);
-        async move { agents.call("agent:search-conversation-messages", input).await.map_err(http) }
+        async move {
+            if limited {
+                limited_search(agents, &input, view, limit).await
+            } else {
+                agents.call("agent:search-conversation-messages", input).await.map_err(http)
+            }
+        }
     };
     let mut page = search(limit).await?;
     let mut bytes = json_bytes(&page);

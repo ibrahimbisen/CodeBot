@@ -60,6 +60,27 @@ pub struct TaskDelivery {
     pub queued: bool,
 }
 
+/// One open delivery for the access end: who asked for it and where it goes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EndDelivery {
+    pub id: String,
+    pub agent_id: String,
+    pub queued: bool,
+    pub turn_id: Option<String>,
+    /// The thread (task) of the delivery; `None` is the main chat.
+    pub task_id: Option<String>,
+    /// The members who asked for it. Empty: nobody who can lose access (the owner, a routine, a delivery with no sender).
+    pub people: Vec<String>,
+}
+
+/// One chat that has a stored file: the main chat (no task, no thread), a task, or the thread that made a generated file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileChat {
+    pub agent_id: String,
+    pub task_id: Option<String>,
+    pub thread_id: Option<String>,
+}
+
 /// `TaskWork`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TaskWork {
@@ -1847,6 +1868,39 @@ impl MailboxStore {
         })
     }
 
+    /// The open deliveries (queued, starting, running) of the chats of people, for the access end of project sharing:
+    /// which member or members asked for each. Deliveries of channels, chat apps and routines are left out.
+    pub fn access_end_deliveries(&self) -> Vec<EndDelivery> {
+        let msgs = self.msgs();
+        let mut rows = Vec::new();
+        for delivery in self.state.deliveries.iter().filter(|d| matches!(status(d), "queued" | "starting" | "running")) {
+            let Some(message) = self.message_of(delivery, Some(&msgs)) else { continue };
+            if truthy(message, "channelId") || truthy(message, "messaging") {
+                continue;
+            }
+            let people: Vec<String> = match sender_kind(message) {
+                "user" => message
+                    .get("senderMember")
+                    .and_then(|member| member.get("id"))
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .map(|id| vec![id.to_string()])
+                    .unwrap_or_default(),
+                "agent" => strings_of(message, "requesterIds"),
+                _ => Vec::new(),
+            };
+            rows.push(EndDelivery {
+                id: s(delivery, "id").to_string(),
+                agent_id: s(delivery, "recipientAgentId").to_string(),
+                queued: status(delivery) == "queued",
+                turn_id: str_of(delivery, "turnId").filter(|turn| !turn.is_empty()).map(str::to_string),
+                task_id: truthy_str(message, "taskId").map(str::to_string),
+                people,
+            });
+        }
+        rows
+    }
+
     /// `hasQueuedDelivery(agentId)`.
     pub fn has_queued_delivery(&self, agent_id: &str) -> bool {
         self.state.deliveries.iter().any(|d| s(d, "recipientAgentId") == agent_id && status(d) == "queued")
@@ -1904,6 +1958,31 @@ impl MailboxStore {
             add(&mut agents, s(file, "ownerAgentId"));
         }
         (agents, channels)
+    }
+
+    /// The chats that have the file, for the access of a member who reads only some chats. A message that a person sent
+    /// counts for the chat of each recipient (its thread, or the main chat); a generated file counts for the thread that
+    /// made it. A file of an agent message, a channel or a chat app has no entry: it stays closed for a limited member.
+    pub fn attachment_chats(&self, id: &str) -> Vec<FileChat> {
+        let mut chats: Vec<FileChat> = Vec::new();
+        for message in self.state.messages.iter().filter(|message| message_files(message).iter().any(|file| s(file, "id") == id)) {
+            if sender_kind(message) != "user" || truthy(message, "channelId") || truthy(message, "messaging") {
+                continue;
+            }
+            for delivery in self.state.deliveries.iter().filter(|d| s(d, "messageId") == s(message, "id")) {
+                chats.push(FileChat {
+                    agent_id: s(delivery, "recipientAgentId").to_string(),
+                    task_id: truthy_str(message, "taskId").map(str::to_string),
+                    thread_id: None,
+                });
+            }
+        }
+        for file in self.state.generated_attachments.iter().filter(|file| s(file, "id") == id) {
+            if let Some(thread) = truthy_str(file, "ownerThreadId") {
+                chats.push(FileChat { agent_id: s(file, "ownerAgentId").to_string(), task_id: None, thread_id: Some(thread.to_string()) });
+            }
+        }
+        chats
     }
 
     /// `listStoredFiles()`.

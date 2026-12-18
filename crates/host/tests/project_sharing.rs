@@ -281,6 +281,29 @@ async fn a_member_gets_what_the_share_gives_and_a_stranger_gets_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_list_says_whether_the_member_has_an_own_entry_to_leave() {
+    let setup = setup(true).await;
+    setup.share("chatter", "chat").await;
+    let flag = async |who: &str| {
+        let (status, list) = setup.post(who, "/v1/projects/list", json!(null)).await;
+        assert_eq!(status, 200, "{who}: {list}");
+        list[0]["sharing"].get("canLeave").cloned()
+    };
+    assert_eq!(flag("chatter").await, Some(json!(true)));
+    assert_eq!(flag("admin").await, None);
+    let (_, view) = setup.post("admin", "/v1/projects/sharing/get", json!({ "projectId": "p1" })).await;
+    let input = json!({
+        "projectId": "p1", "revision": view["revision"], "trustFullAccess": true,
+        "everyone": { "level": "view", "chats": { "all": true, "main": [], "tasks": [] } },
+        "members": []
+    });
+    let (status, answer) = setup.post("admin", "/v1/projects/sharing/set", input).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(flag("chatter").await, Some(json!(false)));
+    drop(setup.folder);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_old_client_without_the_capability_sees_no_shared_project() {
     let setup = setup(true).await;
     setup.share("chatter", "view").await;
