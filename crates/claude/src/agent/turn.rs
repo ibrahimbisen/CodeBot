@@ -1628,6 +1628,16 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
             let input = request.get("input").cloned().unwrap_or(Value::Null);
             match (s(request, "callback_id").unwrap_or(""), &gate) {
                 (super::lock_gate::LOCK_HOOK, Some(gate)) => Ok(gate.hook(&input)),
+                (super::lock_gate::EXTERNAL_HOOK, _) => {
+                    let tool = s(&input, "tool_name").unwrap_or("");
+                    let refusal = if is_external_tool(tool) { inner.host.external_tool_refusal(thread_id, turn_id.as_deref().unwrap_or("")) } else { None };
+                    Ok(match refusal {
+                        Some(text) => json!({
+                            "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text }
+                        }),
+                        None => json!({}),
+                    })
+                }
                 (super::lock_gate::WORKSPACE_HOOK, _) => Ok(super::lock_gate::workspace_hook(&config, &input)),
                 (other, _) => Err(format!("No hook callback found for ID: {}", if other.is_empty() { "undefined" } else { other })),
             }

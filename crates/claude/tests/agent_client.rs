@@ -345,7 +345,8 @@ async fn run_scenario(scenario: &Value) -> Vec<String> {
     let mut normalize = Normalizer::new(&paths);
     let results = normalize.value(&Value::Array(results));
     let events = normalize.value(&Value::Array(events));
-    let wire = Normalizer::new(&paths).value(&Value::Array(read_wire(&wire_file)));
+    let mut wire = Normalizer::new(&paths).value(&Value::Array(read_wire(&wire_file)));
+    drop_external_hook(&mut wire);
     let expected_wire = Normalizer::new(&paths).value(&scenario["wire"]);
     let _ = std::fs::write(
         data.join("actual.json"),
@@ -373,6 +374,28 @@ async fn run_scenario(scenario: &Value) -> Vec<String> {
         }
     }
     failures
+}
+
+/// The host adds a PreToolUse hook that the TypeScript client did not have (it sends the calls of other servers to the host
+/// one by one). The recorded wire has no such hook, so the compare leaves it out.
+fn drop_external_hook(wire: &mut Value) {
+    let Some(processes) = wire.as_array_mut() else { return };
+    for process in processes {
+        let Some(lines) = process.get_mut("in").and_then(Value::as_array_mut) else { continue };
+        for line in lines {
+            let Some(request) = line.get_mut("request").and_then(Value::as_object_mut) else { continue };
+            let Some(hooks) = request.get_mut("hooks").and_then(Value::as_object_mut) else { continue };
+            if let Some(Value::Array(entries)) = hooks.get_mut("PreToolUse") {
+                entries.retain(|entry| entry["hookCallbackIds"] != json!(["codebot_external"]));
+                if entries.is_empty() {
+                    hooks.remove("PreToolUse");
+                }
+            }
+            if hooks.is_empty() {
+                request.remove("hooks");
+            }
+        }
+    }
 }
 
 #[test]
