@@ -118,6 +118,7 @@ import { EXPLORER_CAPABILITY } from "./explorer-v1";
 import { FEEDBACK_WITHDRAW_CAPABILITY } from "./feedback-withdraw-v1";
 import { FOCUS_USE_CAPABILITY } from "./focus-use-v1";
 import { GITHUB_SKILLS_CAPABILITY } from "./github-skills-v1";
+import { GROUP_CHAT_CAPABILITY } from "./group-chat-v1";
 import { HERMES_IMPORT_CAPABILITY } from "./hermes-import-v1";
 import { TEAM_HISTORY_EXTENT_CAPABILITY } from "./history-extent-v1";
 import { HOST_ADMIN_CAPABILITY } from "./host-admin-v1";
@@ -943,6 +944,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [AGENT_FOLDER_CREATE_CAPABILITY, V10],
   [AGENT_SUBAGENT_TURNS_CAPABILITY, V10],
   [PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY, V10],
+  [GROUP_CHAT_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

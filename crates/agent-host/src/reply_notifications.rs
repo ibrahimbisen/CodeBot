@@ -120,6 +120,10 @@ pub trait Local {
     fn channel_for_thread(&self, thread_id: &str) -> Option<Channel>;
     /// `listChannels()`.
     async fn list_channels(&self) -> Option<Vec<Value>>;
+    /// The thread belongs to a chat of people that the person at this app is not in: no notice and no text.
+    async fn hidden_chat(&self, _thread_id: &str) -> bool {
+        false
+    }
 }
 
 struct HostLocal(Arc<AgentHost>);
@@ -134,8 +138,12 @@ impl Local for HostLocal {
     }
 
     async fn list_channels(&self) -> Option<Vec<Value>> {
-        let actor = crate::identity::channel_actor(&self.0).await.ok()?;
-        crate::channels::store::store(&self.0).list(actor.get("id")?.as_str()?, true).ok()
+        let ids = crate::identity::reader_ids(&self.0).await.ok()?;
+        crate::channels::store::store(&self.0).list_for(&ids, true).ok()
+    }
+
+    async fn hidden_chat(&self, thread_id: &str) -> bool {
+        crate::channels::people::hidden_from_local(&self.0, thread_id).await
     }
 }
 
@@ -339,6 +347,12 @@ impl Pipeline {
         }
         let event_kind = str_of(event, "type");
         if !content::can_notify(event) && !matches!(event_kind, Some("usage-limit-reached" | "subagent-failed")) {
+            return;
+        }
+        if server_id == LOCAL_SERVER_ID
+            && let (Some(local), Some(thread)) = (local, content::request_thread(event))
+            && local.hidden_chat(thread).await
+        {
             return;
         }
         let usage = event_kind == Some("usage-limit-reached");

@@ -240,6 +240,7 @@ fn side_routes() {
         provider_account_usage_details: true,
         routine_results_whatsapp: true,
         storage_workflow_files: true,
+        group_chat: true,
     };
     let only = |flag: &str| {
         let mut options = SideOptions::default();
@@ -257,6 +258,7 @@ fn side_routes() {
             "providerAccountUsageDetails" => options.provider_account_usage_details = true,
             "routineResultsWhatsApp" => options.routine_results_whatsapp = true,
             "storageWorkflowFiles" => options.storage_workflow_files = true,
+            "groupChat" => options.group_chat = true,
             other => panic!("unknown flag {other}"),
         }
         options

@@ -24,6 +24,7 @@ pub mod agent_view;
 pub mod agents;
 pub mod app_calls;
 pub mod browser;
+pub mod channel_people;
 pub mod channels;
 pub mod chat_extras;
 pub mod client_browser;
@@ -137,6 +138,11 @@ impl<'a> RouteRequest<'a> {
     pub fn with_session(mut self, session_id: Option<&'a str>) -> Self {
         self.session_id = session_id;
         self
+    }
+
+    /// The members of this server (the people that a group chat can take).
+    pub fn members(&self) -> Vec<MemberSummary> {
+        self.front.store().lock().list_members().unwrap_or_default()
     }
 
     /// `context.fromChrome`: the session of the request shares its Chrome.
@@ -444,6 +450,7 @@ impl RouteServices {
             served.insert(files::ATTACHMENT_PREVIEW_CAPABILITY.to_string());
             served.extend(agents::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.extend(channels::CAPABILITIES.iter().map(|name| (*name).to_string()));
+            served.extend(channel_people::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.insert(member_prefs::FOLDERS_CAPABILITY.to_string());
             served.extend(threads::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.extend(agents::QUEUE_CAPABILITIES.iter().map(|name| (*name).to_string()));
@@ -635,6 +642,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = chat_more::route_chat_more(request, self, view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = channel_people::route_channel_people(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = channels::route_channels(request, self.chat_agents.get(), view).await? {

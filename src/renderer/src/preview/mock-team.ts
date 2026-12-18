@@ -142,6 +142,7 @@ export function createMockTeam(
   }
 
   const serversApi: CodeBotDesktopApi["servers"] = {
+    listPeople: async () => clone(teamMembers).map(({ id, name }) => ({ memberId: id, name: name ?? id })),
     setMuted: async ({ serverId, muted, durationMs }) => {
       if (!servers.some((server) => server.id === serverId)) throw new Error("Remote server not found.");
       const notificationsMutedUntil = muted && durationMs !== undefined ? Date.now() + durationMs : null;

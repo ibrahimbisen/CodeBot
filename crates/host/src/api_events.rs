@@ -76,6 +76,8 @@ pub(super) struct EventClients {
     next_id: AtomicU64,
     /// The channel events for the members who do not see every agent, in order ([`Inner::start_channel_events`]).
     channel_events: OnceLock<UnboundedSender<(Value, Option<String>)>>,
+    /// The people of each group chat that an event named last (the chat may be gone when its last event comes).
+    chat_people: Mutex<std::collections::HashMap<String, Vec<String>>>,
 }
 
 impl EventClients {
@@ -176,6 +178,7 @@ fn optional_event_capability(kind: &str) -> Option<&'static str> {
         "agent-session-settings-changed" => "agent-session-settings-v1",
         "browser-profiles-changed" => "browser-profiles-events-v1",
         "channels-changed" | "channel-memories-changed" | "channel-routines-changed" => "channel-chats-v1",
+        "channel-typing" | "channel-people-changed" => crate::api_routes::channel_people::CAPABILITY,
         "crm-changed" => "crm-v1",
         "hidden-agents-changed" => "agent-hidden-v1",
         "host-turn-limits-changed" => "host-turn-limits-events-v1",
@@ -200,7 +203,13 @@ fn needs_view_of_all_agents(event: &Value) -> bool {
 fn is_channel_event(event: &Value) -> bool {
     matches!(
         event.get("type").and_then(Value::as_str),
-        Some("channels-changed" | "channel-memories-changed" | "channel-routines-changed")
+        Some(
+            "channels-changed"
+                | "channel-memories-changed"
+                | "channel-routines-changed"
+                | "channel-typing"
+                | "channel-people-changed"
+        )
     )
 }
 
@@ -445,10 +454,13 @@ impl Inner {
             }
             return;
         }
+        // A channel event goes through the one queue, for every member: a chat of people tells its events only to its
+        // people (and the agent view of the member is applied there).
         if is_channel_event(event)
             && let Some(sender) = self.events.channel_events.get()
         {
             let _ = sender.send((event.clone(), member_id.map(str::to_string)));
+            return;
         }
         let conversation =
             matches!(kind, "conversation" | "agent-task-conversation" | "agent-task-conversation-delta");
@@ -516,31 +528,49 @@ impl Inner {
         });
     }
 
-    /// Sends the channel event to the members who see the channel (`seesChannel`). A channel that the host does not
-    /// have goes to nobody here.
+    /// Sends the channel event to the members who see the channel (`seesChannel`). A chat of people (plan 020) is told only
+    /// to its people; a person who was just removed hears `channel-people-changed` too (`alsoTo`), and the typing person
+    /// does not hear their own typing. A channel that the host does not have goes to the members of its last known
+    /// people, or, when it never was a chat of people, to the members who sat in front of it before.
     async fn send_channel_event(&self, event: &Value, member_id: Option<&str>) {
         let members: Vec<_> = {
             let online = self.events.online_members();
             let store = self.store.lock();
             online.iter().filter(|id| member_id.is_none_or(|wanted| wanted == *id)).filter_map(|id| store.member(id)).collect()
         };
-        let members: Vec<_> =
-            members.into_iter().filter(|member| self.routes.blocked_for(member).is_some()).collect();
         let (Some(first), Some(channel_id)) = (members.first(), event.get("channelId").and_then(Value::as_str)) else {
             return;
         };
-        let Some(channel) = self.routes.channel(channel_id, first).await else { return };
+        let channel = self.routes.channel(channel_id, first).await;
+        let people: Vec<String> = match &channel {
+            Some(channel) => {
+                let people = crate::api_routes::channel_people::person_ids(channel);
+                self.events.chat_people.lock().unwrap_or_else(PoisonError::into_inner).insert(channel_id.to_string(), people.clone());
+                people
+            }
+            None => self.events.chat_people.lock().unwrap_or_else(PoisonError::into_inner).get(channel_id).cloned().unwrap_or_default(),
+        };
+        let also_to: Vec<&str> = event.get("alsoTo").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        let typist = (event.get("type").and_then(Value::as_str) == Some("channel-typing")).then(|| event.get("memberId").and_then(Value::as_str)).flatten();
         let seeing: HashSet<&str> = members
             .iter()
             .filter(|member| {
-                self.routes
-                    .blocked_for(member)
-                    .is_some_and(|blocked| crate::api_routes::channels::sees_channel_by(&channel, &blocked))
+                let in_chat = people.is_empty() || people.iter().any(|id| *id == member.id) || also_to.contains(&member.id.as_str());
+                let sees = match (&channel, self.routes.blocked_for(member)) {
+                    (_, None) => true,
+                    (Some(channel), Some(blocked)) => crate::api_routes::channels::sees_channel_by(channel, &blocked),
+                    (None, Some(_)) => false,
+                };
+                in_chat && sees && typist != Some(member.id.as_str())
             })
             .map(|member| member.id.as_str())
             .collect();
+        let mut event = event.clone();
+        if let Some(fields) = event.as_object_mut() {
+            fields.remove("alsoTo");
+        }
         self.events.send_each(|capabilities, member| {
-            seeing.contains(member).then(|| encode_for(event, capabilities)).flatten()
+            seeing.contains(member).then(|| encode_for(&event, capabilities)).flatten()
         });
     }
 

@@ -219,6 +219,29 @@ fn channel_event(value: &Value) -> EventResult {
     }
 }
 
+fn group_chat_event(value: &Value) -> EventResult {
+    let Some(kind) = string(field(value, "type")).filter(|_| value.is_object()) else { return Ok(None) };
+    let channel_id = || field(value, "channelId").cloned().unwrap_or(Value::Null);
+    match kind {
+        "channel-people-changed" => {
+            if !id_text(field(value, "channelId")) {
+                return fail("Invalid group chat event.");
+            }
+            Ok(Some(with_type(kind, [("channelId", channel_id())])))
+        }
+        "channel-typing" => {
+            let typing = matches!(field(value, "typing"), Some(Value::Bool(_)));
+            if !id_text(field(value, "channelId")) || !id_text(field(value, "memberId")) || !typing {
+                return fail("Invalid group chat event.");
+            }
+            let member_id = field(value, "memberId").cloned().unwrap_or(Value::Null);
+            let flag = field(value, "typing").cloned().unwrap_or(Value::Null);
+            Ok(Some(with_type(kind, [("channelId", channel_id()), ("memberId", member_id), ("typing", flag)])))
+        }
+        _ => Ok(None),
+    }
+}
+
 const APPEARANCE_SHAPES: &[&str] = &["squircle", "cercle", "galet", "capsule", "carre", "losange", "triangle", "pentagone", "hexagone", "nuage"];
 
 pub(crate) fn is_color(value: Option<&Value>) -> bool {
@@ -523,7 +546,7 @@ pub fn optional_team_event(value: &Value, agent_task_ui_blocks: bool) -> EventRe
 
 fn chain(value: &Value) -> EventResult {
     // The order of `optionalTeamEvent`: the first codec that answers wins (types are distinct, so only a throw matters).
-    let steps: [&dyn Fn(&Value) -> EventResult; 35] = [
+    let steps: [&dyn Fn(&Value) -> EventResult; 36] = [
         &agent_access,
         &|v| snapshot_event(v, "agent-colors-changed", "/v1/agent-colors", &["agents"]),
         &agent_hidden,
@@ -559,6 +582,7 @@ fn chain(value: &Value) -> EventResult {
         &|v| keyed(v, "workflows-changed", "workflowId", "Invalid workflows event."),
         &|v| plain(v, "workflow-folders-changed"),
         &|v| plain(v, "crm-changed"),
+        &group_chat_event,
     ];
     for step in steps {
         if let Some(event) = step(value)? {

@@ -99,6 +99,7 @@ import {
   decodeSaveAgentProfileResult,
   decodeSaveSkillSuggestionResult,
   decodeServerAuditLog,
+  decodeTeamPeople,
   decodeTestCompanySignInResult,
   decodeWorkspaceDirectory,
   type EventEndpoint,
@@ -113,6 +114,7 @@ import {
   type ServerSummary,
   type Untyped,
 } from "@codebot/contracts/ipc";
+import { decodeRecord } from "@codebot/contracts/ipc-decoding";
 import {
   decodeAgentWebhookSecret,
   decodeEventActivity,
@@ -721,6 +723,16 @@ window.addEventListener("change", (event) => {
   void importFiles([...(input.files ?? [])]);
 });
 
+function decodeChannelPeopleSaved(value: unknown): { channelId: string; revision: number } {
+  const { channelId, revision } = decodeRecord(value, "chat people result");
+  if (typeof channelId !== "string" || typeof revision !== "number") throw new Error("Invalid chat people result.");
+  return { channelId, revision };
+}
+
+function decodeTeamPersonList(value: unknown) {
+  return decodeTeamPeople({ people: value }).people;
+}
+
 const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   getStatus: decodeAgentStatusFromMain,
   getRuntimeSnapshot: decodeAgentRuntimeSnapshot,
@@ -743,6 +755,8 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   deleteChannel: decodeVoid,
   deleteChannelMessage: decodeVoid,
   setChannelImage: decodeChannel,
+  setChannelPeople: decodeChannelPeopleSaved,
+  channelTyping: decodeVoid,
   clearChannelContext: decodeVoid,
   deleteChannelHistory: decodeVoid,
   compactChannelContext: decodeVoid,
@@ -856,6 +870,7 @@ const serversGroup = bridgeGroup(IPC_ENDPOINTS.servers, {
   getPresenceFor: decodeTeamPresenceSnapshot,
   refreshIdentity: decodeServer,
   listMembers: decodeTeamMembers,
+  listPeople: decodeTeamPersonList,
   updateMember: decodeTeamMember,
   removeMember: decodeVoid,
   listInvites: decodeTeamInvites,

@@ -37,7 +37,7 @@ mod settings;
 mod visuals;
 mod delete_agents;
 mod owner_settings;
-mod channel_agent;
+pub mod channel_agent;
 mod channel_tasks;
 pub(crate) mod web_search;
 mod mcp_servers;

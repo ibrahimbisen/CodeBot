@@ -33,6 +33,8 @@ const KNOWN_CHANGES = new Map<string, AdminDecoder>([
   ["role-deleted", fields({ kind: kind("role-deleted"), role: name })],
   ["role-member", fields({ kind: kind("role-member"), role: name, member: name, added: boolean })],
   ["agent-level", fields({ kind: kind("agent-level"), role: nullable(name), agent: name, from: level, to: level })],
+  ["chat-person-added", fields({ kind: kind("chat-person-added"), channel: name, member: name })],
+  ["chat-person-removed", fields({ kind: kind("chat-person-removed"), channel: name, member: name })],
 ]);
 
 const change: AdminDecoder = (value) => {

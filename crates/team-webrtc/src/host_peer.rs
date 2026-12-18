@@ -1227,6 +1227,7 @@ impl HostPeer {
                     channel_picture: has(capabilities, CHANNEL_PICTURE_CAPABILITY),
                     channel_browser: has(capabilities, CHANNEL_BROWSER_CAPABILITY),
                     provider_many_accounts: has(capabilities, PROVIDER_MANY_ACCOUNTS_CAPABILITY),
+                    group_chat: has(capabilities, GROUP_CHAT_CAPABILITY),
                     ..SideOptions::default()
                 };
                 let request = side
@@ -1348,6 +1349,7 @@ impl HostPeer {
             provider_account_usage_details: has(capabilities, PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY),
             routine_results_whatsapp: has(capabilities, ROUTINE_RESULTS_WHATSAPP_CAPABILITY),
             storage_workflow_files: has(capabilities, STORAGE_WORKFLOW_FILES_CAPABILITY),
+            group_chat: has(capabilities, GROUP_CHAT_CAPABILITY),
         };
         let response_options = ResponseOptions {
             preserve_semantic_tags,

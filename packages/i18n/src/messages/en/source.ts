@@ -6,6 +6,7 @@ import { messages as errorAttachment } from "./error/attachment";
 import { messages as errorAuth } from "./error/auth";
 import { messages as errorBackend } from "./error/backend";
 import { messages as errorBilling } from "./error/billing";
+import { messages as errorChat } from "./error/chat";
 import { messages as errorCloudSync } from "./error/cloudSync";
 import { messages as errorComputerUse } from "./error/computerUse";
 import { messages as errorConnector } from "./error/connector";
@@ -67,6 +68,7 @@ export const source = {
   ...errorUpdate,
   ...errorVault,
   ...errorMcp,
+  ...errorChat,
   ...errorCloudSync,
   ...errorLivePageShare,
   ...errorConnector,

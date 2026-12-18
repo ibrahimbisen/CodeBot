@@ -151,8 +151,18 @@ pub async fn handle_codebot_tool(cx: &Cx<'_>, request: &ToolRequest, params: &Va
     }
     if tool == "list_channels" {
         let args = parse(&list_channels_schema(), arguments, true)?;
-        let channels: Vec<Value> = env
-            .handoff_targets(args.get("archived") == Some(&Value::Bool(true)))?
+        // A chat of people is not a target of an agent: only its people and the agents they ask work in it.
+        let mut targets = Vec::new();
+        for channel in env.handoff_targets(args.get("archived") == Some(&Value::Bool(true)))? {
+            let of_people = match string(&channel, "id") {
+                Some(id) if env.channel_exists(id)? => !crate::channels::people::people(&env.channel_get(id)?).is_empty(),
+                _ => false,
+            };
+            if !of_people {
+                targets.push(channel);
+            }
+        }
+        let channels: Vec<Value> = targets
             .into_iter()
             .map(|mut channel| {
                 let listed = listed_description(string(&channel, "instructions").unwrap_or_default());
@@ -361,7 +371,8 @@ pub async fn handle_codebot_tool(cx: &Cx<'_>, request: &ToolRequest, params: &Va
     if tool == "remember"
         && let Some(channel) = &channel_id
         && env.channel_exists(channel)?
-        && env.channel_get(channel)?.get("isolated") == Some(&Value::Bool(true))
+        && (env.channel_get(channel)?.get("isolated") == Some(&Value::Bool(true))
+            || !crate::channels::people::people(&env.channel_get(channel)?).is_empty())
     {
         let args = arguments.filter(|args| args.is_object()).cloned().unwrap_or_else(|| json!({}));
         if args.get("memoryId").is_some() {

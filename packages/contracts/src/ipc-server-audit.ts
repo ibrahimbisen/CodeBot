@@ -33,7 +33,9 @@ export type ServerAuditChange =
       agent: ServerAuditName;
       from: AgentAccessLevel;
       to: AgentAccessLevel;
-    };
+    }
+  | { kind: "chat-person-added"; channel: ServerAuditName; member: ServerAuditName }
+  | { kind: "chat-person-removed"; channel: ServerAuditName; member: ServerAuditName };
 
 export type ServerAuditChangeKind = ServerAuditChange["kind"];
 
@@ -117,6 +119,11 @@ function decodeChange(value: unknown): ServerAuditChange | null {
           from: value.from,
           to: value.to,
         };
+      break;
+    case "chat-person-added":
+    case "chat-person-removed":
+      if (isName(value.channel) && isName(value.member))
+        return { kind: value.kind, channel: copyName(value.channel), member: copyName(value.member) };
       break;
     default:
       if (typeof value.kind === "string") return null;

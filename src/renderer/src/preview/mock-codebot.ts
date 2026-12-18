@@ -2264,6 +2264,8 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
       },
     },
     agent: {
+      setChannelPeople: async ({ channelId, revision }) => ({ channelId, revision: revision + 1 }),
+      channelTyping: async () => undefined,
       getStatus: async (serverId) =>
         clone(serverId === storyForeignServerId ? withStoryForeignProvider(agentStatus) : agentStatus),
       getRuntimeSnapshot: async () => clone(runtimeSnapshot),

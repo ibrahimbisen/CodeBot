@@ -8,6 +8,7 @@ use super::commands::{committed, eligible_members, message, publish, serialize, 
 use super::contract::{STORED_CHANNEL_INSTRUCTIONS_LIMIT, is_bounded, is_channel_draft, is_identifier, is_sequence, normalize_channel_draft};
 use super::dispatch::{dispatch_hooks, wake};
 use super::interrupt::interrupt_tasks;
+use super::people;
 use super::service::is_reply_task;
 use super::store::{active_assignment, store};
 use super::writes::ChannelChange;
@@ -38,6 +39,13 @@ fn invalid() -> AgentError {
     AgentError::invalid("Provide a valid channel command.")
 }
 
+/// `mentionIds(value)` of `ipc-chat-channels.ts`: absent, or at most 50 unique identifiers.
+fn mention_ids_ok(value: Option<&Value>) -> bool {
+    let Some(value) = value else { return true };
+    let Some(items) = value.as_array() else { return false };
+    items.len() <= people::MENTION_LIMIT && items.iter().all(|id| is_identifier(Some(id))) && items.iter().collect::<HashSet<_>>().len() == items.len()
+}
+
 /// `parseChannelCommand(value)`.
 pub fn parse_command(value: &Value) -> AgentResult<Value> {
     let Some(object) = value.as_object() else { return Err(invalid()) };
@@ -64,7 +72,7 @@ pub fn parse_command(value: &Value) -> AgentResult<Value> {
             for key in ["name", "title", "instructions", "members", "leadAgentId"] {
                 fields.insert(key.into(), draft[key].clone());
             }
-            for key in ["isolated", "browser", "icon"] {
+            for key in ["isolated", "browser", "icon", "people", "talk"] {
                 if let Some(found) = draft.get(key) {
                     fields.insert(key.into(), found.clone());
                 }
@@ -90,6 +98,8 @@ pub fn parse_command(value: &Value) -> AgentResult<Value> {
                         && drafts.iter().collect::<HashSet<_>>().len() == drafts.len()
                         && (!js_trim(s(value, "text")).is_empty() || !drafts.is_empty())
                 })
+                && mention_ids_ok(object.get("mentionMemberIds"))
+                && object.get("askAgents").is_none_or(Value::is_boolean)
         } =>
         {
             put(&[
@@ -98,6 +108,12 @@ pub fn parse_command(value: &Value) -> AgentResult<Value> {
                 ("replyToMessageId", object["replyToMessageId"].clone()),
                 ("attachmentDraftIds", object["attachmentDraftIds"].clone()),
             ]);
+            if let Some(mentions) = object.get("mentionMemberIds") {
+                out.insert("mentionMemberIds".into(), mentions.clone());
+            }
+            if object.get("askAgents") == Some(&Value::Bool(true)) {
+                out.insert("askAgents".into(), json!(true));
+            }
         }
         "request" if {
             let origin = object.get("origin").and_then(Value::as_object);
@@ -210,9 +226,11 @@ pub async fn apply(host: &Arc<AgentHost>, command: Value, actor: Value, notes: V
     }
     let known = super::hooks(host).agents();
     if kind == "save" {
-        return save(host, &command, &known, notes, &operation_id).await;
+        return save(host, &command, &known, notes, &operation_id, &actor).await;
     }
     let channel = channels.channel(&channel_id)?;
+    // A chat of people is read and changed only by its people (and by its own agents and routines).
+    people::require_reader(&channel, &actor_id)?;
     if kind == "read" {
         let result = channels.mark_read(&channel_id, &actor_id, command["throughSequence"].as_i64().unwrap_or(0), s(&command, "operationId"))?;
         publish(host, &channel_id)?;
@@ -254,14 +272,29 @@ pub async fn apply(host: &Arc<AgentHost>, command: Value, actor: Value, notes: V
     }
 }
 
-async fn save(host: &Arc<AgentHost>, command: &Value, known: &[Value], notes: Vec<Value>, operation_id: &str) -> AgentResult<Value> {
+async fn save(host: &Arc<AgentHost>, command: &Value, known: &[Value], notes: Vec<Value>, operation_id: &str, actor: &Value) -> AgentResult<Value> {
     let channels = store(host);
     let channel_id = s(command, "channelId");
-    let draft = &command["draft"];
+    let actor_id = s(actor, "id");
     let existing = if channels.exists(channel_id)? { Some(channels.channel(channel_id)?) } else { None };
     if existing.is_none() && command["update"] == true {
         return Err(AgentError::text("error.backend.channelNotFound"));
     }
+    if let Some(existing) = &existing {
+        people::require_reader(existing, actor_id)?;
+    }
+    // The people of the save: the whole list; the host keeps the `since` of a person who is already in the chat.
+    let mut draft_value = command["draft"].clone();
+    let mut people_change: Option<(Vec<String>, Vec<String>)> = None;
+    if draft_value.get("people").is_some() {
+        let list = people::next_people(existing.as_ref(), &draft_value["people"], channels.stored_sequence(channel_id)? + 1, actor_id)?;
+        people_change = Some(people::changes(existing.as_ref().map_or(&[], people::people), &list));
+        draft_value["people"] = Value::Array(list);
+        if let Some(talk) = people::next_talk(existing.as_ref(), &draft_value) {
+            draft_value["talk"] = talk;
+        }
+    }
+    let draft = &draft_value;
     if utf16_len(s(draft, "instructions")) > AGENT_DESCRIPTION_LIMIT && existing.as_ref().is_none_or(|existing| existing["instructions"] != draft["instructions"]) {
         return Err(AgentError::text("error.backend.channelInstructionsTooLong"));
     }
@@ -309,9 +342,97 @@ async fn save(host: &Arc<AgentHost>, command: &Value, known: &[Value], notes: Ve
     let result = channels.update(&merged(&channel, draft), ChannelChange { messages: notes, tasks: changed, ..ChannelChange::default() }, Some(operation_id))?;
     let id = s(&channel, "id").to_string();
     publish(host, &id)?;
+    if let Some((added, removed)) = people_change {
+        people_changed(host, &result, &added, &removed, actor).await?;
+    }
     interrupt_tasks(host, &id, &tasks, false).await?;
     wake(host, Some(&id))?;
     Ok(result)
+}
+
+/// A save changed the people: the end of access of the removed people, the event, and the audit entries.
+pub(crate) async fn people_changed(host: &Arc<AgentHost>, channel: &Value, added: &[String], removed: &[String], actor: &Value) -> AgentResult<()> {
+    if added.is_empty() && removed.is_empty() {
+        return Ok(());
+    }
+    let channel_id = s(channel, "id").to_string();
+    for member_id in removed {
+        end_access(host, channel, member_id).await?;
+    }
+    let mut event = json!({ "type": "channel-people-changed", "channelId": channel_id });
+    if !removed.is_empty() {
+        // The people who left learn it too; the Team API takes the list out before it encodes the event.
+        event["alsoTo"] = json!(removed);
+    }
+    host.emit(event);
+    // The app adds the member names from the team store when it writes the audit entry.
+    let name = |id: &String| json!({ "id": id });
+    let changes: Vec<Value> = added
+        .iter()
+        .map(|id| json!({ "kind": "chat-person-added", "channel": { "id": channel_id, "name": channel["name"] }, "member": name(id) }))
+        .chain(removed.iter().map(|id| json!({ "kind": "chat-person-removed", "channel": { "id": channel_id, "name": channel["name"] }, "member": name(id) })))
+        .collect();
+    host.services().agent_events().publish(CHAT_AUDIT_EVENT, &json!([{ "actor": actor, "changes": changes }]));
+    Ok(())
+}
+
+/// The service event that carries the audit entries of the people of a chat (the app writes them in the server audit log).
+pub const CHAT_AUDIT_EVENT: &str = "chat-people-audit";
+
+/// `end of access` of a person (plan 020, rule 5): their typing stops, and the open work that they asked of the agents in
+/// this chat is cancelled. Their lists, pages, events, unread count and push stop because the chat has no place for them
+/// in `people` ([`people::access`]).
+async fn end_access(host: &Arc<AgentHost>, channel: &Value, member_id: &str) -> AgentResult<()> {
+    let channels = store(host);
+    let channel_id = s(channel, "id").to_string();
+    people::typing_ends(host, &channel_id, member_id);
+    let mut open = Vec::new();
+    for task in channels.tasks(&channel_id)? {
+        if terminal(&task) {
+            continue;
+        }
+        let request = channels.message(&channel_id, s(&task, "requestMessageId"))?;
+        if request.as_ref().is_some_and(|request| people::written_by(request, member_id)) {
+            open.push(task);
+        }
+    }
+    if open.is_empty() {
+        return Ok(());
+    }
+    let current = channels.channel(&channel_id)?;
+    cancel_tasks(host, &current, &open, &format!("people-removed:{member_id}:{}", channels.uuid()), Vec::new()).await?;
+    Ok(())
+}
+
+/// A message of a person in a chat of people that no agent reads: it makes no task and no routing turn.
+#[allow(clippy::too_many_arguments)]
+fn stored_person_message(
+    host: &Arc<AgentHost>,
+    current: Value,
+    command: &Value,
+    actor: &Value,
+    operation_id: &str,
+    id: &str,
+    attached: Option<&CommittedChannelAttachments>,
+    text: &str,
+) -> AgentResult<Stored> {
+    let channels = store(host);
+    let current_id = s(&current, "id").to_string();
+    if let Some(reply) = command["replyToMessageId"].as_str().filter(|reply| !reply.is_empty()) {
+        let since = people::require_reader(&current, s(actor, "id"))?;
+        let found = channels.message(&current_id, reply)?;
+        if !found.is_some_and(|found| found["sequence"].as_i64().unwrap_or(0) >= since) {
+            return Err(AgentError::text("error.backend.channelReferenceUnavailable"));
+        }
+    }
+    let author = json!({ "kind": "member", "id": actor["id"], "name": actor["name"] });
+    let mut sent = message(host, &current_id, None, author, text, Some(id.to_string()), None);
+    sent["message"]["replyToMessageId"] = command["replyToMessageId"].clone();
+    if let Some(attached) = attached {
+        sent["message"]["attachments"] = json!(attached.attachments);
+    }
+    let result = channels.update(&current, ChannelChange { messages: vec![sent], ..ChannelChange::default() }, Some(operation_id))?;
+    Ok(Stored { current, continued: Vec::new(), affected: Vec::new(), resumed: Vec::new(), result, tasks: Vec::new() })
 }
 
 /// The part of `send` that stores the message and the tasks.
@@ -347,6 +468,14 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
     }
     let text = attached.map_or_else(|| s(command, "text").to_string(), |attached| attached.text.clone());
     let current_id = s(&current, "id").to_string();
+    // People mode (plan 020, rule 1): a message between people starts no agent. Only a leading `@Agent` or
+    // `@everyone-agents`, a named recipient, or the "Ask agents" button reaches an agent; nothing is routed otherwise.
+    if people::people_mode(&current) && command["askAgents"] != true && command["recipientAgentId"].as_str().is_none_or(str::is_empty) {
+        let eligible = eligible_members(host, &current);
+        if recipients(host, &eligible, &text, None).is_empty() {
+            return stored_person_message(host, current, command, actor, operation_id, id, attached, &text);
+        }
+    }
     let messages = channels.messages(&current_id, None, None)?;
     let reply_to = command["replyToMessageId"].as_str().filter(|reply| !reply.is_empty());
     let referenced = reply_to.and_then(|reply| messages.iter().find(|item| item["id"] == reply)).cloned();
@@ -483,6 +612,8 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     if let Some(recipient) = command["recipientAgentId"].as_str() {
         require_member(host, channel, recipient)?;
     }
+    let people_chat = people::is_people_chat(channel);
+    let mentions = if people_chat { people::mentioned(channel, command)? } else { Vec::new() };
     let id = channels.uuid();
     let drafts: Vec<String> = command["attachmentDraftIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
     let attached = if drafts.is_empty() {
@@ -517,8 +648,13 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     }
     publish(host, &current_id)?;
     let sender = actor["id"].as_str().unwrap_or_default();
-    if !sender.starts_with("routine:") && !sender.starts_with("agent:") {
+    // A chat of people starts no workflow: its text is for its people.
+    if !sender.starts_with("routine:") && !sender.starts_with("agent:") && !people_chat {
         host.message_received(&[], Some(&current_id), &id, s(command, "text"), None);
+    }
+    if people_chat && !people::is_internal_actor(sender) {
+        people::typing_ends(host, &current_id, sender);
+        people::publish_message_push(host, &current, actor, &id, s(command, "text"), &mentions);
     }
     let queued_for: HashSet<String> = tasks
         .iter()

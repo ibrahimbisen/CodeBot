@@ -861,6 +861,35 @@ impl RemoteServerManager {
         Ok(Value::Array(inner.with_member_colors(server_id, members)))
     }
 
+    /// `listPeople(serverId)`: the members that a group chat can take (`POST /v1/team/people`: no email, and a plain
+    /// member may read it). A hosted server whose computer may sleep answers from the account directory.
+    pub async fn list_people(&self, server_id: &str) -> Outcome<Value> {
+        let inner = &self.0;
+        let _operation = inner.owned()?;
+        if inner.control_plane_for(server_id)? {
+            let members = inner.control_plane_members(server_id).await?;
+            let people = members
+                .iter()
+                .filter(|member| member.get("disabled").and_then(Value::as_bool) != Some(true))
+                .filter_map(|member| {
+                    let id = member.get("id").and_then(Value::as_str)?;
+                    let name = member.get("name").and_then(Value::as_str).filter(|name| !name.trim().is_empty()).or_else(|| member.get("username").and_then(Value::as_str))?;
+                    let mut person = json!({ "memberId": id, "name": name });
+                    if let Some(url) = member.get("avatarUrl").filter(|url| url.is_string()) {
+                        person["avatarUrl"] = url.clone();
+                    }
+                    Some(person)
+                })
+                .collect();
+            return Ok(Value::Array(people));
+        }
+        let init = RequestInit { method: Some("POST".into()), body: Some(json!({})), timeout_ms: None };
+        let answer = inner
+            .client_request(server_id, "/v1/team/people", &decode::decoder(decode::team_people), init)
+            .await?;
+        Ok(answer.get("people").cloned().unwrap_or_else(|| Value::Array(Vec::new())))
+    }
+
     /// `updateMember(serverId, { memberId, role?, disabled? })`.
     pub async fn update_member(&self, server_id: &str, input: &Value) -> Outcome<Value> {
         let inner = &self.0;

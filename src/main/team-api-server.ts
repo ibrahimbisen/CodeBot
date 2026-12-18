@@ -236,6 +236,7 @@ import { CUSTOM_PROVIDER_HARNESS_CAPABILITY } from "@codebot/contracts/team-prot
 import { EXPLORER_CAPABILITY } from "@codebot/contracts/team-protocol/explorer-v1";
 import { FOCUS_USE_INTERVAL_MS } from "@codebot/contracts/team-protocol/focus-use-v1";
 import { GITHUB_SKILLS_CAPABILITY } from "@codebot/contracts/team-protocol/github-skills-v1";
+import { GROUP_CHAT_CAPABILITY } from "@codebot/contracts/team-protocol/group-chat-v1";
 import { HERMES_IMPORT_CAPABILITY } from "@codebot/contracts/team-protocol/hermes-import-v1";
 import {
   HOST_APPEARANCE_CAPABILITY,
@@ -3202,6 +3203,7 @@ export class TeamApiServer {
           capability === PROJECT_PROVIDER_USE_CAPABILITY
         )
           return this.#options.projects !== undefined;
+        if (capability === GROUP_CHAT_CAPABILITY) return false;
         if (capability === SLASH_COMMANDS_CAPABILITY) return this.#options.slashCommands !== undefined;
         if (capability === REPLY_RULE_CAPABILITY || capability === TURN_STEP_DETAILS_CAPABILITY)
           return this.#options.replies !== undefined;

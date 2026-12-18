@@ -81,6 +81,7 @@ import { EXPLORER_CODECS } from "./explorer-v1";
 import { FEEDBACK_WITHDRAW_CODECS } from "./feedback-withdraw-v1";
 import { FOCUS_USE_CODECS } from "./focus-use-v1";
 import { GITHUB_SKILLS_CODECS } from "./github-skills-v1";
+import { GROUP_CHAT_CODECS } from "./group-chat-v1";
 import { HERMES_IMPORT_CODECS } from "./hermes-import-v1";
 import { HOST_ADMIN_CODECS } from "./host-admin-v1";
 import { HOST_APPEARANCE_CODECS } from "./host-appearance-v1";
@@ -423,6 +424,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...INSTANCE_TRANSFER_CHUNKS_CODECS,
   ...INSTANCE_TRANSFER_FULL_COPY_CODECS,
   ...PROJECTS_V1_CODECS,
+  ...GROUP_CHAT_CODECS,
   ...SLASH_COMMANDS_CODECS,
   ...EXPLORER_CODECS,
   ...REPLIES_CODECS,

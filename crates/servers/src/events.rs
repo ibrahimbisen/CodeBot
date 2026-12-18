@@ -1033,6 +1033,25 @@ mod tests {
     }
 
     #[test]
+    fn the_events_of_a_group_chat_reach_the_window_as_agent_events() {
+        let typing = r#"{"type":"channel-typing","channelId":"c1","memberId":"m2","typing":true}"#;
+        let people = r#"{"type":"channel-people-changed","channelId":"c1"}"#;
+        let changed = r#"{"type":"channels-changed","channelId":"c1","revision":4}"#;
+        for (text, kind) in [(typing, "channel-typing"), (people, "channel-people-changed"), (changed, "channels-changed")] {
+            match read_message(text) {
+                Received::Event(event, _) => {
+                    assert_eq!(event["type"], kind);
+                    assert_eq!(event["channelId"], "c1");
+                    assert!(codebot_team::agent_events::is_agent_event(&event), "the window decodes {kind}: {event}");
+                }
+                _ => panic!("{kind} must be an event"),
+            }
+        }
+        // A broken typing event is a protocol error, as for any known event.
+        assert!(matches!(read_message(r#"{"type":"channel-typing","channelId":"c1"}"#), Received::Protocol(..)));
+    }
+
+    #[test]
     fn a_host_that_was_just_online_is_tried_often() {
         let waits = |recent| (1..=8).map(|attempt| reconnect_wait(attempt, recent)).collect::<Vec<_>>();
         assert_eq!(waits(true), [1e3, 2e3, 4e3, 8e3, 15e3, 15e3, 15e3, 15e3]);

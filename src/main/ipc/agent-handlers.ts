@@ -25,6 +25,7 @@ import {
   parseAskSideQuestion,
   parseChannelCommand,
   parseChannelRead,
+  parseChannelTyping,
   parseDraftGitText,
   parseGenerateAgentProfile,
   parseHostAnalyticsInput,
@@ -36,6 +37,7 @@ import {
   parseSetAgentHiddenInput,
   parseSetAgentNotificationLevelInput,
   parseSetAgentSessionSetting,
+  parseSetChannelPeople,
   parseSetSidebarArchiveInput,
   parseSetSidebarPinsInput,
   parseSetSidebarPlacementsInput,
@@ -745,6 +747,15 @@ export function agentIpcHandlers({
         local: (input) => runCauseEffect(service.channels.setImage(input.channelId, input.image)),
         remote: (input, serverId) =>
           runCauseEffect(remoteServers.setChannelImage(input.channelId, input.image, serverId)),
+      }),
+      // Group chats run in the Rust host only: this host has no people to put in a chat.
+      setChannelPeople: scopedHandler(parseSetChannelPeople, {
+        local: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+        remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+      }),
+      channelTyping: scopedHandler(parseChannelTyping, {
+        local: () => Promise.resolve(),
+        remote: () => Promise.resolve(),
       }),
       clearChannelContext: scopedHandler(parseChannelId, {
         local: (channelId) => runCauseEffect(service.clearChannelContext(channelId, host.channelActor())),

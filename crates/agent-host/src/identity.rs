@@ -128,6 +128,90 @@ pub async fn channel_actor(host: &Arc<AgentHost>) -> AgentResult<Value> {
     Ok(json!({ "id": reader_id, "name": name }))
 }
 
+/// Every id that stands for the person at this app in a chat of people (point 1 of the group chat review).
+///
+/// The app hosts the local server, so its person is the owner of that server unless the signed-in account is another
+/// enabled team member. The owner is `local` (signed out), `local-user:<accountId>` (an account without a team
+/// member), or the owner's member id (the team API, a second computer, the phone). All of them are the same person,
+/// so a chat that lists one of them is theirs. The first id that the list names is the one that the chat knows.
+pub async fn local_person_ids(host: &Arc<AgentHost>) -> AgentResult<Vec<String>> {
+    let owner = host.owner_member_id();
+    let reader = current_reader_id(host).await?;
+    let user = signed_in_user(host).await;
+    let account = user.as_ref().and_then(|user| text(user, "id")).map(|id| format!("local-user:{id}"));
+    let is_owner = owner.as_deref() == Some(reader.as_str());
+    let no_member = reader == SIGNED_OUT_CHANNEL_MEMBER_ID || account.as_deref() == Some(reader.as_str());
+    let mut ids = Vec::new();
+    if is_owner || no_member {
+        // The owner's member id comes first: it is the id that the team API and the phone use.
+        ids.extend(owner);
+        ids.push(reader);
+        ids.extend(account);
+        ids.push(SIGNED_OUT_CHANNEL_MEMBER_ID.to_string());
+    } else {
+        ids.push(reader);
+    }
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    Ok(ids)
+}
+
+/// The ids of the reader for the channel list: the actor of the app first (a channel without people keeps it), then
+/// the other ids of the person.
+pub async fn reader_ids(host: &Arc<AgentHost>) -> AgentResult<Vec<String>> {
+    let actor = channel_actor(host).await?;
+    let first = actor["id"].as_str().unwrap_or_default().to_string();
+    let mut ids = local_person_ids(host).await?;
+    ids.retain(|id| *id != first);
+    ids.insert(0, first);
+    Ok(ids)
+}
+
+/// A chat of people names only members of this server (point 4): an enabled team member, or the person at this app.
+/// `people` is the list of a save or of `set-people`; a person who is not known is `error.chat.unknownPerson`.
+pub async fn require_known_people(host: &Arc<AgentHost>, people: &Value) -> AgentResult<()> {
+    let Some(list) = people.as_array() else { return Ok(()) };
+    let mut known: std::collections::HashSet<String> = local_person_ids(host).await?.into_iter().collect();
+    for member in host.services().host().team_members().await {
+        if member.get("disabled").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        known.extend(text(&member, "id").map(str::to_string));
+    }
+    if list.iter().all(|person| text(person, "memberId").is_some_and(|id| known.contains(id))) {
+        Ok(())
+    } else {
+        Err(crate::error::AgentError::text("error.chat.unknownPerson"))
+    }
+}
+
+/// `channelActor()` for a chat: the same `{ id, name }`, with the id that the chat of people knows (the owner's member
+/// id when the person is the owner and the chat names none of their ids). A channel without people keeps the actor
+/// of before, unless this command (`makes_people`) makes it a chat of people.
+pub async fn chat_actor(host: &Arc<AgentHost>, channel_id: Option<&str>, makes_people: bool) -> AgentResult<Value> {
+    let mut actor = channel_actor(host).await?;
+    let ids = local_person_ids(host).await?;
+    let channel_id = channel_id.map(str::to_string);
+    let chosen = host
+        .run(move |host| async move {
+            let channel = match channel_id {
+                Some(id) if crate::channels::store::store(&host).exists(&id)? => Some(crate::channels::store::store(&host).channel(&id)?),
+                _ => None,
+            };
+            let chat = channel.as_ref().is_some_and(|channel| !crate::channels::people::people(channel).is_empty());
+            Ok::<_, crate::error::AgentError>(match channel {
+                Some(channel) if chat => Some(crate::channels::people::resolve(&channel, &ids)),
+                _ if makes_people => ids.first().cloned(),
+                _ => None,
+            })
+        })
+        .await??;
+    if let Some(id) = chosen {
+        actor["id"] = json!(id);
+    }
+    Ok(actor)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

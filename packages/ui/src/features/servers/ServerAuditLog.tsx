@@ -65,6 +65,8 @@ function category(change: ServerAuditChange): Exclude<AuditFilter, "all"> {
     case "member-joined":
     case "member-removed":
     case "member-role":
+    case "chat-person-added":
+    case "chat-person-removed":
       return "members";
     case "agent-level":
       return "agents";
@@ -130,6 +132,16 @@ function changeLine(entry: ServerAuditEntry, t: AppTranslate, show: (value: Valu
           to: { kind: "level", value: change.to },
         }),
       });
+    case "chat-person-added":
+      return t("channel.group.audit.personAdded", {
+        member: show(member(change.member)),
+        channel: show(role(change.channel.name)),
+      });
+    case "chat-person-removed":
+      return t("channel.group.audit.personRemoved", {
+        member: show(member(change.member)),
+        channel: show(role(change.channel.name)),
+      });
   }
 }
 
@@ -154,6 +166,10 @@ function changeMark(change: ServerAuditChange): { icon: () => JSX.Element; tone:
       return { icon: () => <Trash2 />, tone: "danger" };
     case "agent-level":
       return { icon: () => <KeyRound />, tone: "accent" };
+    case "chat-person-added":
+      return { icon: () => <UserRoundPlus />, tone: "success" };
+    case "chat-person-removed":
+      return { icon: () => <LogOut />, tone: "danger" };
   }
 }
 

@@ -35,6 +35,7 @@ pub const REQUESTS: &[&str] = &[
     "servers:get-presence-for",
     "servers:refresh-identity",
     "servers:list-members",
+    "servers:list-people",
     "servers:update-member",
     "servers:remove-member",
     "servers:list-invites",
@@ -222,6 +223,10 @@ async fn answer(manager: &RemoteServerManager, method: &str, params: &Value) -> 
             let server_id = inputs::string_payload(params, "serverId", inputs::IDENTIFIER)?;
             manager.list_members(&server_id).await
         }
+        "servers:list-people" => {
+            let server_id = inputs::string_payload(params, "serverId", inputs::IDENTIFIER)?;
+            manager.list_people(&server_id).await
+        }
         "servers:update-member" => {
             let (server_id, update) = inputs::agent_request(params, inputs::update_team_member)?;
             manager.update_member(&server_id, &update).await
@@ -367,7 +372,7 @@ mod tests {
 
     #[test]
     fn the_channel_lists_match() {
-        assert_eq!(REQUESTS.len(), 31);
+        assert_eq!(REQUESTS.len(), 32);
         assert!(REMOTE.iter().all(|channel| REQUESTS.contains(channel)));
         assert!(!REQUESTS.contains(&"servers:take-pending-invite"));
     }

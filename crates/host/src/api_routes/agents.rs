@@ -234,6 +234,10 @@ pub trait TeamAgentApi: Send + Sync {
     fn attachment_owners(&self, _id: String) -> BoxFuture<'_, Result<AttachmentOwners, ServiceFailure>> {
         Box::pin(async { Err(ServiceFailure::Failed("The owners of the file are not known.".into())) })
     }
+    /// The channel messages `(channelId, messageId)` that hold the file, whoever sent them (the group chat gate reads them).
+    fn attachment_channel_messages(&self, _id: String) -> BoxFuture<'_, Result<Vec<(String, String)>, ServiceFailure>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     /// `attachmentPreviews.file(id, { path, mimeType })`: the bytes and the type of the small copy of a stored picture.
     fn preview_image(&self, _path: String, _mime_type: String) -> BoxFuture<'_, Option<(Vec<u8>, String)>> {
         Box::pin(async { None })
@@ -735,6 +739,38 @@ async fn upload(request: &RouteRequest<'_>, agents: &Arc<dyn TeamAgentApi>) -> R
     Ok(RouteAnswer::Json(201, draft))
 }
 
+/// A file in a message of a chat of people is the chat's: only its people get it, and only from the moment they joined.
+/// An admin who is not in the chat gets nothing.
+pub(crate) async fn require_chat_attachment(
+    request: &RouteRequest<'_>,
+    agents: &Arc<dyn TeamAgentApi>,
+    id: &str,
+) -> Result<(), HttpError> {
+    let caller = Caller::of(request.member);
+    for (channel_id, message_id) in agents.attachment_channel_messages(id.to_string()).await.map_err(http)? {
+        let channel = agents.channels("get", json!(channel_id), &caller).await.map_err(http)?;
+        if channel.get("people").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+            continue;
+        }
+        let Some(since) = super::channel_people::reader_since(&channel, &caller.id) else {
+            return Err(HttpError::new(404, text("error.team.attachmentNotFound")));
+        };
+        if since > 0 {
+            let messages = agents.channels("message-authors", json!(channel_id), &caller).await.map_err(http)?;
+            let sequence = messages
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|message| message.get("id").and_then(Value::as_str) == Some(message_id.as_str()))
+                .and_then(|message| message.get("sequence").and_then(Value::as_i64));
+            if sequence.is_none_or(|sequence| sequence < since) {
+                return Err(HttpError::new(404, text("error.team.attachmentNotFound")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `requireVisibleAttachment`: a file that belongs only to chats that the member cannot see answers as a file that does
 /// not exist. A draft, and a file with no agent and no channel, stays open.
 async fn require_visible_attachment(
@@ -743,6 +779,7 @@ async fn require_visible_attachment(
     view: &AgentView,
     id: &str,
 ) -> Result<(), HttpError> {
+    require_chat_attachment(request, agents, id).await?;
     if view.admin || view.hidden.is_empty() {
         return Ok(());
     }

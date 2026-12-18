@@ -43,6 +43,7 @@ pub const GROUP: Group = Group {
         "servers:get-presence-for",
         "servers:refresh-identity",
         "servers:list-members",
+        "servers:list-people",
         "servers:update-member",
         "servers:remove-member",
         "servers:list-invites",

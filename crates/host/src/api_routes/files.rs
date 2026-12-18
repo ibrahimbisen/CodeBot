@@ -107,6 +107,7 @@ pub async fn route_attachment_preview(
     };
     require_admin(request)?;
     let id = path_identifier(id, "attachmentId")?;
+    super::agents::require_chat_attachment(request, agents, &id).await?;
     let Some(attachment) = agents.resolve_attachment(id).await.map_err(ServiceFailure::into_http)? else {
         return Err(HttpError::new(404, text("error.team.attachmentNotFound")));
     };

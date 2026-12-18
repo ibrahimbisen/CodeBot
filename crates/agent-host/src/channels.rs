@@ -44,6 +44,7 @@ pub mod events;
 pub mod interrupt;
 pub mod limit;
 pub mod markdown;
+pub mod people;
 pub mod renderer;
 pub mod routing;
 pub mod service;
@@ -86,6 +87,8 @@ pub struct Channels {
     pub commands: commands::CommandState,
     /// The task dispatch (`wake`, the pumps).
     pub dispatch: dispatch::DispatchState,
+    /// The people of group chats who type now.
+    pub typing: people::TypingState,
     /// The hooks a test installed ([`set_hooks`]); none: [`hooks::ServiceHooks`].
     hooks: Mutex<Option<Arc<dyn hooks::ChannelHooks>>>,
 }

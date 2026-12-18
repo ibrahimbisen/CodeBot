@@ -780,7 +780,8 @@ pub fn is_agent_event(value: &Value) -> bool {
         "workflows-changed" => ident(get("workflowId")) && optional(get("agentId"), id_value),
         "crm-changed" | "vault-changed" | "browser-profiles-changed" | "host-turn-limits-changed" | "library-folders-changed" | "workflow-folders-changed"
         | "usage-credits-changed" | "codebot-credits-changed" => true,
-        "channel-memories-changed" | "channel-routines-changed" => ident(get("channelId")),
+        "channel-memories-changed" | "channel-routines-changed" | "channel-people-changed" => ident(get("channelId")),
+        "channel-typing" => ident(get("channelId")) && ident(get("memberId")) && matches!(get("typing"), Some(Value::Bool(_))),
         "sidebar-layout-changed" => is_sidebar_layout_snapshot(get("layout")),
         "hidden-agents-changed" => is_hidden_agents(get("agents")),
         "agent-colors-changed" => color_entries(get("agents"), 1_000, "agentId"),

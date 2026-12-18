@@ -7,6 +7,7 @@ use super::fail::{Failure, Outcome};
 use super::remote::Remote;
 
 mod capability {
+    pub const GROUP_CHAT: &str = "group-chat-v1";
     pub const AGENT_TASKS: &str = "agent-tasks-v1";
     pub const THREAD_FILES: &str = "agent-thread-files-v1";
     pub const THREAD_REPLIES: &str = "agent-thread-replies-v1";
@@ -105,6 +106,8 @@ mod route {
     pub const CHANNELS_CONTEXT_COMPACT: &str = "/v1/channels/context/compact";
     pub const CHANNELS_HISTORY_DELETE: &str = "/v1/channels/history/delete";
     pub const CHANNELS_COMPACT_AVAILABILITY: &str = "/v1/channels/context/compact-availability";
+    pub const CHANNELS_PEOPLE_SET: &str = "/v1/channels/people/set";
+    pub const CHANNELS_TYPING: &str = "/v1/channels/typing";
 
     pub fn agent(agent_id: &str, rest: &str) -> String {
         format!("/v1/agents/{}{rest}", codebot_servers::urls::encode_uri_component(agent_id))
@@ -930,6 +933,23 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
                 remote.post(path, json!({ "channelId": channel_id }), nothing)
             })
         }
+        "agent:channels:set-people" => checked(channel_inputs::parse_set_channel_people, payload).and_then(|(channel_id, revision, people, talk)| {
+            if !remote.supports(capability::GROUP_CHAT) {
+                return Err(Failure::text(text("error.chat.serverTooOld")));
+            }
+            let mut body = json!({ "channelId": channel_id, "revision": revision, "people": people });
+            if let Some(talk) = talk {
+                body["talk"] = talk;
+            }
+            remote.post(route::CHANNELS_PEOPLE_SET, body, object)
+        }),
+        "agent:channels:typing" => checked(channel_inputs::parse_channel_typing, payload).and_then(|(channel_id, typing)| {
+            // A server without group chats has no typing to send: the line stays off.
+            if !remote.supports(capability::GROUP_CHAT) {
+                return Ok(Value::Null);
+            }
+            remote.post(route::CHANNELS_TYPING, json!({ "channelId": channel_id, "typing": typing }), nothing)
+        }),
         "agent:channels:compact-availability" => checked(channel_inputs::parse_channel_id, payload).and_then(|channel_id| {
             if !remote.supports(capability::CHANNEL_COMPACT_AVAILABILITY) {
                 return Ok(json!({ "available": true }));
