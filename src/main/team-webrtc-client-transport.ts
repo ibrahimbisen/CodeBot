@@ -8,6 +8,7 @@ import {
   teamCapabilityLists,
 } from "@codebot/contracts/team-protocol/current";
 import { optionalTeamEvent, optionalTeamEventToCurrent } from "@codebot/contracts/team-protocol/optional-events";
+import { type RemoteProjectEvent, remoteProjectEvent } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import { addPromptQuestionDetails } from "@codebot/contracts/team-protocol/prompt-detail-v1";
 import { teamSideRouteCodec } from "@codebot/contracts/team-protocol/side-routes";
 import { addSkillSuggestionNames } from "@codebot/contracts/team-protocol/skill-learning-v1";
@@ -69,7 +70,7 @@ const SIGNAL_HOLD_LIMIT_MILLISECONDS = 70_000;
 interface TeamWebRtcClientTransportEvents {
   connected: [hostId: string];
   disconnected: [hostId: string];
-  event: [hostId: string, event: AgentEvent | TeamRealtimeEvent];
+  event: [hostId: string, event: AgentEvent | TeamRealtimeEvent | RemoteProjectEvent];
   path: [hostId: string, path: "p2p" | "relay"];
   error: [hostId: string, code: string, message: string];
   connectFailed: [hostId: string, failure: unknown];
@@ -1466,16 +1467,23 @@ export class TeamWebRtcClientTransport extends EventEmitter<TeamWebRtcClientTran
         this.#failProtocol(hostId, sourceText("error.remote.eventGap"));
         return;
       }
-      const optional = frame.type === "event" ? optionalTeamEvent(frame.payload, { agentTaskUiBlocks: true }) : null;
-      const decoded = optional
-        ? { status: "known" as const, event: optionalTeamEventToCurrent(optional) }
-        : decodeTeamProtocolV8CurrentEvent(frame);
+      const project = remoteProjectEvent(frame.payload);
+      const optional = project
+        ? null
+        : frame.type === "event"
+          ? optionalTeamEvent(frame.payload, { agentTaskUiBlocks: true })
+          : null;
+      const decoded = project
+        ? { status: "known" as const, event: project }
+        : optional
+          ? { status: "known" as const, event: optionalTeamEventToCurrent(optional) }
+          : decodeTeamProtocolV8CurrentEvent(frame);
       if (decoded.status === "invalid") {
         this.#failProtocol(hostId, sourceText("error.remote.malformedKnownEvent"));
         return;
       }
-      if (decoded.status === "known" && decoded.event.type !== "project-sharing-changed") {
-        if (this.#sendsWireExtensions(hostId)) {
+      if (decoded.status === "known") {
+        if (!project && this.#sendsWireExtensions(hostId)) {
           addSkillSuggestionNames(decoded.event, frame.payload);
           addPromptQuestionDetails(decoded.event, frame.payload);
         }

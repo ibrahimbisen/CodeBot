@@ -46,6 +46,7 @@ export interface RemoteEventRefreshOptions {
   hasUsageLimits?: (serverId: string) => boolean;
   hasModelSources?: (serverId: string) => boolean;
   hasAgentWaits?: (serverId: string) => boolean;
+  onAgentRemoved?: (serverId: string) => void;
 }
 
 export class RemoteEventRefresh {
@@ -57,6 +58,7 @@ export class RemoteEventRefresh {
   readonly #hasUsageLimits: (serverId: string) => boolean;
   readonly #hasModelSources: (serverId: string) => boolean;
   readonly #hasAgentWaits: (serverId: string) => boolean;
+  readonly #onAgentRemoved: (serverId: string) => void;
   readonly #conversations = new Map<string, ConversationRefresh>();
   readonly #queues = new Map<string, QueueRefresh>();
   readonly #waitReads = new Map<string, QueueRefresh>();
@@ -87,6 +89,7 @@ export class RemoteEventRefresh {
     this.#hasUsageLimits = options.hasUsageLimits ?? (() => false);
     this.#hasModelSources = options.hasModelSources ?? (() => false);
     this.#hasAgentWaits = options.hasAgentWaits ?? (() => false);
+    this.#onAgentRemoved = options.onAgentRemoved ?? (() => undefined);
   }
 
   readonly forward = Effect.fn("RemoteEvents.forward")(function* (
@@ -369,7 +372,9 @@ export class RemoteEventRefresh {
   });
 
   #emitRoster(serverId: string, agents: ClientAgentSummary[], bufferedLive = false): void {
+    const before = this.#agentRosters.get(serverId);
     this.#agentRosters.set(serverId, agents);
+    if (before && before.some((agent) => !agents.some((next) => next.id === agent.id))) this.#onAgentRemoved(serverId);
     const event = { type: "agents-changed" as const, agents: this.withAgentColors(serverId, agents) };
     if (bufferedLive) this.#emit(serverId, event, true);
     else this.#emit(serverId, event);

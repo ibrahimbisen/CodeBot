@@ -643,7 +643,12 @@ export function createWebWorkspaceRuntime(
         events.projectsChanged?.(id, event.projects);
         return;
       }
-      if (event.type === "project-chats-changed" || event.type === "project-activity-changed") return;
+      if (
+        event.type === "project-chats-changed" ||
+        event.type === "project-activity-changed" ||
+        event.type === "project-sharing-changed"
+      )
+        return;
       events.event(id, event);
     },
     onAccountProfileChanged: events.accountChanged,

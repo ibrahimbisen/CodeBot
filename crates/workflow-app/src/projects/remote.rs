@@ -18,6 +18,8 @@ pub const PROJECTS_V1_CAPABILITY: &str = "projects-v1";
 pub const PROJECT_AGENT_PLACEMENT_CAPABILITY: &str = "project-agent-placement-v1";
 /// `PROJECT_PROVIDER_USE_CAPABILITY`.
 pub const PROJECT_PROVIDER_USE_CAPABILITY: &str = "project-provider-use-v1";
+/// `PROJECT_SHARING_CAPABILITY`.
+pub const PROJECT_SHARING_CAPABILITY: &str = "project-sharing-v1";
 
 /// `INPUT_LIMITS.agentTaskTitle`.
 const TASK_TITLE: usize = 120;
@@ -36,6 +38,11 @@ const FOLDER_REFUSALS: &[&str] = &["protected", "missing", "limit", "contains-ma
 const ACTIVITY_STATES: &[&str] = &["idle", "working", "done", "needs-input", "error"];
 /// `PROJECT_CHAT_STATES`.
 const CHAT_STATES: &[&str] = &["idle", "queued", "running"];
+/// `PROJECT_SHARE_LIMITS`: members, chats of one entry, started chats of one member, chats of a page.
+const SHARE_MEMBERS: usize = 200;
+const SHARE_CHATS_PER_ENTRY: usize = 2_000;
+const SHARE_STARTED_PER_MEMBER: usize = 2_000;
+const SHARE_CHATS_PAGE: usize = 200;
 /// `PROJECT_CHAT_MATCH_KINDS`.
 const MATCH_KINDS: &[&str] = &["title", "message"];
 
@@ -69,6 +76,12 @@ pub fn route(channel: &str) -> Option<(&'static str, Decoder, Option<&'static st
         "projects:set-chat-pinned" => ("/v1/projects/chats/pin", decode_chat, None),
         "projects:set-chat-runtime" => ("/v1/projects/chats/runtime", decode_chat, None),
         "projects:list-activity" => ("/v1/projects/activity", decode_activity, None),
+        "projects:get-sharing" => ("/v1/projects/sharing/get", decode_sharing, Some(PROJECT_SHARING_CAPABILITY)),
+        "projects:set-sharing" => ("/v1/projects/sharing/set", decode_sharing, Some(PROJECT_SHARING_CAPABILITY)),
+        "projects:list-share-chats" => {
+            ("/v1/projects/sharing/chats", decode_share_chats, Some(PROJECT_SHARING_CAPABILITY))
+        }
+        "projects:leave" => ("/v1/projects/sharing/leave", decode_nothing, Some(PROJECT_SHARING_CAPABILITY)),
         _ => return None,
     })
 }
@@ -97,6 +110,11 @@ pub async fn call(servers: &dyn RemoteServers, server_id: &str, channel: &str, p
         return Err(too_old());
     }
     let mut body = body(parsed);
+    if matches!(channel, "projects:get-sharing" | "projects:leave")
+        && let Parsed::Id(project_id) = parsed
+    {
+        body = json!({ "input": { "projectId": project_id } });
+    }
     if channel == "projects:create"
         && let Some(input) = body.get_mut("input").and_then(Value::as_object_mut)
     {
@@ -257,6 +275,86 @@ pub fn is_project_activity_list(value: &Value) -> bool {
     list(value, project_limits::PROJECTS, is_project_activity)
 }
 
+fn is_share_level(value: &Value) -> bool {
+    one_of(&["view", "chat", "manage"], value)
+}
+
+fn identifiers(value: &Value, max: usize) -> bool {
+    list(value, max, identifier)
+}
+
+fn is_share_chats(value: &Value) -> bool {
+    let Some(object) = record(value) else { return false };
+    match field(object, "all").as_bool() {
+        Some(true) => true,
+        Some(false) => identifiers(field(object, "main"), project_limits::AGENTS) && identifiers(field(object, "tasks"), SHARE_CHATS_PER_ENTRY),
+        None => false,
+    }
+}
+
+fn is_share_entry(value: &Value) -> bool {
+    let Some(object) = record(value) else { return false };
+    is_share_level(field(object, "level")) && is_share_chats(field(object, "chats"))
+}
+
+fn is_share_member(value: &Value) -> bool {
+    record(value).is_some_and(|object| identifier(field(object, "memberId"))) && is_share_entry(value)
+}
+
+fn is_share_started(value: &Value) -> bool {
+    let Some(object) = record(value) else { return false };
+    identifier(field(object, "memberId"))
+        && identifiers(field(object, "tasks"), SHARE_STARTED_PER_MEMBER)
+        && identifiers(field(object, "hidden"), SHARE_STARTED_PER_MEMBER)
+}
+
+fn is_share_exposure(value: &Value) -> bool {
+    let Some(object) = record(value) else { return false };
+    crate::contracts::is_project_access_level(field(object, "folderLock"))
+        && count(field(object, "unlockedAgents"))
+        && count(field(object, "autoApproveAgents"))
+        && field(object, "needsTrust").is_boolean()
+        && field(object, "remoteScreenAllMembers").is_boolean()
+        && list(field(object, "otherAccess"), usize::MAX, |other| {
+            let Some(other) = record(other) else { return false };
+            (field(other, "memberId").is_null() || identifier(field(other, "memberId")))
+                && count(field(other, "agents"))
+                && is_share_level(field(other, "highest"))
+        })
+}
+
+/// `isProjectSharing`.
+pub fn is_project_sharing(value: &Value) -> bool {
+    let Some(object) = record(value) else { return false };
+    identifier(field(object, "projectId"))
+        && count(field(object, "revision"))
+        && has(object, "damaged").is_none_or(|damaged| damaged == &Value::Bool(true))
+        && (field(object, "everyone").is_null() || is_share_entry(field(object, "everyone")))
+        && list(field(object, "members"), SHARE_MEMBERS, is_share_member)
+        && list(field(object, "started"), usize::MAX, is_share_started)
+        && field(object, "trustedFullAccess").is_boolean()
+        && is_share_exposure(field(object, "exposure"))
+}
+
+fn is_share_chat(value: &Value) -> bool {
+    let Some(object) = record(value) else { return false };
+    identifier(field(object, "agentId"))
+        && (field(object, "taskId").is_null() || identifier(field(object, "taskId")))
+        && bounded(field(object, "title"), 32_000)
+        && nullable_bounded(object, "updatedAt", 160)
+        && field(object, "archived").is_boolean()
+        && one_of(&["user", "agent", "main"], field(object, "origin"))
+        && identifiers(field(object, "startedBy"), usize::MAX)
+}
+
+/// `isProjectShareChatsPage`.
+pub fn is_project_share_chats_page(value: &Value) -> bool {
+    let Some(object) = record(value) else { return false };
+    list(field(object, "chats"), SHARE_CHATS_PAGE, is_share_chat)
+        && nullable_bounded(object, "nextCursor", project_limits::CHAT_CURSOR)
+        && count(field(object, "total"))
+}
+
 /// `guardedDecoder(guard, label)`: the value when the guard passes, else `Invalid <label>.`.
 fn guarded(value: &Value, guard: fn(&Value) -> bool, label: &str) -> Result<Value, String> {
     if guard(value) { Ok(value.clone()) } else { Err(format!("Invalid {label}.")) }
@@ -288,6 +386,14 @@ fn decode_chats_page(value: &Value) -> Result<Value, String> {
 
 fn decode_search_page(value: &Value) -> Result<Value, String> {
     guarded(value, is_project_chat_search_page, "project chat search response")
+}
+
+fn decode_sharing(value: &Value) -> Result<Value, String> {
+    guarded(value, is_project_sharing, "project sharing response")
+}
+
+fn decode_share_chats(value: &Value) -> Result<Value, String> {
+    guarded(value, is_project_share_chats_page, "project share chats response")
 }
 
 fn decode_activity(value: &Value) -> Result<Value, String> {
@@ -355,6 +461,57 @@ mod tests {
         assert!(is_project_summary_list(&json!([summary()])));
         assert_eq!(decode_nothing(&json!({ "x": 1 })), Ok(Value::Null));
         assert_eq!(decode_summary(&json!(null)), Err("Invalid project response.".to_owned()));
+    }
+
+    fn sharing() -> Value {
+        json!({
+            "projectId": "p1", "revision": 2, "everyone": null,
+            "members": [{ "memberId": "m1", "level": "chat", "chats": { "all": false, "main": ["a1"], "tasks": ["t1"] } }],
+            "started": [{ "memberId": "m1", "tasks": ["t2"], "hidden": [] }], "trustedFullAccess": false,
+            "exposure": {
+                "folderLock": "normal", "unlockedAgents": 0, "autoApproveAgents": 0, "needsTrust": false,
+                "remoteScreenAllMembers": false, "otherAccess": [{ "memberId": null, "agents": 1, "highest": "view" }]
+            }
+        })
+    }
+
+    #[test]
+    fn the_sharing_channels_go_to_the_sharing_routes_with_the_capability() {
+        for (channel, path) in [
+            ("projects:get-sharing", "/v1/projects/sharing/get"),
+            ("projects:set-sharing", "/v1/projects/sharing/set"),
+            ("projects:list-share-chats", "/v1/projects/sharing/chats"),
+            ("projects:leave", "/v1/projects/sharing/leave"),
+        ] {
+            let (found, _, extra) = route(channel).unwrap();
+            assert_eq!((found, extra), (path, Some(PROJECT_SHARING_CAPABILITY)), "{channel}");
+        }
+        for channel in super::super::SHARING_METHODS {
+            assert!(route(channel).is_some(), "{channel}");
+        }
+    }
+
+    #[test]
+    fn the_sharing_guards_keep_the_contract_rules() {
+        assert!(is_project_sharing(&sharing()));
+        let mut damaged = sharing();
+        damaged["damaged"] = json!(true);
+        assert!(is_project_sharing(&damaged));
+        damaged["damaged"] = json!(false);
+        assert!(!is_project_sharing(&damaged));
+        let mut level = sharing();
+        level["members"][0]["level"] = json!("admin");
+        assert!(!is_project_sharing(&level));
+        let mut no_exposure = sharing();
+        no_exposure.as_object_mut().unwrap().remove("exposure");
+        assert!(!is_project_sharing(&no_exposure));
+        assert_eq!(decode_sharing(&json!({})), Err("Invalid project sharing response.".to_owned()));
+        let chat = json!({ "agentId": "a1", "taskId": null, "title": "Main", "updatedAt": null, "archived": false, "origin": "main", "startedBy": [] });
+        assert!(is_project_share_chats_page(&json!({ "chats": [chat.clone()], "nextCursor": null, "total": 1 })));
+        let mut origin = chat;
+        origin["origin"] = json!("robot");
+        assert!(!is_project_share_chats_page(&json!({ "chats": [origin], "nextCursor": null, "total": 1 })));
+        assert_eq!(decode_nothing(&json!(null)), Ok(Value::Null));
     }
 
     #[test]
