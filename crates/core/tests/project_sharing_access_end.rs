@@ -64,6 +64,8 @@ struct FakeCodex {
     turn_ids: Arc<Mutex<Vec<(Value, String)>>>,
     /// The parameters of each `thread/start`.
     starts: Arc<Mutex<Vec<Value>>>,
+    /// The parameters of each `turn/start`.
+    turn_starts: Arc<Mutex<Vec<Value>>>,
 }
 
 impl FakeCodex {
@@ -143,6 +145,7 @@ impl RuntimeClient for FakeCodex {
             "thread/resume" => json!({ "thread": { "id": params["threadId"] } }),
             "turn/start" => {
                 let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
+                lock(&self.turn_starts).push(params.clone());
                 let hang = params.to_string().contains("hang");
                 let subagent = params.to_string().contains("fake-subagent-run");
                 let text = params.to_string();
@@ -190,6 +193,7 @@ struct FakeFactory {
     no_stop: Arc<AtomicBool>,
     turn_ids: Arc<Mutex<Vec<(Value, String)>>>,
     starts: Arc<Mutex<Vec<Value>>>,
+    turn_starts: Arc<Mutex<Vec<Value>>>,
     /// The per-call gate of the context that the provider got.
     gate: Mutex<Option<Arc<dyn codebot_agent_host::providers::ExternalToolGate>>>,
 }
@@ -217,6 +221,7 @@ impl ClientFactory for FakeFactory {
             started: Arc::default(),
             turn_ids: Arc::clone(&self.turn_ids),
             starts: Arc::clone(&self.starts),
+            turn_starts: Arc::clone(&self.turn_starts),
         }))
     }
 }
@@ -1011,15 +1016,24 @@ async fn a_codex_thread_that_started_before_the_share_starts_again_with_the_apps
     let first = lock(&world.factory.starts).clone();
     assert!(!first.is_empty() && !apps_off(&first), "the first thread has the apps: {first:?}");
     let one = world.thread("one").await;
+    assert_eq!(world.say("olga", "the word is purple-elephant", None).await, 202);
+    wait_for("the turn ends", || world.rows().is_empty()).await;
     world.share(&[("ben", "chat", picked(&[&one]))]).await;
     assert_eq!(world.say("olga", "hello", None).await, 202);
     wait_for("the turn ends", || world.rows().is_empty()).await;
     let shared = lock(&world.factory.starts).clone();
     assert!(shared.len() > first.len() && apps_off(&shared), "the thread after the share has the apps off: {shared:?}");
+    // The new thread gets the earlier chat in its first turn, as after a change of the lock level.
+    let turns = lock(&world.factory.turn_starts).clone();
+    let (before, after) = (&turns[turns.len() - 2], &turns[turns.len() - 1]);
+    assert_ne!(before["threadId"], after["threadId"], "a new thread");
+    assert!(after.to_string().contains("purple-elephant"), "the first turn of the new thread has the earlier chat: {after}");
     world.share(&[]).await;
     assert_eq!(world.say("olga", "hello again", None).await, 202);
     wait_for("the turn ends", || world.rows().is_empty()).await;
     let back = lock(&world.factory.starts).clone();
     assert!(back.len() > shared.len() && !apps_off(&back), "the thread after the share ends has the apps again: {back:?}");
+    let turns = lock(&world.factory.turn_starts).clone();
+    assert!(turns[turns.len() - 1].to_string().contains("purple-elephant"), "the chat is kept when the share ends");
     world.api.stop().await.expect("stop");
 }
