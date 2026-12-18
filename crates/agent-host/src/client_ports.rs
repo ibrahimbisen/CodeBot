@@ -37,6 +37,16 @@ fn failure_text(failure: ClientFailure) -> String {
     failure.message()
 }
 
+/// The text of a failed `client.request`. A turn that the provider started itself keeps its kind
+/// (`ProviderTurnActiveError`): the delivery engine then puts the message back in the queue and starts it when that
+/// turn ends. As plain text it would be a failed delivery ("Claude is busy with a turn of its own.").
+fn request_failure_text(failure: ClientFailure) -> String {
+    match failure {
+        ClientFailure::TurnActive(message) => json!({ "kind": "ProviderTurnActiveError", "message": message }).to_string(),
+        other => failure_text(other),
+    }
+}
+
 /// The methods that start a provider session or turn in the working folder `params.cwd`.
 const WORKING_FOLDER_METHODS: [&str; 3] = ["thread/start", "thread/resume", "turn/start"];
 /// A cloud folder can answer slowly; after this time the provider starts without the check.
@@ -135,7 +145,7 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         };
         Answer::Later(Box::pin(async move {
             working_folder_check(&method, &params).await?;
-            runtime.request(&method, params, timeout).await.map_err(failure_text)
+            runtime.request(&method, params, timeout).await.map_err(request_failure_text)
         }))
     });
     // `releaseThread?(threadId, resumes)`.
@@ -250,5 +260,14 @@ mod tests {
         assert!(failure.starts_with(codebot_runtime::folder_access::MISSING_PREFIX), "{failure}");
         assert_eq!(working_folder_check("model/list", &json!({ "cwd": missing })).await, Ok(()));
         assert_eq!(working_folder_check("turn/start", &json!({})).await, Ok(()));
+    }
+
+    #[test]
+    fn a_turn_of_the_provider_keeps_its_kind_so_the_message_goes_back_to_the_queue() {
+        let text = request_failure_text(ClientFailure::TurnActive("Claude is busy with a turn of its own.".into()));
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["kind"], "ProviderTurnActiveError");
+        assert_eq!(value["message"], "Claude is busy with a turn of its own.");
+        assert_eq!(request_failure_text(ClientFailure::Other("x".into())), "x");
     }
 }
