@@ -17,6 +17,13 @@ const args: Parameters<typeof ServerRail>[0] = {
   canDelete: (serverId) => serverId === "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f",
 };
 
+const FAILED_TRY = {
+  code: "network_unavailable",
+  message: "Mac Mini can't be reached.",
+  retryable: true,
+  reference: "transport/connect_timeout_path",
+} as const;
+
 const MANY_SERVERS = createManyServers();
 
 function createManyServers() {
@@ -31,6 +38,25 @@ function createManyServers() {
       name: `Remote server ${index + 1}`,
       active: false,
       logoUrl: null,
+    })),
+  ];
+}
+
+function createUnreachableServers() {
+  const local = STORY_SERVERS.find((server) => server.kind === "local");
+  const remote = STORY_SERVERS.find((server) => server.kind === "remote");
+  if (!local || !remote) return STORY_SERVERS;
+  return [
+    { ...local, active: false },
+    { ...remote, id: "reachable", name: "Team", state: "online" as const, active: false },
+    ...["Mac Mini", "Studio", "Laptop"].map((name, index) => ({
+      ...remote,
+      id: `unreachable-${index}`,
+      name,
+      state: "offline" as const,
+      issue: FAILED_TRY,
+      active: index === 1,
+      notificationsMuted: index === 2,
     })),
   ];
 }
@@ -92,6 +118,11 @@ export const OfflineRemote: Story = {
       server.kind === "remote" ? { ...server, state: "offline" as const } : server,
     ),
   },
+};
+
+/** A try failed: the remote icons are gray at once. One is selected and one is muted. Local stays in color. */
+export const Unreachable: Story = {
+  args: { servers: createUnreachableServers() },
 };
 
 export const ManyServers: Story = {
