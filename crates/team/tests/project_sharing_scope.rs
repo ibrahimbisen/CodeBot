@@ -36,9 +36,9 @@ fn every_rule_has_its_fields_and_names_one_route() {
         let (method, path) = (route["method"].as_str().unwrap(), route["path"].as_str().unwrap());
         assert!(seen.insert((method, path)), "{method} {path} is listed twice");
         let complete = match route["rule"].as_str().unwrap() {
-            "agent" | "main" | "create" => true,
-            "task" => route["field"].is_string(),
-            "byId" => route["kind"] == "turn" && route["field"].is_string(),
+            "agent" | "main" | "create" | "project" => true,
+            "task" => route["field"].is_string() && route["in"].is_string(),
+            "byId" => route["kind"] == "turn" && route["field"].is_string() && route["in"].is_string(),
             "resolve" => ["attachment", "request", "tab"].contains(&route["kind"].as_str().unwrap_or_default()),
             "list" => route["filter"].is_string(),
             _ => false,

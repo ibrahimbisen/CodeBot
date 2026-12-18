@@ -570,7 +570,10 @@ async fn the_main_chat_and_its_queue_are_closed_and_the_picked_thread_opens() {
     let (status, _) = setup.post("ben", "/v1/agents/g1/messages", json!({ "text": "hello" })).await;
     closed(status);
     assert_eq!(setup.chat.reached("agent:send-message"), sent, "a closed message reaches no service");
-    let (status, body) = setup.post("ben", "/v1/agents/g1/messages", message(json!(OPEN_TASK))).await;
+    // The main-chat route has no `taskId` for the handler, so the gate judges it as the main chat, which is closed.
+    let (status, _) = setup.post("ben", "/v1/agents/g1/messages", message(json!(OPEN_TASK))).await;
+    closed(status);
+    let (status, body) = setup.post("ben", "/v1/agent-tasks/send", json!({ "agentId": AGENT, "taskId": OPEN_TASK, "text": "hello" })).await;
     assert_eq!(status, 202, "{body}");
 }
 
@@ -1060,9 +1063,11 @@ fn every_route_of_the_host_has_a_gate_decision() {
         .filter(|path| !path.ends_with('/') && path.as_str() != "/v1/events" && !rows.iter().any(|row| matches(path, row)))
         .collect();
     assert!(without_row.is_empty(), "decisions `rule` with no row in the rule file: {without_row:?}");
-    let without_decision: Vec<&String> = rows.iter().filter(|row| !rule_decisions.iter().any(|path| matches(path, row))).collect();
+    let row_decisions: std::collections::BTreeSet<String> =
+        routes.iter().filter(|(_, word)| *word == "rule" || *word == "project").map(|(path, _)| shape(path)).collect();
+    let without_decision: Vec<&String> = rows.iter().filter(|row| !row_decisions.iter().any(|path| matches(path, row))).collect();
     assert!(without_decision.is_empty(), "rows with no decision `rule`: {without_decision:?}");
-    assert_eq!(file["routes"].as_array().map(Vec::len), Some(68));
+    assert_eq!(file["routes"].as_array().map(Vec::len), Some(90));
 }
 
 /// T-COMPLETE-E: every event type of the agent service is in exactly one list of the rule file, and every function of
