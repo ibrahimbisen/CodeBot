@@ -96,6 +96,7 @@ import { stripeSource } from "../backend/crm/crm-stripe";
 import { diskRestoreEnded, diskRestoring } from "../backend/disk-restore";
 import { runCauseEffect } from "../backend/effect-boundary";
 import { LIBRARY_FOLDERS_FILE, LibraryFoldersStore } from "../backend/library-folders-store";
+import { lockEnforced } from "../backend/lock/lock-level";
 import { MailboxStore } from "../backend/mailbox-store";
 import { McpOAuth } from "../backend/mcp-oauth-provider";
 import { DiscordConnectFailed, toDiscordConnectFailed } from "../backend/messaging/discord/discord-connect";
@@ -435,6 +436,8 @@ import {
   type ProjectScaffoldControl,
   projectScaffoldControl,
 } from "./project-scaffold-preference-store";
+import { ProjectSharingHost } from "./project-share-access";
+import { PROJECT_SHARES_FILE, ProjectShareStore } from "./project-share-store";
 import { PromptCacheTtlPreferenceStore } from "./prompt-cache-ttl-preference-store";
 import { ProviderAccountsHost } from "./provider-accounts-host";
 import { ProviderCredentialStore } from "./provider-credential-store";
@@ -1712,6 +1715,7 @@ export async function createApplicationServices({
         serverAuditNames(teamStore.configured ? teamStore.listMembers() : [], service.listAgents()),
       ),
   });
+  const projectShareStore = new ProjectShareStore(join(app.getPath("userData"), PROJECT_SHARES_FILE));
   const mcpServerOwners = new McpServerOwnersStore(join(app.getPath("userData"), MCP_SERVER_OWNERS_FILE));
   const mcpAccessStore = new McpAccessStore(join(app.getPath("userData"), MCP_ACCESS_FILE));
   const serverTimezone = new ServerTimezonePreferenceStore(
@@ -1823,10 +1827,11 @@ export async function createApplicationServices({
     ],
     { concurrency: "unbounded", discard: true },
   );
-  const [setupState, palettesWatch, rolesLoaded, mcpAccessLoaded] = await Promise.all([
+  const [setupState, palettesWatch, rolesLoaded, projectSharesLoaded, mcpAccessLoaded] = await Promise.all([
     runCauseEffect(readSetupState(setupFile)),
     runCauseEffect(appearance.load()).then(() => Effect.runPromise(appearance.followPalettes())),
     runCauseEffect(agentAccess.load()),
+    runCauseEffect(projectShareStore.load()),
     runCauseEffect(mcpAccessStore.load()),
     runCauseEffect(loadPreferences),
   ]);
@@ -1840,6 +1845,8 @@ export async function createApplicationServices({
   teardown.push(TEARDOWN_ORDER.themePalettes, "the theme palette watch", palettesWatch);
   if (!rolesLoaded)
     logger.warn("The roles file did not load. Members get no access to agents until an admin saves the roles.");
+  if (!projectSharesLoaded)
+    logger.warn("The project shares file did not load. Members get no access to agents of projects until it is saved.");
   if (!mcpAccessLoaded)
     logger.warn(
       "The MCP access file did not load. No agent or member gets an MCP server until an admin saves its access.",
@@ -3603,8 +3610,36 @@ export async function createApplicationServices({
     userDataDirectory: app.getPath("userData"),
   });
   Effect.runFork(remoteDesktopLockedAccess.status().pipe(Effect.ignore));
+  const projectShares = new ProjectSharingHost({
+    store: projectShareStore,
+    projects,
+    team: teamStore,
+    agentAccess,
+    agents: () => service.listAgents(),
+    isLockEnforced: (agentId) => {
+      const agent = service.listAgents().find((candidate) => candidate.id === agentId);
+      return agent === undefined || lockEnforced(agent);
+    },
+    autoApprove: (agentId) => {
+      try {
+        return agentAdminSettings.read(agentId).autoApprove;
+      } catch {
+        return false;
+      }
+    },
+    remoteScreenAllMembers: () => host.remoteControlAccess() === "members",
+    audit: (serverId, actor, changes) =>
+      serverAudit.record(
+        serverId,
+        actor,
+        changes.map((change) => ({ change })),
+      ),
+  });
+  teardown.push(TEARDOWN_ORDER.projects, "the project shares", () => projectShares.stop());
+  await Effect.runPromise(projectShares.prune());
   const host = new HostService({
     appVersion: app.getVersion(),
+    projectShares,
     store: teamStore,
     agents: service,
     signInWaits: service.signInWaits,

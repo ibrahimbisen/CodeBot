@@ -19,6 +19,7 @@ import {
   type TeamRole,
 } from "@codebot/contracts/ipc";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
+import type { ProjectsWireEvent } from "@codebot/contracts/team-protocol/projects-v1";
 import { sourceText } from "@codebot/i18n/source";
 import { createCodeBotLogger, toLogValue } from "@codebot/logging";
 import { Effect, Result } from "effect";
@@ -270,6 +271,14 @@ export class ProjectSharingHost {
     return { projectOfAgent: (agentId) => byAgent.get(agentId), project: (projectId) => projects.get(projectId) };
   }
 
+  /** Whether any project of this server has a share or a started chat. */
+  hasShares(): boolean {
+    const serverId = this.serverId;
+    if (serverId === undefined) return false;
+    const state = this.#options.store.view(serverId);
+    return state === "damaged" || Object.keys(state.projects).length > 0;
+  }
+
   get serverId(): string | undefined {
     return this.#options.team.getIdentity()?.serverId;
   }
@@ -302,17 +311,33 @@ export class ProjectSharingHost {
     return this.effective(member, agentId, () => "none", capability).scope;
   }
 
-  /** A chat filter for the project service. */
+  /** A chat filter for the project service: the member sees the project of the agent and reads the chat. */
   readableChats(member: SharingActor, capability: boolean): (agentId: string, taskId: string) => boolean {
     const scopes = new Map<string, ChatScope>();
     return (agentId, taskId) => {
       let scope = scopes.get(agentId);
       if (!scope) {
-        scope = this.scopeOf(member, agentId, capability);
+        const projectId = this.#index.projectOfAgent(agentId);
+        scope =
+          projectId !== undefined && this.sees(member, projectId, capability)
+            ? this.scopeOf(member, agentId, capability)
+            : { kind: "none" };
         scopes.set(agentId, scope);
       }
       return canReadChat(scope, { taskId });
     };
+  }
+
+  /** The member may do `need` on the project that holds this agent. */
+  canOnAgentProject(member: SharingActor, agentId: string, need: ProjectNeed, capability: boolean): boolean {
+    const projectId = this.#index.projectOfAgent(agentId);
+    return projectId !== undefined && this.can(member, projectId, need, capability);
+  }
+
+  /** The member may do `need` on the project. A sharee needs the capability. */
+  can(member: SharingActor, projectId: string, need: ProjectNeed, capability: boolean): boolean {
+    const access = this.access(member, projectId, capability);
+    return (access.level === "owner" || capability) && satisfies(access, need);
   }
 
   #name(memberId: string): string | null {
@@ -348,6 +373,47 @@ export class ProjectSharingHost {
         },
       ];
     });
+  }
+
+  /** The member sees the project: the owner always, a sharee only with the capability. */
+  sees(member: SharingActor, projectId: string, capability: boolean): boolean {
+    const access = this.access(member, projectId, capability);
+    return access.level === "owner" || (access.level !== null && capability);
+  }
+
+  /** The chats of one project that a member can read: `"all"`, or the ids of the readable tasks. */
+  readableTasks(member: SharingActor, projectId: string, capability: boolean): "all" | ReadonlySet<string> | null {
+    const access = this.access(member, projectId, capability);
+    if (access.level === null) return null;
+    if (access.chats === "all") return "all";
+    const project = this.#options.projects.find(projectId);
+    const tasks = new Set<string>();
+    for (const agentId of project?.agentIds ?? []) {
+      const scope = this.scopeOf(member, agentId, capability);
+      if (scope.kind === "scoped") for (const taskId of scope.tasks) tasks.add(taskId);
+    }
+    return tasks;
+  }
+
+  /** What one member may be told of a project event. `null`: nothing. */
+  projectEventFor(event: ProjectsWireEvent, member: SharingActor, capability: boolean): ProjectsWireEvent | null {
+    if (event.type === "projects-changed") return { ...event, projects: this.listFor(member, capability) };
+    if (event.type === "project-chats-changed") {
+      if (!this.sees(member, event.projectId, capability)) return null;
+      const readable = this.readableTasks(member, event.projectId, capability);
+      if (readable === null) return null;
+      if (readable === "all") return event;
+      const open = this.readableChats(member, capability);
+      const chats = event.chats.filter((chat) => open(chat.agentId, chat.taskId));
+      const removedTaskIds = event.removedTaskIds.filter((taskId) => readable.has(taskId));
+      return chats.length + removedTaskIds.length === 0 ? null : { ...event, chats, removedTaskIds };
+    }
+    const activity = event.activity.filter(
+      (entry) =>
+        this.sees(member, entry.projectId, capability) &&
+        this.readableTasks(member, entry.projectId, capability) === "all",
+    );
+    return { ...event, activity };
   }
 
   /** The members who see a project, as the shares say now. Owner and admins are not listed. */

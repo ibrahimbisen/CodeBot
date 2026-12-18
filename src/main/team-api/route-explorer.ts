@@ -14,9 +14,11 @@ import {
 } from "@codebot/contracts/ipc";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { EXPLORER_CAPABILITY, EXPLORER_ROUTES } from "@codebot/contracts/team-protocol/explorer-v1";
+import { PROJECT_SHARING_CAPABILITY } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import { sourceText } from "@codebot/i18n/source";
 import type { ProjectOperations } from "../../backend/projects/project-operations";
 import type { ExplorerService } from "../explorer/explorer-service";
+import type { ProjectSharingHost } from "../project-share-access";
 import { HttpError } from "./http-error";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
 import { readJson, requireAdmin } from "./request-helpers";
@@ -24,6 +26,13 @@ import { readJson, requireAdmin } from "./request-helpers";
 export type TeamApiExplorer = Pick<ExplorerService, "files" | "git">;
 
 const EXPLORER_PATHS: ReadonlySet<string> = new Set(Object.values(EXPLORER_ROUTES));
+
+const WRITE_PATHS: ReadonlySet<string> = new Set([
+  EXPLORER_ROUTES.write,
+  EXPLORER_ROUTES.create,
+  EXPLORER_ROUTES.rename,
+  EXPLORER_ROUTES.trash,
+]);
 
 function parse<A>(decode: (value: unknown) => A, input: unknown): A {
   try {
@@ -52,6 +61,7 @@ export async function routeExplorer(
   context: TeamApiRequestContext,
   explorer: TeamApiExplorer | undefined,
   projects?: Pick<ProjectOperations, "list">,
+  shares?: ProjectSharingHost,
 ): Promise<RouteOutcome> {
   const { method, url, capabilities, member, request, json } = context;
   const path = url.pathname;
@@ -61,10 +71,17 @@ export async function routeExplorer(
   const input = (await readJson(request)).input;
   if (!canAdministerServer(member.role)) {
     const agentId = scopeAgentId(path, input);
-    const own = projects
-      ?.list()
-      .some((project) => project.ownerId === member.id && agentId !== null && project.agentIds.includes(agentId));
-    if (!own) requireAdmin(member);
+    const allowed =
+      agentId !== null &&
+      (shares
+        ? shares.canOnAgentProject(
+            member,
+            agentId,
+            WRITE_PATHS.has(path) ? "manage" : "view",
+            capabilities.has(PROJECT_SHARING_CAPABILITY),
+          )
+        : projects?.list().some((project) => project.ownerId === member.id && project.agentIds.includes(agentId)));
+    if (!allowed) requireAdmin(member);
   }
   switch (path) {
     case EXPLORER_ROUTES.roots:
