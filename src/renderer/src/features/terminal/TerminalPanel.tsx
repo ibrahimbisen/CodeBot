@@ -69,7 +69,19 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
           <nav class="terminal-panel-tabs" aria-label={t("panel.terminal.tabs")}>
             <For each={state()?.tabs ?? []}>
               {(tab) => (
-                <div class="terminal-panel-tab" data-active={tab.key === state()?.activeTab ? "" : undefined}>
+                /* biome-ignore lint/a11y/noStaticElementInteractions: Middle click is a mouse shortcut. The X button is the keyboard way to close. */
+                <div
+                  class="terminal-panel-tab"
+                  data-active={tab.key === state()?.activeTab ? "" : undefined}
+                  onMouseDown={(event: MouseEvent) => {
+                    if (event.button === 1) event.preventDefault();
+                  }}
+                  onAuxClick={(event: MouseEvent) => {
+                    if (event.button !== 1) return;
+                    event.preventDefault();
+                    closeTerminalTab(props.scope, tab.key);
+                  }}
+                >
                   <Button
                     variant="ghost"
                     size="sm"
