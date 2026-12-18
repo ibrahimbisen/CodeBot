@@ -5,6 +5,7 @@ export const messages = defineMessages("error.chat", {
   "error.chat.remoteFailed": "The server could not finish this chat action. Try again.",
   "error.chat.peopleStale": "Someone else changed the people of this chat. Check the list and save again.",
   "error.chat.unknownPerson": "One of these people is not a member of this server.",
+  "error.chat.peopleManage": "Only the owner or an admin of this server can add people to a chat that has only agents.",
   "error.chat.peopleLimit": "A group chat can have at most {limit} people.",
   "error.chat.positionInvalid": "The start point of a person in this chat is not valid.",
   "error.chat.notInChat": "You are not in this chat.",

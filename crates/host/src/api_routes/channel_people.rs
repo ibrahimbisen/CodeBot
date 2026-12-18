@@ -116,6 +116,15 @@ fn people_field(body: &Map<String, Value>) -> Result<Value, HttpError> {
     Ok(Value::Array(items.clone()))
 }
 
+/// A chat of agents only (no people) becomes a chat of people only by the owner or an admin: the people then read it
+/// and the other members of the server lose it.
+pub fn require_manager_for_conversion(admin: bool, stored: &Value) -> Result<(), HttpError> {
+    if admin || !person_ids(stored).is_empty() {
+        return Ok(());
+    }
+    Err(HttpError::new(403, text("error.chat.peopleManage")))
+}
+
 /// The group chat routes; `None` when no route matches.
 pub async fn route_channel_people(
     request: &RouteRequest<'_>,
@@ -154,6 +163,7 @@ pub async fn route_channel_people(
         Some(_) => return Err(HttpError::new(400, "Provide a valid chat and people list.")),
     };
     require_known_people(request, &people)?;
+    require_manager_for_conversion(admin, &stored)?;
     if stored.get("revision").and_then(Value::as_i64).unwrap_or(0) != revision {
         return Err(HttpError::new(409, text("error.chat.peopleStale")));
     }
@@ -168,6 +178,15 @@ pub async fn route_channel_people(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_admin_turns_a_chat_of_agents_into_a_chat_of_people() {
+        let agents = json!({ "id": "c", "members": [{ "agentId": "max" }] });
+        let people = json!({ "id": "c", "people": [{ "memberId": "a", "since": "start" }] });
+        assert_eq!(require_manager_for_conversion(false, &agents).unwrap_err().status, 403);
+        assert!(require_manager_for_conversion(true, &agents).is_ok());
+        assert!(require_manager_for_conversion(false, &people).is_ok(), "a chat that already has people follows its own rule");
+    }
 
     #[test]
     fn a_chat_of_people_is_read_only_by_its_people_and_from_since() {

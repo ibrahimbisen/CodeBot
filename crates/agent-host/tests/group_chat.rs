@@ -63,8 +63,27 @@ fn send(op: &str, text: &str) -> Value {
     json!({ "type": "send", "operationId": op, "channelId": "c1", "text": text, "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] })
 }
 
+/// The lines of people only: a send in a chat of agents without a lead also leaves a notice of the host.
+fn said(page: &Value) -> Vec<String> {
+    texts(page).into_iter().filter(|text| !text.starts_with("Choose an available channel lead")).collect()
+}
+
 fn texts(page: &Value) -> Vec<String> {
     page["messages"].as_array().unwrap().iter().filter_map(|entry| entry["message"]["text"].as_str().map(str::to_string)).collect()
+}
+
+/// The revision of "c1" once the work that a send starts in a chat of agents has stopped changing it.
+async fn settled_revision(host: &Arc<AgentHost>) -> i64 {
+    let mut last = -1;
+    for _ in 0..50 {
+        let now = store(host).channel("c1").unwrap()["revision"].as_i64().unwrap();
+        if now == last {
+            return now;
+        }
+        last = now;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    last
 }
 
 /// A chat "c1" of pat and sam.
@@ -119,6 +138,44 @@ async fn t_chat_since_a_new_person_reads_from_the_moment_they_join() {
     // The unread count of lee counts from the cut.
     let unread = |id: &str| store(&host).list(id, false).unwrap().iter().find(|c| c["id"] == "c1").map(|c| c["unreadCount"].clone());
     assert_eq!(unread("lee"), Some(json!(1)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn t_chat_convert_a_chat_of_agents_becomes_a_chat_of_people_with_the_history_limit() {
+    let (_folder, host, log) = new_host().await;
+    apply(&host, save("a0", None, false), person("owner"), vec![]).await.unwrap();
+    apply(&host, send("a", "old one"), person("owner"), vec![]).await.unwrap();
+    apply(&host, send("b", "old two"), person("owner"), vec![]).await.unwrap();
+    assert!(store(&host).channel("c1").unwrap().get("people").is_none(), "it starts as a chat of agents");
+    let revision = settled_revision(&host).await;
+    // The owner is not in the list (and so cannot lock themselves out); lee has no start point; kim asks for the history.
+    people::set_people(&host, person("owner"), "c1", revision, json!([{ "memberId": "lee" }, { "memberId": "kim", "since": "start" }]), None)
+        .await
+        .unwrap();
+    let stored = store(&host).channel("c1").unwrap();
+    let since = |id: &str| stored["people"].as_array().unwrap().iter().find(|p| p["memberId"] == id).map(|p| p["since"].clone());
+    assert_eq!(since("owner"), Some(json!("start")), "the owner stays and reads it all");
+    assert_eq!(since("kim"), Some(json!("start")));
+    let lee = since("lee").unwrap().as_i64().expect("lee reads from a sequence");
+    assert_eq!(stored["talk"], "people", "messages then start no agent");
+    // The agents forget what came before lee joined; they cannot pass it on.
+    let floor = host.run(|host| async move { store(&host).context_reset_sequence("c1").unwrap() }).await.unwrap();
+    assert_eq!(floor, lee - 1);
+    apply(&host, send("c", "after join"), person("lee"), vec![]).await.unwrap();
+    assert_eq!(said(&page_as(&host, "c1", None, Some("owner")).unwrap()), ["old one", "old two", "after join"]);
+    assert_eq!(said(&page_as(&host, "c1", None, Some("kim")).unwrap()), ["old one", "old two", "after join"]);
+    assert_eq!(said(&page_as(&host, "c1", None, Some("lee")).unwrap()), ["after join"]);
+    assert!(page_as(&host, "c1", None, Some("bob")).is_err(), "a member who is not in the chat reads nothing");
+    assert!(log.lock().unwrap().is_empty(), "a message of a person starts no agent: {:?}", log.lock().unwrap());
+    // An owner who is in the list without a start point still reads it all.
+    let (_folder, host, _log) = new_host().await;
+    let command = json!({ "type": "save", "operationId": "o", "channelId": "c1", "draft": { "name": "room", "title": "", "instructions": "", "members": [], "leadAgentId": null } });
+    apply(&host, command, person("owner"), vec![]).await.unwrap();
+    apply(&host, send("a", "old"), person("owner"), vec![]).await.unwrap();
+    let revision = settled_revision(&host).await;
+    people::set_people(&host, person("owner"), "c1", revision, json!([{ "memberId": "owner" }, { "memberId": "lee" }]), None).await.unwrap();
+    assert_eq!(said(&page_as(&host, "c1", None, Some("owner")).unwrap()), ["old"]);
+    assert!(said(&page_as(&host, "c1", None, Some("lee")).unwrap()).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
