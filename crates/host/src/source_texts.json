@@ -1001,6 +1001,7 @@
  "error.skill.tooManySkills": "An agent can have up to {limit} skills.",
  "error.skill.unsafeFile": "The skill package contains an unsafe file: {name}",
  "error.skill.zipInvalid": "The selected ZIP is invalid.",
+ "error.slash.serverUnsupported": "This server cannot list slash commands. Update the server.",
  "error.storage.agentMissing": "The agent does not exist.",
  "error.storage.unreadableFile": "CodeBot cannot read {path}. The file is damaged.",
  "error.storage.unsupported": "Storage is not supported by this server.",
