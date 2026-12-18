@@ -940,6 +940,44 @@ async fn access_ends_on_the_host_at_once_when_a_share_is_removed_or_reduced() {
     setup.api.stop().await.expect("stop");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_an_unshare_an_open_stream_gets_no_more_events_and_a_new_download_is_refused() {
+    let setup = setup().await;
+    let capabilities = event_capabilities(&setup, true);
+    let names: Vec<&str> = capabilities.iter().map(String::as_str).collect();
+    let ben = Peer::open(&setup, "ben", &names).await;
+    tokio::time::sleep(SETTLE).await;
+    let thread_event = |text: &str| json!({ "type": "agent-task-conversation", "taskId": OPEN_TASK, "snapshot": thread_snapshot(OPEN_TASK, OPEN_THREAD, text) });
+    setup.api.agent_event(&thread_event(&format!("{} before", open_word())), None);
+    tokio::time::sleep(SETTLE).await;
+    assert!(ben.text().contains("before"), "the positive control: the open stream delivers while the share stands");
+    assert_eq!(setup.send("ben", "GET", "/v1/attachments/file-open", None).await.0, 200);
+    let (status, body) = setup.raw("dana", "POST", "/v1/projects/sharing/get", Some(json!({ "input": { "projectId": "p1" } })), &setup.capabilities()).await;
+    assert_eq!(status, 200, "{body}");
+    let revision = serde_json::from_str::<Value>(&body).expect("JSON")["revision"].as_u64().unwrap_or(0);
+    let (status, answer) = setup
+        .raw("dana", "POST", "/v1/projects/sharing/set", Some(json!({ "input": { "projectId": "p1", "revision": revision, "everyone": null, "members": [] } })), &setup.capabilities())
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    tokio::time::sleep(SETTLE).await;
+    let seen = ben.frames.lock().unwrap().len();
+    for round in 0..3 {
+        setup.api.agent_event(&thread_event(&format!("{} after {round}", open_word())), None);
+        setup.api.agent_event(&conversation_event(MAIN_THREAD, &format!("{} main after {round}", canary())), None);
+        setup.api.agent_event(&json!({ "type": "runtime-snapshot", "snapshot": runtime() }), None);
+    }
+    tokio::time::sleep(SETTLE).await;
+    let frames = ben.frames.lock().unwrap().clone();
+    let late: Vec<String> = frames[seen..].iter().filter(|frame| frame["type"] != "team-presence").map(Value::to_string).collect();
+    assert!(late.iter().all(|frame| !frame.contains("after") && !frame.contains(canary())), "the open stream still delivers: {late:?}");
+    for file in ["file-open", "file-secret", "file-main"] {
+        let (status, body) = setup.send("ben", "GET", &format!("/v1/attachments/{file}"), None).await;
+        assert_eq!(status, 404, "{file}: {body}");
+    }
+    assert_eq!(setup.send("olga", "GET", "/v1/attachments/file-open", None).await.0, 200, "the owner still gets the file");
+    setup.api.stop().await.expect("stop");
+}
+
 // ------------------------------------------------------------------------------------------------ completeness
 
 fn repo(path: &str) -> std::path::PathBuf {
