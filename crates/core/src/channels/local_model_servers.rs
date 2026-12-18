@@ -9,7 +9,7 @@
 //! with the payload `{ subscriber, payload }`: the shell sends `payload` to that window only. The shell calls
 //! [`RELEASE`] `{ subscriber }` when a window is destroyed (Electron's `sender.once("destroyed")`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 pub mod contract;
 pub mod inputs;
 pub mod monitor;

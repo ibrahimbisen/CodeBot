@@ -4,7 +4,7 @@
 //! Off by default: the host uses it only with `CODEBOT_RUST_PI=1` ([`enabled`]). The parts of the TS host that are not
 //! in Rust yet (the local MCP bridge, the stdio MCP relay, the history store, the MCP server list) come in as ports
 //! ([`PiBridge`], [`PiStdioRelay`], [`PiHistory`], [`PiMcpServers`]); without a port the client works without that
-//! part. Owner: PI-CLIENT (`docs/rust-migration/status/pi-client.md`).
+//! part. Owner: PI-CLIENT (`69bec9a41:docs/rust-migration/status/pi-client.md`).
 
 pub mod client;
 pub mod diagnostics;

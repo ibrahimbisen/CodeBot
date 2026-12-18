@@ -1,5 +1,5 @@
 //! What is in an Electron `userData` folder, and what the migration does with each part. The app's own files are
-//! many (about 175 names, `docs/rust-migration/status/migration.md`) and change with each release, so the rule is the
+//! many (about 175 names, `69bec9a41:docs/rust-migration/status/migration.md`) and change with each release, so the rule is the
 //! other way round: the names Chromium and Electron make are listed, and everything else counts as app data. A new
 //! file of a future release is then kept, never dropped.
 use crate::fsutil::RelPath;

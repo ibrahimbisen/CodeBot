@@ -1,6 +1,6 @@
 //! SHELL-FEAT: the operating system features of the Electron main process (`src/main`) in the Tauri shell. The table of
 //! every feature, its TypeScript source, its Rust place and how it was checked is
-//! `docs/rust-migration/status/shell-features.md`.
+//! `69bec9a41:docs/rust-migration/status/shell-features.md`.
 //!
 //! Two states: [`Early`] exists from the first moment (`setup` in `main.rs`): the link slot of the main window and the
 //! quit flags, so links and second launches during the first-run migration are kept. [`Started`] exists after the

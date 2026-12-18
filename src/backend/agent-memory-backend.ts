@@ -1,7 +1,7 @@
 // The agent-memory store as the agent code uses it, and the one place that picks the implementation.
 // Default: the TypeScript `AgentMemoryStore` on `node:sqlite`. With CODEBOT_RUST_DB_MEMORY on, the main process
 // registers a factory (src/main/rust-bridge/db-memory.ts) that returns a store backed by the Rust `db:memory.*`
-// endpoints. Both are synchronous, so no caller changes (see docs/rust-migration/main-db-plan.md, "Sync bridge").
+// endpoints. Both are synchronous, so no caller changes (see 69bec9a41:docs/rust-migration/main-db-plan.md, "Sync bridge").
 
 import { AGENT_MEMORY_CONTEXT_BUDGET_BYTES, essentialMemoryBytes } from "@codebot/contracts/agent-memory-context";
 import type {

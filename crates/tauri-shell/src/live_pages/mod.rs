@@ -13,7 +13,7 @@
 //! Off unless `CODEBOT_TAURI_LIVE_PAGES=1` ([`enabled`]); [`guard`] is always on: a live page may only send its own
 //! bridge messages and every other call from it is refused.
 //!
-//! Known gaps (see `docs/rust-migration/status/auth-b.md`): WKWebView has no per-request filter, so
+//! Known gaps (see `69bec9a41:docs/rust-migration/status/auth-b.md`): WKWebView has no per-request filter, so
 //! `allows_request` (the public-network rule) is not applied to network requests; the main frame flag of a
 //! navigation and the focus of a page are not known; a renderer crash is not reported; the main window's zoom is 1;
 //! Windows serves custom schemes as `http://codebot-live.localhost`, so the per-page hosts do not work there yet;

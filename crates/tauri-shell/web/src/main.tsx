@@ -4,7 +4,7 @@
 // files through Tauri `ipc_invoke` -> in-process codebot-workspace. Everything else stays mocked.
 // ?mode=app: the real renderer entry (src/renderer/src/index.tsx) on the real preload over the shim, with no mock.
 // Every call goes to Rust `ipc_invoke`; a channel that the shell does not answer yet rejects (see
-// docs/rust-migration/status/tauri-ipc.md).
+// crates/tauri-shell/tools/tauri-ipc.md).
 // ?mode=compat: WKWebView probe table. All modes report to Rust `spike_report` for measurement.
 import { render } from "@solidjs/web";
 

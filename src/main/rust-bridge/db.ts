@@ -110,7 +110,7 @@ export const RUST_DB_AREAS: readonly RustDbArea[] = [
 ];
 
 /**
- * Per-area switches for the Rust-owned parts of `codebot.db` (docs/rust-migration/main-db-plan.md). All off by
+ * Per-area switches for the Rust-owned parts of `codebot.db` (69bec9a41:docs/rust-migration/main-db-plan.md). All off by
  * default: `CODEBOT_RUST_DB_MEMORY`, `CODEBOT_RUST_DB_ROSTER`, `CODEBOT_RUST_DB_USAGE`, `CODEBOT_RUST_DB_THREADS`, `CODEBOT_RUST_DB_ROUTINES`.
  * One area on never breaks the others: TS keeps its own connection for every area that is still off.
  */

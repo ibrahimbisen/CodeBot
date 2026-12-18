@@ -1,7 +1,7 @@
 //! `crm` (`IPC_ENDPOINTS.crm`), owner CATALOG. Electron: `src/main/ipc/crm-handlers.ts`. The CRM and its handlers are
 //! in `codebot_app_catalog::crm`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
 use codebot_app_catalog::crm::store::{random_ids, system_clock};
 use codebot_app_catalog::crm::{Crm, CrmOptions};

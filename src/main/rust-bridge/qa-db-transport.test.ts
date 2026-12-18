@@ -3,7 +3,7 @@
 // biome-ignore-all lint/plugin: results cross the bridge as generic JSON.
 // QA (worker QA-BD): the synchronous bridge to `codebot-main-db` (`db-sync.ts` + `crates/db/src/bin/main_db.rs`) under
 // inputs and failures that the TypeScript-only path handles. Each "QA bug #n" test was a tracked bug (see
-// docs/rust-migration/status/qa-browser-db.md), fixed by REV-BD: it asserts the TS behaviour. Skipped when the helper is
+// 69bec9a41:docs/rust-migration/status/qa-browser-db.md), fixed by REV-BD: it asserts the TS behaviour. Skipped when the helper is
 // not built.
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

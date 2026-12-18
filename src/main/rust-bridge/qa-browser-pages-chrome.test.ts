@@ -4,7 +4,7 @@
 // what the TS engine guarantees: `BrowserCdpEngine.snapshot` hides a filled card in every string of the snapshot
 // (`CardValueScrub.snapshot`, title and URL included; `pageStatus` too) and bounds the whole serialized snapshot to
 // 128 KiB (`boundSerializedSnapshot`). Skipped when the host binary or the test Chrome is missing.
-// The "QA bug #n" tests were tracked bugs, fixed by REV-BD (docs/rust-migration/status/qa-browser-db.md).
+// The "QA bug #n" tests were tracked bugs, fixed by REV-BD (69bec9a41:docs/rust-migration/status/qa-browser-db.md).
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";

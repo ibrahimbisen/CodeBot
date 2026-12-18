@@ -64,9 +64,8 @@ the other build, so the build that uploads second keeps both. Linux is still the
 
 The workflow uses the built-in `GITHUB_TOKEN`. You do not need a personal access token.
 
-`.github/workflows/ci.yml` runs the checks on each push and pull request: type checks, lint,
-`check:ui`, `i18n:check`, `knip:check`, the unit tests, `test:app-update` and `test:release-script`.
-It needs no secrets. The upstream workflows that deployed or called upstream services are removed.
+GitHub runs no checks on a push or a pull request. Run the checks on a computer before a release: the
+`typecheck:*` scripts, `lint`, `check:ui`, `i18n:check`, `knip:check` and the affected tests.
 
 ## Version numbers
 

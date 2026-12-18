@@ -3,7 +3,7 @@
 //! group registers).
 //!
 //! The registry has no method yet for some calls of the TypeScript service (asked in
-//! `docs/rust-migration/status/integration-health.md`, MSG3). Until the owner adds them, these calls answer what the
+//! `69bec9a41:docs/rust-migration/status/integration-health.md`, MSG3). Until the owner adds them, these calls answer what the
 //! registry answers for a service that is not ready: the agent calls fail with `error.app.notReady`, and there is no
 //! sidebar layout store (as a TypeScript service without one: an orchestrator is not placed in a section). Each such
 //! call is marked "Not in the registry yet". The account's relay calls (routes, unlinks, the Telegram link) are

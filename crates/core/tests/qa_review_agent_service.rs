@@ -1,5 +1,5 @@
 //! REVIEW-PORT checks of the TAURI rows that use the agent service (`services.agents()`). The bugs are in
-//! `docs/rust-migration/status/review-port.md`.
+//! `69bec9a41:docs/rust-migration/status/review-port.md`.
 use codebot_bridge::server::{ServerConfig, serve};
 use codebot_core::{Services, ServicesConfig};
 use serde_json::{Value, json};

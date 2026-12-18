@@ -12,7 +12,7 @@
 //! (`[serverId, event]` or `[serverId, event, true]`, `forwardAgentEvent`), `projectEvent`, `directoryInvalidated`,
 //! `receivedRuntimeSnapshot`, `machineAlert` and `liveVoice`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, MAC_SECURE_STORAGE_UNAVAILABLE};
 use codebot_app_services::MAIN_WINDOW_FOCUS;
 use codebot_bridge::server::{Call, Registry};

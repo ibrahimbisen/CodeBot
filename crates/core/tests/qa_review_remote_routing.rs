@@ -1,5 +1,5 @@
 //! REVIEW-PORT checks of the server routing of the TAURI rows. The bugs are in
-//! `docs/rust-migration/status/review-port.md`.
+//! `69bec9a41:docs/rust-migration/status/review-port.md`.
 use codebot_core::channels::routes_remote;
 
 /// The TAURI rows whose Electron handler has a `remote` branch (`scopedHandler` / `scopedQueryHandler` that calls

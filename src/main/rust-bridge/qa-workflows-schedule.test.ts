@@ -3,7 +3,7 @@
 // against the Rust port (`crates/workflows/src/schedule.rs`, `zone.rs`: jiff on the system tz database) through the
 // real `workflows-probe`.
 // Every case runs both sides on the same input and compares the instant or the error text.
-// Known differences are pinned with `it.fails` and recorded in docs/rust-migration/status/qa-workflows-team-services.md.
+// Known differences are pinned with `it.fails` and recorded in 69bec9a41:docs/rust-migration/status/qa-workflows-team-services.md.
 import { existsSync, writeFileSync } from "node:fs";
 import {
   collapseMissedOccurrences,

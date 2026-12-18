@@ -15,7 +15,7 @@ const root = resolve(import.meta.dir, "../../../..");
 const dataOut = join(root, "crates/team/data/wire-schemas.json");
 const fixtureOut = join(root, "crates/team/tests/fixtures");
 
-// Route groups, in the port order of docs/rust-migration/team-plan.md section 5.
+// Route groups, in the port order of 69bec9a41:docs/rust-migration/team-plan.md section 5.
 const seg = (names: string) => new RegExp(`^/v1/(admin/)?(${names})(/|$)`);
 const GROUPS: [string, RegExp][] = [
   ["host-info", /^\/v1\/(admin\/host\/(appearance|personality|timezone|turn-limits|voice-model|signal-home|machine)|host\/(personality|machine)|usage-credits|agent-colors|chat-colors)(\/|$)/],

@@ -1,7 +1,7 @@
 //! `remoteDesktop` (`IPC_ENDPOINTS.remoteDesktop`), owner SRV1-B. Electron: the `remoteDesktop` handlers of
 //! `src/main/ipc/team-handlers.ts` and `src/main/remote-desktop-manager.ts` (`codebot_servers::remote_desktop`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::servers::app_servers;
 use super::{Context, Group};
 use codebot_bridge::server::Registry;

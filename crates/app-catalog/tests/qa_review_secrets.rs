@@ -1,5 +1,5 @@
 //! REVIEW-PORT checks of the secrets that the app catalog keeps. The bugs are in
-//! `docs/rust-migration/status/review-port.md`.
+//! `69bec9a41:docs/rust-migration/status/review-port.md`.
 #![cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;

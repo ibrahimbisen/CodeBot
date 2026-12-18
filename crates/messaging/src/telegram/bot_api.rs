@@ -350,7 +350,7 @@ impl TelegramPoller {
     }
 
     /// Runs until `cancel` fires, or until Telegram refuses the token (401 or 404 on `getUpdates`).
-    /// The caller owns the task (see `docs/rust-migration/runtime-pattern.md`).
+    /// The caller owns the task (see `69bec9a41:docs/rust-migration/runtime-pattern.md`).
     pub async fn run(self, cancel: CancellationToken) -> ClientEnd {
         let mut offset = 0i64;
         let bot_id = self.gateway.bot_id();

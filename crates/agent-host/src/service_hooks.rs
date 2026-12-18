@@ -1,7 +1,7 @@
 //! The `hooks.*` ports of the turn engine that are the agent service itself (`TurnLifecycleOptions.hooks` of
 //! agent-service.ts: 2069): `emit`, `emitFailure`, `emitError`, `emitToolUsage`, `turnStopped`, `steerAgentMessage`,
 //! `conversationTurnEnded` and `checkFinish`. The hooks of the other parts are answered by their owners
-//! (docs/rust-migration/status/agent-host.md, "Engine ports of the `turns` scope").
+//! (69bec9a41:docs/rust-migration/status/agent-host.md, "Engine ports of the `turns` scope").
 //!
 //! Owner: RT-WIRE3.
 use crate::host::{AgentHost, FAILURE_EVENT, ReportedError};

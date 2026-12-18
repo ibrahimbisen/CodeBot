@@ -1,5 +1,5 @@
 //! W-17: the paths that the main side itself handed out or approved, so that a path sent by the renderer is never
-//! trusted on its own (`docs/rust-migration/status/w17.md`).
+//! trusted on its own (`69bec9a41:docs/rust-migration/status/w17.md`).
 //!
 //! - Approvals: the shell turns a file id of a window (from a native drop) into its path and approves that path
 //!   ([`approve`]); the core takes the approval once ([`take_approval`]) when it grants a folder. A raw path from the

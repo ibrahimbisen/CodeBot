@@ -8,7 +8,7 @@
 //! The event `agent:attachment-download` forwards the remote servers' `attachmentDownload` (`forwardAttachmentDownload`).
 //! `agent:download-attachments` writes the zip archive of 3 to 10 attachments.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use crate::agent_groups::attachments::AttachmentChannels;
 use crate::agent_groups::preview_pages::FilePreviewPages;

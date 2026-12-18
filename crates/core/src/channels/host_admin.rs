@@ -1,6 +1,6 @@
 //! `hostAdmin` (`IPC_ENDPOINTS.hostAdmin`), owner HOSTADMIN. Electron: `src/main/ipc/host-admin-handlers.ts`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use std::sync::Arc;
 
 use super::{Context, Group};

@@ -15,7 +15,7 @@
 //! CORS answer for the app's own page, `Content-Security-Policy: sandbox` for documents, `Content-Disposition` inline
 //! with the file name, and byte ranges (206, 416) for local files and playable remote media.
 //!
-//! Not served yet (404 as for an unknown file), see `docs/rust-migration/status/shell-features.md`:
+//! Not served yet (404 as for an unknown file), see `69bec9a41:docs/rust-migration/status/shell-features.md`:
 //! `codebot-visual` and `codebot-remote-visual` need the port of `chatVisualDocument` (`packages/contracts/src/
 //! chat-visual.ts`) and the core's preview page store (`FilePreviewPages`, REV-BD); `codebot-video`; `codebot-app` (the Tauri app serves its page itself).
 //!

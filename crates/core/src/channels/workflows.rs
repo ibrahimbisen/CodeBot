@@ -1,6 +1,6 @@
 //! `workflows` (`IPC_ENDPOINTS.workflows`), owner WF-B. Electron: `src/main/ipc/workflow-handlers.ts`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 //!
 //! One `codebot_workflow_app::workflows::Workflows` per app ([`shared`]), on the app's database and shared services.
 //! Another server: the channels of `remote` go to it (workflows-v1 routes); `export-file` saves its file here.

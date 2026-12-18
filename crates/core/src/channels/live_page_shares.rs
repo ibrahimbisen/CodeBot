@@ -1,6 +1,6 @@
 //! `livePageShares` (`IPC_ENDPOINTS.livePageShares`), owner AUTH-B. Electron: `src/main/ipc/live-page-shares-handlers.ts`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::cloud_sync::{app, failure};
 use super::{Context, Group};
 use codebot_bridge::protocol::RpcError;

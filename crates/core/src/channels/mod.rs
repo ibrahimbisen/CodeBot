@@ -1,6 +1,6 @@
 //! The renderer's app channels that the core answers in an app without a TypeScript main process (the Tauri shell):
 //! one module per contract group (`IPC_ENDPOINTS.<group>` of `packages/contracts/src/ipc-endpoints.ts`), each owned by
-//! one worker. How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! one worker. How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 //!
 //! A group module has one `pub const GROUP: Group` and its `register` function; nothing else in the core changes when a
 //! channel is added. The names in `GROUP` are the allow-list of the Tauri shell ([`renderer_may_call`],

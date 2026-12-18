@@ -5,7 +5,7 @@
 //! (the agent service reads `store().configs()` to start the agents; the ACP registry install uses
 //! `save_if_unchanged`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
 use codebot_app_catalog::custom_agents::{self, CustomAgents, CustomAgentsOptions};
 use codebot_bridge::server::Registry;

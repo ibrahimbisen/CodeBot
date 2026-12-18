@@ -1,7 +1,7 @@
 //! Velm inside CodeBot: this crate runs Velm's board server `velmd` as a local sidecar and serves the `velm:*`
 //! methods. Off unless `CODEBOT_VELM=1`; macOS and Windows only (Linux reports "unsupported").
 //!
-//! How the parts fit (plan: docs/rust-migration/velm-embed-plan.md; Velm side: `docs/embed/` in the Velm repo):
+//! How the parts fit (plan: 69bec9a41:docs/rust-migration/velm-embed-plan.md; Velm side: `docs/embed/` in the Velm repo):
 //! - The app serves Velm's web bundle under its own origin (`/velm/`), in an iframe that is same-origin with the
 //!   renderer. velmd is only the API, on `http://127.0.0.1:<port>`, gated by a random token.
 //! - The supervisor ([`supervisor`]) starts velmd with a data folder in the app's data folder

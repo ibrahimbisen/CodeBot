@@ -1,6 +1,6 @@
 //! REVIEW-PORT checks of the renderer path of the Tauri shell: `ipc_invoke` sends the renderer's first argument to the
 //! core unchanged (`core.request(&channel, first)` in `crates/tauri-shell/src/main.rs`). The bugs are in
-//! `docs/rust-migration/status/review-port.md`.
+//! `69bec9a41:docs/rust-migration/status/review-port.md`.
 use codebot_bridge::server::{ServerConfig, serve};
 use codebot_core::domain_endpoints::renderer_may_call;
 use codebot_core::{Services, ServicesConfig};

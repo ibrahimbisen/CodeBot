@@ -1,5 +1,5 @@
 //! The app data folder and the first-run migration from the Electron app (decision D6,
-//! `docs/rust-migration/status/migration.md`; crate `codebot-migrate`).
+//! `69bec9a41:docs/rust-migration/status/migration.md`; crate `codebot-migrate`).
 //!
 //! The data folder is chosen once, first in `main` ([`choose_user_data`]):
 //! 1. `CODEBOT_USER_DATA` (a copy or a test profile);
@@ -559,11 +559,6 @@ mod tests {
         assert!(stage.contains("const SOURCE = resolve(\".codebot-build/voice/runtime\");"));
         assert!(stage.contains("const TARGET = resolve(\".codebot-build/tauri-resources/voice/runtime\");"));
         assert!(stage.contains("entry.name === VOICE_RUNTIME_ADDON) continue;"), "the Node addon stays out");
-        let workflow = read("../../.github/workflows/rust-shell-package.yml");
-        let prepare =
-            workflow.find("bun crates/tauri-shell/tools/stage-voice-runtime.ts").expect("the workflow stages");
-        assert!(workflow[..prepare].contains("bun scripts/prepare-voice.ts --runtime-only"));
-        assert!(workflow[prepare..].contains("cargo tauri build --config tauri.release.conf.json"));
         assert!(read("../../.gitignore").lines().any(|line| line == ".codebot-build/"));
     }
 

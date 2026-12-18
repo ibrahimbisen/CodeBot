@@ -1,7 +1,7 @@
 //! `marketplaceAgents` (`IPC_ENDPOINTS.marketplaceAgents`), owner CATALOG-B. Electron:
 //! `src/main/ipc/marketplace-agent-handlers.ts`. The marketplace service is `codebot_app_catalog::marketplace`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
 

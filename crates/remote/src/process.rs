@@ -1,5 +1,5 @@
 //! One supervised child process: output lines forwarded as diagnostics, exit reported once, stop with a time limit.
-//! Follows docs/rust-migration/runtime-pattern.md: the watcher task is owned here, cancelled and joined on stop.
+//! Follows 69bec9a41:docs/rust-migration/runtime-pattern.md: the watcher task is owned here, cancelled and joined on stop.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

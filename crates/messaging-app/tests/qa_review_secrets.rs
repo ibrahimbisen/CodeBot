@@ -1,5 +1,5 @@
 //! REVIEW-PORT checks of the secrets that the messaging app keeps. The bugs are in
-//! `docs/rust-migration/status/review-port.md`.
+//! `69bec9a41:docs/rust-migration/status/review-port.md`.
 use std::collections::HashMap;
 use std::sync::Arc;
 

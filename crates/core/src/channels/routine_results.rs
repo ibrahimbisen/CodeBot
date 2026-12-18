@@ -1,7 +1,7 @@
 //! `routineResults` (`IPC_ENDPOINTS.routineResults`), owner WF-PORT. Electron: `src/main/ipc/routine-result-handlers.ts`.
 //! The routine results service and its handlers are in `codebot_workflow_app::routine_results`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
 use codebot_workflow_app::db::Database;

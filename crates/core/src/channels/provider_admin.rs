@@ -5,7 +5,7 @@
 //! the three groups `providerAdmin`, `providerRuntimes` and `customProviders`, and for the other groups that need it
 //! ([`provider_admin`]).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
 use crate::app_prefs::read_setup_state;
 use codebot_bridge::protocol::RpcError;

@@ -1,6 +1,6 @@
 //! `cloudSync` (`IPC_ENDPOINTS.cloudSync`), owner AUTH-B. Electron: `src/main/ipc/cloud-sync-handlers.ts`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
 use codebot_bridge::protocol::{RpcError, code};
 use codebot_bridge::server::Registry;

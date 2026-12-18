@@ -15,7 +15,7 @@ export function rustMessagingEnabled(env: NodeJS.ProcessEnv = process.env): bool
  *
  * Only pure functions are methods: chunking, markdown converters, mention and plain-text readers and the inbound
  * event readers. The platform connections (Telegram, Discord, Slack adapters and transports) are Rust objects
- * that the Rust service owns; they do not run behind this flag yet (see docs/rust-migration/status/messaging.md).
+ * that the Rust service owns; they do not run behind this flag yet (see 69bec9a41:docs/rust-migration/status/messaging.md).
  */
 export type MessagingRpc = Pick<RustBridgeClient, "request">;
 

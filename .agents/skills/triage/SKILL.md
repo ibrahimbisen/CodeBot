@@ -236,7 +236,7 @@ A `defer` or `decline` that the user approves does not close the issue.
 The user closes it.
 
 For `build` and `build smaller`, name the next step: `$prototype` for a UI
-direction (`$prototype-mobile` for the phone app), or a plan for the user to approve. The `approved` label shows
+direction, or a plan for the user to approve. The `approved` label shows
 that a maintainer accepts the issue. Do not add it; recommend it to the
 user.
 
@@ -334,7 +334,7 @@ Otherwise, continue:
 7. Commit on the branch. Put `Fixes #<n>` in the commit body.
 
 Do not ship. Do not open a PR, push, or close the issue unless the user
-asks. Name `$ship` as the next step.
+asks. Tell the user that the branch is ready.
 
 ## Push back
 
@@ -398,7 +398,7 @@ Feature request:
 | Value | `<n>/15` |
 | Priority | `P1`, `P2`, or `P3` |
 | Recommendation | The recommendation, and the smallest version or the general mechanism |
-| Next step | `$prototype` or `$prototype-mobile`, a plan, the `approved` label, or the draft comment |
+| Next step | `$prototype`, a plan, the `approved` label, or the draft comment |
 
 For several feature requests, one row for each issue: issue, scope, UX,
 value, priority, recommendation.

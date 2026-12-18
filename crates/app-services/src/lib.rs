@@ -9,7 +9,7 @@
 //! | skills | [`SkillService`] | `src/main/skill-marketplace-service.ts` | CATALOG | [`NotReadySkills`] |
 //! | shell effects | [`ShellEffects`] | `shell`, `clipboard`, `dialog` of Electron's main process | CORE3 | [`NoShell`] |
 //!
-//! Rules (also in `docs/rust-migration/status/tauri-ipc.md`, "Cross-service dependencies"):
+//! Rules (also in `crates/tauri-shell/tools/tauri-ipc.md`, "Cross-service dependencies"):
 //! - A dependent never keeps its own copy of these services. It reads the service from [`AppServices`] at the time of
 //!   each call (`services.agents()`), because the owner installs the real service later than the dependents register.
 //! - Every trait method has a default body: the answer of a not-ready (or signed-out) Electron app. Reads of lists give
@@ -19,7 +19,7 @@
 //! - The owner implements the trait on its service and installs it with `install_*`, in its group's `register`
 //!   (`crates/core/src/channels/`). It overrides the methods it has ported; the others keep the default.
 //! - A dependent that needs a method that is not here adds it, with the TypeScript signature in its doc and a
-//!   not-ready default, and tells the owner in `docs/rust-migration/status/integration-health.md`.
+//!   not-ready default, and tells the owner in `69bec9a41:docs/rust-migration/status/integration-health.md`.
 //! - Values are JSON in the shape of the TypeScript type named in the doc (`packages/contracts`), as on the IPC
 //!   channels. Ids and flags are plain Rust values.
 //! - Events: [`Events`]. The owner publishes on the service's event hub ([`AppServices::agent_events`], ...); the hub

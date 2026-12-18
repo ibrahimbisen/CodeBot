@@ -1,6 +1,6 @@
 //! The stateful `team:host.*` and `team:store.*` methods: one `TeamService` that owns the `TeamStore` and the
 //! `TeamHost`. `codebot-core` creates one service and registers every name of `METHODS` with `TeamService::call`
-//! (see `docs/rust-migration/status/team-workflows-final.md` for the snippet). The pure codec methods stay in
+//! (see `69bec9a41:docs/rust-migration/status/team-workflows-final.md` for the snippet). The pure codec methods stay in
 //! `dispatch::call` (no state).
 //!
 //! `call` blocks (scrypt takes about 100 ms, the store writes a file), so the caller runs it in `spawn_blocking`.

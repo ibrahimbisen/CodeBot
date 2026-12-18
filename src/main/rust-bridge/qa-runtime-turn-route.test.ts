@@ -3,7 +3,7 @@
 // QA-RT: independent tests of RustTurnRoute (src/backend/agent/rust-turn-route.ts), the TS side that sends turns to the
 // Rust engine when CODEBOT_RUST_RUNTIME names `turns`. The Rust engine is a double that answers the way
 // crates/runtime/src/host_ports/engines.rs does (its probe has `running`, `waiting` and `processes` sections, built by
-// `turn_probe`). Each `it.fails` is a QA bug of docs/rust-migration/status/qa-runtime.md: it states the right behavior
+// `turn_probe`). Each `it.fails` is a QA bug of 69bec9a41:docs/rust-migration/status/qa-runtime.md: it states the right behavior
 // (the behavior with the flag off) and fails today.
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";

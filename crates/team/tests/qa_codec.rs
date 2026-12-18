@@ -1,7 +1,7 @@
 //! QA (QA-WT): Team protocol input that the Rust port read differently from the TypeScript code, found by the random
 //! differential of the codecs (`src/main/rust-bridge/qa-team-codec-fuzz.test.ts`) and the HTTP differential with
 //! CODEBOT_RUST_TEAM off and on (`src/main/rust-bridge/qa-team-http.test.ts`). The expected values are what the
-//! TypeScript code does on Node 24. See docs/rust-migration/status/qa-workflows-team-services.md (#13, #14).
+//! TypeScript code does on Node 24. See 69bec9a41:docs/rust-migration/status/qa-workflows-team-services.md (#13, #14).
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
 

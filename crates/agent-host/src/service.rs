@@ -3,7 +3,7 @@
 //! The core installs the host with `services.install_agents(host.clone())` when it makes the host. A method that is not
 //! here keeps the trait's default (the answer of a not-ready Electron app). An owner adds a method when its part of the
 //! host has it: one forwarding call to the module's own function, which keeps the TypeScript name, input and result.
-//! Owners of the methods: `docs/rust-migration/status/agent-host.md` ("AgentService methods").
+//! Owners of the methods: `69bec9a41:docs/rust-migration/status/agent-host.md` ("AgentService methods").
 use crate::error::AgentError;
 use crate::host::AgentHost;
 use async_trait::async_trait;

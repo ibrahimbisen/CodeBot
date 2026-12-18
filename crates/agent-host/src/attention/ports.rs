@@ -13,7 +13,7 @@
 //!   fail at that point instead.
 //!
 //! The parts that other owners have not given yet are stand-ins, each in one function of [`stand_in`], with the answer
-//! of the TypeScript app when that part has nothing (listed in `docs/rust-migration/status/agent-host.md`).
+//! of the TypeScript app when that part has nothing (listed in `69bec9a41:docs/rust-migration/status/agent-host.md`).
 use crate::host::AgentHost;
 use crate::ports::snapshots::merge_snapshot;
 use codebot_runtime::agent_client::RequestId;
@@ -460,7 +460,7 @@ fn write_conversation(
 
 /// The parts of `AgentService` that the registry reaches, one function each. The ones whose owner has not given the
 /// part yet are stand-ins: they give the answer of the TypeScript app when that part has nothing, and become a
-/// direct call when the owner lands it (the list is in `docs/rust-migration/status/agent-host.md`, "Attention").
+/// direct call when the owner lands it (the list is in `69bec9a41:docs/rust-migration/status/agent-host.md`, "Attention").
 pub mod stand_in {
     use super::*;
 

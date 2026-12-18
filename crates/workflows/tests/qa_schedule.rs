@@ -5,7 +5,7 @@
 //! `src/main/rust-bridge/qa-workflows-schedule.test.ts`, which runs both sides on the same inputs through the real
 //! `workflows-probe`. `qa/tz-offsets.json` is recorded by `qa/record-tz-offsets.cjs`.
 //! QA bugs #1-#3 were fixed during the QA run (the schedule now uses `zone.rs`, jiff on the system time zone database);
-//! the tests stay as regression tests. See docs/rust-migration/status/qa-workflows-team-services.md.
+//! the tests stay as regression tests. See 69bec9a41:docs/rust-migration/status/qa-workflows-team-services.md.
 use codebot_workflows::schedule::{
     collapse_missed, next_occurrence, once_instant, parse_js_date, to_iso, validate_schedule, validate_stored_schedule,
 };

@@ -2,7 +2,7 @@
 //! `createLeftoverHost` of application-services.ts. The leftover host is in `codebot_app_catalog::leftover`; one host
 //! per app (`Context::shared`), so that the team side of the host can use the same one.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_app_catalog::leftover::host::{LeftoverHost, TEARDOWN_ORDER};
 use codebot_bridge::server::Registry;
