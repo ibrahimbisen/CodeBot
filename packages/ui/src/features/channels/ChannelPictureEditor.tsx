@@ -14,10 +14,16 @@ import { createSignal, For, Show } from "solid-js";
 import type { AgentProfile } from "../../data";
 import { AVATAR_HUE_LABEL } from "../agents/avatar-hue-label";
 import { ChannelAvatar, ChannelIconTile } from "./ChannelAvatar";
+import { defaultChannelIcon } from "./channel-default-icon";
 import { CHANNEL_ICONS, DEFAULT_CHANNEL_ICON_HUE, knownChannelIcon } from "./channel-icons";
+import type { PersonProfile } from "./PersonAvatar";
 
 export interface ChannelPictureEditorProps {
   members: ChannelMember[];
+  people?: readonly { memberId: string }[] | undefined;
+  profiles?: readonly PersonProfile[] | undefined;
+  channelId?: string | undefined;
+  name?: string | undefined;
   agents: AgentProfile[];
   icon: ChannelIcon | null | undefined;
   imageUrl: string | null | undefined;
@@ -33,8 +39,10 @@ export function ChannelPictureEditor(props: ChannelPictureEditorProps) {
   let fileInput: HTMLInputElement | undefined;
   const icon = () => knownChannelIcon(props.icon);
   const hasImage = () => Boolean(props.imageUrl);
-  const chosenIcon = () => (hasImage() ? null : icon());
-  const hue = (): AvatarHue => icon()?.hue ?? DEFAULT_CHANNEL_ICON_HUE;
+  const chosenIcon = () => (hasImage() ? null : shownIcon());
+  const shownIcon = () =>
+    icon() ?? (props.channelId === undefined ? null : defaultChannelIcon(props.channelId, props.name ?? ""));
+  const hue = (): AvatarHue => shownIcon()?.hue ?? DEFAULT_CHANNEL_ICON_HUE;
 
   async function run(action: () => Promise<unknown>): Promise<void> {
     setBusy(true);
@@ -64,7 +72,7 @@ export function ChannelPictureEditor(props: ChannelPictureEditorProps) {
   }
 
   function selectHue(next: AvatarHue): void {
-    void run(() => props.onSelectIcon({ name: icon()?.name ?? "star", hue: next }));
+    void run(() => props.onSelectIcon({ name: shownIcon()?.name ?? "star", hue: next }));
   }
 
   return (
@@ -73,6 +81,10 @@ export function ChannelPictureEditor(props: ChannelPictureEditorProps) {
         <Popover.Trigger class="channel-picture-trigger" aria-label={t("channel.picture.edit")}>
           <ChannelAvatar
             members={props.members}
+            people={props.people}
+            profiles={props.profiles}
+            channelId={props.channelId}
+            name={props.name}
             agents={props.agents}
             layout="cluster"
             icon={props.icon}

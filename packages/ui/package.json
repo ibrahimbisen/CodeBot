@@ -108,6 +108,8 @@
     "./features/credits/MakerLogo": "./src/features/credits/MakerLogo.tsx",
     "./features/channels/ChannelActivityIndicator": "./src/features/channels/ChannelActivityIndicator.tsx",
     "./features/channels/ChannelAvatar": "./src/features/channels/ChannelAvatar.tsx",
+    "./features/channels/channel-default-icon": "./src/features/channels/channel-default-icon.ts",
+    "./features/channels/ChannelLogo": "./src/features/channels/ChannelLogo.tsx",
     "./features/channels/ChannelContextActions": "./src/features/channels/ChannelContextActions.tsx",
     "./features/channels/ChannelFolders": "./src/features/channels/ChannelFolders.tsx",
     "./features/channels/GroupChatParts": "./src/features/channels/GroupChatParts.tsx",

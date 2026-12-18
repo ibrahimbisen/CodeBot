@@ -274,3 +274,92 @@
 .channel-picture-editor .channel-icon-color-grid {
   grid-template-columns: repeat(8, minmax(0, 1fr));
 }
+
+/* The chat logo: a round icon in front, a ring of the members' faces around it. Sizes follow the box. */
+.channel-logo {
+  --channel-logo-ring: var(--codebot-bg-canvas);
+  --channel-logo-size: var(--channel-avatar-size, var(--codebot-space-8));
+  --ix: 50%;
+
+  position: relative;
+  display: block;
+  width: var(--channel-logo-size);
+  min-width: var(--channel-logo-size);
+  height: var(--channel-logo-size);
+  flex-shrink: 0;
+  container-type: size;
+}
+.channel-logo-cluster {
+  --channel-logo-size: var(--channel-avatar-size, var(--agent-row-avatar-size, 36px));
+
+  /* The plush faces of agent rows are drawn a little wider than their box; match that. */
+  scale: 1.2;
+}
+.agent-row.sidebar-pinned-row .channel-logo-cluster {
+  --channel-logo-size: var(--sidebar-pinned-avatar-size, 56px);
+}
+.channel-logo-face {
+  --x: var(--sx);
+  --y: var(--sy);
+  --d: var(--sd);
+
+  position: absolute;
+  z-index: 0;
+  left: calc(var(--x) - var(--d) * 0.5%);
+  top: calc(var(--y) - var(--d) * 0.5%);
+  display: block;
+  width: calc(var(--d) * 1%);
+  height: calc(var(--d) * 1%);
+}
+.channel-logo-face > .agent-avatar,
+.channel-logo-face > .person-avatar {
+  width: 100%;
+  height: 100%;
+  --person-avatar-size: 100%;
+  --agent-avatar-outline-width: 0px;
+}
+.channel-logo-face > .person-avatar {
+  --channel-logo-text: calc(var(--channel-logo-size) * var(--d) * 0.004);
+
+  font-size: var(--channel-logo-text);
+}
+.channel-logo-tile {
+  position: absolute;
+  z-index: 1;
+  left: calc(var(--ix) - var(--icon) * 0.5%);
+  top: calc(var(--iy) - var(--icon) * 0.5%);
+  display: block;
+  width: calc(var(--icon) * 1%);
+  height: calc(var(--icon) * 1%);
+  border-radius: var(--codebot-radius-pill);
+  box-shadow: 0 0 0 max(1px, 1.6cqw) var(--channel-logo-ring);
+}
+.channel-logo-tile > .channel-picture {
+  border-radius: inherit;
+}
+.channel-logo-tile > .channel-picture > svg {
+  width: 62%;
+  height: 62%;
+}
+@container (max-width: 30px) {
+  .channel-logo-face:where([data-slot="2"], [data-slot="3"]) {
+    display: none;
+  }
+}
+/* At the smallest size the icon keeps most of the box, and one face peeks out of its corner. */
+@container (max-width: 24px) {
+  .channel-logo-tile {
+    left: 7%;
+    top: 27%;
+    width: 66%;
+    height: 66%;
+  }
+  .channel-logo-face[data-slot="0"] {
+    --x: 74%;
+    --y: 26%;
+    --d: 46;
+  }
+  .channel-logo-face:not([data-slot="0"]) {
+    display: none;
+  }
+}

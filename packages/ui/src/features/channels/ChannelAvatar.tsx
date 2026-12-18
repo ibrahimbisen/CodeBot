@@ -4,6 +4,8 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import type { ComposerAgent } from "../../data";
 import { UsersRound } from "../../icons";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import { ChannelLogoFaces } from "./ChannelLogo";
+import { defaultChannelIcon } from "./channel-default-icon";
 import { CHANNEL_ICONS, knownChannelIcon } from "./channel-icons";
 import { PersonAvatar, type PersonProfile } from "./PersonAvatar";
 
@@ -22,9 +24,36 @@ interface ChannelAvatarProps {
   layout?: "row" | "cluster";
   icon?: ChannelIcon | null | undefined;
   imageUrl?: string | null | undefined;
+  /** With an id, a chat that has no icon shows the default icon of its name, with its members behind it. */
+  channelId?: string | undefined;
+  name?: string | undefined;
 }
 
 export function ChannelAvatar(props: ChannelAvatarProps) {
+  const imageUrl = () => props.imageUrl || null;
+  const icon = () => knownChannelIcon(props.icon);
+  const logoIcon = () => {
+    if (imageUrl()) return null;
+    const own = icon();
+    if (own) return own;
+    return props.channelId === undefined ? null : defaultChannelIcon(props.channelId, props.name ?? "");
+  };
+  return (
+    <Show when={logoIcon()} fallback={<PictureOrFaces {...props} />}>
+      {(choice) => (
+        <ChannelLogoFaces
+          hue={choice().hue}
+          tile={<ChannelIconTile {...choice()} />}
+          faces={channelFaces(props)}
+          layout={props.layout}
+          renderFace={(face) => <FaceView face={face} {...props} />}
+        />
+      )}
+    </Show>
+  );
+}
+
+function PictureOrFaces(props: ChannelAvatarProps) {
   const [failedUrl, setFailedUrl] = createSignal<string | null>(null);
   const imageUrl = () => (props.imageUrl && props.imageUrl !== failedUrl() ? props.imageUrl : null);
   const icon = () => knownChannelIcon(props.icon);
@@ -64,24 +93,37 @@ export function ChannelIconTile(props: { name: ChannelIconName; hue: AvatarHue }
   );
 }
 
-type Face = { key: string; agent: ChannelMember } | { key: string; person: ChannelFace };
+export type Face = { key: string; agent: ChannelMember } | { key: string; person: ChannelFace };
+
+/** People first, then agents, each once. The caller passes only the members that the viewer may see. */
+function channelFaces(props: ChannelAvatarProps): Face[] {
+  const seen = new Set<string>();
+  const people = (props.people ?? []).flatMap((person): Face[] =>
+    seen.has(`p:${person.memberId}`) || !seen.add(`p:${person.memberId}`)
+      ? []
+      : [{ key: `p:${person.memberId}`, person }],
+  );
+  const agents = props.members.flatMap((agent): Face[] =>
+    seen.has(`a:${agent.agentId}`) || !seen.add(`a:${agent.agentId}`) ? [] : [{ key: `a:${agent.agentId}`, agent }],
+  );
+  return [...people, ...agents];
+}
+
+function FaceView(props: ChannelAvatarProps & { face: Face }) {
+  const current = props.face;
+  if ("person" in current) {
+    const memberId = current.person.memberId;
+    return <PersonAvatar person={props.profiles?.find((profile) => profile.memberId === memberId) ?? { memberId }} />;
+  }
+  const agent = createMemo(() => props.agents.find((candidate) => candidate.id === current.agent.agentId));
+  return <AgentAvatar agent={agent()} seed={agent()?.avatarSeed ?? current.agent.agentId} />;
+}
 
 function MemberFaces(props: ChannelAvatarProps) {
   const agentFor = (member: ChannelMember) => props.agents.find((agent) => agent.id === member.agentId);
   const profileFor = (memberId: string): PersonProfile =>
     props.profiles?.find((profile) => profile.memberId === memberId) ?? { memberId };
-  const faces = createMemo((): Face[] => {
-    const seen = new Set<string>();
-    const people = (props.people ?? []).flatMap((person): Face[] =>
-      seen.has(`p:${person.memberId}`) || !seen.add(`p:${person.memberId}`)
-        ? []
-        : [{ key: `p:${person.memberId}`, person }],
-    );
-    const agents = props.members.flatMap((agent): Face[] =>
-      seen.has(`a:${agent.agentId}`) || !seen.add(`a:${agent.agentId}`) ? [] : [{ key: `a:${agent.agentId}`, agent }],
-    );
-    return [...people, ...agents];
-  });
+  const faces = createMemo(() => channelFaces(props));
   const cluster = () => props.layout === "cluster";
   const shown = () => {
     if (!cluster()) return faces().slice(0, ROW_LIMIT);
