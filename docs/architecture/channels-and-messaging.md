@@ -192,7 +192,8 @@ and the web view that holds the connection does not connect again after Android 
 
 Channels are separate from sidebar sections. A channel has one host, a purpose, participating agents,
 a selected lead, and linked agent conversations. Agent membership selects who can receive work.
-It does not restrict human access: each authenticated server member can read and use its channels.
+A channel without people does not restrict human access: each server member who can see one of its agents, or
+any member when it has no agents, can read and use it. A channel with people is a [group chat](#group-chats).
 The Electron app provides the channel interface. A creation dialog provides member search and optional
 coordination settings. The chat shows each author and keeps settings in a side panel. Channels use the sidebar
 context menu for management and have no Pause or Resume controls. The mobile app has its own channel
@@ -203,6 +204,29 @@ execution threads, and human read positions in SQLite. Migration 18 adds these p
 changing existing agent data. Channel commands use the orchestration log and command receipts.
 Messages have stable IDs and per-channel sequences. A channel projection can be rebuilt from its events.
 Archiving stops channel work and retains its records. Restore makes the chat available for new messages again. Neither action removes agents or linked conversations. The sidebar calls archiving "Delete". On desktop and web, the row menu in Deleted channels restores a channel; it shows to the people who can delete one.
+
+### Group chats
+
+A group chat is a channel with `people` (`[{ memberId, since }]`) in `channel_json` and the capability
+`group-chat-v1`. Plan: [020](../../plans/020-group-chat.md).
+
+- Only its people read it. The owner and the admins get 404 for a chat that they are not in. `since` is the first
+  sequence that a person may read. A new person gets the next sequence, or `start` with "Show earlier messages". A
+  person cannot show messages that they cannot read. `people::access` (`crates/agent-host/src/channels/people.rs`) and
+  `reader_since` (`crates/host/src/api_routes/channel_people.rs`) hold the rule.
+- The rule covers the page, the list, commands, attachments and previews, typing, push, live events (the events of a
+  chat thread carry `onlyToMembers`), questions, approvals, browser takeovers, turn steps, the storage list, memories
+  and routines. `search`, the agent history tools and the transfer to another computer leave these chats out.
+- A removed person loses access at once. Their open work in the chat is cancelled.
+- A message between people starts no agent and uses no AI. `@Agent` at the start, `@everyone-agents`, or Ask agents
+  starts one. An agent works with the sign-in and the usage limit of the computer that runs the server.
+- The access level of an agent still applies. A member without access to an agent does not see its name or its answers
+  in the chat. A member without `chat` access cannot start it: the host answers `error.chat.agentNoAccess`.
+- When a person without earlier messages joins, the agents of the chat forget the chat before that point
+  (`end_agent_memory`). The host refuses the change while an agent works in the chat.
+- Mute sets the member's notification level for the chat id (`/v1/agent-notification-levels/set`).
+- The person who runs the computer can open the database file. The dialog says so.
+- People have a round avatar: their photo or their initials in a stable color (`PersonAvatar`). Agents keep the faces.
 
 A channel can have a picture. `channel_json` keeps an optional icon (`{ name, hue }`) and an
 optional `imageUrl`. A channel save keeps both when its draft has no `icon` key. The image is a file

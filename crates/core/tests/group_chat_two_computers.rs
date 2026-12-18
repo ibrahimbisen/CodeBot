@@ -467,6 +467,21 @@ async fn two_computers_and_a_phone_share_a_private_chat() {
     assert!(w.local("agent:channels:set-people", json!({ "channelId": "g1", "revision": rev, "people": [{ "memberId": "ghost" }] })).await.is_err());
     let (status, _) = w.call("owner", "POST", "/v1/channels/people/set", Some(json!({ "channelId": "g1", "revision": rev, "people": [{ "memberId": "ghost" }] }))).await;
     assert_eq!(status, 400);
+    let with_agent = json!({ "name": "With Max", "title": "", "instructions": "", "members": [{ "agentId": "max" }], "leadAgentId": "max", "people": [{ "memberId": brother }], "talk": "people" });
+    w.local_command(json!({ "type": "save", "operationId": "s9", "channelId": "g9", "draft": with_agent })).await.expect("a chat with an agent");
+    let caller = Caller { id: brother.clone(), name: None, sender: None, role: TeamRole::Member, from_chrome: false };
+    let send = async |operation: &str, extra: Value, closed: Value| {
+        let mut command = json!({ "type": "send", "operationId": operation, "channelId": "g9", "text": "hi", "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [], "closedAgentIds": closed });
+        for (key, value) in extra.as_object().cloned().unwrap_or_default() {
+            command[key] = value;
+        }
+        AgentRoutes::new(w.host.clone(), w.registry.clone()).channels("command", command, &caller).await.is_ok()
+    };
+    assert!(send("c1", json!({}), json!(["max"])).await, "people write to people without access to the agent");
+    assert!(!send("c2", json!({ "recipientAgentId": "max" }), json!(["max"])).await, "a named agent without access is refused");
+    assert!(!send("c3", json!({ "askAgents": true }), json!(["max"])).await, "Ask agents without access is refused");
+    assert!(w.started.lock().unwrap().is_empty(), "nothing started");
+    assert!(send("c4", json!({ "recipientAgentId": "max" }), json!([])).await, "a person with access asks the agent");
     let _ = (carol, admin, &w.host, &w.api);
 }
 

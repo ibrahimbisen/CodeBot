@@ -198,6 +198,14 @@ pub(crate) async fn cancel_tasks(host: &Arc<AgentHost>, channel: &Value, cancell
     Ok(result)
 }
 
+fn require_open_agent(channel: &Value, command: &Value, task: &Value) -> AgentResult<()> {
+    let owner = Some(s(task, "ownerAgentId")).filter(|owner| !owner.is_empty()).unwrap_or(s(channel, "leadAgentId"));
+    if command["closedAgentIds"].as_array().is_some_and(|closed| closed.iter().any(|id| id.as_str() == Some(owner))) {
+        return Err(AgentError::text("error.chat.agentNoAccess"));
+    }
+    Ok(())
+}
+
 fn with(task: &Value, change: impl FnOnce(&mut Value)) -> Value {
     let mut task = task.clone();
     change(&mut task);
@@ -575,6 +583,9 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
     };
     let mut others: Vec<Value> = resumed.iter().skip(1).cloned().collect();
     others.extend(named.iter().skip(1).map(|agent| new_task(host, &current_id, id, &text, Some(agent))));
+    for item in std::iter::once(&task).chain(&others) {
+        require_open_agent(&current, command, item)?;
+    }
     let author = json!({ "kind": "member", "id": actor["id"], "name": actor["name"] });
     let mut sent = message(host, &current_id, task["id"].as_str(), author, &text, Some(id.to_string()), None);
     sent["message"]["replyToMessageId"] = command["replyToMessageId"].clone();
@@ -856,6 +867,11 @@ async fn task_command(host: &Arc<AgentHost>, channel: &Value, command: &Value, o
             }
         }))
         .collect();
+    if kind != "stop" {
+        for item in &updated {
+            require_open_agent(channel, command, item)?;
+        }
+    }
     let result = channels.update(channel, ChannelChange { tasks: updated, ..ChannelChange::default() }, Some(operation_id))?;
     publish(host, &channel_id)?;
     interrupt_tasks(host, &channel_id, &affected, false).await?;

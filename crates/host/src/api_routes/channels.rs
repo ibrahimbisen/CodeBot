@@ -32,6 +32,7 @@ const CHATS_CAPABILITY: &str = "channel-chats-v1";
 const DELETE_CAPABILITY: &str = "channel-delete-v1";
 const PICTURE_CAPABILITY: &str = "channel-picture-v1";
 const TASK_CANCEL_CAPABILITY: &str = "channel-task-cancel-v1";
+const CLOSED_AGENTS: &str = "closedAgentIds";
 const IMAGE_ROUTE: &str = "/v1/channels/image";
 /// `AVATAR_IMAGE_LIMITS.storedBytes`.
 const IMAGE_BYTES_LIMIT: usize = 512 * 1024;
@@ -82,6 +83,9 @@ fn sees_channel(channel: &Value, hidden: &HashSet<String>) -> bool {
 
 pub(crate) fn sees_channel_by(channel: &Value, is_hidden: &dyn Fn(&str) -> bool) -> bool {
     let ids = members(channel);
+    if !super::channel_people::person_ids(channel).is_empty() {
+        return true;
+    }
     ids.is_empty() || ids.iter().any(|id| !is_hidden(id))
 }
 
@@ -221,6 +225,14 @@ pub async fn route_channels(
     }
     if kind == "cancel" && !request.has(TASK_CANCEL_CAPABILITY) {
         return Err(HttpError::new(400, text("error.team.channelTaskCancelUnsupported")));
+    }
+    body.remove(CLOSED_AGENTS);
+    if let Some(stored) = stored.as_ref().filter(|stored| !admin && !super::channel_people::person_ids(stored).is_empty()) {
+        let closed: Vec<String> = members(stored)
+            .into_iter()
+            .filter(|id| view.hidden.contains(id) || view.require_level(id, "chat").is_err())
+            .collect();
+        body.insert(CLOSED_AGENTS.into(), json!(closed));
     }
     if kind == "save" {
         let stored_members: HashSet<String> = stored.as_ref().map(members).unwrap_or_default().into_iter().collect();

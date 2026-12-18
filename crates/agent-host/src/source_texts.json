@@ -683,6 +683,7 @@
  "error.billing.vatIdInvalid": "The EU VAT system does not know this VAT ID. Check the number, or continue without a VAT ID.",
  "error.billing.vatIdUnverified": "The EU VAT system cannot check the VAT ID now. Try again later, or continue without a VAT ID.",
  "error.billing.vatUnavailable": "Payment is not available now. Try again later.",
+ "error.chat.agentNoAccess": "You have no access to this agent. Ask the owner of the server to let you chat with it.",
  "error.chat.agentsBusy": "An agent works in this chat. Wait until it stops, or show the earlier messages to the new people.",
  "error.chat.mentionUnknown": "One of the mentioned people is not in this chat.",
  "error.chat.notInChat": "You are not in this chat.",

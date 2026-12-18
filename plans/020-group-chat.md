@@ -2,7 +2,7 @@
 
 Split from plan 019 (`10-project-only-guest.md`, branch `feature/project-sharing`). Group chat ships before project sharing. This plan holds the group chat part only. Guests, grants and project chats are not here.
 
-Branch `feature/group-chat` comes from `main`. The contracts (WO-A0) are done and in it. No host serves the capability yet.
+Branch `feature/group-chat` comes from `main`. The contracts, the Rust host and the desktop screens are done. `feature/group-chat-final` merges them.
 
 ## 1. Rules
 
@@ -77,7 +77,7 @@ IPC (renderer, `window.codebot`). Each one works on the local server and on a jo
 - Events reach the renderer as normal agent events: `channel-typing` (`{ channelId, memberId, typing }`, 5 s timeout, not sent to the typist) and `channel-people-changed` (`{ channelId, ... }`; a removed person still gets it once). `channels-changed` now goes only to the people of a chat.
 - Reads: `listChannels`, `readChannel` and all other channel actions give a person only the chats they are in and only the messages from their `since`. The owner and admins are treated the same way. A chat that is not theirs answers "Channel not found".
 - Push: "name: preview" (sealed, kind `chat-message`) goes to people who are away, not the sender. Server mute and level "nothing" stop it. A mention raises the level to "all".
-- Not done in the host: the per-chat notification level (the route `/v1/agent-notification-levels/set` takes agent ids only), a check of member ids in the local `set-people`.
+- The route `/v1/agent-notification-levels/set` also takes the id of a chat that the member is in (mute).
 - The preview mocks `src/renderer/src/preview/mock-codebot.ts` and `mock-team.ts` got one stub line each for the new methods (the commit hook needs them). Replace the stubs when you build the screens.
 
 ## 6. Desktop UI use of the host interface (WO-A3)

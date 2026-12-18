@@ -609,6 +609,7 @@
  "error.backend.workspacePathMissingForMember": "Nothing exists at {path} in the agent workspace.",
  "error.backend.workspacePathNotDirectory": "Workspace path is not a folder.",
  "error.backend.workspacePathNotFile": "Workspace path is not a file.",
+ "error.chat.agentNoAccess": "You have no access to this agent. Ask the owner of the server to let you chat with it.",
  "error.chat.agentsBusy": "An agent works in this chat. Wait until it stops, or show the earlier messages to the new people.",
  "error.chat.mentionUnknown": "One of the mentioned people is not in this chat.",
  "error.chat.notInChat": "You are not in this chat.",

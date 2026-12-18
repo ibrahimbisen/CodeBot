@@ -1068,7 +1068,10 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         .await
                 }
                 "command" => {
-                    let input = apply::parse_command(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
+                    let mut input = apply::parse_command(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
+                    if let Some(closed) = payload.get("closedAgentIds") {
+                        input["closedAgentIds"] = closed.clone();
+                    }
                     self.host.run(move |host| async move { apply::command(&host, input, person).await }).await
                 }
                 "image" => {

@@ -179,4 +179,12 @@ mod tests {
         assert_eq!(reader_since(&chat, "owner"), None);
         assert_eq!(person_ids(&chat), vec!["a".to_string(), "b".to_string()]);
     }
+
+    #[test]
+    fn a_person_keeps_their_chat_when_its_agent_is_hidden_from_them() {
+        let hidden = |id: &str| id == "max";
+        let chat = json!({ "members": [{ "agentId": "max" }], "people": [{ "memberId": "a", "since": "start" }] });
+        assert!(super::super::channels::sees_channel_by(&chat, &hidden));
+        assert!(!super::super::channels::sees_channel_by(&json!({ "members": [{ "agentId": "max" }] }), &hidden));
+    }
 }
