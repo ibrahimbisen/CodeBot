@@ -109,6 +109,8 @@ fn change(value: Option<&Value>) -> Result<Value> {
             ("from", Dec::OneOf(LEVEL)),
             ("to", Dec::OneOf(LEVEL)),
         ]),
+        "chat-person-added" => Some(vec![("kind", kind("chat-person-added")), ("channel", name()), ("member", name())]),
+        "chat-person-removed" => Some(vec![("kind", kind("chat-person-removed")), ("channel", name()), ("member", name())]),
         _ => None,
     };
     match spec {

@@ -260,6 +260,7 @@
     "./team-protocol/workflows-v1": "./src/team-protocol/workflows-v1.ts",
     "./team-protocol/workflow-folders-v1": "./src/team-protocol/workflow-folders-v1.ts",
     "./team-protocol/crm-v1": "./src/team-protocol/crm-v1.ts",
+    "./team-protocol/group-chat-v1": "./src/team-protocol/group-chat-v1.ts",
     "./team-protocol/projects-v1": "./src/team-protocol/projects-v1.ts",
     "./team-protocol/slash-commands-v1": "./src/team-protocol/slash-commands-v1.ts",
     "./team-protocol/replies-v1": "./src/team-protocol/replies-v1.ts",

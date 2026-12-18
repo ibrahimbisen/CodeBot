@@ -257,6 +257,7 @@ pub(crate) fn side_options() -> SideOptions {
         provider_account_usage_details: true,
         routine_results_whatsapp: true,
         storage_workflow_files: true,
+        group_chat: true,
     }
 }
 
@@ -266,6 +267,7 @@ pub(crate) fn request_side_options() -> SideOptions {
         channel_picture: true,
         channel_browser: true,
         provider_many_accounts: true,
+        group_chat: true,
         ..SideOptions::default()
     }
 }

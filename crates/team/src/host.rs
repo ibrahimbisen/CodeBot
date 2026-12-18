@@ -665,6 +665,7 @@ impl TeamHost {
                 channel_picture: has("channel-picture-v1"),
                 channel_browser: has("channel-browser-v1"),
                 provider_many_accounts: has("provider-many-accounts-v1"),
+                group_chat: has("group-chat-v1"),
                 ..Default::default()
             };
             side.request(&request.target, &value, &options).map_err(|_| invalid())?

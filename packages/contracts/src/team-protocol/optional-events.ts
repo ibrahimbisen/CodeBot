@@ -15,6 +15,7 @@ import { type ChatColorsEvent, chatColorsEvent } from "./chat-colors-v1";
 import { type ClientBrowserCommandEvent, clientBrowserCommandEvent } from "./client-browser-v1";
 import { type CodeBotCreditsEvent, codeBotCreditsEvent } from "./codebot-credits-events-v1";
 import { type CrmEvent, crmEvent } from "./crm-v1";
+import { type GroupChatEvent, groupChatEvent } from "./group-chat-v1";
 import { type HostAppearanceEvent, hostAppearanceEvent } from "./host-appearance-v1";
 import { type HostTurnLimitsEvent, hostTurnLimitsEvent } from "./host-turn-limits-events-v1";
 import { type HostRestartEvent, hostRestartEvent } from "./host-update-v1";
@@ -59,6 +60,7 @@ export type OptionalTeamEvent =
   | MachineAlertEvent
   | MessagePinsEvent
   | CodeBotCreditsEvent
+  | GroupChatEvent
   | SidebarPinsEvent
   | SidebarPlacementsEvent
   | SidebarArchiveEvent
@@ -101,6 +103,7 @@ export function optionalTeamEvent(value: unknown, options?: OptionalTeamEventOpt
     machineAlertEvent(value) ??
     messagePinsEvent(value) ??
     codeBotCreditsEvent(value) ??
+    groupChatEvent(value) ??
     sidebarPinsEvent(value) ??
     sidebarPlacementsEvent(value) ??
     sidebarArchiveEvent(value) ??

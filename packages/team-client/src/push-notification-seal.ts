@@ -16,7 +16,8 @@ export type PushNotificationKind =
   | "browser"
   | "sign-in"
   | "workflow"
-  | "leftover";
+  | "leftover"
+  | "chat-message";
 
 export interface PushNotificationContent {
   serverId: string;

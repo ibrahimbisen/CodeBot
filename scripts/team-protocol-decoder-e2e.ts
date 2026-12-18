@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  decodeChannel,
+  decodeChannelSummaries,
+  decodeServerAuditLog,
+  parseChannelCommand,
+} from "@codebot/contracts/ipc";
+import {
   createTeamProtocolV2Event,
   decodeTeamProtocolSupportV1,
   decodeTeamProtocolSupportV9,
@@ -14,6 +20,13 @@ import {
   TEAM_PROTOCOL_V3,
 } from "@codebot/contracts/team-protocol";
 import { TEAM_PROTOCOL_CAPABILITY_LIMITS } from "@codebot/contracts/team-protocol/capability-limits";
+import { CHANNEL_ROUTES } from "@codebot/contracts/team-protocol/channels-v1";
+import { isTeamCurrentCapability } from "@codebot/contracts/team-protocol/current";
+import { GROUP_CHAT_CAPABILITY, GROUP_CHAT_ROUTES } from "@codebot/contracts/team-protocol/group-chat-v1";
+import { optionalTeamEvent } from "@codebot/contracts/team-protocol/optional-events";
+import { optionalRouteCodec } from "@codebot/contracts/team-protocol/optional-routes";
+import { SERVER_AUDIT_ROUTES } from "@codebot/contracts/team-protocol/server-audit-v1";
+import { teamSideRouteCodec } from "@codebot/contracts/team-protocol/side-routes";
 import { decodeTeamProtocolV4BaseCurrentHttpRequest } from "../packages/contracts/src/team-protocol/v4-base-adapter";
 import { decodeTeamProtocolV5BaseCurrentHttpRequest } from "../packages/contracts/src/team-protocol/v5-base-adapter";
 import {
@@ -114,6 +127,148 @@ step("protocol 9 and 10 support responses decode", () => {
   assert.deepEqual(decodeTeamProtocolSupportV9(fixture.support).protocol, { minimum: 1, maximum: 10 });
   const decoded = decodeTeamProtocolSupportV10({ ...fixture.support, ...fixture.v10 });
   assert.deepEqual(decoded.absent, fixture.v10.absent);
+});
+
+const groupChannel = {
+  id: "chat-1",
+  name: "Team",
+  title: "",
+  instructions: "",
+  members: [],
+  leadAgentId: null,
+  archived: false,
+  revision: 3,
+  createdAt: "2026-12-17T10:00:00.000Z",
+  people: [
+    { memberId: "m1", since: "start" },
+    { memberId: "m2", since: 41 },
+  ],
+  talk: "people",
+  projectId: "project-1",
+};
+
+step("group chat fields decode on a channel and on the wire", () => {
+  assert.ok(isTeamCurrentCapability(GROUP_CHAT_CAPABILITY));
+  assert.deepEqual(decodeChannel(groupChannel), groupChannel);
+  assert.deepEqual(
+    decodeChannel({ ...groupChannel, people: undefined, talk: undefined, projectId: undefined }).id,
+    "chat-1",
+  );
+  assert.throws(() => decodeChannel({ ...groupChannel, people: [{ memberId: "m1" }] }));
+  assert.throws(() =>
+    decodeChannel({
+      ...groupChannel,
+      people: [
+        { memberId: "m1", since: 1 },
+        { memberId: "m1", since: 2 },
+      ],
+    }),
+  );
+  assert.throws(() => decodeChannel({ ...groupChannel, talk: "robots" }));
+  const summary = { ...groupChannel, unreadCount: 0, activeTasks: 0, lastMessage: null };
+  assert.deepEqual(decodeChannelSummaries([summary]), [summary]);
+});
+
+step("group chat fields pass the side codec only with the capability", () => {
+  const codec = teamSideRouteCodec(CHANNEL_ROUTES.command);
+  assert.ok(codec);
+  assert.deepEqual(codec.response(CHANNEL_ROUTES.command, 200, groupChannel), {
+    id: "chat-1",
+    name: "Team",
+    title: "",
+    instructions: "",
+    members: [],
+    leadAgentId: null,
+    archived: false,
+    revision: 3,
+    createdAt: "2026-12-17T10:00:00.000Z",
+  });
+  assert.deepEqual(codec.response(CHANNEL_ROUTES.command, 200, groupChannel, { groupChat: true }), groupChannel);
+  assert.throws(() =>
+    codec.response(CHANNEL_ROUTES.command, 200, { ...groupChannel, people: [{ memberId: "m1" }] }, { groupChat: true }),
+  );
+  const list = teamSideRouteCodec(CHANNEL_ROUTES.list);
+  const summary = { ...groupChannel, unreadCount: 0, activeTasks: 0, lastMessage: null };
+  assert.deepEqual(list?.response(CHANNEL_ROUTES.list, 200, [summary], { groupChat: true }), [summary]);
+  const draft = {
+    name: "Team",
+    title: "",
+    instructions: "",
+    members: [],
+    leadAgentId: null,
+    people: [{ memberId: "m1" }, { memberId: "m2", since: "start" }],
+    talk: "people",
+  };
+  const { people: _people, talk: _talk, ...draftWithoutPeople } = draft;
+  const save = { type: "save", operationId: "op-1", channelId: "chat-1", draft };
+  assert.deepEqual(codec.request(CHANNEL_ROUTES.command, save, { groupChat: true }), save);
+  assert.deepEqual(codec.request(CHANNEL_ROUTES.command, save), { ...save, draft: draftWithoutPeople });
+  const send = {
+    type: "send",
+    operationId: "op-2",
+    channelId: "chat-1",
+    text: "hello",
+    recipientAgentId: null,
+    replyToMessageId: null,
+    attachmentDraftIds: [],
+    mentionMemberIds: ["m2"],
+    askAgents: true,
+  };
+  const { mentionMemberIds: _mentions, askAgents: _ask, ...sendWithoutMentions } = send;
+  assert.deepEqual(codec.request(CHANNEL_ROUTES.command, send, { groupChat: true }), send);
+  assert.deepEqual(codec.request(CHANNEL_ROUTES.command, send), sendWithoutMentions);
+  assert.throws(() =>
+    codec.request(CHANNEL_ROUTES.command, { ...send, mentionMemberIds: ["m2", "m2"] }, { groupChat: true }),
+  );
+  assert.deepEqual(parseChannelCommand(send), send);
+  assert.throws(() => parseChannelCommand({ ...send, askAgents: "yes" }));
+});
+
+step("group chat routes and events decode", () => {
+  const people = optionalRouteCodec(GROUP_CHAT_ROUTES.setPeople);
+  assert.ok(people);
+  const request = {
+    channelId: "chat-1",
+    revision: 3,
+    people: [{ memberId: "m1" }, { memberId: "m2", since: "start" }],
+    talk: "people",
+  };
+  assert.deepEqual(people.request({ ...request, extra: 1 }), request);
+  assert.throws(() => people.request({ ...request, people: [{ memberId: "m1", since: "later" }] }));
+  assert.throws(() => people.request({ ...request, revision: -1 }));
+  assert.deepEqual(people.response(200, { channelId: "chat-1", revision: 4 }), { channelId: "chat-1", revision: 4 });
+  assert.deepEqual(people.response(409, { error: "stale", extra: 1 }), { error: "stale" });
+  const typing = optionalRouteCodec(GROUP_CHAT_ROUTES.typing);
+  assert.deepEqual(typing?.request({ channelId: "chat-1", typing: true }), { channelId: "chat-1", typing: true });
+  assert.throws(() => typing?.request({ channelId: "chat-1" }));
+  const team = optionalRouteCodec(GROUP_CHAT_ROUTES.people);
+  const list = {
+    people: [
+      { memberId: "m1", name: "Ann" },
+      { memberId: "m2", name: "Ben", avatarUrl: null },
+    ],
+  };
+  assert.deepEqual(team?.response(200, list), list);
+  assert.throws(() => team?.response(200, { people: [{ memberId: "m1" }] }));
+  const typed = { type: "channel-typing", channelId: "chat-1", memberId: "m1", typing: true };
+  assert.deepEqual(optionalTeamEvent({ ...typed, names: ["left out"] }), typed);
+  assert.throws(() => optionalTeamEvent({ ...typed, typing: "yes" }));
+  const changed = { type: "channel-people-changed", channelId: "chat-1" };
+  assert.deepEqual(optionalTeamEvent(changed), changed);
+  assert.throws(() => optionalTeamEvent({ type: "channel-people-changed" }));
+});
+
+step("group chat audit kinds decode on the wire", () => {
+  const name = { id: "x", name: "X" };
+  const changes = [
+    { kind: "chat-person-added", channel: name, member: name },
+    { kind: "chat-person-removed", channel: name, member: name },
+  ];
+  const log = {
+    entries: changes.map((change, index) => ({ id: `e${index}`, at: "2026-12-17T10:00:00.000Z", actor: null, change })),
+  };
+  assert.deepEqual(optionalRouteCodec(SERVER_AUDIT_ROUTES.read)?.response(200, log), log);
+  assert.deepEqual(decodeServerAuditLog(log), log);
 });
 
 step("malformed known fields fail closed", () => {

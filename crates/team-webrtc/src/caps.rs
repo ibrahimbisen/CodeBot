@@ -16,6 +16,7 @@ pub const BROWSER_VAULT_SKIP_CAPABILITY: &str = "browser-vault-skip-v1";
 pub const CHANNEL_BROWSER_CAPABILITY: &str = "channel-browser-v1";
 pub const CHANNEL_ISOLATION_CAPABILITY: &str = "channel-isolation-v1";
 pub const CHANNEL_PICTURE_CAPABILITY: &str = "channel-picture-v1";
+pub const GROUP_CHAT_CAPABILITY: &str = "group-chat-v1";
 pub const CHANNEL_SEEN_SUBTASKS_CAPABILITY: &str = "channel-seen-subtasks-v1";
 pub const CHANNEL_TASK_WAITS_CAPABILITY: &str = "channel-task-waits-v1";
 pub const MCP_MANY_SERVERS_CAPABILITY: &str = "mcp-many-servers-v1";

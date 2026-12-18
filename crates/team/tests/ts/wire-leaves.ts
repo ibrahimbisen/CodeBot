@@ -23,6 +23,7 @@ export const LEAVES: Record<string, object> = {
   "/v1/agent-colors RES.agents[].color": hexColor("Invalid agent color."),
   "/v1/agent-colors/set REQ": colorRequest("Invalid agent color request.", hexColor("Invalid agent color.")),
   "/v1/chat-colors RES.agents[].color": hexColor("Invalid chat color."),
+  "/v1/channels/people/set REQ.people[]?since": { op: "literalOr", literal: "start", inner: int(0, Number.MAX_SAFE_INTEGER, "Invalid chat position.") },
   "/v1/chat-colors/set REQ": colorRequest("Invalid chat color request.", hexColor("Invalid chat color.")),
 };
 
