@@ -78,6 +78,7 @@
  "error.backend.mcpSignInTimedOut": "The sign-in was not finished in the browser.",
  "error.backend.mcpToolSchemaRefused": "Its tool {tool} has an input format that this provider cannot read. Agents on other providers still get the server.",
  "error.import.transferMcpValues": "{name}: the MCP server is added turned off. Check its command, enter its values and full address again, and turn it on in Marketplace, Apps.",
+ "error.mcp.claudeSetupLocalOnly": "Only the computer that runs Claude Code can read its MCP servers.",
  "error.mcp.redirectByName": "This address is not reachable by name.",
  "error.mcp.redirectNoSignIn": "This sign-in is no longer active. Go back to CodeBot and start the sign-in again.",
  "error.mcp.redirectNotSaved": "The sign-in did not finish. Go back to CodeBot to see why.",

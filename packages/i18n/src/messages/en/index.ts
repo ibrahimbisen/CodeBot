@@ -38,6 +38,7 @@ import { messages as messaging } from "./messaging";
 import { messages as notification } from "./notification";
 import { messages as onboarding } from "./onboarding";
 import { messages as panelArea } from "./panel";
+import { messages as people } from "./people";
 import { messages as plugin } from "./plugin";
 import { messages as preview } from "./preview";
 import { messages as projectArea } from "./project";
@@ -98,6 +99,7 @@ export const en = {
   ...preview,
   ...browser,
   ...marketplace,
+  ...people,
   ...plugin,
   ...customProvider,
   ...update,

@@ -58,6 +58,7 @@ pub const GROUP: Group = Group {
         "agent:channels:command", // COMMAND (ChannelService.apply)
         "agent:channels:set-people", // group chats (plan 020)
         "agent:channels:typing", // group chats (plan 020)
+        "agent:channels:invites",
         // analytics (RT-WIRE3-B)
         "agent:get-analytics", // RT-WIRE3-B
         "agent:get-usage", // BOOT

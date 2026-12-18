@@ -34,6 +34,7 @@ import type { ServerStorageOptions } from "./features/files/ServerStoragePanel";
 import { ModelConfirmHost } from "./features/model-confirm/ModelConfirmHost";
 import { opusAgentUpdate, opusModelChoice } from "./features/model-confirm/opus-model-choice";
 import { useSetup } from "./features/onboarding/onboarding-context";
+import { useKnownPeople } from "./features/people/use-known-people";
 import { useRemoteDesktop } from "./features/remote-desktop/remote-desktop-context";
 import { remoteStreamSettings } from "./features/remote-desktop/remote-stream-preference";
 import { AddServerOverlay } from "./features/servers/AddServerOverlay";
@@ -409,6 +410,7 @@ function ServerSettings() {
       agents: { customAgents: hostCustomAgents.customAgents, saveCustomAgent: hostCustomAgents.saveCustomAgent },
     });
   });
+  const knownPeople = useKnownPeople(() => serverSettingsOpen() && serverSettingsTarget() !== undefined);
   const customAgents: CustomAgentSettingsApi = {
     get agents() {
       return localAgents.customAgents();
@@ -732,6 +734,7 @@ function ServerSettings() {
           onSetPublished={setServerPublished}
           onRotateHostKey={serverRotatesHostKey(server()) ? rotateHostKey : undefined}
           onCreateInvite={createServerInvite}
+          knownPeople={knownPeople}
           companySignIn={appPort().auth}
           ownerTransfer={
             server().kind === "remote" && serverSupportsCapability(server(), OWNER_TRANSFER_CAPABILITY)

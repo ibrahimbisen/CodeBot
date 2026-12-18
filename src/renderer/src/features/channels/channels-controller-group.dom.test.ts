@@ -1,4 +1,10 @@
-import type { ChannelPage, ChannelSummary } from "@codebot/contracts/ipc";
+import type {
+  ChannelInvite,
+  ChannelInvites,
+  ChannelInvitesInput,
+  ChannelPage,
+  ChannelSummary,
+} from "@codebot/contracts/ipc";
 import { createRoot, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createChannelsController } from "./channels-controller";
@@ -34,7 +40,8 @@ async function settle() {
   }
 }
 
-function harness() {
+function harness(options: { admin?: boolean; emailInvites?: boolean } = {}) {
+  let open: ChannelInvite[] = [];
   let listed: ChannelSummary[] = [summary("chat-1", true)];
   const listeners = new Set<(event: GroupChatEvent) => void>();
   const setPeople = vi.fn(async ({ channelId, revision }: { channelId: string; revision: number }) => ({
@@ -42,10 +49,28 @@ function harness() {
     revision: revision + 1,
   }));
   const setTyping = vi.fn(async () => undefined);
+  const invites = vi.fn(async (input: ChannelInvitesInput): Promise<ChannelInvites> => {
+    if (input.action === "invite" && input.email === "bad@example.test") throw new Error("No.");
+    if (input.action === "invite")
+      open = [
+        {
+          inviteId: `for-${input.email}`,
+          email: input.email,
+          expiresAt: "2999-01-01T00:00:00.000Z",
+          expired: false,
+          showEarlier: input.showEarlier,
+          inviteUrl: "https://account.example.test/join",
+        },
+      ];
+    else if (input.action === "cancel") open = [];
+    else open = open.map(({ inviteUrl: _link, ...invite }) => invite);
+    return { invites: open };
+  });
   const groupChat: GroupChatApi = {
     listPeople: async () => [{ memberId: "alice", name: "Alice" }],
     setPeople,
     setTyping,
+    invites,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -84,7 +109,8 @@ function harness() {
       foldersMode: () => null,
       groupChatSupported: () => true,
       selfMemberId: () => "me",
-      canManagePeople: () => true,
+      canManagePeople: () => options.admin !== false,
+      emailInvitesSupported: () => options.emailInvites !== false,
       beforeOpen: () => {},
       canMarkRead: () => false,
     });
@@ -95,6 +121,7 @@ function harness() {
     dispose,
     setPeople,
     setTyping,
+    invites,
     emit: (event: GroupChatEvent) => {
       for (const listener of listeners) listener(event);
     },
@@ -105,6 +132,35 @@ function harness() {
 }
 
 describe("group chat in the channels controller", () => {
+  it("keeps the link of a new invitation and reads the list again when the people change", async () => {
+    const { controller, dispose, invites, emit } = harness();
+    await settle();
+    await controller.invites.addToNewChat("chat-1", ["zoe@example.test", "bad@example.test"]);
+    await settle();
+    expect(controller.invites.shared()).toMatchObject({ channelId: "chat-1", failed: [{ email: "bad@example.test" }] });
+    expect(controller.invites.list("chat-1").map((invite) => invite.email)).toEqual(["zoe@example.test"]);
+    expect(controller.invites.link("for-zoe@example.test")).toBe("https://account.example.test/join");
+    emit({ type: "people-changed", channelId: "chat-1" });
+    await settle();
+    expect(invites).toHaveBeenLastCalledWith({ channelId: "chat-1", action: "list" });
+    expect(controller.invites.link("for-zoe@example.test")).toBe("https://account.example.test/join");
+    await controller.invites.cancel("chat-1", "for-zoe@example.test");
+    await settle();
+    expect(controller.invites.list("chat-1")).toEqual([]);
+    dispose();
+  });
+
+  it("asks for no invitation list for a plain member or an older server", async () => {
+    for (const options of [{ admin: false }, { emailInvites: false }]) {
+      const { controller, dispose, invites } = harness(options);
+      await settle();
+      expect(controller.invites.supported()).toBe(false);
+      expect((await controller.invites.load("chat-1")).ok).toBe(false);
+      expect(invites).not.toHaveBeenCalled();
+      dispose();
+    }
+  });
+
   it("loads the server people once the capability is on", async () => {
     const { controller, dispose } = harness();
     await settle();

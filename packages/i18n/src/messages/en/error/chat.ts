@@ -9,6 +9,11 @@ export const messages = defineMessages("error.chat", {
   "error.chat.positionInvalid": "The start point of a person in this chat is not valid.",
   "error.chat.notInChat": "You are not in this chat.",
   "error.chat.peopleEmpty": "A group chat needs at least one person.",
+  "error.chat.inviteEmail": "Enter a complete email address.",
+  "error.chat.inviteManage": "Only the owner or an admin of this server who is in this chat can invite people to it.",
+  "error.chat.inviteNotPublished": "Publish this server first. Then you can invite people.",
+  "error.chat.inviteIsMember": "This person is already on the server. Pick them in the list of people.",
+  "error.chat.inviteLimit": "This chat has too many open invitations. Remove one first.",
   "error.chat.mentionUnknown": "One of the mentioned people is not in this chat.",
   "error.chat.agentNoAccess": "You have no access to this agent. Ask the owner of the server to let you chat with it.",
   "error.chat.agentsBusy":

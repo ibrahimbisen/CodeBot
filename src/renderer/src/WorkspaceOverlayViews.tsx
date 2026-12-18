@@ -7,6 +7,7 @@ import type { ComponentProps } from "@solidjs/web";
 import { createMemo, Loading, omit, Show } from "solid-js";
 import type { AgentTemplateInstallCalls } from "./features/agent-templates/agent-templates-port";
 import { ChannelCreateDialog } from "./features/channels/ChannelCreateDialog";
+import { ChannelInvitesDialog } from "./features/channels/ChannelInviteRows";
 import { useChannels } from "./features/channels/channels-context";
 import type { ConnectorRegistry } from "./features/connectors/connector-registry";
 import { useConversationController } from "./features/conversation/conversation-controller-context";
@@ -249,8 +250,11 @@ export function GlobalSearchOverlay(props: ComponentProps<typeof GlobalSearch>) 
 export function ChannelCreateOverlay() {
   const channels = useChannels();
   return (
-    <Show when={channels.state.editing === "create"}>
-      <ChannelCreateDialog />
-    </Show>
+    <>
+      <Show when={channels.state.editing === "create"}>
+        <ChannelCreateDialog />
+      </Show>
+      <ChannelInvitesDialog />
+    </>
   );
 }

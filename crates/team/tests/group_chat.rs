@@ -29,10 +29,10 @@ fn on() -> SideOptions {
 }
 
 #[test]
-fn the_capability_is_registered_last() {
+fn the_capabilities_are_registered_last() {
     let placements = &registry().placements;
-    let last = placements.last().unwrap();
-    assert_eq!((last.name.as_str(), last.since, last.bootstrap), ("group-chat-v1", 10, false));
+    let last: Vec<_> = placements[placements.len() - 2..].iter().map(|item| (item.name.as_str(), item.since, item.bootstrap)).collect();
+    assert_eq!(last, vec![("group-chat-v1", 10, false), ("chat-email-invites-v1", 10, false)]);
 }
 
 #[test]

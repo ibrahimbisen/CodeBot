@@ -8,6 +8,7 @@ use super::remote::Remote;
 
 mod capability {
     pub const GROUP_CHAT: &str = "group-chat-v1";
+    pub const CHAT_INVITES: &str = "chat-email-invites-v1";
     pub const AGENT_TASKS: &str = "agent-tasks-v1";
     pub const THREAD_FILES: &str = "agent-thread-files-v1";
     pub const THREAD_REPLIES: &str = "agent-thread-replies-v1";
@@ -108,6 +109,7 @@ mod route {
     pub const CHANNELS_COMPACT_AVAILABILITY: &str = "/v1/channels/context/compact-availability";
     pub const CHANNELS_PEOPLE_SET: &str = "/v1/channels/people/set";
     pub const CHANNELS_TYPING: &str = "/v1/channels/typing";
+    pub const CHANNELS_PEOPLE_INVITES: &str = "/v1/channels/people/invites";
 
     pub fn agent(agent_id: &str, rest: &str) -> String {
         format!("/v1/agents/{}{rest}", codebot_servers::urls::encode_uri_component(agent_id))
@@ -949,6 +951,12 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
                 return Ok(Value::Null);
             }
             remote.post(route::CHANNELS_TYPING, json!({ "channelId": channel_id, "typing": typing }), nothing)
+        }),
+        "agent:channels:invites" => checked(codebot_agent_host::channels::invites::parse, payload).and_then(|(channel_id, action)| {
+            if !remote.supports(capability::CHAT_INVITES) {
+                return Err(Failure::text(text("error.chat.serverTooOld")));
+            }
+            remote.post(route::CHANNELS_PEOPLE_INVITES, action.wire(&channel_id), object)
         }),
         "agent:channels:compact-availability" => checked(channel_inputs::parse_channel_id, payload).and_then(|channel_id| {
             if !remote.supports(capability::CHANNEL_COMPACT_AVAILABILITY) {

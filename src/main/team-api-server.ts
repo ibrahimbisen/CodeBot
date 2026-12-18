@@ -87,6 +87,7 @@ import { CACHE_EXPIRY_COMPACTION_CAPABILITY } from "@codebot/contracts/team-prot
 import { CHANNEL_COMPACT_AVAILABILITY_CAPABILITY } from "@codebot/contracts/team-protocol/channel-compact-availability-v1";
 import { CHANNEL_FOLDERS_CAPABILITY } from "@codebot/contracts/team-protocol/channel-folders-v1";
 import { CHAT_COLORS_CAPABILITY } from "@codebot/contracts/team-protocol/chat-colors-v1";
+import { CHAT_EMAIL_INVITES_CAPABILITY } from "@codebot/contracts/team-protocol/chat-email-invites-v1";
 import { CLAUDE_API_KEY_CAPABILITY } from "@codebot/contracts/team-protocol/claude-api-key-v1";
 import { CLAUDE_CHROME_CAPABILITY } from "@codebot/contracts/team-protocol/claude-chrome-v1";
 import { CLAUDE_COMPACT_WINDOW_CAPABILITY } from "@codebot/contracts/team-protocol/claude-compact-window-v1";
@@ -3203,7 +3204,7 @@ export class TeamApiServer {
           capability === PROJECT_PROVIDER_USE_CAPABILITY
         )
           return this.#options.projects !== undefined;
-        if (capability === GROUP_CHAT_CAPABILITY) return false;
+        if (capability === GROUP_CHAT_CAPABILITY || capability === CHAT_EMAIL_INVITES_CAPABILITY) return false;
         if (capability === SLASH_COMMANDS_CAPABILITY) return this.#options.slashCommands !== undefined;
         if (capability === REPLY_RULE_CAPABILITY || capability === TURN_STEP_DETAILS_CAPABILITY)
           return this.#options.replies !== undefined;

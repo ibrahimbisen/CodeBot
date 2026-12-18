@@ -8,6 +8,7 @@ import { PersonAvatar } from "./PersonAvatar";
 export interface GroupPerson {
   memberId: string;
   name: string;
+  email?: string | null | undefined;
   avatarName?: string | undefined;
   avatarUrl?: string | null | undefined;
   online?: boolean | undefined;

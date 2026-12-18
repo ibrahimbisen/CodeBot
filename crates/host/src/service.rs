@@ -1657,9 +1657,7 @@ impl HostService {
         let role_name = role_text(role);
         if let Some(api_url) = self.remote_invite_api_url().await {
             let self_hosted = invite::self_hosted_api_origin(Some(&api_url));
-            if email.is_some() && self_hosted.is_some() {
-                return Err(HostError::text("error.remote.selfHostedInviteNoEmail"));
-            }
+            let delivers_email = self_hosted.is_none();
             let mut input = Map::new();
             input.insert("role".into(), Value::String(role_name.clone()));
             if let Some(email) = &email {
@@ -1690,7 +1688,7 @@ impl HostService {
             result.insert("email".into(), email.clone().map_or(Value::Null, Value::String));
             result.insert("permanent".into(), invite.get("permanent").cloned().unwrap_or(Value::Bool(false)));
             result.insert("useCount".into(), invite.get("useCount").cloned().unwrap_or(json!(0)));
-            if let Some(email) = &email {
+            if let Some(email) = email.as_ref().filter(|_| delivers_email) {
                 let sent = account
                     .send_team_invite_email(json!({
                         "email": email,

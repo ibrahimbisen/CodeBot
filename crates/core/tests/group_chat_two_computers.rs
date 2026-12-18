@@ -42,11 +42,43 @@ impl CentralAuth for Account {
 }
 
 /// The team of the host as the app's host service gives it.
-struct Team(Mutex<Vec<Value>>);
+#[derive(Default)]
+struct Team {
+    members: Mutex<Vec<Value>>,
+    invites: Mutex<Vec<Value>>,
+    offline: std::sync::atomic::AtomicBool,
+    demoted: Mutex<Vec<String>>,
+}
 #[async_trait]
 impl HostService for Team {
     async fn team_members(&self) -> Vec<Value> {
-        self.0.lock().unwrap().clone()
+        self.members.lock().unwrap().clone()
+    }
+    async fn team_server_id(&self) -> Option<String> {
+        Some("server-1".into())
+    }
+    async fn api_online(&self) -> bool {
+        !self.offline.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn person_can_administer(&self, person_id: &str) -> bool {
+        let admin = self.members.lock().unwrap().iter().any(|member| member["id"] == person_id && matches!(member["username"].as_str(), Some("owner" | "admin")));
+        admin && !self.demoted.lock().unwrap().iter().any(|id| id == person_id)
+    }
+    async fn list_invites(&self) -> Result<Value, ServiceError> {
+        Ok(Value::Array(self.invites.lock().unwrap().clone()))
+    }
+    async fn create_invite(&self, role: &str, email: Option<&str>) -> Result<Value, ServiceError> {
+        let mut invites = self.invites.lock().unwrap();
+        let id = format!("invite-{}", uuid::Uuid::new_v4());
+        let invite = json!({ "id": id, "role": role, "email": email, "expiresAt": "2999-01-01T00:00:00.000Z", "usedAt": null, "permanent": false, "useCount": 0 });
+        invites.push(invite.clone());
+        let mut made = invite;
+        made["inviteUrl"] = json!(format!("https://account.example.test/join?invite={id}"));
+        Ok(made)
+    }
+    async fn revoke_invite(&self, invite_id: &str) -> Result<(), ServiceError> {
+        self.invites.lock().unwrap().retain(|invite| invite["id"] != invite_id);
+        Ok(())
     }
 }
 
@@ -101,6 +133,7 @@ impl Peer {
 struct World {
     _folder: tempfile::TempDir,
     host: Arc<AgentHost>,
+    team: Arc<Team>,
     registry: Registry,
     api: Arc<LoopbackTeamApi>,
     port: u16,
@@ -154,7 +187,8 @@ async fn world() -> World {
     let owner_id = ids["owner"].clone();
     let services = AppServices::not_ready();
     services.install_account(Arc::new(Account));
-    services.install_host(Arc::new(Team(Mutex::new(members))));
+    let team = Arc::new(Team { members: Mutex::new(members), ..Team::default() });
+    services.install_host(team.clone());
     let hooks = HostHooks { owner_member_id: { let owner = owner_id.clone(); Box::new(move || Some(owner.clone())) }, ..HostHooks::default() };
     let host = AgentHost::with_hooks(
         AgentHostConfig {
@@ -182,7 +216,11 @@ async fn world() -> World {
         None,
     ));
     let (routes_host, routes_registry) = (host.clone(), registry.clone());
-    api.install_routes(move |routes| routes.set_chat_agents(Arc::new(AgentRoutes::new(routes_host, routes_registry))));
+    api.install_routes(move |routes| {
+        routes.set_chat_agents(Arc::new(AgentRoutes::new(routes_host, routes_registry)));
+        routes.set_chat_invites();
+    });
+    codebot_agent_host::channels::invites::watch(&host);
     let port = api.start().await.expect("start").expect("a port");
     // The app's host (`HostApp`) sends the events of the agent service to the event sockets of the Team API.
     let listening = Arc::downgrade(&api);
@@ -197,7 +235,7 @@ async fn world() -> World {
         })
         .keep();
     let capabilities = api.served_capabilities().into_iter().collect::<Vec<_>>().join(",");
-    World { _folder: folder, host, registry, api, port, capabilities, tokens, ids, started }
+    World { _folder: folder, host, team, registry, api, port, capabilities, tokens, ids, started }
 }
 
 impl World {
@@ -511,4 +549,138 @@ async fn a_chat_made_before_sign_in_is_read_by_the_owner_on_the_phone() {
     assert_eq!(texts(&local_page), vec!["from before"]);
     assert_eq!(w.send("owner", "old", "o3", "from the phone", json!({})).await.0, 200);
     assert!(w.started.lock().unwrap().is_empty());
+}
+
+impl World {
+    async fn accept(&self, invite_id: &str, member_id: &str, email: &str) {
+        for invite in self.team.invites.lock().unwrap().iter_mut().filter(|invite| invite["id"] == invite_id) {
+            invite["usedAt"] = json!("2026-12-18T00:00:00.000Z");
+        }
+        self.arrive(member_id, email).await;
+    }
+
+    async fn arrive(&self, member_id: &str, email: &str) {
+        let mut members = self.team.members.lock().unwrap().clone();
+        match members.iter_mut().find(|member| member["id"] == member_id) {
+            Some(member) => member["email"] = json!(email),
+            None => members.push(json!({ "id": member_id, "username": email, "email": email, "disabled": false })),
+        }
+        *self.team.members.lock().unwrap() = members;
+        self.host.services().host_events().publish("presence", &json!([{}]));
+        tokio::time::sleep(SETTLE).await;
+    }
+
+    async fn people_of(&self, channel: &str) -> Vec<Value> {
+        let id = channel.to_string();
+        let channel = self.host.run(move |host| async move { codebot_agent_host::channels::store::store(&host).channel(&id).unwrap() }).await.unwrap();
+        channel["people"].as_array().cloned().unwrap_or_default()
+    }
+
+    async fn invites(&self, who: &str, body: Value) -> (u16, Value) {
+        self.call(who, "POST", "/v1/channels/people/invites", Some(body)).await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_invited_by_email_joins_the_chat_from_that_moment() {
+    let w = world().await;
+    let (owner, brother, carol, dave) = (w.ids["owner"].clone(), w.ids["brother"].clone(), w.ids["carol"].clone(), w.ids["dave"].clone());
+    let draft = json!({ "name": "Family", "title": "", "instructions": "", "members": [], "leadAgentId": null, "people": [{ "memberId": brother }], "talk": "people" });
+    w.local_command(json!({ "type": "save", "operationId": "s1", "channelId": "g1", "draft": draft })).await.expect("the chat");
+    w.send("owner", "g1", "m1", "from before", json!({})).await;
+    let invite = |email: &str, earlier: bool| json!({ "channelId": "g1", "action": "invite", "email": email, "showEarlier": earlier });
+
+    w.team.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(w.local("agent:channels:invites", invite("ann@example.test", false)).await.unwrap_err().contains("Publish this server first"));
+    assert!(w.team.invites.lock().unwrap().is_empty(), "nothing is made and nothing is published");
+    w.team.offline.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    let made = w.local("agent:channels:invites", invite(" Ann@Example.test", false)).await.expect("the invitation");
+    let first = made["invites"][0].clone();
+    assert_eq!((first["email"].as_str(), first["expired"].as_bool()), (Some("ann@example.test"), Some(false)));
+    assert!(first["inviteUrl"].as_str().unwrap().starts_with("https://account.example.test/join"));
+    {
+        let invites = w.team.invites.lock().unwrap();
+        assert_eq!((invites[0]["role"].as_str(), invites[0]["email"].as_str()), (Some("member"), Some("ann@example.test")));
+    }
+    let stored = std::fs::read_to_string(w.host.user_data().join("codebot-chat-invites-v1.json")).unwrap();
+    assert!(!stored.contains("https://"), "the link is not kept: {stored}");
+
+    assert_eq!(w.invites("brother", json!({ "channelId": "g1", "action": "list" })).await.0, 403, "a plain member does not see the address");
+    assert_eq!(w.invites("brother", invite("x@example.test", false)).await.0, 403);
+    assert_eq!(w.invites("admin", json!({ "channelId": "g1", "action": "list" })).await.0, 404, "an admin outside the chat");
+    assert_eq!(w.invites("admin", invite("x@example.test", false)).await.0, 404);
+    let (status, listed) = w.invites("owner", json!({ "channelId": "g1", "action": "list" })).await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["invites"][0]["email"], "ann@example.test");
+    assert!(listed["invites"][0].get("inviteUrl").is_none());
+
+    let again = w.local("agent:channels:invites", invite("ann@example.test", false)).await.unwrap();
+    assert_eq!(again["invites"].as_array().unwrap().len(), 1, "a new link replaces the old one");
+    let id = again["invites"][0]["inviteId"].as_str().unwrap().to_string();
+    assert_eq!(w.team.invites.lock().unwrap().len(), 1, "the old link is revoked");
+
+    w.arrive(&carol, "ann@example.test").await;
+    assert_eq!(w.people_of("g1").await.len(), 2, "a member with the address who did not use the invitation does not join");
+    w.accept(&id, &carol, "ann@example.test").await;
+    let people = w.people_of("g1").await;
+    assert_eq!(people[2]["memberId"], json!(carol));
+    assert!(people[2]["since"].is_i64(), "from the next message: {people:?}");
+    assert!(texts(&w.page("carol", "g1").await.1).is_empty(), "nothing from before");
+    w.send("owner", "g1", "m2", "welcome", json!({})).await;
+    assert_eq!(texts(&w.page("carol", "g1").await.1), vec!["welcome"]);
+    assert_eq!(w.local("agent:channels:invites", json!({ "channelId": "g1", "action": "list" })).await.unwrap(), json!({ "invites": [] }));
+
+    let revision = w.listed("owner").await.iter().find(|channel| channel["id"] == "g1").unwrap()["revision"].clone();
+    w.local("agent:channels:set-people", json!({ "channelId": "g1", "revision": revision, "people": [{ "memberId": owner }, { "memberId": brother }] })).await.expect("carol is removed");
+    w.arrive(&carol, "ann@example.test").await;
+    assert_eq!(w.people_of("g1").await.len(), 2, "a removed person does not come back");
+    assert_eq!(w.page("carol", "g1").await.0, 404);
+
+    let full = w.local("agent:channels:invites", invite("dan@example.test", true)).await.unwrap();
+    let id = full["invites"][0]["inviteId"].as_str().unwrap().to_string();
+    w.accept(&id, &dave, "dan@example.test").await;
+    assert_eq!(texts(&w.page("dave", "g1").await.1), vec!["from before", "welcome"], "Show earlier messages was picked");
+    assert!(w.local("agent:channels:invites", invite("dan@example.test", false)).await.unwrap_err().contains("already on the server"));
+    assert!(w.started.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revoked_invitation_or_an_inviter_who_lost_the_rights_adds_nobody() {
+    let w = world().await;
+    let (owner, brother, carol, dave) = (w.ids["owner"].clone(), w.ids["brother"].clone(), w.ids["carol"].clone(), w.ids["dave"].clone());
+    let plain = json!({ "name": "Agents", "title": "", "instructions": "", "members": [{ "agentId": "max" }], "leadAgentId": "max" });
+    w.local_command(json!({ "type": "save", "operationId": "s1", "channelId": "g1", "draft": plain })).await.expect("a chat of agents");
+    assert!(w.listed("brother").await.iter().any(|channel| channel["id"] == "g1"), "open to the server");
+    let invite = |email: &str| json!({ "channelId": "g1", "action": "invite", "email": email, "showEarlier": false });
+
+    let made = w.local("agent:channels:invites", invite("ann@example.test")).await.expect("the invitation");
+    assert_eq!(w.people_of("g1").await, vec![json!({ "memberId": owner, "since": "start" })], "only its people read it now");
+    assert!(!w.listed("brother").await.iter().any(|channel| channel["id"] == "g1"));
+    let id = made["invites"][0]["inviteId"].as_str().unwrap().to_string();
+    let cancelled = w.local("agent:channels:invites", json!({ "channelId": "g1", "action": "cancel", "inviteId": id })).await.unwrap();
+    assert_eq!(cancelled, json!({ "invites": [] }));
+    assert!(w.team.invites.lock().unwrap().is_empty(), "the link stopped");
+
+    let made = w.local("agent:channels:invites", invite("ann@example.test")).await.unwrap();
+    let id = made["invites"][0]["inviteId"].as_str().unwrap().to_string();
+    w.team.revoke_invite(&id).await.unwrap();
+    w.arrive(&carol, "ann@example.test").await;
+    assert_eq!(w.people_of("g1").await.len(), 1, "revoked in the server settings");
+    assert_eq!(w.local("agent:channels:invites", json!({ "channelId": "g1", "action": "list" })).await.unwrap(), json!({ "invites": [] }));
+
+    let made = w.local("agent:channels:invites", invite("old@example.test")).await.unwrap();
+    let id = made["invites"][0]["inviteId"].as_str().unwrap().to_string();
+    let file = w.host.user_data().join("codebot-chat-invites-v1.json");
+    std::fs::write(&file, std::fs::read_to_string(&file).unwrap().replace("2999-01-01", "2020-01-01")).unwrap();
+    let listed = w.local("agent:channels:invites", json!({ "channelId": "g1", "action": "list" })).await.unwrap();
+    assert_eq!((listed["invites"][0]["expired"].as_bool(), listed["invites"][0]["inviteId"].as_str()), (Some(true), Some(id.as_str())));
+    w.arrive(&brother, "old@example.test").await;
+    assert_eq!(w.people_of("g1").await.len(), 1, "an expired link adds nobody");
+
+    let made = w.local("agent:channels:invites", invite("dan@example.test")).await.unwrap();
+    let id = made["invites"].as_array().unwrap().iter().find(|invite| invite["email"] == "dan@example.test").unwrap()["inviteId"].as_str().unwrap().to_string();
+    w.team.demoted.lock().unwrap().push(owner.clone());
+    w.accept(&id, &dave, "dan@example.test").await;
+    assert_eq!(w.people_of("g1").await.len(), 1, "the person who invited is no admin any more");
 }

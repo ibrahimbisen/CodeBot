@@ -94,6 +94,10 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         store: store.clone(),
     };
     audit_chat_people(context, &crate::channels::agent::host(context), store.clone());
+    if context.local_server_child.is_none() {
+        codebot_agent_host::channels::invites::watch(&crate::channels::agent::host(context));
+        routes.set_chat_invites();
+    }
     let push = push_notifications(context);
     *push.ports.agents.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(agents));
     let _ = push.ports.session_use.set(Arc::clone(routes.session_use()));
@@ -1066,6 +1070,10 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                             codebot_agent_host::channels::people::set_typing(&host, &channel_id, &member_id, typing).map(|()| json!({}))
                         })
                         .await
+                }
+                "invites" => {
+                    let (channel_id, action) = codebot_agent_host::channels::invites::parse(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
+                    Ok(codebot_agent_host::channels::invites::act(&self.host, person, &channel_id, action).await)
                 }
                 "command" => {
                     let mut input = apply::parse_command(&payload).map_err(|error| ServiceFailure::Input(error.message))?;

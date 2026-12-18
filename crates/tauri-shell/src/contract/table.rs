@@ -113,6 +113,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "agent:channels:delete", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:channels:delete-history", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:channels:delete-message", kind: Request, scope: Some(Payload) },
+    Endpoint { channel: "agent:channels:invites", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:channels:list", kind: Request, scope: Some(Empty) },
     Endpoint { channel: "agent:channels:read", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:channels:set-image", kind: Request, scope: Some(Payload) },

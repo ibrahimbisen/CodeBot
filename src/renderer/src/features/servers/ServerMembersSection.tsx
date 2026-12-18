@@ -47,6 +47,8 @@ import { prefersReducedMotion } from "@codebot/ui/utils";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, For, onCleanup, Show, untrack } from "solid-js";
 import { desktopAnalytics } from "../../analytics";
+import type { KnownPerson } from "../people/known-people";
+import { PersonSuggestionList } from "../people/PersonSuggestionList";
 import { ServerInvitesEmpty } from "./ServerInvitesEmpty";
 import type { ServerRolesSection } from "./ServerRolesSection";
 import { serverRoleCanAdminister } from "./server-capabilities";
@@ -151,6 +153,14 @@ export function createServerMembersSection(
     const limit = memberLimit();
     return limit !== null && activeMembers().length >= limit;
   };
+  const knownPeople = (): readonly KnownPerson[] | undefined => props.knownPeople?.();
+  const memberEmails = createMemo(
+    () => new Set(activeMembers().flatMap((member) => (member.email ? [member.email.toLowerCase()] : []))),
+  );
+  const invitedEmail = () => {
+    const email = normalizeEmailAddress(panels.invite.email);
+    return email && !memberEmails().has(email) ? email : null;
+  };
   const inviteBlocked = () => membersFull();
   const trackInvite = (action: "invite_link_copied" | "invite_qr_shown") =>
     desktopAnalytics.track("team_action", {
@@ -191,7 +201,7 @@ export function createServerMembersSection(
       published() &&
       !inviteBlocked() &&
       busy() === null &&
-      (panels.invite.mode !== "email" || normalizeEmailAddress(panels.invite.email) !== null),
+      (panels.invite.mode !== "email" || invitedEmail() !== null),
   );
 
   createEffect(
@@ -251,7 +261,7 @@ export function createServerMembersSection(
   }
 
   async function createInvite(): Promise<void> {
-    const email = panels.invite.mode === "email" ? normalizeEmailAddress(panels.invite.email) : null;
+    const email = panels.invite.mode === "email" ? invitedEmail() : null;
     if (panels.invite.mode === "email" && !email) {
       setPanels((state) => {
         state.invite.emailError = t("server.invite.invalidEmail");
@@ -302,6 +312,7 @@ export function createServerMembersSection(
     setPanels((state) => {
       state.offerRemoteDesktopSetup = false;
       state.invite.result = null;
+      state.invite.email = "";
       state.invite.showQr = false;
       state.members.search = "";
       state.members.roleChange = null;
@@ -310,7 +321,6 @@ export function createServerMembersSection(
     resetInviteLink();
   }
 
-  // Invitation by email is hidden: the account service has no email delivery. The invite list starts a link.
   function startLinkInvite(): void {
     if (panels.invite.mode !== "link") inviteTabsProps.onChange("link");
     requestAnimationFrame(() =>
@@ -451,6 +461,9 @@ export function createServerMembersSection(
           actions={
             <SlidingTabs.List aria-label={t("server.invite.method")}>
               <SlidingTabs.Trigger value="link">{t("server.invite.link")}</SlidingTabs.Trigger>
+              <Show when={knownPeople()}>
+                <SlidingTabs.Trigger value="email">{t("server.invite.byEmail")}</SlidingTabs.Trigger>
+              </Show>
               <Show when={permanentSupported()}>
                 <SlidingTabs.Trigger value="perma">{t("server.invite.permaLink")}</SlidingTabs.Trigger>
               </Show>
@@ -473,6 +486,33 @@ export function createServerMembersSection(
                     onFocus={(event) => event.currentTarget.select()}
                   />
                 </SlidingTabs.Content>
+                <Show when={knownPeople()}>
+                  <SlidingTabs.Content value="email" class="server-settings-invite-mode-panel">
+                    <Input
+                      size="md"
+                      type="search"
+                      autocomplete="off"
+                      spellcheck={false}
+                      aria-label={t("people.search.label")}
+                      placeholder={t("people.search.label")}
+                      aria-invalid={panels.invite.emailError ? "true" : undefined}
+                      value={panels.invite.email}
+                      onValueChange={(email) =>
+                        setPanels((state) => {
+                          state.invite.email = email;
+                          state.invite.emailError = null;
+                          if (email) state.invite.result = null;
+                        })
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" || event.isComposing) return;
+                        event.preventDefault();
+                        if (invitedEmail() === null) return;
+                        if (canInvite()) void createInvite();
+                      }}
+                    />
+                  </SlidingTabs.Content>
+                </Show>
                 <SlidingTabs.Content value="perma" class="server-settings-invite-mode-panel">
                   <Input
                     class="server-settings-invite-link-input"
@@ -505,11 +545,7 @@ export function createServerMembersSection(
                 <SelectContent mount={host.menuMount()} />
               </Select>
               <Show
-                when={
-                  panels.invite.mode !== "email" && panels.invite.result && !panels.invite.result.email
-                    ? panels.invite.result
-                    : null
-                }
+                when={panels.invite.mode === "email" && panels.invite.email ? null : panels.invite.result}
                 fallback={
                   <Button
                     type="button"
@@ -519,25 +555,27 @@ export function createServerMembersSection(
                     disabled={!canInvite()}
                     onClick={() => void createInvite()}
                   >
-                    {panels.invite.mode === "email" ? t("server.invite.send") : t("server.invite.createLink")}
+                    {t("server.invite.createLink")}
                   </Button>
                 }
               >
                 {(result) => (
                   <div class="server-settings-invite-share">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      class="server-settings-invite-new-link"
-                      aria-label={t("server.invite.createNewLinkLabel")}
-                      title={t("server.invite.createNewLink")}
-                      loading={busy() === "invite"}
-                      disabled={!canInvite()}
-                      onClick={() => void createInvite()}
-                    >
-                      <RefreshCw />
-                      {t("server.invite.newLink")}
-                    </Button>
+                    <Show when={panels.invite.mode !== "email"}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        class="server-settings-invite-new-link"
+                        aria-label={t("server.invite.createNewLinkLabel")}
+                        title={t("server.invite.createNewLink")}
+                        loading={busy() === "invite"}
+                        disabled={!canInvite()}
+                        onClick={() => void createInvite()}
+                      >
+                        <RefreshCw />
+                        {t("server.invite.newLink")}
+                      </Button>
+                    </Show>
                     <Show when={!inviteUsed() && !inviteExpired()}>
                       <CopyButton
                         class="server-settings-invite-copy"
@@ -568,6 +606,30 @@ export function createServerMembersSection(
                 )}
               </Show>
             </div>
+            <Show when={panels.invite.mode === "email" && !inviteBlocked() ? knownPeople() : undefined}>
+              {(known) => (
+                <>
+                  <PersonSuggestionList
+                    query={panels.invite.email}
+                    known={known()}
+                    members={memberEmails()}
+                    disabled={!canInvite()}
+                    onPick={(email) =>
+                      setPanels((state) => {
+                        state.invite.email = email;
+                        state.invite.result = null;
+                      })
+                    }
+                    onInvite={() => void createInvite()}
+                  />
+                  <Show when={!panels.invite.result}>
+                    <Text variant="caption" tone="muted" class="server-settings-invite-hint">
+                      {published() ? t("server.invite.emailHint") : t("people.publish.needed")}
+                    </Text>
+                  </Show>
+                </>
+              )}
+            </Show>
             <Show when={panels.invite.mode === "perma" && !inviteBlocked()}>
               <Text variant="caption" tone="muted" class="server-settings-invite-hint">
                 {t("server.invite.permaHint")}
@@ -578,15 +640,7 @@ export function createServerMembersSection(
                 {t("server.invite.full", { count: memberLimit() ?? DEFAULT_TEAM_MEMBER_LIMIT })}
               </Text>
             </Show>
-            <Show
-              when={
-                panels.invite.showQr &&
-                !inviteUsed() &&
-                !inviteExpired() &&
-                panels.invite.mode !== "email" &&
-                panels.invite.result
-              }
-            >
+            <Show when={panels.invite.showQr && !inviteUsed() && !inviteExpired() && panels.invite.result}>
               {(result) => (
                 <div class="server-settings-invite-qr">
                   <QrCode value={result().inviteUrl} label={t("server.invite.qrLabel")} />
@@ -609,7 +663,7 @@ export function createServerMembersSection(
                         : inviteExpired()
                           ? t("server.invite.expired")
                           : result().email
-                            ? t("server.invite.sent")
+                            ? t("server.invite.emailLinkReady", { email: result().email ?? "" })
                             : t("server.invite.linkReady")}
                     </AlertTitle>
                     <AlertDescription>
@@ -617,7 +671,9 @@ export function createServerMembersSection(
                         ? t("server.invite.acceptedDescription")
                         : inviteExpired()
                           ? t("server.invite.expiredDescription")
-                          : result().email || t("server.invite.linkReadyDescription")}
+                          : result().email
+                            ? t("server.invite.emailLinkReadyDescription")
+                            : t("server.invite.linkReadyDescription")}
                     </AlertDescription>
                   </AlertContent>
                 </Alert>

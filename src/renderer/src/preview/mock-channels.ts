@@ -3,6 +3,9 @@ import type {
   AgentEvent,
   Channel,
   ChannelCommand,
+  ChannelInvite,
+  ChannelInvites,
+  ChannelInvitesInput,
   ChannelMemory,
   ChannelMessage,
   ChannelPage,
@@ -96,6 +99,7 @@ export function createMockChannels(
   const memories = new Map<string, ChannelMemory[]>();
   const routines = new Map<string, ChannelRoutine[]>();
   const routineRuns = new Map<string, ChannelRoutineRun[]>();
+  const invites = new Map<string, ChannelInvite[]>();
   const changed = (channelId: string, revision: number) => emit({ type: "channels-changed", channelId, revision });
   const requireChannel = (id: string) => {
     const channel = channels.get(id);
@@ -294,6 +298,34 @@ export function createMockChannels(
       return { channelId: channel.id, revision: channel.revision };
     },
     channelTyping: async (): Promise<void> => undefined,
+    channelInvites: async (input: ChannelInvitesInput): Promise<ChannelInvites> => {
+      const open = invites.get(input.channelId) ?? [];
+      let link: { inviteId: string; inviteUrl: string } | null = null;
+      if (input.action === "cancel") {
+        invites.set(
+          input.channelId,
+          open.filter((invite) => invite.inviteId !== input.inviteId),
+        );
+      } else if (input.action === "invite") {
+        const inviteId = crypto.randomUUID();
+        link = { inviteId, inviteUrl: `https://account.example.test/join?invite=${inviteId}` };
+        invites.set(input.channelId, [
+          ...open.filter((invite) => invite.email !== input.email),
+          {
+            inviteId,
+            email: input.email,
+            expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1_000).toISOString(),
+            expired: false,
+            showEarlier: input.showEarlier,
+          },
+        ]);
+      }
+      return {
+        invites: (invites.get(input.channelId) ?? []).map((invite) =>
+          invite.inviteId === link?.inviteId ? { ...invite, inviteUrl: link.inviteUrl } : { ...invite },
+        ),
+      };
+    },
     setChannelImage: async (input: SetChannelImageInput): Promise<Channel> => {
       const current = requireChannel(input.channelId);
       const channel = {

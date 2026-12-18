@@ -22,10 +22,12 @@ use crate::texts::text;
 pub const CAPABILITY: &str = "group-chat-v1";
 /// The capabilities these routes serve.
 pub const CAPABILITIES: &[&str] = &[CAPABILITY];
+pub const INVITES_CAPABILITY: &str = "chat-email-invites-v1";
 /// `GROUP_CHAT_ROUTES`.
 const SET_PEOPLE: &str = "/v1/channels/people/set";
 const TYPING: &str = "/v1/channels/typing";
 const PEOPLE: &str = "/v1/team/people";
+const INVITES: &str = "/v1/channels/people/invites";
 /// `GROUP_CHAT_PEOPLE_LIST_LIMIT`.
 const PEOPLE_LIST_LIMIT: usize = 1_000;
 /// `CHANNEL_PEOPLE_LIMIT`.
@@ -122,7 +124,7 @@ pub async fn route_channel_people(
     agents: Option<&Arc<dyn TeamAgentApi>>,
     view: &AgentView,
 ) -> Result<Option<RouteAnswer>, HttpError> {
-    if request.method != "POST" || ![SET_PEOPLE, TYPING, PEOPLE].contains(&request.path) {
+    if request.method != "POST" || ![SET_PEOPLE, TYPING, PEOPLE, INVITES].contains(&request.path) {
         return Ok(None);
     }
     let Some(agents) = agents.filter(|_| request.has(CAPABILITY)) else {
@@ -145,6 +147,13 @@ pub async fn route_channel_people(
         let typing = body.get("typing").and_then(Value::as_bool).ok_or_else(|| HttpError::new(400, "Provide a valid chat and typing state."))?;
         agents.channels("typing", json!({ "channelId": channel_id, "typing": typing }), &caller).await.map_err(http)?;
         return Ok(Some(RouteAnswer::Json(200, json!({}))));
+    }
+    if request.path == INVITES {
+        if !admin {
+            return Err(HttpError::new(403, text("error.chat.inviteManage")));
+        }
+        let answer = agents.channels("invites", Value::Object(body), &caller).await.map_err(http)?;
+        return Ok(Some(RouteAnswer::Json(200, answer)));
     }
     let revision = body.get("revision").and_then(Value::as_i64).filter(|revision| *revision >= 0).ok_or_else(|| HttpError::new(400, "Provide a valid chat and people list."))?;
     let people = people_field(&body)?;

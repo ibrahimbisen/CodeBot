@@ -332,9 +332,20 @@
   "create invite member"
  ],
  "in invite email": {
-  "error": "Error: An invitation from a self-hosted account service cannot be sent by email. Copy the link."
+  "ok": {
+   "id": "i9",
+   "role": "admin",
+   "expiresAt": "2027-01-15T08:00:00.000Z",
+   "usedAt": null,
+   "inviteUrl": "codebot://join?api=https%3A%2F%2Fapi.example.test%2F&server=<server>&fingerprint=<fingerprint>&invite=tok_abcdefghijklmnopqrstuvwxyz012345",
+   "email": "new@example.test",
+   "permanent": false,
+   "useCount": 0
+  }
  },
- "in invite email calls": [],
+ "in invite email calls": [
+  "create invite admin"
+ ],
  "in revoke invite": {
   "ok": null
  },

@@ -574,6 +574,24 @@
 .group-earlier strong {
   font-weight: var(--codebot-weight-medium);
 }
+.group-people-body .group-people-picker .channel-member-search {
+  height: var(--codebot-control-lg);
+  margin-inline: var(--channel-dialog-inset);
+  padding-inline: var(--codebot-space-3);
+  gap: var(--codebot-space-2);
+  border-radius: var(--codebot-radius-md);
+}
+.group-people-body .channel-member-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.group-person-note {
+  flex-shrink: 0;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+}
+.group-chat-dialog .person-publish-notice {
+  margin: var(--codebot-space-3) var(--channel-dialog-inset) 0;
+}
 .group-people-picker .channel-member-search {
   margin-bottom: var(--codebot-space-2);
 }

@@ -500,6 +500,20 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.team_members()
     }
 
+    async fn list_invites(&self) -> Result<Value, ServiceError> {
+        self.service.list_invites().await.map_err(service_error)
+    }
+
+    async fn create_invite(&self, role: &str, email: Option<&str>) -> Result<Value, ServiceError> {
+        let input = crate::rpc::parse_create_team_invite(&serde_json::json!({ "role": role, "email": email.unwrap_or_default() }))
+            .map_err(service_error)?;
+        self.service.create_invite(input.role, input.email, input.permanent).await.map_err(service_error)
+    }
+
+    async fn revoke_invite(&self, invite_id: &str) -> Result<(), ServiceError> {
+        self.service.revoke_invite(invite_id).await.map_err(service_error)
+    }
+
     async fn signal_home(&self) -> Option<String> {
         self.service.signal_home()
     }

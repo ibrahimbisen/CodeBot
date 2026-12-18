@@ -663,6 +663,26 @@ export interface ChannelTypingInput {
   typing: boolean;
 }
 
+export const CHANNEL_INVITE_LIMIT = 50;
+
+export type ChannelInvitesInput =
+  | { channelId: string; action: "list" }
+  | { channelId: string; action: "invite"; email: string; showEarlier: boolean }
+  | { channelId: string; action: "cancel"; inviteId: string };
+
+export interface ChannelInvite {
+  inviteId: string;
+  email: string;
+  expiresAt: string;
+  expired: boolean;
+  showEarlier: boolean;
+  inviteUrl?: string;
+}
+
+export interface ChannelInvites {
+  invites: ChannelInvite[];
+}
+
 export interface TeamPerson {
   memberId: string;
   name: string;
@@ -694,6 +714,35 @@ export function parseChannelTyping(value: unknown): ChannelTypingInput {
   if (!isDynamicRecord(value) || !isIdentifier(value.channelId) || typeof value.typing !== "boolean")
     throw new Error("Provide a valid chat and typing state.");
   return { channelId: value.channelId, typing: value.typing };
+}
+
+export function parseChannelInvites(value: unknown): ChannelInvitesInput {
+  const invalid = () => new Error("Provide a valid chat invitation.");
+  if (!isDynamicRecord(value) || !isIdentifier(value.channelId)) throw invalid();
+  const { channelId } = value;
+  if (value.action === "list") return { channelId, action: value.action };
+  if (value.action === "cancel" && isIdentifier(value.inviteId))
+    return { channelId, action: value.action, inviteId: value.inviteId };
+  if (value.action !== "invite" || !isBoundedString(value.email, INPUT_LIMITS.email)) throw invalid();
+  return { channelId, action: value.action, email: value.email, showEarlier: value.showEarlier === true };
+}
+
+function isChannelInvite(value: unknown): value is ChannelInvite {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.inviteId) &&
+    isBoundedString(value.email, INPUT_LIMITS.email) &&
+    isBoundedString(value.expiresAt, 64) &&
+    typeof value.expired === "boolean" &&
+    typeof value.showEarlier === "boolean" &&
+    (value.inviteUrl === undefined || isBoundedString(value.inviteUrl, 4096))
+  );
+}
+
+export function decodeChannelInvites(value: unknown): ChannelInvites {
+  if (!isDynamicRecord(value) || !Array.isArray(value.invites) || !value.invites.every(isChannelInvite))
+    throw new Error("Invalid chat invitations.");
+  return { invites: value.invites };
 }
 
 function isTeamPerson(value: unknown): value is TeamPerson {

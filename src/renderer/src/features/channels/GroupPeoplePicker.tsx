@@ -2,10 +2,26 @@ import { Checkbox, Input, Search } from "@codebot/ui";
 import { type GroupPerson, GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createStore, For, Show } from "solid-js";
+import { createMemo, createStore, For, Show } from "solid-js";
+import { type KnownPerson, personMatchRank, suggestPeople } from "../people/known-people";
 
 export function matchesPersonSearch(person: GroupPerson, search: string): boolean {
-  return person.name.toLowerCase().includes(search.trim().toLowerCase());
+  return !search.trim() || personMatchRank(search, person.name, person.email ?? null) !== null;
+}
+
+export interface PickerEmails {
+  known: readonly KnownPerson[];
+  picked: readonly string[];
+  taken: ReadonlySet<string>;
+  onToggle: (email: string, checked: boolean) => void;
+}
+
+interface PickerRow {
+  key: string;
+  person: GroupPerson;
+  email: string | null;
+  description: string | undefined;
+  note: string | undefined;
 }
 
 interface GroupPeoplePickerProps {
@@ -13,6 +29,7 @@ interface GroupPeoplePickerProps {
   selected: readonly string[];
   onToggle: (memberId: string, checked: boolean) => void;
   idPrefix: string;
+  emails?: PickerEmails | undefined;
   empty?: JSX.Element;
   noMatch?: string | undefined;
 }
@@ -20,46 +37,122 @@ interface GroupPeoplePickerProps {
 export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
   const { t } = useText();
   const [view, setView] = createStore({ search: "" });
-  const filtered = () => props.people.filter((person) => matchesPersonSearch(person, view.search));
+  let input: HTMLInputElement | undefined;
+  const typed = () => view.search.trim();
+  const searchLabel = () => (props.emails ? t("people.search.label") : t("channel.group.create.searchPeople"));
+  const emailRow = (email: string, known: KnownPerson | undefined): PickerRow => ({
+    key: `email:${email}`,
+    person: { memberId: email, name: known?.name ?? email, avatarUrl: known?.avatarUrl },
+    email,
+    description: known?.name ? email : undefined,
+    note: t("people.search.getsInvite"),
+  });
+  const rows = createMemo((): PickerRow[] => {
+    const members = props.people
+      .filter((person) => matchesPersonSearch(person, view.search))
+      .map((person) => ({
+        key: `member:${person.memberId}`,
+        person,
+        email: null,
+        description: person.email ?? undefined,
+        note: undefined,
+      }));
+    const emails = props.emails;
+    if (!emails) return members;
+    const find = (email: string) => emails.known.find((person) => person.email === email);
+    if (!typed()) return [...emails.picked.map((email) => emailRow(email, find(email))), ...members];
+    const taken = new Set([...emails.taken, ...props.people.flatMap((person) => person.email?.toLowerCase() ?? [])]);
+    const found = suggestPeople({ query: view.search, known: emails.known, taken });
+    const invite = found.invite;
+    return [
+      ...members,
+      ...found.known.map((person) => emailRow(person.email, person)),
+      ...(invite
+        ? [
+            {
+              ...emailRow(invite, undefined),
+              person: { memberId: invite, name: t("people.search.invite", { email: invite }), avatarName: invite },
+              note: undefined,
+            },
+          ]
+        : []),
+    ];
+  });
+  const isPicked = (row: PickerRow) =>
+    row.email === null ? props.selected.includes(row.person.memberId) : props.emails?.picked.includes(row.email);
+  const toggle = (row: PickerRow, checked: boolean) => {
+    if (row.email === null) props.onToggle(row.person.memberId, checked);
+    else props.emails?.onToggle(row.email, checked);
+    if (!checked || !props.emails || !typed()) return;
+    setView((state) => {
+      state.search = "";
+    });
+    input?.focus();
+  };
+  const noMatch = () => {
+    if (props.noMatch) return props.noMatch;
+    if (!props.emails) return t("channel.group.create.noMatches");
+    if (props.emails.taken.has(typed().toLowerCase())) return t("people.search.alreadyIn");
+    return t("people.search.none");
+  };
   return (
     <div class="group-people-picker">
-      <Show when={props.people.length > 0} fallback={props.empty}>
-        <Show when={props.people.length > 6}>
+      <Show when={props.people.length > 0 || props.emails} fallback={props.empty}>
+        <Show when={props.people.length > 6 || props.emails}>
           <label class="search-field channel-member-search">
-            <span class="sr-only">{t("channel.group.create.searchPeople")}</span>
+            <span class="sr-only">{searchLabel()}</span>
             <Search class="channel-search-icon" aria-hidden="true" />
             <Input
+              ref={(element) => (input = element)}
               type="search"
-              aria-label={t("channel.group.create.searchPeople")}
-              placeholder={t("channel.group.create.searchPeople")}
+              autocomplete="off"
+              spellcheck={false}
+              aria-label={searchLabel()}
+              placeholder={searchLabel()}
               value={view.search}
               onValueChange={(search) =>
                 setView((state) => {
                   state.search = search;
                 })
               }
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.isComposing || !props.emails) return;
+                event.preventDefault();
+                const first = typed() ? rows()[0] : undefined;
+                if (first) toggle(first, true);
+              }}
             />
           </label>
         </Show>
         <div class="group-people-list">
-          <For each={filtered()}>
-            {(person) => (
-              <label class="channel-picker-entry" for={`${props.idPrefix}-${person.memberId}`}>
-                <GroupPersonRow
-                  person={person}
-                  leading={
-                    <Checkbox
-                      id={`${props.idPrefix}-${person.memberId}`}
-                      checked={props.selected.includes(person.memberId)}
-                      onChange={(event) => props.onToggle(person.memberId, event.currentTarget.checked)}
-                    />
-                  }
-                />
-              </label>
-            )}
+          <For each={rows()} keyed={(row) => row.key}>
+            {(row) => {
+              const id = () => `${props.idPrefix}-${row().person.memberId}`;
+              return (
+                <label class="channel-picker-entry" for={id()}>
+                  <GroupPersonRow
+                    person={row().person}
+                    description={row().description}
+                    leading={
+                      <Checkbox
+                        id={id()}
+                        checked={isPicked(row()) === true}
+                        onChange={(event) => toggle(row(), event.currentTarget.checked)}
+                      />
+                    }
+                    actions={<Show when={row().note}>{(note) => <span class="group-person-note">{note()}</span>}</Show>}
+                  />
+                </label>
+              );
+            }}
           </For>
-          <Show when={filtered().length === 0}>
-            <p class="channel-picker-empty">{props.noMatch ?? t("channel.group.create.noMatches")}</p>
+          <Show when={rows().length === 0 && (typed() || !props.emails)}>
+            <p class="channel-picker-empty" role="status">
+              {noMatch()}
+            </p>
+          </Show>
+          <Show when={rows().length === 0 && !typed() && props.emails}>
+            <p class="channel-picker-empty">{t("people.search.start")}</p>
           </Show>
         </div>
       </Show>

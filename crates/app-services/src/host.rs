@@ -117,6 +117,18 @@ pub trait HostService: Send + Sync {
         Vec::new()
     }
 
+    async fn list_invites(&self) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
+    async fn create_invite(&self, role: &str, email: Option<&str>) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
+    async fn revoke_invite(&self, invite_id: &str) -> Result<(), ServiceError> {
+        not_ready()
+    }
+
     /// `getStatus().apiOnline`. Not ready: false.
     async fn api_online(&self) -> bool {
         false

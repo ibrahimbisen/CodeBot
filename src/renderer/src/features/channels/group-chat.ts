@@ -26,16 +26,22 @@ export interface GroupChatDraftInput {
   people: readonly GroupPerson[];
   agentIds: readonly string[];
   agentNames: readonly string[];
+  invitedNames?: readonly string[];
 }
 
 export function groupChatDraft(input: GroupChatDraftInput): ChannelDraft {
-  const people: ChannelPerson[] = input.people
+  const invited = input.invitedNames ?? [];
+  const picked: ChannelPerson[] = input.people
     .filter((person) => person.memberId !== input.selfMemberId)
     .map((person) => ({ memberId: person.memberId, since: "start" as const }));
-  const picked = [...input.people.map((person) => person.name), ...input.agentNames];
+  const people =
+    picked.length === 0 && invited.length > 0 && input.selfMemberId
+      ? [{ memberId: input.selfMemberId, since: "start" as const }]
+      : picked;
+  const names = [...input.people.map((person) => person.name), ...invited, ...input.agentNames];
   const agents = [...new Set(input.agentIds)];
   return {
-    name: groupChatName(input.name, picked),
+    name: groupChatName(input.name, names),
     title: "",
     instructions: "",
     members: agents.map((agentId) => ({ agentId })),
@@ -44,8 +50,8 @@ export function groupChatDraft(input: GroupChatDraftInput): ChannelDraft {
   };
 }
 
-export function canCreateGroupChat(input: { people: number; agents: number }): boolean {
-  return input.people + input.agents > 0;
+export function canCreateGroupChat(input: { people: number; agents: number; invited?: number }): boolean {
+  return input.people + input.agents + (input.invited ?? 0) > 0;
 }
 
 export function mentionedMemberIds(text: string, people: readonly GroupPerson[]): string[] {

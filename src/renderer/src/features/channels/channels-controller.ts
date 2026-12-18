@@ -26,6 +26,7 @@ function takeOlderWindow(target: ChannelPage, source: ChannelPage): void {
 }
 
 import type { ChannelFoldersMode } from "./channel-folders-port";
+import { createChannelInvites } from "./channel-invites";
 import type { ChannelsPort } from "./channels-port";
 import type { GroupChatEvent } from "./group-chat-port";
 
@@ -64,6 +65,7 @@ export interface ChannelsEnvironment {
   contextActionsSupported: () => boolean;
   foldersMode: () => ChannelFoldersMode | null;
   groupChatSupported?: () => boolean;
+  emailInvitesSupported?: () => boolean;
   selfMemberId?: () => string | null;
   canManagePeople?: () => boolean;
   beforeOpen: () => void;
@@ -522,6 +524,12 @@ export function createChannelsController(env: ChannelsEnvironment) {
       state.page.messages = state.page.messages.filter((message) => message.id !== messageId);
     });
   }
+  const canManagePeople = () => groupChat() !== undefined && (env.canManagePeople?.() ?? false);
+  const invites = createChannelInvites({
+    api: () => (canManagePeople() && env.emailInvitesSupported?.() ? groupChat() : undefined),
+    current: () => !disposed,
+    scopeKey: env.scopeKey,
+  });
   async function loadPeople(): Promise<void> {
     const api = groupChat();
     if (!api || state.peopleState === "loading") return;
@@ -570,6 +578,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
       return;
     }
     void loadPeople();
+    invites.changed(event.channelId);
     void (event.channelId === state.selectedId ? refresh(undefined, true) : refresh(undefined, false));
   }
   createEffect(
@@ -683,7 +692,8 @@ export function createChannelsController(env: ChannelsEnvironment) {
       return channelCompactAvailability ? (await channelCompactAvailability(channelId)).available : true;
     },
     groupChatSupported: () => groupChat() !== undefined,
-    canManagePeople: () => groupChat() !== undefined && (env.canManagePeople?.() ?? false),
+    canManagePeople,
+    invites,
     selfMemberId: () => env.selfMemberId?.() ?? null,
     people: () => state.people,
     loadPeople,

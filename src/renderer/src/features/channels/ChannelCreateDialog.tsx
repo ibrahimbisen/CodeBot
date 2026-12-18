@@ -18,6 +18,8 @@ import { ChannelMemberRow } from "@codebot/ui/features/channels/ChannelMemberRow
 import type { GroupPerson } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
 import { createStore, For, Show, snapshot } from "solid-js";
+import { PublishNotice, useServerPublished } from "../people/PublishNotice";
+import { useKnownPeople } from "../people/use-known-people";
 import { useServerSettings } from "../servers/server-settings";
 import { useServers } from "../servers/servers-context";
 import { usePresence } from "../team/team-context";
@@ -31,15 +33,14 @@ export function useServerPeople(): () => GroupPerson[] {
   const { teamPresence } = usePresence();
   return () => {
     const self = channels.selfMemberId();
-    const online = new Set(
-      teamPresence()
-        .members.filter((member) => member.online)
-        .map((member) => member.id),
-    );
+    const members = new Map(teamPresence().members.map((member) => [member.id, member]));
     return channels
       .people()
       .filter((person) => person.memberId !== self)
-      .map((person) => ({ ...person, online: online.has(person.memberId) }));
+      .map((person) => {
+        const member = members.get(person.memberId);
+        return { ...person, online: member?.online === true, email: member?.email ?? null };
+      });
   };
 }
 
@@ -52,14 +53,23 @@ export function ChannelCreateDialog() {
   const people = useServerPeople();
   const peopleShown = () => channels.groupChatSupported();
   const agentList = channels.agents;
-  const [picked, setPicked] = createStore<{ people: string[]; agents: string[]; name: string; search: string }>({
+  const known = useKnownPeople();
+  const published = useServerPublished();
+  const [picked, setPicked] = createStore<{
+    people: string[];
+    emails: string[];
+    agents: string[];
+    name: string;
+    search: string;
+  }>({
     people: [],
+    emails: [],
     agents: [],
     name: "",
     search: "",
   });
   const filteredAgents = () => agentList().filter((agent) => matchesAgentSearch(agent, picked.search));
-  const toggle = (key: "people" | "agents", id: string, checked: boolean) =>
+  const toggle = (key: "people" | "emails" | "agents", id: string, checked: boolean) =>
     setPicked((state) => {
       state[key] = checked
         ? [...state[key].filter((item) => item !== id), id]
@@ -74,8 +84,27 @@ export function ChannelCreateDialog() {
       agentNames: agentList()
         .filter((agent) => picked.agents.includes(agent.id))
         .map((agent) => agent.name),
+      invitedNames: picked.emails.map(
+        (email) => known().find((person) => person.email === email)?.name ?? email.split("@")[0] ?? email,
+      ),
     });
-  const ready = () => canCreateGroupChat({ people: picked.people.length, agents: picked.agents.length });
+  const ready = () =>
+    (picked.emails.length === 0 || published()) &&
+    canCreateGroupChat({
+      people: picked.people.length,
+      agents: picked.agents.length,
+      invited: picked.emails.length,
+    });
+  async function create(): Promise<void> {
+    const emails = [...picked.emails];
+    const saved = await channels.command({
+      type: "save",
+      operationId: crypto.randomUUID(),
+      channelId,
+      draft: snapshot(draft()),
+    });
+    if (saved && emails.length > 0) await channels.invites.addToNewChat(channelId, emails);
+  }
   const invite = () => {
     channels.closeEditor();
     openServerSettings(activeServerId(), null, "members");
@@ -100,13 +129,7 @@ export function ChannelCreateDialog() {
               class="channel-create-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!ready()) return;
-                void channels.command({
-                  type: "save",
-                  operationId: crypto.randomUUID(),
-                  channelId,
-                  draft: snapshot(draft()),
-                });
+                if (ready() && !channels.state.pending) void create();
               }}
             >
               <Show when={channels.state.error}>
@@ -144,6 +167,16 @@ export function ChannelCreateDialog() {
                       selected={picked.people}
                       idPrefix="group-person"
                       onToggle={(id, checked) => toggle("people", id, checked)}
+                      emails={
+                        channels.invites.supported()
+                          ? {
+                              known: known(),
+                              picked: picked.emails,
+                              taken: new Set(),
+                              onToggle: (email, checked) => toggle("emails", email, checked),
+                            }
+                          : undefined
+                      }
                       empty={
                         <Show
                           when={channels.state.peopleState !== "loading" && channels.state.peopleState !== "idle"}
@@ -166,6 +199,9 @@ export function ChannelCreateDialog() {
                         </Show>
                       }
                     />
+                    <Show when={picked.emails.length > 0}>
+                      <PublishNotice />
+                    </Show>
                   </fieldset>
                 </Show>
                 <fieldset class="channel-picker">
@@ -224,8 +260,12 @@ export function ChannelCreateDialog() {
               <footer class="channel-editor-footer">
                 <span class="group-chat-hint" role="status">
                   {ready()
-                    ? t("channel.group.create.selected", { count: picked.people.length + picked.agents.length })
-                    : t("channel.group.create.needOne")}
+                    ? t("channel.group.create.selected", {
+                        count: picked.people.length + picked.emails.length + picked.agents.length,
+                      })
+                    : picked.emails.length > 0
+                      ? t("people.publish.needed")
+                      : t("channel.group.create.needOne")}
                 </span>
                 <Button type="submit" disabled={channels.state.pending || !ready()}>
                   {t("channel.group.createAction")}

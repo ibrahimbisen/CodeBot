@@ -286,6 +286,8 @@ import type {
 import type {
   Channel,
   ChannelCommand,
+  ChannelInvites,
+  ChannelInvitesInput,
   ChannelPage,
   ChannelReadInput,
   ChannelSummary,
@@ -1752,6 +1754,7 @@ export const IPC_ENDPOINTS = {
       "agent:channels:set-people",
     ),
     channelTyping: scopedRequest<ChannelTypingInput, void>()("agent:channels:typing"),
+    channelInvites: scopedRequest<ChannelInvitesInput, ChannelInvites>()("agent:channels:invites"),
     clearChannelContext: scopedRequest<string, void>()("agent:channels:clear-context"),
     deleteChannelHistory: scopedRequest<string, void>()("agent:channels:delete-history"),
     compactChannelContext: scopedRequest<string, void>()("agent:channels:compact-context"),

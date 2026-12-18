@@ -626,9 +626,7 @@ impl Inner {
         let control_plane_url = self.control_plane_url().await?;
         let self_hosted = crate::invite::self_hosted_api_origin(Some(&control_plane_url));
         let email = input.get("email").and_then(Value::as_str).filter(|email| !email.is_empty());
-        if email.is_some() && self_hosted.is_some() {
-            return Err(Failure::text("error.remote.selfHostedInviteNoEmail"));
-        }
+        let delivers_email = self_hosted.is_none();
         let role = field(input, "role");
         let account = self.config.services.account();
         let invite = account.create_remote_invite(server_id, input.clone()).await?;
@@ -644,7 +642,7 @@ impl Inner {
             self_hosted_api_origin: self_hosted,
         };
         let invite_url = crate::invite::create_invite_url(&payload, &options).map_err(Failure::plain)?;
-        if let Some(email) = email {
+        if let Some(email) = email.filter(|_| delivers_email) {
             let message = json!({ "email": email, "serverName": server.name(), "inviteUrl": invite_url, "role": role });
             if let Err(error) = account.send_team_invite_email(message).await {
                 let _ = account.revoke_remote_invite(&invite_id).await;
