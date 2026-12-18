@@ -369,6 +369,9 @@ impl codebot_app_services::host::HostService for Adapter {
     fn sharing_can_write(&self, member_id: &str, agent_id: &str, chat: SharedChat<'_>) -> bool {
         self.0.sharing_can_write(member_id, agent_id, chat)
     }
+    fn sharing_ready(&self) -> bool {
+        self.0.sharing_ready()
+    }
     fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
         self.0.sharing_limited_members(agent_id)
     }

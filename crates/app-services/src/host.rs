@@ -100,6 +100,11 @@ pub trait HostService: Send + Sync {
         true
     }
 
+    /// False while the project list of the app is not known: no member may be judged yet, so the access end does nothing.
+    fn sharing_ready(&self) -> bool {
+        true
+    }
+
     /// `limitedMembers(agentId)`: the plain members whose scope on the agent is `scoped`. Without a share store: none.
     fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
         Vec::new()

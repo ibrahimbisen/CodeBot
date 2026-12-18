@@ -134,6 +134,8 @@ type Listener = Box<dyn Fn(&ShareEvent) + Send + Sync>;
 struct Cache {
     projects: Option<Arc<Vec<Value>>>,
     index: Option<Arc<ProjectIndex>>,
+    /// The ticket of the list that the index was made from.
+    ticket: u64,
 }
 
 pub struct ProjectSharing {
@@ -144,6 +146,8 @@ pub struct ProjectSharing {
     backend: Arc<dyn ProjectSharingBackend>,
     cache: RwLock<Cache>,
     listeners: Mutex<Vec<Listener>>,
+    issued: std::sync::atomic::AtomicU64,
+    index_ready: tokio::sync::Notify,
 }
 
 fn str_of<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
@@ -181,7 +185,7 @@ impl ProjectSharing {
         team: SharedTeamStore,
         backend: Arc<dyn ProjectSharingBackend>,
     ) -> Arc<Self> {
-        let this = Arc::new(Self { store, access, audit, team, backend, cache: RwLock::default(), listeners: Mutex::default() });
+        let this = Arc::new(Self { store, access, audit, team, backend, cache: RwLock::default(), listeners: Mutex::default(), issued: Default::default(), index_ready: Default::default() });
         let weak = Arc::downgrade(&this);
         this.store.subscribe(Box::new(move |_, project_id| {
             if let (Some(this), Some(project_id)) = (weak.upgrade(), project_id) {
@@ -208,8 +212,15 @@ impl ProjectSharing {
 
     // ----------------------------------------------------------------------------------------------- the index
 
-    /// The complete project list of the app (the index is built from it). Call it at each project change.
-    pub fn set_projects(&self, projects: &[Value]) {
+    /// The number of a project list that is about to be read. Take it before the read: an older list never replaces a
+    /// newer one.
+    pub fn list_ticket(&self) -> u64 {
+        self.issued.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    /// The complete project list of the app (the index is built from it), read after `ticket` was taken. A list with a
+    /// lower number than the one in use is dropped (`false`).
+    pub fn set_projects_at(&self, ticket: u64, projects: &[Value]) -> bool {
         let index = ProjectIndex::new(projects.iter().filter_map(|project| {
             Some((
                 str_of(project, "id")?.to_owned(),
@@ -218,9 +229,36 @@ impl ProjectSharing {
                 strings(project, "agentIds"),
             ))
         }));
-        let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
-        cache.projects = Some(Arc::new(projects.to_vec()));
-        cache.index = Some(Arc::new(index));
+        {
+            let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
+            if ticket <= cache.ticket {
+                return false;
+            }
+            cache.ticket = ticket;
+            cache.projects = Some(Arc::new(projects.to_vec()));
+            cache.index = Some(Arc::new(index));
+        }
+        self.index_ready.notify_waiters();
+        true
+    }
+
+    /// A project list that was read just now.
+    pub fn set_projects(&self, projects: &[Value]) {
+        let ticket = self.list_ticket();
+        self.set_projects_at(ticket, projects);
+    }
+
+    /// Waits until the app told its project list, at most `limit`.
+    pub async fn wait_for_index(&self, limit: std::time::Duration) {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let ready = self.index_ready.notified();
+            tokio::pin!(ready);
+            ready.as_mut().enable();
+            if self.has_index() || tokio::time::timeout_at(deadline, ready).await.is_err() {
+                return;
+            }
+        }
     }
 
     /// True once the app told its project list: before that the host has no project index (row 3 of the rule table).

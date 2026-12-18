@@ -1918,6 +1918,11 @@ impl HostService {
             && self.sharing_can_read(member_id, agent_id, chat)
     }
 
+    /// True when no share store is set, or when the share store knows the project list of the app.
+    pub fn sharing_ready(&self) -> bool {
+        self.ports.api.project_sharing().is_none_or(|sharing| sharing.has_index())
+    }
+
     /// `limitedMembers(agentId)`.
     pub fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
         match self.ports.api.project_sharing() {

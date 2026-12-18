@@ -81,9 +81,10 @@ pub fn install(
                 let sharing = Arc::clone(&sharing);
                 let changed = Arc::clone(&changed);
                 let ended = Arc::clone(&access_end_for_projects);
+                let ticket = sharing.list_ticket();
                 tokio::spawn(async move {
                     if let Ok(Value::Array(list)) = relist.answer_as("projects:list", &Value::Null, None, None).await {
-                        follow_project_list(&sharing, &changed, &ended, &list);
+                        follow_project_list_at(&sharing, ticket, &changed, &ended, &list);
                     }
                 });
             }
@@ -102,15 +103,28 @@ pub fn install(
     let startup = Arc::clone(&sharing);
     let startup_end = Arc::clone(&access_end);
     tokio::spawn(async move {
-        match listing.answer_as("projects:list", &Value::Null, None, None).await {
-            Ok(Value::Array(projects)) => {
-                startup.set_projects(&projects);
-                codebot_host::api_routes::projects::remember_owners(&projects);
-                startup.prune().await;
-                startup_end();
+        let mut wait = LIST_RETRY_FIRST;
+        let mut tries = 0u32;
+        loop {
+            let ticket = startup.list_ticket();
+            match listing.answer_as("projects:list", &Value::Null, None, None).await {
+                Ok(Value::Array(projects)) => {
+                    startup.set_projects_at(ticket, &projects);
+                    codebot_host::api_routes::projects::remember_owners(&projects);
+                    startup.prune().await;
+                    startup_end();
+                    break;
+                }
+                Ok(_) => break,
+                Err(_) => {
+                    tries += 1;
+                    if tries == 1 || tries % 10 == 0 {
+                        tracing::warn!(tries, "the project list did not load; it is tried again");
+                    }
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(LIST_RETRY_LAST);
+                }
             }
-            Ok(_) => {}
-            Err(failure) => tracing::warn!(message = %failure.message, "the project owners did not load"),
         }
     });
     routes.set_app(Arc::new(AppCalls { context: context.clone(), projects }));
@@ -175,6 +189,10 @@ pub fn connect_access_end(
     access_end
 }
 
+/// The wait before the first new try of a project list that failed, and the longest wait.
+const LIST_RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+const LIST_RETRY_LAST: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The project list changed: the index of the sharing rule follows it, the clients learn it, and the access end runs.
 pub fn follow_project_list(
     sharing: &codebot_host::api_routes::project_sharing::ProjectSharing,
@@ -182,9 +200,21 @@ pub fn follow_project_list(
     ended: &Arc<dyn Fn() + Send + Sync>,
     list: &[Value],
 ) {
-    sharing.set_projects(list);
-    changed();
-    ended();
+    follow_project_list_at(sharing, sharing.list_ticket(), changed, ended, list);
+}
+
+/// As `follow_project_list`, for a list that was read after `ticket` was taken. An older list changes nothing.
+pub fn follow_project_list_at(
+    sharing: &codebot_host::api_routes::project_sharing::ProjectSharing,
+    ticket: u64,
+    changed: &Arc<dyn Fn() + Send + Sync>,
+    ended: &Arc<dyn Fn() + Send + Sync>,
+    list: &[Value],
+) {
+    if sharing.set_projects_at(ticket, list) {
+        changed();
+        ended();
+    }
 }
 
 /// The agent routes of the Team API over an agent host with its channels.

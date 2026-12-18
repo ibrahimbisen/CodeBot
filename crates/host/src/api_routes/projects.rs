@@ -186,10 +186,11 @@ impl Projects<'_> {
 
     /// `projects.list()`.
     async fn list(&self) -> Result<Vec<Value>, HttpError> {
+        let ticket = self.sharing.map(|sharing| sharing.list_ticket());
         let projects = self.call("projects:list", Value::Null).await?.as_array().cloned().unwrap_or_default();
         remember_owners(&projects);
-        if let Some(sharing) = self.sharing {
-            sharing.set_projects(&projects);
+        if let (Some(sharing), Some(ticket)) = (self.sharing, ticket) {
+            sharing.set_projects_at(ticket, &projects);
         }
         Ok(projects)
     }
@@ -585,11 +586,12 @@ pub async fn route_explorer(
     let input = request.body()?.get("input").cloned().unwrap_or(Value::Null);
     if !can_administer_server(Some(request.member.role)) {
         let agent_id = scope_agent_id(channel, &input);
+        let ticket = routes.project_sharing().map(|sharing| sharing.list_ticket());
         let projects = app.call("projects:list", Value::Null).await.map_err(failed)?;
         let allowed = match (routes.project_sharing(), agent_id) {
             (Some(sharing), Some(agent_id)) => {
-                if let Some(list) = projects.as_array() {
-                    sharing.set_projects(list);
+                if let (Some(list), Some(ticket)) = (projects.as_array(), ticket) {
+                    sharing.set_projects_at(ticket, list);
                 }
                 let need = if EXPLORER_WRITE_CHANNELS.contains(&channel) { ProjectLevel::Manage } else { ProjectLevel::View };
                 sharing.can_on_agent_project(&Actor::of(request.member), agent_id, need, request.has(SHARING_CAPABILITY))

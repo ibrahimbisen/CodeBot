@@ -69,6 +69,9 @@ pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
     crate::startup::ready(host).await;
     let service = host.services().host();
     let mut total = Outcome::default();
+    if !service.sharing_ready() {
+        return total;
+    }
     let mut tried: HashSet<String> = HashSet::new();
     for _ in 0..ROUNDS {
         let rows = host.mailbox().with(|mailbox| mailbox.access_end_deliveries());
