@@ -388,3 +388,95 @@ async fn the_audience_is_never_written_to_the_stored_mailbox_file() {
         .with(|mailbox| json!({ "messages": mailbox.state().messages, "deliveries": mailbox.state().deliveries }).to_string());
     assert!(!stored.contains("audienceIds") && !stored.contains(BEN), "{stored}");
 }
+
+async fn put_page_in_thread(world: &World, task: &str) {
+    world.host.store().unwrap().ensure_thread_id(&world.agent).unwrap();
+    let record = world
+        .host
+        .run({
+            let (agent, task) = (world.agent.clone(), task.to_string());
+            move |host| async move { tasks::require(&host, &agent, &task) }
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let file = world._folder.path().join("page.html");
+    std::fs::write(&file, "<p>Secret page</p>").unwrap();
+    let staged = world
+        .host
+        .mailbox()
+        .stage_generated_file(
+            codebot_agent_host::mailbox::files::GeneratedInput {
+                source_path: Some(file.display().to_string()),
+                name: Some("page.html".into()),
+                mime_type: Some("text/html".into()),
+                owner_agent_id: Some(world.agent.clone()),
+                owner_thread_id: Some(Some(record.thread_id.clone())),
+                ..Default::default()
+            },
+            codebot_agent_host::mailbox::Io::Spawn,
+        )
+        .await
+        .unwrap();
+    let staged_id = staged["id"].as_str().unwrap().to_string();
+    let (agent, thread) = (world.agent.clone(), record.thread_id.clone());
+    world
+        .host
+        .run(move |host| async move {
+            let mut chat = host
+                .conversation()
+                .with(&host, |runtime| -> Result<Value, String> {
+                    runtime.register_task_thread(&agent, &thread)?;
+                    runtime.ensure_snapshot(&agent, Some(&thread))
+                })
+                .unwrap()
+                .unwrap();
+            let page = json!({
+                "id": "page-1", "author": "assistant", "source": "assistant", "text": "Secret page",
+                "status": "completed", "itemType": "visual-reply:page", "attachments": [staged],
+                "createdAt": "2026-01-01T00:00:00.000Z",
+            });
+            chat["messages"].as_array_mut().unwrap().push(page);
+            let stored = host
+                .mailbox()
+                .with(|mailbox| mailbox.persist_generated_attachments_with_conversation(&chat, "attachment.test", &json!({}), &[staged_id]))
+                .unwrap();
+            chat["revision"] = stored.get("revision").cloned().unwrap_or(Value::Null);
+            let thread = thread.clone();
+            host.conversation()
+                .with(&host, |runtime| {
+                    runtime.edit_snapshot(&codebot_runtime::conversation_runtime::Target::Execution(thread), |live| *live = chat.clone())
+                })
+                .unwrap();
+        })
+        .await
+        .unwrap();
+}
+
+fn stored_files(world: &World) -> usize {
+    world.host.mailbox().with(|mailbox| mailbox.state().generated_attachments.len())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pages_of_a_thread_are_copied_into_the_main_chat_when_every_reader_reads_the_thread() {
+    let world = world().await;
+    limit(&world, &[(BEN, &["main"])]);
+    let task = started_task(&world, "c1", &[BEN], &[BEN]).await;
+    world.rules.0.lock().unwrap().readable.get_mut(BEN).unwrap().push(task.clone());
+    put_page_in_thread(&world, &task).await;
+    let before = stored_files(&world);
+    finish(&world, &task).await;
+    assert_eq!(stored_files(&world), before + 1, "the page is copied into the main chat");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pages_of_a_withheld_thread_are_not_copied_into_the_main_chat() {
+    let world = world().await;
+    limit(&world, &[(BEN, &["main"])]);
+    let task = started_task(&world, "c1", &[], &[]).await;
+    put_page_in_thread(&world, &task).await;
+    let before = stored_files(&world);
+    finish(&world, &task).await;
+    assert_eq!(stored_files(&world), before, "no copy of the page is made");
+    assert_eq!(report_of(&world, &task).expect("the report")["text"], json!(REPORT_WITHHELD));
+}

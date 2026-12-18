@@ -172,11 +172,7 @@ pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
 
 pub const CODEBOT_NO_CHAT_CONTENT_MORE: &[&str] = &["dev_server_restart", "project_scripts"];
 
-pub const BROWSER_TODAY: &[&str] = &[
-    "open",
-    "list_tabs",
-    "status",
-    "snapshot",
+pub const BROWSER_CLOSED: &[&str] = &[
     "submit_secret",
     "list_logins",
     "list_vault_items",
@@ -184,6 +180,13 @@ pub const BROWSER_TODAY: &[&str] = &[
     "request_vault_item",
     "delete_vault_item",
     "fill_card",
+];
+
+pub const BROWSER_TODAY: &[&str] = &[
+    "open",
+    "list_tabs",
+    "status",
+    "snapshot",
     "request_takeover",
     "navigate",
     "click",
@@ -211,7 +214,13 @@ pub const BROWSER_TODAY: &[&str] = &[
 /// The decision for one tool, `None` when nobody decided it.
 pub fn decision(namespace: &str, tool: &str) -> Option<Decision> {
     match namespace {
-        "codebot_browser" => BROWSER_TODAY.contains(&tool).then_some(Decision::Today),
+        "codebot_browser" => {
+            if BROWSER_CLOSED.contains(&tool) {
+                Some(Decision::Closed)
+            } else {
+                BROWSER_TODAY.contains(&tool).then_some(Decision::Today)
+            }
+        }
         "codebot" => {
             if CODEBOT_AUDIENCE.contains(&tool) {
                 Some(Decision::Audience)

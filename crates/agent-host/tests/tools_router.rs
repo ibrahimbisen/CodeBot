@@ -1051,6 +1051,10 @@ mod sharing {
     }
 
     fn call(env: &ShareEnv, thread: &str, turn: &str, tool: &str, arguments: Value) -> Value {
+        call_in("codebot", env, thread, turn, tool, arguments)
+    }
+
+    fn call_in(namespace: &str, env: &ShareEnv, thread: &str, turn: &str, tool: &str, arguments: Value) -> Value {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
         let client = FakeClient { state: json!({}), responses: RefCell::default() };
         let router = RouterState::default();
@@ -1059,7 +1063,7 @@ mod sharing {
             ServerRequest {
                 method: "item/tool/call".to_string(),
                 id: RequestId::Num(1),
-                params: json!({ "threadId": thread, "turnId": turn, "callId": "c1", "namespace": "codebot", "tool": tool, "arguments": arguments }),
+                params: json!({ "threadId": thread, "turnId": turn, "callId": "c1", "namespace": namespace, "tool": tool, "arguments": arguments }),
                 detach_after_ms: None,
                 subagent: false,
                 answer_before_ms: None,
@@ -1281,6 +1285,23 @@ mod sharing {
     }
 
     #[test]
+    fn the_saved_sign_in_tools_of_the_browser_are_refused_in_a_limited_turn() {
+        for tool in share::BROWSER_CLOSED {
+            let limited = ShareEnv::new();
+            limited.user_turn("turn", "m1", BEN);
+            let text = text_of(&call_in("codebot_browser", &limited, "g1-t1", "turn", tool, json!({})));
+            assert!(text.contains(share::CLOSED_TEXT), "{tool}: {text}");
+            let owner = ShareEnv::new();
+            owner.user_turn("turn", "m1", OWNER);
+            let text = text_of(&call_in("codebot_browser", &owner, "g1-t2", "turn", tool, json!({})));
+            assert!(!text.contains(share::CLOSED_TEXT), "{tool}: {text}");
+        }
+        for tool in ["list_logins", "list_vault_items", "request_vault_item", "save_vault_item", "delete_vault_item", "fill_card", "submit_secret"] {
+            assert!(share::BROWSER_CLOSED.contains(&tool), "{tool}");
+        }
+    }
+
+    #[test]
     fn a_tool_that_nobody_decided_is_closed_in_a_limited_turn() {
         let limited = ShareEnv::new();
         limited.user_turn("turn", "m1", BEN);
@@ -1403,8 +1424,12 @@ mod sharing {
         for tool in &listed {
             assert!(codebot.iter().any(|known| known == tool), "{tool} is in no catalog");
         }
-        for tool in share::BROWSER_TODAY {
+        for tool in share::BROWSER_TODAY.iter().chain(share::BROWSER_CLOSED) {
             assert!(browser.iter().any(|known| known == tool), "browser {tool} is in no catalog");
+            assert!(
+                share::BROWSER_TODAY.contains(tool) != share::BROWSER_CLOSED.contains(tool),
+                "browser {tool} has two decisions"
+            );
         }
         let mut seen = HashSet::new();
         for tool in &listed {
