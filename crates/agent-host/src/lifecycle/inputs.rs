@@ -351,4 +351,18 @@ mod tests {
         assert_eq!(byte_array(&json!({ "0": 1, "2": 3 })), None);
         assert_eq!(byte_array(&json!({ "00": 1 })), None);
     }
+    #[test]
+    fn base64_decode_keeps_the_old_rules() {
+        assert_eq!(base64_decode(""), Some(vec![]));
+        assert_eq!(base64_decode("aGk="), Some(b"hi".to_vec()));
+        assert_eq!(base64_decode("aGVsbG8="), Some(b"hello".to_vec()));
+        assert_eq!(base64_decode("aGk"), None, "length not a multiple of 4");
+        assert_eq!(base64_decode("a==="), None, "3 padding letters");
+        assert_eq!(base64_decode("aG k"), None, "a space");
+        assert_eq!(base64_decode("aG-_"), None, "the url alphabet");
+        assert_eq!(base64_decode("aGl="), Some(b"hi".to_vec()), "trailing bits are ignored, as before");
+        let all: Vec<u8> = (0..=255).collect();
+        let text = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &all);
+        assert_eq!(base64_decode(&text), Some(all));
+    }
 }
