@@ -5,7 +5,7 @@
 use super::agents::{reachable_agents, unknown_agent_message};
 use super::call::param;
 use super::dispatch::Cx;
-use super::env::Res;
+use super::env::{Res, ToolEnv};
 use super::turn;
 use crate::texts::{Param, text_with};
 use codebot_runtime::tools::{ToolError, tool_call_idempotency_key, tool_failure};
@@ -17,6 +17,126 @@ const IDENTIFIER: usize = 128;
 /// `RECIPIENT_QUEUES_NOTE`.
 const RECIPIENT_QUEUES_NOTE: &str =
     "The recipient's While working setting is Queue, so the message waits for its next turn. The user can set it to Steer.";
+
+const SELF_MESSAGE_ERROR: &str = "An agent cannot message itself. To reach another chat of your own agent, put your own agent id in recipientAgentIds and set taskId to main (the main chat) or to the taskId of a thread.";
+
+const MAIN_CHAT_TITLE: &str = "Main chat";
+
+/// Where a message to another chat of the same agent goes.
+struct ChatRoute {
+    /// The thread of the target, or `None` for the main chat.
+    target_task: Option<String>,
+    /// `{ id, title }` of the sending chat.
+    from: Value,
+    /// The message that the sender answers.
+    reply_to: Option<String>,
+    is_reply: bool,
+}
+
+fn context_chat<'a>(context: &'a Value, key: &str) -> Option<&'a str> {
+    context.get("senderChat")?.get(key)?.as_str()
+}
+
+/// The checks of a message from one chat of an agent to another chat of the same agent. Such a message is
+/// collaborator input: it needs the request of the owner in the sending chat, or it answers one such message.
+fn chat_route(
+    cx: &Cx<'_>,
+    sender: &str,
+    thread_id: &str,
+    turn_id: &str,
+    target: &str,
+    reply_reference_text: Option<&str>,
+) -> Res<ChatRoute> {
+    let env = cx.env;
+    let execution = env.public_thread_id(sender, thread_id)?;
+    let from_task = env.task_for_thread(&execution)?;
+    if env.is_execution_thread(&execution)? && from_task.is_none()
+        || env.channel_for_thread(&execution)?.is_some()
+        || env.link_for_thread(&execution)?.is_some()
+        || env.answers_messaging_request(sender, turn_id)?
+    {
+        return Err(fail(
+            "A channel or a messaging conversation cannot send a message to another chat of your agent. Only the main chat and the threads of the user can.",
+        ));
+    }
+    if let Some(task) = &from_task
+        && env.is_routine_thread(task)?
+    {
+        return Err(fail("A routine cannot send a message to another chat of your agent."));
+    }
+    let turn_deliveries = env.find_deliveries_by_turn(sender, turn_id)?;
+    let reference = reply_reference_text.and_then(reply_reference);
+    let reply_to = match &reference {
+        Some(reference) => env.reply_reference_message_id(reference)?,
+        None => None,
+    };
+    if reference.is_some() && reply_to.is_none() {
+        return Err(fail("replyToMessageId does not name a known message."));
+    }
+    // The request that this message answers: a chat message of this turn that asked for one reply.
+    let request = match &reply_to {
+        Some(reply_to) => {
+            let found = turn_deliveries.iter().find(|context| {
+                delivery_text(context, "messageId") == Some(reply_to.as_str()) && context.get("senderChat").is_some()
+            });
+            match found {
+                Some(context)
+                    if context.pointer("/delivery/expectsReply") != Some(&Value::Bool(false))
+                        && turn_deliveries.iter().all(|other| other.get("senderChat").is_some()) =>
+                {
+                    Some(context)
+                }
+                _ => {
+                    return Err(fail(
+                        "Reply only to a message of another chat of your agent that asked for a reply, once, in the turn that it started.",
+                    ));
+                }
+            }
+        }
+        None => None,
+    };
+    let from_id = from_task.clone().unwrap_or_else(|| "main".to_string());
+    if request.is_none() {
+        if !turn::requested_by_person(cx, sender, turn_id, &execution)? {
+            return Err(fail(
+                "Only a request of the user in your own chat or in a thread that the user opened can send a message to another chat of your agent. A routine, a channel, a messaging conversation, another person and an automatic turn cannot.",
+            ));
+        }
+    } else if let Some(request) = request
+        && context_chat(request, "id") != Some(target)
+    {
+        return Err(fail("Send the reply to the chat that sent the message."));
+    }
+    if target == from_id {
+        return Err(fail("A chat cannot message itself. Name another chat of your agent in taskId."));
+    }
+    let (target_task, _title) = if target == "main" {
+        (None, MAIN_CHAT_TITLE.to_string())
+    } else {
+        if !env.task_has(sender, target)? {
+            return Err(fail("This agent has no thread with that taskId. Use main for the main chat."));
+        }
+        if env.is_routine_thread(target)? {
+            return Err(fail("A routine thread cannot get a message from another chat."));
+        }
+        if env.task_thread_id(target)?.is_none() {
+            return Err(fail("This thread is archived or closed. The user can open it again."));
+        }
+        let record = env.task_require(sender, target)?;
+        let title = record.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
+        (Some(target.to_string()), title)
+    };
+    let from_title = match &from_task {
+        Some(task) => env.task_require(sender, task)?.get("title").and_then(Value::as_str).unwrap_or_default().to_string(),
+        None => MAIN_CHAT_TITLE.to_string(),
+    };
+    Ok(ChatRoute {
+        target_task,
+        from: json!({ "id": from_id, "title": from_title }),
+        is_reply: reply_to.is_some(),
+        reply_to,
+    })
+}
 
 fn fail(message: &str) -> ToolError {
     ToolError::failed(message)
@@ -89,8 +209,22 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
     if unique.len() != recipients.len() {
         return Err(fail("Duplicate recipients are not allowed."));
     }
-    if recipients.iter().any(|recipient| recipient == sender) {
-        return Err(fail("An agent cannot message itself."));
+    let chat_target = match arguments.get("taskId") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) if !id.trim().is_empty() && id.encode_utf16().count() <= IDENTIFIER => {
+            Some(id.trim().to_string())
+        }
+        Some(_) => return Err(fail("taskId must be main or the taskId of a thread.")),
+    };
+    let own_chat = recipients.iter().any(|recipient| recipient == sender);
+    if own_chat && chat_target.is_none() {
+        return Err(fail(SELF_MESSAGE_ERROR));
+    }
+    if !own_chat && chat_target.is_some() {
+        return Err(fail("taskId only reaches another chat of your own agent. Put your own agent id in recipientAgentIds."));
+    }
+    if own_chat && recipients.len() != 1 {
+        return Err(fail("Send a message to another chat of your own agent alone, without other recipients."));
     }
     let requester_ids = turn::member_requesters(cx, sender, turn_id)?;
     let agents = reachable_agents(cx, sender, &requester_ids)?;
@@ -122,6 +256,25 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
         Some(Value::Bool(value)) => Some(*value),
         Some(_) => return Err(fail("expectsReply must be a boolean.")),
     };
+
+    if let Some(target) = chat_target {
+        let route = chat_route(cx, sender, thread_id, turn_id, &target, reply_to_message_id.as_deref())?;
+        let mut input = Map::new();
+        input.insert("sender".into(), json!({ "kind": "agent", "agentId": sender }));
+        input.insert("recipientAgentIds".into(), json!(recipients));
+        input.insert("text".into(), json!(text));
+        input.insert("sourcePaths".into(), Value::Array(paths));
+        input.insert("replyToMessageId".into(), route.reply_to.map_or(Value::Null, Value::String));
+        // A reply ends the exchange; a new message asks for a reply only when the agent says so.
+        let expects = expects_reply == Some(true) && !route.is_reply;
+        input.insert("expectsReply".into(), json!(expects));
+        input.insert("senderChat".into(), route.from);
+        if let Some(task) = route.target_task {
+            input.insert("taskId".into(), json!(task));
+        }
+        input.insert("idempotencyKey".into(), json!(tool_call_idempotency_key(thread_id, turn_id, call_id)));
+        return finish(env, input, sender, thread_id).await;
+    }
 
     let turn_deliveries = env.find_deliveries_by_turn(sender, turn_id)?;
     let mut messaging_return = None;
@@ -221,6 +374,11 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
         input.insert("taskId".into(), json!(task));
     }
     input.insert("idempotencyKey".into(), json!(tool_call_idempotency_key(thread_id, turn_id, call_id)));
+    finish(env, input, sender, thread_id).await
+}
+
+/// Queues the message and starts the drain of each recipient.
+async fn finish(env: &dyn ToolEnv, input: Map<String, Value>, sender: &str, thread_id: &str) -> Res<Value> {
     let mut receipt = env.enqueue(&Value::Object(input)).await?;
 
     let queued = receipt.get("deliveries").and_then(Value::as_array).cloned().unwrap_or_default();
