@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod agent_env;
 pub mod client;
+pub mod cloud_config;
 pub mod history;
 pub mod history_scan;
 pub mod host;

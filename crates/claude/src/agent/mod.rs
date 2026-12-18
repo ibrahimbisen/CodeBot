@@ -1028,6 +1028,14 @@ impl ClaudeAgentClient {
             None => Launch::Direct,
         };
         let (query, outputs) = Query::start(spawn, launch);
+        if !resume {
+            // A new session counts as started only when Claude answers `initialize`. A failed start must not
+            // leave a session id that the app saves and resumes later ("No conversation found").
+            if let Err(text) = query.initialization().await {
+                query.close();
+                return Err(other(text));
+            }
+        }
         let serial = self.inner.serials.fetch_add(1, Ordering::SeqCst);
         let profile_generation = config.profile_generation;
         {

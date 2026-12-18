@@ -41,6 +41,12 @@ impl Query {
         let query = Arc::new(Query { started, input, closed: AtomicBool::new(false), stderr: Mutex::new(String::new()) });
         let owner = query.clone();
         tokio::spawn(async move {
+            // A setup file that is only in the cloud blocks the CLI's start: fail at once and name the folder.
+            if let Err(text) = crate::cloud_config::check_plan(&plan).await {
+                let _ = started_tx.send(Some(Err(text.clone())));
+                let _ = out.send(QueryOutput::Failed(text));
+                return;
+            }
             let process = client::plan_process(&plan, &launch);
             let mut session = match ClaudeSession::start_plan_ordered(&plan, process, None).await {
                 Ok(session) => session,
