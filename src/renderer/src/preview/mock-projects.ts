@@ -940,7 +940,8 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
     },
     leave: async (projectId) => {
       const project = requireProject(projectId);
-      if (!project.sharing || project.sharing.myLevel === "owner") fail("error.project.sharingNotShared");
+      if (!project.sharing || project.sharing.myLevel === "owner" || project.sharing.canLeave === false)
+        fail("error.project.sharingNotShared");
       projects.delete(projectId);
       emitProjects(null);
     },

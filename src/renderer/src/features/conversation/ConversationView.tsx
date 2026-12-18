@@ -17,6 +17,8 @@ import { ConversationThread } from "./ConversationThread";
 import { ConversationTimeline } from "./ConversationTimeline";
 import { ConversationViewScopeContext, createConversationViewScope } from "./conversation-scope";
 import type { ConversationProps } from "./conversation-types";
+import { ClosedMainChat } from "./ProjectChatNotices";
+import { agentProjectScope, mainChatClosed } from "./project-scope";
 import { lowerSplitShare, sideSplitShare } from "./side-split-layout";
 import { conversationOwnerId } from "./stores/composer-store";
 
@@ -51,8 +53,13 @@ export function ConversationView(props: ConversationProps) {
     voiceElapsedSeconds,
     stopVoiceRecording,
     cancelVoiceRecording,
+    startNewThread,
   } = scope;
   const { t } = useText();
+  const closedMainScope = () => {
+    const agentId = props.agent?.id;
+    return mainChatClosed(agentId) ? agentProjectScope(agentId) : null;
+  };
   const sidePanelUsesBrowserWidth = () => {
     const mode = activeRightPanel();
     if (mode === "browser") return browserSidebarOpen();
@@ -141,8 +148,23 @@ export function ConversationView(props: ConversationProps) {
         <ConversationHeader />
         {props.notice}
 
-        <ConversationTimeline />
-        <ConversationComposer />
+        <Show
+          when={closedMainScope()}
+          fallback={
+            <>
+              <ConversationTimeline />
+              <ConversationComposer />
+            </>
+          }
+        >
+          {(scope) => (
+            <ClosedMainChat
+              agentName={props.agent?.name ?? ""}
+              scope={scope()}
+              onNewChat={props.threads ? startNewThread : undefined}
+            />
+          )}
+        </Show>
         <ConversationTerminal />
         <Show when={sideThreadOpen()}>
           <ConversationThread />

@@ -2040,3 +2040,47 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.project-closed-main {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--codebot-space-3);
+  padding: var(--codebot-space-6) var(--codebot-space-4);
+  text-align: center;
+}
+
+.project-closed-main-icon {
+  width: var(--codebot-space-8);
+  height: var(--codebot-space-8);
+  color: var(--codebot-text-muted);
+}
+
+.project-closed-main-title {
+  max-width: 440px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--codebot-text-xl);
+  line-height: var(--codebot-leading-xl);
+  font-weight: var(--codebot-weight-semibold);
+}
+
+.project-closed-main-body {
+  max-width: 420px;
+  margin: 0 0 var(--codebot-space-2);
+  overflow-wrap: anywhere;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-md);
+  line-height: var(--codebot-leading-md);
+}
+
+.project-view-only-note {
+  overflow-wrap: anywhere;
+}
+
+.project-withheld-link {
+  align-self: flex-start;
+}

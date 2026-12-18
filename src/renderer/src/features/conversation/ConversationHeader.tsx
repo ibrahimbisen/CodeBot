@@ -19,6 +19,7 @@ import { DevServersChip } from "../dev-servers/DevServersChip";
 import { devServersPort } from "../dev-servers/dev-servers-store";
 import { useConversationTerminal, useTerminalToggle } from "../terminal/terminal-scope";
 import { useConversationViewScope } from "./conversation-scope";
+import { memberBelowManage } from "./project-scope";
 
 const loadAgentSettingsPanel = () => import("./AgentSettingsPanel");
 
@@ -59,6 +60,7 @@ export function ConversationHeader() {
     const target = terminalTarget();
     return devServersPort() && target?.cwd ? { scope: target.scope, folder: target.cwd } : null;
   };
+  const settingsHidden = () => memberBelowManage(props.agent?.id);
   const runningThreads = () => props.threads?.running ?? 0;
   const openMainChat = () => {
     const header = props.threads?.header;
@@ -142,8 +144,8 @@ export function ConversationHeader() {
     <SharedConversationHeader
       agent={props.agent}
       title={channel ? <channel.HeaderTitle onOpenSettings={() => setActiveRightPanel("settings")} /> : undefined}
-      onSettingsIntent={() => void loadAgentSettingsPanel()}
-      onOpenSettings={() => setActiveRightPanel("settings")}
+      onSettingsIntent={settingsHidden() ? undefined : () => void loadAgentSettingsPanel()}
+      onOpenSettings={settingsHidden() ? undefined : () => setActiveRightPanel("settings")}
       onOpenChat={openMainChat()}
       titleSelected={titleSelected()}
       pendingModel={pendingModel()}

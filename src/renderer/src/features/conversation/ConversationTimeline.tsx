@@ -84,6 +84,8 @@ import { MarketplaceSuggestionChatCard, marketplaceSuggestionKnown } from "./Mar
 import { McpSignInChatCard } from "./McpSignInChatCard";
 import { useMessageBackdropAction, watchAgentBackdrops } from "./message-backdrop";
 import { createMessageImageFiles, decodedPath } from "./message-image-files";
+import { WithheldThreadLink } from "./ProjectChatNotices";
+import { chatOpen, scopedAgent, viewOnlyAgent } from "./project-scope";
 import { RewindMessageDialog } from "./RewindMessageDialog";
 import { RoutineChatCard } from "./RoutineChatCard";
 import { createChatWebhookRoutines, RoutineWebhookChatCard } from "./RoutineWebhookChatCard";
@@ -283,8 +285,9 @@ export function ConversationTimeline() {
   const branchPoints = createMemo(() =>
     channel ? new Set<string>() : branchPointIds(timelineMessages(), props.activeTurnId),
   );
+  const memberLimited = () => scopedAgent(props.agent?.id) || viewOnlyAgent(props.agent?.id);
   const branchAction = (message: AgentMessage) => {
-    if (channel || !props.threads?.onBranch || !branchPoints().has(message.id)) return;
+    if (channel || memberLimited() || !props.threads?.onBranch || !branchPoints().has(message.id)) return;
     return () => void branchThread(null, message.id);
   };
   const replacedPlans = createMemo(() => replacedPlanIds(timelineMessages()));
@@ -456,6 +459,18 @@ export function ConversationTimeline() {
     if (sender) return memberAuthor(sender).name;
     return request.author === "agent" ? props.agent?.name : undefined;
   };
+  const withheldThread = (message: AgentMessage): { agentId: string; taskId: string } | undefined => {
+    const exchange = message.exchange;
+    if (!exchange?.senderTaskId || !exchange.senderAgentId || message.body !== t("project.sharing.report.withheld"))
+      return undefined;
+    const listed =
+      exchange.senderAgentId === props.agent?.id
+        ? (props.threads?.tasks.some((task) => task.id === exchange.senderTaskId) ?? undefined)
+        : undefined;
+    return chatOpen(exchange.senderAgentId, exchange.senderTaskId, listed)
+      ? { agentId: exchange.senderAgentId, taskId: exchange.senderTaskId }
+      : undefined;
+  };
   const agentMessageText = (messageId: string) => {
     const message = () => agentMessagesByExchangeId().get(messageId);
     const quietAnswers = () => updateAnswers().get(messageId) ?? [];
@@ -474,40 +489,47 @@ export function ConversationTimeline() {
       <>
         <Show when={message()}>
           {(current) => (
-            <ChatMessageRow
-              message={{
-                id: current().id,
-                author: "agent",
-                body: current().body,
-                time: current().time,
-                ...(current().createdAt === undefined ? {} : { createdAt: current().createdAt }),
-                kind: "text",
-              }}
-              author={exchangeAuthor(current())}
-              showAuthor
-              showTime
-              agents={props.agents}
-              referencedMessage={quoted()}
-              referencedAuthorName={quotedAuthorName()}
-              onSelectAgent={(agentId) =>
-                agentId === current().exchange?.senderAgentId
-                  ? props.onSelectAgent(agentId, current().exchange?.senderTaskId ?? MAIN_THREAD_ID)
-                  : props.onSelectAgent(agentId)
-              }
-              onOpenLink={(url) => void openExternalMessageUrl(url)}
-              onPreview={(attachment) => void previewAttachment(attachment)}
-              onAttachmentAction={attachmentAction}
-              onOpenSharedFile={(path) => openFileLink({ kind: "shared", path }, () => openSharedFile(path))}
-              onOpenWorkspaceFile={(path) => {
-                const agentId = current().exchange?.senderAgentId;
-                const openInApp = () => openWorkspaceFile(path, undefined, agentId);
-                if (agentId) openFileLink({ kind: "workspace", agentId, path }, openInApp);
-                else openInApp();
-              }}
-              onOpenQuote={openQuote}
-              onOpenTag={openTaggedReference}
-              macWindowControls={props.platform === "darwin"}
-            />
+            <>
+              <ChatMessageRow
+                message={{
+                  id: current().id,
+                  author: "agent",
+                  body: current().body,
+                  time: current().time,
+                  ...(current().createdAt === undefined ? {} : { createdAt: current().createdAt }),
+                  kind: "text",
+                }}
+                author={exchangeAuthor(current())}
+                showAuthor
+                showTime
+                agents={props.agents}
+                referencedMessage={quoted()}
+                referencedAuthorName={quotedAuthorName()}
+                onSelectAgent={(agentId) =>
+                  agentId === current().exchange?.senderAgentId
+                    ? props.onSelectAgent(agentId, current().exchange?.senderTaskId ?? MAIN_THREAD_ID)
+                    : props.onSelectAgent(agentId)
+                }
+                onOpenLink={(url) => void openExternalMessageUrl(url)}
+                onPreview={(attachment) => void previewAttachment(attachment)}
+                onAttachmentAction={attachmentAction}
+                onOpenSharedFile={(path) => openFileLink({ kind: "shared", path }, () => openSharedFile(path))}
+                onOpenWorkspaceFile={(path) => {
+                  const agentId = current().exchange?.senderAgentId;
+                  const openInApp = () => openWorkspaceFile(path, undefined, agentId);
+                  if (agentId) openFileLink({ kind: "workspace", agentId, path }, openInApp);
+                  else openInApp();
+                }}
+                onOpenQuote={openQuote}
+                onOpenTag={openTaggedReference}
+                macWindowControls={props.platform === "darwin"}
+              />
+              <Show when={withheldThread(current())}>
+                {(thread) => (
+                  <WithheldThreadLink onOpen={() => props.onSelectAgent(thread().agentId, thread().taskId)} />
+                )}
+              </Show>
+            </>
           )}
         </Show>
         <For each={quietAnswers()}>
@@ -1455,7 +1477,7 @@ export function ConversationTimeline() {
                     : readAloudAction(message() ?? initialMessage);
                 const menuItems = (): MessageMenuItemsProps => ({
                   message: message() ?? initialMessage,
-                  reactions: !channel,
+                  reactions: !channel && !memberLimited(),
                   ...messageActions,
                   readAloud: messageReadAloud(),
                   onMarkUnread: markUnreadAction(message() ?? initialMessage),
@@ -1618,7 +1640,7 @@ export function ConversationTimeline() {
                                     message={message() ?? initialMessage}
                                     pickerOpen={openReactionMessageId() === message()?.id}
                                     expandedEmoji={expandedEmojiMessageId() === message()?.id}
-                                    reactions={!channel}
+                                    reactions={!channel && !memberLimited()}
                                     authorName={channel ? author().name : undefined}
                                     onTogglePicker={() => {
                                       const messageId = message()?.id;

@@ -249,10 +249,14 @@ more; else: "The settings for everyone then apply to {name}."). Then `remove.bod
 Buttons: `remove.confirm` "Stop sharing", `remove.cancel` "Cancel". The removal is part of the draft; it is saved with
 "Save".
 
-## S-6. Move an agent (existing dialog, one new line)
+## S-6. Move an agent (not built: the dialog does not exist)
 
-`move.sharedNote`: "This changes who can reach this agent." Shown to an admin when the source or the target project has
-`sharing.shared === true`.
+Searched twice (2026-12-17, WO-3b): the repo has no dialog or page that moves an agent from one project to another.
+An agent changes project only by a drop on a project in the sidebar (`WorkspaceSidebar.tsx`, `mutateLayout`), which calls
+`projects.addAgent` at once, with no dialog. So there is no place for the line `move.sharedNote`, and the key does not
+exist. The drop is allowed only for the owner of the target project (`sharing.myLevel === "owner"`) and an admin.
+If a move dialog is added later, add the line then: "This changes who can reach this agent." Shown when the source or the
+target project has `sharing.shared === true`.
 
 ## S-7. The sharee: a shared project in the list
 

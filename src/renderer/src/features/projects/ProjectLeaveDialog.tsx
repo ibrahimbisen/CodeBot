@@ -1,6 +1,7 @@
 import { ConfirmDialog } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { createSignal } from "solid-js";
+import { actionToast } from "../../action-toast";
 import { useProjects } from "./projects-context";
 
 export function ProjectLeaveDialog(props: { projectId: string; onClose: () => void }) {
@@ -23,6 +24,7 @@ export function ProjectLeaveDialog(props: { projectId: string; onClose: () => vo
         setError(null);
         try {
           await projects.leaveProject(props.projectId);
+          if (projects.project(props.projectId)) actionToast.warning(t("project.sharing.leave.everyone"));
           props.onClose();
         } catch (cause) {
           setError(errorMessage(cause, t("project.settings.failed")));

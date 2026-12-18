@@ -39,6 +39,7 @@ import { useAgents } from "../agents/agents-context";
 import { useChannels } from "../channels/channels-context";
 import { useConversation } from "../conversation/conversation-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
+import { mainChatClosed } from "../conversation/project-scope";
 import { useProjects } from "../projects/projects-context";
 import { useServerActions } from "../servers/server-actions";
 import { serverRoleCanAdminister } from "../servers/server-capabilities";
@@ -437,12 +438,14 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
           onSelect: () => projects.setSettingsProjectId(projectId),
         });
       }
-      own.push({
-        id: "leave-project",
-        label: t("project.sharing.leave.action"),
-        icon: LogOut,
-        onSelect: () => projects.setLeaveProjectId(projectId),
-      });
+      if (sharing.canLeave !== false) {
+        own.push({
+          id: "leave-project",
+          label: t("project.sharing.leave.action"),
+          icon: LogOut,
+          onSelect: () => projects.setLeaveProjectId(projectId),
+        });
+      }
       return own;
     }
     return [
@@ -525,7 +528,9 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     return agentId && agentId === activeAgentId() && archivedIds().has(agentId) ? agentId : undefined;
   };
   const listedAgents = createMemo(() =>
-    agentList().filter((agent) => !archivedIds().has(agent.id) || agent.id === archivedPeekAgentId()),
+    agentList()
+      .filter((agent) => !archivedIds().has(agent.id) || agent.id === archivedPeekAgentId())
+      .map((agent) => (mainChatClosed(agent.id) ? { ...agent, preview: t("project.sharing.closedMain.row") } : agent)),
   );
   const expandSectionOf = (agentId: string) => {
     const layout = mergedLayout();

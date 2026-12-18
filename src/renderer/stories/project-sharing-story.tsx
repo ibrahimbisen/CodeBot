@@ -115,7 +115,34 @@ export type StoryStep =
   | "levelFirst"
   | "levelSecond"
   | "save"
-  | "leave";
+  | "leave"
+  | "openAda"
+  | "revoke";
+
+let revokeMainChat: (() => void) | undefined;
+
+/** Lets a story take the main chat away from the member while it is open (S-12). */
+export function revokeMainChatOnDemand(mock: MockCodeBotControls): void {
+  let revoked = false;
+  let fire: ((event: { serverId: string; projectId: string }) => void) | undefined;
+  const projects = mock.api.projects;
+  const get = projects.get.bind(projects);
+  const onSharingChanged = projects.onSharingChanged.bind(projects);
+  projects.get = async (...args) => {
+    const detail = await get(...args);
+    return revoked
+      ? { ...detail, agents: detail.agents.map((agent) => ({ ...agent, mainChatShared: false })) }
+      : detail;
+  };
+  projects.onSharingChanged = (listener) => {
+    fire = listener;
+    return onSharingChanged(listener);
+  };
+  revokeMainChat = () => {
+    revoked = true;
+    for (const project of ["share-shop"]) fire?.({ serverId: "local", projectId: project });
+  };
+}
 
 export function sharingPlay(projectName: string, steps: readonly StoryStep[]) {
   return async ({ canvasElement }: { canvasElement: HTMLElement }): Promise<void> => {
@@ -158,6 +185,15 @@ export function sharingPlay(projectName: string, steps: readonly StoryStep[]) {
           target,
           target instanceof HTMLSelectElement && target.value === "chat" ? "view" : "chat",
         );
+      } else if (step === "openAda") {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const rows = await canvas.findAllByRole("button", { name: /^Ada\b/ }, timeout);
+        const row = rows[0];
+        if (!row) throw new Error("Agent row not found");
+        await userEvent.click(row);
+      } else if (step === "revoke") {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        revokeMainChat?.();
       } else if (step === "save") {
         await userEvent.click(await screen.findByRole("button", { name: english("project.sharing.save") }, timeout));
       }
@@ -195,4 +231,25 @@ export function SharingStory(props: {
 
 export function offlineServers(): NonNullable<MockCodeBotOptions["servers"]> {
   return STORY_SERVERS.map((server) => (server.kind === "local" ? { ...server, state: "offline" as const } : server));
+}
+
+/** The active server is a joined server whose host has projects but not `project-sharing-v1`. */
+export function oldServers(): NonNullable<MockCodeBotOptions["servers"]> {
+  return STORY_SERVERS.map((server) =>
+    server.kind === "local"
+      ? {
+          ...server,
+          kind: "remote" as const,
+          role: "owner" as const,
+          compatibility: {
+            localAppVersion: "0.80.400",
+            hostAppVersion: "0.80.300",
+            localProtocol: { minimum: 3, maximum: 10 },
+            hostProtocol: { minimum: 3, maximum: 9 },
+            negotiatedProtocol: 9,
+            capabilities: ["projects-v1"],
+          },
+        }
+      : server,
+  );
 }

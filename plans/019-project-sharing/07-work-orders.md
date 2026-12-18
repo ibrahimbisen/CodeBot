@@ -342,7 +342,7 @@ Steps:
 5. Sidebar and project list: the marks of S-7; the sharee's menu; S-11.
 6. Conversation view: S-9, S-10 (new state), S-12, S-8, and every row of S-14: add `scopedAgent` and `chatOpen`
    in one module and use them at each call site of the table.
-7. S-6 line in the move dialog.
+7. ~~S-6 line in the move dialog.~~ Not built: there is no move dialog (see `05-screens.md` S-6).
 8. Audit page: the 6 rows of S-13.
 9. Web client (`web-runtime.ts`): only if S-9 is handled there too, send the capability. Else do nothing and say so.
 

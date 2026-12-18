@@ -15,7 +15,7 @@ interface FakeHost {
   projects: ProjectSummary[];
   lists: number;
   changed?: (event: ProjectsChangedEvent) => void;
-  sharing?: () => void;
+  sharing?: (event: { serverId: string; projectId: string }) => void;
   loadRequest?: () => LoadRequest | null;
 }
 
@@ -45,7 +45,7 @@ vi.mock("./projects-port", () => ({
       host.changed = listener;
       return () => undefined;
     },
-    onSharingChanged: (listener: () => void) => {
+    onSharingChanged: (listener: (event: { serverId: string; projectId: string }) => void) => {
       host.sharing = listener;
       return () => undefined;
     },
@@ -118,7 +118,7 @@ describe("the projects of a joined server", () => {
     mount();
     await shows("sibrs:a");
     host.projects = [project("sibrs", ["a"]), project("shared", ["c"])];
-    flush(() => host.sharing?.());
+    flush(() => host.sharing?.({ serverId: "local", projectId: "p1" }));
     await shows("sibrs:a shared:c");
     expect(host.lists).toBe(2);
   });

@@ -60,6 +60,7 @@ import {
 import type { ConversationMessagePins, SendMessageResult } from "./conversation-types";
 import { useDirectMessages } from "./direct-messages-context";
 import { planModeOn } from "./plan-mode-store";
+import { mainChatReadable } from "./project-scope";
 
 type ConversationDeltaEvent = Extract<AgentEvent, { type: "conversation-delta" }>;
 
@@ -231,10 +232,12 @@ const Conversation = createSimpleContext({
         openRevision: agentChatOpenRevision(),
         serverState: activeServer()?.state,
         sequence: activeServer()?.connectionSequence,
+        readable: mainChatReadable(activeAgentId()),
       }),
       (next, previous) => {
         if (
           previous &&
+          next.readable === previous.readable &&
           next.agentId === previous.agentId &&
           next.agentPhase === previous.agentPhase &&
           next.openRevision === previous.openRevision &&
@@ -245,6 +248,14 @@ const Conversation = createSimpleContext({
         }
         const { agentId } = next;
         if (!agentId) return;
+        if (!next.readable) {
+          updateConversation(agentId, (conversation) => {
+            conversation.loading = false;
+            conversation.loadError = null;
+            conversation.loaded = true;
+          });
+          return;
+        }
         const serverId = untrack(activeServerId);
         const trackingKey = agentConversationKey(serverId, agentId);
         const pageRequest = (conversationPageRequests.get(agentId) ?? 0) + 1;
@@ -809,6 +820,7 @@ const Conversation = createSimpleContext({
     const openExchangeReads = new Map<string, { again: boolean }>();
 
     function refreshOpenExchange(agentId: string, messageId: string): void {
+      if (!mainChatReadable(agentId)) return;
       const key = agentMessageKey(agentId, messageId);
       const running = openExchangeReads.get(key);
       if (running) {
@@ -842,7 +854,7 @@ const Conversation = createSimpleContext({
     }
 
     async function loadOlderAgentMessages(agentId = activeAgent()?.id): Promise<void> {
-      if (!agentId || conversations[agentId]?.olderLoading) return;
+      if (!agentId || conversations[agentId]?.olderLoading || !mainChatReadable(agentId)) return;
       const pageInfo = conversations[agentId]?.page;
       if (!pageInfo?.hasOlder || !pageInfo.olderCursor) return;
       const cursor = pageInfo.olderCursor;
@@ -915,6 +927,7 @@ const Conversation = createSimpleContext({
     }
 
     async function loadLatestAgentMessages(agentId: string): Promise<void> {
+      if (!mainChatReadable(agentId)) return;
       const request = (conversationPageRequests.get(agentId) ?? 0) + 1;
       conversationPageRequests.set(agentId, request);
       const page = await conversationPort().agent.readConversationPage({
@@ -927,6 +940,7 @@ const Conversation = createSimpleContext({
     }
 
     async function loadAgentMessagePage(agentId: string, messageId: string): Promise<ConversationPage | null> {
+      if (!mainChatReadable(agentId)) return null;
       const request = (conversationPageRequests.get(agentId) ?? 0) + 1;
       conversationPageRequests.set(agentId, request);
       const page = await conversationPort().agent.readConversationPage({
@@ -1041,7 +1055,7 @@ const Conversation = createSimpleContext({
       serverId = activeServerId(),
       onSuccess?: (state: ConversationReadState) => void,
     ): Promise<void> {
-      if (!agentId || !scopeIsCurrent()) return;
+      if (!agentId || !scopeIsCurrent() || !mainChatReadable(agentId)) return;
       flushConversationDeltas();
       const requestKey = agentConversationKey(serverId, agentId);
       heldUnreadAgentChats.delete(requestKey);
@@ -1117,6 +1131,7 @@ const Conversation = createSimpleContext({
       fromMessageId: string,
       serverId = activeServerId(),
     ): Promise<void> {
+      if (!mainChatReadable(agentId)) return;
       const requestKey = agentConversationKey(serverId, agentId);
       heldUnreadAgentChats.add(requestKey);
       const operation: Promise<void> = (conversationReadOperations.get(requestKey) ?? Promise.resolve())
@@ -1187,7 +1202,9 @@ const Conversation = createSimpleContext({
         if (latestMessageId) await markAgentMessagesRead(agentId, latestMessageId, serverId);
       };
       await Promise.all([
-        (unreadReplies()[agentId] ?? 0) > 0 ? readOwnChat().catch(reportFailure) : undefined,
+        (unreadReplies()[agentId] ?? 0) > 0 && mainChatReadable(agentId)
+          ? readOwnChat().catch(reportFailure)
+          : undefined,
         (agentTasks.unreadTotals()[agentId] ?? 0) > 0
           ? agentTasks.markAllTasksRead(agentId).catch(reportFailure)
           : undefined,
@@ -1200,6 +1217,7 @@ const Conversation = createSimpleContext({
     }
 
     async function markAgentChatUnread(agentId: string, serverId = activeServerId()): Promise<void> {
+      if (!mainChatReadable(agentId)) return;
       try {
         const page = await conversationPort().agent.readConversationPage(
           { agentId, anchor: { type: "latest" }, limit: LATEST_PAGE_SIZE },
@@ -1281,7 +1299,11 @@ const Conversation = createSimpleContext({
       markAgentChatUnread,
       markAllAgentMessagesRead,
       presentPromptResolution,
-      setTeamTyping: chatWindow ? () => undefined : notifyTeamTyping,
+      setTeamTyping: chatWindow
+        ? () => undefined
+        : (agentId: string, typing: boolean) => {
+            if (mainChatReadable(agentId)) notifyTeamTyping(agentId, typing);
+          },
     };
   },
 });
