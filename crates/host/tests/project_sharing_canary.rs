@@ -1933,3 +1933,27 @@ mod bodies_and_projects {
         assert!(wrong.is_empty(), "wrong:\n{}", wrong.join("\n"));
     }
 }
+
+/// The cost of the access check for a whole agent list: 100 agents in 20 projects, the level and the scope of each agent
+/// for a limited member, 3 times (an agent list, an event and a route). It must stay far under 5 ms.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_access_check_of_100_agents_in_20_projects_takes_under_5_ms() {
+    let setup = setup().await;
+    let projects: Vec<Value> = (0..20)
+        .map(|number| {
+            let agents: Vec<String> = (0..5).map(|agent| format!("a{}", number * 5 + agent)).collect();
+            json!({ "id": format!("p{number}"), "ownerId": null, "agentIds": agents, "archivedAt": null })
+        })
+        .collect();
+    setup.sharing.set_projects(&projects);
+    let ben = Actor::plain(&setup.ids["ben"], false);
+    let started = std::time::Instant::now();
+    for _ in 0..3 {
+        for number in 0..100 {
+            let _ = setup.sharing.effective(&ben, &format!("a{number}"), true);
+        }
+    }
+    let spent = started.elapsed();
+    eprintln!("ACCESS CHECK 300 calls: {spent:?}");
+    assert!(spent < std::time::Duration::from_millis(5), "{spent:?}");
+}
