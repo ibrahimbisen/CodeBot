@@ -9,7 +9,8 @@ that the widget shows. While the app runs, `use-live-activity.ts` publishes them
 iOS stops the app and its connections in the background. So the phone registers the push token of
 its activity with the active host (`live-activity-push-v1`, `POST /v1/live-activity/registration`),
 with `away: true` when it leaves the foreground. `LiveActivityPushService` in `src/main` keeps the
-registration in memory for that session. While the phone is away, each agent event (at most once a
+registration in memory for that session. The Mac app (`crates/agent-host/src/live_activity`) also saves it in
+`codebot-live-activities-v1.json` (mode 0600), so that the updates go on after a restart of the app. While the phone is away, each agent event (at most once a
 second) reads the runtime snapshot of the agents the member can see and the member's read state,
 builds the props, and sends a change. iOS has a budget of priority 10 updates for each
 hour and can delay or drop the updates above it, and several agents change the state often. So priority

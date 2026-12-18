@@ -55,6 +55,11 @@ export interface AgentLiveActivityProps {
    * phone app is closed. The layout can say that the list is not complete.
    */
   computersPartial?: boolean;
+  /**
+   * When this state was made, in seconds since 1970. The layout shows it when the state is out of date. The sender adds
+   * it last: it does not make an equal state a new one.
+   */
+  updatedAt?: number;
 }
 
 export interface LiveActivityAgentRow {

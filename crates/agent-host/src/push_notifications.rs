@@ -1266,18 +1266,21 @@ impl PushNotifications {
     }
 }
 
-async fn write_file(path: PathBuf, registrations: Vec<Value>) {
+/// Writes the registrations of phones. They have push tokens and seal keys: only this user can read the file.
+pub(crate) async fn write_file(path: PathBuf, registrations: Vec<Value>) {
     let text = format!("{}\n", json!({ "version": 1, "registrations": registrations }));
     let written = tokio::task::spawn_blocking(move || {
         let temporary = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
         std::fs::write(&temporary, text.as_bytes())?;
+        #[cfg(unix)]
+        std::fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         std::fs::rename(&temporary, &path).inspect_err(|_| {
             let _ = std::fs::remove_file(&temporary);
         })
     })
     .await;
     if !matches!(written, Ok(Ok(()))) {
-        tracing::warn!("Push notification phones were not saved.");
+        tracing::warn!("The phones for notifications and Live Activities were not saved.");
     }
 }
 

@@ -8,6 +8,8 @@
 //! - An agent event updates it after 1 second; the same mode at most each 5 seconds unless something urgent changed;
 //!   an unchanged state is sent again after 10 minutes (the activity is stale after 15). A failed send is tried again
 //!   after 15 seconds, then up to 5 minutes. The activity lives 8 hours, the registration 12.
+//! - The registrations are kept in [`LIVE_ACTIVITY_FILE`], so a restart of the app (an update) does not stop the
+//!   updates of a phone whose app is closed.
 //! - A notification that the activity already shows is not sent ([`LiveActivityPush::shows`]); its sound goes with the
 //!   activity's update as an alert.
 mod island;
@@ -16,13 +18,17 @@ mod summary;
 mod text;
 
 use crate::host::AgentHost;
-use crate::push_notifications::{Keys, Later, Sent, Subject, decode_bytes, exclusions, hmac, nonce, now_ms, seal};
+use crate::push_notifications::{Keys, Later, Sent, Subject, decode_bytes, exclusions, hmac, nonce, now_ms, seal, write_file};
 use island::Island;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
+pub const LIVE_ACTIVITY_FILE: &str = "codebot-live-activities-v1.json";
+/// After a start of the app: the agents and the account connection need a moment.
+const RESTORE_DELAY_MS: u64 = 15_000;
 const EVENT_DELAY_MS: u64 = 1_000;
 const SAME_MODE_INTERVAL_MS: u64 = 5_000;
 const STALE_AFTER_MS: u64 = 15 * 60 * 1000;
@@ -109,6 +115,63 @@ impl Registration {
     fn away(&self) -> bool {
         self.value.away || !self.connected
     }
+
+    /// The entry of [`LIVE_ACTIVITY_FILE`]. The phone is away until it connects again.
+    fn to_json(&self) -> Value {
+        let mut capabilities: Vec<&String> = self.capabilities.iter().collect();
+        capabilities.sort();
+        let value = &self.value;
+        json!({
+            "sessionId": self.session_id,
+            "memberId": self.member_id,
+            "protocol": self.protocol,
+            "capabilities": capabilities,
+            "startedAt": self.started_at,
+            "expiresAt": self.expires_at,
+            "value": {
+                "serverId": value.server_id,
+                "token": value.token,
+                "environment": if value.development { "development" } else { "production" },
+                "secret": value.secret,
+                "locale": value.locale,
+                "away": true,
+                "photos": value.photos.iter().map(|(agent, file)| json!({ "agentId": agent, "file": file })).collect::<Vec<_>>(),
+                "summary": value.summary,
+                "serverName": value.server_name,
+                "computerCount": value.computer_count,
+            },
+        })
+    }
+
+    /// `None`: the entry is not valid, or the activity of the phone is over.
+    fn from_json(entry: &Value, id: u64, now: u64) -> Option<Self> {
+        let expires_at = entry["expiresAt"].as_u64().filter(|at| *at > now)?;
+        let value = read_registration(&entry["value"]).ok()?;
+        let secret = decode_bytes(&value.secret).filter(|secret| secret.len() == SECRET_BYTES)?;
+        let (keys, action) = keys_of(&secret);
+        Some(Self {
+            id,
+            session_id: entry["sessionId"].as_str()?.to_string(),
+            member_id: entry["memberId"].as_str()?.to_string(),
+            protocol: entry["protocol"].as_i64()?,
+            capabilities: entry["capabilities"].as_array()?.iter().filter_map(|name| name.as_str().map(str::to_string)).collect(),
+            photos: value.photos.iter().cloned().collect(),
+            value,
+            keys,
+            action,
+            island: Island::default(),
+            expires_at: expires_at.min(now + REGISTRATION_LIFETIME_MS),
+            started_at: entry["startedAt"].as_u64()?,
+            alert: None,
+            connected: false,
+            timer: None,
+            sent: None,
+            timestamp: 0,
+            sending: false,
+            failures: 0,
+            retry_at: 0,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -148,6 +211,9 @@ pub struct LiveActivityPush {
     state: Mutex<State>,
     /// When each working agent started to work: `(start, last seen)` in ms. The runtime has no start time of a turn.
     started: Mutex<HashMap<String, (u64, u64)>>,
+    path: PathBuf,
+    /// What this run wrote to the file. The lock also keeps the writes in order.
+    saved: tokio::sync::Mutex<Option<Vec<Value>>>,
 }
 
 fn keys_of(secret: &[u8]) -> (Keys, [u8; 32]) {
@@ -156,8 +222,53 @@ fn keys_of(secret: &[u8]) -> (Keys, [u8; 32]) {
 }
 
 impl LiveActivityPush {
-    pub fn new(host: &Arc<AgentHost>, runtime: tokio::runtime::Handle, ports: Arc<dyn LiveActivityPorts>) -> Arc<Self> {
-        Arc::new(Self { host: Arc::downgrade(host), runtime, ports, state: Mutex::new(State::default()), started: Mutex::default() })
+    pub fn new(host: &Arc<AgentHost>, runtime: tokio::runtime::Handle, ports: Arc<dyn LiveActivityPorts>, user_data: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            host: Arc::downgrade(host),
+            runtime,
+            ports,
+            state: Mutex::new(State::default()),
+            started: Mutex::default(),
+            path: user_data.join(LIVE_ACTIVITY_FILE),
+            saved: tokio::sync::Mutex::default(),
+        })
+    }
+
+    /// The phones of the last run of the app.
+    fn restore(self: &Arc<Self>) {
+        let entries = std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|file| file["registrations"].as_array().cloned())
+            .unwrap_or_default();
+        let now = now_ms();
+        let ids: Vec<u64> = {
+            let mut state = self.state();
+            let mut ids = Vec::new();
+            for entry in &entries {
+                let id = state.turn();
+                if let Some(registration) = Registration::from_json(entry, id, now) {
+                    state.registrations.push(registration);
+                    ids.push(id);
+                }
+            }
+            ids
+        };
+        for id in ids {
+            self.schedule(id, RESTORE_DELAY_MS);
+        }
+    }
+
+    fn save(self: &Arc<Self>) {
+        let me = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let mut saved = me.saved.lock().await;
+            let next: Vec<Value> = me.state().registrations.iter().map(Registration::to_json).collect();
+            if saved.as_ref() != Some(&next) {
+                write_file(me.path.clone(), next.clone()).await;
+                *saved = Some(next);
+            }
+        });
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -166,6 +277,7 @@ impl LiveActivityPush {
 
     /// `agents.on("event", ...)`: each agent event updates every activity after a second.
     pub fn start(self: &Arc<Self>) {
+        self.restore();
         let Some(host) = self.host.upgrade() else { return };
         let me = Arc::downgrade(self);
         host.services()
@@ -302,6 +414,7 @@ impl LiveActivityPush {
             id
         };
         self.schedule(id, 0);
+        self.save();
         Ok(())
     }
 
@@ -327,12 +440,14 @@ impl LiveActivityPush {
         registration.alert = None;
     }
 
-    pub fn remove(&self, session_id: &str) {
+    pub fn remove(self: &Arc<Self>, session_id: &str) {
         self.state().registrations.retain(|registration| registration.session_id != session_id);
+        self.save();
     }
 
-    fn stop(&self, id: u64) {
+    fn stop(self: &Arc<Self>, id: u64) {
         self.state().registrations.retain(|registration| registration.id != id);
+        self.save();
     }
 
     /// `#schedule(registration, delay)`: the earlier of the planned update and this one.
@@ -586,7 +701,11 @@ impl LiveActivityPush {
             }
             let timestamp = (registration.timestamp + 1).max(now.div_ceil(1_000));
             registration.timestamp = timestamp;
-            let sealed = props.as_ref().map(|props| seal_to_fit(props, &registration.keys));
+            // Not in `key`: the time alone does not make a new state.
+            let sealed = props.clone().map(|mut props| {
+                props["updatedAt"] = json!(now / 1_000);
+                seal_to_fit(&props, &registration.keys)
+            });
             let push = json!({
                 "token": registration.value.token,
                 "environment": if registration.value.development { "development" } else { "production" },
@@ -758,4 +877,30 @@ pub fn read_registration(body: &Value) -> Result<LiveRegistration, String> {
         server_name: body.get("serverName").and_then(Value::as_str).unwrap_or_default().to_string(),
         computer_count: body.get("computerCount").and_then(Value::as_i64).unwrap_or(0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_registration_comes_back_after_a_restart_until_its_activity_is_over() {
+        let secret = crate::push_notifications::base64_url(&[7u8; SECRET_BYTES]);
+        let entry = json!({
+            "sessionId": "session", "memberId": "member", "protocol": 10, "capabilities": ["live-activity-push-v1"],
+            "startedAt": 1_000, "expiresAt": 50_000,
+            "value": {
+                "serverId": "server", "token": "abab", "environment": "development", "secret": secret, "locale": "en",
+                "away": true, "photos": [{ "agentId": "a", "file": "avatar-a.png" }], "summary": true,
+                "serverName": "MacBook Pro", "computerCount": 2,
+            },
+        });
+        let restored = Registration::from_json(&entry, 1, 2_000).expect("the entry is valid");
+        assert!(restored.away() && !restored.connected && restored.value.summary && restored.value.development);
+        assert_eq!(restored.to_json(), entry);
+        assert!(Registration::from_json(&entry, 1, 50_000).is_none(), "the activity is over");
+        let mut broken = entry;
+        broken["value"]["secret"] = json!("short");
+        assert!(Registration::from_json(&broken, 1, 2_000).is_none());
+    }
 }
