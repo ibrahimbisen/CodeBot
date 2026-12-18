@@ -44,8 +44,8 @@ pub const TABLE: &[Group] = &[
     group("codebot", CODEBOT_MEMORY_FILES_AND_PROJECT_LIST, Decision::Today),
     group("codebot", CODEBOT_CHANNEL_READS, Decision::Today),
     group("codebot", CODEBOT_OWN_TURN, Decision::Today),
-    group("codebot", CODEBOT_NO_CHAT_CONTENT, Decision::Today),
-    group("codebot", CODEBOT_NO_CHAT_CONTENT_MORE, Decision::Today),
+    group("codebot", CODEBOT_OPEN_REFERENCE, Decision::Today),
+    group("codebot", CLOSED_OWNER_SERVER, Decision::Closed),
     group("codebot", CLOSED_ROUTINES, Decision::Closed),
     group("codebot", CLOSED_API_KEYS, Decision::Closed),
     group("codebot", CLOSED_AGENTS_AND_PROJECTS, Decision::Closed),
@@ -125,14 +125,20 @@ pub const CODEBOT_OWN_TURN: &[&str] = &[
     "list_routines",
 ];
 
-/// Tools with no chat content.
-pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
+/// Reference reads that show no data of the owner: the model list and the local skill texts.
+pub const CODEBOT_OPEN_REFERENCE: &[&str] = &[
+    "list_models",
+    "list_local_skills",
+    "read_local_skill",
+];
+
+/// Reads of the owner's server and settings, and changes to them: servers, skills, sections, flows, tables, workflows, boards, dev servers and scripts.
+pub const CLOSED_OWNER_SERVER: &[&str] = &[
+    "read_agent",
     "list_routine_flows",
     "list_tables",
     "create_skill",
     "revise_skill",
-    "list_local_skills",
-    "read_local_skill",
     "install_local_skill",
     "set_skill_enabled",
     "uninstall_skill",
@@ -150,8 +156,6 @@ pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
     "rename_section",
     "delete_section",
     "assign_agent_section",
-    "list_models",
-    "read_agent",
     "velm_list_boards",
     "velm_read_board",
     "velm_open_board",
@@ -164,9 +168,6 @@ pub const CODEBOT_NO_CHAT_CONTENT: &[&str] = &[
     "velm_import_miro",
     "dev_server_list",
     "dev_server_logs",
-];
-
-pub const CODEBOT_NO_CHAT_CONTENT_MORE: &[&str] = &[
     "project_scripts",
 ];
 

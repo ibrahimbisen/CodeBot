@@ -622,9 +622,9 @@ fn calls_at_the_same_time_answer_in_the_order_they_end() {
     let router = RouterState::default();
     let cx = Cx { env: &env, state: &router, client: &client };
     let first = tool_request(1, "suggest_marketplace_app", json!({}), CancellationToken::new());
-    let second = tool_request(2, "read_agent", json!({}), CancellationToken::new());
+    let second = tool_request(2, "list_models", json!({}), CancellationToken::new());
     let third = tool_request(3, "web_search", json!({ "query": "q" }), CancellationToken::new());
-    let fourth = tool_request(4, "read_agent", json!({}), CancellationToken::new());
+    let fourth = tool_request(4, "list_models", json!({}), CancellationToken::new());
     runtime.block_on(async {
         let driver = async {
             settle().await;
@@ -634,11 +634,11 @@ fn calls_at_the_same_time_answer_in_the_order_they_end() {
             env.release("web_search");
             settle().await;
             assert_eq!(answered_ids(&client), vec![json!(3)]);
-            env.release("read_agent");
+            env.release("list_models");
             settle().await;
             env.release("suggest_marketplace_app");
             settle().await;
-            env.release("read_agent");
+            env.release("list_models");
         };
         tokio::join!(
             dispatch::handle(&cx, &first),
@@ -651,7 +651,7 @@ fn calls_at_the_same_time_answer_in_the_order_they_end() {
     assert_eq!(answered_ids(&client), vec![json!(3), json!(2), json!(1), json!(4)]);
     let responses = client.responses.borrow();
     assert_eq!(responses[0]["result"]["contentItems"][0]["text"], json!("answer:q"));
-    assert_eq!(responses[1]["result"], family_answer("read_agent"));
+    assert_eq!(responses[1]["result"], family_answer("list_models"));
     assert_eq!(responses[2]["result"], family_answer("suggest_marketplace_app"));
     assert!(env.errors.borrow().is_empty());
 }
@@ -712,7 +712,7 @@ fn a_request_that_comes_aborted_is_not_handled() {
         },
         signal.clone(),
     );
-    let tool = tool_request(2, "read_agent", json!({}), signal);
+    let tool = tool_request(2, "list_models", json!({}), signal);
     runtime.block_on(async {
         dispatch::handle(&cx, &time).await;
         dispatch::handle(&cx, &tool).await;
@@ -1479,10 +1479,24 @@ mod sharing {
     }
 
     #[test]
+    fn the_tools_of_the_owners_server_are_closed_and_the_reference_reads_stay_open() {
+        closed_group("codebot", share::CLOSED_OWNER_SERVER);
+        for tool in ["crm_customer", "crm_payments", "list_tables", "read_workflow", "read_workflow_runs", "read_agent", "save_mcp_server", "velm_read_board", "dev_server_logs", "project_scripts", "create_section"] {
+            assert!(share::CLOSED_OWNER_SERVER.contains(&tool), "{tool}");
+        }
+        for tool in share::CODEBOT_OPEN_REFERENCE {
+            assert_eq!(share::decision("codebot", tool), Some(Decision::Today), "{tool}");
+            let owner = ShareEnv::new();
+            owner.user_turn("turn", "m1", OWNER);
+            assert!(!refused(&owner, "g1-t2", "codebot", tool), "{tool}");
+        }
+    }
+
+    #[test]
     fn the_reads_of_the_owners_data_outside_the_shared_chats_are_closed_in_a_limited_turn() {
         for tool in ["crm_find", "query_data", "list_workflows"] {
             assert_eq!(share::decision("codebot", tool), Some(Decision::Closed), "{tool}");
-            assert!(!share::CODEBOT_NO_CHAT_CONTENT.contains(&tool), "{tool}");
+            assert!(!share::CODEBOT_OPEN_REFERENCE.contains(&tool), "{tool}");
             let limited = ShareEnv::new();
             limited.user_turn("turn", "m1", BEN);
             assert!(refused(&limited, "g1-t1", "codebot", tool), "{tool} runs for a limited member");

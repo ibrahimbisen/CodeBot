@@ -15,6 +15,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// How many times one sweep looks again, because a queued message may start while the sweep runs.
 const ROUNDS: usize = 4;
 
+/// How long a turn that the sweep asked to stop is left alone, while it ends.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
+
+static ASKED: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
+
+/// True once for a turn in each grace time: a second sweep does not ask a turn to stop that is already stopping.
+fn first_ask(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> bool {
+    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+    let asked = asked.get_or_insert_with(HashMap::new);
+    let now = std::time::Instant::now();
+    asked.retain(|_, at| now.duration_since(*at) < STOP_GRACE);
+    asked.insert(format!("{:p}\u{0}{agent_id}\u{0}{turn_id}", Arc::as_ptr(host)), now).is_none()
+}
+
 /// What one sweep did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
@@ -77,7 +91,7 @@ pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
             entry.0 &= ended(service.as_ref(), row);
         }
         for ((agent_id, turn_id), (all_ended, task_id)) in turns {
-            if !all_ended || !tried.insert(format!("stop:{agent_id}:{turn_id}")) {
+            if !all_ended || !tried.insert(format!("stop:{agent_id}:{turn_id}")) || !first_ask(host, agent_id, turn_id) {
                 continue;
             }
             acted = true;
