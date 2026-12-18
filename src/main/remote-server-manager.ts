@@ -100,7 +100,7 @@ import { INSTANCE_TRANSFER_CHUNKS_ROUTES } from "@codebot/contracts/team-protoco
 import { INSTANCE_TRANSFER_ROUTES } from "@codebot/contracts/team-protocol/instance-transfer-v1";
 import type { LiveVoiceEvent } from "@codebot/contracts/team-protocol/live-voice-v1";
 import type { MachineAlertEvent } from "@codebot/contracts/team-protocol/machine-resources-v1";
-import type { ProjectsWireEvent } from "@codebot/contracts/team-protocol/projects-v1";
+import type { RemoteProjectEvent } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import { PROVIDER_MODEL_SOURCE_CAPABILITY } from "@codebot/contracts/team-protocol/provider-model-source-v1";
 import { teamSideRouteCodec } from "@codebot/contracts/team-protocol/side-routes";
 import {
@@ -206,7 +206,7 @@ interface RemoteServerEvents {
   directTyping: [serverId: string, event: DirectTypingRealtimeEvent];
   machineAlert: [serverId: string, event: MachineAlertEvent];
   liveVoice: [serverId: string, event: LiveVoiceEvent];
-  projectEvent: [serverId: string, event: ProjectsWireEvent];
+  projectEvent: [serverId: string, event: RemoteProjectEvent];
   attachmentDownload: [progress: AttachmentDownloadProgress];
   attachmentImportProgress: [progress: AttachmentImportProgress];
 }
@@ -395,6 +395,7 @@ export class RemoteServerManager extends EventEmitter<RemoteServerEvents> {
       hasUsageLimits: (serverId) => this.supportsCapability(serverId, AGENT_USAGE_LIMIT_CAPABILITY),
       hasModelSources: (serverId) => this.supportsCapability(serverId, PROVIDER_MODEL_SOURCE_CAPABILITY),
       hasAgentWaits: (serverId) => this.supportsCapability(serverId, AGENT_WAITS_CAPABILITY),
+      onAgentRemoved: (serverId) => this.#forgetAttachments(serverId),
       emit: (serverId, event, bufferedLive) => {
         if (event.type === "agent-notification-levels-changed")
           this.#rememberLevels(serverId, { server: event.server, agents: event.agents });
@@ -434,7 +435,7 @@ export class RemoteServerManager extends EventEmitter<RemoteServerEvents> {
       onHostAppearance: (serverId, event) => this.#applyHostAppearance(serverId, event),
       onMachineAlert: (serverId, event) => this.emit("machineAlert", serverId, event),
       onLiveVoice: (serverId, event) => this.emit("liveVoice", serverId, event),
-      onProjectEvent: (serverId, event) => this.emit("projectEvent", serverId, event),
+      onProjectEvent: (serverId, event) => this.#projectEvent(serverId, event),
       onOffline: (serverId) => this.#presence.markOffline(serverId),
       onChanged: () => this.#emitChanged(),
     });
@@ -2461,8 +2462,25 @@ export class RemoteServerManager extends EventEmitter<RemoteServerEvents> {
     yield* this.#store.replaceServers(servers);
   });
 
-  #handleWebRtcEvent(serverId: string, event: AgentEvent | TeamRealtimeEvent): void {
-    if (event.type === "team-identity") {
+  #projectEvent(serverId: string, event: RemoteProjectEvent): void {
+    if (event.type === "project-sharing-changed") this.#forgetAttachments(serverId);
+    this.emit("projectEvent", serverId, event);
+  }
+
+  #forgetAttachments(serverId: string): void {
+    this.#attachments.forget(serverId);
+    this.#attachmentPreviews.forget(serverId);
+  }
+
+  #handleWebRtcEvent(serverId: string, event: AgentEvent | TeamRealtimeEvent | RemoteProjectEvent): void {
+    if (
+      event.type === "projects-changed" ||
+      event.type === "project-chats-changed" ||
+      event.type === "project-activity-changed" ||
+      event.type === "project-sharing-changed"
+    ) {
+      this.#projectEvent(serverId, event);
+    } else if (event.type === "team-identity") {
       this.#applyServerIdentity(serverId, event);
     } else if (event.type === "team-presence") {
       this.#presence.accept(serverId, event.snapshot);

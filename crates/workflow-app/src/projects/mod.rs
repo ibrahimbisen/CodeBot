@@ -44,6 +44,11 @@ pub const METHODS: &[&str] = &[
     "projects:list-activity",
 ];
 
+/// The sharing requests of a project (`ProjectSharingOperations`). The other server answers them through [`remote`];
+/// the local server through the app's [`LocalSharing`] port.
+pub const SHARING_METHODS: &[&str] =
+    &["projects:get-sharing", "projects:set-sharing", "projects:list-share-chats", "projects:leave"];
+
 /// `projects:choose-folder` (a `payloadHandler`, not scoped).
 pub const CHOOSE_FOLDER: &str = "projects:choose-folder";
 /// The project requests that use the shell: [`CHOOSE_FOLDER`].
@@ -154,6 +159,13 @@ fn parse(channel: &str, payload: &Value) -> Outcome<Parsed> {
         "projects:set-chat-archived" => Input(inputs::set_chat_archived(payload)?),
         "projects:set-chat-pinned" => Input(inputs::set_chat_pinned(payload)?),
         "projects:set-chat-runtime" => Input(inputs::set_chat_runtime(payload)?),
+        "projects:get-sharing" | "projects:leave" => Id(inputs::project_id(Some(payload))?),
+        "projects:set-sharing" | "projects:list-share-chats" => {
+            if !payload.is_object() {
+                return Err(Failure::text("Invalid project request."));
+            }
+            Input(payload.clone())
+        }
         other => return Err(Failure::text(format!("Unknown project channel {other}"))),
     })
 }
