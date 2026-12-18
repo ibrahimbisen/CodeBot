@@ -3,9 +3,13 @@ import { ChannelMemberRow } from "@codebot/ui/features/channels/ChannelMemberRow
 import { type GroupPerson, GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
 import { createMemo, createStore, For, Show } from "solid-js";
+import { PublishNotice, useServerPublished } from "../people/PublishNotice";
+import { useKnownPeople } from "../people/use-known-people";
 import { useServerSettings } from "../servers/server-settings";
 import { useServers } from "../servers/servers-context";
+import { usePresence } from "../team/team-context";
 import { useServerPeople } from "./ChannelCreateDialog";
+import { ChannelInviteRows } from "./ChannelInviteRows";
 import { useChannels } from "./channels-context";
 import { GroupPeoplePicker } from "./GroupPeoplePicker";
 import { peopleAfterAdd, peopleAfterRemove, sinceMessageTime } from "./group-chat";
@@ -14,6 +18,7 @@ import type { GroupChatView } from "./group-chat-view";
 interface PeopleDialogState {
   mode: "list" | "add";
   picked: string[];
+  emails: string[];
   earlier: boolean;
   confirming: string | null;
   pending: boolean;
@@ -31,9 +36,13 @@ export function ChannelPeopleDialog(props: {
   const { activeServerId } = useServers();
   const { openServerSettings } = useServerSettings();
   const serverPeople = useServerPeople();
+  const { teamPresence } = usePresence();
+  const published = useServerPublished();
+  const canInvite = () => canManage() && channels.invites.supported();
   const [state, setState] = createStore<PeopleDialogState>({
     mode: props.startInAdd ? "add" : "list",
     picked: [],
+    emails: [],
     earlier: false,
     confirming: null,
     pending: false,
@@ -46,6 +55,20 @@ export function ChannelPeopleDialog(props: {
     const inChat = new Set(members().map((person) => person.memberId));
     return serverPeople().filter((person) => !inChat.has(person.memberId));
   });
+  const known = useKnownPeople(() => state.mode === "add" && canInvite());
+  const emailsInChat = createMemo(() => {
+    const inChat = new Set(members().map((person) => person.memberId));
+    return new Set(
+      teamPresence().members.flatMap((member) =>
+        inChat.has(member.id) && member.email ? [member.email.toLowerCase()] : [],
+      ),
+    );
+  });
+  const toggle = (key: "picked" | "emails", id: string, checked: boolean) =>
+    setState((draft) => {
+      const others = draft[key].filter((item) => item !== id);
+      draft[key] = checked ? [...others, id] : others;
+    });
   const agentRows = () => {
     const agents = channels.agents();
     return (page()?.channel.members ?? []).map((member) => ({
@@ -73,12 +96,30 @@ export function ChannelPeopleDialog(props: {
     });
     if (result.ok) done();
   }
-  const add = () =>
-    save(peopleAfterAdd(members(), state.picked, state.earlier), () =>
-      setState((draft) => {
-        Object.assign(draft, { mode: "list", picked: [], earlier: false });
-      }),
-    );
+  async function add(): Promise<void> {
+    const emails = [...state.emails];
+    if (state.picked.length > 0) {
+      let saved = false;
+      await save(peopleAfterAdd(members(), state.picked, state.earlier), () => {
+        saved = true;
+      });
+      if (!saved) return;
+    }
+    setState((draft) => {
+      draft.pending = true;
+      draft.picked = [];
+    });
+    const failed = await channels.invites.add(props.channelId, emails, state.earlier);
+    setState((draft) => {
+      Object.assign(draft, {
+        mode: failed.length > 0 && failed.length === emails.length ? "add" : "list",
+        pending: false,
+        emails: failed.map((entry) => entry.email),
+        error: failed.length > 0 ? failed.map((entry) => `${entry.email}: ${entry.message}`).join(" ") : null,
+      });
+      if (failed.length === 0) draft.earlier = false;
+    });
+  }
   const remove = (memberId: string) =>
     save(peopleAfterRemove(members(), memberId), () =>
       setState((draft) => {
@@ -123,12 +164,16 @@ export function ChannelPeopleDialog(props: {
                       people={candidates()}
                       selected={state.picked}
                       idPrefix="group-add"
-                      onToggle={(id, checked) =>
-                        setState((draft) => {
-                          draft.picked = checked
-                            ? [...draft.picked.filter((item) => item !== id), id]
-                            : draft.picked.filter((item) => item !== id);
-                        })
+                      onToggle={(id, checked) => toggle("picked", id, checked)}
+                      emails={
+                        canInvite()
+                          ? {
+                              known: known(),
+                              picked: state.emails,
+                              taken: emailsInChat(),
+                              onToggle: (email, checked) => toggle("emails", email, checked),
+                            }
+                          : undefined
                       }
                       empty={
                         <div class="channel-picker-empty group-no-people">
@@ -148,10 +193,13 @@ export function ChannelPeopleDialog(props: {
                         </div>
                       }
                     />
-                    <Show when={members().length === 0 && candidates().length > 0}>
+                    <Show when={state.emails.length > 0}>
+                      <PublishNotice />
+                    </Show>
+                    <Show when={members().length === 0 && (candidates().length > 0 || canInvite())}>
                       <p class="group-chat-hint group-section-note">{t("channel.group.add.convertNote")}</p>
                     </Show>
-                    <Show when={candidates().length > 0}>
+                    <Show when={candidates().length > 0 || canInvite()}>
                       <label class="group-earlier" for="group-earlier-tick">
                         <Checkbox
                           id="group-earlier-tick"
@@ -239,6 +287,9 @@ export function ChannelPeopleDialog(props: {
                     </For>
                   </div>
                 </section>
+                <Show when={canInvite()}>
+                  <ChannelInviteRows channelId={props.channelId} />
+                </Show>
                 <section class="channel-picker" aria-label={t("channel.group.agentsInChat")}>
                   <h3 class="group-section-title">{t("channel.group.agentsInChat")}</h3>
                   <Show
@@ -292,13 +343,22 @@ export function ChannelPeopleDialog(props: {
                       return;
                     }
                     setState((draft) => {
-                      Object.assign(draft, { mode: "list", picked: [], earlier: false, error: null });
+                      Object.assign(draft, { mode: "list", picked: [], emails: [], earlier: false, error: null });
                     });
                   }}
                 >
                   {t("channel.group.add.back")}
                 </Button>
-                <Button type="button" disabled={state.pending || state.picked.length === 0} onClick={() => void add()}>
+                <Button
+                  type="button"
+                  loading={state.pending}
+                  disabled={
+                    state.pending ||
+                    state.picked.length + state.emails.length === 0 ||
+                    (state.emails.length > 0 && !published())
+                  }
+                  onClick={() => void add()}
+                >
                   {t("channel.group.add.submit")}
                 </Button>
               </Show>
