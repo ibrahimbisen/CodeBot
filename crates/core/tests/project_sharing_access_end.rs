@@ -56,6 +56,8 @@ struct FakeCodex {
     threads: AtomicU64,
     requests: Arc<Mutex<Vec<String>>>,
     answers: Arc<Mutex<Vec<(Value, Value)>>>,
+    /// The next stops fail.
+    no_stop: Arc<AtomicBool>,
     /// Turns whose `turn/started` was sent: a process never ends a turn before it announced it.
     started: Arc<Mutex<Vec<String>>>,
 }
@@ -137,6 +139,7 @@ impl RuntimeClient for FakeCodex {
                 self.run_turn(params["threadId"].clone(), turn.clone(), hang, subagent, tools);
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
             }
+            "turn/interrupt" if self.no_stop.load(Ordering::SeqCst) => return Err(ClientFailure::Rpc { code: 1, message: "no stop".into(), data: None }),
             "turn/interrupt" => {
                 let note = json!({ "threadId": params["threadId"], "turn": { "id": params["turnId"], "status": "interrupted" } });
                 let (sender, started, turn) = (self.sender.clone(), self.started.clone(), params["turnId"].as_str().unwrap_or_default().to_string());
@@ -172,6 +175,7 @@ impl RuntimeClient for FakeCodex {
 struct FakeFactory {
     requests: Arc<Mutex<Vec<String>>>,
     answers: Arc<Mutex<Vec<(Value, Value)>>>,
+    no_stop: Arc<AtomicBool>,
 }
 
 impl ClientFactory for FakeFactory {
@@ -192,6 +196,7 @@ impl ClientFactory for FakeFactory {
             threads: AtomicU64::new(0),
             requests: Arc::clone(&self.requests),
             answers: Arc::clone(&self.answers),
+            no_stop: Arc::clone(&self.no_stop),
             started: Arc::default(),
         }))
     }
@@ -418,12 +423,22 @@ fn project(agents: &[&str], archived: bool) -> Value {
 }
 
 async fn world() -> World {
+    world_with(true, false).await
+}
+
+/// `indexed`: the app told its project list. `open`: every member has the chat level of the agent by the agent access.
+async fn world_with(indexed: bool, open: bool) -> World {
     let folder = tempfile::tempdir().expect("a folder");
     let (text, tokens, ids) = tokio::task::spawn_blocking(team).await.expect("the team").clone();
     let team_file = folder.path().join("codebot-team-server-v2.json");
     std::fs::write(&team_file, text).expect("write the team file");
     let mut store = TeamStore::open(&team_file);
     store.initialize().expect("initialize");
+    if open {
+        let server = store.identity().expect("an identity").server_id;
+        let file = json!({ "version": 1, "servers": { server: { "revision": 1, "everyone": { AGENT: "chat" }, "roles": [] } } });
+        std::fs::write(folder.path().join("codebot-agent-access-v1.json"), file.to_string()).expect("write the access file");
+    }
     let store = SharedTeamStore::new(store);
     let api = Arc::new(LoopbackTeamApi::new(store.clone(), Arc::new(IdleRemoteScreen::new("darwin", false, false, None)), Arc::new(NoBrowser), None, None));
 
@@ -477,7 +492,9 @@ async fn world() -> World {
             set_store.clone(),
             Arc::new(set_tasks),
         );
-        sharing.set_projects(&[project(&[AGENT], false)]);
+        if indexed {
+            sharing.set_projects(&[project(&[AGENT], false)]);
+        }
         routes.set_project_sharing(Arc::clone(&sharing));
         routes.set_chat_agents(agent_routes(set_host.clone(), registry));
         routes.set_agents(app_agents(set_services, Arc::clone(&set_access), set_store, Arc::clone(&sharing), set_host.clone()));
@@ -696,4 +713,50 @@ async fn a_limited_member_who_writes_in_a_shared_thread_gets_the_tool_rules_in_t
     wait_for("the owner's tool answer", || lock(&world.factory.answers).len() > before).await;
     assert!(lock(&world.factory.answers)[before..].iter().all(|(_, result)| !result.to_string().contains(CLOSED_TEXT)), "the owner's turn has no closed tool");
     world.api.stop().await.expect("stop");
+}
+
+/// A server with no share: the messages of a plain member stay when a sweep runs before the project list is known.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sweep_before_the_project_list_is_known_ends_no_work() {
+    for indexed in [true, false] {
+        let world = world_with(indexed, true).await;
+        start_agent(&world.host).await;
+        let ben = json!({ "id": world.ids["ben"], "name": "Ben" });
+        send(&world.host, "please hang", None, Some(ben.clone())).await;
+        running_turn_of(&world, "ben").await;
+        send(&world.host, "and then this", None, Some(ben)).await;
+        assert_eq!(world.of("ben").len(), 2, "{:?}", world.rows());
+        (world.ended)();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!((world.stops(), world.of("ben").len()), (0, 2), "indexed {indexed}: {:?}", world.rows());
+    }
+}
+
+/// The turn of a removed member has the tool rules until it ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removed_member_reads_no_chat_through_the_tools() {
+    let world = ready().await;
+    let one = world.thread("one").await;
+    world.share(&[("ben", "chat", picked(&[&one]))]).await;
+    let before = (world.sharing.limited_members(AGENT), world.sharing.can_read_chat(&world.ids["ben"], AGENT, &codebot_host_admin::project_shares::Chat::Main));
+    assert_eq!(before, (vec![world.ids["ben"].clone()], false));
+    let (status, body) = world.http("dana", "DELETE", &format!("/v1/team/members/{}", world.ids["ben"]), None).await;
+    assert_eq!(status, 204, "{body}");
+    assert!(!world.sharing.can_read_chat(&world.ids["ben"], AGENT, &codebot_host_admin::project_shares::Chat::Main), "a removed member reads the main chat through the tools");
+}
+
+/// A stop that fails is tried again later, with no other change of access.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_that_fails_is_tried_again() {
+    let world = ready().await;
+    world.share(&[("ben", "chat", all())]).await;
+    assert_eq!(world.say("ben", "please hang", None).await, 202);
+    running_turn_of(&world, "ben").await;
+    world.factory.no_stop.store(true, Ordering::SeqCst);
+    world.share(&[]).await;
+    wait_for("the first stop", || world.stops() >= 1).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    world.factory.no_stop.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(35)).await;
+    assert!(world.of("ben").is_empty(), "{} stops, the turn still runs: {:?}", world.stops(), world.rows());
 }

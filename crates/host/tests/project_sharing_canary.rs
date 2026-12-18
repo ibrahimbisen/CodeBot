@@ -1587,3 +1587,142 @@ mod diff_and_log {
         }
     }
 }
+
+/// The body that the gate reads, and the project routes of a member with a pick.
+mod bodies_and_projects {
+    use super::*;
+
+    impl Setup {
+        /// As `raw`, with a body that is sent as it is written.
+        async fn bytes(&self, who: &str, target: &str, body: &str) -> (u16, String) {
+            let request = format!(
+                "POST {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nCodeBot-Protocol-Version: 10\r\n\
+                 CodeBot-App-Version: 1.2.3\r\nCodeBot-Capabilities: {}\r\nAuthorization: Bearer {}\r\n\
+                 Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                self.port, self.capabilities(), self.tokens[who], body.len()
+            );
+            let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.expect("connect");
+            stream.write_all(request.as_bytes()).await.expect("write");
+            let mut raw = Vec::new();
+            stream.read_to_end(&mut raw).await.expect("read");
+            let text = String::from_utf8_lossy(&raw).to_string();
+            let (head, body) = text.split_once("\r\n\r\n").expect("a head");
+            (head.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("a status"), body.to_string())
+        }
+
+        fn forget_calls(&self) {
+            self.chat.calls.lock().unwrap().clear();
+        }
+
+        /// The calls that name the secret thread, request or delivery.
+        fn secret_calls(&self) -> Vec<String> {
+            let calls = self.chat.calls.lock().unwrap();
+            calls.iter().filter(|(_, payload)| payload.to_string().contains("secret")).map(|(channel, payload)| format!("{channel} {payload}")).collect()
+        }
+    }
+
+    /// The gate and the handler must read the same body. A lone surrogate is JSON for the handler.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_body_with_a_lone_surrogate_is_judged_like_any_other_body() {
+        let setup = setup().await;
+        let mut open = Vec::new();
+        let lone = "\\ud800";
+        let rows = [
+            ("/v1/approvals/respond", format!(r#"{{"requestId":"r-secret","decision":"accept","x":"{lone}"}}"#)),
+            ("/v1/prompts/respond", format!(r#"{{"requestId":"r-secret","answers":{{"q":["{lone}"]}}}}"#)),
+            ("/v1/browser-takeovers/respond", format!(r#"{{"requestId":"r-secret","decision":"complete","x":"{lone}"}}"#)),
+        ];
+        for (path, body) in &rows {
+            setup.forget_calls();
+            let (status, answer) = setup.bytes("ben", path, body).await;
+            let calls = setup.secret_calls();
+            if status < 400 || !calls.is_empty() {
+                open.push(format!("{path}: {status} {answer} {calls:?}"));
+            }
+        }
+        setup.share_ben(json!({ "all": false, "main": [AGENT], "tasks": [OPEN_TASK] }), "chat").await;
+        let rows = [
+            ("/v1/agents/g1/messages", format!(r#"{{"text":"hi {lone}","taskId":"t-secret"}}"#)),
+            ("/v1/agents/g1/queue/cancel", format!(r#"{{"deliveryId":"d-secret","x":"{lone}"}}"#)),
+            ("/v1/agents/g1/queue/update", format!(r#"{{"deliveryId":"d-secret","text":"{lone}"}}"#)),
+            ("/v1/side-questions/ask?agentId=g1", format!(r#"{{"agentId":"g1","taskId":"t-secret","question":"What is said here? {lone}"}}"#)),
+            ("/v1/side-questions/ask?agentId=g1", format!(r#"{{"input":{{"agentId":"g1","taskId":"t-secret","question":"What is said here? {lone}"}}}}"#)),
+            ("/v1/message-pins/set?agentId=g1", format!(r#"{{"agentId":"g1","taskId":"t-secret","messageId":"m","pinned":true,"x":"{lone}"}}"#)),
+            ("/v1/agent-tasks/read?agentId=g1", format!(r#"{{"agentId":"g1","taskId":"t-secret","x":"{lone}"}}"#)),
+        ];
+        for (path, body) in &rows {
+            setup.forget_calls();
+            let (status, answer) = setup.bytes("ben", path, body).await;
+            let calls = setup.secret_calls();
+            println!("{path}: {status} {answer} {calls:?}");
+            if !calls.is_empty() {
+                open.push(format!("{path}: {status} {answer} {calls:?}"));
+            }
+        }
+        assert!(open.is_empty(), "open:\n{}", open.join("\n"));
+    }
+
+    /// The gate reads `taskId` at the top of the body or in `input`. The handler must not read the other one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_second_task_id_in_the_body_is_not_a_way_past_the_check() {
+        let setup = setup().await;
+        let mut open = Vec::new();
+        let file: Value = serde_json::from_str(include_str!("../../team/data/project-sharing-scope.json")).expect("JSON");
+        let fields = |task: Value| json!({
+            "agentId": AGENT, "taskId": task, "text": "x", "title": "x", "question": "x", "throughMessageId": "m", "beforeMessageId": "m",
+            "messageId": "m", "replyToMessageId": "m", "attachmentDraftIds": [], "pinned": true
+        });
+        for row in file["routes"].as_array().expect("rows").iter().filter(|row| row["rule"] == "task") {
+            let path = row["path"].as_str().expect("a path").replace(":agent", AGENT);
+            for (top, inner) in [(json!(OPEN_TASK), json!(SECRET_TASK)), (json!(SECRET_TASK), json!(OPEN_TASK))] {
+                let mut body = fields(top.clone());
+                body["input"] = fields(inner);
+                setup.forget_calls();
+                let (status, answer) = setup.post("ben", &path, body).await;
+                let calls = setup.secret_calls();
+                if !calls.is_empty() {
+                    open.push(format!("{path} top={top}: {status} {answer} {calls:?}"));
+                }
+            }
+            // No task at the top: the handler takes the main chat, which is closed.
+            let mut body = fields(Value::Null);
+            body.as_object_mut().expect("an object").remove("taskId");
+            body["input"] = fields(json!(OPEN_TASK));
+            setup.forget_calls();
+            let (status, answer) = setup.post("ben", &path, body).await;
+            let calls: Vec<String> = setup.chat.calls.lock().unwrap().iter().filter(|(channel, payload)| channel != "agent:list" && payload["agentId"] == AGENT && payload.get("taskId").is_none_or(Value::is_null)).map(|(channel, payload)| format!("{channel} {payload}")).collect();
+            if !calls.is_empty() {
+                open.push(format!("{path} main by absence: {status} {answer} {calls:?}"));
+            }
+        }
+        assert!(open.is_empty(), "open:\n{}", open.join("\n"));
+    }
+
+    /// The sharee's own project page: the agent and the picked chat must be there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_project_routes_work_for_a_member_with_a_pick() {
+        let setup = setup().await;
+        let mut broken = Vec::new();
+        let (status, body) = setup.post("ben", "/v1/projects/list", json!({ "input": null })).await;
+        let list: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        if status != 200 || list[0]["agentIds"] != json!([AGENT]) {
+            broken.push(format!("projects/list: {status} {body}"));
+        }
+        for (path, input) in [
+            ("/v1/projects/chats/get", json!({ "agentId": AGENT, "taskId": OPEN_TASK })),
+            ("/v1/projects/chats/pin", json!({ "agentId": AGENT, "taskId": OPEN_TASK, "pinned": true })),
+            ("/v1/projects/chats/archive", json!({ "agentId": AGENT, "taskId": OPEN_TASK, "archived": true })),
+            ("/v1/projects/chats/start", json!({ "projectId": "p1", "agentId": AGENT, "text": "hello" })),
+            ("/v1/projects/chats/list", json!({ "projectId": "p1", "agentId": AGENT })),
+            ("/v1/explorer/roots", json!({ "agentId": AGENT })),
+            ("/v1/explorer/list", json!({ "scope": { "agentId": AGENT }, "rootId": "main", "path": "" })),
+        ] {
+            let (owner, _) = setup.post("olga", path, json!({ "input": input.clone() })).await;
+            let (status, body) = setup.post("ben", path, json!({ "input": input })).await;
+            if status != 200 {
+                broken.push(format!("{path}: ben {status} {body}, the owner {owner}"));
+            }
+        }
+        assert!(broken.is_empty(), "broken:\n{}", broken.join("\n"));
+    }
+}
