@@ -1523,9 +1523,30 @@ fn handle_result(inner: &Arc<Inner>, state: &mut State, thread_id: &str, message
     });
 }
 
-/// A tool of an MCP server that the Claude process runs itself: not one of the app's own servers.
+/// The tools that Claude has built in, and that the host knows. Every other name is closed in a turn with a limited asker:
+/// the tools of other MCP servers (`mcp__<server>__<tool>`), the tools that list and read MCP resources, and any tool that a
+/// later CLI adds.
+const KNOWN_TOOLS: [&str; 31] = [
+    "Bash", "BashOutput", "KillShell", "KillBash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead", "Glob", "Grep",
+    "LS", "WebFetch", "WebSearch", "Task", "Agent", "TaskOutput", "TaskStop", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate",
+    "TodoWrite", "ExitPlanMode", "EnterPlanMode", "AskUserQuestion", "Skill", "SlashCommand", "ToolSearch", "Workflow",
+];
+
+/// A tool of the app's own servers: `mcp__codebot__<tool>` or `mcp__codebot_browser__<tool>`, with no further `__` in the
+/// tool name (a server of the owner that is named "codebot: files" gives `mcp__codebot__files__<tool>`).
+fn is_own_tool(tool: &str) -> bool {
+    ["mcp__codebot__", "mcp__codebot_browser__"]
+        .iter()
+        .any(|prefix| tool.strip_prefix(prefix).is_some_and(|rest| !rest.is_empty() && !rest.contains("__")))
+}
+
+/// A tool that the host does not know as its own or as a built-in one of Claude.
 fn is_external_tool(tool: &str) -> bool {
-    tool.starts_with("mcp__") && !tool.starts_with("mcp__codebot__") && !tool.starts_with("mcp__codebot_browser__")
+    if is_own_tool(tool) {
+        return false;
+    }
+    let name = tool.split('(').next().unwrap_or(tool);
+    !KNOWN_TOOLS.contains(&name)
 }
 
 fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: ControlCall) {
@@ -1846,7 +1867,7 @@ mod external_tool_tests {
         for tool in ["mcp__crm__find", "mcp__claude-in-chrome__navigate", "mcp__computer-use__click"] {
             assert!(is_external_tool(tool), "{tool}");
         }
-        for tool in ["mcp__codebot__send_message", "mcp__codebot_browser__open", "Bash", "Write", "WebFetch"] {
+        for tool in ["mcp__codebot__send_message", "mcp__codebot_browser__open", "Bash", "Write", "WebFetch", "Agent(claude)"] {
             assert!(!is_external_tool(tool), "{tool}");
         }
     }

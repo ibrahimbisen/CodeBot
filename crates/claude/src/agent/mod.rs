@@ -925,7 +925,7 @@ impl ClaudeAgentClient {
         if !config.profile_generation {
             // Runs before the allow rules of the user's own settings, so a pre-allowed tool of another server still comes
             // to the host (`external_tool_refusal`).
-            pre_tool.push(json!({ "matcher": "mcp__.*", "hookCallbackIds": [lock_gate::EXTERNAL_HOOK] }));
+            pre_tool.push(json!({ "hookCallbackIds": [lock_gate::EXTERNAL_HOOK] }));
         }
         if !pre_tool.is_empty() {
             entries.push(("hooks", j(json!({ "PreToolUse": pre_tool }))));

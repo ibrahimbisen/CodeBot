@@ -23,7 +23,8 @@ use tokio_util::sync::CancellationToken;
 pub const COMPUTER_USE_MCP_SERVER_ID: &str = "codebot-computer-use";
 const COMPUTER_USE_MCP_SERVER_NAME: &str = "computer_use";
 const GITHUB_CONNECTOR_MCP_SERVER_ID: &str = "codebot-github";
-const RESERVED_MCP_SERVER_NAMES: [&str; 2] = ["codebot", "codebot_browser"];
+/// The names of the app's own MCP servers, as the provider sees them. One list for the whole host.
+pub const RESERVED_MCP_SERVER_NAMES: [&str; 2] = ["codebot", "codebot_browser"];
 const MCP_SIGN_IN_ITEM_TYPE_PREFIX: &str = "mcp-sign-in:";
 
 // INPUT_LIMITS
@@ -315,8 +316,14 @@ pub trait McpHost: Send + Sync {
 
 /// `isReservedMcpServerName`.
 pub fn is_reserved_mcp_server_name(name: &str) -> bool {
-    let lower = js_trim(name).to_lowercase();
-    RESERVED_MCP_SERVER_NAMES.contains(&lower.as_str())
+    // The name that the provider sees: each character outside `[A-Za-z0-9_-]` becomes `_`. A name that is not exactly an
+    // own name, but starts with one and a `__`, gives tools that look like tools of the app, so it is reserved too.
+    let seen: String = js_trim(name)
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    RESERVED_MCP_SERVER_NAMES.iter().any(|own| seen == *own || seen.starts_with(&format!("{own}__")))
 }
 
 /// `isMcpHeaderName`.
@@ -1880,5 +1887,20 @@ fn content_block(value: &Value) -> Option<Value> {
             ("_meta", false, any_record),
         ]),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod reserved_name_tests {
+    use super::is_reserved_mcp_server_name;
+
+    #[test]
+    fn a_name_that_the_provider_sees_as_an_own_server_is_reserved() {
+        for name in ["codebot", " CodeBot ", "codebot_browser", "codebot: files", "codebot__y"] {
+            assert!(is_reserved_mcp_server_name(name), "{name}");
+        }
+        for name in ["codebots", "my codebot", "files"] {
+            assert!(!is_reserved_mcp_server_name(name), "{name}");
+        }
     }
 }
