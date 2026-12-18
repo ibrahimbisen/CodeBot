@@ -7,6 +7,7 @@ import { ProjectColumn } from "./ProjectColumn";
 import { ProjectCreateDialog } from "./ProjectCreateDialog";
 import { ProjectDeleteDialog } from "./ProjectDeleteDialog";
 import { ProjectDock } from "./ProjectDock";
+import { ProjectLeaveDialog } from "./ProjectLeaveDialog";
 import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
 import "./project-explorer-slots";
 import { useProjects } from "./projects-context";
@@ -60,6 +61,9 @@ export function ProjectDialogsHost() {
         {(projectId) => (
           <ProjectDeleteDialog projectId={projectId()} onClose={() => projects.setDeleteProjectId(null)} />
         )}
+      </Show>
+      <Show when={projects.leaveProjectId()}>
+        {(projectId) => <ProjectLeaveDialog projectId={projectId()} onClose={() => projects.setLeaveProjectId(null)} />}
       </Show>
       <Show when={projects.pickerOpen()}>
         {(request) => (

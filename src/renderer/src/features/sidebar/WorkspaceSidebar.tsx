@@ -7,10 +7,11 @@ import {
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-notification-levels-v1";
 import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "@codebot/contracts/team-protocol/conversation-unread-from-v1";
 import { AGENT_HIDDEN_CAPABILITY } from "@codebot/contracts/team-protocol/current";
+import { PROJECT_SHARING_CAPABILITY } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import { PROJECT_AGENT_PLACEMENT_CAPABILITY } from "@codebot/contracts/team-protocol/projects-v1";
 import { SIDEBAR_ARCHIVE_CAPABILITY } from "@codebot/contracts/team-protocol/sidebar-archive-v1";
 import { SIDEBAR_PLACEMENTS_CAPABILITY } from "@codebot/contracts/team-protocol/sidebar-placements-v1";
-import { BriefcaseBusiness, MessageCirclePlus, Settings, Trash2 } from "@codebot/ui";
+import { BriefcaseBusiness, LogOut, MessageCirclePlus, Settings, Trash2 } from "@codebot/ui";
 import { MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { Sidebar } from "@codebot/ui/features/sidebar/Sidebar";
 import { sidebarChannelWaits } from "@codebot/ui/features/sidebar/sidebar-agent-states";
@@ -308,6 +309,22 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     }));
     return { ...base, ...mergeProjectFolders(base, folders, placements()), agentAssignments: assignments };
   });
+  const sharingOfSection = (sectionId: string) => {
+    const projectId = projectIdOfSection(sectionId);
+    return projectId && activeServerSupportsCapability(PROJECT_SHARING_CAPABILITY)
+      ? (projects.project(projectId)?.sharing ?? null)
+      : null;
+  };
+  const sectionMark = (sectionId: string): string | null => {
+    const sharing = sharingOfSection(sectionId);
+    if (!sharing) return null;
+    if (sharing.myLevel === "owner") return sharing.shared ? t("project.sharing.mark.sharedByYou") : null;
+    if (sharing.chats === "picked") return t("project.sharing.mark.picked");
+    if (sharing.myLevel === "view") return t("project.sharing.mark.level.view");
+    return sharing.ownerName
+      ? t("project.sharing.mark.shared", { name: sharing.ownerName })
+      : t("project.sharing.mark.sharedHost");
+  };
   const projectAgentAddSupported = () =>
     serverRoleCanAdminister(activeServer()) &&
     (activeServer()?.kind === "local" || activeServerSupportsCapability(PROJECT_AGENT_PLACEMENT_CAPABILITY));
@@ -327,7 +344,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         actionToast.warning(t("project.drop.gone"));
         return Promise.resolve();
       }
-      if (!projectAgentAddSupported()) {
+      if (!projectAgentAddSupported() || (target.sharing && target.sharing.myLevel !== "owner")) {
         actionToast.warning(t("project.drop.notAllowed", { project: target.name }));
         return Promise.resolve();
       }
@@ -401,6 +418,33 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
       onSelect: () => projects.setCreateOpen(true),
     };
     if (!projectId) return [create];
+    const sharing = sharingOfSection(sectionId);
+    if (sharing && sharing.myLevel !== "owner") {
+      const own: { id: string; label: string; icon: typeof Settings; onSelect: () => void }[] = [];
+      if (sharing.myLevel !== "view") {
+        own.push({
+          id: "new-chat",
+          label: t("project.chat.new"),
+          icon: MessageCirclePlus,
+          onSelect: () => newProjectChat(projectId),
+        });
+      }
+      if (sharing.myLevel === "manage") {
+        own.push({
+          id: "settings",
+          label: t("project.settings.title"),
+          icon: Settings,
+          onSelect: () => projects.setSettingsProjectId(projectId),
+        });
+      }
+      own.push({
+        id: "leave-project",
+        label: t("project.sharing.leave.action"),
+        icon: LogOut,
+        onSelect: () => projects.setLeaveProjectId(projectId),
+      });
+      return own;
+    }
     return [
       {
         id: "new-chat",
@@ -601,6 +645,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         collapsedSectionIds={collapsedSidebarSectionIds()}
         onMutateLayout={mutateLayout}
         sectionMenu={sectionMenu}
+        sectionMark={sectionMark}
         onCreateProject={() => projects.setCreateOpen(true)}
         lockedSectionIds={projectSectionIds()}
         sectionDuplicateSupported={
