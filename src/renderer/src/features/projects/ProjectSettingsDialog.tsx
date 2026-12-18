@@ -6,6 +6,7 @@ import {
   type ProjectDetail,
   type ProjectRuntime,
 } from "@codebot/contracts/ipc";
+import { PROJECT_SHARING_CAPABILITY } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import { PROJECT_PROVIDER_USE_CAPABILITY } from "@codebot/contracts/team-protocol/projects-v1";
 import {
   Alert,
@@ -28,28 +29,54 @@ import {
   X,
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createSignal, For, Show, untrack } from "solid-js";
+import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { useAgents } from "../agents/agents-context";
 import { useServers } from "../servers/servers-context";
 import { AccessLevelPicker, ProjectColorPicker, ProjectRoleInput } from "./ProjectFormParts";
 import { ProjectModelPicker } from "./ProjectModelPicker";
 import { ProjectProvidersSection } from "./ProjectProvidersSection";
+import { ProjectSharingTab, SharingDialogs } from "./ProjectSharingTab";
 import { runtimeOfProfile } from "./project-runtime";
+import { createProjectSharing } from "./project-sharing-controller";
 import { projectSlots } from "./project-slots";
 import { useProjects } from "./projects-context";
 
-const SECTIONS = ["general", "folders", "agents", "providers", "danger"] as const;
+const SECTIONS = ["general", "folders", "agents", "people", "providers", "danger"] as const;
 type Section = (typeof SECTIONS)[number];
 
 export function ProjectSettingsDialog(props: { projectId: string; onClose: () => void }) {
-  const { t } = useText();
+  const { t, errorMessage } = useText();
   const projects = useProjects();
   const [section, setSection] = createSignal<Section>("general");
   const project = () => projects.project(props.projectId);
   const detail = () => projects.detailOf(props.projectId);
-  const { activeServer, activeServerSupportsCapability } = useServers();
+  const { activeServer, activeServerId, activeServerSupportsCapability } = useServers();
   const providerUseServed = () =>
     activeServer()?.kind !== "remote" || activeServerSupportsCapability(PROJECT_PROVIDER_USE_CAPABILITY);
+  const myLevel = () => project()?.sharing?.myLevel;
+  const isOwner = () => myLevel() === undefined || myLevel() === "owner";
+  const peopleServed = () => activeServerSupportsCapability(PROJECT_SHARING_CAPABILITY) && myLevel() === "owner";
+  const online = () => (activeServer()?.state ?? "online") === "online";
+  const sharing = createProjectSharing({
+    projectId: props.projectId,
+    port: projects.port,
+    loadMembers: () => window.codebot.servers.listMembers(activeServerId()),
+    messageOf: (cause) => errorMessage(cause, t("project.settings.failed")),
+    onSaved: () => {
+      void projects.refreshProjects();
+    },
+    onDiscarded: () => props.onClose(),
+  });
+  let stopSharing: (() => void) | undefined;
+  createEffect(peopleServed, (served) => {
+    if (served && !stopSharing) stopSharing = sharing.start();
+  });
+  onSettled(() => () => stopSharing?.());
+
+  function requestClose(): void {
+    if (peopleServed() && sharing.dirty()) sharing.askDiscard();
+    else props.onClose();
+  }
 
   createEffect(
     () => props.projectId,
@@ -62,7 +89,7 @@ export function ProjectSettingsDialog(props: { projectId: string; onClose: () =>
     <Dialog.Root
       open={true}
       onOpenChange={(open) => {
-        if (!open) props.onClose();
+        if (!open) requestClose();
       }}
     >
       <Dialog.Portal>
@@ -86,38 +113,66 @@ export function ProjectSettingsDialog(props: { projectId: string; onClose: () =>
                 >
                   <Tabs.List aria-label={t("project.settings.sections")} class="project-settings-tab-list">
                     <Tabs.Trigger value="general">{t("project.settings.general")}</Tabs.Trigger>
-                    <Tabs.Trigger value="folders">{t("project.settings.folders")}</Tabs.Trigger>
+                    <Show when={isOwner()}>
+                      <Tabs.Trigger value="folders">{t("project.settings.folders")}</Tabs.Trigger>
+                    </Show>
                     <Tabs.Trigger value="agents">{t("project.settings.agents")}</Tabs.Trigger>
-                    <Show when={providerUseServed()}>
+                    <Show when={peopleServed()}>
+                      <Tabs.Trigger value="people">{t("project.sharing.tab")}</Tabs.Trigger>
+                    </Show>
+                    <Show when={providerUseServed() && isOwner()}>
                       <Tabs.Trigger value="providers">{t("project.settings.providers")}</Tabs.Trigger>
                     </Show>
-                    <Tabs.Trigger value="danger">{t("project.settings.danger")}</Tabs.Trigger>
+                    <Show when={isOwner()}>
+                      <Tabs.Trigger value="danger">{t("project.settings.danger")}</Tabs.Trigger>
+                    </Show>
                   </Tabs.List>
                   <Tabs.Content value="general" class="project-settings-panel">
-                    <GeneralSection projectId={current().id} />
+                    <GeneralSection projectId={current().id} owner={isOwner()} />
                   </Tabs.Content>
-                  <Tabs.Content value="folders" class="project-settings-panel">
-                    <FoldersSection projectId={current().id} detail={detail()} />
-                  </Tabs.Content>
+                  <Show when={isOwner()}>
+                    <Tabs.Content value="folders" class="project-settings-panel">
+                      <FoldersSection projectId={current().id} detail={detail()} />
+                    </Tabs.Content>
+                  </Show>
                   <Tabs.Content value="agents" class="project-settings-panel">
-                    <AgentsSection projectId={current().id} detail={detail()} />
+                    <AgentsSection projectId={current().id} detail={detail()} owner={isOwner()} />
                   </Tabs.Content>
-                  <Show when={providerUseServed()}>
+                  <Show when={peopleServed()}>
+                    <Tabs.Content value="people" class="project-settings-panel">
+                      <ProjectSharingTab
+                        project={current()}
+                        controller={sharing}
+                        online={online()}
+                        agentNames={new Map((detail()?.agents ?? []).map((agent) => [agent.id, agent.name]))}
+                        listShareChats={projects.port.listShareChats}
+                        onOpenFolderLock={() => setSection("general")}
+                      />
+                    </Tabs.Content>
+                  </Show>
+                  <Show when={providerUseServed() && isOwner()}>
                     <Tabs.Content value="providers" class="project-settings-panel">
                       <ProjectProvidersSection projectId={current().id} detail={detail()} />
                     </Tabs.Content>
                   </Show>
-                  <Tabs.Content value="danger" class="project-settings-panel">
-                    <DangerSection projectId={current().id} onClose={props.onClose} />
-                  </Tabs.Content>
+                  <Show when={isOwner()}>
+                    <Tabs.Content value="danger" class="project-settings-panel">
+                      <DangerSection projectId={current().id} onClose={props.onClose} />
+                    </Tabs.Content>
+                  </Show>
                 </Tabs.Root>
               )}
             </Show>
-            <footer class="project-dialog-actions">
-              <Button type="button" variant="secondary" onClick={props.onClose}>
-                {t("common.close")}
-              </Button>
-            </footer>
+            <Show when={!(section() === "people" && peopleServed() && sharing.state.view.kind !== "list")}>
+              <footer class="project-dialog-actions">
+                <Button type="button" variant="secondary" onClick={requestClose}>
+                  {t("common.close")}
+                </Button>
+              </footer>
+            </Show>
+            <Show when={peopleServed()}>
+              <SharingDialogs controller={sharing} onOpenFolderLock={() => setSection("general")} />
+            </Show>
           </Dialog.Content>
         </Dialog.Overlay>
       </Dialog.Portal>
@@ -142,7 +197,7 @@ function ErrorLine(props: { message: string | null }) {
   );
 }
 
-function GeneralSection(props: { projectId: string }) {
+function GeneralSection(props: { projectId: string; owner: boolean }) {
   const { t, errorMessage } = useText();
   const projects = useProjects();
   const current = () => projects.project(props.projectId);
@@ -172,7 +227,7 @@ function GeneralSection(props: { projectId: string }) {
         projectId: props.projectId,
         name: name().trim(),
         color: color(),
-        accessLevel: level(),
+        ...(props.owner ? { accessLevel: level() } : {}),
         defaultRuntime: runtime(),
         instructions: instructions(),
         replyRule: replyRule(),
@@ -205,15 +260,17 @@ function GeneralSection(props: { projectId: string }) {
           }}
         />
       </Field>
-      <Field label={t("project.field.access")} description={t("project.field.accessNote")}>
-        <AccessLevelPicker
-          value={level()}
-          onChange={(value) => {
-            setLevel(value);
-            setSaved(false);
-          }}
-        />
-      </Field>
+      <Show when={props.owner}>
+        <Field label={t("project.field.access")} description={t("project.field.accessNote")}>
+          <AccessLevelPicker
+            value={level()}
+            onChange={(value) => {
+              setLevel(value);
+              setSaved(false);
+            }}
+          />
+        </Field>
+      </Show>
       <Field label={t("project.field.color")}>
         <ProjectColorPicker
           value={color()}
@@ -366,7 +423,7 @@ function FoldersSection(props: { projectId: string; detail: ProjectDetail | unde
   );
 }
 
-function AgentsSection(props: { projectId: string; detail: ProjectDetail | undefined }) {
+function AgentsSection(props: { projectId: string; detail: ProjectDetail | undefined; owner: boolean }) {
   const { t, errorMessage } = useText();
   const projects = useProjects();
   const [editing, setEditing] = createSignal<ProjectAgent | null>(null);
@@ -397,26 +454,30 @@ function AgentsSection(props: { projectId: string; detail: ProjectDetail | undef
                     >
                       <Pencil />
                     </IconButton>
-                    <IconButton
-                      label={t("project.agent.remove", { name: agent.name })}
-                      size="icon-sm"
-                      variant="ghost"
-                      disabled={agents().length <= 1}
-                      title={agents().length <= 1 ? t("project.agent.last") : undefined}
-                      onClick={() => setRemoving(agent)}
-                    >
-                      <Trash2 />
-                    </IconButton>
+                    <Show when={props.owner}>
+                      <IconButton
+                        label={t("project.agent.remove", { name: agent.name })}
+                        size="icon-sm"
+                        variant="ghost"
+                        disabled={agents().length <= 1}
+                        title={agents().length <= 1 ? t("project.agent.last") : undefined}
+                        onClick={() => setRemoving(agent)}
+                      >
+                        <Trash2 />
+                      </IconButton>
+                    </Show>
                   </li>
                 )}
               </For>
             </ul>
-            <div>
-              <Button type="button" variant="secondary" onClick={() => setAdding(true)}>
-                <Plus />
-                {t("project.agent.add")}
-              </Button>
-            </div>
+            <Show when={props.owner}>
+              <div>
+                <Button type="button" variant="secondary" onClick={() => setAdding(true)}>
+                  <Plus />
+                  {t("project.agent.add")}
+                </Button>
+              </div>
+            </Show>
           </>
         }
       >

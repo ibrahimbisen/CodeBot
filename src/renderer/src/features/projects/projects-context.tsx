@@ -142,6 +142,7 @@ const Projects = createSimpleContext({
     const [createOpen, setCreateOpen] = createSignal(false);
     const [settingsProjectId, setSettingsProjectId] = createSignal<string | null>(null);
     const [deleteProjectId, setDeleteProjectId] = createSignal<string | null>(null);
+    const [leaveProjectId, setLeaveProjectId] = createSignal<string | null>(null);
     const [pickerOpen, setPickerOpen] = createSignal<{ placement: OpenChatRequest["placement"] } | null>(null);
 
     function report(
@@ -345,6 +346,14 @@ const Projects = createSimpleContext({
       }
     }
 
+    async function leaveProject(projectId: string): Promise<void> {
+      await port.leave(projectId);
+      if (untrack(() => state.activeProjectId) === projectId) {
+        setActiveProject(untrack(() => visibleProjects().find((entry) => entry.id !== projectId)?.id ?? null));
+      }
+      await refreshProjects();
+    }
+
     async function deleteProject(projectId: string): Promise<void> {
       if (untrack(() => state.activeProjectId) === projectId) {
         setActiveProject(untrack(() => visibleProjects().find((entry) => entry.id !== projectId)?.id ?? null));
@@ -538,6 +547,7 @@ const Projects = createSimpleContext({
             }
           });
         }),
+        port.onSharingChanged(() => void refreshProjects()),
         port.onChatsChanged((event) => applyChats(event.projectId, event.chats, event.removedTaskIds)),
         port.onActivityChanged((event) =>
           setState((current) => {
@@ -600,6 +610,9 @@ const Projects = createSimpleContext({
       setSettingsProjectId,
       deleteProjectId,
       setDeleteProjectId,
+      leaveProjectId,
+      setLeaveProjectId,
+      leaveProject,
       pickerOpen,
       setPickerOpen,
       createProject,

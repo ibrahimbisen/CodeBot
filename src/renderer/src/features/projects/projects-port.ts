@@ -4,6 +4,7 @@ import {
   type CreateProjectInput,
   isProjectRuntime,
   type ListProjectChatsInput,
+  type ListProjectShareChatsInput,
   type MarkAgentTaskReadInput,
   type ProjectActivity,
   type ProjectActivityChangedEvent,
@@ -18,6 +19,9 @@ import {
   type ProjectFolderChoice,
   type ProjectFolderInput,
   type ProjectRuntime,
+  type ProjectShareChatsPage,
+  type ProjectSharing,
+  type ProjectSharingChangedEvent,
   type ProjectSummary,
   type ProjectsChangedEvent,
   type SearchProjectChatsInput,
@@ -25,6 +29,7 @@ import {
   type SetProjectChatArchivedInput,
   type SetProjectChatPinnedInput,
   type SetProjectProviderUseInput,
+  type SetProjectSharingInput,
   type StartProjectChatInput,
   type UpdateProjectAgentInput,
   type UpdateProjectInput,
@@ -59,6 +64,11 @@ export interface EngineProjectsPort {
   /** The engine keeps the model of a project chat. A port without it keeps the model in local storage. */
   setChatRuntime?(input: SetProjectChatRuntimeInput): Promise<ProjectChat>;
   listActivity(): Promise<ProjectActivity[]>;
+  getSharing(projectId: string): Promise<ProjectSharing>;
+  setSharing(input: SetProjectSharingInput): Promise<ProjectSharing>;
+  listShareChats(input: ListProjectShareChatsInput): Promise<ProjectShareChatsPage>;
+  leave(projectId: string): Promise<void>;
+  onSharingChanged(listener: (event: ProjectSharingChangedEvent) => void): () => void;
   onChanged(listener: (event: ProjectsChangedEvent) => void): () => void;
   onChatsChanged(listener: (event: ProjectChatsChangedEvent) => void): () => void;
   onActivityChanged(listener: (event: ProjectActivityChangedEvent) => void): () => void;
@@ -120,6 +130,11 @@ function ipcProjectsPort(serverId: string): EngineProjectsPort {
     },
     setChatRuntime: (input) => projects().setChatRuntime(plain(input), serverId),
     listActivity: () => projects().listActivity(serverId),
+    getSharing: (projectId) => projects().getSharing(projectId, serverId),
+    setSharing: (input) => projects().setSharing(plain(input), serverId),
+    listShareChats: (input) => projects().listShareChats(plain(input), serverId),
+    leave: (projectId) => projects().leave(projectId, serverId),
+    onSharingChanged: (listener) => projects().onSharingChanged(own(listener)),
     onChanged: (listener) => projects().onChanged(own(listener)),
     onChatsChanged: (listener) => projects().onChatsChanged(own(listener)),
     onActivityChanged: (listener) => projects().onActivityChanged(own(listener)),
@@ -181,6 +196,11 @@ function deferredPort(resolve: () => Promise<EngineProjectsPort>): EngineProject
         return port.setChatRuntime(input);
       }),
     listActivity: () => resolve().then((port) => port.listActivity()),
+    getSharing: (projectId) => resolve().then((port) => port.getSharing(projectId)),
+    setSharing: (input) => resolve().then((port) => port.setSharing(input)),
+    listShareChats: (input) => resolve().then((port) => port.listShareChats(input)),
+    leave: (projectId) => resolve().then((port) => port.leave(projectId)),
+    onSharingChanged: subscribe((port) => port.onSharingChanged),
     onChanged: subscribe((port) => port.onChanged),
     onChatsChanged: subscribe((port) => port.onChatsChanged),
     onActivityChanged: subscribe((port) => port.onActivityChanged),
