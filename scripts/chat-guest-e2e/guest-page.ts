@@ -1,4 +1,5 @@
 import type { DynamicRecord } from "@codebot/contracts/runtime-values";
+import { TEAM_WEB_CLIENT_PROTOCOL } from "@codebot/contracts/team-protocol/current";
 import type { TeamProtocolV2Json } from "@codebot/contracts/team-protocol/v2";
 import {
   createRemoteTeamPeer,
@@ -30,7 +31,7 @@ const actions: RemoteTeamPeerActions = {
     events.push({ ...event });
   },
 };
-const peer = createRemoteTeamPeer({ current: actions });
+const peer = createRemoteTeamPeer({ current: actions }, { clientProtocol: TEAM_WEB_CLIENT_PROTOCOL });
 const commandId = () => crypto.randomUUID();
 
 window.guest = {

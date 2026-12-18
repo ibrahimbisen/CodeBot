@@ -1668,7 +1668,7 @@ impl HostService {
         let role_name = role_text(role);
         if let Some(api_url) = self.remote_invite_api_url().await {
             let self_hosted = invite::self_hosted_api_origin(Some(&api_url));
-            let delivers_email = self_hosted.is_none();
+            let delivers_email = self_hosted.is_none() && api_url.starts_with("https://");
             let mut input = Map::new();
             input.insert("role".into(), Value::String(role_name.clone()));
             if let Some(email) = &email {

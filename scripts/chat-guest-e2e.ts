@@ -37,8 +37,8 @@ async function until<T>(label: string, read: () => Promise<T>, ok: (value: T) =>
     } catch (error) {
       last = error instanceof Error ? error.message : String(error);
     }
-    if (last !== shown) say(`  ${label}: ${last.slice(0, 300)}`);
-    shown = last;
+    if (last.replace(/"commandId":"[^"]*"/u, "") !== shown) say(`  ${label}: ${last.slice(0, 300)}`);
+    shown = last.replace(/"commandId":"[^"]*"/u, "");
     await sleep(500);
   }
   throw new Error(`timeout: ${label}; last: ${last}`);
@@ -253,7 +253,7 @@ async function main(): Promise<boolean> {
     listed.includes("Chat: Weekend trip") && (listed.match(/"hostId"/gu) ?? []).length === 1,
     listed.slice(0, 600),
   );
-  const key = /"devicePublicKey":"([^"]+)"/u.exec(listed)?.[1] ?? "";
+  const key = (/"devicePublicKey":"([^"]+)"/u.exec(listed)?.[1] ?? "").replaceAll("\\n", "\n");
 
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   closers.push(() => browser.close());
@@ -278,6 +278,17 @@ async function main(): Promise<boolean> {
       path,
       JSON.stringify(body),
     ] as const);
+
+  const early = await ask("POST", "/v1/channels/guest-view", {});
+  checks.add("an app that names no guest support gets nothing", early.reference?.includes("426") ?? false);
+  const compatibility = await ask("GET", "/v1/compatibility");
+  const answerText = JSON.stringify(compatibility.body);
+  say(`compatibility ${answerText.slice(0, 900)}`);
+  checks.add(
+    "the address names only the abilities of a guest",
+    compatibility.status === 200 && !answerText.includes("project") && !answerText.includes("browser"),
+    answerText.slice(0, 500),
+  );
 
   const view = await until(
     "the guest is in the chat",

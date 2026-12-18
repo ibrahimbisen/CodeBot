@@ -643,6 +643,9 @@ impl Inner {
         let capabilities = |inner: &Self| {
             inner.events.lock().iter().find(|client| client.id == id).map(|client| client.capabilities.clone())
         };
+        if self.guests.is_some() && !matches!(event, ClientEvent::AgentEventScope { .. }) {
+            return Ok(());
+        }
         match event {
             ClientEvent::RuntimeSnapshotRequest
                 if capabilities(self).is_some_and(|set| set.contains(RUNTIME_SNAPSHOTS)) =>
@@ -697,7 +700,6 @@ impl Inner {
                 self.set_client_direct_typing(id, member_id, typing.then_some(recipient_member_id));
                 Ok(())
             }
-            ClientEvent::TeamTyping { .. } if self.guests.is_some() => Ok(()),
             ClientEvent::TeamTyping { target, typing } => {
                 if typing && target.as_deref().is_none_or(|agent| agent.is_empty() || utf16_len(agent) > IDENTIFIER_LIMIT) {
                     return Err(());
