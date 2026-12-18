@@ -111,6 +111,7 @@ export function ChannelHeaderTitle(props: {
             <ChannelAvatar
               members={current().channel.members}
               people={current().channel.people}
+              profiles={channels.people()}
               agents={channels.agents()}
               icon={current().channel.icon}
               imageUrl={current().channel.imageUrl}
@@ -161,6 +162,7 @@ export function ChannelEmptyState(props: { channelId: string; group?: GroupChatV
           <ChannelAvatar
             members={current().channel.members}
             people={current().channel.people}
+            profiles={channels.people()}
             agents={channels.agents()}
             icon={current().channel.icon}
             imageUrl={current().channel.imageUrl}

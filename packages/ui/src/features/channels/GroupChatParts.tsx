@@ -3,19 +3,28 @@ import type { JSX } from "@solidjs/web";
 import { Show } from "solid-js";
 import { TypingDots } from "../../components/TypingDots";
 import { useText } from "../../text";
-import { AgentAvatar } from "../agents/AgentAvatar";
+import { PersonAvatar } from "./PersonAvatar";
 
 export interface GroupPerson {
   memberId: string;
   name: string;
+  avatarName?: string | undefined;
   avatarUrl?: string | null | undefined;
   online?: boolean | undefined;
 }
 
-export function GroupPersonAvatar(props: { person: Pick<GroupPerson, "memberId" | "avatarUrl"> }): JSX.Element {
+export function GroupPersonAvatar(props: {
+  person: Pick<GroupPerson, "memberId" | "name" | "avatarName" | "avatarUrl">;
+}): JSX.Element {
   return (
     <span class="group-person-avatar" aria-hidden="true">
-      <AgentAvatar seed={props.person.memberId} url={props.person.avatarUrl ?? null} motion="idle" />
+      <PersonAvatar
+        person={{
+          memberId: props.person.memberId,
+          name: props.person.avatarName ?? props.person.name,
+          avatarUrl: props.person.avatarUrl,
+        }}
+      />
     </span>
   );
 }

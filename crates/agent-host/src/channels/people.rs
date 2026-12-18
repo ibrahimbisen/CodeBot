@@ -165,6 +165,8 @@ pub fn next_people(existing: Option<&Value>, draft: &Value, next_sequence: i64, 
         )));
     }
     let before = existing.map(people).unwrap_or(&[]);
+    let shown_from = before.iter().find(|person| person["memberId"].as_str() == Some(actor)).map_or(0, since_of);
+    let earlier = if shown_from > 0 { json!(shown_from) } else { json!("start") };
     if items.is_empty() && !before.is_empty() {
         return Err(AgentError::text("error.chat.peopleEmpty"));
     }
@@ -174,7 +176,7 @@ pub fn next_people(existing: Option<&Value>, draft: &Value, next_sequence: i64, 
         let kept = before.iter().find(|stored| stored["memberId"].as_str() == Some(id));
         let since = match kept {
             Some(stored) => stored.get("since").cloned().unwrap_or_else(|| json!("start")),
-            None if person.get("since") == Some(&json!("start")) => json!("start"),
+            None if person.get("since") == Some(&json!("start")) => earlier.clone(),
             None => json!(next_sequence),
         };
         out.push(json!({ "memberId": id, "since": since }));
@@ -347,6 +349,7 @@ pub async fn set_people(host: &Arc<AgentHost>, actor: Value, channel_id: &str, r
         }
         let next = next_people(Some(&channel), &list, channels.stored_sequence(&id)? + 1, &actor_id)?;
         let (added, removed) = changes(people(&channel), &next);
+        end_agent_memory(&host, &channel, &next).await?;
         let mut updated = channel.clone();
         updated["people"] = Value::Array(next);
         let mut candidate = json!({ "people": updated["people"] });
@@ -365,9 +368,74 @@ pub async fn set_people(host: &Arc<AgentHost>, actor: Value, channel_id: &str, r
     .await
 }
 
+pub fn agent_floor(channel: &Value) -> i64 {
+    people(channel).iter().map(since_of).max().map_or(0, |since| (since - 1).max(0))
+}
+
+pub async fn end_agent_memory(host: &Arc<AgentHost>, channel: &Value, next: &[Value]) -> AgentResult<()> {
+    let floor = agent_floor(&json!({ "people": next }));
+    if floor <= agent_floor(channel) {
+        return Ok(());
+    }
+    let channels = store(host);
+    let id = channel["id"].as_str().unwrap_or_default();
+    let contexts = channels.contexts(id)?;
+    let open = channels.tasks(id)?.iter().any(|task| matches!(task["state"].as_str(), Some("queued" | "running" | "waiting")));
+    let mut busy = open;
+    for (agent_id, thread_id) in &contexts {
+        busy = busy || super::history::channel_session_busy(host, agent_id, thread_id)?;
+    }
+    if busy {
+        return Err(AgentError::text("error.chat.agentsBusy"));
+    }
+    for (agent_id, thread_id) in &contexts {
+        crate::lifecycle::removal::forget_execution_thread(host, thread_id).await?;
+        channels.clear_context_thread(agent_id, thread_id)?;
+    }
+    let summary = channels.summary(id)?;
+    let next = super::store::ChannelSummaryText { version: summary.version + 1, through_sequence: floor, text: String::new() };
+    channels.save_summary(id, &next)
+}
+
+pub fn may_read_thread(host: &AgentHost, thread_id: &str, member_id: &str) -> AgentResult<bool> {
+    match store(host).channel_for_thread(thread_id)? {
+        Some(channel_id) => may_read(host, &channel_id, member_id),
+        None => Ok(true),
+    }
+}
+
+pub fn hidden_files(host: &AgentHost, member_id: &str) -> AgentResult<Vec<String>> {
+    let channels = store(host);
+    let mut hidden = Vec::new();
+    for id in channels.ids()? {
+        let channel = channels.channel(&id)?;
+        if !is_people_chat(&channel) {
+            continue;
+        }
+        let since = access(&channel, member_id).since();
+        for entry in channels.messages(&id, None, None)? {
+            if since.is_some_and(|since| entry["sequence"].as_i64().unwrap_or(0) >= since) {
+                continue;
+            }
+            let files = entry["message"]["attachments"].as_array();
+            hidden.extend(files.into_iter().flatten().filter_map(|file| file["id"].as_str().map(str::to_string)));
+        }
+    }
+    Ok(hidden)
+}
+
 /// The events of an agent thread that carry its text or its questions. The thread of a chat of people belongs to the
 /// chat, not to everyone who sees the agent.
-const THREAD_TEXT_EVENTS: &[&str] = &["conversation", "conversation-delta", "conversation-page", "turn-progress", "prompt", "approval"];
+const THREAD_TEXT_EVENTS: &[&str] = &[
+    "conversation",
+    "conversation-delta",
+    "conversation-page",
+    "turn-progress",
+    "prompt",
+    "approval",
+    "browser-takeover-requested",
+    "subagent-failed",
+];
 
 /// The thread of an agent event that carries thread text (`None` for the other events).
 fn thread_text_event_thread(event: &Value) -> Option<&str> {
@@ -375,7 +443,7 @@ fn thread_text_event_thread(event: &Value) -> Option<&str> {
     if !THREAD_TEXT_EVENTS.contains(&kind) {
         return None;
     }
-    ["/threadId", "/snapshot/threadId", "/approval/threadId", "/page/threadId"].iter().find_map(|path| event.pointer(path)?.as_str())
+    ["/threadId", "/snapshot/threadId", "/approval/threadId", "/page/threadId", "/request/threadId"].iter().find_map(|path| event.pointer(path)?.as_str())
 }
 
 /// The member ids of the chat of people that an event of an agent thread belongs to, or `None` for any other event.

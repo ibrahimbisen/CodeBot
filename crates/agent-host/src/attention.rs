@@ -573,6 +573,10 @@ pub fn agent_id_for_request(host: &Arc<AgentHost>, request_id: &Value) -> Option
     step(host, |registry, _| registry.agent_id_for_request(request_id)).ok().flatten()
 }
 
+pub fn thread_id_for_request(host: &Arc<AgentHost>, request_id: &Value) -> AgentResult<Option<String>> {
+    step(host, |registry, _| registry.thread_id_for_request(request_id))
+}
+
 /// `service.respondToApproval(parsed)` of the local handler (no responder).
 pub fn respond_to_approval(host: &Arc<AgentHost>, input: &ApprovalResponse) -> AgentResult<()> {
     step(host, |registry, ports| registry.respond_to_approval(ports, &input.request_id, &input.decision, None))?

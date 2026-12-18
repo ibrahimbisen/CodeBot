@@ -222,6 +222,9 @@ pub async fn apply(host: &Arc<AgentHost>, command: Value, actor: Value, notes: V
     let actor_id = s(&actor, "id").to_string();
     let operation_id = format!("{actor_id}:{}", s(&command, "operationId"));
     if committed(host, &actor_id, s(&command, "operationId"))? {
+        if !people::may_read(host, &channel_id, &actor_id)? {
+            return Err(AgentError::text("error.backend.channelNotFound"));
+        }
         return finish_committed(host, &channel_id).await;
     }
     let known = super::hooks(host).agents();
@@ -289,6 +292,9 @@ async fn save(host: &Arc<AgentHost>, command: &Value, known: &[Value], notes: Ve
     if draft_value.get("people").is_some() {
         let list = people::next_people(existing.as_ref(), &draft_value["people"], channels.stored_sequence(channel_id)? + 1, actor_id)?;
         people_change = Some(people::changes(existing.as_ref().map_or(&[], people::people), &list));
+        if let Some(existing) = &existing {
+            people::end_agent_memory(host, existing, &list).await?;
+        }
         draft_value["people"] = Value::Array(list);
         if let Some(talk) = people::next_talk(existing.as_ref(), &draft_value) {
             draft_value["talk"] = talk;
@@ -418,13 +424,6 @@ fn stored_person_message(
 ) -> AgentResult<Stored> {
     let channels = store(host);
     let current_id = s(&current, "id").to_string();
-    if let Some(reply) = command["replyToMessageId"].as_str().filter(|reply| !reply.is_empty()) {
-        let since = people::require_reader(&current, s(actor, "id"))?;
-        let found = channels.message(&current_id, reply)?;
-        if !found.is_some_and(|found| found["sequence"].as_i64().unwrap_or(0) >= since) {
-            return Err(AgentError::text("error.backend.channelReferenceUnavailable"));
-        }
-    }
     let author = json!({ "kind": "member", "id": actor["id"], "name": actor["name"] });
     let mut sent = message(host, &current_id, None, author, text, Some(id.to_string()), None);
     sent["message"]["replyToMessageId"] = command["replyToMessageId"].clone();
@@ -614,6 +613,13 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     }
     let people_chat = people::is_people_chat(channel);
     let mentions = if people_chat { people::mentioned(channel, command)? } else { Vec::new() };
+    if people_chat && let Some(reply) = command["replyToMessageId"].as_str().filter(|reply| !reply.is_empty()) {
+        let since = people::require_reader(channel, s(actor, "id"))?;
+        let found = channels.message(s(channel, "id"), reply)?;
+        if !found.is_some_and(|found| found["sequence"].as_i64().unwrap_or(0) >= since) {
+            return Err(AgentError::text("error.backend.channelReferenceUnavailable"));
+        }
+    }
     let id = channels.uuid();
     let drafts: Vec<String> = command["attachmentDraftIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
     let attached = if drafts.is_empty() {

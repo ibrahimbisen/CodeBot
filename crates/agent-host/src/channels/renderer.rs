@@ -211,6 +211,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         async move {
             host.remember(&call);
             let channel_id = parse_channel_id(&scoped_payload(&call.params)?)?;
+            require_local_reader(&host, &channel_id).await?;
             host.run(move |host| async move { super::delete::delete_channel(&host, &channel_id).await }).await??;
             Ok(Value::Null)
         }

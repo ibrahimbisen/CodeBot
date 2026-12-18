@@ -59,6 +59,10 @@ impl ChannelStore<'_> {
             let raw = row["channel_json"].as_str().ok_or_else(|| failure("Expected string column channel_json."))?;
             let parsed: Value = serde_json::from_str(raw).map_err(|error| failure(error.to_string()))?;
             let channel = decode_channel(&parsed).map_err(failure)?;
+            let channel = match self.adopt_owner_alias(&channel)? {
+                Some(adopted) => decode_channel(&adopted).map_err(failure)?,
+                None => channel,
+            };
             // A chat of people is listed only for its people (the owner and the admins included), from `since` on.
             let member_id = super::people::resolve(&channel, ids);
             let member_id = if super::people::people(&channel).is_empty() { default_id.as_str() } else { member_id.as_str() };

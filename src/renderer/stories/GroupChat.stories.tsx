@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { App } from "../src/App";
 import { CodeBotPlayground } from "../src/preview/CodeBotPlayground";
 import { createMockCodeBot, type MockCodeBotControls, type MockCodeBotOptions } from "../src/preview/mock-codebot";
-import { STORY_SERVERS } from "./fixtures";
+import { STORY_PRESENCE, STORY_SERVERS, STORY_TEAM_MEMBERS } from "./fixtures";
 import { groupChatSeeds } from "./group-chat-fixtures";
 
 declare global {
@@ -22,6 +22,13 @@ type Story = StoryObj<typeof meta>;
 
 const [localServer] = STORY_SERVERS;
 
+const PHOTO =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' fill='%238fb9c9'/%3E%3Cpath d='M0 80V58l22-18 16 14 18-22 24 22v26z' fill='%23355c4b'/%3E%3Ccircle cx='58' cy='18' r='9' fill='%23fbe3a1'/%3E%3C/svg%3E";
+
+function withPhoto<Member extends { id: string }>(member: Member) {
+  return member.id === "member-maya" ? { ...member, avatarUrl: PHOTO } : member;
+}
+
 function GroupChatPlayground(props: { options?: MockCodeBotOptions }) {
   return (
     <CodeBotPlayground
@@ -40,6 +47,17 @@ function GroupChatPlayground(props: { options?: MockCodeBotOptions }) {
 
 export const Playground: Story = {
   render: () => <GroupChatPlayground />,
+};
+
+export const WithPhoto: Story = {
+  render: () => (
+    <GroupChatPlayground
+      options={{
+        teamMembers: STORY_TEAM_MEMBERS.map(withPhoto),
+        presence: { ...STORY_PRESENCE, members: STORY_PRESENCE.members.map(withPhoto) },
+      }}
+    />
+  ),
 };
 
 export const HostOffline: Story = {

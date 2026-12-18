@@ -100,5 +100,7 @@ path = "src/main.rs"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "sync", "time", "net", "test-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tempfile = "3"
+futures-util = "0.3"
+tokio-tungstenite = "0.30"
 # Test doubles of the shared services (`agent_groups::routines`).
 async-trait = "0.1"

@@ -67,6 +67,7 @@
   "error.import.transferEmpty": "The file contains no agents and no settings.",
   "error.import.transferFilesGone": "{number} files were deleted while the export ran, so they are not in the file.",
   "error.import.transferFolders": "{name}: it used {number} folders outside its workspace. Add them again in its settings, in Folders.",
+  "error.import.transferGroupChatStays": "The group chat “{name}” is private to its people, so it is not in the file.",
   "error.import.transferHistorySkipped": "{name}: the chat history in the file is invalid, so it is not imported.",
   "error.import.transferLocalScripts": "{name}: “Local scripts” was on for this agent. Turn it on again in its settings if you trust the file.",
   "error.import.transferMcpValues": "{name}: the MCP server is added turned off. Check its command, enter its values and full address again, and turn it on in Marketplace, Apps.",

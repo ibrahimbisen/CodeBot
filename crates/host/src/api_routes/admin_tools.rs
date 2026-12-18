@@ -733,6 +733,19 @@ pub async fn visible_workflow_ids(
     }
 }
 
+async fn hidden_chat_files(
+    request: &RouteRequest<'_>,
+    agents: Option<&Arc<dyn super::agents::TeamAgentApi>>,
+) -> Result<HashSet<String>, HttpError> {
+    let Some(agents) = agents else { return Ok(HashSet::new()) };
+    let files = agents.channels("hidden-files", Value::Null, &super::agents::Caller::of(request.member)).await.map_err(http)?;
+    Ok(files.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect())
+}
+
+fn is_one_of(file: &Value, ids: &HashSet<String>) -> bool {
+    file.get("id").and_then(Value::as_str).is_some_and(|id| ids.contains(id))
+}
+
 /// `routeStorage` (`storage-v1`, `storage-disk-v1`, `storage-user-files-v1`, `storage-channel-v1`).
 pub async fn route_storage(
     request: &RouteRequest<'_>,
@@ -839,15 +852,23 @@ pub async fn route_storage(
         let living = (!admin).then_some(&view.listed);
         let agent_visible = agent_visibility(&view.hidden, living);
         let shown = Arc::new(views.workflow_ids(request, view).await?);
-        let filter: Option<FileFilter> = agent_visible.clone().map(|test| {
-            let shown = Arc::clone(&shown);
-            Arc::new(move |file: &Value| visible_file(file, test(agent_of(file)), &shown).is_some()) as FileFilter
+        let chat_files = Arc::new(hidden_chat_files(request, views.agents).await?);
+        let filter: Option<FileFilter> = (agent_visible.is_some() || !chat_files.is_empty()).then(|| {
+            let (test, shown, chat_files) = (agent_visible.clone(), Arc::clone(&shown), Arc::clone(&chat_files));
+            Arc::new(move |file: &Value| {
+                !is_one_of(file, &chat_files)
+                    && test.as_ref().is_none_or(|test| visible_file(file, test(agent_of(file)), &shown).is_some())
+            }) as FileFilter
         });
         let usage = match views.storage {
             Some(storage) => storage.usage(Value::Object(body), filter).await,
             None => app.call(channel, Value::Object(body)).await,
         }
         .map_err(storage_failure)?;
+        let mut usage = usage;
+        if let Some(files) = usage.get_mut("files").and_then(Value::as_array_mut) {
+            files.retain(|file| !is_one_of(file, &chat_files));
+        }
         return Ok(Some(RouteAnswer::Json(200, visible_storage(usage, agent_visible.as_ref(), &shown))));
     }
     app.call(channel, Value::Object(body)).await.map_err(storage_failure)?;

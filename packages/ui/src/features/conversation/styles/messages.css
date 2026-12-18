@@ -61,6 +61,10 @@
   height: var(--message-author-face-size);
 }
 
+.message-author-avatar .person-avatar {
+  --person-avatar-size: var(--message-author-face-size);
+}
+
 .message-author-avatar-button {
   width: 100%;
   height: 100%;

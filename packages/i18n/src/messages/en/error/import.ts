@@ -107,6 +107,7 @@ export const messages = defineMessages("error.import", {
     "Some parts of the file could not be imported. The other parts are on this server, so do not import the file again.",
   "error.import.transferChannelInvalid": "Channel {number} in the file is invalid, so it is skipped.",
   "error.import.transferChannelLimit": "Only the first {limit} channels are in the file.",
+  "error.import.transferGroupChatStays": "The group chat “{name}” is private to its people, so it is not in the file.",
   "error.import.transferWorkflowInvalid": "A workflow in the file is invalid, so it is skipped.",
   "error.import.transferRoutineWebhook":
     "{name}: the routine “{routine}” has a new webhook address. Open it, make a new secret, and give both to the sender.",

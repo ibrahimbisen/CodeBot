@@ -714,6 +714,13 @@ pub struct AgentRoutes {
     registry: codebot_bridge::server::Registry,
 }
 
+impl AgentRoutes {
+    /// The chat routes of a host (the tests build one over their own agent host).
+    pub fn new(host: Arc<codebot_agent_host::AgentHost>, registry: codebot_bridge::server::Registry) -> Self {
+        Self { host, registry }
+    }
+}
+
 fn agent_failure(error: codebot_bridge::protocol::RpcError) -> ServiceFailure {
     if error.code == codebot_bridge::protocol::code::INVALID_PARAMS {
         ServiceFailure::Input(error.message)
@@ -951,7 +958,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
         caller: &'a codebot_host::api_routes::agents::Caller,
     ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
         Box::pin(async move {
-            use codebot_agent_host::channels::{apply, images, service, store};
+            use codebot_agent_host::channels::{apply, images, people, service, store};
             let member_id = caller.id.clone();
             let person = json!({ "id": caller.id, "name": caller.name.clone().unwrap_or_else(|| "Team member".to_string()) });
             let answer = match op {
@@ -1008,6 +1015,37 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                             channels.older_extent_since(&channel_id, before, since)
                         })
                         .await
+                }
+                "may-read-thread" => {
+                    let thread_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host
+                        .run(move |host| async move { people::may_read_thread(&host, &thread_id, &member_id).map(Value::Bool) })
+                        .await
+                }
+                "may-read-turn" => {
+                    let turn_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host
+                        .run(move |host| async move {
+                            let thread = host.step_details().thread_of_turn(&turn_id).map_err(codebot_agent_host::error::AgentError::new)?;
+                            match thread {
+                                Some(thread) => people::may_read_thread(&host, &thread, &member_id).map(Value::Bool),
+                                None => Ok(Value::Bool(true)),
+                            }
+                        })
+                        .await
+                }
+                "may-read-request" => {
+                    self.host
+                        .run(move |host| async move {
+                            match codebot_agent_host::attention::thread_id_for_request(&host, &payload)? {
+                                Some(thread) => people::may_read_thread(&host, &thread, &member_id).map(Value::Bool),
+                                None => Ok(Value::Bool(true)),
+                            }
+                        })
+                        .await
+                }
+                "hidden-files" => {
+                    self.host.run(move |host| async move { people::hidden_files(&host, &member_id).map(|ids| json!(ids)) }).await
                 }
                 "set-people" => {
                     let channel_id = payload["channelId"].as_str().unwrap_or_default().to_string();

@@ -631,6 +631,16 @@ impl AttentionRegistry {
             .map(|i| str_of(&self.takeovers[i].1.request, "agentId").to_string())
     }
 
+    pub fn thread_id_for_request(&self, request_id: &Value) -> Option<String> {
+        if let Some(index) = self.prompt_index(request_id) {
+            return Some(self.prompts[index].public_thread_id.clone());
+        }
+        if let Some(approval) = self.approvals.pending_approval(request_id) {
+            return Some(str_of(&approval, "threadId").to_string());
+        }
+        self.takeover_index(request_id).map(|i| str_of(&self.takeovers[i].1.request, "threadId").to_string())
+    }
+
     /// `pendingApproval(requestId)`.
     pub fn pending_approval(&self, request_id: &Value) -> Option<Value> {
         self.approvals.pending_approval(request_id)

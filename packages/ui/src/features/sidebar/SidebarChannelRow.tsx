@@ -72,6 +72,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
           <ChannelAvatar
             members={rowProps.channel.members}
             people={rowProps.channel.people}
+            profiles={props.channelPeople}
             agents={props.agents}
             layout="cluster"
             icon={rowProps.channel.icon}

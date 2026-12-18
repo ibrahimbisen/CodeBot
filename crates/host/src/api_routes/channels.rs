@@ -199,6 +199,7 @@ pub async fn route_channels(
         }
         let body = request.body()?;
         let channel_id = string_field(&body, "channelId", false, 128)?;
+        channels.require_visible(&channel_id, channel_hidden).await?;
         agents.call("agent:channels:delete", json!(channel_id)).await.map_err(http)?;
         return Ok(Some(RouteAnswer::Empty(204)));
     }

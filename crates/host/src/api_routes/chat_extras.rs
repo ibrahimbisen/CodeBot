@@ -152,7 +152,7 @@ pub async fn route_chat_extras(
         let Some(app) = app.filter(|app| app_capabilities(app.as_ref()).contains(&capability)) else {
             return Err(refused());
         };
-        return route_app(request, app, view).await.map(Some);
+        return route_app(request, app, agents, view).await.map(Some);
     }
     let Some(agents) = agents else { return Err(refused()) };
     let body = request.body()?;
@@ -331,6 +331,7 @@ pub async fn route_chat_extras(
 async fn route_app(
     request: &RouteRequest<'_>,
     app: &Arc<dyn TeamAppCalls>,
+    agents: Option<&Arc<dyn TeamAgentApi>>,
     view: &AgentView,
 ) -> Result<RouteAnswer, HttpError> {
     let body = request.body()?;
@@ -339,6 +340,11 @@ async fn route_app(
         "/v1/agents/turn-step-details" => {
             let agent_id = agent_of(&body, view, "view")?;
             let turn_id = string_field(&body, "turnId", false, 128)?;
+            if let Some(agents) = agents
+                && !super::agents::may_read(agents, "may-read-turn", json!(turn_id), &Caller::of(request.member)).await?
+            {
+                return Err(not_found());
+            }
             let details = call("replies:read-turn-steps", json!({ "agentId": agent_id, "turnId": turn_id })).await?;
             Ok(RouteAnswer::Json(200, details))
         }

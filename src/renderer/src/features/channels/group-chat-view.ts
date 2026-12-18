@@ -28,6 +28,7 @@ export function createGroupChatView(env: GroupChatViewEnvironment) {
     (env.page()?.channel.people ?? []).map((person) => ({
       memberId: person.memberId,
       name: nameOf(person.memberId),
+      avatarName: known().get(person.memberId)?.name,
       avatarUrl: known().get(person.memberId)?.avatarUrl,
     })),
   );

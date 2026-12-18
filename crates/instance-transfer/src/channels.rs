@@ -110,6 +110,10 @@ pub async fn export_channels(
     let mut out = ChannelsExported { channels: Vec::new(), keys: Vec::new(), bytes: 0 };
     for channel_id in ids {
         let channel = agents.get_channel(&channel_id).await.map_err(service)?;
+        if codebot_agent_host::channels::people::is_people_chat(&channel) {
+            warnings.push(source_text("error.import.transferGroupChatStays", &[("name", channel["name"].as_str().unwrap_or_default())]));
+            continue;
+        }
         let members: Vec<String> = channel["members"]
             .as_array()
             .into_iter()

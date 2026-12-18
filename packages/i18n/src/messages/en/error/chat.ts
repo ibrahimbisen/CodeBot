@@ -10,5 +10,7 @@ export const messages = defineMessages("error.chat", {
   "error.chat.notInChat": "You are not in this chat.",
   "error.chat.peopleEmpty": "A group chat needs at least one person.",
   "error.chat.mentionUnknown": "One of the mentioned people is not in this chat.",
+  "error.chat.agentsBusy":
+    "An agent works in this chat. Wait until it stops, or show the earlier messages to the new people.",
   "error.chat.offline": "This computer is offline. Try again when it is back.",
 });

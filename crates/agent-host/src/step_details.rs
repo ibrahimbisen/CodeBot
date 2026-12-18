@@ -129,6 +129,14 @@ impl StepDetails {
         })
     }
 
+    pub fn thread_of_turn(&self, turn_id: &str) -> Result<Option<String>, String> {
+        self.with(|database, _| {
+            let mut statement = database.prepare("SELECT thread_id FROM turn_step_details WHERE turn_id = ? LIMIT 1")?;
+            let mut rows = statement.query_map(params![turn_id], |row| row.get::<_, String>(0))?;
+            rows.next().transpose()
+        })
+    }
+
     pub fn read_turn(&self, agent_id: &str, turn_id: &str) -> Result<Value, String> {
         Ok(json!({ "turnId": turn_id, "steps": self.read(agent_id, turn_id)? }))
     }

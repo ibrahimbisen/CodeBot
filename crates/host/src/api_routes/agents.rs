@@ -337,8 +337,12 @@ async fn require_request_agent(
     agents: &Arc<dyn TeamAgentApi>,
     view: &AgentView,
     request_id: &Value,
+    caller: &Caller,
 ) -> Result<(), HttpError> {
     let Some(agent_id) = agents.agent_for_request(request_id.clone()).await else { return Ok(()) };
+    if !may_read(agents, "may-read-request", request_id.clone(), caller).await? {
+        return Err(HttpError::new(404, text("error.team.agentNotFound")));
+    }
     if view.level(&agent_id) == "none" {
         return Err(HttpError::new(404, text("error.team.agentNotFound")));
     }
@@ -407,7 +411,7 @@ pub async fn route_agents(
         ("POST", "/v1/prompts/respond") => {
             let body = request.body()?;
             let id = request_id(body.get("requestId"))?;
-            require_request_agent(agents, view, &id).await?;
+            require_request_agent(agents, view, &id, caller).await?;
             let input = json!({ "requestId": id, "answers": body.get("answers").cloned().unwrap_or(Value::Null) });
             call_as("agent:respond-to-prompt", input).await?;
             return Ok(Some(RouteAnswer::Empty(204)));
@@ -419,7 +423,7 @@ pub async fn route_agents(
                 _ => return Err(HttpError::new(400, "approval decision is invalid.")),
             };
             let id = request_id(body.get("requestId"))?;
-            require_request_agent(agents, view, &id).await?;
+            require_request_agent(agents, view, &id, caller).await?;
             let input = json!({ "requestId": id, "decision": decision });
             call_as("agent:respond-to-approval", input).await?;
             return Ok(Some(RouteAnswer::Empty(204)));
@@ -431,7 +435,7 @@ pub async fn route_agents(
                 _ => return Err(HttpError::new(400, "browser takeover decision is invalid.")),
             };
             let id = request_id(body.get("requestId"))?;
-            require_request_agent(agents, view, &id).await?;
+            require_request_agent(agents, view, &id, caller).await?;
             let input = json!({ "requestId": id, "decision": decision });
             call("agent:respond-to-browser-takeover", input).await?;
             return Ok(Some(RouteAnswer::Empty(204)));
@@ -449,7 +453,8 @@ pub async fn route_agents(
             view.require_level(&agent_id, "chat")?;
             let input = json!({ "agentId": agent_id, "requestId": request_id(body.get("requestId"))? });
             let approval = call("agent:read-pending-approval", input).await?;
-            if approval.is_null() {
+            let thread = approval.get("threadId").cloned().unwrap_or(Value::Null);
+            if approval.is_null() || !may_read(agents, "may-read-thread", thread, caller).await? {
                 return Err(HttpError::new(409, text("error.backend.approvalInactive")));
             }
             return Ok(Some(RouteAnswer::Json(200, json!({ "approval": approval }))));
@@ -459,19 +464,18 @@ pub async fn route_agents(
                 return Err(HttpError::new(400, text("error.team.pendingPromptsUnsupported")));
             }
             let prompts = call("agent:list-pending-prompts", Value::Null).await?;
-            let shown: Vec<Value> = prompts
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|prompt| {
-                    prompt.get("agentId").and_then(Value::as_str).is_some_and(|agent_id| {
-                        view.listed.contains(agent_id)
-                            && !view.hidden.contains(agent_id)
-                            && super::agent_view::rank(&view.level(agent_id)) > 0
-                    })
-                })
-                .cloned()
-                .collect();
+            let mut shown: Vec<Value> = Vec::new();
+            for prompt in prompts.as_array().into_iter().flatten() {
+                let sees_agent = prompt.get("agentId").and_then(Value::as_str).is_some_and(|agent_id| {
+                    view.listed.contains(agent_id)
+                        && !view.hidden.contains(agent_id)
+                        && super::agent_view::rank(&view.level(agent_id)) > 0
+                });
+                let thread = prompt.get("threadId").cloned().unwrap_or(Value::Null);
+                if sees_agent && may_read(agents, "may-read-thread", thread, caller).await? {
+                    shown.push(prompt.clone());
+                }
+            }
             return Ok(Some(RouteAnswer::Json(200, json!({ "prompts": shown }))));
         }
         ("POST", "/v1/agent-approvals/send-phone-feedback") => {
@@ -483,7 +487,7 @@ pub async fn route_agents(
             let phone = body.get("phone").cloned().filter(Value::is_object);
             let Some(phone) = phone else { return Err(HttpError::new(400, "phone is invalid.")) };
             let owner = matches!(request.member.role, codebot_team::auth::TeamRole::Owner);
-            require_request_agent(agents, view, &id).await?;
+            require_request_agent(agents, view, &id, caller).await?;
             agents.accept_with_phone(id, owner, phone).await.map_err(http)?;
             return Ok(Some(RouteAnswer::Empty(204)));
         }
@@ -737,6 +741,11 @@ async fn upload(request: &RouteRequest<'_>, agents: &Arc<dyn TeamAgentApi>) -> R
     }
     let draft = agents.prepare_attachment(name, mime_type, bytes.to_vec()).await.map_err(http)?;
     Ok(RouteAnswer::Json(201, draft))
+}
+
+pub(crate) async fn may_read(agents: &Arc<dyn TeamAgentApi>, op: &str, subject: Value, caller: &Caller) -> Result<bool, HttpError> {
+    let answer = agents.channels(op, subject, caller).await.map_err(http)?;
+    Ok(answer != Value::Bool(false))
 }
 
 /// A file in a message of a chat of people is the chat's: only its people get it, and only from the moment they joined.

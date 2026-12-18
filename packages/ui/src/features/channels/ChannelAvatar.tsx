@@ -5,18 +5,19 @@ import type { ComposerAgent } from "../../data";
 import { UsersRound } from "../../icons";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import { CHANNEL_ICONS, knownChannelIcon } from "./channel-icons";
+import { PersonAvatar, type PersonProfile } from "./PersonAvatar";
 
 const ROW_LIMIT = 3;
 const CLUSTER_CELLS = 4;
 
 export interface ChannelFace {
   memberId: string;
-  avatarUrl?: string | null | undefined;
 }
 
 interface ChannelAvatarProps {
   members: ChannelMember[];
   people?: readonly ChannelFace[] | undefined;
+  profiles?: readonly PersonProfile[] | undefined;
   agents: readonly ComposerAgent[];
   layout?: "row" | "cluster";
   icon?: ChannelIcon | null | undefined;
@@ -67,6 +68,8 @@ type Face = { key: string; agent: ChannelMember } | { key: string; person: Chann
 
 function MemberFaces(props: ChannelAvatarProps) {
   const agentFor = (member: ChannelMember) => props.agents.find((agent) => agent.id === member.agentId);
+  const profileFor = (memberId: string): PersonProfile =>
+    props.profiles?.find((profile) => profile.memberId === memberId) ?? { memberId };
   const faces = createMemo((): Face[] => {
     const seen = new Set<string>();
     const people = (props.people ?? []).flatMap((person): Face[] =>
@@ -93,8 +96,7 @@ function MemberFaces(props: ChannelAvatarProps) {
         <For each={shown()} keyed={(face) => face.key}>
           {(face) => {
             const current = face();
-            if ("person" in current)
-              return <AgentAvatar seed={current.person.memberId} url={current.person.avatarUrl ?? null} />;
+            if ("person" in current) return <PersonAvatar person={profileFor(current.person.memberId)} />;
             const agent = createMemo(() => agentFor(current.agent));
             return <AgentAvatar agent={agent()} seed={agent()?.avatarSeed ?? current.agent.agentId} />;
           }}

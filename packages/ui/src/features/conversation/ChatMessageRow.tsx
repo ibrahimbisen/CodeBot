@@ -15,6 +15,7 @@ import { avatarHeadColor } from "../../bloub-avatar";
 import type { AgentMessage, AgentProfile } from "../../data";
 import { useText } from "../../text";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import { PersonAvatar } from "../channels/PersonAvatar";
 import type { AttachmentDownloads, AttachmentMediaSource } from "./AttachmentCards";
 import { chatBubbleColor, useBackdropBubbles } from "./BackdropBubbles";
 import type { ImageCopies } from "./ImageLightbox";
@@ -273,7 +274,20 @@ export function ChatMessageRow(props: ChatMessageRowProps): JSX.Element {
     <>
       <Show when={props.showAuthor && !person()}>
         <MessageAvatar class="message-author-avatar">
-          <Show when={props.author.agent} fallback={<AgentAvatar seed={seed()} url={props.author.avatarUrl ?? null} />}>
+          <Show
+            when={props.author.agent}
+            fallback={
+              <Show when={member()} fallback={<AgentAvatar seed={seed()} url={props.author.avatarUrl ?? null} />}>
+                <PersonAvatar
+                  person={{
+                    memberId: seed() ?? props.author.name,
+                    name: props.author.name,
+                    avatarUrl: props.author.avatarUrl,
+                  }}
+                />
+              </Show>
+            }
+          >
             {(agent) => (
               <Button
                 variant="ghost"

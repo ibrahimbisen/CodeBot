@@ -976,6 +976,14 @@
   margin-inline: -1px;
 }
 
+.mention-picker-option .group-person-avatar {
+  --person-avatar-size: var(--codebot-icon-md);
+
+  width: var(--codebot-icon-md);
+  height: var(--codebot-icon-md);
+  margin-inline: -1px;
+}
+
 .mention-picker-skill-icon {
   display: grid;
   width: var(--codebot-icon-md);

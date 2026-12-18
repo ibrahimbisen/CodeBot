@@ -482,7 +482,21 @@ impl ChannelStore<'_> {
     /// `contextResetSequence(channelId)`: the sequence of the newest shown context-reset marker, or 0.
     pub fn context_reset_sequence(&self, channel_id: &str) -> AgentResult<i64> {
         let row = self.get("chContextResetSequence", vec![json!(channel_id), json!(CONTEXT_RESET_ITEM_TYPE)])?;
-        Ok(row.and_then(|row| row["sequence"].as_i64()).unwrap_or(0))
+        let reset = row.and_then(|row| row["sequence"].as_i64()).unwrap_or(0);
+        Ok(reset.max(super::people::agent_floor(&self.channel(channel_id)?)))
+    }
+
+    pub fn clear_context_thread(&self, agent_id: &str, thread_id: &str) -> AgentResult<()> {
+        self.write(
+            "clearAgentContexts",
+            json!({
+                "commandId": format!("channel-context-cleared:{thread_id}:{}", self.uuid()),
+                "agentId": agent_id,
+                "threadIds": [thread_id],
+                "now": self.now(),
+            }),
+        )?;
+        Ok(())
     }
 
     /// `contextThreadsForAgent(agentId)`, by channel id.
@@ -593,6 +607,45 @@ impl ChannelStore<'_> {
             }),
         )?;
         Ok(())
+    }
+
+    /// A chat of people that names the person at this app by an id of before the owner had a member id (`local` of a
+    /// signed-out app, `local-user:<accountId>`) names the owner of the server now: a phone or a second computer of the
+    /// owner reads the chat as the owner's member id. The `since` of the person stays, and so do their read places.
+    /// `None` when the channel has no such person or the server has no owner.
+    pub fn adopt_owner_alias(&self, channel: &Value) -> AgentResult<Option<Value>> {
+        let Some(owner) = self.host.owner_member_id() else { return Ok(None) };
+        let list = super::people::people(channel);
+        let alias = |person: &Value| person["memberId"].as_str().is_some_and(|id| id == "local" || id.starts_with("local-user:"));
+        if !list.iter().any(alias) {
+            return Ok(None);
+        }
+        let mut next: Vec<Value> = Vec::new();
+        let mut aliases: Vec<String> = Vec::new();
+        for person in list {
+            let mut person = person.clone();
+            if alias(&person) {
+                aliases.extend(person["memberId"].as_str().map(str::to_string));
+                person["memberId"] = json!(owner);
+            }
+            match next.iter_mut().find(|kept| kept["memberId"] == person["memberId"]) {
+                Some(kept) => {
+                    // The same person twice: the earlier start wins.
+                    if super::people::since_of(&person) < super::people::since_of(kept) {
+                        kept["since"] = person["since"].clone();
+                    }
+                }
+                None => next.push(person),
+            }
+        }
+        let mut updated = channel.clone();
+        updated["people"] = Value::Array(next);
+        let id = channel["id"].as_str().unwrap_or_default().to_string();
+        let result = self.update(&updated, super::writes::ChannelChange::default(), Some(&format!("adopt-owner:{id}:{}", self.uuid())))?;
+        for source in aliases {
+            self.adopt_reads(&source, &owner)?;
+        }
+        Ok(Some(result))
     }
 
     /// `adoptReads(sourceMemberId, targetMemberId)`: the read places of one member for another that has none.

@@ -1,16 +1,12 @@
 .group-person-avatar {
+  --person-avatar-size: var(--codebot-space-6);
+
   display: inline-flex;
   width: var(--codebot-space-6);
   height: var(--codebot-space-6);
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-}
-.group-person-avatar .agent-avatar {
-  --agent-avatar-optical-offset: -3.25px;
-
-  width: 100%;
-  height: 100%;
 }
 .group-person-online {
   display: inline-block;

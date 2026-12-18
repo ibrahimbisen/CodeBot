@@ -14,6 +14,45 @@
   border-radius: var(--codebot-radius-pill);
 }
 
+.person-avatar {
+  --person-avatar-text: calc(var(--person-avatar-size, var(--codebot-space-8)) * 0.4);
+
+  position: relative;
+  display: grid;
+  width: var(--person-avatar-size, var(--codebot-space-8));
+  height: var(--person-avatar-size, var(--codebot-space-8));
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: var(--codebot-radius-pill);
+  overflow: hidden;
+  background: color-mix(in oklab, var(--person-avatar-hue) 62%, var(--codebot-ink-text));
+  color: var(--codebot-text-on-accent);
+  font-size: var(--person-avatar-text);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0;
+  user-select: none;
+}
+.person-avatar-face {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+}
+.person-avatar-face > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.person-avatar > svg {
+  width: 62%;
+  height: 62%;
+}
+.channel-avatar:where(:not(.channel-avatar-cluster)) > * + .person-avatar,
+.channel-avatar:where(:not(.channel-avatar-cluster)) > .person-avatar + * {
+  margin-inline-start: calc(-1 * var(--codebot-space-1));
+}
+
 .channel-avatar-cluster {
   --channel-avatar-size: var(--agent-row-avatar-size, 36px);
   --channel-avatar-pitch: calc(var(--channel-avatar-size) * 0.38);
@@ -36,6 +75,15 @@
   width: var(--channel-avatar-face);
   height: var(--channel-avatar-face);
   background: none;
+}
+.channel-avatar-cluster:has(.person-avatar) {
+  --channel-avatar-pitch: calc(var(--channel-avatar-size) * 0.48);
+}
+.channel-avatar-cluster .person-avatar {
+  --person-avatar-size: calc(var(--channel-avatar-size) * 0.45);
+}
+.channel-avatar-cluster .person-avatar:only-child {
+  --person-avatar-size: calc(var(--channel-avatar-size) * 0.86);
 }
 .channel-avatar-cluster .agent-avatar-custom {
   --channel-avatar-face: calc(var(--channel-avatar-size) * 0.46);
