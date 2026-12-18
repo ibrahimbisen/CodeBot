@@ -2079,6 +2079,24 @@ mod tests {
     }
 
     #[test]
+    fn the_project_events_reach_a_peer_as_event_frames() {
+        let capabilities = ["projects-v1", "project-sharing-v1"].iter().map(|name| name.to_string()).collect::<IndexSet<_>>();
+        let project = json!({ "id": "p1", "name": "Shared", "agentIds": [] });
+        let events = [
+            json!({ "type": "project-sharing-changed", "projectId": "p1" }),
+            json!({ "type": "projects-changed", "projectId": "p1", "projects": [project] }),
+            json!({ "type": "projects-changed", "projectId": "p1", "projects": [] }),
+        ];
+        for (index, event) in events.iter().enumerate() {
+            let frame = encode_event(&capabilities, index as u64 + 1, &event.to_string()).expect("the event is encoded");
+            let frame: Value = serde_json::from_str(&frame).expect("JSON");
+            assert_eq!(frame["type"], "event");
+            assert_eq!(frame["payload"]["type"], event["type"], "{frame}");
+            assert_eq!(frame["payload"]["projectId"], "p1");
+        }
+    }
+
+    #[test]
     fn codec_failures_name_the_route_and_are_not_500() {
         let request = codec_failure(true, "GET", "/v1/new-thing?token=secret", "Invalid Team protocol v1 HTTP request.");
         let ErrorKind::Gateway { status, code } = &request.kind else { panic!("a gateway error") };

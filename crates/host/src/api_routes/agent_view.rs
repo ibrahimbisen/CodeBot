@@ -4,10 +4,11 @@
 //!
 //! The agents and the access store come from the app ([`TeamAgents`]). Without the access store (`options.agentAccess`
 //! absent) every agent is `manage` and none is blocked, as in TS.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use codebot_host_admin::project_shares::Scope;
 use codebot_team::auth::{TeamRole, can_administer_server};
 use codebot_team::error::HttpError;
 use codebot_team::ipc::AGENT_PROVIDERS;
@@ -41,6 +42,21 @@ pub trait TeamAgents: Send + Sync {
     fn level(&self, member_id: &str, role: &str, agent_id: &str) -> String;
     /// `agentAccess.claimAgents(serverId, agentIds, memberId)`: a failure is logged, as in TS.
     fn claim(&self, _member_id: &str, _agent_ids: &[String]) {}
+    /// Which chats of the agent the member reads (`effectiveAccess`). Only the answer `Scoped` changes what the host
+    /// does: the agent is then hidden on every route and event that has no row in the scope rules.
+    fn scope(&self, _member_id: &str, _role: &str, _agent_id: &str) -> Scope {
+        Scope::Full
+    }
+    /// The task of a thread of the agent, when the host can tell (the database); `None` for the main chat and for a
+    /// thread that it does not know.
+    fn task_of_thread(&self, _agent_id: &str, _thread_id: &str) -> Option<String> {
+        None
+    }
+    /// The member reads only some chats of at least one agent, or the share file is damaged: an `error` event without an
+    /// agent is not sent to this member (its text can name a chat).
+    fn limited(&self, _member_id: &str, _role: &str) -> bool {
+        false
+    }
 }
 
 /// `FROZEN_PROVIDERS` of `provider-visibility.ts`: the providers a peer of an older protocol knows.
@@ -74,8 +90,13 @@ pub struct AgentView {
     pub agents: Vec<Value>,
     /// The ids of `listAgents()` (`listed()`).
     pub listed: HashSet<String>,
-    /// `hiddenAgentIds(protocol, capabilities, member)`.
+    /// `hiddenAgentIds(protocol, capabilities, member)`. It holds the agents of a limited member too, except the ones
+    /// that the rule row of the request opens.
     pub hidden: HashSet<String>,
+    /// The agents of which the member reads only some chats, with the chats. Empty for an admin.
+    pub scoped: HashMap<String, Scope>,
+    /// The client sent `project-sharing-v1`: it can handle a closed chat.
+    pub sharing_capability: bool,
     member_id: String,
     role: String,
     port: Option<Arc<dyn TeamAgents>>,
@@ -98,11 +119,24 @@ impl AgentView {
         };
         let admin = can_administer_server(Some(request.member.role));
         let listed = agents.iter().filter_map(|agent| agent["id"].as_str().map(str::to_string)).collect();
+        let scoped = match port {
+            Some(port) if !admin => agents
+                .iter()
+                .filter_map(|agent| agent["id"].as_str())
+                .filter_map(|id| {
+                    let scope = port.scope(&request.member.id, role_name(request.member.role), id);
+                    scope.is_scoped().then(|| (id.to_string(), scope))
+                })
+                .collect(),
+            _ => HashMap::new(),
+        };
         let mut view = Self {
             admin,
             agents,
             listed,
             hidden: HashSet::new(),
+            scoped,
+            sharing_capability: request.has(super::projects::SHARING_CAPABILITY),
             member_id: request.member.id.clone(),
             role: role_name(request.member.role).to_string(),
             port: port.cloned(),
@@ -152,11 +186,18 @@ impl AgentView {
                 }
             }
         }
+        // The agents of a limited member are hidden, except the ones that the rule row of the request opens.
+        let opened = super::scope_gate::opened(request, &self.scoped);
+        hidden.extend(self.scoped.keys().filter(|id| !opened.contains(*id)).cloned());
         hidden
     }
 
-    /// `context.agentLevel(agentId)`: `"manage"` without the access store.
+    /// `context.agentLevel(agentId)`: `"manage"` without the access store. A client that cannot handle a closed chat
+    /// has no level on an agent of which it reads only some chats.
     pub fn level(&self, agent_id: &str) -> String {
+        if !self.sharing_capability && self.scoped.contains_key(agent_id) {
+            return "none".to_string();
+        }
         match &self.port {
             Some(port) if port.has_access() => port.level(&self.member_id, &self.role, agent_id),
             _ => "manage".to_string(),
