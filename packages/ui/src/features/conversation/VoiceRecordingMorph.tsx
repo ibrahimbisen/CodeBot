@@ -2,11 +2,14 @@ import { VOICE_AUDIO_LIMITS } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import { Button, Check, LoaderCircle, Mic, X } from "@codebot/ui";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createUniqueId, For, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { prefersReducedMotion } from "../../utils";
 
 export type VoicePhase = "idle" | "preparing" | "requesting" | "recording" | "transcribing";
+
+/** How long the goo filter stays on after a recording ends: the exit transition is 360 ms (composer.css). */
+export const VOICE_MORPH_GOO_EXIT_MS = 500;
 
 export const VOICE_LIMIT_COUNTDOWN_SECONDS = 15;
 export const VOICE_LIMIT_WARNING_SECONDS = 10;
@@ -69,6 +72,21 @@ export function VoiceRecordingMorph(props: {
   const { t } = useText();
   const filterId = `voice-morph-goo-${createUniqueId()}`;
   const limit = voiceLimit(() => props.elapsedSeconds);
+  // The goo filter (blur plus colour matrix) is drawn in software by the web view. It runs only while the shapes
+  // move or a recording shows; at rest the faint pill has no filter, so typing never repaints a filtered layer.
+  const [goo, setGoo] = createSignal(untrack(() => props.recording));
+  createEffect(
+    () => props.recording,
+    (recording) => {
+      if (recording) {
+        setGoo(true);
+        return;
+      }
+      const timer = setTimeout(() => setGoo(false), VOICE_MORPH_GOO_EXIT_MS);
+      return () => clearTimeout(timer);
+    },
+  );
+  const gooFilter = () => (goo() ? `url(#${filterId})` : undefined);
   createEffect(
     () => props.recording,
     (recording) => {
@@ -92,10 +110,10 @@ export function VoiceRecordingMorph(props: {
           <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8" />
         </filter>
       </svg>
-      <span class="voice-morph-goo voice-morph-goo-bar" style={{ filter: `url(#${filterId})` }} aria-hidden="true">
+      <span class="voice-morph-goo voice-morph-goo-bar" style={{ filter: gooFilter() }} aria-hidden="true">
         <span class="voice-morph-bar" />
       </span>
-      <span class="voice-morph-goo voice-morph-goo-light" style={{ filter: `url(#${filterId})` }} aria-hidden="true">
+      <span class="voice-morph-goo voice-morph-goo-light" style={{ filter: gooFilter() }} aria-hidden="true">
         <span class="voice-morph-send-blob" />
         <span class="voice-morph-finish-blob" />
       </span>
