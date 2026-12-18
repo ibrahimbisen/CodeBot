@@ -134,6 +134,8 @@ pub fn is_channel_draft(value: &Value, instructions_limit: usize) -> bool {
         || !is_bounded(object.get("instructions"), instructions_limit)
         || !(is_undefined(object.get("isolated")) || object.get("isolated").is_some_and(Value::is_boolean))
         || !(is_undefined(object.get("browser")) || is_channel_browser(object.get("browser")))
+        || !(is_undefined(object.get("people")) || super::people::is_people(object.get("people"), false))
+        || !(is_undefined(object.get("talk")) || matches!(object.get("talk").and_then(Value::as_str), Some("agents" | "people")))
     {
         return false;
     }
@@ -166,6 +168,8 @@ pub fn is_channel(value: &Value) -> bool {
         && is_bounded(object.get("createdAt"), 80)
         && (is_undefined(image) || is_null(image) || is_bounded(image, 2048))
         && (is_undefined(folders) || is_channel_folder_paths(folders))
+        && (is_undefined(object.get("people")) || super::people::is_people(object.get("people"), true))
+        && (is_undefined(object.get("projectId")) || is_identifier(object.get("projectId")))
 }
 
 /// `isChannelTask`.

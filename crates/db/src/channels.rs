@@ -127,6 +127,44 @@ fn statement(op: &str, filter: &str, argc: usize) -> Option<(Mode, String)> {
     AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') NOT LIKE ?",
             SHOWN.replace("message_json", "m.message_json")
         )),
+        // Group chats: the same reads with a start point (`since`: the first sequence a person may read).
+        "chMessagesFrom" => (Mode::All, format!("SELECT message_json FROM projection_channel_messages WHERE channel_id = ? AND sequence >= ? AND sequence < ? AND {SHOWN} ORDER BY sequence DESC, message_id DESC LIMIT ?")),
+        "chLatestFrom" => (Mode::Get, format!(
+            "SELECT m.message_json AS latest_json FROM projection_channel_messages AS m
+    WHERE m.channel_id = ? AND m.sequence >= ?
+      AND {}
+      AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') != 'plan'
+      AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') != 'subagents'
+      AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') != 'commentary'
+    ORDER BY m.sequence DESC, m.message_id DESC LIMIT 1",
+            SHOWN.replace("message_json", "m.message_json")
+        )),
+        "chUnreadCountFrom" => (Mode::Get, format!(
+            "SELECT COUNT(*) AS unread FROM projection_channel_messages AS m
+  WHERE m.channel_id = ?
+    AND m.sequence > COALESCE(
+      (SELECT r.through_sequence FROM projection_channel_reads AS r
+        WHERE r.channel_id = ? AND r.member_id = ?), 0)
+    AND {}
+    AND json_extract(m.message_json, '$.author.id') IS NOT ?
+    AND json_extract(m.message_json, '$.author.id') IS NOT ?
+    AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') != 'plan'
+    AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') != 'subagents'
+    AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') != 'channel-change'
+    AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') != 'context-reset'
+    AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') != 'commentary'
+    AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') NOT LIKE ?
+    AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') NOT LIKE ?
+    AND COALESCE(json_extract(m.message_json, '$.message.itemType'), '') NOT LIKE ?
+    AND m.sequence >= ?",
+            SHOWN.replace("message_json", "m.message_json")
+        )),
+        "chOlderExtentFrom" => (Mode::Get, format!(
+            "SELECT COUNT(*) AS older_count,
+             (SELECT json_extract(message_json, '$.message.createdAt') FROM projection_channel_messages
+              WHERE channel_id = ? AND sequence >= ? AND {SHOWN} ORDER BY sequence LIMIT 1) AS oldest_at
+           FROM projection_channel_messages WHERE channel_id = ? AND sequence >= ? AND sequence < ? AND {SHOWN}"
+        )),
         "chStoredSequence" => (Mode::Get, "SELECT MAX(sequence) AS sequence FROM projection_channel_messages WHERE channel_id = ?".into()),
         "chOlderExtent" => (Mode::Get, format!(
             "SELECT COUNT(*) AS older_count,

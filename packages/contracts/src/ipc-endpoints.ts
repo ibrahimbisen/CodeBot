@@ -289,8 +289,11 @@ import type {
   ChannelPage,
   ChannelReadInput,
   ChannelSummary,
+  ChannelTypingInput,
   DeleteChannelMessageInput,
   SetChannelImageInput,
+  SetChannelPeopleInput,
+  TeamPerson,
 } from "./ipc-chat-channels";
 import type { ClaudeChromeSetting } from "./ipc-claude-chrome";
 import type { ClaudeCompactWindowSetting } from "./ipc-claude-compact-window";
@@ -1745,6 +1748,10 @@ export const IPC_ENDPOINTS = {
     deleteChannel: scopedRequest<string, void>()("agent:channels:delete"),
     deleteChannelMessage: scopedRequest<DeleteChannelMessageInput, void>()("agent:channels:delete-message"),
     setChannelImage: scopedRequest<SetChannelImageInput, Channel>()("agent:channels:set-image"),
+    setChannelPeople: scopedRequest<SetChannelPeopleInput, { channelId: string; revision: number }>()(
+      "agent:channels:set-people",
+    ),
+    channelTyping: scopedRequest<ChannelTypingInput, void>()("agent:channels:typing"),
     clearChannelContext: scopedRequest<string, void>()("agent:channels:clear-context"),
     deleteChannelHistory: scopedRequest<string, void>()("agent:channels:delete-history"),
     compactChannelContext: scopedRequest<string, void>()("agent:channels:compact-context"),
@@ -2099,6 +2106,7 @@ export const IPC_ENDPOINTS = {
     getPresenceFor: request<string, TeamPresenceSnapshot>()("servers:get-presence-for"),
     refreshIdentity: request<string, ServerSummary>()("servers:refresh-identity"),
     listMembers: request<string, TeamMemberSummary[]>()("servers:list-members"),
+    listPeople: request<string, TeamPerson[]>()("servers:list-people"),
     updateMember: scopedRequest<UpdateTeamMemberInput, TeamMemberSummary, "required">()("servers:update-member"),
     removeMember: scopedRequest<string, void, "required">()("servers:remove-member"),
     listInvites: request<string, TeamInviteSummary[]>()("servers:list-invites"),

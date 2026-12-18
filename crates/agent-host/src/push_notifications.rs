@@ -509,6 +509,11 @@ impl PushNotifications {
         host.services()
             .agent_events()
             .subscribe(move |name, args| {
+                if name == crate::channels::people::CHAT_PUSH_EVENT {
+                    let (Some(me), Some(message)) = (me.upgrade(), args.get(0)) else { return };
+                    me.runtime.clone().spawn(me.deliver_chat_message(message.clone()));
+                    return;
+                }
                 if name != "event" {
                     return;
                 }
@@ -859,6 +864,25 @@ impl PushNotifications {
                     .flatten(),
                 None => None,
             };
+            // A chat of people: the replies of its agents go to its people only.
+            let targets = match &channel {
+                Some(channel) => {
+                    let id = channel.id.clone();
+                    let people = host
+                        .run(move |host| async move {
+                            let channel = crate::channels::store::store(&host).channel(&id).ok()?;
+                            crate::channels::people::is_people_chat(&channel).then(|| crate::channels::people::person_ids(&channel))
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                    match people {
+                        Some(people) => targets.into_iter().filter(|target| people.contains(&target.stored.member_id)).collect(),
+                        None => targets,
+                    }
+                }
+                None => targets,
+            };
             let task_id = thread.and_then(|thread| str_of(thread, "taskId")).map(str::to_string);
             let mut answer: Option<Option<String>> = None;
             for target in targets {
@@ -905,6 +929,66 @@ impl PushNotifications {
                 self.runtime.spawn(Arc::clone(&self).send(target, content, fixed.body));
             }
         })
+    }
+
+    /// A message of a person in a chat of people (plan 020, rule 8): each person of the chat who is away, not the sender,
+    /// gets "name: preview" (sealed as every push). It respects the server level, the mute of the phone, and the level
+    /// of the person for this chat (`all`, `needs-me` as "mentions", `nothing` as "none"; none set: `all`). A mention
+    /// raises the level of the person to `all`.
+    async fn deliver_chat_message(self: Arc<Self>, message: Value) {
+        let Some(host) = self.host.upgrade() else { return };
+        let (Some(channel_id), Some(sender_id)) = (str_of(&message, "channelId"), str_of(&message, "senderId")) else { return };
+        let list = |key: &str| -> HashSet<String> {
+            message.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+        };
+        let (people, mentions) = (list("people"), list("mentions"));
+        let targets = self.targets(&message, None, true, |registration| {
+            let stored = &registration.stored;
+            people.contains(&stored.member_id)
+                && stored.member_id != sender_id
+                && stored.has_target()
+                && (stored.away() || !registration.connected)
+        });
+        if targets.is_empty() {
+            return;
+        }
+        let agents = host.services().agents().list_agents().await.unwrap_or_default();
+        let delivery = Delivery { desktop_notifies: false, host_event: None, now: now_ms() };
+        let targets = self.reached(targets, None, &agents, &delivery).await;
+        let sender = redact_text(str_of(&message, "senderName").unwrap_or_default());
+        let text = redact_text(str_of(&message, "text").unwrap_or_default());
+        for target in targets {
+            let stored = &target.stored;
+            let (server, levels) = self.ports.member_levels(&stored.member_id);
+            let server_level = server.unwrap_or_else(|| stored.text("level").unwrap_or("all").to_string());
+            if server_level == "nothing" {
+                continue;
+            }
+            let level = match levels.get(channel_id).map(String::as_str) {
+                Some("nothing") => "none",
+                Some("needs-me") => "mentions",
+                _ => "all",
+            };
+            if level != "all" && !mentions.contains(&stored.member_id) {
+                continue;
+            }
+            let preview = if stored.preview() {
+                crate::reply_notifications::plain_preview(&text).filter(|text| !text.is_empty())
+            } else {
+                None
+            };
+            let short = format!("{}: {}", sender.trim(), "Sent a message");
+            let body = preview.map_or_else(|| short.clone(), |preview| format!("{}: {preview}", sender.trim()));
+            let content = json!({
+                "serverId": stored.text("serverId").unwrap_or_default(),
+                "agentId": channel_id,
+                "threadId": null,
+                "kind": crate::channels::people::CHAT_PUSH_KIND,
+                "title": redact_text(str_of(&message, "channelName").unwrap_or_default()).trim(),
+                "body": body,
+            });
+            self.runtime.spawn(Arc::clone(&self).send(target, content, short));
+        }
     }
 
     /// `#deliverSignInWait`: an agent waits for the sign-in of its provider.

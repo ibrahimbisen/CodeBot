@@ -8,6 +8,7 @@ export const messages = defineMessages("error.chat", {
   "error.chat.peopleLimit": "A group chat can have at most {limit} people.",
   "error.chat.positionInvalid": "The start point of a person in this chat is not valid.",
   "error.chat.notInChat": "You are not in this chat.",
+  "error.chat.peopleEmpty": "A group chat needs at least one person.",
   "error.chat.mentionUnknown": "One of the mentioned people is not in this chat.",
   "error.chat.offline": "This computer is offline. Try again when it is back.",
 });

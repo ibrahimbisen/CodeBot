@@ -34,7 +34,7 @@ describe("group chat draft", () => {
     expect(canCreateGroupChat({ people: 0, agents: 1 })).toBe(true);
   });
 
-  it("makes a people chat with the creator and one other person", () => {
+  it("makes a people chat with one other person; the host adds the creator", () => {
     const draft = groupChatDraft({
       name: "",
       selfMemberId: "m-self",
@@ -47,10 +47,7 @@ describe("group chat draft", () => {
       members: [],
       leadAgentId: null,
       talk: "people",
-      people: [
-        { memberId: "m-self", since: "start" },
-        { memberId: "m-alice", since: "start" },
-      ],
+      people: [{ memberId: "m-alice", since: "start" }],
     });
   });
 

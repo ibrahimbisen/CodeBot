@@ -25,6 +25,7 @@ export function serverSupportsCapability(
   if (
     (capability === "remote-desktop-setup" ||
       capability === "channel-chats-v1" ||
+      capability === "group-chat-v1" ||
       capability === "channel-delete-v1" ||
       capability === "channel-attention-v1" ||
       capability === "channel-isolation-v1" ||

@@ -11,33 +11,19 @@ export interface GroupChatApi {
   subscribe: (listener: (event: GroupChatEvent) => void) => () => void;
 }
 
-interface GroupChatDesktopApi {
-  listTeamPeople: GroupChatApi["listPeople"];
-  setChannelPeople: GroupChatApi["setPeople"];
-  setChannelTyping: GroupChatApi["setTyping"];
-  onGroupChatEvent: GroupChatApi["subscribe"];
-}
-
-function hasGroupChat(agent: CodeBotDesktopApi["agent"]): agent is CodeBotDesktopApi["agent"] & GroupChatDesktopApi {
-  return (
-    "listTeamPeople" in agent &&
-    typeof agent.listTeamPeople === "function" &&
-    "setChannelPeople" in agent &&
-    typeof agent.setChannelPeople === "function" &&
-    "setChannelTyping" in agent &&
-    typeof agent.setChannelTyping === "function" &&
-    "onGroupChatEvent" in agent &&
-    typeof agent.onGroupChatEvent === "function"
-  );
-}
-
-export function desktopGroupChat(api: CodeBotDesktopApi): GroupChatApi | undefined {
-  const agent = api.agent;
-  if (!hasGroupChat(agent)) return undefined;
+export function desktopGroupChat(api: CodeBotDesktopApi, serverId: () => string): GroupChatApi {
   return {
-    listPeople: () => agent.listTeamPeople(),
-    setPeople: (input) => agent.setChannelPeople(input),
-    setTyping: (input) => agent.setChannelTyping(input),
-    subscribe: (listener) => agent.onGroupChatEvent(listener),
+    listPeople: () => api.servers.listPeople(serverId()),
+    setPeople: (input) => api.agent.setChannelPeople(input),
+    setTyping: (input) => api.agent.channelTyping(input),
+    subscribe: (listener) =>
+      api.agent.onScopedEvent(({ serverId: source, event }) => {
+        if (source !== serverId()) return;
+        if (event.type === "channel-typing") {
+          listener({ type: "typing", channelId: event.channelId, memberId: event.memberId, typing: event.typing });
+        } else if (event.type === "channel-people-changed") {
+          listener({ type: "people-changed", channelId: event.channelId });
+        }
+      }),
   };
 }

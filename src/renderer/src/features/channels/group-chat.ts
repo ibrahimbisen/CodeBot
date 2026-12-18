@@ -29,14 +29,9 @@ export interface GroupChatDraftInput {
 }
 
 export function groupChatDraft(input: GroupChatDraftInput): ChannelDraft {
-  const people: ChannelPerson[] = [
-    ...(input.selfMemberId !== null && input.people.length > 0
-      ? [{ memberId: input.selfMemberId, since: "start" as const }]
-      : []),
-    ...input.people
-      .filter((person) => person.memberId !== input.selfMemberId)
-      .map((person) => ({ memberId: person.memberId, since: "start" as const })),
-  ];
+  const people: ChannelPerson[] = input.people
+    .filter((person) => person.memberId !== input.selfMemberId)
+    .map((person) => ({ memberId: person.memberId, since: "start" as const }));
   const picked = [...input.people.map((person) => person.name), ...input.agentNames];
   const agents = [...new Set(input.agentIds)];
   return {

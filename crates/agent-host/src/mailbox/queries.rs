@@ -1877,6 +1877,17 @@ impl MailboxStore {
         (agents, channels)
     }
 
+    /// The channel messages `(channelId, messageId)` that hold the file, whoever sent them (the people of a chat read
+    /// their files, nobody else does).
+    pub fn attachment_channel_messages(&self, id: &str) -> Vec<(String, String)> {
+        self.state
+            .messages
+            .iter()
+            .filter(|message| message_files(message).iter().any(|file| s(file, "id") == id))
+            .filter_map(|message| Some((message.get("channelId").and_then(Value::as_str)?.to_string(), s(message, "id").to_string())))
+            .collect()
+    }
+
     /// `listStoredFiles()`.
     pub fn list_stored_files(&self) -> Vec<Value> {
         let mut first_recipient: HashMap<&str, &str> = HashMap::new();

@@ -20,6 +20,7 @@ import { useWindowPage } from "../window/window-page-context";
 import { readChannelSelection, writeChannelSelection } from "./channel-selection";
 import { type ChannelsController, createChannelsController } from "./channels-controller";
 import { type ChannelsPort, channelsPort } from "./channels-port";
+import { desktopGroupChat } from "./group-chat-port";
 
 const ChannelsContext = createContext<ChannelsController>(undefined, { name: "Channels" });
 
@@ -52,6 +53,7 @@ export function ChannelsProvider(props: ParentProps) {
     const base = channelsPort();
     return {
       ...base,
+      groupChat: desktopGroupChat(window.codebot, activeServerId),
       agent: {
         ...base.agent,
         channelCommand: (command) => {
@@ -98,7 +100,7 @@ export function ChannelsProvider(props: ParentProps) {
         ? "remote"
         : null;
     },
-    groupChatSupported: () => activeServer()?.kind === "local" || activeServerSupportsCapability(GROUP_CHAT_CAPABILITY),
+    groupChatSupported: () => activeServerSupportsCapability(GROUP_CHAT_CAPABILITY),
     selfMemberId: readerMemberId,
     canManagePeople: () => serverRoleCanAdminister(activeServer()),
     beforeOpen: () => {

@@ -56,6 +56,8 @@ pub const GROUP: Group = Group {
         "agent:channels:compact-availability", // AGENT-ROWS-2
         "agent:channels:delete-history", // GAPS2
         "agent:channels:command", // COMMAND (ChannelService.apply)
+        "agent:channels:set-people", // group chats (plan 020)
+        "agent:channels:typing", // group chats (plan 020)
         // analytics (RT-WIRE3-B)
         "agent:get-analytics", // RT-WIRE3-B
         "agent:get-usage", // BOOT

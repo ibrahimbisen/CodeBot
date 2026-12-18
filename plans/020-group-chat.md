@@ -61,15 +61,29 @@ Does: dialog with People and Agents; people list in the chat header; mention pic
 - Do not edit generated files by hand (`crates/team/data/*`, `crates/team/tests/fixtures/*`). Record them again with `bun crates/team/tests/ts/record-team.ts` and `bun crates/team/tests/ts/record-wire.ts`.
 - The released Mac app runs the Rust host. The TypeScript host (`src/backend`, `src/main`) gets no group chat work, only the small parts that keep the checks green (see the branch report).
 
-## 5. Desktop UI seam (WO-A3, branch `feature/group-chat-ui`)
+## 5. Host interface for the screens (A1R and A2R, done)
 
-The renderer reaches the host through `src/renderer/src/features/channels/group-chat-port.ts`. It reads these members of `window.codebot.agent` and turns the feature off when one is missing:
+IPC (renderer, `window.codebot`). Each one works on the local server and on a joined server (the desktop sends it to the route on the server).
+| IPC | Input | Result | Route on a server |
+|---|---|---|---|
+| `agent.setChannelPeople` (`agent:channels:set-people`) | `SetChannelPeopleInput`: `{ channelId, revision, people: [{ memberId, since? }], talk? }`, scoped to a server | `{ channelId, revision }` | `POST /v1/channels/people/set` |
+| `agent.channelTyping` (`agent:channels:typing`) | `ChannelTypingInput`: `{ channelId, typing }` | nothing | `POST /v1/channels/typing` |
+| `servers.listPeople(serverId)` (`servers:list-people`) | server id | `TeamPerson[]` (`memberId`, `name`, `avatarUrl?`; no email, no disabled member) | `POST /v1/team/people` |
 
-| Member | Form |
-|---|---|
-| `listTeamPeople()` | `Promise<TeamPerson[]>` (route `POST /v1/team/people`) |
-| `setChannelPeople(input)` | `SetChannelPeopleInput` in, `{ channelId, revision }` out (route `POST /v1/channels/people/set`) |
-| `setChannelTyping(input)` | `ChannelTypingInput` in (route `POST /v1/channels/typing`) |
-| `onGroupChatEvent(listener)` | listener gets `{ type: "typing", channelId, memberId, typing }` or `{ type: "people-changed", channelId }`; returns an unsubscribe function |
+- A new chat: `agent.channelCommand({ type: "save", draft: { ..., people, talk: "people" } })`. The creator is added by the host. Send with `mentionMemberIds` and `askAgents: true`. Both are optional.
+- A server without `group-chat-v1`: `setChannelPeople` fails with `error.chat.serverTooOld`. `channelTyping` does nothing. The screens must hide "New group chat" when `ServerSummary` has no `group-chat-v1`.
+- `people` in a save and in `setChannelPeople` is the whole list. `since` is only an input for a new person: `"start"` lets them read earlier messages. Without it the host sets the cut to the next message. The stored `since` of a person never changes. The list may not be empty (`error.chat.peopleEmpty`). A stale `revision` gives `error.chat.peopleStale`: read the chat again.
+- People mode: `people` set and `talk` not `"agents"`. A message then starts no agent and no routing. `@Agent` (`recipientAgentId`), `askAgents` or an agent name starts agents as before.
+- Events reach the renderer as normal agent events: `channel-typing` (`{ channelId, memberId, typing }`, 5 s timeout, not sent to the typist) and `channel-people-changed` (`{ channelId, ... }`; a removed person still gets it once). `channels-changed` now goes only to the people of a chat.
+- Reads: `listChannels`, `readChannel` and all other channel actions give a person only the chats they are in and only the messages from their `since`. The owner and admins are treated the same way. A chat that is not theirs answers "Channel not found".
+- Push: "name: preview" (sealed, kind `chat-message`) goes to people who are away, not the sender. Server mute and level "nothing" stop it. A mention raises the level to "all".
+- Not done in the host: the per-chat notification level (the route `/v1/agent-notification-levels/set` takes agent ids only), a check of member ids in the local `set-people`.
+- The preview mocks `src/renderer/src/preview/mock-codebot.ts` and `mock-team.ts` got one stub line each for the new methods (the commit hook needs them). Replace the stubs when you build the screens.
 
-The dialog saves a new chat with `people` (creator first, `since: "start"`) and `talk: "people"` when it has people, and `members` for the agents. A send carries `mentionMemberIds` (people named with `@Name` in the text) and `askAgents` (the "Ask agents" button). Removal shows when a chat with `people` leaves the channel list while it is open. The host stays the judge of rules 1 to 5.
+## 6. Desktop UI use of the host interface (WO-A3)
+
+- The renderer port `src/renderer/src/features/channels/group-chat-port.ts` calls `servers.listPeople(serverId)`, `agent.setChannelPeople` and `agent.channelTyping`. It reads `channel-typing` and `channel-people-changed` from `agent.onEvent`.
+- The save draft has no creator in `people`. The host adds the creator. `since: "start"` is sent only for people picked at creation.
+- The screens show "New group chat" and the people parts only when the server has `group-chat-v1`.
+- `AgentEvent` in `packages/contracts/src/ipc-agent-events.ts` got the two event types so the renderer can read them.
+- Open: `src/main/remote-server-event-stream.ts` drops `channel-typing` and `channel-people-changed` for joined servers (an empty branch). The typing line and the live people update need that branch to forward them.

@@ -53,12 +53,11 @@ export type MockGroupChatEvent =
 export interface MockGroupChat {
   self: { id: string; name: string };
   members: TeamPerson[];
-  listeners: Set<(event: MockGroupChatEvent) => void>;
   failSends: boolean;
 }
 
 export function createMockGroupChat(self: { id: string; name: string }, members: TeamPerson[]): MockGroupChat {
-  return { self, members, listeners: new Set(), failSends: false };
+  return { self, members, failSends: false };
 }
 
 function savedPeople(
@@ -279,7 +278,6 @@ export function createMockChannels(
       changed(channel.id, channel.revision);
       return structuredClone(channel);
     },
-    listTeamPeople: async (): Promise<TeamPerson[]> => structuredClone(group?.members ?? []),
     setChannelPeople: async (input: SetChannelPeopleInput): Promise<{ channelId: string; revision: number }> => {
       const current = requireChannel(input.channelId);
       if (input.revision !== current.revision) throw new Error("The chat changed. Open it again.");
@@ -292,16 +290,10 @@ export function createMockChannels(
       };
       channels.set(channel.id, structuredClone(channel));
       changed(channel.id, channel.revision);
-      for (const listener of group?.listeners ?? []) listener({ type: "people-changed", channelId: channel.id });
+      emit({ type: "channel-people-changed", channelId: channel.id });
       return { channelId: channel.id, revision: channel.revision };
     },
-    setChannelTyping: async (): Promise<void> => undefined,
-    onGroupChatEvent: (listener: (event: MockGroupChatEvent) => void): (() => void) => {
-      group?.listeners.add(listener);
-      return () => {
-        group?.listeners.delete(listener);
-      };
-    },
+    channelTyping: async (): Promise<void> => undefined,
     setChannelImage: async (input: SetChannelImageInput): Promise<Channel> => {
       const current = requireChannel(input.channelId);
       const channel = {

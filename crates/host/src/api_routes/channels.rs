@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use super::agent_view::AgentView;
 use super::agents::{Caller, TeamAgentApi};
+use super::channel_people::reader_since;
 use super::{RouteAnswer, RouteRequest, ServiceFailure};
 use crate::texts::text;
 
@@ -113,12 +114,12 @@ impl Channels<'_> {
         Ok((!channel.is_null()).then_some(channel))
     }
 
-    /// `requireVisibleChannel(channels, channelId, hiddenAgentIds)`.
+    /// `requireVisibleChannel(channels, channelId, hiddenAgentIds)`. A chat of people is also closed to everyone who is
+    /// not one of its people, the owner and the admins included (plan 020).
     async fn require_visible(&self, channel_id: &str, hidden: &HashSet<String>) -> Result<Option<Value>, HttpError> {
         let stored = self.stored(channel_id).await?;
         if let Some(channel) = &stored
-            && !hidden.is_empty()
-            && !sees_channel(channel, hidden)
+            && ((!hidden.is_empty() && !sees_channel(channel, hidden)) || reader_since(channel, &self.caller.id).is_none())
         {
             return Err(HttpError::new(404, text("error.backend.channelNotFound")));
         }
@@ -135,11 +136,11 @@ pub async fn require_visible_channel(
     channel_id: &str,
 ) -> Result<(), HttpError> {
     let Some(agents) = agents else { return Ok(()) };
-    if can_administer_server(Some(request.member.role)) || view.hidden.is_empty() {
-        return Ok(());
-    }
+    // An owner or admin sees every channel with agents, but not a chat of people that is not theirs.
+    let empty = HashSet::new();
+    let hidden = if can_administer_server(Some(request.member.role)) { &empty } else { &view.hidden };
     let channels = Channels { agents, caller: Caller::of(request.member) };
-    channels.require_visible(channel_id, &view.hidden).await.map(|_| ())
+    channels.require_visible(channel_id, hidden).await.map(|_| ())
 }
 
 /// `routeChannels`; `None` when no route matches.
@@ -175,7 +176,7 @@ pub async fn route_channels(
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|channel| sees_channel(channel, channel_hidden))
+            .filter(|channel| sees_channel(channel, channel_hidden) && reader_since(channel, &channels.caller.id).is_some())
             .map(|channel| peer_channel(channel.clone()))
             .collect();
         return Ok(Some(RouteAnswer::Json(200, Value::Array(shown))));
@@ -247,6 +248,9 @@ pub async fn route_channels(
                 return Err(HttpError::new(404, text("error.team.agentNotFound")));
             }
             view.require_level(agent_id, "chat")?;
+        }
+        if let Some(people) = body.get("draft").and_then(|draft| draft.get("people")) {
+            super::channel_people::require_known_people(request, people)?;
         }
         if let Some(stored) = &stored {
             keep_hidden_members(&mut body, stored, &view.hidden);
@@ -625,9 +629,12 @@ async fn visible_waits(
         if wait.get("agentId").and_then(Value::as_str).is_some_and(|id| hidden.contains(id)) {
             continue;
         }
-        if wait.get("reason").and_then(Value::as_str) == Some("agent-busy") && !channel_hidden.is_empty() {
+        if wait.get("reason").and_then(Value::as_str) == Some("agent-busy") {
             let other = wait.get("channelId").and_then(Value::as_str).unwrap_or_default().to_string();
-            let visible = channels.stored(&other).await?.is_none_or(|channel| sees_channel(&channel, channel_hidden));
+            let visible = channels
+                .stored(&other)
+                .await?
+                .is_none_or(|channel| sees_channel(&channel, channel_hidden) && reader_since(&channel, &channels.caller.id).is_some());
             if !visible {
                 continue;
             }

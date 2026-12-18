@@ -4195,7 +4195,14 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     emitAuthState: mockAuth.emitAuthState,
     emitPresence: mockTeam.emitPresence,
     emitGroupChat: (event) => {
-      for (const listener of mockGroupChat.listeners) listener(event);
+      if (event.type === "typing") {
+        emitAgentEvent({
+          type: "channel-typing",
+          channelId: event.channelId,
+          memberId: event.memberId,
+          typing: event.typing,
+        });
+      } else emitAgentEvent({ type: "channel-people-changed", channelId: event.channelId });
     },
     failGroupChatSends: (fail) => {
       mockGroupChat.failSends = fail;
