@@ -18,6 +18,7 @@ import {
   SelectValue,
   SwitchField,
   Tooltip,
+  UserPlus,
 } from "@codebot/ui";
 import { createScrollFades } from "@codebot/ui/components/createScrollFades";
 import { ResizableTextarea } from "@codebot/ui/components/ResizableTextarea";
@@ -28,11 +29,17 @@ import { ChannelContextActions } from "@codebot/ui/features/channels/ChannelCont
 import { type ChannelFolders, ChannelFoldersRow } from "@codebot/ui/features/channels/ChannelFolders";
 import { ChannelMemberRow } from "@codebot/ui/features/channels/ChannelMemberRow";
 import { ChannelPictureEditor } from "@codebot/ui/features/channels/ChannelPictureEditor";
+import { GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { ContentExitMotion } from "@codebot/ui/menu-motion";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, createStore, For, onSettled, Show } from "solid-js";
+import { useServerSettings } from "../servers/server-settings";
+import { useServers } from "../servers/servers-context";
+import { useServerPeople } from "./ChannelCreateDialog";
+import { ChannelPeopleDialog } from "./ChannelPeopleDialog";
 import { useChannels } from "./channels-context";
 import { matchesAgentSearch, toggleChannelMember } from "./channels-draft";
+import { createGroupChatView } from "./group-chat-view";
 
 interface ChannelEditorProps {
   memoryCount: number;
@@ -48,6 +55,18 @@ export function ChannelEditor(props: ChannelEditorProps) {
   const { t } = useText();
   const agentList = channels.agents;
   const channel = () => channels.state.page?.channel;
+  const { activeServerId } = useServers();
+  const { openServerSettings } = useServerSettings();
+  const serverPeople = useServerPeople();
+  const [peopleOpen, setPeopleOpen] = createSignal(false);
+  const groupView = createGroupChatView({
+    channelId: channels.state.page?.channel.id ?? "",
+    page: () => channels.state.page,
+    hostOffline: () => false,
+  });
+  const chatPeople = () => channel()?.people ?? [];
+  const canAddPeople = () => channels.canManagePeople() && channel()?.archived !== true;
+  const showPeople = () => channels.groupChatSupported() && (chatPeople().length > 0 || canAddPeople());
   function deleteHistoryAction(channelId: string): (() => Promise<void>) | undefined {
     if (!channels.historyDeletionSupported()) return undefined;
     return () => channels.deleteHistory(channelId);
@@ -431,6 +450,48 @@ export function ChannelEditor(props: ChannelEditorProps) {
             deleteHistory={deleteHistoryAction(current().id)}
           />
         )}
+      </Show>
+      <Show when={showPeople()}>
+        <section class="channel-members channel-people" aria-label={t("channel.group.people")}>
+          <h3 class="channel-members-title">{t("channel.group.people")}</h3>
+          <ItemGroup class="channel-member-list">
+            <For each={groupView.people()}>{(person) => <GroupPersonRow person={person} />}</For>
+            <Show when={canAddPeople()}>
+              <Show
+                when={serverPeople().length > 0 || chatPeople().length > 0}
+                fallback={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    class="channel-member-add"
+                    onClick={() => openServerSettings(activeServerId(), null, "members")}
+                  >
+                    <UserPlus aria-hidden="true" />
+                    {t("channel.group.noPeople.invite")}
+                  </Button>
+                }
+              >
+                <Button type="button" variant="ghost" class="channel-member-add" onClick={() => setPeopleOpen(true)}>
+                  <UserPlus aria-hidden="true" />
+                  {t("channel.group.peopleAdd")}
+                </Button>
+              </Show>
+            </Show>
+          </ItemGroup>
+          <Show when={chatPeople().length === 0}>
+            <p class="channel-members-note">{t("channel.group.settings.empty")}</p>
+          </Show>
+          <Show when={peopleOpen() && channel()}>
+            {(current) => (
+              <ChannelPeopleDialog
+                channelId={current().id}
+                view={groupView}
+                startInAdd
+                onClose={() => setPeopleOpen(false)}
+              />
+            )}
+          </Show>
+        </section>
       </Show>
       <section class="channel-members" aria-label={t("channel.members.title")}>
         <h3 class="channel-members-title">{t("channel.members.title")}</h3>

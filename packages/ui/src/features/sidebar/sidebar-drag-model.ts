@@ -126,7 +126,8 @@ export interface SidebarDragWorld {
   geometry: SidebarDragGeometry;
   personSlots: Map<string, PersonDragSlot>;
   pinnedSlots: DragSlot[];
-  sectionAcceptsChat: (sectionId: string) => boolean;
+  chatsSorted: boolean;
+  sectionAcceptsChat: (sectionId: string, chatId: string) => boolean;
   sectionScrollDelta: number;
   sectionSlots: Map<string, SectionDragSlot>;
   folders: SidebarDragFolders | null;
@@ -301,11 +302,27 @@ export function sidebarDropTargetAt(world: SidebarDragWorld, point: SidebarDragP
     };
   }
 
-  if (!world.sectionAcceptsChat(section.sectionId)) return null;
+  const sourceId = session.source.id;
+  if (!world.sectionAcceptsChat(section.sectionId, sourceId)) return null;
+  const sourceSection = world.chatSlots.get(sourceId)?.sectionId;
+  if (world.chatsSorted) {
+    return sourceSection === section.sectionId ? null : { kind: "section", sectionId: section.sectionId };
+  }
   const chat = chatAtPoint(world, point, section.sectionId);
-  if (chat && chat.chatId !== session.source.id) {
-    const target = targetChatAt(world, session.source.id, chat.chatId, point.clientY);
+  if (chat) {
+    if (chat.chatId === sourceId) return null;
+    const target = targetChatAt(world, sourceId, chat.chatId, point.clientY);
     if (target) return { kind: "chat", target };
+  }
+  const band = sectionHeaderBand(section, world.sectionScrollDelta);
+  if (band && point.clientY >= band.top && point.clientY <= band.bottom) {
+    let first: ChatDragSlot | null = null;
+    for (const slot of world.chatSlots.values()) {
+      if (slot.sectionId !== section.sectionId || slot.chatId === sourceId) continue;
+      if (!first || slot.top < first.top) first = slot;
+    }
+    if (first)
+      return { kind: "chat", target: { chatId: first.chatId, placement: "before", sectionId: section.sectionId } };
   }
   return { kind: "section", sectionId: section.sectionId };
 }

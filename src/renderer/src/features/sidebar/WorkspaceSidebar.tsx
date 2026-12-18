@@ -322,6 +322,10 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     if (drop) {
       const target = projects.visibleProjects().find((project) => project.id === drop.projectId);
       const known = agentList().some((agent) => agent.id === drop.agentId);
+      if (!known && channels.state.channels.some((channel) => channel.id === drop.agentId)) {
+        actionToast.warning(t("project.drop.channel"));
+        return Promise.resolve();
+      }
       if (target?.agentIds.includes(drop.agentId)) return Promise.resolve();
       if (!target || !known) {
         actionToast.warning(t("project.drop.gone"));

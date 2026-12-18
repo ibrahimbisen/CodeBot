@@ -181,8 +181,13 @@ pub fn next_people(existing: Option<&Value>, draft: &Value, next_sequence: i64, 
         };
         out.push(json!({ "memberId": id, "since": since }));
     }
-    if before.is_empty() && !is_internal_actor(actor) && !out.iter().any(|person| person["memberId"].as_str() == Some(actor)) {
-        out.insert(0, json!({ "memberId": actor, "since": "start" }));
+    // A chat of agents becomes a chat of people: the person who does it read it all before, so they keep reading all
+    // of it, listed or not. They never lock themselves out.
+    if before.is_empty() && !is_internal_actor(actor) {
+        match out.iter_mut().find(|person| person["memberId"].as_str() == Some(actor)) {
+            Some(person) => person["since"] = json!("start"),
+            None => out.insert(0, json!({ "memberId": actor, "since": "start" })),
+        }
     }
     Ok(out)
 }

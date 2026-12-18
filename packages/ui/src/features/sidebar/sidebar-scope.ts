@@ -2,7 +2,7 @@ import { createContext, createEffect, createSignal, onCleanup, useContext } from
 import { createScrollFades } from "../../components/createScrollFades";
 import { createSidebarDragEngine } from "./createSidebarDragEngine";
 import { SIDEBAR_NO_LIST_FILTER } from "./sidebar-list-filter";
-import { type SidebarProps, sidebarChatOrderSortsSections } from "./sidebar-types";
+import type { SidebarProps } from "./sidebar-types";
 import { createSidebarAnnouncementStore } from "./stores/announcement-store";
 import { createSidebarDataStore } from "./stores/data-store";
 import { createSidebarDragStateStore } from "./stores/drag-state-store";
@@ -71,7 +71,7 @@ export function createSidebarScope(props: SidebarProps) {
     setListFilter,
   });
   const layoutDraggable = () => layoutMutable() && !listFiltered();
-  const chatsDraggable = () => layoutDraggable() && !sidebarChatOrderSortsSections(props.chatOrder);
+  const chatsDraggable = () => layoutDraggable();
   const {
     cancelSectionEditor,
     closeDelete,
@@ -220,6 +220,7 @@ export function createSidebarScope(props: SidebarProps) {
     deleting,
     chatIsUnread,
     chatPinnedItems,
+    chatDropPlacement: dragState.chatDropPlacement,
     chatsDraggable,
     directThreadByMember,
     dragOffset: dragState.dragOffset,
@@ -258,9 +259,11 @@ export function createSidebarScope(props: SidebarProps) {
     scrollFades,
     sectionDeleteTarget,
     sectionCanNest,
+    sectionAcceptsChat,
     sectionChatCount,
     sectionChildren,
     sectionDragClasses: dragState.sectionDragClasses,
+    sectionDropEnd: dragState.sectionDropEnd,
     sectionIsCollapsed,
     sectionLabel,
     sectionParent,

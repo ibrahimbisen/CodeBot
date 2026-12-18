@@ -19,7 +19,7 @@ export interface SidebarDragWriters {
 
 export function createSidebarDragStateStore(deps: {
   chatKind: (chatId: string) => "agent" | "channel" | null;
-  sectionAcceptsChat: (sectionId: string) => boolean;
+  sectionAcceptsChat: (sectionId: string, chatId?: string) => boolean;
 }) {
   const { chatKind, sectionAcceptsChat } = deps;
 
@@ -89,11 +89,38 @@ export function createSidebarDragStateStore(deps: {
     return drag.offsets[id] ?? ZERO_DRAG_OFFSET;
   }
 
+  /** Where the dragged chat lands: before or after a row, or at the end of a folder (also an empty one). */
+  const chatDropLine = createMemo(
+    (): { chatId: string; placement: "before" | "after" } | { sectionId: string } | null => {
+      const target = drag.target;
+      const source = drag.source;
+      if (!target || !source || source.kind !== "chat") return null;
+      if (target.kind === "chat") {
+        return { chatId: target.target.chatId, placement: target.target.placement };
+      }
+      if (target.kind === "section" && sectionAcceptsChat(target.sectionId, source.id)) {
+        return { sectionId: target.sectionId };
+      }
+      return null;
+    },
+  );
+
+  function chatDropPlacement(chatId: string): "before" | "after" | null {
+    const line = chatDropLine();
+    return line && "chatId" in line && line.chatId === chatId ? line.placement : null;
+  }
+
+  function sectionDropEnd(sectionId: string): boolean {
+    const line = chatDropLine();
+    return Boolean(line && "sectionId" in line && line.sectionId === sectionId);
+  }
+
   function sectionDragClasses(sectionId: string) {
     const target = sectionDropTarget();
     return {
       "sidebar-section-agent-drop-target":
-        (chatDropSectionId() === sectionId && sectionAcceptsChat(sectionId)) || sectionIntoId() === sectionId,
+        (chatDropSectionId() === sectionId && sectionAcceptsChat(sectionId, draggedChatId() ?? undefined)) ||
+        sectionIntoId() === sectionId,
       "sidebar-section-dragging": draggedSectionId() === sectionId,
       "sidebar-drag-shifting": dragOffset(sectionId).y !== 0,
       "sidebar-section-drop-before":
@@ -149,6 +176,7 @@ export function createSidebarDragStateStore(deps: {
   return {
     beginDrag,
     canPinDraggedSidebarItem,
+    chatDropPlacement,
     dragOffset,
     dragOverPinnedKey,
     draggedChatId,
@@ -159,6 +187,7 @@ export function createSidebarDragStateStore(deps: {
     pinnedDropActive,
     resetDrag,
     sectionDragClasses,
+    sectionDropEnd,
     setDragOffsets,
     setDragTarget,
     setEmptyPinnedDropVisible,

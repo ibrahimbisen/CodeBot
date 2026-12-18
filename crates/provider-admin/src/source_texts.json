@@ -695,6 +695,7 @@
  "error.chat.offline": "This computer is offline. Try again when it is back.",
  "error.chat.peopleEmpty": "A group chat needs at least one person.",
  "error.chat.peopleLimit": "A group chat can have at most {limit} people.",
+ "error.chat.peopleManage": "Only the owner or an admin of this server can add people to a chat that has only agents.",
  "error.chat.peopleStale": "Someone else changed the people of this chat. Check the list and save again.",
  "error.chat.positionInvalid": "The start point of a person in this chat is not valid.",
  "error.chat.remoteFailed": "The server could not finish this chat action. Try again.",

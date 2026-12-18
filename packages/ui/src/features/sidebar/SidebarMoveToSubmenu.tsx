@@ -9,11 +9,15 @@ export function SidebarMoveToSubmenu(menuProps: { chatId: string }) {
     customSectionById,
     layoutMutable,
     props,
+    sectionAcceptsChat,
     sectionLabel,
     startCreateSection,
     visibleSectionIds,
   } = useSidebarScope();
-  const folderIds = () => visibleSectionIds().filter((sectionId) => customSectionById().has(sectionId));
+  const folderIds = () =>
+    visibleSectionIds().filter(
+      (sectionId) => customSectionById().has(sectionId) && sectionAcceptsChat(sectionId, menuProps.chatId),
+    );
   const { t } = useText();
   const currentSectionId = () =>
     customSectionById().has(props.layout.agentAssignments[menuProps.chatId] ?? "")

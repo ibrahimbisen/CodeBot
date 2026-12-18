@@ -19,6 +19,7 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
     dragOffset,
     draggedChatId,
     endChatDragging,
+    chatDropPlacement,
     chatsDraggable,
     props,
     sidebarClickIsSuppressed,
@@ -180,6 +181,8 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
           "sidebar-agent-item-archived-peek": archivedPeek(),
           "sidebar-agent-item-dragging": draggedChatId() === rowProps.agent.id,
           "sidebar-drag-shifting": dragOffset(rowProps.agent.id).y !== 0,
+          "sidebar-drop-line-before": chatDropPlacement(rowProps.agent.id) === "before",
+          "sidebar-drop-line-after": chatDropPlacement(rowProps.agent.id) === "after",
         },
       ]}
       style={`--sidebar-drag-y: ${dragOffset(rowProps.agent.id).y}px;`}

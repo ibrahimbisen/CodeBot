@@ -20,14 +20,19 @@ interface PeopleDialogState {
   error: string | null;
 }
 
-export function ChannelPeopleDialog(props: { channelId: string; view: GroupChatView; onClose: () => void }) {
+export function ChannelPeopleDialog(props: {
+  channelId: string;
+  view: GroupChatView;
+  onClose: () => void;
+  startInAdd?: boolean;
+}) {
   const channels = useChannels();
   const { t, format } = useText();
   const { activeServerId } = useServers();
   const { openServerSettings } = useServerSettings();
   const serverPeople = useServerPeople();
   const [state, setState] = createStore<PeopleDialogState>({
-    mode: "list",
+    mode: props.startInAdd ? "add" : "list",
     picked: [],
     earlier: false,
     confirming: null,
@@ -143,6 +148,9 @@ export function ChannelPeopleDialog(props: { channelId: string; view: GroupChatV
                         </div>
                       }
                     />
+                    <Show when={members().length === 0 && candidates().length > 0}>
+                      <p class="group-chat-hint group-section-note">{t("channel.group.add.convertNote")}</p>
+                    </Show>
                     <Show when={candidates().length > 0}>
                       <label class="group-earlier" for="group-earlier-tick">
                         <Checkbox
@@ -278,11 +286,15 @@ export function ChannelPeopleDialog(props: { channelId: string; view: GroupChatV
                 <Button
                   type="button"
                   variant="ghost"
-                  onClick={() =>
+                  onClick={() => {
+                    if (members().length === 0) {
+                      props.onClose();
+                      return;
+                    }
                     setState((draft) => {
                       Object.assign(draft, { mode: "list", picked: [], earlier: false, error: null });
-                    })
-                  }
+                    });
+                  }}
                 >
                   {t("channel.group.add.back")}
                 </Button>

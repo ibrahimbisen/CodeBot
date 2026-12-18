@@ -87,3 +87,7 @@ IPC (renderer, `window.codebot`). Each one works on the local server and on a jo
 - The screens show "New group chat" and the people parts only when the server has `group-chat-v1`.
 - `AgentEvent` in `packages/contracts/src/ipc-agent-events.ts` got the two event types so the renderer can read them.
 - Open: `src/main/remote-server-event-stream.ts` drops `channel-typing` and `channel-people-changed` for joined servers (an empty branch). The typing line and the live people update need that branch to forward them.
+
+## 7. Agents-only chat becomes a chat of people
+
+Channel settings > People > Add people (`ChannelEditor.tsx`, `ChannelPeopleDialog.tsx` with `startInAdd`). `set_people` on a chat with no people converts it: `next_people` keeps the actor at `"start"` (listed or not), a new person gets the next sequence (or `"start"` when ticked), `talk` becomes `"people"`, and `end_agent_memory` cuts the agent memory at the newest start point. Only an owner or admin may convert on a server (`require_manager_for_conversion`, also on the save route). Test: `t_chat_convert_a_chat_of_agents_becomes_a_chat_of_people_with_the_history_limit`.

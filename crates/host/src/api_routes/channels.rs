@@ -264,6 +264,9 @@ pub async fn route_channels(
         }
         if let Some(people) = body.get("draft").and_then(|draft| draft.get("people")) {
             super::channel_people::require_known_people(request, people)?;
+            if let Some(stored) = stored.as_ref().filter(|_| people.as_array().is_some_and(|list| !list.is_empty())) {
+                super::channel_people::require_manager_for_conversion(admin, stored)?;
+            }
         }
         if let Some(stored) = &stored {
             keep_hidden_members(&mut body, stored, &view.hidden);
