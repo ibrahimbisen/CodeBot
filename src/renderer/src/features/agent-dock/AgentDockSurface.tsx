@@ -34,6 +34,7 @@ import {
   AGENT_DOCK_STRIP_WIDTH,
   AgentDockEdgeStrip,
 } from "./AgentDockEdgeStrip";
+import { createAgentDockFiles } from "./agent-dock-files";
 import { agentDockPort } from "./agent-dock-port";
 import { createAgentDockVoice } from "./agent-dock-voice";
 
@@ -479,6 +480,7 @@ export function AgentDockSurface() {
 
   const serverId = createMemo(() => presentation()?.serverId ?? null);
   const voice = createAgentDockVoice(() => serverId() ?? "local");
+  const files = createAgentDockFiles(() => serverId() ?? LOCAL_SERVER_ID, agentDockPort().agent);
   createEffect(serverId, () => {
     chatOpen = false;
     shelfShown = false;
@@ -536,7 +538,7 @@ export function AgentDockSurface() {
                 before: before ? contractSeat(before) : null,
               });
             }}
-            onSend={async (seat, text) => {
+            onSend={async (seat, text, attachmentDraftIds) => {
               const seatKey = agentDockSeatKey(seat);
               const asked = agentsToConfirm(seat, text);
               if (asked.length > 0) {
@@ -557,13 +559,21 @@ export function AgentDockSurface() {
               try {
                 await perform(
                   draft
-                    ? { type: "start-thread", serverId: server, agentId: seat.id, text, clientMessageId }
+                    ? {
+                        type: "start-thread",
+                        serverId: server,
+                        agentId: seat.id,
+                        text,
+                        ...(attachmentDraftIds.length ? { attachmentDraftIds } : {}),
+                        clientMessageId,
+                      }
                     : {
                         type: "send",
                         serverId: server,
                         seat: contractSeat(seat),
                         ...(taskId ? { taskId } : {}),
                         text,
+                        ...(attachmentDraftIds.length ? { attachmentDraftIds } : {}),
                         clientMessageId,
                       },
                 );
@@ -593,6 +603,7 @@ export function AgentDockSurface() {
               void perform({ type: "new-thread", serverId: server, agentId: seat.id }).catch(() => undefined)
             }
             answers={answersFor(server)}
+            files={files}
             agents={agents()}
             onSelectAgent={(agentId) =>
               void perform({ type: "open-agent", serverId: server, agentId }).catch(() => undefined)

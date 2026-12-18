@@ -6,6 +6,7 @@ import type {
   AgentDockTakeover,
   AgentDockUsageLimit,
   BrowserTab,
+  DraftAttachment,
   LocalBrowserSecretResponse,
 } from "@codebot/contracts/ipc";
 import {
@@ -34,7 +35,8 @@ import { AgentAvatar } from "../agents/AgentAvatar";
 import { ChannelAvatar } from "../channels/ChannelAvatar";
 import { chatBubbleColor } from "../conversation/BackdropBubbles";
 import { UsageLimitAskCard } from "../conversation/BackupModels";
-import { ComposerEditor } from "../conversation/ComposerEditor";
+import { ComposerAttachmentRow, type ComposerPendingImage } from "../conversation/ComposerAttachmentRow";
+import { ComposerEditor, type ComposerPasteResult, type ComposerSelection } from "../conversation/ComposerEditor";
 import { ApprovalCard, BrowserTakeoverCard } from "../conversation/ConversationPrompts";
 import { createComposerRowsResize } from "../conversation/createComposerRowsResize";
 import { MarkdownMessageText } from "../conversation/MarkdownMessageText";
@@ -105,6 +107,18 @@ export function AgentDockChat(props: {
   chat: AgentDockChatModel;
   draft: string;
   pending: readonly AgentDockPendingMessage[];
+  /** The files of the draft, the ones of its row, and the pictures that load. */
+  files?: readonly DraftAttachment[] | undefined;
+  rowFiles?: readonly DraftAttachment[] | undefined;
+  pendingImages?: readonly ComposerPendingImage[] | undefined;
+  onPasteFiles?:
+    | ((
+        files: File[],
+        selection: ComposerSelection,
+        text?: string,
+      ) => undefined | Promise<ComposerPasteResult | undefined>)
+    | undefined;
+  onRemoveFile?: ((file: DraftAttachment) => void) | undefined;
   error: string | null;
   sending: boolean;
   focusRequest: number;
@@ -279,6 +293,9 @@ export function AgentDockChat(props: {
     if (performance.now() - inputAt < SCROLL_INPUT_MS) showThumb();
   }
 
+  const hasImages = () => (props.rowFiles ?? []).some((file) => file.kind === "image");
+  const hasRow = () => (props.rowFiles?.length ?? 0) > 0 || (props.pendingImages?.length ?? 0) > 0;
+
   function sendButton() {
     const label = () => (recording() ? t("composer.send.voice") : t("agent.dock.send"));
     return (
@@ -288,7 +305,7 @@ export function AgentDockChat(props: {
         class="voice-button"
         aria-label={label()}
         title={label()}
-        disabled={!recording() && (props.sending || transcribing() || !props.draft.trim())}
+        disabled={!recording() && (props.sending || transcribing() || !(props.draft.trim() || hasImages()))}
       >
         <ArrowUp aria-hidden="true" />
       </Button>
@@ -468,6 +485,7 @@ export function AgentDockChat(props: {
                             </Button>
                           </div>
                         </Show>
+                        <DockImages images={message.attachments} onOpen={() => props.onOpenInMain()} />
                       </BubbleContent>
                     </Bubble>
                   );
@@ -477,7 +495,19 @@ export function AgentDockChat(props: {
                 {(message) => (
                   <Bubble align="end" variant="secondary" class="agent-dock-bubble" data-pending="">
                     <BubbleContent>
-                      <p class="agent-dock-text">{message.text}</p>
+                      <Show when={message.attachments?.length} fallback={<p class="agent-dock-text">{message.text}</p>}>
+                        <div class="agent-dock-markdown message-markdown">
+                          <MarkdownMessageText
+                            body={message.text}
+                            agents={props.agents}
+                            attachments={[...(message.attachments ?? [])]}
+                            onSelectAgent={(agentId) => props.onSelectAgent?.(agentId)}
+                            onOpenAttachment={() => props.onOpenInMain()}
+                            onOpenLink={(url) => props.onOpenLink?.(url)}
+                          />
+                        </div>
+                        <DockImages images={message.attachments} onOpen={() => props.onOpenInMain()} />
+                      </Show>
                     </BubbleContent>
                   </Bubble>
                 )}
@@ -596,12 +626,19 @@ export function AgentDockChat(props: {
           ref={draftRows.form}
           class="composer agent-dock-composer"
           data-compact=""
-          data-small=""
+          data-small={hasRow() ? undefined : ""}
+          data-has-attachments={hasRow() ? "" : undefined}
           onSubmit={(event: SubmitEvent) => {
             event.preventDefault();
             submit();
           }}
         >
+          <ComposerAttachmentRow
+            attachments={props.rowFiles ?? []}
+            pending={props.pendingImages}
+            removeDisabled={transcribing()}
+            onRemove={(file) => props.onRemoveFile?.(file)}
+          />
           <div class="composer-input-label" ref={draftRows.label}>
             <ComposerEditor
               agentId={undefined}
@@ -614,6 +651,8 @@ export function AgentDockChat(props: {
               dictation={{ text: props.voice?.liveText ?? "", final: transcribing() }}
               onValueChange={(value) => props.onDraftChange(value)}
               onSubmit={submit}
+              attachments={props.files ? [...props.files] : undefined}
+              onPasteFiles={props.onPasteFiles}
             />
           </div>
           <div class="composer-primary-actions">
@@ -637,5 +676,31 @@ export function AgentDockChat(props: {
         </form>
       </div>
     </div>
+  );
+}
+
+/** The pictures of a message, as small thumbnails. A click opens the chat in the main window. */
+function DockImages(props: { images: readonly DraftAttachment[] | undefined; onOpen: () => void }) {
+  const { t } = useText();
+  const shown = () =>
+    (props.images ?? []).filter((image) => image.kind === "image" && image.previewKind === "image" && image.previewUrl);
+  return (
+    <Show when={shown().length > 0}>
+      <div class="agent-dock-images">
+        <For each={shown()}>
+          {(image) => (
+            <Button
+              variant="ghost"
+              type="button"
+              class="agent-dock-image"
+              aria-label={t("chat.image.preview", { name: image.name })}
+              onClick={() => props.onOpen()}
+            >
+              <img src={image.previewUrl ?? ""} alt="" loading="lazy" />
+            </Button>
+          )}
+        </For>
+      </div>
+    </Show>
   );
 }

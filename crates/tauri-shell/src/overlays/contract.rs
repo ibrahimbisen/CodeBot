@@ -13,6 +13,8 @@ pub const DIRECT_MESSAGE_TEXT_LIMIT: usize = 20_000;
 pub const MESSAGE_TEXT_LIMIT: usize = 100_000;
 pub const BROWSER_URL_LIMIT: usize = 8_192;
 pub const AGENTS_LIMIT: usize = 100;
+/// `INPUT_LIMITS.attachments`: the draft attachments of one message.
+pub const DRAFT_IDS_LIMIT: usize = 10;
 pub const PROMPT_QUESTIONS_LIMIT: usize = 32;
 pub const PROMPT_ANSWERS_PER_QUESTION: usize = 32;
 pub const PROMPT_ANSWER_TEXT_LIMIT: usize = 100_000;
@@ -586,6 +588,12 @@ fn dock_action_valid(value: &Value) -> bool {
     // `x === null`: a missing field is `undefined`, not null.
     let present_null = |key: &str| record.get(key).is_some_and(Value::is_null);
     let nullable_id = |key: &str| present_null(key) || id(key);
+    // `attachmentDraftIds` of a message: missing, or a list of identifiers (at most `INPUT_LIMITS.attachments`).
+    let draft_ids = || {
+        record.get("attachmentDraftIds").is_none_or(|ids| {
+            ids.as_array().is_some_and(|ids| ids.len() <= DRAFT_IDS_LIMIT && ids.iter().all(|id| identifier(id).is_some()))
+        })
+    };
     match kind {
         "open-link" => bounded(field("url"), BROWSER_URL_LIMIT).is_some_and(|url| !url.is_empty()),
         "open-settings" | "hide" => true,
@@ -596,7 +604,7 @@ fn dock_action_valid(value: &Value) -> bool {
         "open-agent" => id("agentId") && flag("confirmModel"),
         "open-window" | "new-thread" | "usage-limit-wait" => id("agentId"),
         "open-thread" => id("agentId") && id("threadId") && flag("started"),
-        "start-thread" => id("agentId") && text("text") && id("clientMessageId"),
+        "start-thread" => id("agentId") && text("text") && draft_ids() && id("clientMessageId"),
         "open-browser-takeover" => id("agentId") && id("tabId"),
         "open-channel" => {
             id("channelId")
@@ -626,6 +634,7 @@ fn dock_action_valid(value: &Value) -> bool {
             seat_ref(seat)
                 && record.get("taskId").is_none_or(|task| seat["kind"] == "agent" && identifier(task).is_some())
                 && text("text")
+                && draft_ids()
                 && id("clientMessageId")
         }
         _ => false,

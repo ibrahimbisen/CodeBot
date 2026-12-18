@@ -1,4 +1,9 @@
-import type { ChannelIcon, ChannelMember } from "@codebot/contracts/ipc";
+import {
+  attachmentReferenceIds,
+  removeAttachmentReferences,
+  serializeAttachmentReference,
+} from "@codebot/contracts/attachment-references";
+import type { ChannelIcon, ChannelMember, DraftAttachment } from "@codebot/contracts/ipc";
 import {
   createEffect,
   createMemo,
@@ -39,6 +44,8 @@ import { useText } from "../../text";
 import { prefersReducedMotion } from "../../utils";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import { ChannelAvatar } from "../channels/ChannelAvatar";
+import type { ComposerPendingImage } from "../conversation/ComposerAttachmentRow";
+import type { ComposerPasteResult, ComposerSelection } from "../conversation/ComposerEditor";
 import type { VoicePhase } from "../conversation/VoiceRecordingMorph";
 import { SidebarAgentIndicator, SidebarPinnedAvatar } from "../sidebar/SidebarAgentIndicator";
 import type { SidebarAgentState } from "../sidebar/sidebar-types";
@@ -135,6 +142,31 @@ function seatName(seat: AgentDockSeat): string {
 
 export type AgentDockSendResult = { messageId: string } | { error: string };
 
+export interface AgentDockPastePreview extends ComposerPendingImage {
+  draftKey: string;
+}
+
+/** Pasted and dropped files of a dock chat. The app gives the code of the main chat (limits, upload, errors). */
+export interface AgentDockFiles {
+  paste: (request: {
+    files: ReadonlyArray<File | Promise<File>>;
+    /** The draft text now (read again after the import). */
+    text: () => string;
+    attached: () => readonly DraftAttachment[];
+    selection: ComposerSelection;
+    pastedText?: string | undefined;
+    key: string;
+    setPreviews: (update: (current: readonly AgentDockPastePreview[]) => readonly AgentDockPastePreview[]) => void;
+  }) => Promise<{ result: ComposerPasteResult | undefined; accepted: DraftAttachment[]; error?: string | undefined }>;
+  discard: (attachments: readonly DraftAttachment[]) => void;
+}
+
+/** The pictures first, then the other files that the text does not name (as the composer row of the main chat). */
+function rowFiles(text: string, files: readonly DraftAttachment[]): DraftAttachment[] {
+  const named = attachmentReferenceIds(text);
+  return files.filter((file) => file.kind === "image" || !named.has(file.id));
+}
+
 export interface AgentDockVoiceTarget {
   seatKey: string;
   draft: () => string;
@@ -174,7 +206,9 @@ export interface AgentDockProps {
   onOpenChange?: ((seat: AgentDockSeatRef | null) => void) | undefined;
   onAdd: (seat: AgentDockSeatRef) => void;
   onRemove: (seat: AgentDockSeatRef) => void;
-  onSend: (seat: AgentDockSeatRef, text: string) => Promise<AgentDockSendResult>;
+  onSend: (seat: AgentDockSeatRef, text: string, attachmentDraftIds: string[]) => Promise<AgentDockSendResult>;
+  /** Without it, the chat takes no pasted file. */
+  files?: AgentDockFiles | undefined;
   onOpenInMain: (seat: AgentDockSeatRef) => void;
   onOpenWindow?: ((agentId: string) => void) | undefined;
   onOpenThread?: ((seat: AgentDockSeatRef, id: string) => void) | undefined;
@@ -203,6 +237,7 @@ interface DockState {
   open: string | null;
   shown: string | null;
   drafts: Record<string, string>;
+  files: Record<string, DraftAttachment[]>;
   pending: Record<string, AgentDockPendingMessage[]>;
   errors: Record<string, string | null>;
   sending: Record<string, boolean>;
@@ -289,6 +324,7 @@ export function AgentDock(props: AgentDockProps) {
     open: null,
     shown: null,
     drafts: {},
+    files: {},
     pending: {},
     errors: {},
     sending: {},
@@ -1054,18 +1090,35 @@ export function AgentDock(props: AgentDockProps) {
 
   async function send(id = state.open, draft?: string) {
     if (!id || state.sending[id]) return;
-    const text = (draft ?? state.drafts[id] ?? "").trim();
+    if (pasting[id]) return;
+    const typed = (draft ?? state.drafts[id] ?? "").trim();
+    const files = state.files[id] ?? [];
+    const named = attachmentReferenceIds(typed);
+    // The pictures always go; another file goes when its name is still in the text (as in the main chat).
+    const sent = files.filter((file) => file.kind === "image" || named.has(file.id));
+    const text = typed || sent.map((file) => serializeAttachmentReference(file.name, file.id)).join(" ");
     if (!text) return;
     const key = ++pendingKey;
     const seat = refOfKey(id);
     const after = props.chat(seat).messages.at(-1)?.id ?? null;
+    const sentIds = new Set(sent.map((file) => file.id));
     setState((draft) => {
       draft.drafts[id] = "";
+      const rest = (draft.files[id] ?? []).filter((file) => !sentIds.has(file.id));
+      if (rest.length) draft.files[id] = rest;
+      else delete draft.files[id];
       draft.errors[id] = null;
       draft.sending[id] = true;
-      draft.pending[id] = [...(draft.pending[id] ?? []), { key, text, messageId: null, after }];
+      draft.pending[id] = [
+        ...(draft.pending[id] ?? []),
+        { key, text, messageId: null, after, ...(sent.length ? { attachments: sent } : {}) },
+      ];
     });
-    const result = await props.onSend(seat, text);
+    const result = await props.onSend(
+      seat,
+      text,
+      sent.map((file) => file.id),
+    );
     setState((draft) => {
       draft.sending[id] = false;
       const pending = draft.pending[id] ?? [];
@@ -1073,12 +1126,57 @@ export function AgentDock(props: AgentDockProps) {
       if ("error" in result) {
         if (index >= 0) pending.splice(index, 1);
         draft.errors[id] = result.error;
-        if (!draft.drafts[id]) draft.drafts[id] = text;
+        // The text and the files stay, so the user can send again.
+        if (!draft.drafts[id]) draft.drafts[id] = typed;
+        if (sent.length) draft.files[id] = [...sent, ...(draft.files[id] ?? [])];
         return;
       }
-      const sent = pending[index];
-      if (sent) sent.messageId = result.messageId;
+      const delivered = pending[index];
+      if (delivered) delivered.messageId = result.messageId;
     });
+  }
+
+  const pasting: Record<string, boolean> = {};
+  const [previews, setPreviews] = createSignal<readonly AgentDockPastePreview[]>([]);
+
+  async function pasteFiles(
+    id: string,
+    files: ReadonlyArray<File | Promise<File>>,
+    selection: ComposerSelection,
+    pastedText?: string,
+  ): Promise<ComposerPasteResult | undefined> {
+    const port = props.files;
+    if (!port) return undefined;
+    pasting[id] = true;
+    try {
+      const { result, accepted, error } = await port.paste({
+        files,
+        text: () => state.drafts[id] ?? "",
+        attached: () => state.files[id] ?? [],
+        selection,
+        pastedText,
+        key: id,
+        setPreviews,
+      });
+      setState((draft) => {
+        if (result) draft.drafts[id] = result.value;
+        if (accepted.length) draft.files[id] = [...(draft.files[id] ?? []), ...accepted];
+        draft.errors[id] = error ?? null;
+      });
+      return result;
+    } finally {
+      pasting[id] = false;
+    }
+  }
+
+  function removeFile(id: string, file: DraftAttachment): void {
+    setState((draft) => {
+      const rest = (draft.files[id] ?? []).filter((item) => item.id !== file.id);
+      if (rest.length) draft.files[id] = rest;
+      else delete draft.files[id];
+      draft.drafts[id] = removeReference(draft.drafts[id] ?? "", file.id);
+    });
+    props.files?.discard([file]);
   }
 
   const shownSeat = () => (state.shown ? seatFor(state.shown) : undefined);
@@ -1490,6 +1588,13 @@ export function AgentDock(props: AgentDockProps) {
                       chat={props.chat(refOfKey(id))}
                       draft={state.drafts[id] ?? ""}
                       pending={state.pending[id] ?? []}
+                      files={state.files[id] ?? []}
+                      rowFiles={rowFiles(state.drafts[id] ?? "", state.files[id] ?? [])}
+                      pendingImages={previews().filter((preview) => preview.draftKey === id)}
+                      onPasteFiles={
+                        props.files ? (files, selection, text) => pasteFiles(id, files, selection, text) : undefined
+                      }
+                      onRemoveFile={(file) => removeFile(id, file)}
                       error={state.errors[id] ?? null}
                       sending={state.sending[id] ?? false}
                       focusRequest={state.focus}
@@ -1544,6 +1649,10 @@ export function AgentDock(props: AgentDockProps) {
       </AmbientMotion>
     </div>
   );
+}
+
+function removeReference(text: string, id: string): string {
+  return removeAttachmentReferences(text, id);
 }
 
 function SeatAvatar(props: { seat: AgentDockSeat; agents: readonly ComposerAgent[] }) {

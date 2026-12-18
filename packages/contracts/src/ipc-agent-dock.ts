@@ -267,11 +267,19 @@ export type AgentDockAction =
       seat: AgentDockSeatRef;
       taskId?: string;
       text: string;
+      attachmentDraftIds?: string[];
       clientMessageId: string;
     }
   | { type: "open-thread"; serverId: string; agentId: string; threadId: string; started?: boolean }
   | { type: "new-thread"; serverId: string; agentId: string }
-  | { type: "start-thread"; serverId: string; agentId: string; text: string; clientMessageId: string }
+  | {
+      type: "start-thread";
+      serverId: string;
+      agentId: string;
+      text: string;
+      attachmentDraftIds?: string[];
+      clientMessageId: string;
+    }
   | { type: "open-agent"; serverId: string; agentId: string; confirmModel?: boolean }
   | { type: "open-browser-takeover"; serverId: string; agentId: string; tabId: string }
   | { type: "open-channel"; serverId: string; channelId: string; confirmAgentIds?: string[] }
@@ -377,6 +385,7 @@ export function isAgentDockAction(value: unknown): value is AgentDockAction {
         isIdentifier(value.agentId) &&
         isBoundedString(value.text, INPUT_LIMITS.messageText) &&
         value.text.trim().length > 0 &&
+        isDraftIds(value.attachmentDraftIds) &&
         isIdentifier(value.clientMessageId)
       );
     case "open-browser-takeover":
@@ -421,11 +430,16 @@ export function isAgentDockAction(value: unknown): value is AgentDockAction {
         (value.taskId === undefined || (value.seat.kind === "agent" && isIdentifier(value.taskId))) &&
         isBoundedString(value.text, INPUT_LIMITS.messageText) &&
         value.text.trim().length > 0 &&
+        isDraftIds(value.attachmentDraftIds) &&
         isIdentifier(value.clientMessageId)
       );
     default:
       return false;
   }
+}
+
+function isDraftIds(value: unknown): boolean {
+  return value === undefined || isList(value, INPUT_LIMITS.attachments, isIdentifier);
 }
 
 export function isAgentDockInteractive(value: unknown): value is SetAgentDockInteractiveInput {

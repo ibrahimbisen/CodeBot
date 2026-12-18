@@ -1,3 +1,4 @@
+import type { DraftAttachment } from "@codebot/contracts/ipc";
 import type { AgentMessage } from "../../data";
 
 export interface AgentDockPendingMessage {
@@ -5,6 +6,7 @@ export interface AgentDockPendingMessage {
   text: string;
   messageId: string | null;
   after: string | null;
+  attachments?: readonly DraftAttachment[];
 }
 
 export function isOwnDockMessage(message: AgentMessage): boolean {
