@@ -209,3 +209,109 @@ async fn typing_ends_with_the_message_and_only_a_person_can_type() {
     assert!(!people::is_typing(&host, "c1", "pat"));
     assert!(people::set_typing(&host, "c1", "owner", true).is_err());
 }
+
+// ---- review points 1 to 4 ----
+
+use codebot_agent_host::identity;
+
+fn ids(list: &[&str]) -> Vec<String> {
+    list.iter().map(|id| id.to_string()).collect()
+}
+
+fn channel_of(people: &[&str]) -> Value {
+    json!({ "id": "c1", "people": people.iter().map(|id| json!({ "memberId": id, "since": 0 })).collect::<Vec<_>>() })
+}
+
+#[test]
+fn point1_the_owner_is_found_by_any_of_their_ids_and_only_when_a_chat_names_one() {
+    use people::{Access, access_any, resolve};
+    let owner = ids(&["owner-member", "local-user:acct", "local"]);
+    // The chat names the owner's member id (the phone, a second computer, the team API).
+    assert_eq!(resolve(&channel_of(&["owner-member", "sam"]), &owner), "owner-member");
+    assert_eq!(access_any(&channel_of(&["owner-member"]), &owner), Access::Since(0));
+    // The chat was made before the team existed: it names `local`.
+    assert_eq!(resolve(&channel_of(&["local", "sam"]), &owner), "local");
+    assert_eq!(access_any(&channel_of(&["local"]), &owner), Access::Since(0));
+    // The chat names an account id.
+    assert_eq!(access_any(&channel_of(&["local-user:acct"]), &owner), Access::Since(0));
+    // A chat without the owner stays closed for the owner.
+    assert_eq!(access_any(&channel_of(&["sam", "pat"]), &owner), Access::Denied);
+    // A signed-in member who is not the owner has one id only: the owner's chat names no id of them.
+    assert_eq!(access_any(&channel_of(&["owner-member", "local"]), &ids(&["member-7"])), Access::Denied);
+    // A channel without people is open, with the first id.
+    assert_eq!(access_any(&json!({ "id": "c2" }), &owner), Access::Everyone);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn point1_a_local_server_without_account_is_local_and_reads_its_own_chat_only() {
+    let (_folder, host, _log) = new_host().await;
+    let ids = identity::local_person_ids(&host).await.unwrap();
+    assert_eq!(ids, ["local"], "no account, no team: the person is `local`");
+    let actor = identity::chat_actor(&host, None, true).await.unwrap();
+    assert_eq!(actor["id"], "local");
+    let draft = json!([{ "memberId": "local", "since": "start" }, { "memberId": "sam", "since": "start" }]);
+    apply(&host, save("s1", Some(draft), false), actor.clone(), vec![]).await.unwrap();
+    apply(&host, send("a", "hello"), actor, vec![]).await.unwrap();
+    let again = identity::chat_actor(&host, Some("c1"), false).await.unwrap();
+    assert_eq!(texts(&page_as(&host, "c1", None, Some(again["id"].as_str().unwrap())).unwrap()), ["hello"]);
+    assert!(store(&host).list_for(&identity::reader_ids(&host).await.unwrap(), true).unwrap().iter().any(|c| c["id"] == "c1"));
+    // A chat of sam and pat is not the local person's.
+    let others = json!([{ "memberId": "sam", "since": "start" }, { "memberId": "pat", "since": "start" }]);
+    let mut command = save("s2", Some(others), false);
+    command["channelId"] = json!("c9");
+    apply(&host, command, person("sam"), vec![]).await.unwrap();
+    assert!(store(&host).list_for(&identity::reader_ids(&host).await.unwrap(), true).unwrap().iter().all(|c| c["id"] != "c9"));
+    let actor = identity::chat_actor(&host, Some("c9"), false).await.unwrap();
+    assert!(page_as(&host, "c9", None, Some(actor["id"].as_str().unwrap())).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn point2_the_threads_of_a_chat_of_other_people_are_hidden_from_the_notices_and_the_snapshot() {
+    let (_folder, host, _log) = new_host().await;
+    // A chat of sam and pat, and a chat of the local person, each with a thread of an agent.
+    let others = json!([{ "memberId": "sam", "since": "start" }, { "memberId": "pat", "since": "start" }]);
+    apply(&host, save("s1", Some(others), false), person("sam"), vec![]).await.unwrap();
+    let mut mine = save("s2", Some(json!([{ "memberId": "local", "since": "start" }])), false);
+    mine["channelId"] = json!("c2");
+    apply(&host, mine, json!({ "kind": "member", "id": "local", "name": "You" }), vec![]).await.unwrap();
+    let (other_thread, my_thread) = host
+        .run(|host| async move {
+            let channels = store(&host);
+            (channels.context("c1", "a1").unwrap().thread_id, channels.context("c2", "a1").unwrap().thread_id)
+        })
+        .await
+        .unwrap();
+    assert!(people::hidden_from_local(&host, &other_thread).await);
+    assert!(!people::hidden_from_local(&host, &my_thread).await);
+    assert!(!people::hidden_from_local(&host, "no-such-thread").await);
+    // The runtime snapshot (phone, Live Activity) leaves out the entries of a chat of people.
+    let mut snapshot = serde_json::Map::new();
+    snapshot.insert(
+        "pendingPrompts".into(),
+        json!([{ "requestId": "r1", "threadId": other_thread, "questions": ["secret?"] }, { "requestId": "r2", "threadId": "plain" }]),
+    );
+    snapshot.insert("pendingApprovals".into(), json!([{ "requestId": "r3", "threadId": other_thread }]));
+    let host2 = Arc::clone(&host);
+    host.run(move |_| async move { codebot_agent_host::status::hide_people_chats(&host2, &mut snapshot) ; assert_eq!(snapshot["pendingPrompts"], json!([{ "requestId": "r2", "threadId": "plain" }])); assert_eq!(snapshot["pendingApprovals"], json!([])); }).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn point3_an_agent_tool_cannot_use_a_chat_of_people() {
+    let (_folder, host, _log) = new_host().await;
+    chat(&host).await;
+    // `send_to_channel` (the handoff) answers as for a channel that does not exist.
+    let input = json!({ "operationId": "h1", "channelId": "c1", "text": "hi", "recipientAgentIds": [], "senderAgentId": "a1" });
+    assert!(codebot_agent_host::tools::channel_agent::handoff(&host, &input).await.is_err());
+    // A command of an agent actor does not change who may read: the agents of the chat stay internal actors.
+    assert!(people::is_internal_actor("agent:a1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn point4_set_people_refuses_a_member_that_the_server_does_not_have() {
+    let (_folder, host, _log) = new_host().await;
+    let unknown = json!([{ "memberId": "ghost", "since": "start" }]);
+    let error = identity::require_known_people(&host, &unknown).await.unwrap_err();
+    assert!(error.message.contains("error.chat.unknownPerson") || error.message.contains("member of this server"), "{}", error.message);
+    // The person at this app is known, also with no account.
+    assert!(identity::require_known_people(&host, &json!([{ "memberId": "local", "since": "start" }])).await.is_ok());
+}

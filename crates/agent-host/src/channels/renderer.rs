@@ -108,7 +108,7 @@ pub fn parse_set_channel_image(value: &Value) -> AgentResult<(String, Option<cra
 
 /// The person at this app may read the channel (a chat of people is theirs only when they are in it).
 async fn require_local_reader(host: &Arc<AgentHost>, channel_id: &str) -> AgentResult<()> {
-    let person = crate::identity::channel_actor(host).await?;
+    let person = crate::identity::chat_actor(host, Some(channel_id), false).await?;
     let (id, member) = (channel_id.to_string(), person["id"].as_str().unwrap_or_default().to_string());
     host.run(move |host| async move {
         if crate::channels::people::may_read(&host, &id, &member)? { Ok(()) } else { Err(AgentError::text("error.backend.channelNotFound")) }
@@ -134,7 +134,8 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         async move {
             host.remember(&call);
             let (channel_id, revision, people, talk) = parse_set_channel_people(&scoped_payload(&call.params)?)?;
-            let person = crate::identity::channel_actor(&host).await?;
+            crate::identity::require_known_people(&host, &people).await?;
+            let person = crate::identity::chat_actor(&host, Some(&channel_id), true).await?;
             Ok(host
                 .run(move |host| async move { crate::channels::people::set_people(&host, person, &channel_id, revision, people, talk).await })
                 .await??)
@@ -146,7 +147,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         async move {
             host.remember(&call);
             let (channel_id, typing) = parse_channel_typing(&scoped_payload(&call.params)?)?;
-            let person = crate::identity::channel_actor(&host).await?;
+            let person = crate::identity::chat_actor(&host, Some(&channel_id), false).await?;
             let member = person["id"].as_str().unwrap_or_default().to_string();
             host.run(move |host| async move { crate::channels::people::set_typing(&host, &channel_id, &member, typing) }).await??;
             Ok(Value::Null)
@@ -161,7 +162,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             let channel_id = parse_channel_id(&scoped_payload(&call.params)?)?;
             require_local_reader(&host, &channel_id).await?;
             host.run(move |host| async move {
-                let person = crate::identity::channel_actor(&host).await?;
+                let person = crate::identity::chat_actor(&host, Some(&channel_id), false).await?;
                 history::clear_channel_context(&host, &channel_id, person).await
             })
             .await??;
@@ -175,11 +176,9 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         let host = Arc::clone(&list_host);
         async move {
             host.remember(&call);
+            let ids = crate::identity::reader_ids(&host).await?;
             let summaries = host
-                .run(move |host| async move {
-                    let person = crate::identity::channel_actor(&host).await?;
-                    super::store::store(&host).list(person["id"].as_str().unwrap_or_default(), true)
-                })
+                .run(move |host| async move { super::store::store(&host).list_for(&ids, true) })
                 .await??;
             Ok(Value::Array(summaries))
         }
@@ -194,11 +193,14 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             if input["type"] == "read" {
                 host.close_chat_notifications(crate::host::LOCAL_SERVER_ID, &crate::host::NotificationChat::Channel(input["channelId"].as_str().unwrap_or_default().to_string()));
             }
+            if input["type"] == "save" {
+                if let Some(people) = input["draft"].get("people") {
+                    crate::identity::require_known_people(&host, people).await?;
+                }
+            }
+            let person = crate::identity::chat_actor(&host, input["channelId"].as_str(), input["type"] == "save" && input["draft"].get("people").is_some()).await?;
             let channel = host
-                .run(move |host| async move {
-                    let person = crate::identity::channel_actor(&host).await?;
-                    super::apply::command(&host, input, person).await
-                })
+                .run(move |host| async move { super::apply::command(&host, input, person).await })
                 .await??;
             Ok(channel)
         }
@@ -244,7 +246,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             host.remember(&call);
             let payload = scoped_payload(&call.params)?;
             let input = parse_channel_read(&payload)?;
-            let person = crate::identity::channel_actor(&host).await?;
+            let person = crate::identity::chat_actor(&host, Some(&input.channel_id), false).await?;
             let viewer = person["id"].as_str().unwrap_or_default().to_string();
             let page = host
                 .run(move |host| async move { service::page_as(&host, &input.channel_id, input.before_sequence, Some(&viewer)) })

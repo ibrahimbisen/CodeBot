@@ -40,7 +40,14 @@ fn preview(entry: &Value) -> String {
 impl ChannelStore<'_> {
     /// `list(memberId, signedOutMessagesAreTheirs)`.
     pub fn list(&self, member_id: &str, signed_out_are_theirs: bool) -> AgentResult<Vec<Value>> {
-        let excluded = if signed_out_are_theirs { SIGNED_OUT_CHANNEL_MEMBER_ID } else { member_id };
+        self.list_for(&[member_id.to_string()], signed_out_are_theirs)
+    }
+
+    /// `list` for a person who has more than one id (the owner of this app: see `identity::local_person_ids`). The first
+    /// id is the reader of the channels that have no people; a chat of people uses the id that it names.
+    pub fn list_for(&self, ids: &[String], signed_out_are_theirs: bool) -> AgentResult<Vec<Value>> {
+        let default_id = ids.first().cloned().unwrap_or_default();
+        let excluded = if signed_out_are_theirs { SIGNED_OUT_CHANNEL_MEMBER_ID } else { default_id.as_str() };
         let rows = self.all_rows("chSummaryRows", vec![])?;
         let mut threads: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
         for row in self.all_rows("chThreads", vec![])? {
@@ -53,6 +60,8 @@ impl ChannelStore<'_> {
             let parsed: Value = serde_json::from_str(raw).map_err(|error| failure(error.to_string()))?;
             let channel = decode_channel(&parsed).map_err(failure)?;
             // A chat of people is listed only for its people (the owner and the admins included), from `since` on.
+            let member_id = super::people::resolve(&channel, ids);
+            let member_id = if super::people::people(&channel).is_empty() { default_id.as_str() } else { member_id.as_str() };
             let since = match super::people::access(&channel, member_id) {
                 super::people::Access::Denied => continue,
                 super::people::Access::Everyone => 0,

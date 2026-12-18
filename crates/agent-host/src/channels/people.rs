@@ -87,6 +87,39 @@ pub fn access(channel: &Value, member_id: &str) -> Access {
     }
 }
 
+/// The id of the person at this app in the chat: the first of `ids` that the chat names, else the first of `ids`
+/// (the id that the app would use for a new chat). `ids` come from `identity::local_person_ids`.
+pub fn resolve(channel: &Value, ids: &[String]) -> String {
+    let list = people(channel);
+    ids.iter()
+        .find(|id| list.iter().any(|person| person["memberId"].as_str() == Some(id.as_str())))
+        .or_else(|| ids.first())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The thread belongs to a chat of people that the person at this app is not in (no notice, no text for them).
+/// When the ids of the person are not known, the chat stays hidden.
+pub async fn hidden_from_local(host: &Arc<AgentHost>, thread_id: &str) -> bool {
+    let store = store(host);
+    let Some(channel) = store.channel_for_thread(thread_id).ok().flatten().and_then(|id| store.channel(&id).ok()) else {
+        return false;
+    };
+    if people(&channel).is_empty() {
+        return false;
+    }
+    match crate::identity::local_person_ids(host).await {
+        Ok(ids) => access_any(&channel, &ids) == Access::Denied,
+        Err(_) => true,
+    }
+}
+
+/// What a person with several ids may read: the best access of any of their ids.
+pub fn access_any(channel: &Value, ids: &[String]) -> Access {
+    let id = resolve(channel, ids);
+    access(channel, &id)
+}
+
 /// The first sequence that `member_id` may read, or `error.backend.channelNotFound` (a chat that is not theirs does not
 /// exist for them).
 pub fn require_reader(channel: &Value, member_id: &str) -> AgentResult<i64> {

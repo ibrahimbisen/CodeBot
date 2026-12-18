@@ -135,7 +135,7 @@ pub async fn handoff(host: &Arc<AgentHost>, input: &Value) -> Result<Value, Agen
     }
     let actor = agent_actor(host, s(input, "senderAgentId"));
     let channel_id = s(input, "channelId").to_string();
-    if !store(host).exists(&channel_id)? {
+    if !store(host).exists(&channel_id)? || !crate::channels::people::people(&store(host).channel(&channel_id)?).is_empty() {
         return Err(AgentError::new(UNKNOWN_CHANNEL));
     }
     serialize(host, &channel_id, move |host| async move {
@@ -349,7 +349,9 @@ pub async fn handle(env: &HostEnv, params: &Value, sender: &str, task_channel_id
     }
     let image = picture(args.get("imagePath"))?;
     let channels = store(host);
-    if !channels.exists(&channel_id).map_err(agent_failed)? {
+    if !channels.exists(&channel_id).map_err(agent_failed)?
+        || !crate::channels::people::people(&channels.channel(&channel_id).map_err(agent_failed)?).is_empty()
+    {
         return Err(failed(UNKNOWN_CHANNEL));
     }
     let actor = agent_actor(host, sender);

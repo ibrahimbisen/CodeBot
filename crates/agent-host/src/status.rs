@@ -214,7 +214,30 @@ pub fn runtime_snapshot(host: &Arc<AgentHost>) -> AgentResult<Value> {
         })
         .collect();
     snapshot.insert("threadContextStates".into(), Value::Array(host.compaction().thread_snapshot(host, &open_threads)));
+    hide_people_chats(host, &mut snapshot);
     Ok(fit_runtime_snapshot(Value::Object(snapshot)))
+}
+
+/// The snapshot goes to every member who sees the agent (the phone, the Live Activity). An entry of a thread of a chat
+/// of people (a question, an approval, a background job) would show the chat to somebody who is not in it, so the
+/// snapshot leaves it out. The people of the chat see it in the chat.
+pub fn hide_people_chats(host: &Arc<AgentHost>, snapshot: &mut Map<String, Value>) {
+    let channels = crate::channels::store::store(host);
+    let mut cache: HashMap<String, bool> = HashMap::new();
+    for list in snapshot.values_mut().filter_map(Value::as_array_mut) {
+        list.retain(|item| {
+            let Some(thread) = item.get("threadId").and_then(Value::as_str) else { return true };
+            let private = *cache.entry(thread.to_string()).or_insert_with(|| {
+                channels
+                    .channel_for_thread(thread)
+                    .ok()
+                    .flatten()
+                    .and_then(|id| channels.channel(&id).ok())
+                    .is_some_and(|channel| !crate::channels::people::people(&channel).is_empty())
+            });
+            !private
+        });
+    }
 }
 
 /// `#emitRuntimeSnapshot()`: `{ type: "runtime-snapshot", snapshot }`. A failed read is logged (TS throws from the
