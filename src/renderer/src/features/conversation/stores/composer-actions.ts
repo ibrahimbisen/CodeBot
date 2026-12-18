@@ -23,6 +23,7 @@ import {
   expandComposerMentions,
 } from "@codebot/ui/features/conversation/ComposerEditor";
 import { currentText } from "@codebot/ui/text";
+import { flush } from "solid-js";
 import { playActionSound } from "../../../action-sounds";
 import { claimDictatedSend, forgetDictatedMessage } from "../../speech/speech-replies";
 import { rememberAttachmentKinds } from "../attachment-analytics";
@@ -835,6 +836,8 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     deps.clearConversationError(target);
     queueSend(target, draft, text, voice, steer);
     deps.clearSubmittedDraft(target, submittedSnapshot ?? draft);
+    // A second press in this tick (Enter and the button) must read the cleared draft, not the sent one.
+    flush();
     return true;
   }
 

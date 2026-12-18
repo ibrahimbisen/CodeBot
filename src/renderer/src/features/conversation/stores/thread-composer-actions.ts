@@ -229,10 +229,28 @@ export function createThreadComposerActions(deps: ThreadComposerActionsDeps) {
     if (key) updateDraft(key, (current) => ({ ...current, replyToMessageId }));
   }
 
+  // A draft key that is sending now. A second press in the same tick reads the same draft, so it must wait.
+  const sending = new Set<string>();
+
   async function send(
     threads: Pick<ConversationThreads, "onSend">,
     typed: string,
     key = openDraftKey(),
+  ): Promise<boolean> {
+    if (key === undefined) return sendDraft(threads, typed, key);
+    if (sending.has(key)) return false;
+    sending.add(key);
+    try {
+      return await sendDraft(threads, typed, key);
+    } finally {
+      sending.delete(key);
+    }
+  }
+
+  async function sendDraft(
+    threads: Pick<ConversationThreads, "onSend">,
+    typed: string,
+    key: string | undefined,
   ): Promise<boolean> {
     const target = currentConversationTarget(deps.props);
     await importsEnded(key);

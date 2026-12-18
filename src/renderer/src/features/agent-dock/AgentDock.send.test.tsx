@@ -206,4 +206,47 @@ describe("dock chat send with a pasted picture", () => {
     await tick();
     expect(onSend.mock.calls[1]?.[1]).toEqual([]);
   });
+  it("keeps the text that the user typed while a send runs, after the text of the failed message", async () => {
+    let fail: (() => void) | undefined;
+    const onSend = vi.fn(
+      () =>
+        new Promise<AgentDockSendResult>((resolve) => {
+          fail = () => resolve({ error: "Network down" });
+        }),
+    );
+    const dock = await mount({ onSend });
+    await typeText(dock.editor, "first");
+    dock.send().click();
+    await tick();
+    await typeText(dock.editor, "second");
+    fail?.();
+    await tick();
+    await tick();
+    expect(dock.editor.textContent).toContain("first");
+    expect(dock.editor.textContent).toContain("second");
+  });
+
+  it("does not send a picture again that an earlier send used, when a late paste brings it back", async () => {
+    const onSend = vi.fn<(text: string, ids: string[]) => Promise<AgentDockSendResult>>().mockResolvedValue({
+      messageId: "m1",
+    });
+    const dock = await mount({ onSend });
+    dock.pastePicture();
+    await tick();
+    await tick();
+    await typeText(dock.editor, "one");
+    dock.send().click();
+    await tick();
+    await tick();
+    dock.pastePicture();
+    await tick();
+    await tick();
+    await typeText(dock.editor, "two");
+    dock.send().click();
+    await tick();
+    await tick();
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend.mock.calls[1]?.[1]).toEqual([]);
+    expect(dock.removeButtons()).toBe(0);
+  });
 });
