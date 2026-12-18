@@ -14,6 +14,7 @@ import { actionToast } from "../../action-toast";
 import { desktopAnalytics } from "../../analytics";
 import { isQuietSteerRefusal } from "../../quiet-steer-refusal";
 import { createScopeGuard } from "../../scope-lifetime";
+import { scopedAgent } from "../conversation/project-scope";
 import type { AgentTasksPort } from "./agent-tasks-port";
 
 export type AgentTaskEvent = Extract<
@@ -270,7 +271,7 @@ export function createAgentTasks(options: AgentTasksOptions) {
       )
       .catch((error) => {
         settle((pages) => ({ ...pages, loading: false }));
-        if (!scopeIsCurrent() || archivedRequests.get(agentId) !== request) return;
+        if (!scopeIsCurrent() || archivedRequests.get(agentId) !== request || scopedAgent(agentId)) return;
         const { t, errorMessage } = currentText();
         actionToast.error(errorMessage(error, t("conversation.threads.error.load")));
       });
@@ -510,6 +511,7 @@ export function createAgentTasks(options: AgentTasksOptions) {
       })
       .catch((error) => {
         if (!scopeIsCurrent() || listRequests.get(agentId) !== request || agentId !== activeAgentId()) return false;
+        if (scopedAgent(agentId)) return false;
         const { t, errorMessage } = currentText();
         actionToast.error(errorMessage(error, t("conversation.threads.error.load")));
         return false;

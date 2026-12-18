@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -25,6 +25,10 @@ import { type Browser, chromium, type Page } from "playwright-core";
  * test browser. Three data folders, all new and temporary: the owner computer (own server), the server of the joined
  * case, and the computer of a person who joined that server. No sign-in, no account, no network: the core gets a dead
  * proxy for everything but localhost. The installed CodeBot app and its data folder are never touched.
+ *
+ * Run: `bun run test:project-sharing-ui` (builds the test core and the page first; `--no-build` skips that,
+ * `--only=own` or `--only=joined` runs one case). Screenshots go to `PROJECT_SHARING_UI_SCREENS`.
+ * `PROJECT_SHARING_UI_TRACE=1` prints the refused calls of the page.
  */
 
 const REPO = resolve(import.meta.dirname, "..");
@@ -35,6 +39,7 @@ const CORE_BIN = join(TARGET, "debug/examples/ui_e2e_core");
 const WAIT_MS = 30_000;
 const CALL_MS = 90_000;
 const text = translateFor("en");
+const skipBuild = process.argv.includes("--no-build");
 const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice("--only=".length);
 
 type Json = ReturnType<typeof JSON.parse>;
@@ -342,7 +347,8 @@ async function openScreen(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof CoreError && error.code === -32601) return JSON.stringify({ ok: null });
-      return JSON.stringify({ err: message });
+      if (process.env.PROJECT_SHARING_UI_TRACE) say(`refused ${channel}: ${message}`);
+      return JSON.stringify({ err: process.env.PROJECT_SHARING_UI_TRACE ? `${message} [${channel}]` : message });
     }
   });
   await page.addInitScript(INIT_SCRIPT);
@@ -646,7 +652,18 @@ async function joinedCase(browser: Browser, port: number, startCore: (name: stri
   }
 }
 
+function build(): void {
+  const options = {
+    cwd: REPO,
+    stdio: ["ignore", process.stderr, process.stderr],
+    env: { ...process.env, CARGO_TARGET_DIR: TARGET },
+  } satisfies Parameters<typeof execFileSync>[2];
+  execFileSync("cargo", ["build", "-p", "codebot-core", "--example", "ui_e2e_core", "-j", "6"], options);
+  execFileSync("bun", ["x", "vite", "build", "--config", "crates/tauri-shell/web/vite.config.ts"], options);
+}
+
 async function main(): Promise<void> {
+  if (!skipBuild) build();
   const root = mkdtempSync(join(tmpdir(), "codebot-sharing-ui-"));
   const cores: Core[] = [];
   const startCore = (name: string) => {
