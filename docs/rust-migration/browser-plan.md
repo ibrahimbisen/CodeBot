@@ -1,6 +1,6 @@
 # Browser port plan (S3, decision D1 = GO)
 
-Crate: `crates/browser` (lib `codebot_browser`, bin `codebot-browser-host`). Reference: `crates/browser-spike` (kept).
+Crate: `crates/browser` (lib `codebot_browser`, bin `codebot-browser-host`). Reference: `crates/browser-spike` (removed, in git history).
 Adapter: `src/main/rust-bridge/browser.ts` (flag `CODEBOT_RUST_BROWSER`, off). Chrome for Testing 158.0.8127.107 and profiles live outside the repo in `/Users/ibrahimbisen/CodeBot/browser-spike/`.
 
 The TS browser runs inside Electron (`WebContentsView` + `webContents.debugger`). The Rust browser is a separate Chromium process driven over CDP, shown in the app as a screencast pane. So the CDP logic ports almost 1:1, and the Electron-only parts (view bounds, dock overlay, PiP) change shape: they become pane code in the UI, not Rust.

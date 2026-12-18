@@ -53,8 +53,7 @@
       "!crates/team/data",
       "!!crates/**/tests",
       "!!crates/**/fixtures",
-      "!!crates/**/golden",
-      "!!crates/browser-spike"
+      "!!crates/**/golden"
     ]
   },
   "formatter": {
