@@ -7,6 +7,7 @@ import type { ComposerAgent, ComposerBrowserTab, ComposerMcpServer, ComposerSkil
 import { currentText } from "../../text";
 import { appendAttachmentReferenceVisual } from "./AttachmentReference";
 import { loadAttachmentImage } from "./attachment-image-load";
+import { thumbnailJob } from "./attachment-thumbnails";
 import { tabTitle } from "./composer-picker";
 
 export const MENTION_PATTERN = /@\[([^\]]+)]\(([^)]+)\)/g;
@@ -54,11 +55,16 @@ export function createAttachmentToken(attachment: DraftAttachment, actions: Atta
     preview.draggable = false;
     token.append(preview);
     // Hidden until loaded and tried again on a failed load; a picture that never loads shows the file sign instead.
-    loadAttachmentImage(preview, attachment.previewUrl, () => {
+    const failed = () => {
       appendAttachmentReferenceVisual(token, attachment.name);
       const visual = token.lastElementChild;
       if (visual) preview.replaceWith(visual);
-    });
+    };
+    // A pasted picture shows its thumbnail, not the full picture, in this 16 px chip.
+    const job = thumbnailJob(attachment.id);
+    const previewUrl = attachment.previewUrl;
+    if (job) void job.then((url) => loadAttachmentImage(preview, url ?? previewUrl, failed));
+    else loadAttachmentImage(preview, previewUrl, failed);
   } else appendAttachmentReferenceVisual(token, attachment.name);
   const name = document.createElement("span");
   name.className = "inline-file-reference-name";

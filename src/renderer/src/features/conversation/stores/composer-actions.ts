@@ -16,6 +16,7 @@ import {
 import { TEAM_MESSAGE_CLIENT_ID_CAPABILITY } from "@codebot/contracts/team-protocol/current";
 import { isQueueEditRejected, TEAM_QUEUE_EDIT_CAPABILITY } from "@codebot/contracts/team-protocol/queue-edit-v1";
 import type { QuestionPromptComposerAnswer } from "@codebot/ui/components/QuestionPromptBubble";
+import { registerThumbnails, thumbnailOf } from "@codebot/ui/features/conversation/attachment-thumbnails";
 import {
   type ComposerPasteResult,
   type ComposerSelection,
@@ -64,14 +65,8 @@ const PASTE_PREVIEW_DELAY_MS = 150;
 async function readPastePreviews(files: readonly File[], draftKey: string): Promise<PastePreview[]> {
   const previews = await Promise.all(
     files.map(async (file) => {
-      const type = rasterImageMimeType(file.name);
-      if (!type) return null;
-      const url = await new Promise<string | null>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-        reader.onerror = () => resolve(null);
-        reader.readAsDataURL(new Blob([file], { type }));
-      });
+      if (!rasterImageMimeType(file.name)) return null;
+      const url = await thumbnailOf(file);
       return url ? { id: crypto.randomUUID(), draftKey, name: file.name, url } : null;
     }),
   );
@@ -196,6 +191,12 @@ export async function importPastedFiles(
     const file = originals[index];
     if (file) rememberComposerFile(attachment, file);
   });
+  registerThumbnails(
+    imported.flatMap((attachment, index) => {
+      const file = originals[index];
+      return file && attachment.kind === "image" ? [[attachment.id, file] as const] : [];
+    }),
+  );
   return imported;
 }
 
