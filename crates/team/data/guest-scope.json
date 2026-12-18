@@ -1,0 +1,561 @@
+{
+  "version": 1,
+  "rules": {
+    "ownProfile": "The guest acts on the guest own member and own session only.",
+    "project": "The request names a project. The project must be in a project grant of the guest. Plan 019 then decides the chat scope.",
+    "agent": "The agent in the request must be in a project that the guest has. Plan 019 then decides the level and the chat scope. An agent outside the granted projects gets 404.",
+    "chat": "The channel in the request must be in a chat grant of the guest, or in the project chat of a granted project.",
+    "attachment": "The attachment must belong to a chat that the guest may read. An attachment with no known chat gets 404.",
+    "pushRegistration": "The guest registers or removes the push token of the guest own device only.",
+    "people": "The answer has only the people of the chats and projects that the guest has.",
+    "serverName": "The event has the server name and logo version only.",
+    "events": "The guest opens the event stream. The event rows decide each event."
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/me",
+      "rule": "ownProfile",
+      "enforce": "own"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/logout",
+      "rule": "ownProfile",
+      "enforce": "own"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/list",
+      "rule": "project",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/get",
+      "rule": "project",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/activity",
+      "rule": "project",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/chats/list",
+      "rule": "project",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/chats/get",
+      "rule": "project",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/chats/search",
+      "rule": "project",
+      "enforce": "grantAndFilter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/chats/start",
+      "rule": "project",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/chats/archive",
+      "rule": "project",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/chats/pin",
+      "rule": "project",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/chats/runtime",
+      "rule": "project",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/sharing/leave",
+      "rule": "project",
+      "enforce": "grant"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/:agent/avatar",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/:agent/conversation",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/:agent/conversation-page",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/conversation/read",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/conversation/unread",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/messages",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/interrupt",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/:agent/queue",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/queue/cancel",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/queue/edit",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/queue/steer",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/queue/update",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/:agent/queue/reorder",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agents/turn-step-details",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/conversation-reads",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-tasks/list",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-threads/reads",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-threads/list-archived",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-thread-queue/list",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-thread-requests/list",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-tasks/read",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-tasks/send",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-tasks/stop",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-tasks/close",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-tasks/reopen",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-threads/read",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-threads/read-older",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-threads/rename",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-threads/send-reply",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-threads/send-with-files",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-tasks/start",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-threads/start-with-files",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/agent-prompts/list",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/conversations/unread-from",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/message-pins/list",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/message-pins/read-thread",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/message-pins/set",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/messages/search",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/messages/search-threads",
+      "rule": "agent",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/side-questions/ask",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/attachments/:id",
+      "rule": "attachment",
+      "enforce": "grant"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/attachments/:id/preview",
+      "rule": "attachment",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/prompts/respond",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/channels",
+      "rule": "chat",
+      "enforce": "filter"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/channels/read",
+      "rule": "chat",
+      "enforce": "grant"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/channels/commands",
+      "rule": "chat",
+      "enforce": "grant",
+      "bodyField": "type",
+      "allow": ["send", "read"]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/push-notifications/registration",
+      "rule": "pushRegistration",
+      "enforce": "own"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/push-notifications/registration/remove",
+      "rule": "pushRegistration",
+      "enforce": "own"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/push-notifications/android-registration",
+      "rule": "pushRegistration",
+      "enforce": "own"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/push-notifications/android-registration/remove",
+      "rule": "pushRegistration",
+      "enforce": "own"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/team/people",
+      "rule": "people",
+      "enforce": "filter",
+      "planned": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/channels/typing",
+      "rule": "chat",
+      "enforce": "grant",
+      "planned": true
+    }
+  ],
+  "events": [
+    {
+      "type": "conversation",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "conversation-page",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "conversation-delta",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "turn-progress",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "turn-started",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "turn-completed",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "prompt",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "approval",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "subagent-failed",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "agent-task-conversation",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "agent-task-conversation-delta",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "thread-turn-completed",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "conversation-invalidated",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "queue-changed",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "queue-invalidated",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "agent-tasks-changed",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "agent-input-resolved",
+      "rule": "agent",
+      "enforce": "grant"
+    },
+    {
+      "type": "runtime-snapshot",
+      "rule": "agent",
+      "enforce": "grantAndFilter"
+    },
+    {
+      "type": "agents-changed",
+      "rule": "agent",
+      "enforce": "grantAndFilter"
+    },
+    {
+      "type": "projects-changed",
+      "rule": "project",
+      "enforce": "filter"
+    },
+    {
+      "type": "project-chats-changed",
+      "rule": "project",
+      "enforce": "filter"
+    },
+    {
+      "type": "project-activity-changed",
+      "rule": "project",
+      "enforce": "filter"
+    },
+    {
+      "type": "project-sharing-changed",
+      "rule": "project",
+      "enforce": "filter"
+    },
+    {
+      "type": "channels-changed",
+      "rule": "chat",
+      "enforce": "grant"
+    },
+    {
+      "type": "team-identity",
+      "rule": "serverName",
+      "enforce": "own"
+    },
+    {
+      "type": "channel-typing",
+      "rule": "chat",
+      "enforce": "grant",
+      "planned": true
+    },
+    {
+      "type": "channel-people-changed",
+      "rule": "chat",
+      "enforce": "grant",
+      "planned": true
+    }
+  ],
+  "upgrades": [
+    {
+      "path": "/v1/events",
+      "rule": "events"
+    }
+  ]
+}

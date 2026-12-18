@@ -85,7 +85,7 @@ One function in each host, `guestScope(member)`, answers `none` (not a guest) or
 | Point | TS host | Rust host |
 |---|---|---|
 | HTTP route | the block after `#requestContext` in `src/main/team-api-server.ts` | `route()` in `crates/host/src/api_routes/mod.rs`, before `require_visible_target` |
-| WebSocket upgrade | `server.on("upgrade")` in `team-api-server.ts` (note: `remoteScreen` and `browserView` upgrades run **before** the token check, so the guest gate must be in those handlers too) | `crates/host/src/remote_screen*`, `browser_view.rs` |
+| WebSocket upgrade | `server.on("upgrade")` in `team-api-server.ts` (note: the `remoteScreen` and `browserView` upgrades run **before** the token check. WO-B0 proved (V) that they do not open to a person with no sign-in or to a guest who has no session of their own: they check a session secret. The guest gate still goes in those handlers as a second lock; the first lock is to close the routes that make the sessions) | `crates/host/src/remote_screen*`, `browser_view.rs` |
 | Event stream | the `#connectEvents` filter; a guest passes only events of the allow-list for granted ids | `member_view` in `api_events.rs` |
 | Push, Live Activity | `PushNotificationService`, `LiveActivityPushService` take the guest scope | `api_routes/push.rs`, live_activity |
 | Agent tools of a guest's turn | audience rule of plan 019 §4.5, extended: a guest is a limited person on every agent | `crates/agent-host/src/tools` |
@@ -97,7 +97,7 @@ Rows that a guest has (all with a grant rule):
 
 | Row | Rule |
 |---|---|
-| bootstrap, capabilities, protocol, `GET /v1/team/me` | own profile only |
+| `GET /v1/me`, `POST /v1/auth/logout` | own profile and own session only. There is no route for bootstrap, capabilities or protocol: the client sends them in headers, and `GET /v1/compatibility`, `/v1/identity`, `/v1/join*`, `/v1/auth/login` and `/v1/auth/account` run before the sign-in and have no guest row (WO-B0, V). |
 | `GET /v1/projects`, project of a grant | only granted projects; plan 019 filters further |
 | agents list and chat routes of the granted project | plan 019 scope gate |
 | channels list, page, read, send, typing, mention list of a granted chat | `chat` grant |
@@ -161,8 +161,8 @@ The default is closed. The table lists the groups; the exact list is the file `g
 | Agent tools in a guest's turn: `list_agents`, `send_message`, `send_to_channel`, `list_projects`, `history_*` | limited by requesters | `list_projects` lists only granted; others by the audience rule |
 | Search (global, thread messages, memories) | all visible | granted only (plan 019 `list` filters) |
 | Account service: member list `listMembers` (V `:1106`, any active member), host logo (`:1149`), set-host-hidden (`:2422`) | any member | needs the Worker change (section 5) |
-| Account service: server credit wallet (`credit-service.ts:235`, `credit-spending.ts:174`) | any active member sees and, to be proven, spends | needs the Worker change; **U: how far a plain member can spend** |
-| Upgrade handlers `remote-screen`, `browser-view` run before the token check | own session checks (U) | gate must be added and tested |
+| Account service: server credit wallet (`credit-service.ts:215-250`, `credit-spending.ts:164-175`, `request-auth.ts:178-196`) | V (WO-B0): any active member **sees** the balance and name of every server wallet. A member cannot **spend** it at the Worker: a server wallet is paid only by a call that carries the host token (`requestCreditMediaPayer`), and a call with an account session pays from the personal wallet. So the spend happens on the owner's host, with `actorUserId: null` | the Worker change hides the balance (section 5). The host gate must stop every route and agent tool that spends server credits for a guest (WO-B1T/R, T-GUEST-TOOLS) |
+| Upgrade handlers `remote-screen`, `browser-view` run before the token check | V (WO-B0): each handler needs the secret of a session that the same member made (grant, viewer cookie, or the WebRTC session header that the host peer sets itself). Sessions are made by `POST /v1/remote-screen/sessions` (needs the remote control setting to allow the role; `members` allows every member) and `POST /v1/browser/view/sessions` (no level check in the route for a plain member) | the two session routes are closed (rows `closed`); the upgrade handlers refuse a guest; the end of access closes the open sessions of the guest (`revokeMember`, `closeRefusedSessions`) |
 
 ## 5. Seats, cost, and the account server (questions 3 and 5)
 
@@ -267,8 +267,9 @@ Done when: both hosts compile; old clients decode a channel with the new fields.
 
 ### WO-B0. Guest scope and decisions (**start now**, beside A0)
 Owns: new `packages/contracts/src/team-protocol/guest-v1.ts`, `guest-scope.json`, `guest-decisions.json`, `crates/team/data/guest-scope.json`, `scripts/fixtures/guest-decisions.json`, `scripts/guest-decisions-check.ts`, capability `guest-v1` (append), audit and text files for guests (the same shared files as A0 only after A0 merges: B0 writes new files and hands the append lines to the coordinator).
-Does: for every route string (search R1), event type and send function of `03-connection-map.md` §6 and §7, one decision; the allow-list rows of section 3.2; the stored-file shape; the guest routes. Opens the three open (U) points: `remote-screen` and `browser-view` upgrade auth, desktop stream auth, and how far the credit wallet is open to a plain member.
-Done when: the check script lists zero routes without a decision on both hosts.
+Does: for every route string (search R1), event type and send function of `03-connection-map.md` §6 and §7, one decision; the allow-list rows of section 3.2; the stored-file shape; the guest routes. Opens the three open (U) points: `remote-screen` and `browser-view` upgrade auth, desktop stream auth, and how far the credit wallet is open to a plain member. Answers (V) are in section 4.
+Built (branch `feature/project-sharing-guest-b0`): `packages/contracts/src/team-protocol/guest-v1.ts`, `guest-scope.json` (and the byte-equal `crates/team/data/guest-scope.json`), `scripts/fixtures/guest-decisions.json`, `scripts/guest-decisions-check.ts` (run `bun scripts/guest-decisions-check.ts`). Names that B0 could not add itself, because other orders own the files: the `guest-v1` line in `capability-registry.json` and `current.ts`, the `exports` line of `guest-v1` in `packages/contracts/package.json`, the script name `check:guest-decisions` in `package.json`, the audit kinds and texts.
+Done when: the check script lists zero routes, events, send functions, upgrade files and push files without a decision on both hosts.
 
 ### WO-A1T. TS host: people in channels
 Owns: `src/backend/channel-service.ts`, `channel-store.ts`, new `src/backend/channel-people.ts`, `src/main/team-api/route-channels.ts`, new `src/main/team-api/channel-people.ts`, tests `src/backend/channel-people.test.ts`.
@@ -326,7 +327,7 @@ Owns: `docs/architecture/servers.md`, `channels-and-messaging.md`, `changelog.d/
 Risks:
 1. **Old host or downgrade fails open** (the person becomes a full member). Mitigation: the app refuses a guest invite to a host without `guest-v1`. A manual downgrade cannot be stopped.
 2. **Two gates in two hosts.** The decision file and the byte-equal rule file are the control. A route added later with no row fails the test.
-3. Paths before the token check (`remote-screen`, `browser-view`) are U.
+3. Paths before the token check (`remote-screen`, `browser-view`): read in code by WO-B0, no gap for a person with no sign-in. The doors are the two session-making routes; WO-B1 closes them and adds a live test.
 4. A chat pick or a chat grant does not hide an agent's memories or what a person who can chat asks the agent to read (`01-design.md` §6.2). A guest with `chat` level on an agent can run the agent as the host's OS user. Recommendation: guest invites need the trust gate of plan 019 (§6.3) for any `chat` or `manage` level.
 5. Plan 019 is not yet released; this plan stacks on it. A bug in 019's gate is a bug of the guest.
 6. The phone is another repository and needs a store release.
@@ -347,7 +348,7 @@ Decided by me (default, no cost, no lower protection): one "New group chat" entr
 
 - The live account Worker (version, limit, license mode). I did not connect.
 - The Rust copies of the invite, member sync and channel service (file names are guesses from the TS side; the builders name them).
-- `remote-screen` and `browser-view` upgrade authorization; the exact spend rights of a plain member on the server credit wallet.
+- WO-B0 read `remote-screen` and `browser-view` upgrade authorization and the wallet spend path in code (section 4). It started no host, so a live request test of the two upgrade paths is still open (WO-B1T/R, T-GUEST-UPGRADE).
 - Whether an old build keeps unknown `channel_json` fields.
 - The phone app's code beyond its file list; the Notification Service Extension's handling of an unknown kind.
 - The desktop cache of a joined server (what stays on disk after access ends).
