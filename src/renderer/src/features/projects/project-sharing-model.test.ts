@@ -211,6 +211,7 @@ describe("project sharing trust and notice", () => {
     expect(lines).toContain("project.sharing.pick.notice.lockNormal");
     expect(lines).toContain("project.sharing.pick.notice.autoApprove");
     expect(lines).toContain("project.sharing.pick.notice.approve");
+    expect(lines).toContain("project.sharing.pick.notice.tools");
     const viewLines = noticeLines({ ...exposure, remoteScreenAllMembers: false }, "view").map((line) => line.key);
     expect(viewLines).not.toContain("project.sharing.pick.notice.approve");
     expect(viewLines).toContain("project.sharing.pick.notice.history");
