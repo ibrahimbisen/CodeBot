@@ -7,7 +7,7 @@
 //! reproduces that exactly, because the point of this crate is identical output to TS. On normal
 //! http(s) pages the origin strings are equal for same-origin frames, so there is no duplicate;
 //! true cross-origin frames throw on `contentDocument`, so they are read once through their own
-//! world. See `docs/rust-migration/browser-plan.md` ("Snapshot parity").
+//! world. See `69bec9a41:docs/rust-migration/browser-plan.md` ("Snapshot parity").
 use crate::{
     Res,
     cdp::Cdp,

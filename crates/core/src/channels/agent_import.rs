@@ -2,7 +2,7 @@
 //! with `AgentImportService` (the zip export of another app) and `HermesImportService` (the Hermes profiles of this
 //! computer). The services are in `codebot_app_catalog::import`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_app_catalog::import::{AgentImport, export_skill_directory};
 use codebot_bridge::server::Registry;

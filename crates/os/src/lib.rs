@@ -1,5 +1,5 @@
 //! codebot-os: OS services (plan section 3, S4), leaf parts that need no windowing shell.
-//! See docs/rust-migration/os-services.md for the koffi table and what is left to the Tauri shell.
+//! See 69bec9a41:docs/rust-migration/os-services.md for the koffi table and what is left to the Tauri shell.
 
 pub mod host;
 pub mod idle;

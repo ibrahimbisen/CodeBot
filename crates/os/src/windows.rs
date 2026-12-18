@@ -1,4 +1,4 @@
-//! Windows calls that replace the koffi uses of the TypeScript app (see docs/rust-migration/os-services.md):
+//! Windows calls that replace the koffi uses of the TypeScript app (see 69bec9a41:docs/rust-migration/os-services.md):
 //! DPAPI (`CryptProtectData` / `CryptUnprotectData`, the wrapper of the Chromium master key in `Local State`) and
 //! Credential Manager (`CredReadW`, the Claude sign-in). The window and session calls are in crates/remote
 //! (`short_path`) and in the shell.

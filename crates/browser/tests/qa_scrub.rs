@@ -1,6 +1,6 @@
 //! QA-BD: the Rust `CardValueScrub` (src/scrub.rs) against the outputs of the TS original, recorded in
 //! src/main/rust-bridge/qa-browser-scrub.test.ts (same strings). Tracked bugs are `#[ignore = "QA bug #n"]`; the
-//! `_today` tests pin what happens now (docs/rust-migration/status/qa-browser-db.md).
+//! `_today` tests pin what happens now (69bec9a41:docs/rust-migration/status/qa-browser-db.md).
 use codebot_browser::scrub::CardValueScrub;
 
 fn short_secret() -> CardValueScrub {

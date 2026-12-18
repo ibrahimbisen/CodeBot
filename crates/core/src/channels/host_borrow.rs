@@ -1,7 +1,7 @@
 //! `hostBorrow` (`IPC_ENDPOINTS.hostBorrow`), owner SRV1-B. Electron: `src/main/ipc/host-borrow-handlers.ts`; the
 //! service is `codebot_servers::host_borrow` (`host-borrow-service.ts`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::servers::app_servers;
 use super::{Context, Group};
 use codebot_bridge::server::Registry;

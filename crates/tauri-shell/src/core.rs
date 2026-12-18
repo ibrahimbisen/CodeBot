@@ -1,7 +1,7 @@
 //! In-process codebot-core: the same JSON-RPC server (`codebot_bridge::server::serve`) that the `codebot-core`
 //! sidecar runs, started inside the shell on a private tokio runtime and joined to the shell by an in-memory pipe.
 //!
-//! Why in-process and not a child process (docs/rust-migration/runtime-pattern.md): the shell and the services are
+//! Why in-process and not a child process (69bec9a41:docs/rust-migration/runtime-pattern.md): the shell and the services are
 //! one Rust program, so a pipe to a second process only adds a spawn and a copy. The wire is still the bridge
 //! protocol (newline JSON frames, `$/cancel`, bounded queues, `shutdown`), so swapping to the sidecar later means
 //! replacing the duplex stream with the child's stdio. Nothing in `ipc.rs` changes.

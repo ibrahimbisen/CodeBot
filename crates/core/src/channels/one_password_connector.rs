@@ -1,6 +1,6 @@
 //! `onePasswordConnector` (`IPC_ENDPOINTS.onePasswordConnector`), owner CONN. Electron: `src/main/ipc/onepassword-connector-handlers.ts`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
 

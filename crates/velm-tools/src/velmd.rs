@@ -235,7 +235,7 @@ impl Velmd {
         self.post(&format!("/api/v1/blobs/{hash}"), "application/octet-stream", bytes, MAX_JSON).map(|_| ())
     }
 
-    /// `GET /api/v1/boards/{id}/export?format=…` (requested from VB; see `docs/rust-migration/status/velm-tools.md`).
+    /// `GET /api/v1/boards/{id}/export?format=…` (requested from VB; see `69bec9a41:docs/rust-migration/status/velm-tools.md`).
     /// Answers the bytes and their content type.
     pub fn export(&self, id: &str, format: &str, frame: Option<&str>, scale: Option<f64>) -> CallResult<(Vec<u8>, Option<String>)> {
         let mut path = Self::board_path(id, &format!("/export?format={format}"));

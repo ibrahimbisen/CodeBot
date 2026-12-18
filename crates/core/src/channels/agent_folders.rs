@@ -7,7 +7,7 @@
 //! the folder dialog through `context.services.shell()`, one dialog at a time with the other folder choices of the app
 //! (the shared `FolderPicker`). A scoped channel for another server goes to that server itself (`remote`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_app_services::ServiceError;
 use codebot_bridge::protocol::RpcError;

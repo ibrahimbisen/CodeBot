@@ -2,7 +2,7 @@
 //! checks, the database work and the calls for other servers are in `crate::agent_groups` (shared with
 //! `channelMemories` and `sharedTables`: one [`AgentGroups`] per app, [`agent_data`]).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use crate::agent_groups::{AgentGroups, Folders, codebot_root};
 use codebot_bridge::server::{Call, Registry};

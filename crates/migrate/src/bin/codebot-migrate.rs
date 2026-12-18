@@ -1,4 +1,4 @@
-//! Support tool for the Electron to Tauri migration (`docs/rust-migration/status/migration.md`).
+//! Support tool for the Electron to Tauri migration (`69bec9a41:docs/rust-migration/status/migration.md`).
 //!
 //! - `plan [--user-data DIR]`: what a run would do; writes nothing.
 //! - `run [--user-data DIR] [--copy-to DIR] [--no-snapshot] [--keys system|none] [--origin ORIGIN]`: runs (or

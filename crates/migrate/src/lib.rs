@@ -1,4 +1,4 @@
-//! First-run migration from the Electron app to the Tauri app (decision D6, `docs/rust-migration/status/migration.md`).
+//! First-run migration from the Electron app to the Tauri app (decision D6, `69bec9a41:docs/rust-migration/status/migration.md`).
 //!
 //! The Tauri app keeps the Electron data folder in place (`paths::electron_user_data`) and reads every app file with
 //! the same formats, so most data needs no copy. The migration, run once before the core opens anything:

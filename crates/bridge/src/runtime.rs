@@ -1,5 +1,5 @@
 //! The tokio runtime pattern for every CodeBot Rust crate (decision D7).
-//! See `docs/rust-migration/runtime-pattern.md`.
+//! See `69bec9a41:docs/rust-migration/runtime-pattern.md`.
 //!
 //! - A `Supervisor` owns long-lived services. Each service gets a `CancellationToken`.
 //! - Services stop in the reverse order of start (like an Effect scope closing).

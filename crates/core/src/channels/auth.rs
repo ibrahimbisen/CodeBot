@@ -6,7 +6,7 @@
 //! `auth:owner-transfers-changed` to the app windows, and is the shared `CentralAuth` of the other groups
 //! (`context.services.account()`; its state changes are `changed` events on `context.services.account_events()`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, MAC_SECURE_STORAGE_UNAVAILABLE};
 use codebot_account::cipher::AppSessionCipher;
 use codebot_account::ports::{ServicesBrowser, ServicesHost};

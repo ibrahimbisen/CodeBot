@@ -1,5 +1,5 @@
 //! The process main loop of the `codebot-core` sidecar: serve stdin/stdout, then stop in the order of
-//! `docs/rust-migration/runtime-pattern.md`. The binary lives in crate `codebot-core`, which registers the
+//! `69bec9a41:docs/rust-migration/runtime-pattern.md`. The binary lives in crate `codebot-core`, which registers the
 //! service crates (workspace, catalog, os) into the `Registry` this function receives.
 use crate::runtime::{StopSignals, Supervisor, arm_watchdog, stop_on_signal};
 use crate::server::{ExitReason, Registry, ServerConfig, serve};

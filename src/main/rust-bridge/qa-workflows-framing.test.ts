@@ -31,7 +31,7 @@ describe.skipIf(!existsSync(probe))("QA framing: RustWorkflowsClient (workflows-
     await expect(within(fill("a {{title}} b"), 5000)).resolves.toBe("a x b");
   });
 
-  // QA bug #4 (see docs/rust-migration/status/qa-workflows-team-services.md).
+  // QA bug #4 (see 69bec9a41:docs/rust-migration/status/qa-workflows-team-services.md).
   it("answers a template that holds U+2028 or U+2029", async () => {
     await expect(within(fill("a\u2028{{title}}\u2029b"), 3000)).resolves.toBe("a\u2028x\u2029b");
   });

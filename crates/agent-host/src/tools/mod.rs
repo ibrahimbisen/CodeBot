@@ -22,7 +22,7 @@
 //!
 //! The router reaches the rest of the service through [`env::ToolEnv`]: one method for each call of the TS. The host's
 //! environment ([`host_env::HostEnv`]) answers what the Rust host has; a part it does not have yet fails as a not-ready
-//! app (`error.app.notReady`, see [`env::not_ready`]); `docs/rust-migration/status/agent-host.md` lists those parts.
+//! app (`error.app.notReady`, see [`env::not_ready`]); `69bec9a41:docs/rust-migration/status/agent-host.md` lists those parts.
 //!
 //! Cancellation (the TS `AbortSignal`): a request that is already aborted when it comes is not handled. Else the abort
 //! listener (`attention.cancelRequest(client, id, providerStoppedWaiting)`) stays for the life of the request, also

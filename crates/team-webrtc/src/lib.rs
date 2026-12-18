@@ -1,5 +1,5 @@
 //! The team WebRTC transport of the app (`src/main/team-webrtc-*.ts`), behind `CODEBOT_RUST_TEAM_WEBRTC` (off).
-//! Plan and status: `docs/rust-migration/status/team-rtc.md`.
+//! Plan and status: `69bec9a41:docs/rust-migration/status/team-rtc.md`.
 pub mod bridge;
 pub mod caps;
 pub mod codec;

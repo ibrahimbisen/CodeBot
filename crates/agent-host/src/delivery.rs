@@ -3,7 +3,7 @@
 //! `interrupt` / `#interruptTurn` / `#steerAfterFailedStop` (`src/backend/agent-service.ts`), in the TypeScript order
 //! and with its error texts.
 //!
-//! Not here yet (gaps of this module, listed in `docs/rust-migration/status/agent-host.md`):
+//! Not here yet (gaps of this module, listed in `69bec9a41:docs/rust-migration/status/agent-host.md`):
 //! - `#steersAfterTurnStart`: a message sent after the drain took the lane but before the turn started is not steered
 //!   when the turn starts; it waits for the end of that turn.
 //! - `#deliveryThreadId` of a channel delivery (AGENT-TASKS' channel store) and of a messaging delivery (MSG): an

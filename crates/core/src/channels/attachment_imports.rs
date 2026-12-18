@@ -2,7 +2,7 @@
 //! The checks and the uploads are in `crate::agent_groups::attachments`. The event `agent:attachment-import-progress`
 //! forwards the remote servers' `attachmentImportProgress` (`forwardAttachmentImportProgress`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::agent_attachments::{forward_server_event, register_attachments};
 use super::{Context, Group};
 use codebot_bridge::server::Registry;

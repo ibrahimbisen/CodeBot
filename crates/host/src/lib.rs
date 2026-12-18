@@ -1,5 +1,5 @@
 //! The Team host of the app (`src/main/host-service.ts`) and the host events (`src/main/host-events-service.ts`), with
-//! their app channels (`host:*`, `events:*`). Status: `docs/rust-migration/status/srv2.md` (owner: SRV2).
+//! their app channels (`host:*`, `events:*`). Status: `69bec9a41:docs/rust-migration/status/srv2.md` (owner: SRV2).
 // `HostError` carries the fields of a JS error (`name`, `status`, `code`, `_tag`, `reference`, `cause`) that the error
 // references and the Team API status mapping read; boxing it would change every port signature for a few bytes.
 #![allow(clippy::result_large_err)]

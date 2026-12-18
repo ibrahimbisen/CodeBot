@@ -1,6 +1,6 @@
 //! REVIEW-PORT checks of the host admin channels as the Tauri core registers them today
 //! (`crates/core/src/channels/host_admin.rs`: no provider credential store is installed, so `ProviderSecrets` is the
-//! default `NoSecrets`). The bugs are in `docs/rust-migration/status/review-port.md`.
+//! default `NoSecrets`). The bugs are in `69bec9a41:docs/rust-migration/status/review-port.md`.
 use std::sync::Arc;
 
 use codebot_app_services::AppServices;

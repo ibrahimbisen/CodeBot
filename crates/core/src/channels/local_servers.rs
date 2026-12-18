@@ -11,7 +11,7 @@
 //! Not yet: the remote server manager of the Rust core has no `attachLocalServer` / `detachLocalServer` (SRV1, asked
 //! in integration-health.md), so a started server is stopped again after its ready line ("did not start").
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::servers::app_servers;
 use super::{Context, Group, MAC_SECURE_STORAGE_UNAVAILABLE};
 use crate::lifecycle::local_servers::{LifeFuture, LocalServerLife, install_local_servers};

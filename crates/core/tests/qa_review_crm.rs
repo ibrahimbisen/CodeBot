@@ -1,5 +1,5 @@
 //! REVIEW-PORT checks of the CRM channels that the core answers for the Tauri shell (`channels/crm.rs`). The bugs are
-//! in `docs/rust-migration/status/review-port.md`.
+//! in `69bec9a41:docs/rust-migration/status/review-port.md`.
 use codebot_bridge::server::{ServerConfig, serve};
 use codebot_core::{Services, ServicesConfig};
 use serde_json::{Value, json};

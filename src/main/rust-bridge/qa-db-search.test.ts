@@ -6,7 +6,7 @@
 // `codebot_lowercase` SQL function of database-core.ts), so both follow the same locale rules. The Rust connection
 // registers `codebot_lowercase` with `str::to_lowercase` (crates/db/src/store.rs), which has no locale, while the query
 // is still lowercased by TS. The "QA bug #n" tests were tracked bugs, fixed by REV-BD
-// (docs/rust-migration/status/qa-browser-db.md).
+// (69bec9a41:docs/rust-migration/status/qa-browser-db.md).
 //
 // The vitest worker runs with LANG=C.UTF-8, and V8 reads the default locale once at start. A Turkish default locale is
 // stood in for by passing "tr-TR" to `toLocaleLowerCase` calls that name no locale; the first test checks with a real

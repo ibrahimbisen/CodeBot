@@ -2,7 +2,7 @@
 //! checks, the local calls (the agent service's MCP methods, the access store) and the routes of other servers are in
 //! `crate::agent_groups::mcp_servers`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
 use super::provider_admin::{provider_admin, sign_in_relay};

@@ -3,7 +3,7 @@
 //! dialog of the shell (`context.services.shell()`) through the app's one `FolderPicker`. The projects are the source of
 //! the shared `ProjectContexts` (W-12).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
 use codebot_workflow_app::{PickFuture, WorkflowApp, WorkflowAppConfig};

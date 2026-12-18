@@ -2,7 +2,7 @@
 //! (the `providerRuntimes` part) and `forwardProviderRuntimeStatus` of `src/main/renderer-forwarders.ts`. The logic is
 //! in `codebot_provider_admin` (`manager`, `handlers`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::provider_admin::provider_admin;
 use super::{Context, Group};
 use codebot_bridge::protocol::RpcError;

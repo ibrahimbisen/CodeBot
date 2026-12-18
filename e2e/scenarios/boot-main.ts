@@ -1,4 +1,4 @@
-// BOOT scenario (owner BOOT, docs/rust-migration/status/integration-health.md "BOOT"): a set-up profile loads past
+// BOOT scenario (owner BOOT, 69bec9a41:docs/rust-migration/status/integration-health.md "BOOT"): a set-up profile loads past
 // the "Connecting…" notice to the main view. Saves the setup (as `boot` does), reloads the page so the renderer reads
 // it at its start, then waits until the workspace shows with no connection notice and no first-run screen. Compared
 // with the Electron flags-off run. Only with CODEBOT_E2E_BOOT=1; run alone (it changes the setup of the profile):

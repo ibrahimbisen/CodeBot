@@ -14,7 +14,7 @@
 //! does). A refused fill is answered inside the decision. An accepted one starts its Vault write there
 //! ([`VaultCards::approve_card_fill`]), and goes on where that write ends, unless its call was interrupted during the
 //! write (the TS write is uninterruptible, and the interrupted fiber stops right after it). The abort of a request is
-//! [`RegistryAttention::abort_request`]. `docs/rust-migration/status/rt-net.md` has the full order and the recorded
+//! [`RegistryAttention::abort_request`]. `69bec9a41:docs/rust-migration/status/rt-net.md` has the full order and the recorded
 //! TS races (`tests/browser_card_fill.rs`).
 use super::router::{
     AbortCourse, ApproveAnswer, BrowserAttention, CardVault, RequestedByPerson,

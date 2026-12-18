@@ -5,7 +5,7 @@
 //! `~/Library/Application Support` (macOS), `%APPDATA%` (Windows, the roaming folder), and `$XDG_CONFIG_HOME` or
 //! `~/.config` (Linux, Chromium's `GetXDGDirectory`: a set, non-empty variable is used as it is).
 //! `--user-data-dir=<dir>` replaces it. Tauri's own folders come from the bundle identifier (`dirs` rules); they are
-//! listed here for the decision record (`docs/rust-migration/status/migration.md`).
+//! listed here for the decision record (`69bec9a41:docs/rust-migration/status/migration.md`).
 use std::path::PathBuf;
 
 /// The folder name of the Electron app data (`app.setPath("userData", join(appData, "CodeBot"))`).

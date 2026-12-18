@@ -8,7 +8,7 @@
 //! not with the whole `isAgentTask` (that check is private in `codebot_team::agent_events`; requested in
 //! integration-health.md).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use crate::agent_groups::inputs::{self, Checked, IDENTIFIER, LOCAL_SERVER_ID};
 use codebot_app_services::RemoteRequestInit;

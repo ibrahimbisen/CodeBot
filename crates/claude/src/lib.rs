@@ -1,5 +1,5 @@
 //! codebot-claude: drives the `claude` CLI over stream-json with the control protocol (no Node SDK).
-//! See docs/rust-migration/claude-control-protocol.md.
+//! See 69bec9a41:docs/rust-migration/claude-control-protocol.md.
 pub mod agent;
 pub mod agent_env;
 pub mod client;

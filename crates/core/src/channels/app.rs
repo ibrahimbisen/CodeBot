@@ -1,6 +1,6 @@
 //! `app` (`IPC_ENDPOINTS.app`), owner CORE3-B (from CORE3). Electron: `src/main/ipc/app-handlers.ts`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 //!
 //! The preference channels of the group are in `crate::app_prefs` (`RENDERER_METHODS`); the shell answers the window,
 //! link and info channels. This module has the channels that read the stores of other parts, the setup, the remote

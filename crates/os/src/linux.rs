@@ -12,7 +12,7 @@
 //! This code compiles on every platform with `--features linux-secrets` (macOS and Windows CI check it that way) but
 //! it only RUNS on Linux with a session bus. The real-store test below runs only when `CODEBOT_OS_KEYRING_TESTS=1`
 //! (the Rust workflow starts a session bus and an unlocked gnome-keyring). Not run on real hardware by this work:
-//! see docs/rust-migration/status/core-shell.md.
+//! see 69bec9a41:docs/rust-migration/status/core-shell.md.
 
 use crate::secrets::SecretError;
 use secret_service::{EncryptionType, Error as ServiceError, Item, SecretService};

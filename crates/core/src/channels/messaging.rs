@@ -12,7 +12,7 @@
 //! folder); the sidecar of the Electron app never starts this service, so the TypeScript `MessagingService` and this
 //! one never run side by side.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
 use codebot_bridge::server::Registry;
 use codebot_host::events::ports::{WebhookDelivery, WebhookHandler, WebhookIngress};

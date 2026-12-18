@@ -22,7 +22,7 @@
 //! `tauri-plugin-updater` (cargo feature `updater`, see [`shell_backend`]); a test runs it against a local mock feed.
 //! Without a backend the status is `unsupported`, as Electron's disabled updater.
 //!
-//! The Tauri updater cannot update an existing Electron install (different manifest and signature, docs/rust-migration/
+//! The Tauri updater cannot update an existing Electron install (different manifest and signature, 69bec9a41:docs/rust-migration/
 //! status/p3-tauri.md "Updater plan", decision D6): the first Tauri build is installed by hand or by one last Electron
 //! update.
 use std::future::Future;

@@ -32,7 +32,7 @@ pub const MAX_DATE_MS: i64 = 8_640_000_000_000_000;
 
 /// Names ICU accepts but that Node's ICU (and the QA reference) refuses. Electron 45 accepts `Factory` (UTC, "-00");
 /// node 24 does not. Kept refused until QA settles which engine is the reference for it (see
-/// docs/rust-migration/status/qa-workflows-team-services.md, notes from REV-WT).
+/// 69bec9a41:docs/rust-migration/status/qa-workflows-team-services.md, notes from REV-WT).
 const REFUSED: &[&str] = &["factory"];
 
 /// The `SystemV/` zones of ICU as POSIX TZ rules (for the zones with daylight time: the rule from 1976 on).

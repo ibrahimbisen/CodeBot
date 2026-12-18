@@ -1,5 +1,5 @@
 //! REVIEW-PORT checks of the agent delete against Electron's `AgentRemoval.deleteData`
-//! (`src/backend/agent/agent-removal.ts`), RP-020 in `docs/rust-migration/status/review-port.md`. Each test works in its
+//! (`src/backend/agent/agent-removal.ts`), RP-020 in `69bec9a41:docs/rust-migration/status/review-port.md`. Each test works in its
 //! own temp folder: no Keychain, no network, no real user data. Run with
 //! `$OBC/tools/heavy.sh cargo test --offline -p codebot-agent-host --test qa_review_agent_delete -- --include-ignored`.
 use codebot_agent_host::lifecycle::removal;

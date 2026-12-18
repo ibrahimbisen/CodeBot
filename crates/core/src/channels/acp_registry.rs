@@ -11,7 +11,7 @@
 //! One difference: a records file that is not JSON fails with the `registryInvalid` text here; Electron shows the
 //! `JSON.parse` error text.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 pub mod catalog;
 pub mod prepare;
 pub mod service;

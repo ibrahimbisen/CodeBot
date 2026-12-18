@@ -1,5 +1,5 @@
 //! The app data folder and the first-run migration from the Electron app (decision D6,
-//! `docs/rust-migration/status/migration.md`; crate `codebot-migrate`).
+//! `69bec9a41:docs/rust-migration/status/migration.md`; crate `codebot-migrate`).
 //!
 //! The data folder is chosen once, first in `main` ([`choose_user_data`]):
 //! 1. `CODEBOT_USER_DATA` (a copy or a test profile);

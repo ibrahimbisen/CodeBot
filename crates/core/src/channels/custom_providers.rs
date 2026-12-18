@@ -2,7 +2,7 @@
 //! `src/main/ipc/custom-provider-handlers.ts`. The logic is in `codebot_provider_admin` (`custom`, `changes`,
 //! `handlers`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::provider_admin::provider_admin;
 use super::{Context, Group};
 use codebot_bridge::protocol::RpcError;

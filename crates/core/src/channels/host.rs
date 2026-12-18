@@ -6,7 +6,7 @@
 //! account (the start and every account change, as Electron main does), sends every new status as `host:event`, and
 //! stops it at the shutdown (`TEARDOWN_ORDER.host`, 90).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_bridge::server::{Call, Registry};
 use codebot_host::app::{HostApp, HostAppOptions};
