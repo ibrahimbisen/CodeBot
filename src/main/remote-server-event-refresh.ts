@@ -374,7 +374,7 @@ export class RemoteEventRefresh {
   #emitRoster(serverId: string, agents: ClientAgentSummary[], bufferedLive = false): void {
     const before = this.#agentRosters.get(serverId);
     this.#agentRosters.set(serverId, agents);
-    if (before && before.some((agent) => !agents.some((next) => next.id === agent.id))) this.#onAgentRemoved(serverId);
+    if (before?.some((agent) => !agents.some((next) => next.id === agent.id))) this.#onAgentRemoved(serverId);
     const event = { type: "agents-changed" as const, agents: this.withAgentColors(serverId, agents) };
     if (bufferedLive) this.#emit(serverId, event, true);
     else this.#emit(serverId, event);

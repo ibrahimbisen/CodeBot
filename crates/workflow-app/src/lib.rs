@@ -472,7 +472,23 @@ impl WorkflowApp {
             self.observe(name, &payload);
             events.emit(name, payload).await;
         }
-        result.map_err(RpcError::from)
+        drop(_turn);
+        let answer = result.map_err(RpcError::from)?;
+        Ok(if channel == "projects:list" { self.with_owner_sharing(answer).await } else { answer })
+    }
+
+    /// The `sharing` part of each project of the local server for its owner (`myLevel: "owner"`), as the host gives it
+    /// to a joined person. A project that the share store does not know stays without it.
+    async fn with_owner_sharing(&self, mut projects: Value) -> Value {
+        let port = self.sharing.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let (Some(port), Some(list)) = (port, projects.as_array_mut()) else { return projects };
+        for project in list {
+            let Some(id) = project["id"].as_str().map(str::to_owned) else { continue };
+            let Ok(current) = port("projects:get-sharing", Value::String(id)).await else { continue };
+            let shared = !current["everyone"].is_null() || current["members"].as_array().is_some_and(|members| !members.is_empty());
+            project["sharing"] = serde_json::json!({ "myLevel": "owner", "shared": shared, "chats": "all", "ownerName": null });
+        }
+        projects
     }
 
     /// `projects:choose-folder`: the dialog options of the project, the system folder dialog of the main window (one
