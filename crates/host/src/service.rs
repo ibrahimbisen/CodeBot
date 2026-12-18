@@ -94,6 +94,7 @@ pub struct HostService {
     state: Mutex<State>,
     host_key_lock: tokio::sync::Mutex<()>,
     member_writes: tokio::sync::Mutex<()>,
+    access_end: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
     /// `#localPublish`: one publish or unpublish of the local server child at a time.
     local_publish: tokio::sync::Mutex<()>,
     start_numbers: AtomicU64,
@@ -290,6 +291,7 @@ impl HostService {
             }),
             host_key_lock: tokio::sync::Mutex::new(()),
             member_writes: tokio::sync::Mutex::new(()),
+            access_end: std::sync::OnceLock::new(),
             local_publish: tokio::sync::Mutex::new(()),
             start_numbers: AtomicU64::new(0),
             operations: AtomicUsize::new(0),
@@ -1408,6 +1410,7 @@ impl HostService {
     /// `applyAccountDirectory(members)`.
     pub async fn apply_account_directory(&self, members: &[Value]) -> HostResult<()> {
         let _writes = self.member_writes.lock().await;
+        let _end = AccessEndGuard(self);
         let Some(host_id) = self.identity().map(|identity| identity.server_id) else { return Ok(()) };
         let members = members
             .iter()
@@ -1423,6 +1426,18 @@ impl HostService {
         self.stored_members().iter().find(|member| member.role == TeamRole::Owner).map(audit_name)
     }
 
+    /// The hook that starts the access end (stop the work and clear the queue of a person who lost access). The first
+    /// hook stays.
+    pub fn on_access_end(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        let _ = self.access_end.set(hook);
+    }
+
+    fn access_ended(&self) {
+        if let Some(hook) = self.access_end.get() {
+            hook();
+        }
+    }
+
     /// `updateMember(input, requestedBy)`.
     pub async fn update_member(
         &self,
@@ -1432,6 +1447,7 @@ impl HostService {
         requested_by: Option<Value>,
     ) -> HostResult<Value> {
         let _writes = self.member_writes.lock().await;
+        let _end = AccessEndGuard(self);
         let _operation = self.operation();
         let actor = requested_by.or_else(|| self.owner_actor());
         let by = AuditActor { actor, member_id: member_id.to_string() };
@@ -1483,6 +1499,7 @@ impl HostService {
     /// `removeMember(memberId, requestedBy)`.
     pub async fn remove_member(&self, member_id: &str, requested_by: Option<Value>) -> HostResult<()> {
         let _writes = self.member_writes.lock().await;
+        let _end = AccessEndGuard(self);
         let _operation = self.operation();
         let actor = requested_by.or_else(|| self.owner_actor());
         let by = AuditActor { actor, member_id: member_id.to_string() };
@@ -1884,6 +1901,23 @@ impl HostService {
         }
     }
 
+    /// Whether the member may still write in the chat. A person who is not an enabled member of a configured server may
+    /// not. An owner or an admin may.
+    pub fn sharing_can_write(&self, member_id: &str, agent_id: &str, chat: codebot_app_services::host::SharedChat<'_>) -> bool {
+        if !self.configured() {
+            return true;
+        }
+        let Some(member) = self.store.lock().member(member_id) else { return false };
+        if member.disabled {
+            return false;
+        }
+        if can_administer_server(Some(member.role)) {
+            return true;
+        }
+        matches!(self.ports.api.agent_level(&member, agent_id).as_str(), "chat" | "manage")
+            && self.sharing_can_read(member_id, agent_id, chat)
+    }
+
     /// `limitedMembers(agentId)`.
     pub fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
         match self.ports.api.project_sharing() {
@@ -1973,6 +2007,15 @@ impl HostService {
             return Vec::new();
         }
         store.list_members().unwrap_or_default().iter().filter_map(|member| serde_json::to_value(member).ok()).collect()
+    }
+}
+
+/// Runs the access end hook when a member change ends, whatever the way out of the change.
+struct AccessEndGuard<'a>(&'a HostService);
+
+impl Drop for AccessEndGuard<'_> {
+    fn drop(&mut self) {
+        self.0.access_ended();
     }
 }
 

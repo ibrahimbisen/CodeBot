@@ -125,6 +125,8 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     if let Some(timer) = host.routine_timer() {
         timer.arm();
     }
+    // Project sharing: queued messages of a member who has no access any more go (the start-up sweep).
+    crate::access_end::schedule(host);
     Ok(())
 }
 

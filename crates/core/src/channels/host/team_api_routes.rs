@@ -49,6 +49,7 @@ pub fn install(
     let access = Arc::clone(crate::channels::host_admin::host_admin(context).access());
     let projects = Arc::clone(&crate::channels::projects::projects(context).0);
     let admin = crate::channels::host_admin::host_admin(context);
+    let service_for_end = Arc::clone(&service);
     let sharing = codebot_host::api_routes::project_sharing::ProjectSharing::new(
         Arc::clone(admin.project_shares()),
         Arc::clone(admin.access()),
@@ -57,6 +58,17 @@ pub fn install(
         Arc::new(SharingBackend { context: context.clone(), projects: Arc::clone(&projects), service }),
     );
     routes.set_project_sharing(Arc::clone(&sharing));
+    let access_end: Arc<dyn Fn() + Send + Sync> = {
+        let ending = crate::channels::agent::host(context);
+        Arc::new(move || codebot_agent_host::access_end::schedule(&ending))
+    };
+    service_for_end.on_access_end(Arc::clone(&access_end));
+    {
+        let hook = Arc::clone(&access_end);
+        sharing.subscribe(Box::new(move |_| hook()));
+        let hook = Arc::clone(&access_end);
+        admin.access().subscribe(Box::new(move |_, _| hook()));
+    }
     routes.set_agents(Arc::new(super::team_routes::AppAgents {
         services: context.services.clone(),
         access,
@@ -69,6 +81,7 @@ pub fn install(
         let observing = Arc::clone(&sharing);
         let events = routes.events().cloned();
         let relist = Arc::clone(&projects);
+        let access_end_for_projects = Arc::clone(&access_end);
         let changed = routes.access_notifier();
         projects.set_observer(Arc::new(move |name, payload| {
             let sharing = Arc::clone(&observing);
@@ -77,10 +90,12 @@ pub fn install(
                 let relist = Arc::clone(&relist);
                 let sharing = Arc::clone(&sharing);
                 let changed = Arc::clone(&changed);
+                let ended = Arc::clone(&access_end_for_projects);
                 tokio::spawn(async move {
                     if let Ok(Value::Array(list)) = relist.answer_as("projects:list", &Value::Null, None, None).await {
                         sharing.set_projects(&list);
                         changed();
+                        ended();
                     }
                 });
             }
@@ -97,12 +112,14 @@ pub fn install(
     }
     let listing = Arc::clone(&projects);
     let startup = Arc::clone(&sharing);
+    let startup_end = Arc::clone(&access_end);
     tokio::spawn(async move {
         match listing.answer_as("projects:list", &Value::Null, None, None).await {
             Ok(Value::Array(projects)) => {
                 startup.set_projects(&projects);
                 codebot_host::api_routes::projects::remember_owners(&projects);
                 startup.prune().await;
+                startup_end();
             }
             Ok(_) => {}
             Err(failure) => tracing::warn!(message = %failure.message, "the project owners did not load"),

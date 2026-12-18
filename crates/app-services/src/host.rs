@@ -94,6 +94,12 @@ pub trait HostService: Send + Sync {
         true
     }
 
+    /// Whether the member may still write in the chat: the person is an enabled member, the level on the agent is `chat`
+    /// or higher, and the chat is readable. The access end asks this. Without a share store: true (nothing ends).
+    fn sharing_can_write(&self, member_id: &str, agent_id: &str, chat: SharedChat<'_>) -> bool {
+        true
+    }
+
     /// `limitedMembers(agentId)`: the plain members whose scope on the agent is `scoped`. Without a share store: none.
     fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
         Vec::new()

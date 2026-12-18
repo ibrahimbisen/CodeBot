@@ -1,0 +1,131 @@
+//! The access end of project sharing: when a member loses the right to write in a chat (an unshare, a lower level, an
+//! unticked chat, a deleted or archived project, a moved agent, a removed or disabled member), the work that this member
+//! started stops and the queued messages of this member go.
+//!
+//! The sweep is stateless. It reads the open deliveries of the mailbox, asks the host whether each asking member may
+//! still write in the chat of the delivery, and acts on the rest. A turn stops only when every delivery of the turn was
+//! asked for by members who lost access. A turn with a delivery of the owner, of a routine, or of a member who still
+//! has access runs on. The same sweep runs at start-up and after every change of access.
+use crate::host::AgentHost;
+use crate::mailbox::queries::EndDelivery;
+use codebot_app_services::host::{HostService, SharedChat};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// How many times one sweep looks again, because a queued message may start while the sweep runs.
+const ROUNDS: usize = 4;
+
+/// What one sweep did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Outcome {
+    pub removed: usize,
+    pub stopped: usize,
+    pub failed: usize,
+}
+
+fn chat_of(task: &Option<String>) -> SharedChat<'_> {
+    match task {
+        Some(task) => SharedChat::Task(task),
+        None => SharedChat::Main,
+    }
+}
+
+/// True when every member who asked for the delivery is a remote member who may no longer write in its chat.
+fn ended(service: &dyn HostService, row: &EndDelivery) -> bool {
+    !row.people.is_empty()
+        && row.people.iter().all(|person| service.channel_person_is_remote(person) && !service.sharing_can_write(person, &row.agent_id, chat_of(&row.task_id)))
+}
+
+async fn stop_turn(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str, task_id: Option<&str>) -> bool {
+    let stopped = match task_id {
+        Some(task_id) => match crate::threads::tasks::require(host, agent_id, task_id) {
+            Ok(task) => {
+                crate::threads::tasks::mark_stopped(host, task_id, turn_id, true);
+                crate::threads::deps::stop_task_turn(host, agent_id, task_id, turn_id, &task.thread_id).await
+            }
+            Err(error) => Err(error),
+        },
+        None => crate::delivery::interrupt(host, agent_id, turn_id).await,
+    };
+    stopped.is_ok()
+}
+
+/// One sweep. It never fails: a stop or a removal that fails is counted and logged with no name and no text.
+pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
+    crate::startup::ready(host).await;
+    let service = host.services().host();
+    let mut total = Outcome::default();
+    let mut tried: HashSet<String> = HashSet::new();
+    for _ in 0..ROUNDS {
+        let rows = host.mailbox().with(|mailbox| mailbox.access_end_deliveries());
+        let lost: Vec<&EndDelivery> = rows.iter().filter(|row| ended(service.as_ref(), row)).collect();
+        let mut acted = false;
+        for row in lost.iter().filter(|row| row.queued) {
+            if !tried.insert(format!("cancel:{}", row.id)) {
+                continue;
+            }
+            acted = true;
+            match crate::mailbox::queue_controls::cancel(host, &row.agent_id, &row.id) {
+                Ok(()) => total.removed += 1,
+                Err(_) => total.failed += 1,
+            }
+        }
+        let mut turns: HashMap<(&str, &str), (bool, Option<&str>)> = HashMap::new();
+        for row in rows.iter().filter(|row| !row.queued) {
+            let Some(turn) = row.turn_id.as_deref() else { continue };
+            let entry = turns.entry((row.agent_id.as_str(), turn)).or_insert((true, row.task_id.as_deref()));
+            entry.0 &= ended(service.as_ref(), row);
+        }
+        for ((agent_id, turn_id), (all_ended, task_id)) in turns {
+            if !all_ended || !tried.insert(format!("stop:{agent_id}:{turn_id}")) {
+                continue;
+            }
+            acted = true;
+            if stop_turn(host, agent_id, turn_id, task_id).await {
+                total.stopped += 1;
+            } else {
+                total.failed += 1;
+            }
+        }
+        if !acted {
+            break;
+        }
+    }
+    if total.failed > 0 {
+        tracing::warn!(failed = total.failed, "The access end could not stop or remove some work.");
+    }
+    total
+}
+
+static RUNNING: Mutex<Option<HashMap<usize, bool>>> = Mutex::new(None);
+
+/// Runs a sweep on the agent thread without waiting. Calls that arrive while one runs make it run once more.
+pub fn schedule(host: &Arc<AgentHost>) {
+    let key = Arc::as_ptr(host) as usize;
+    {
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        let map = running.get_or_insert_with(HashMap::new);
+        if let Some(dirty) = map.get_mut(&key) {
+            *dirty = true;
+            return;
+        }
+        map.insert(key, false);
+    }
+    let started = host.spawn(move |host| async move {
+        loop {
+            sweep(&host).await;
+            let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+            let map = running.get_or_insert_with(HashMap::new);
+            match map.get_mut(&key) {
+                Some(dirty) if *dirty => *dirty = false,
+                _ => {
+                    map.remove(&key);
+                    break;
+                }
+            }
+        }
+    });
+    if !started {
+        RUNNING.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).remove(&key);
+    }
+}

@@ -60,6 +60,19 @@ pub struct TaskDelivery {
     pub queued: bool,
 }
 
+/// One open delivery for the access end: who asked for it and where it goes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EndDelivery {
+    pub id: String,
+    pub agent_id: String,
+    pub queued: bool,
+    pub turn_id: Option<String>,
+    /// The thread (task) of the delivery; `None` is the main chat.
+    pub task_id: Option<String>,
+    /// The members who asked for it. Empty: nobody who can lose access (the owner, a routine, a delivery with no sender).
+    pub people: Vec<String>,
+}
+
 /// `TaskWork`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TaskWork {
@@ -1845,6 +1858,39 @@ impl MailboxStore {
                 || (include_messaging && lane.as_deref() == Some(MESSAGING_LANE))
                 || (include_channels && lane_channel_id(lane.as_deref()).is_some())
         })
+    }
+
+    /// The open deliveries (queued, starting, running) of the chats of people, for the access end of project sharing:
+    /// which member or members asked for each. Deliveries of channels, chat apps and routines are left out.
+    pub fn access_end_deliveries(&self) -> Vec<EndDelivery> {
+        let msgs = self.msgs();
+        let mut rows = Vec::new();
+        for delivery in self.state.deliveries.iter().filter(|d| matches!(status(d), "queued" | "starting" | "running")) {
+            let Some(message) = self.message_of(delivery, Some(&msgs)) else { continue };
+            if truthy(message, "channelId") || truthy(message, "messaging") {
+                continue;
+            }
+            let people: Vec<String> = match sender_kind(message) {
+                "user" => message
+                    .get("senderMember")
+                    .and_then(|member| member.get("id"))
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .map(|id| vec![id.to_string()])
+                    .unwrap_or_default(),
+                "agent" => strings_of(message, "requesterIds"),
+                _ => Vec::new(),
+            };
+            rows.push(EndDelivery {
+                id: s(delivery, "id").to_string(),
+                agent_id: s(delivery, "recipientAgentId").to_string(),
+                queued: status(delivery) == "queued",
+                turn_id: str_of(delivery, "turnId").filter(|turn| !turn.is_empty()).map(str::to_string),
+                task_id: truthy_str(message, "taskId").map(str::to_string),
+                people,
+            });
+        }
+        rows
     }
 
     /// `hasQueuedDelivery(agentId)`.
