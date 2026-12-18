@@ -60,10 +60,8 @@ pub async fn handle(cx: &Cx<'_>, request: &ToolRequest, params: &Value) -> Res<(
         }
     };
     let own_conversation = owns_thread(&scope_thread)?;
-    let limited = env.sharing_limited_members(&agent_id)?;
-    let audience =
-        if limited.is_empty() { Vec::new() } else { share::audience(env, &agent_id, thread_id, param(params, "turnId"))? };
-    let restricted = audience.iter().any(|member| limited.contains(member));
+    let audience = share::audience(env, &agent_id, thread_id, param(params, "turnId"))?;
+    let restricted = !share::limited_ids(env, &agent_id, &audience)?.is_empty();
     let audience_reads = |thread: &str| -> bool {
         !restricted || thread == scope_thread || share::thread_readable(env, &audience, &agent_id, thread).unwrap_or(false)
     };

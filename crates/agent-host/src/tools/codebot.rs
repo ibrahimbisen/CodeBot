@@ -16,7 +16,7 @@ use super::names::{
 use super::request::ToolRequest;
 use super::schema::{Z, boolean, text, trimmed};
 use super::state::{RoutineRunTurn, RunEnd};
-use super::{errors, turn};
+use super::{errors, share, turn};
 use codebot_runtime::tools::net::messaging::is_outbound_call;
 use codebot_runtime::tools::{ToolError, failure_text, tool_call_idempotency_key, tool_failure, tool_result, tool_text};
 use serde_json::{Map, Value, json};
@@ -424,6 +424,12 @@ pub async fn handle_codebot_tool(cx: &Cx<'_>, request: &ToolRequest, params: &Va
         _ => false,
     };
     let wait_caller = json!({ "agentId": sender, "inExecutionThread": in_execution && !side_task });
+    if tool == "list_waits" {
+        let audience = share::audience(env, sender, thread_id, turn_id)?;
+        if share::limited_turn(env, sender, &audience)? {
+            return list_own_waits(cx, params, &wait_caller, sender, caller_task.as_deref());
+        }
+    }
     if WAIT_TOOLS.contains(&tool)
         && let Some(result) = env.waits_handle_tool(params, &wait_caller)?
     {
@@ -438,6 +444,38 @@ pub async fn handle_codebot_tool(cx: &Cx<'_>, request: &ToolRequest, params: &Va
         return Ok(result);
     }
     family().await
+}
+
+/// `list_waits` in a limited turn: only the waits of this agent that belong to the chat of the caller.
+fn list_own_waits(cx: &Cx<'_>, params: &Value, caller: &Value, sender: &str, own_task: Option<&str>) -> Res<Value> {
+    let env = cx.env;
+    let other = params
+        .get("arguments")
+        .and_then(|a| a.get("agentId"))
+        .and_then(Value::as_str)
+        .is_some_and(|id| id != sender);
+    if other {
+        return Ok(tool_failure(share::CLOSED_TEXT));
+    }
+    let Some(mut result) = env.waits_handle_tool(params, caller)? else { return Ok(tool_failure(share::CLOSED_TEXT)) };
+    let Some(text) = result.get("contentItems").and_then(|items| items.get(0)).and_then(|item| item.get("text")).and_then(Value::as_str) else {
+        return Ok(result);
+    };
+    let Ok(mut listed) = serde_json::from_str::<Value>(text) else { return Ok(result) };
+    let waits = listed.get("waits").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut kept = Vec::new();
+    for wait in waits {
+        let request = wait.get("requestMessageId").and_then(Value::as_str).unwrap_or_default();
+        let task = if request.is_empty() { None } else { env.task_id_for_delivery(request)? };
+        if task.as_deref() == own_task {
+            kept.push(wait);
+        }
+    }
+    listed["waits"] = Value::Array(kept);
+    if let Some(item) = result.get_mut("contentItems").and_then(|items| items.get_mut(0)) {
+        item["text"] = Value::String(listed.to_string());
+    }
+    Ok(result)
 }
 
 /// `routine_no_update`.

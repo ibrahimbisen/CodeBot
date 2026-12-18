@@ -29,6 +29,23 @@ fn first_ask(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> bool {
     asked.insert(format!("{:p}\u{0}{agent_id}\u{0}{turn_id}", Arc::as_ptr(host)), now).is_none()
 }
 
+/// A stop that failed may be asked again at once.
+fn forget_ask(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) {
+    if let Some(asked) = ASKED.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        asked.remove(&format!("{:p}\u{0}{agent_id}\u{0}{turn_id}", Arc::as_ptr(host)));
+    }
+}
+
+/// The waits before a new sweep after a sweep that could not stop or remove some work. After the last one the sweep
+/// gives up until the next change of access.
+const RETRY_WAITS: [std::time::Duration; 5] = [
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(5),
+    std::time::Duration::from_secs(10),
+    std::time::Duration::from_secs(20),
+    std::time::Duration::from_secs(30),
+];
+
 /// What one sweep did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
@@ -47,7 +64,7 @@ fn chat_of(task: &Option<String>) -> SharedChat<'_> {
 /// True when every member who asked for the delivery is a remote member who may no longer write in its chat.
 fn ended(service: &dyn HostService, row: &EndDelivery) -> bool {
     !row.people.is_empty()
-        && row.people.iter().all(|person| service.channel_person_is_remote(person) && !service.sharing_can_write(person, &row.agent_id, chat_of(&row.task_id)))
+        && row.people.iter().all(|person| !person.starts_with("local-user:") && service.channel_person_is_remote(person) && !service.sharing_can_write(person, &row.agent_id, chat_of(&row.task_id)))
 }
 
 async fn stop_turn(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str, task_id: Option<&str>) -> bool {
@@ -102,6 +119,7 @@ pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
                 total.stopped += 1;
             } else {
                 total.failed += 1;
+                forget_ask(host, agent_id, turn_id);
             }
         }
         if !acted {
@@ -129,8 +147,19 @@ pub fn schedule(host: &Arc<AgentHost>) {
         map.insert(key, false);
     }
     let started = host.spawn(move |host| async move {
+        let mut retries = 0;
         loop {
-            sweep(&host).await;
+            let outcome = sweep(&host).await;
+            if outcome.failed == 0 {
+                retries = 0;
+            } else if let Some(wait) = RETRY_WAITS.get(retries) {
+                retries += 1;
+                tokio::time::sleep(*wait).await;
+                continue;
+            } else {
+                retries = 0;
+                tracing::warn!(failed = outcome.failed, "The access end gave up after several tries.");
+            }
             let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
             let map = running.get_or_insert_with(HashMap::new);
             match map.get_mut(&key) {

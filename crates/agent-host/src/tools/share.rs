@@ -114,7 +114,6 @@ pub const CODEBOT_OWN_TURN: &[&str] = &[
     "suggest_marketplace_app",
     "send_feedback",
     "withdraw_feedback",
-    "start_new_chat",
     "interrupt_agent",
     "routine_no_update",
     "routine_report_failure",
@@ -122,7 +121,6 @@ pub const CODEBOT_OWN_TURN: &[&str] = &[
     "close_wait",
     "list_waits",
     "workflow_answer",
-    "list_routines",
 ];
 
 /// Reference reads that show no data of the owner: the model list and the local skill texts.
@@ -171,8 +169,10 @@ pub const CLOSED_OWNER_SERVER: &[&str] = &[
     "project_scripts",
 ];
 
-/// Routine writes.
+/// Routine reads and writes, and the start of a new chat.
 pub const CLOSED_ROUTINES: &[&str] = &[
+    "list_routines",
+    "start_new_chat",
     "create_routine",
     "create_webhook_routine",
     "update_webhook_routine",
@@ -396,6 +396,22 @@ pub fn thread_audience(env: &dyn ToolEnv, agent_id: &str, task_id: &str, carried
     Ok(ids)
 }
 
+/// The members of the audience who are limited on this agent, or who read nothing of it: a person who is no longer an
+/// enabled member, or whose scope ended, counts as limited for the rest of the turn.
+pub fn limited_ids(env: &dyn ToolEnv, agent_id: &str, audience: &[String]) -> Res<Vec<String>> {
+    if audience.is_empty() {
+        return Ok(Vec::new());
+    }
+    let limited = env.sharing_limited_members(agent_id)?;
+    let mut out = Vec::new();
+    for member in audience {
+        if limited.contains(member) || !env.sharing_can_read(member, agent_id, SharedChat::Main)? {
+            out.push(member.clone());
+        }
+    }
+    Ok(out)
+}
+
 /// Every member of the audience reads the chat. A chat that cannot be named is read only when no member of the audience
 /// is limited on the agent.
 pub fn all_read(env: &dyn ToolEnv, audience: &[String], agent_id: &str, chat: &Chat) -> Res<bool> {
@@ -412,8 +428,7 @@ pub fn all_read(env: &dyn ToolEnv, audience: &[String], agent_id: &str, chat: &C
             Ok(true)
         }
         None => {
-            let limited = env.sharing_limited_members(agent_id)?;
-            Ok(!audience.iter().any(|member| limited.contains(member)))
+            Ok(limited_ids(env, agent_id, audience)?.is_empty())
         }
     }
 }
@@ -431,7 +446,7 @@ pub fn limited_turn(env: &dyn ToolEnv, agent_id: &str, audience: &[String]) -> R
     if audience.is_empty() {
         return Ok(false);
     }
-    if env.sharing_limited_members(agent_id)?.iter().any(|member| audience.contains(member)) {
+    if !limited_ids(env, agent_id, audience)?.is_empty() {
         return Ok(true);
     }
     for agent in env.list_agents()? {

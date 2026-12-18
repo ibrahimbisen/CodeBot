@@ -384,10 +384,17 @@ impl ProjectSharing {
             .collect()
     }
 
-    /// `canRead(memberId, agentId, chat)`. A person who is not an enabled plain member is not limited by a share.
+    /// `canRead(memberId, agentId, chat)`. An owner or an admin reads all, and so does the person of this computer. A
+    /// plain member reads what the scope holds. A member who is disabled, or who is not on the server any more, reads
+    /// nothing.
     pub fn can_read_chat(&self, member_id: &str, agent_id: &str, chat: &Chat<'_>) -> bool {
-        let Some(member) = self.plain_members().into_iter().find(|member| member.id == member_id) else { return true };
-        self.scope_of(&Actor::of(&member), agent_id, true).can_read(chat)
+        let known = self.team.lock().member(member_id);
+        match known {
+            Some(member) if member.disabled => false,
+            Some(member) if member.role == TeamRole::Member => self.scope_of(&Actor::of(&member), agent_id, true).can_read(chat),
+            Some(_) => true,
+            None => member_id == "local" || member_id.starts_with("local-user:"),
+        }
     }
 
     /// `addStarted(agentId, memberIds, taskId)`: only members whose scope on the agent is `scoped` get the record.

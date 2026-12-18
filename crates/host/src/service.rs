@@ -1904,7 +1904,7 @@ impl HostService {
     /// Whether the member may still write in the chat. A person who is not an enabled member of a configured server may
     /// not. An owner or an admin may.
     pub fn sharing_can_write(&self, member_id: &str, agent_id: &str, chat: codebot_app_services::host::SharedChat<'_>) -> bool {
-        if !self.configured() {
+        if !self.configured() || member_id == SIGNED_OUT_CHANNEL_MEMBER_ID || member_id.starts_with("local-user:") {
             return true;
         }
         let Some(member) = self.store.lock().member(member_id) else { return false };
