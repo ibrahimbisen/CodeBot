@@ -395,7 +395,7 @@ risks since the last release.
 Run E2E scripts and broad checks on GitHub, not on this computer.
 
 1. Push your branch as `test/<name>`: `git push codebot HEAD:refs/heads/test/<name>`. Never push
-   to `main` for a test: a push to `main` starts a release.
+   to `main` for a test: releases are made from `main` (`docs/codebot/releases.md`).
 2. The push starts `CI` (types, lint, unit tests) and `E2E` (`.github/workflows/e2e.yml`). To run
    only some scripts, run `gh workflow run E2E -R ibrahimbisen/CodeBot --ref test/<name>
    -f scripts=<names>`; `bun scripts/ci-e2e.ts --list` prints the names and groups.
