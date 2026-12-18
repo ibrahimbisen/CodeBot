@@ -199,6 +199,15 @@ impl ChannelStore<'_> {
         rows.iter().rev().map(stored_message).collect()
     }
 
+    /// [`ChannelStore::messages`] from `since` on: the messages of a person who joined later (0: all).
+    pub fn messages_since(&self, channel_id: &str, before: Option<i64>, limit: Option<i64>, since: i64) -> AgentResult<Vec<Value>> {
+        if since <= 0 {
+            return self.messages(channel_id, before, limit);
+        }
+        let args = vec![json!(channel_id), json!(since), json!(before.unwrap_or(MAX_SAFE_INTEGER)), json!(limit.unwrap_or(-1))];
+        self.all("chMessagesFrom", args)?.iter().rev().map(stored_message).collect()
+    }
+
     /// `message(channelId, messageId)`: a shown message.
     pub fn message(&self, channel_id: &str, message_id: &str) -> AgentResult<Option<Value>> {
         self.get("chMessage", vec![json!(channel_id), json!(message_id)])?.as_ref().map(stored_message).transpose()
@@ -279,9 +288,15 @@ impl ChannelStore<'_> {
 
     /// `page(channelId, before, limit = 100)`: with the older extent when there are older messages.
     pub fn page(&self, channel_id: &str, before: Option<i64>, limit: i64) -> AgentResult<Value> {
-        let mut page = self.page_without_extent(channel_id, before, limit)?;
+        self.page_since(channel_id, before, limit, 0)
+    }
+
+    /// [`ChannelStore::page`] for a person who reads from `since` on: the messages, the tasks of those messages, the
+    /// cursor and the older extent stop at `since`.
+    pub fn page_since(&self, channel_id: &str, before: Option<i64>, limit: i64, since: i64) -> AgentResult<Value> {
+        let mut page = self.page_without_extent_since(channel_id, before, limit, since)?;
         if let Some(cursor) = page["olderCursor"].as_i64() {
-            let extent = self.older_extent(channel_id, cursor)?;
+            let extent = self.older_extent_since(channel_id, cursor, since)?;
             if let (Some(page), Some(extent)) = (page.as_object_mut(), extent.as_object()) {
                 for (key, value) in extent {
                     page.insert(key.clone(), value.clone());
@@ -293,15 +308,20 @@ impl ChannelStore<'_> {
 
     /// `pageWithoutExtent(channelId, before, limit = 100)`.
     pub fn page_without_extent(&self, channel_id: &str, before: Option<i64>, limit: i64) -> AgentResult<Value> {
-        let mut messages = self.messages(channel_id, before, Some(limit + 1))?;
+        self.page_without_extent_since(channel_id, before, limit, 0)
+    }
+
+    fn page_without_extent_since(&self, channel_id: &str, before: Option<i64>, limit: i64, since: i64) -> AgentResult<Value> {
+        let mut messages = self.messages_since(channel_id, before, Some(limit + 1), since)?;
         let has_older = usize::try_from(limit).is_ok_and(|limit| messages.len() > limit);
         if has_older {
             messages.remove(0);
         }
         let older_cursor = if has_older { messages.first().map_or(Value::Null, |message| message["sequence"].clone()) } else { Value::Null };
+        let tasks = if since > 0 { self.tasks_since(channel_id, since)? } else { self.tasks(channel_id)? };
         Ok(json!({
             "channel": self.channel(channel_id)?,
-            "tasks": self.tasks(channel_id)?,
+            "tasks": tasks,
             "messages": messages,
             "olderCursor": older_cursor,
             "throughSequence": self.latest_sequence(channel_id)?,
@@ -310,6 +330,23 @@ impl ChannelStore<'_> {
 
     fn latest_sequence(&self, channel_id: &str) -> AgentResult<i64> {
         Ok(self.messages(channel_id, None, Some(1))?.first().and_then(|message| message["sequence"].as_i64()).unwrap_or(0))
+    }
+
+    /// The tasks whose request message a person who reads from `since` on may read. A task carries the text of its
+    /// request (`instruction`), so a task of an earlier message is not theirs.
+    pub fn tasks_since(&self, channel_id: &str, since: i64) -> AgentResult<Vec<Value>> {
+        let mut kept = Vec::new();
+        for task in self.tasks(channel_id)? {
+            let request = task["requestMessageId"].as_str().unwrap_or_default();
+            let readable = match self.message(channel_id, request)? {
+                Some(message) => message["sequence"].as_i64().unwrap_or(0) >= since,
+                None => false,
+            };
+            if readable {
+                kept.push(task);
+            }
+        }
+        Ok(kept)
     }
 
     /// `storedSequence(channelId)`: the highest sequence, deleted messages too.
@@ -365,7 +402,16 @@ impl ChannelStore<'_> {
 
     /// `olderExtent(channelId, before)`: `{ olderCount, oldestAt? }`.
     pub fn older_extent(&self, channel_id: &str, before: i64) -> AgentResult<Value> {
-        let row = self.get("chOlderExtent", vec![json!(channel_id), json!(channel_id), json!(before)])?;
+        self.older_extent_since(channel_id, before, 0)
+    }
+
+    /// [`ChannelStore::older_extent`] from `since` on.
+    pub fn older_extent_since(&self, channel_id: &str, before: i64, since: i64) -> AgentResult<Value> {
+        let row = if since > 0 {
+            self.get("chOlderExtentFrom", vec![json!(channel_id), json!(since), json!(channel_id), json!(since), json!(before)])?
+        } else {
+            self.get("chOlderExtent", vec![json!(channel_id), json!(channel_id), json!(before)])?
+        };
         let older_count = match &row {
             Some(row) => required_number(row, "older_count")?,
             None => 0,

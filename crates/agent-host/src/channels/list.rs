@@ -52,7 +52,19 @@ impl ChannelStore<'_> {
             let raw = row["channel_json"].as_str().ok_or_else(|| failure("Expected string column channel_json."))?;
             let parsed: Value = serde_json::from_str(raw).map_err(|error| failure(error.to_string()))?;
             let channel = decode_channel(&parsed).map_err(failure)?;
-            let latest = match row["latest_json"].as_str().filter(|text| !text.is_empty()) {
+            // A chat of people is listed only for its people (the owner and the admins included), from `since` on.
+            let since = match super::people::access(&channel, member_id) {
+                super::people::Access::Denied => continue,
+                super::people::Access::Everyone => 0,
+                super::people::Access::Since(since) => since,
+            };
+            let latest_text = if since > 0 {
+                self.get_row("chLatestFrom", vec![channel["id"].clone(), json!(since)])?
+                .and_then(|row| row["latest_json"].as_str().map(str::to_string))
+            } else {
+                row["latest_json"].as_str().map(str::to_string)
+            };
+            let latest = match latest_text.as_deref().filter(|text| !text.is_empty()) {
                 Some(text) => {
                     let value: Value = serde_json::from_str(text).map_err(|error| failure(error.to_string()))?;
                     if !is_channel_message(&value) {
@@ -65,19 +77,22 @@ impl ChannelStore<'_> {
             let id = channel["id"].as_str().unwrap_or_default().to_string();
             let counts = self.get_row("chTaskCounts", vec![json!(id)])?;
             let number = |value: Option<&Value>| value.and_then(Value::as_f64).unwrap_or(0.0);
-            let unread = self.get_row(
-                "chUnreadCount",
-                vec![
-                    json!(id),
-                    json!(id),
-                    json!(member_id),
-                    json!(member_id),
-                    json!(excluded),
-                    json!(format!("{CHANNEL_ROUTING_EVENT_ITEM_TYPE_PREFIX}%")),
-                    json!(format!("{MCP_SIGN_IN_ITEM_TYPE_PREFIX}%")),
-                    json!(format!("{SETTING_LINK_ITEM_TYPE_PREFIX}%")),
-                ],
-            )?;
+            let mut unread_args = vec![
+                json!(id),
+                json!(id),
+                json!(member_id),
+                json!(member_id),
+                json!(excluded),
+                json!(format!("{CHANNEL_ROUTING_EVENT_ITEM_TYPE_PREFIX}%")),
+                json!(format!("{MCP_SIGN_IN_ITEM_TYPE_PREFIX}%")),
+                json!(format!("{SETTING_LINK_ITEM_TYPE_PREFIX}%")),
+            ];
+            let unread = if since > 0 {
+                unread_args.push(json!(since));
+                self.get_row("chUnreadCountFrom", unread_args)?
+            } else {
+                self.get_row("chUnreadCount", unread_args)?
+            };
             let members = channel["members"].as_array().cloned().unwrap_or_default();
             let kept: Vec<Value> = threads
                 .get(&id)

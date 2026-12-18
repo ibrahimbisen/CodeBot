@@ -93,11 +93,51 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
         store: store.clone(),
     };
+    audit_chat_people(context, &crate::channels::agent::host(context), store.clone());
     let push = push_notifications(context);
     *push.ports.agents.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(agents));
     let _ = push.ports.session_use.set(Arc::clone(routes.session_use()));
     routes.set_push(Arc::new(PushRoutes(Arc::clone(&push.service))));
     routes.set_live_activity(Arc::new(LiveActivityRoutes(Arc::clone(&push.live))));
+}
+
+/// The audit entries of the people of a group chat (`chat-person-added`, `chat-person-removed`): the agent host gives the
+/// member ids, and the server audit log keeps the names that the team has now.
+fn audit_chat_people(context: &Context, host: &Arc<codebot_agent_host::host::AgentHost>, store: codebot_team::store::SharedTeamStore) {
+    let admin = crate::channels::host_admin::host_admin(context);
+    let services = context.services.clone();
+    host.services()
+        .agent_events()
+        .subscribe(move |name, args| {
+            if name != codebot_agent_host::channels::apply::CHAT_AUDIT_EVENT {
+                return;
+            }
+            let Some(entry) = args.get(0).cloned() else { return };
+            let (admin, services, store) = (Arc::clone(&admin), services.clone(), store.clone());
+            tokio::spawn(async move {
+                let Some(server_id) = services.host().get_status().await.ok().and_then(|status| status["serverId"].as_str().map(str::to_string)) else {
+                    return;
+                };
+                let named = |member: &Value| -> Value {
+                    let id = member["id"].as_str().unwrap_or_default();
+                    let name = store.lock().member(id).map(|member| member.name.filter(|name| !name.trim().is_empty()).unwrap_or(member.username));
+                    json!({ "id": id, "name": name.unwrap_or_else(|| id.to_string()) })
+                };
+                let changes = entry["changes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|change| {
+                        let mut change = change.clone();
+                        change["member"] = named(&change["member"]);
+                        (change, None)
+                    })
+                    .collect();
+                let actor = named(&json!({ "id": entry["actor"]["id"] }));
+                admin.audit().record(&server_id, &actor, changes);
+            });
+        })
+        .keep();
 }
 
 struct SharedPush {
@@ -935,8 +975,9 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 "read" => {
                     let read = codebot_agent_host::channels::renderer::parse_channel_read(&payload)
                         .map_err(|error| ServiceFailure::Input(error.message))?;
+                    // A chat of people answers only its people, from the moment they joined.
                     self.host
-                        .run(move |host| async move { service::page(&host, &read.channel_id, read.before_sequence) })
+                        .run(move |host| async move { service::page_as(&host, &read.channel_id, read.before_sequence, Some(&member_id)) })
                         .await
                 }
                 "message-authors" => {
@@ -951,7 +992,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                             Ok(Value::Array(
                                 messages
                                     .iter()
-                                    .map(|message| json!({ "id": message.get("id"), "author": message.get("author") }))
+                                    .map(|message| json!({ "id": message.get("id"), "author": message.get("author"), "sequence": message.get("sequence") }))
                                     .collect(),
                             ))
                         })
@@ -961,7 +1002,31 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     let channel_id = payload["channelId"].as_str().unwrap_or_default().to_string();
                     let before = payload["before"].as_i64().unwrap_or_default();
                     self.host
-                        .run(move |host| async move { store::store(&host).older_extent(&channel_id, before) })
+                        .run(move |host| async move {
+                            let channels = store::store(&host);
+                            let since = codebot_agent_host::channels::people::require_reader(&channels.channel(&channel_id)?, &member_id)?;
+                            channels.older_extent_since(&channel_id, before, since)
+                        })
+                        .await
+                }
+                "set-people" => {
+                    let channel_id = payload["channelId"].as_str().unwrap_or_default().to_string();
+                    let revision = payload["revision"].as_i64().unwrap_or(0);
+                    let list = payload["people"].clone();
+                    let talk = payload.get("talk").filter(|talk| !talk.is_null()).cloned();
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::channels::people::set_people(&host, person, &channel_id, revision, list, talk).await
+                        })
+                        .await
+                }
+                "typing" => {
+                    let channel_id = payload["channelId"].as_str().unwrap_or_default().to_string();
+                    let typing = payload["typing"].as_bool().unwrap_or(false);
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::channels::people::set_typing(&host, &channel_id, &member_id, typing).map(|()| json!({}))
+                        })
                         .await
                 }
                 "command" => {
@@ -1051,6 +1116,15 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 .await
                 .map_err(|error| ServiceFailure::Failed(error.message))?;
             Ok(codebot_host::api_routes::agents::AttachmentOwners { agents, channels })
+        })
+    }
+
+    fn attachment_channel_messages(&self, id: String) -> BoxFuture<'_, Result<Vec<(String, String)>, ServiceFailure>> {
+        Box::pin(async move {
+            self.host
+                .run(move |host| async move { host.mailbox().with(|mailbox| mailbox.attachment_channel_messages(&id)) })
+                .await
+                .map_err(|error| ServiceFailure::Failed(error.message))
         })
     }
 

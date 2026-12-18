@@ -456,6 +456,26 @@ pub fn server_safe_mode_reason(value: &Value) -> Res {
     }
 }
 
+/// `decodeTeamPeople`: `{ people: [{ memberId, name, avatarUrl? }] }`.
+pub fn team_people(value: &Value) -> Res {
+    const INVALID: &str = "Invalid team people response.";
+    let items = value.get("people").and_then(Value::as_array).ok_or(INVALID)?;
+    let people = items
+        .iter()
+        .map(|item| {
+            let record = item.as_object().ok_or(INVALID)?;
+            let id = record.get("memberId").and_then(Value::as_str).ok_or(INVALID)?;
+            let name = record.get("name").and_then(Value::as_str).ok_or(INVALID)?;
+            let mut person = json!({ "memberId": id, "name": name });
+            if let Some(url) = record.get("avatarUrl").filter(|url| url.is_string() || url.is_null()) {
+                person["avatarUrl"] = url.clone();
+            }
+            Ok(person)
+        })
+        .collect::<Res<Vec<Value>>>()?;
+    Ok(json!({ "people": people }))
+}
+
 pub fn decoder(decode: fn(&Value) -> Res) -> Decoder {
     Arc::new(move |value| decode(&value))
 }

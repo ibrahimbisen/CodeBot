@@ -1,6 +1,7 @@
 //! The read side of `ChannelService` (`src/backend/channel-service.ts`) that the renderer channels use: `page` with the
 //! seen dependencies and the task waits.
 use crate::channels::contract::CHANNEL_PARALLEL_LIMIT;
+use crate::channels::people;
 use crate::channels::store::{ACTIVE_ASSIGNMENT_STATES, active_assignment, store};
 use crate::error::AgentResult;
 use crate::host::AgentHost;
@@ -34,6 +35,12 @@ fn settled(task: &Value) -> bool {
 /// `ChannelService.page(channelId, before)` with the hooks of the app: `#channelHeld` and the drain's
 /// `channelTurnLimit`.
 pub fn page(host: &Arc<AgentHost>, channel_id: &str, before: Option<i64>) -> AgentResult<Value> {
+    page_as(host, channel_id, before, None)
+}
+
+/// [`page`] for a reader: a chat of people answers only its people, from the moment they joined
+/// (`error.backend.channelNotFound` for anyone else). `None` is the host itself (the agents of the chat).
+pub fn page_as(host: &Arc<AgentHost>, channel_id: &str, before: Option<i64>, viewer: Option<&str>) -> AgentResult<Value> {
     let usage_limited = |agent_id: &str| {
         let limits = host.usage_limits();
         !limits.may_drain(agent_id) && !limits.may_try(agent_id)
@@ -45,20 +52,36 @@ pub fn page(host: &Arc<AgentHost>, channel_id: &str, before: Option<i64>) -> Age
             None
         }
     };
-    page_with(host, channel_id, before, &PageHooks { usage_limited: &usage_limited, channel_turn_limit: &channel_turn_limit })
+    page_with_viewer(host, channel_id, before, &PageHooks { usage_limited: &usage_limited, channel_turn_limit: &channel_turn_limit }, viewer)
 }
 
 /// `ChannelService.page(channelId, before)`: the stored page; the newest page also has the seen dependencies of the
 /// waiting tasks and the waits of the queued tasks (`waits`, only when there are some).
 pub fn page_with(host: &AgentHost, channel_id: &str, before: Option<i64>, hooks: &PageHooks<'_>) -> AgentResult<Value> {
+    page_with_viewer(host, channel_id, before, hooks, None)
+}
+
+/// [`page_with`] for a reader (see [`page_as`]).
+pub fn page_with_viewer(host: &AgentHost, channel_id: &str, before: Option<i64>, hooks: &PageHooks<'_>, viewer: Option<&str>) -> AgentResult<Value> {
     let channels = store(host);
-    let mut page = channels.page(channel_id, before, 100)?;
+    let since = match viewer {
+        Some(viewer) => people::require_reader(&channels.channel(channel_id)?, viewer)?,
+        None => 0,
+    };
+    let mut page = channels.page_since(channel_id, before, 100, since)?;
     if before.is_some() {
         return Ok(page);
     }
     let tasks: Vec<Value> = page["tasks"].as_array().cloned().unwrap_or_default();
     let tasks = channels.with_seen_dependencies(channel_id, tasks)?;
-    let waits = task_waits(host, channel_id, &tasks, hooks)?;
+    let mut waits = task_waits(host, channel_id, &tasks, hooks)?;
+    if let Some(viewer) = viewer {
+        // A wait names the channel that keeps the agent busy: not a chat that the reader may not read.
+        waits.retain(|wait| match wait["channelId"].as_str() {
+            Some(other) => people::may_read(host, other, viewer).unwrap_or(false),
+            None => true,
+        });
+    }
     page["tasks"] = Value::Array(tasks);
     if !waits.is_empty() {
         page["waits"] = Value::Array(waits);

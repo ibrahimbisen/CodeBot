@@ -124,6 +124,9 @@ export function teamIpcHandlers({
       listMembers: payloadHandler(stringPayload("serverId"), (serverId) =>
         runCauseEffect(remoteServers.listMembers(serverId)),
       ),
+      listPeople: payloadHandler(stringPayload("serverId"), () =>
+        Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+      ),
       updateMember: payloadHandler(agentRequest(parseUpdateTeamMember), ({ serverId, payload }) =>
         runCauseEffect(remoteServers.updateMember(serverId, payload)),
       ),

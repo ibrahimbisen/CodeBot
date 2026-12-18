@@ -759,23 +759,28 @@ pub async fn route_storage(
         if let Some(force) = body.get("force") {
             input["force"] = force.clone();
         }
-        if !admin {
-            super::channels::require_visible_channel(request, Some(agents), view, &channel_id).await?;
-        }
+        // A chat of people is closed to everyone who is not one of its people, an admin included.
+        super::channels::require_visible_channel(request, Some(agents), view, &channel_id).await?;
         let usage = storage.usage(input, None).await.map_err(storage_failure)?;
         let hidden = &view.hidden;
-        let hidden_messages: HashSet<String> = if hidden.is_empty() {
+        let caller = super::agents::Caller::of(request.member);
+        let since = match agents.channels("get", json!(channel_id), &caller).await.map_err(http)? {
+            channel if channel.is_null() => 0,
+            channel => super::channel_people::reader_since(&channel, &caller.id).unwrap_or(0),
+        };
+        let hidden_messages: HashSet<String> = if hidden.is_empty() && since == 0 {
             HashSet::new()
         } else {
-            let caller = super::agents::Caller::of(request.member);
             let messages = agents.channels("message-authors", json!(channel_id), &caller).await.map_err(http)?;
             messages
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter(|message| {
-                    message.pointer("/author/kind").and_then(Value::as_str) == Some("agent")
-                        && message.pointer("/author/id").and_then(Value::as_str).is_some_and(|id| hidden.contains(id))
+                    // A file of a message before the person joined is not theirs; nor is one of a hidden agent.
+                    message.get("sequence").and_then(Value::as_i64).is_some_and(|sequence| sequence < since)
+                        || (message.pointer("/author/kind").and_then(Value::as_str) == Some("agent")
+                            && message.pointer("/author/id").and_then(Value::as_str).is_some_and(|id| hidden.contains(id)))
                 })
                 .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_string))
                 .collect()
@@ -828,7 +833,7 @@ pub async fn route_storage(
     let body = request.body()?;
     if channel == "storage:get-usage" {
         hidden_body_agent(&body, view)?;
-        if !admin && let Some(channel_id) = body.get("channelId").and_then(Value::as_str) {
+        if let Some(channel_id) = body.get("channelId").and_then(Value::as_str) {
             super::channels::require_visible_channel(request, views.agents, view, channel_id).await?;
         }
         let living = (!admin).then_some(&view.listed);

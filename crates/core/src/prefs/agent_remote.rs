@@ -121,6 +121,8 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:channels:compact-context",
     "agent:channels:compact-availability",
     "agent:channels:delete-history",
+    "agent:channels:set-people",
+    "agent:channels:typing",
 ];
 
 /// The `backgroundProcesses` channels with a remote branch answered here.

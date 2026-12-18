@@ -17,11 +17,15 @@ pub const SET_IMAGE: &str = "agent:channels:set-image";
 pub const CLEAR_CONTEXT: &str = "agent:channels:clear-context";
 pub const DELETE_HISTORY: &str = "agent:channels:delete-history";
 
+/// `agent:channels:set-people` (`SetChannelPeopleInput`) and `agent:channels:typing` (`ChannelTypingInput`): group chats.
+pub const SET_PEOPLE: &str = "agent:channels:set-people";
+pub const TYPING: &str = "agent:channels:typing";
+
 pub const DELETE: &str = "agent:channels:delete";
 pub const LIST: &str = "agent:channels:list";
 pub const COMMAND: &str = "agent:channels:command";
 
-pub const METHODS: &[&str] = &[READ, LIST, COMMAND, DELETE, DELETE_MESSAGE, SET_IMAGE, CLEAR_CONTEXT, DELETE_HISTORY];
+pub const METHODS: &[&str] = &[READ, LIST, COMMAND, DELETE, DELETE_MESSAGE, SET_IMAGE, CLEAR_CONTEXT, DELETE_HISTORY, SET_PEOPLE, TYPING];
 
 /// `INPUT_LIMITS.identifier`.
 const IDENTIFIER_LIMIT: usize = 128;
@@ -58,6 +62,36 @@ pub fn parse_delete_channel_message(value: &Value) -> AgentResult<(String, Strin
     ))
 }
 
+/// `parseSetChannelPeople`: `(channelId, revision, people, talk)`.
+pub fn parse_set_channel_people(value: &Value) -> AgentResult<(String, i64, Value, Option<Value>)> {
+    let invalid = || AgentError::invalid("Provide a valid chat and people list.");
+    let object = value.as_object().ok_or_else(invalid)?;
+    let talk = object.get("talk");
+    if !is_identifier(object.get("channelId"))
+        || !is_sequence(object.get("revision"))
+        || !crate::channels::people::is_people(object.get("people"), false)
+        || !talk.is_none_or(|talk| matches!(talk.as_str(), Some("agents" | "people")))
+    {
+        return Err(invalid());
+    }
+    Ok((
+        object["channelId"].as_str().unwrap_or_default().to_string(),
+        object["revision"].as_f64().map_or(0, |revision| revision as i64),
+        object["people"].clone(),
+        talk.cloned(),
+    ))
+}
+
+/// `parseChannelTyping`: `(channelId, typing)`.
+pub fn parse_channel_typing(value: &Value) -> AgentResult<(String, bool)> {
+    let invalid = || AgentError::invalid("Provide a valid chat and typing state.");
+    let object = value.as_object().ok_or_else(invalid)?;
+    match (object.get("channelId"), object.get("typing")) {
+        (channel, Some(Value::Bool(typing))) if is_identifier(channel) => Ok((channel.and_then(Value::as_str).unwrap_or_default().to_string(), *typing)),
+        _ => Err(invalid()),
+    }
+}
+
 /// `parseChannelId`: the payload itself is the channel id.
 pub fn parse_channel_id(value: &Value) -> AgentResult<String> {
     require_string(Some(value), "channelId", IDENTIFIER_LIMIT)
@@ -72,6 +106,16 @@ pub fn parse_set_channel_image(value: &Value) -> AgentResult<(String, Option<cra
     Ok((channel_id, crate::lifecycle::inputs::parse_avatar_image(value.get("image"))?))
 }
 
+/// The person at this app may read the channel (a chat of people is theirs only when they are in it).
+async fn require_local_reader(host: &Arc<AgentHost>, channel_id: &str) -> AgentResult<()> {
+    let person = crate::identity::channel_actor(host).await?;
+    let (id, member) = (channel_id.to_string(), person["id"].as_str().unwrap_or_default().to_string());
+    host.run(move |host| async move {
+        if crate::channels::people::may_read(&host, &id, &member)? { Ok(()) } else { Err(AgentError::text("error.backend.channelNotFound")) }
+    })
+    .await?
+}
+
 pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
     let image_host = Arc::clone(host);
     registry.register(SET_IMAGE, move |call| {
@@ -79,7 +123,33 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         async move {
             host.remember(&call);
             let (channel_id, image) = parse_set_channel_image(&scoped_payload(&call.params)?)?;
+            require_local_reader(&host, &channel_id).await?;
             Ok(host.run(move |host| async move { images::set_image(&host, &channel_id, image).await }).await??)
+        }
+    });
+    // Group chats: the people of a chat, and who types.
+    let people_host = Arc::clone(host);
+    registry.register(SET_PEOPLE, move |call| {
+        let host = Arc::clone(&people_host);
+        async move {
+            host.remember(&call);
+            let (channel_id, revision, people, talk) = parse_set_channel_people(&scoped_payload(&call.params)?)?;
+            let person = crate::identity::channel_actor(&host).await?;
+            Ok(host
+                .run(move |host| async move { crate::channels::people::set_people(&host, person, &channel_id, revision, people, talk).await })
+                .await??)
+        }
+    });
+    let typing_host = Arc::clone(host);
+    registry.register(TYPING, move |call| {
+        let host = Arc::clone(&typing_host);
+        async move {
+            host.remember(&call);
+            let (channel_id, typing) = parse_channel_typing(&scoped_payload(&call.params)?)?;
+            let person = crate::identity::channel_actor(&host).await?;
+            let member = person["id"].as_str().unwrap_or_default().to_string();
+            host.run(move |host| async move { crate::channels::people::set_typing(&host, &channel_id, &member, typing) }).await??;
+            Ok(Value::Null)
         }
     });
     // `clearChannelContext(channelId, host.channelActor())`.
@@ -89,6 +159,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         async move {
             host.remember(&call);
             let channel_id = parse_channel_id(&scoped_payload(&call.params)?)?;
+            require_local_reader(&host, &channel_id).await?;
             host.run(move |host| async move {
                 let person = crate::identity::channel_actor(&host).await?;
                 history::clear_channel_context(&host, &channel_id, person).await
@@ -148,6 +219,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         async move {
             host.remember(&call);
             let channel_id = parse_channel_id(&scoped_payload(&call.params)?)?;
+            require_local_reader(&host, &channel_id).await?;
             host.run(move |host| async move { history::delete_channel_history(&host, &channel_id).await }).await??;
             Ok(Value::Null)
         }
@@ -159,6 +231,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         async move {
             host.remember(&call);
             let (channel_id, message_id) = parse_delete_channel_message(&scoped_payload(&call.params)?)?;
+            require_local_reader(&host, &channel_id).await?;
             host.run(move |host| async move { commands::delete_message(&host, &channel_id, &message_id, None, true).await })
                 .await??;
             Ok(Value::Null)
@@ -171,8 +244,10 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             host.remember(&call);
             let payload = scoped_payload(&call.params)?;
             let input = parse_channel_read(&payload)?;
+            let person = crate::identity::channel_actor(&host).await?;
+            let viewer = person["id"].as_str().unwrap_or_default().to_string();
             let page = host
-                .run(move |host| async move { service::page(&host, &input.channel_id, input.before_sequence) })
+                .run(move |host| async move { service::page_as(&host, &input.channel_id, input.before_sequence, Some(&viewer)) })
                 .await??;
             Ok(page)
         }
