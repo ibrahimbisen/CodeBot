@@ -48,8 +48,12 @@ export function createAgentDockFiles(
             error: limit ? t("composer.error.attachmentLimit", { limit: INPUT_LIMITS.attachments }) : undefined,
           };
         }
-        const result = insertFileReferences(text(), pastedFileReferences(accepted), { before, selection });
-        if (result.value.length > INPUT_LIMITS.messageText) {
+        // A picture shows once, as its thumbnail: it gets no chip in the text. Another file keeps its chip.
+        const named = accepted.filter((file) => file.kind !== "image");
+        const result = named.length
+          ? insertFileReferences(text(), pastedFileReferences(named), { before, selection })
+          : undefined;
+        if (result && result.value.length > INPUT_LIMITS.messageText) {
           discard(accepted);
           return { result: undefined, accepted: [], error: t("error.agent.messageTooLong") };
         }

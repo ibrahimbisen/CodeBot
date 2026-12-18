@@ -1,3 +1,4 @@
+import { removeAttachmentReferences } from "@codebot/contracts/attachment-references";
 import { chatVisualReply } from "@codebot/contracts/chat-visual";
 import type {
   AgentApproval,
@@ -90,6 +91,14 @@ export interface AgentDockChatVoice {
   onCancel: () => void;
   onFinish: () => void;
   onSend: () => void;
+}
+
+/** The text of a message without the names of its pictures: a picture shows once, as its thumbnail. */
+export function dockBody(body: string, attachments: readonly DraftAttachment[] | undefined): string {
+  let shown = body;
+  for (const attachment of attachments ?? [])
+    if (attachment.kind === "image" && attachment.previewUrl) shown = removeAttachmentReferences(shown, attachment.id);
+  return shown.trim();
 }
 
 export function isDockMessage(message: AgentMessage): boolean {
@@ -461,16 +470,20 @@ export function AgentDockChat(props: {
                         <Show
                           when={isDockVisualReply(message)}
                           fallback={
-                            <div class="agent-dock-markdown message-markdown">
-                              <MarkdownMessageText
-                                body={message.body}
-                                agents={props.agents}
-                                attachments={message.attachments}
-                                onSelectAgent={(agentId) => props.onSelectAgent?.(agentId)}
-                                onOpenAttachment={() => props.onOpenInMain()}
-                                onOpenLink={(url) => props.onOpenLink?.(url)}
-                              />
-                            </div>
+                            <Show when={dockBody(message.body, message.attachments)}>
+                              {(body) => (
+                                <div class="agent-dock-markdown message-markdown">
+                                  <MarkdownMessageText
+                                    body={body()}
+                                    agents={props.agents}
+                                    attachments={message.attachments}
+                                    onSelectAgent={(agentId) => props.onSelectAgent?.(agentId)}
+                                    onOpenAttachment={() => props.onOpenInMain()}
+                                    onOpenLink={(url) => props.onOpenLink?.(url)}
+                                  />
+                                </div>
+                              )}
+                            </Show>
                           }
                         >
                           <div class="agent-dock-visual">
@@ -496,16 +509,20 @@ export function AgentDockChat(props: {
                   <Bubble align="end" variant="secondary" class="agent-dock-bubble" data-pending="">
                     <BubbleContent>
                       <Show when={message.attachments?.length} fallback={<p class="agent-dock-text">{message.text}</p>}>
-                        <div class="agent-dock-markdown message-markdown">
-                          <MarkdownMessageText
-                            body={message.text}
-                            agents={props.agents}
-                            attachments={[...(message.attachments ?? [])]}
-                            onSelectAgent={(agentId) => props.onSelectAgent?.(agentId)}
-                            onOpenAttachment={() => props.onOpenInMain()}
-                            onOpenLink={(url) => props.onOpenLink?.(url)}
-                          />
-                        </div>
+                        <Show when={dockBody(message.text, message.attachments)}>
+                          {(body) => (
+                            <div class="agent-dock-markdown message-markdown">
+                              <MarkdownMessageText
+                                body={body()}
+                                agents={props.agents}
+                                attachments={[...(message.attachments ?? [])]}
+                                onSelectAgent={(agentId) => props.onSelectAgent?.(agentId)}
+                                onOpenAttachment={() => props.onOpenInMain()}
+                                onOpenLink={(url) => props.onOpenLink?.(url)}
+                              />
+                            </div>
+                          )}
+                        </Show>
                         <DockImages images={message.attachments} onOpen={() => props.onOpenInMain()} />
                       </Show>
                     </BubbleContent>
