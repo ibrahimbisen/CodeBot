@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { AuthService } from "../server/auth-service";
 import { D1AuthRepository } from "../server/d1-auth-repository";
+import { type ApnsConfig, ApnsRelaySender } from "../server/live-activity-relay";
 import {
   deliverPendingRemoteAuthEvents,
   notifyAccountProfileChanged,
@@ -15,6 +16,7 @@ import { IdentityStore } from "./login/identity-store";
 import { LoginService } from "./login/login-service";
 import { IdentityProvider } from "./login/provider";
 import { SecretBox } from "./login/secret-box";
+import { ApnsHttp2 } from "./runtime/apns-http2";
 import type { BackgroundTasks } from "./runtime/background";
 import { MemoryRateLimit } from "./runtime/memory-rate-limit";
 import type { SqliteD1Database } from "./runtime/sqlite-d1";
@@ -56,11 +58,43 @@ export interface AccountServices {
   identities: IdentityStore;
   login: LoginService;
   guard: AccountGuard;
+  /** The relay to Apple's push service; null without a push key. */
+  push: PushRelay | null;
   flushAuthEvents: () => void;
+}
+
+export interface PushRelay {
+  sender: ApnsRelaySender;
+  limit: RateLimit;
+  close(): void;
+}
+
+// The limit of `LIVE_ACTIVITY_RATE_LIMITER` (wrangler.jsonc): for each host and each kind of push, in one minute.
+const PUSH_LIMIT = 300;
+
+export function createPushRelay(config: ApnsConfig, logger: Pick<Logger, "warn">): PushRelay {
+  const connection = new ApnsHttp2();
+  const send = async (input: string, init: RequestInit) => {
+    const response = await connection.fetch(input, init);
+    // Apple's reason, such as InvalidProviderToken for a wrong key. The address has the phone's token: not logged.
+    if (!response.ok)
+      logger.warn("Apple did not accept a push.", { status: response.status, reason: await reason(response) });
+    return response;
+  };
+  return {
+    sender: new ApnsRelaySender(config, send),
+    limit: new MemoryRateLimit({ limit: PUSH_LIMIT, periodSeconds: 60 }),
+    close: () => connection.close(),
+  };
 }
 
 // The limits of the Worker rate limit bindings (wrangler.jsonc), each for one minute.
 const MARKETPLACE_LIMITS = { ingress: 300, mutation: 30, upload: 5 } as const;
+
+async function reason(response: Response): Promise<string> {
+  const match = /"reason"\s*:\s*"([A-Za-z]{1,60})"/u.exec(await response.clone().text());
+  return match?.[1] ?? "unknown";
+}
 
 function accountBindings(
   config: AccountConfig,
@@ -155,6 +189,7 @@ export function createAccountServices(input: {
     identities,
     login: new LoginService({ database, provider, identities, config, logger, sessionsRevoked: flushAuthEvents }),
     guard,
+    push: config.apns ? createPushRelay(config.apns, logger) : null,
     flushAuthEvents,
   };
 }

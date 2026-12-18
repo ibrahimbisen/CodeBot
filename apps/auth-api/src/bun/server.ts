@@ -90,6 +90,8 @@ export async function startAccountService(
     marketplaceBundles: new FileBucket(marketplaceBundleFolder(config.dataDir)),
     background,
   });
+  if (services.push) logger.info("Push to iPhones is on.");
+  else logger.warn("Push to iPhones is off.", { problems: config.apnsProblems });
   await seedMarketplaceAtStart(sqlite, config.dataDir, logger);
   const router = new Router();
   registerHealthRoutes(router, services);
@@ -144,6 +146,7 @@ export async function startAccountService(
       await Promise.race([server.stop(), timeoutAfter(STOP_REQUEST_LIMIT_MS)]);
       await server.stop(true);
       await scheduler.stop();
+      services.push?.close();
       const unfinished = await background.drain(STOP_BACKGROUND_LIMIT_MS);
       if (unfinished > 0) logger.warn("Background tasks did not finish before the stop.", { unfinished });
       database.close();

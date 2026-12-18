@@ -72,11 +72,19 @@ export function requestAgentTemplates(): AgentTemplates {
   return new AgentTemplates(routeServices().bindings);
 }
 
-// This service has no Apple (APNs) or Firebase (FCM) keys: the push routes answer 503.
-export function requestApnsRelay(): null {
-  return null;
+/** The relay to Apple's push service. Without a push key in the settings it is null, and the routes answer 503. */
+export function requestApnsRelay() {
+  const push = routeServices().push;
+  if (!push) return null;
+  const limit = (key: string) => Effect.promise(() => push.limit.limit({ key })).pipe(Effect.map((r) => r.success));
+  return {
+    sender: push.sender,
+    allow: (hostId: string) => limit(`host:${hostId}`),
+    allowNotification: (hostId: string) => limit(`notification:host:${hostId}`),
+  };
 }
 
+// This service has no Firebase (FCM) key: the Android push route answers 503.
 export function requestFcmRelay(): null {
   return null;
 }

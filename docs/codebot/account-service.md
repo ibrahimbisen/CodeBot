@@ -144,6 +144,7 @@ You need [Bun](https://bun.sh) on the server and a checkout of the CodeBot relea
    | `ACCOUNT_LOGIN_FLOW_SECONDS` | Life of a pending sign-in (default 600) |
    | `ACCOUNT_REPLACE_SECRET_KEY` | `true` once, to accept a new secret key (see "Secret key") |
    | `ACCOUNT_MINIMUM_VERSION_*` | Optional minimum app versions |
+   | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | Optional Apple push key for iPhones (see "Push to iPhones") |
    | `CODEBOT_LOG_LEVEL` | `debug`, `info`, `warn` or `error` |
 
 3. Start the service. A value in the process environment wins over the file:
@@ -291,6 +292,29 @@ The Bun router serves the kept routes of the upstream account API unchanged: the
 `/v1/auth/password/sign-up`). The phone and the desktop use the device flow when
 the app cannot open a browser.
 
+## Push to iPhones
+
+Notifications and Live Activities reach a phone with a closed app only through Apple's push service. The service sends
+them when it has a push key of the Apple team that signs the phone app. Without a key, the push routes answer 503
+(`notification_unavailable`, `live_activity_unavailable`), and the Live Activity changes only while the phone app is open.
+
+1. At [developer.apple.com](https://developer.apple.com/account/resources/authkeys/list), with the team that signs the
+   phone app, add a key with **Apple Push Notifications service (APNs)**, for the environment **Sandbox & Production**.
+   Apple lets you download `AuthKey_<KEY_ID>.p8` only one time.
+2. Put the settings in the environment file of the service. The key goes on one line, with `\n` for each line end:
+
+   ```sh
+   { printf 'APNS_PRIVATE_KEY=%s\n' "$(awk '{printf "%s\\n", $0}' AuthKey_<KEY_ID>.p8)"
+     printf 'APNS_KEY_ID=<KEY_ID>\nAPNS_TEAM_ID=<TEAM_ID>\n'; } >> /etc/codebot/account.env
+   ```
+
+   `APNS_TOPIC` is the bundle ID of the phone app (default `run.codebot.mobile`).
+3. Restart the service. The log says `Push to iPhones is on.`, or it names the setting that is wrong. A wrong setting
+   does not stop the service.
+
+An app from Xcode uses the sandbox address, and an app from TestFlight or the App Store uses the production address.
+The phone names its address, and the same key works for both. The service does not log or store a push.
+
 ## Marketplace (Skills and Agents)
 
 The service lists the CodeBot catalog of `marketplace/production-catalog` (`MARKETPLACE_ROUTE_FILES` in
@@ -326,15 +350,16 @@ All tests start the real service and a mock provider. They write `.codebot-build
 | `bun run test:account-user-disabled` | Encrypted token at rest, timer, check before a request, disabled and removed users, Signal events, grace time, secret key |
 | `bun run test:account-remote-access` | Hosts, invitations, members with no plan limit, sessions, tickets, removed routes, isolation between users |
 | `bun run test:account-marketplace` | Catalog seed (start, command, repeat), lists, filters, search, details, downloads, install receipts, skill publishing (checks, owner rules, unpublish), agent publishing off, rate limit |
+| `bun run test:account-push` | The iPhone push relay with a mock of Apple's HTTP/2 service: headers, addresses, answers, missing and wrong keys |
 | `bun run test:account-signal` | The real Signal service with the account service: tickets, TURN credentials, access ends when the user is disabled |
 | `bun run --cwd apps/auth-api test` | Migrations, including the CodeBot chain `migrations-codebot/` |
 
 ## Limits that remain
 
 - Not tested against a real Nextcloud.
-- Push relays for iPhone and Android (APNs and FCM) and the Slack, Discord, Telegram and GitHub connectors need
-  secrets that only the upstream project has. Their routes are not served. The Mac app (Rust) also has no push
-  sender for its phones, so phones get no notifications while the app is in the background.
+- Push to iPhones needs your own Apple push key (see "Push to iPhones"). Push to Android (FCM) is not served.
+- The Slack, Discord, Telegram and GitHub connectors need secrets that only the upstream project has. Their routes are
+  not served.
 - TURN over TLS (TCP 5349) in the home stack needs a certificate for the TURN name in `remote/turn-tls/`
   (see [remote-desktop-setup.md](remote-desktop-setup.md), 2B), or `TURN_TLS_DISABLED=true`.
 

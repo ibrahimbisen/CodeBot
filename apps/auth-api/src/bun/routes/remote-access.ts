@@ -49,7 +49,7 @@ const ROUTE_FILES = [
   "v2/remote/owner-transfers/index.ts",
   "v2/remote/owner-transfers/$transferId/accept.ts",
   "v2/remote/owner-transfers/$transferId/decline.ts",
-  // Phone pushes. This service has no Apple or Firebase keys, so these answer 503 "not available".
+  // Phone pushes. iPhone: needs the APNS_* settings. Android: this service has no Firebase key. Without a key: 503.
   "v2/remote/hosts/$hostId/notification.ts",
   "v2/remote/hosts/$hostId/live-activity.ts",
   "v2/remote/hosts/$hostId/android-notification.ts",
