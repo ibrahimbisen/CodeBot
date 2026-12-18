@@ -4,9 +4,8 @@
 // a resize), at most `THUMBNAIL_CONCURRENCY` at a time. The viewer still opens the full picture.
 
 import { createSignal } from "solid-js";
+import { renderThumbnail } from "./thumbnail-render";
 
-/** The width of a thumbnail in pixels: 3 times the chip, for a sharp picture on a Retina screen. */
-export const THUMBNAIL_WIDTH = 192;
 const THUMBNAIL_CONCURRENCY = 2;
 /** Thumbnails kept at the same time; the oldest object URL is released first. */
 const THUMBNAIL_LIMIT = 96;
@@ -31,18 +30,55 @@ function schedule<T>(job: () => Promise<T>): Promise<T> {
   });
 }
 
-async function render(file: Blob): Promise<string | null> {
-  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
-  const bitmap = await createImageBitmap(file, { resizeWidth: THUMBNAIL_WIDTH, resizeQuality: "medium" });
+interface Reply {
+  id: number;
+  blob: Blob | null;
+}
+
+function isReply(value: unknown): value is Reply {
+  return (
+    typeof value === "object" && value !== null && "id" in value && typeof value.id === "number" && "blob" in value
+  );
+}
+
+let worker: Worker | null | undefined;
+let nextJob = 0;
+const replies = new Map<number, (blob: Blob | null) => void>();
+
+/** One worker for all thumbnails; `null` when the page cannot start one (then the page itself decodes). */
+function thumbnailWorker(): Worker | null {
+  if (worker !== undefined) return worker;
   try {
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-    context.drawImage(bitmap, 0, 0);
-    return URL.createObjectURL(await canvas.convertToBlob({ type: "image/png" }));
-  } finally {
-    bitmap.close();
+    const started = new Worker(new URL("./attachment-thumbnail.worker.ts", import.meta.url), { type: "module" });
+    started.addEventListener("message", (event) => {
+      if (!isReply(event.data)) return;
+      replies.get(event.data.id)?.(event.data.blob instanceof Blob ? event.data.blob : null);
+      replies.delete(event.data.id);
+    });
+    started.addEventListener("error", () => {
+      worker = null;
+      started.terminate();
+      for (const reply of replies.values()) reply(null);
+      replies.clear();
+    });
+    worker = started;
+  } catch {
+    worker = null;
   }
+  return worker;
+}
+
+async function render(file: Blob): Promise<string | null> {
+  const active = typeof Worker === "function" ? thumbnailWorker() : null;
+  let blob = active
+    ? await new Promise<Blob | null>((resolve) => {
+        nextJob += 1;
+        replies.set(nextJob, resolve);
+        active.postMessage({ id: nextJob, file });
+      })
+    : await renderThumbnail(file);
+  if (!blob && active && worker === null) blob = await renderThumbnail(file).catch(() => null);
+  return blob ? URL.createObjectURL(blob) : null;
 }
 
 /** The object URL of a small picture of `file`, made once; `null` when the file cannot be decoded here. */
