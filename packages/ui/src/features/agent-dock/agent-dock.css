@@ -759,8 +759,6 @@
 .agent-dock-composer.composer[data-has-attachments] > .composer-attachments {
   grid-column: 1 / -1;
   grid-row: 1;
-  max-height: 120px;
-  overflow-y: auto;
   margin: 0;
 }
 
