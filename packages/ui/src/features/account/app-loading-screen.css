@@ -238,3 +238,9 @@
 .server-connection-content[hidden] {
   display: none;
 }
+
+/* WebKit resamples each plush picture at high quality on its first paint: 48 pictures took 300 to 400 ms. The fast
+   resample looks the same at this size. */
+.app-loading-plush svg image {
+  image-rendering: optimizeSpeed;
+}

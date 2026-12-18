@@ -5,7 +5,7 @@
 //! The app has one skill service: the group installs it as `services.skills()`, which the marketplace, the agent
 //! templates, the agent import and `agentAdmin` call.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_app_catalog::skills::{self, Skills, SkillsOptions};
 use codebot_bridge::server::Registry;

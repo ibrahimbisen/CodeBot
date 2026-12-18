@@ -1,4 +1,4 @@
-// QA-E2E-B scenarios (owner QA-E2E-B, docs/rust-migration/status/e2e.md "QA-E2E-B"): the groups whose owners report
+// QA-E2E-B scenarios (owner QA-E2E-B, 69bec9a41:docs/rust-migration/status/e2e.md "QA-E2E-B"): the groups whose owners report
 // "done", called on `window.codebot` in one page step each, normalized like `ports.ts`, and compared with the
 // Electron flags-off run. Not in `TAURI_SCENARIOS` (QA-E2E's loop); run with
 // `e2e/run.sh --tauri-only --tauri-mode app --run-id qbN --tauri-scenarios qab-...`.

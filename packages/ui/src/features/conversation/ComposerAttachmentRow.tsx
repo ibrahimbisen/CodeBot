@@ -5,6 +5,7 @@ import { useText } from "../../text";
 import { fileBadge } from "./AttachmentCards";
 import { attachmentReferenceTone } from "./AttachmentReference";
 import { loadAttachmentImage } from "./attachment-image-load";
+import { attachmentThumbnail } from "./attachment-thumbnails";
 import { ImageLightbox, type ImageLightboxOpening, isLightboxImage } from "./ImageLightbox";
 
 export interface ComposerPendingImage {
@@ -51,7 +52,10 @@ export function ComposerAttachmentRow(props: {
             const chip = () =>
               attachment.kind === "image" && attachment.previewUrl && !unavailable() ? "image" : "file";
             const preview = () => (
-              <AttachmentPreviewImage url={attachment.previewUrl ?? ""} onFailed={() => setUnavailable(true)} />
+              <AttachmentPreviewImage
+                url={attachmentThumbnail(attachment.id) ?? attachment.previewUrl ?? ""}
+                onFailed={() => setUnavailable(true)}
+              />
             );
             return (
               <div class="composer-attachment ui-removable-image" data-kind={chip()}>
@@ -130,7 +134,8 @@ function AttachmentPreviewImage(props: { url: string; onFailed: () => void }) {
   let image: HTMLImageElement | undefined;
   createEffect(
     () => props.url,
-    (url) => (image ? loadAttachmentImage(image, url, () => props.onFailed()) : undefined),
+    // An empty URL: the thumbnail is being made, so the full picture is not loaded.
+    (url) => (image && url ? loadAttachmentImage(image, url, () => props.onFailed()) : undefined),
   );
   return <img ref={image} alt="" />;
 }

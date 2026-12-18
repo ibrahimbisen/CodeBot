@@ -1,7 +1,7 @@
 //! `voice` (`IPC_ENDPOINTS.voice`), owner VOICE. Electron: `src/main/ipc/voice-handlers.ts`, with the services of
 //! `crates/voice` (`codebot_voice`): dictation models and transcription, the Scribe stream, speech, the voice server.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
 use codebot_bridge::server::Registry;
 use codebot_voice::{Voice, VoiceConfig};

@@ -9,7 +9,7 @@
 //! The requests are channels whose handler the host has (`codebot_agent_host::agent_methods`). A part of the host
 //! that adds a channel asks RT-WIRE3 to list it here (the test checks that each listed channel has its handler).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_agent_host::host::HostHooks;
 use codebot_agent_host::providers::runtime::ProviderRuntimeOptions;

@@ -891,6 +891,12 @@ export const CODEBOT_TOOL_DEFINITIONS: readonly CodeBotToolDefinition[] = [
           "True, the default, for a request, question or delegated task: CodeBot sends the recipient's result back. False for information that the recipient must not answer, such as a status or your own reply to a task; it ends the exchange.",
         )
         .optional(),
+      taskId: z
+        .string()
+        .describe(
+          "Only to reach another chat of your own agent: set recipientAgentIds to your own agent id, and set taskId to main for the main chat or to the taskId of an open thread. It cannot name the chat that you write from. The message shows as from your chat, not from the user. Then expectsReply is false unless you set it to true.",
+        )
+        .optional(),
     },
   },
 ];

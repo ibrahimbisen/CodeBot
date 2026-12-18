@@ -1,5 +1,5 @@
 //! REVIEW-PORT checks of the vault (`crates/connectors/src/vault`). The bugs are in
-//! `docs/rust-migration/status/review-port.md`.
+//! `69bec9a41:docs/rust-migration/status/review-port.md`.
 mod common;
 
 use codebot_bridge::server::Registry;

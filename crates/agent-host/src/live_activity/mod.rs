@@ -37,6 +37,9 @@ const REGISTRATION_LIFETIME_MS: u64 = ACTIVITY_LIFETIME_MS + 4 * 60 * 60 * 1000;
 /// `LIVE_ACTIVITY_SEALED_LIMIT`.
 const SEALED_LIMIT: usize = 3_600;
 const SECRET_BYTES: usize = 32;
+/// An agent that nobody saw for this long and that works again starts a new run.
+const STARTED_CONTINUE_MS: u64 = 12 * 60 * 1000;
+const STARTED_KEEP_MS: u64 = 60 * 60 * 1000;
 
 /// What the app gives the service.
 pub trait LiveActivityPorts: Send + Sync {
@@ -66,6 +69,8 @@ pub struct LiveRegistration {
     /// The modes "Everything working" and "One server": the host sends the summary of its working agents.
     pub summary: bool,
     pub server_name: String,
+    /// How many computers the phone shows (0: unknown). Above 1, the summary says that it is not complete.
+    pub computer_count: i64,
 }
 
 struct SentState {
@@ -132,6 +137,8 @@ struct Read {
     snapshot: Value,
     counts: Vec<(String, i64)>,
     agents: Vec<Value>,
+    /// The agents that the member does not see.
+    hidden: HashSet<String>,
 }
 
 pub struct LiveActivityPush {
@@ -139,6 +146,8 @@ pub struct LiveActivityPush {
     runtime: tokio::runtime::Handle,
     ports: Arc<dyn LiveActivityPorts>,
     state: Mutex<State>,
+    /// When each working agent started to work: `(start, last seen)` in ms. The runtime has no start time of a turn.
+    started: Mutex<HashMap<String, (u64, u64)>>,
 }
 
 fn keys_of(secret: &[u8]) -> (Keys, [u8; 32]) {
@@ -148,7 +157,7 @@ fn keys_of(secret: &[u8]) -> (Keys, [u8; 32]) {
 
 impl LiveActivityPush {
     pub fn new(host: &Arc<AgentHost>, runtime: tokio::runtime::Handle, ports: Arc<dyn LiveActivityPorts>) -> Arc<Self> {
-        Arc::new(Self { host: Arc::downgrade(host), runtime, ports, state: Mutex::new(State::default()) })
+        Arc::new(Self { host: Arc::downgrade(host), runtime, ports, state: Mutex::new(State::default()), started: Mutex::default() })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -172,6 +181,75 @@ impl LiveActivityPush {
                 }
             })
             .keep();
+        // A dev server that starts, stops, fails or gets its port changes the list of the summary.
+        let me = Arc::downgrade(self);
+        crate::dev_servers::dev_servers().on_changed(Arc::new(move || {
+            let Some(me) = me.upgrade() else { return };
+            let ids: Vec<u64> = me.state().registrations.iter().filter(|registration| registration.value.summary).map(|registration| registration.id).collect();
+            for id in ids {
+                me.schedule(id, EVENT_DELAY_MS);
+            }
+        }));
+    }
+
+    /// `(start, ...)` of each working agent in ms: the time of its first sighting while it works without a break.
+    /// An agent that the member sees and that does not work now loses its start; one that nobody saw for 12 minutes
+    /// starts again.
+    fn started_at(&self, working: &[String], visible: &[String], now: u64) -> Vec<u64> {
+        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        started.retain(|id, (_, seen)| now.saturating_sub(*seen) < STARTED_KEEP_MS && (working.contains(id) || !visible.contains(id)));
+        working
+            .iter()
+            .map(|id| {
+                let entry = started.entry(id.clone()).or_insert((now, now));
+                if now.saturating_sub(entry.1) > STARTED_CONTINUE_MS {
+                    entry.0 = now;
+                }
+                entry.1 = now;
+                entry.0
+            })
+            .collect()
+    }
+
+    /// The working agents of the summary, each with its avatar, task, start and link, and this host as a computer
+    /// (`LiveActivityComputer`, or `Null` when no agent works and no dev server runs).
+    fn summary_data(
+        &self,
+        server_id: &str,
+        name: &str,
+        read: &Read,
+        island: &Island,
+        avatar: &dyn Fn(&Value, &str) -> String,
+        now: u64,
+    ) -> (Vec<summary::SummaryAgent>, Value) {
+        let mut agents = summary::agents_of(&read.snapshot);
+        let roster = read.snapshot["agents"].as_array().cloned().unwrap_or_default();
+        let visible: Vec<String> = roster.iter().filter_map(|agent| agent["id"].as_str().map(str::to_string)).collect();
+        let working: Vec<String> = agents.iter().map(|agent| agent.id.clone()).collect();
+        let text = props::island_text();
+        for (agent, started) in agents.iter_mut().zip(self.started_at(&working, &visible, now)) {
+            if let Some(entry) = roster.iter().find(|entry| entry["id"].as_str() == Some(agent.id.as_str())) {
+                agent.avatar = avatar(entry, "working");
+            }
+            agent.task = props::plain(&island.current_task(&agent.id, &text), 240);
+            agent.started_at = started / 1_000;
+        }
+        // The longest running agent first; the same start by name.
+        agents.sort_by(|a, b| a.started_at.cmp(&b.started_at).then_with(|| a.name.cmp(&b.name)));
+        let servers = summary::servers_of(&crate::dev_servers::dev_servers().list(None), &read.hidden, now);
+        let computer = summary::computer_of(server_id, name, &agents, &servers);
+        (agents, computer)
+    }
+
+    /// The computer of this host for the phone app while it is open (`/v1/live-activity/computer`): the same data as
+    /// the summary push. `session_id` finds the avatar photos that the phone registered. `Null`: nothing to show.
+    pub async fn computer(&self, session_id: Option<&str>, viewer: LiveViewer, server_id: &str, name: &str) -> Value {
+        let Some(read) = self.gather(&viewer.member_id, viewer.protocol, &viewer.capabilities).await else { return Value::Null };
+        let photos = session_id.and_then(|session_id| self.state().by_session(session_id).map(|registration| registration.photos.clone())).unwrap_or_default();
+        let mut island = Island::default();
+        island.apply_snapshot(&read.snapshot);
+        let avatar = |agent: &Value, mood: &str| avatar_file(&photos, agent, mood);
+        self.summary_data(server_id, name, &read, &island, &avatar, now_ms()).1
     }
 
     /// `register(sessionId, viewer, value)`.
@@ -314,7 +392,7 @@ impl LiveActivityPush {
                 (count > 0 && !hidden.contains(agent_id)).then(|| (agent_id.clone(), count))
             })
             .collect();
-        Some(Read { snapshot, counts, agents })
+        Some(Read { snapshot, counts, agents, hidden })
     }
 
     /// `#read(registration)`: the presentation of the member's island.
@@ -434,10 +512,7 @@ impl LiveActivityPush {
                 let id = agent["id"].as_str().unwrap_or_default();
                 props::head_color(agent["avatarSeed"].as_str().unwrap_or_default(), agent["avatarHue"].as_i64(), colors.get(id).map(String::as_str))
             };
-            let avatar = |agent: &Value, mood: &str| {
-                let id = agent["id"].as_str().unwrap_or_default();
-                photos.get(id).cloned().unwrap_or_else(|| props::bloub_file(agent["avatarSeed"].as_str().unwrap_or_default(), agent.get("avatarHue"), mood))
-            };
+            let avatar = |agent: &Value, mood: &str| avatar_file(&photos, agent, mood);
             let input = props::ViewInput {
                 agent_color: &agent_color,
                 avatar: &avatar,
@@ -446,8 +521,13 @@ impl LiveActivityPush {
                 thread_id,
             };
             let summary = registration.value.summary.then(|| {
-                let agents = summary::agents_of(&read.snapshot);
-                (summary::props_of(&registration.value.server_name, &agents), agents.into_iter().map(|agent| agent.id).collect::<Vec<_>>())
+                let (agents, computer) =
+                    self.summary_data(&server_id, &registration.value.server_name, &read, &registration.island, &avatar, now);
+                let partial = registration.value.computer_count > 1;
+                (
+                    summary::props_of(&registration.value.server_name, &agents, Some(&computer), partial),
+                    agents.into_iter().map(|agent| agent.id).collect::<Vec<_>>(),
+                )
             });
             let props = match &summary {
                 Some((props, _)) => Some(props.clone()),
@@ -592,6 +672,12 @@ impl crate::push_notifications::LiveActivityShows for LiveActivityShowsOf {
 /// The Live Activities as the push notifications ask them (`liveActivityShows`).
 pub struct LiveActivityShowsOf(pub Weak<LiveActivityPush>);
 
+/// The avatar file of an agent: the photo that the phone registered, else the Bloub of its seed.
+fn avatar_file(photos: &HashMap<String, String>, agent: &Value, mood: &str) -> String {
+    let id = agent["id"].as_str().unwrap_or_default();
+    photos.get(id).cloned().unwrap_or_else(|| props::bloub_file(agent["avatarSeed"].as_str().unwrap_or_default(), agent.get("avatarHue"), mood))
+}
+
 /// `#sealToFit(props, keys)`: the first shorter form that fits.
 fn seal_to_fit(props: &Value, keys: &Keys) -> String {
     let mut sealed = String::new();
@@ -670,5 +756,6 @@ pub fn read_registration(body: &Value) -> Result<LiveRegistration, String> {
         photos,
         summary: body.get("summary") == Some(&Value::Bool(true)),
         server_name: body.get("serverName").and_then(Value::as_str).unwrap_or_default().to_string(),
+        computer_count: body.get("computerCount").and_then(Value::as_i64).unwrap_or(0),
     })
 }

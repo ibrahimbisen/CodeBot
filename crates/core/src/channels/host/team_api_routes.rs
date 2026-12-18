@@ -493,6 +493,17 @@ impl TeamLiveActivity for LiveActivityRoutes {
     fn reconnected(&self, session_id: &str) {
         self.0.reconnected(session_id);
     }
+
+    fn computer<'a>(&'a self, session_id: Option<&'a str>, viewer: PushViewer, body: &'a Value) -> codebot_host::ports::BoxFuture<'a, Value> {
+        let viewer = LiveViewer {
+            member_id: viewer.member_id,
+            protocol: viewer.protocol,
+            capabilities: viewer.capabilities.into_iter().collect(),
+        };
+        let text = |field: &str| body.get(field).and_then(Value::as_str).unwrap_or_default().to_string();
+        let (server_id, name) = (text("serverId"), text("serverName"));
+        Box::pin(async move { self.0.computer(session_id, viewer, &server_id, &name).await })
+    }
 }
 
 struct PushRoutes(Arc<PushNotifications>);

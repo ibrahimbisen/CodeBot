@@ -1,6 +1,6 @@
 // biome-ignore-all lint/nursery/noUnsafeTypeAssertion: recorder script: fixture JSON has no static type; replay compares it against the recording.
 // RAM measurement of the Electron app (flags off / Rust parts on) and the Tauri shell. See
-// docs/rust-migration/status/perf-ram.md. Run through ~/Developer/heavy-lock.sh, after e2e/perf/build.sh:
+// 69bec9a41:docs/rust-migration/status/perf-ram.md. Run through ~/Developer/heavy-lock.sh, after e2e/perf/build.sh:
 //   node node_modules/tsx/dist/cli.mjs e2e/perf/measure.ts --plan A,B,C --runs 3 --out .codebot-build/perf/runs/<id>
 import { type ChildProcess, spawn } from "node:child_process";
 import { copyFileSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";

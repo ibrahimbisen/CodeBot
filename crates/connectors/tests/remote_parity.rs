@@ -3,7 +3,7 @@
 //! from the real TypeScript handlers by `tests/ts/record-remote.ts` (fake server client, same answers):
 //!   bun --preload ./crates/connectors/tests/ts/electron-stub.ts crates/connectors/tests/ts/record-remote.ts
 //! Each case checks the answer (or the error text), the routes and bodies sent to the server, the copied text and the
-//! opened links. RP-013 and RP-017 (`docs/rust-migration/status/review-port.md`).
+//! opened links. RP-013 and RP-017 (`69bec9a41:docs/rust-migration/status/review-port.md`).
 mod common;
 
 use codebot_bridge::server::Registry;

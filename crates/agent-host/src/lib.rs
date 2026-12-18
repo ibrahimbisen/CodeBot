@@ -10,7 +10,7 @@
 //!
 //! Other channel groups reach the host through the shared `AgentService` trait ([`service`]).
 //!
-//! Owners (the split is in `docs/rust-migration/status/agent-host.md`): RT-WIRE3 (lead: [`host`], [`error`],
+//! Owners (the split is in `69bec9a41:docs/rust-migration/status/agent-host.md`): RT-WIRE3 (lead: [`host`], [`error`],
 //! [`request`], [`texts`], [`service`], [`conversation`], [`delivery`], [`attention`], [`background_processes`],
 //! [`ports`]); AGENT-STORE (the agent store, [`lifecycle`], [`profile`]); AGENT-PROV (the provider runtime,
 //! [`status`]); REV-THREADS, with AGENT-STORE while it is away ([`threads`], [`channels`], [`reads`], [`admin`],

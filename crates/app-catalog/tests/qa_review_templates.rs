@@ -1,5 +1,5 @@
 //! REVIEW-PORT checks of the template publish against `src/main/agent-template-service.ts`. The bugs are in
-//! `docs/rust-migration/status/review-port.md`. No network, no Keychain: only the secret check before the upload. Run
+//! `69bec9a41:docs/rust-migration/status/review-port.md`. No network, no Keychain: only the secret check before the upload. Run
 //! with `$OBC/tools/heavy.sh cargo test --offline -p codebot-app-catalog --test qa_review_templates -- --include-ignored`.
 use codebot_app_catalog::templates::contract::assert_no_secrets;
 use codebot_runtime::redaction::{Redactor, register_secret_value};

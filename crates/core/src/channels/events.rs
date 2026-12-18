@@ -7,7 +7,7 @@
 //! shutdown (`TEARDOWN_ORDER.hostEvents`, 85.5). The channels are scoped: `"local"` is this host, any other server
 //! is asked through the shared remote servers (`GROUP.remote`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
 use codebot_bridge::server::{Call, Registry};
 use codebot_host::error::HostError;

@@ -1,5 +1,5 @@
 //! REVIEW-PORT checks of `explorer:watch` and `explorer:unwatch` as the Tauri shell calls them (one core client for
-//! every app window). The bugs are in `docs/rust-migration/status/review-port.md`.
+//! every app window). The bugs are in `69bec9a41:docs/rust-migration/status/review-port.md`.
 use codebot_bridge::server::{Registry, ServerConfig, serve};
 use codebot_workspace::{Workspace, WorkspaceConfig, register};
 use serde_json::{Value, json};

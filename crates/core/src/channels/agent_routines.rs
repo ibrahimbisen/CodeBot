@@ -1,7 +1,7 @@
 //! `agentRoutines` (`IPC_ENDPOINTS.agentRoutines`), owner REV-BD. Electron: `src/main/ipc/routine-handlers.ts`. The
 //! checks and the calls of the agent service are in `crate::agent_groups::routines` (shared with `channelRoutines`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use crate::agent_groups::routines::RoutineChannels;
 use codebot_bridge::protocol::RpcError;

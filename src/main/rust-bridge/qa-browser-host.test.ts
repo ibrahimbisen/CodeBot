@@ -2,7 +2,7 @@
 // QA-BD: the line-JSON link between TS (`RustBrowserHost`) and `codebot-browser-host`, checked against the real host
 // binary. No browser is launched: every call below gets an error reply from the host, and the tests only look at
 // whether a reply comes at all. The "QA bug #n" tests were tracked bugs, fixed by REV-BD
-// (docs/rust-migration/status/qa-browser-db.md).
+// (69bec9a41:docs/rust-migration/status/qa-browser-db.md).
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

@@ -123,7 +123,7 @@ export function runProviderProbe(
 
 // ---------------------------------------------------------------------------------------------
 // Real client: talks to the `provider-host` binary (crate codebot-providers), which runs the Codex
-// app-server / ACP processes. See docs/rust-migration/status/p3-providers.md for the wire format.
+// app-server / ACP processes. See 69bec9a41:docs/rust-migration/status/p3-providers.md for the wire format.
 // ---------------------------------------------------------------------------------------------
 
 export function resolveProviderHostBinary(env: NodeJS.ProcessEnv = process.env): string {
@@ -857,7 +857,7 @@ const LOST_TURNS_SESSION = "{sessionId}";
  * readers (usage, saved sign-in check).
  * Not served (the options or the flavor make `createRustAcpFacadeClient` pick the TS client): other provider specific
  * account readers, saved key checks, endpoint rewrites, wake turns after the prompt ends, child sessions, stdio relays.
- * See `docs/rust-migration/status/p3-providers.md`.
+ * See `69bec9a41:docs/rust-migration/status/p3-providers.md`.
  */
 export class RustAcpFacadeClient extends EventEmitter<RustClientEvents> implements Partial<AgentClient> {
   /** The app puts memories, teammates, instruction files and saved logins in front of each turn, not in the instructions. */

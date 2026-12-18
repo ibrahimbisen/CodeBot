@@ -530,6 +530,13 @@ export function AgentThreadView(props: AgentThreadViewProps) {
         chatColor: undefined,
       });
     const senderId = message.senderAgentId;
+    const chat = message.exchange?.senderChat;
+    if (chat && senderId === props.agent.id)
+      return {
+        kind: "agent",
+        name: t("chat.message.fromOwnChat", { agent: props.agent.name, title: chat.title }),
+        agent: props.agent,
+      };
     if (senderId === undefined || senderId === props.agent.id)
       return { kind: "agent", name: props.agent.name, agent: props.agent };
     const sender = props.agents.find((candidate) => candidate.id === senderId);
@@ -588,7 +595,10 @@ export function AgentThreadView(props: AgentThreadViewProps) {
             skills={props.skills}
             onSelectAgent={(agentId) =>
               agentId === current().exchange?.senderAgentId
-                ? props.onSelectAgent?.(agentId, current().exchange?.senderTaskId ?? MAIN_THREAD_ID)
+                ? props.onSelectAgent?.(
+                    agentId,
+                    current().exchange?.senderChat?.id ?? current().exchange?.senderTaskId ?? MAIN_THREAD_ID,
+                  )
                 : props.onSelectAgent?.(agentId)
             }
             onOpenTag={props.onOpenTag}

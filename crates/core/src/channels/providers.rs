@@ -9,7 +9,7 @@
 //! A payload the renderer leaves out (`undefined`) arrives as `null`: `app:refresh-agent-providers` reads it as
 //! `undefined` (TS `optionalPayload`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::provider_admin::provider_admin;
 use super::{Context, Group};
 use codebot_app_services::{OpenExternal, ServiceError};

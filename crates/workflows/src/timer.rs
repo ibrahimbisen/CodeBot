@@ -6,7 +6,7 @@
 //! `active` check turns false when the timer is suspended or held, and a failing source is reported as
 //! `routine_scheduler_failed` and does not stop the others. After a pass the 2 s re-fire gap starts and the timer arms.
 //!
-//! Rules from `docs/rust-migration/runtime-pattern.md`: the task is owned (`RoutineTimer::stop` joins it), it takes a
+//! Rules from `69bec9a41:docs/rust-migration/runtime-pattern.md`: the task is owned (`RoutineTimer::stop` joins it), it takes a
 //! `CancellationToken`, and it ends when the token is cancelled, also in the middle of a pass.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

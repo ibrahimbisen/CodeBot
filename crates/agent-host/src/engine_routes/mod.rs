@@ -2,7 +2,7 @@
 //! scopes of the engines' port calls, and the host's API over `runtime:drain.*`, `runtime:boot.*` and
 //! `runtime:threads.*` (the calls that `AgentService` makes to `#drain`, `#boot` and `#threads`).
 //!
-//! How the ports are answered (the rule of `docs/rust-migration/status/agent-host.md`): the owner of each TypeScript
+//! How the ports are answered (the rule of `69bec9a41:docs/rust-migration/status/agent-host.md`): the owner of each TypeScript
 //! object writes `register_ports(host, scope)`; [`install`] calls them for the three scopes, then registers the
 //! answers of these routes (the hooks of the constructors in `agent-service.ts` that are AgentService code, `crypto`,
 //! `i18n`, `userErrors`, the `fs.*` of the thread lifecycle, the `store.database.*` reads). A port with no owner yet

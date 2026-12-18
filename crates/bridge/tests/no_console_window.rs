@@ -62,8 +62,7 @@ fn every_program_start_asks_for_no_console_window() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut files = Vec::new();
     for entry in std::fs::read_dir(crates).unwrap().flatten() {
-        // The browser spike is not part of the app.
-        if entry.file_name() != "browser-spike" && entry.path().join("src").is_dir() {
+        if entry.path().join("src").is_dir() {
             rust_files(&entry.path().join("src"), &mut files);
         }
     }

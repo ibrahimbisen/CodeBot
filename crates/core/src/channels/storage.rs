@@ -1,6 +1,6 @@
 //! `storage` (`IPC_ENDPOINTS.storage`), owner CORE3-B (from CORE3). Electron: `src/main/ipc/storage-handlers.ts`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 //!
 //! `storage:get-machine-metrics` and `:get-machine-load` are the shell's (`routes.rs`). Here: the disk, the agent's
 //! folder and the provider runtimes that can go (`providerRuntimes.removableRuntimes()` of PROV-ADMIN's

@@ -1,6 +1,0 @@
-# Brief p4-db
-Read status/wp2.md (the decision: main codebot.db is accessed in-process via node:sqlite, not through the host), runtime-pattern.md, and the db code: src/backend/codebot-database*.ts, src/backend/database/, src/backend/migrations/, codebot-database-schema-history.json, released schemas.
-User decision: YES, the main database moves to Rust. You own crates/db and src/main/rust-bridge/db.ts.
-1. Design (write docs/rust-migration/main-db-plan.md): a Rust-owned DB layer for codebot.db (rusqlite, WAL, same schema and migrations, same pragmas), how TS calls it during the transition (typed query API over the bridge vs. keeping node:sqlite reads with Rust writes — only ONE writer at a time), migration ownership, schema parity test, rollback.
-2. Implement the first slice: open/migrate codebot.db from Rust with identical results to TS (schema parity test passes on a fresh DB and on a COPY of a real-shaped DB built from the released schemas), plus a typed API for 2-3 hot tables used by explorer/catalog/memory (memory store writes were blocked on this — see status/p2-catalog.md).
-3. NEVER open the user's real ~/Library/Application Support/CodeBot/codebot.db; use temp copies of fixtures only.

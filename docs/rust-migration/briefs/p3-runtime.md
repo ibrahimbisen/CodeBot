@@ -1,6 +1,0 @@
-# Brief p3-runtime (resume)
-A first run was stopped by a session restart; check git log/status and docs/rust-migration for anything it left (agent-runtime-plan.md, crates/runtime) and continue.
-Package: S6 agent runtime design plus first pure sub-modules.
-1. Map src/backend/agent/ and agent-service.ts into sub-modules (turn lifecycle, plan continuation/finish check, context compaction, delivery content/turn context, tool catalog/router, memory, usage records, routine scheduler, waits, tasks/threads, background model...): lines, dependencies, side effects, port order keeping the app working. Use Haiku subagents for bulk reading. Write docs/rust-migration/agent-runtime-plan.md with a mermaid dependency graph, port order, conformance strategy, Effect->tokio mapping (follow runtime-pattern.md).
-2. Port 2-3 PURE sub-modules into crates/runtime (library only) with conformance fixtures recorded from the TS functions: plan-continuation decision logic (src/backend/agent/plan-continuation.ts; continuation limit is 5 in agent-service.ts, finish-check limit 3, regexes ASKS_TO_CONTINUE/NAMES_NEXT_STEP/ANNOUNCES_WORK/STATES_WORK and non-English variants), context-compaction budget logic (threshold 0.65), usage/cost accounting. Byte-identical on recorded inputs; use fancy-regex for lookarounds and test every pattern.
-3. No adapter wiring; document TS->Rust call points.

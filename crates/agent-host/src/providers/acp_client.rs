@@ -19,7 +19,7 @@
 //! A Workspace only agent's own process starts confined (`confine`, [`super::confinement`]), and the MCP servers that a
 //! flavor loads itself keep their names (`ownMcpServerNames`).
 //!
-//! Not here (no Rust part yet; see `docs/rust-migration/status/agent-prov.md`): `servesModel`, the image fitter, the
+//! Not here (no Rust part yet; see `69bec9a41:docs/rust-migration/status/agent-prov.md`): `servesModel`, the image fitter, the
 //! private temp folder, `redactValues`.
 //!
 //! Owner: AGENT-PROV.

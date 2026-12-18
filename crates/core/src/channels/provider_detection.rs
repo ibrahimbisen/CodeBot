@@ -8,7 +8,7 @@
 //! One difference: Electron stops at start when the settings file cannot be read (not missing, not bad JSON). Here
 //! the settings are read on first use, and such a file makes them read-only, as a file with bad JSON does.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use crate::agent_groups::inputs::{self, LOCAL_SERVER_ID};
 use crate::prefs::files::{self, Text};

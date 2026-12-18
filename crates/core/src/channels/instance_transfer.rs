@@ -1,7 +1,7 @@
 //! `instanceTransfer` (`IPC_ENDPOINTS.instanceTransfer`), owner TRANSFER. Electron: `src/main/ipc/instance-transfer-handlers.ts`.
 //! The service and the channels are in `codebot_instance_transfer`; this module gives them the data folder paths.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use crate::agent_groups::codebot_root;
 use codebot_bridge::server::Registry;

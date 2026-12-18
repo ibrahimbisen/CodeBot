@@ -2,7 +2,7 @@
 //! `src/main/ipc/channel-routine-handlers.ts`. The checks and the calls of the agent service are in
 //! `crate::agent_groups::routines` (shared with `agentRoutines`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::agent_routines::register_routines;
 use super::{Context, Group};
 use codebot_bridge::server::Registry;

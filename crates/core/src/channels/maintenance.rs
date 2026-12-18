@@ -1,7 +1,7 @@
 //! `maintenance` (`IPC_ENDPOINTS.maintenance`), owner CORE3-B. Electron: `src/main/ipc/app-handlers.ts` (the
 //! `maintenance` part), `exportCodeBotData` and `exportDiagnostics` of `src/main/maintenance-service.ts`.
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 //!
 //! - `maintenance:export-data`: the save dialog (`CodeBot-backup-<date>.zip` in Documents), then a folder
 //!   `CodeBot Backup` with `codebot-data.json` (agents without their workspace path, memories, conversations, queues)

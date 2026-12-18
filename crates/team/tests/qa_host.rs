@@ -3,7 +3,7 @@
 //! `str::trim` keeps U+FEFF and removes U+0085. The expected values are what the TypeScript code does (run on Node 24:
 //! `stringField`, `#checkRate`, `firstHeaderValue`, `Number`, `isEmptyStoredFile`, `parseStoredJson`).
 //! QA bugs #6, #7 and #8 were fixed during the QA run; these are regression tests now. See
-//! docs/rust-migration/status/qa-workflows-team-services.md.
+//! 69bec9a41:docs/rust-migration/status/qa-workflows-team-services.md.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 

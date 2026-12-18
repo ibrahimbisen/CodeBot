@@ -29,21 +29,9 @@ To propose one, open a [feature request](https://github.com/ibrahimbisen/CodeBot
 and wait. A maintainer adds `approved` when the change fits CodeBot. Then link the issue in your
 pull request with `Closes #<number>`.
 
-The `Contribution policy` workflow applies these labels:
-
-| Label | Meaning |
-| --- | --- |
-| `external` | The author is outside the organization. The workflow adds it. |
-| `needs-approved-issue` | A maintainer decided that the pull request needs an approved issue. The `Contribution policy` check fails until the pull request closes an issue with the `approved` label. If it does not do this in 7 days, the workflow closes the pull request. |
-| `approved` | A maintainer accepts the issue. Pull requests that close it pass the check. |
-| `policy-exempt` | A maintainer turned off the check for this pull request. |
-
-A maintainer who reopens a closed pull request starts a new 7-day period.
-
 ## Before opening an issue
 
-- Use an issue form. The workflow closes an issue from outside the organization that does not
-  come from a form or that has an empty required answer.
+- Use an issue form, and fill in each required answer.
 - Search existing issues first.
 - Use Discussions for questions and for ideas that are not yet a specific request.
 - Use the security process in `SECURITY.md` for vulnerabilities.
@@ -172,8 +160,7 @@ The app is English only. Do not add translations or another interface language. 
 Prefer the platform and existing dependencies. A new runtime dependency should remove more
 complexity than it adds, have a compatible open-source license, and be justified in the pull request.
 
-Bun does not resolve a version that is less than 3 days old (`minimumReleaseAge` in `bunfig.toml`),
-and Dependabot waits the same time. Only `@norbert_bodziony/bloub`, which the maintainer publishes,
+Bun does not resolve a version that is less than 3 days old (`minimumReleaseAge` in `bunfig.toml`). Only `@norbert_bodziony/bloub`, which the maintainer publishes,
 is excluded. Only the packages in `trustedDependencies` in `package.json` can
 run install scripts. If a new dependency needs its install script, add it to that list and give the
 reason in the pull request. `bun pm untrusted` shows the blocked scripts.

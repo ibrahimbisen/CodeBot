@@ -1,8 +1,33 @@
+diff --git a/node_modules/@norbert_bodziony/bloub/.bun-tag-2d66aed86d7f97b2 b/.bun-tag-2d66aed86d7f97b2
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/node_modules/@norbert_bodziony/bloub/.bun-tag-75b8af7060605fca b/.bun-tag-75b8af7060605fca
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/node_modules/@norbert_bodziony/bloub/.bun-tag-bfbcfd75e2d70952 b/.bun-tag-bfbcfd75e2d70952
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/dist/package/plush.js b/dist/package/plush.js
-index b78c0d660366d80e613bbe2a98bf8e3e1279f48b..414fb1dd9168b66d7cea4ea3f7781bf6ce12e51f 100644
+index b78c0d660366d80e613bbe2a98bf8e3e1279f48b..fcf2e75567bfc3ffcd6b26c9575f10f7be1880f2 100644
 --- a/dist/package/plush.js
 +++ b/dist/package/plush.js
-@@ -968,7 +968,10 @@ function Kt(e, t) {
+@@ -956,8 +956,14 @@ function Gt(e) {
+ 		r.crossOrigin = "anonymous", r.onload = () => t(r), r.onerror = () => n(/* @__PURE__ */ Error(`plush: image introuvable ${e}`)), r.src = e;
+ 	});
+ }
+-function Kt(e, t) {
++function Kt(e, t, w) {
+ 	let n = `${t.toLowerCase()} ${e}`, r = $.get(n);
++	// CodeBot patch: tint on a worker thread when the app registers one, and let it skip a tint that nobody wants
++	// any more (a fast second press on a colour). Each tint of a 768 px body took ~15 ms of the main thread, and
++	// a colour press tints 13 bodies at once.
++	if (r) return w && r.wanters?.push(w), r;
++	let wanters = [w ?? (() => !0)], hook = globalThis.__codebotPlushTint;
++	if (hook) return r = hook(e, Ut(t), () => wanters.some((f) => f())), r.wanters = wanters, r.catch(() => $.delete(n)), $.set(n, r), r;
+ 	return r || (r = Gt(e).then((e) => {
+ 		let n = document.createElement("canvas");
+ 		n.width = e.naturalWidth, n.height = e.naturalHeight;
+@@ -968,7 +974,10 @@ function Kt(e, t) {
  			let t = o[e] * 3;
  			o[e] = a[t], o[e + 1] = a[t + 1], o[e + 2] = a[t + 2];
  		}
@@ -14,3 +39,29 @@ index b78c0d660366d80e613bbe2a98bf8e3e1279f48b..414fb1dd9168b66d7cea4ea3f7781bf6
  	}), r.catch(() => $.delete(n)), $.set(n, r)), r;
  }
  //#endregion
+@@ -1020,6 +1029,16 @@ function Jt(n) {
+ 			return;
+ 		}
+ 		if (T && F(p) !== "cut") {
++			// CodeBot patch: a new pick while the old body still shrinks takes the old pick's place at once, so a
++			// fast second press carries on from the present state and does not wait for a whole second pop.
++			if (!F(x)) {
++				w = null, b({
++					avant: t.avant,
++					apres: e,
++					debut: t.debut
++				});
++				return;
++			}
+ 			w = e;
+ 			return;
+ 		}
+@@ -1078,7 +1097,7 @@ function Jt(n) {
+ 		}, (e) => {
+ 			let [r, i] = e.split("|"), a = ++n;
+ 			if (!r) return void t(i);
+-			typeof document > "u" || Kt(i, r).then((e) => B && a === n && t(e), () => B && a === n && t(null));
++			typeof document > "u" || Kt(i, r, () => B && a === n).then((e) => B && a === n && t(e), () => B && a === n && t(null));
+ 		});
+ 	}
+ 	V(() => m().source, (e) => {

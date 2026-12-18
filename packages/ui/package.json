@@ -125,6 +125,7 @@
     "./features/conversation/AgentMemoriesView": "./src/features/conversation/AgentMemoriesView.tsx",
     "./features/conversation/AgentSteps": "./src/features/conversation/AgentSteps.tsx",
     "./features/conversation/turn-summary": "./src/features/conversation/turn-summary.ts",
+    "./features/conversation/attachment-thumbnails": "./src/features/conversation/attachment-thumbnails.ts",
     "./features/conversation/AgentTasks": "./src/features/conversation/AgentTasks.tsx",
     "./features/conversation/SlashScreenDialog": "./src/features/conversation/SlashScreenDialog.tsx",
     "./features/conversation/BrowserSecretCard": "./src/features/conversation/BrowserSecretCard.tsx",

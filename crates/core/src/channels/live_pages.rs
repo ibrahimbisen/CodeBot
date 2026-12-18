@@ -5,7 +5,7 @@
 //! `failed`) and an app preview is `unavailable`/`failed`. The shell refuses calls from other windows
 //! (`contract::require_main_window`, Electron's `requireMainRenderer`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::cloud_sync::{app, failure};
 use super::{Context, Group};
 use codebot_bridge::server::Registry;

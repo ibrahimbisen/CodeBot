@@ -3,7 +3,7 @@
 //! turns on one thread, steers during tool calls, huge and unicode outputs, error texts, timestamps).
 //! The replay rules are RT-C's (`tests/turn_lifecycle.rs`): same calls, same arguments, same order, same probes, same
 //! final snapshots, same turn timing. Scenarios that show a real difference are listed in `KNOWN_BUGS` and have their
-//! own ignored test (see docs/rust-migration/status/qa-runtime.md).
+//! own ignored test (see 69bec9a41:docs/rust-migration/status/qa-runtime.md).
 use codebot_runtime::agent_client::Notification;
 use codebot_runtime::turn_lifecycle::{PortError, PortResult, SourceInfo, TurnError, TurnLifecycle, TurnPorts};
 use serde_json::{Map, Value, json};

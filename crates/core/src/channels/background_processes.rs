@@ -2,7 +2,7 @@
 //! `src/main/ipc/background-process-handlers.ts`. The handlers are the agent host's (`agent::host`, AGENT-ATTN's
 //! `background_processes`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
 

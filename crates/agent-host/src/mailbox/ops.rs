@@ -35,6 +35,8 @@ pub struct EnqueueInput {
     pub messaging_return: Option<Value>,
     pub task_id: Option<String>,
     pub sender_task_id: Option<String>,
+    /// `{ id, title }` of the chat of the same agent that sent the message (`id` is `main` or a task id).
+    pub sender_chat: Option<Value>,
     pub held_request_ids: Option<Vec<String>>,
     /// `{ kind: "user" }`, `{ kind: "agent", agentId }` or a routine sender.
     pub sender: Value,
@@ -77,6 +79,7 @@ impl EnqueueInput {
             messaging_return: present(value, "messagingReturn"),
             task_id: opt_text(value, "taskId"),
             sender_task_id: opt_text(value, "senderTaskId"),
+            sender_chat: present(value, "senderChat"),
             held_request_ids: opt_list(value, "heldRequestIds"),
             sender: value.get("sender").cloned().unwrap_or(Value::Null),
             sender_member: present(value, "senderMember"),
@@ -293,6 +296,9 @@ impl MailboxStore {
         }
         if let Some(task) = sender_task {
             message.insert("senderTaskId".into(), json!(task));
+        }
+        if let Some(chat) = &input.sender_chat {
+            message.insert("senderChat".into(), chat.clone());
         }
         if (task.is_some() || sender_task.is_some())
             && let Some(held) = input.held_request_ids.as_ref().filter(|h| !h.is_empty())

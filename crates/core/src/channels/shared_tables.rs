@@ -1,7 +1,7 @@
 //! `sharedTables` (`IPC_ENDPOINTS.sharedTables`), owner REV-BD. Electron: `src/main/ipc/shared-table-handlers.ts`. The
 //! work is in `crate::agent_groups` (see `agent_memories`).
 //!
-//! How to add a channel: `docs/rust-migration/status/tauri-ipc.md`, "How to add a channel".
+//! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::agent_memories::register_agent_data;
 use super::{Context, Group};
 use codebot_bridge::server::Registry;

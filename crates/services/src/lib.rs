@@ -1,4 +1,4 @@
-//! codebot-services: Rust port of the remaining leaf services (plan section 3, row S5; docs/rust-migration/services-plan.md).
+//! codebot-services: Rust port of the remaining leaf services (plan section 3, row S5; 69bec9a41:docs/rust-migration/services-plan.md).
 //!
 //! - `skill_state`: skill learning preference, managed skill sync and listing, local skill library revisions.
 //! - `skill_install`: reading the skills lock and the installed / modified / needs-repair state.
