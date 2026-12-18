@@ -49,10 +49,16 @@ const OPEN_THREAD: &str = "thr-open";
 const SECRET_THREAD: &str = "thr-secret";
 
 fn agent() -> Value {
+    agent_in(false)
+}
+
+/// The agent in the state A (`false`) or B (`true`) of the T-DIFF test: the state B has another preview.
+fn agent_in(b: bool) -> Value {
+    let preview = if b { format!("{} other preview of the state B", canary()) } else { format!("{} preview", canary()) };
     json!({
         "id": AGENT, "provider": "codex", "name": AGENT, "title": "", "description": "", "notifications": true,
         "model": "gpt-5.1", "reasoningEffort": "high", "threadId": MAIN_THREAD, "workspacePath": "/w",
-        "preview": format!("{} preview", canary()), "updatedAt": AT, "avatarSeed": "seed:1", "avatarHue": 30, "avatarUrl": null
+        "preview": preview, "updatedAt": AT, "avatarSeed": "seed:1", "avatarHue": 30, "avatarUrl": null
     })
 }
 
@@ -84,58 +90,70 @@ fn thread_snapshot(task_id: &str, thread: &str, text: &str) -> Value {
 struct Chat {
     calls: Mutex<Vec<(String, Value)>>,
     unknown_channels: Mutex<HashSet<String>>,
+    b: std::sync::atomic::AtomicBool,
 }
 
 impl Chat {
     fn data(&self, channel: &str, payload: &Value) -> Value {
         self.calls.lock().unwrap().push((channel.to_string(), payload.clone()));
         let task_id = payload["taskId"].as_str().unwrap_or_default();
-        let secret = |text: &str| format!("{} {text}", canary());
+        let b = self.b.load(std::sync::atomic::Ordering::SeqCst);
+        let secret = |text: &str| if b { format!("{} B {text} and fifty more messages of the state B", canary()) } else { format!("{} {text}", canary()) };
+        let extra_tasks = |count: usize| -> Vec<Value> {
+            (0..if b { count } else { 0 }).map(|n| task(&format!("t-extra{n}"), &format!("thr-extra{n}"), &secret("extra title"))).collect()
+        };
         match channel {
-            "agent:list" => json!([agent()]),
+            "agent:list" => json!([agent_in(b)]),
             "agent:read-conversation" => json!({
                 "agentId": AGENT, "threadId": MAIN_THREAD, "activeTurnId": null, "revision": 1,
                 "messages": [message("m-main", &secret("main message"))], "readState": { "throughMessageId": null, "firstUnreadMessageId": null, "unreadCount": 0 }
             }),
             "agent:read-conversation-page" => json!({ "snapshot": { "agentId": AGENT, "threadId": MAIN_THREAD, "messages": [message("m-main", &secret("page"))] }, "hasOlder": false }),
-            "agent:tasks:list" => json!({
+            "agent:tasks:list" => {
+                let listed = [vec![task(OPEN_TASK, OPEN_THREAD, "Open chat"), task(SECRET_TASK, SECRET_THREAD, &secret("secret title"))], extra_tasks(3)].concat();
+                json!({
                 "agentId": AGENT, "limit": 4,
-                "tasks": [task(OPEN_TASK, OPEN_THREAD, "Open chat"), task(SECRET_TASK, SECRET_THREAD, &secret("secret title"))]
-            }),
+                "tasks": listed
+            })
+            }
             "agent:tasks:read" => match task_id {
                 OPEN_TASK => thread_snapshot(OPEN_TASK, OPEN_THREAD, &format!("{} said", open_word())),
                 _ => thread_snapshot(SECRET_TASK, SECRET_THREAD, &secret("secret thread message")),
             },
             "agent:tasks:reads" => json!([
                 { "taskId": OPEN_TASK, "firstUnreadMessageId": null, "throughMessageId": null, "unreadCount": 1 },
-                { "taskId": SECRET_TASK, "firstUnreadMessageId": null, "throughMessageId": null, "unreadCount": 7 }
+                { "taskId": SECRET_TASK, "firstUnreadMessageId": null, "throughMessageId": null, "unreadCount": if b { 70 } else { 7 } }
             ]),
             "agent:tasks:start" => task("t-new", "thr-new", "New"),
             "agent:send-message" => json!({ "messageId": "m-new", "deliveries": [{ "id": "d-new", "recipientAgentId": AGENT, "status": "queued", "position": 1 }] }),
             "agent:list-queue" => json!({
                 "agentId": AGENT, "revision": 1,
-                "deliveries": [{ "id": "d-main", "messageId": "m-q", "recipientAgentId": AGENT, "sender": { "kind": "user" }, "text": secret("queued"), "attachments": [], "replyToMessageId": null, "status": "queued", "position": 1, "turnId": null, "error": null, "createdAt": AT }]
+                "deliveries": [{ "id": "d-main", "messageId": "m-q", "recipientAgentId": AGENT, "sender": { "kind": "user" }, "text": secret("queued"), "attachments": [], "replyToMessageId": null, "status": "queued", "position": 1, "turnId": null, "error": null, "createdAt": AT }, { "id": "d-main2", "messageId": "m-q2", "recipientAgentId": AGENT, "sender": { "kind": "user" }, "text": secret("queued more"), "attachments": [], "replyToMessageId": null, "status": "queued", "position": 2, "turnId": null, "error": null, "createdAt": AT }]
             }),
-            "agent:get-runtime-snapshot" => runtime(),
+            "agent:get-runtime-snapshot" => runtime_in(b),
             "agent:list-pending-prompts" => json!([
                 { "requestId": "r-open", "agentId": AGENT, "threadId": OPEN_THREAD, "turnId": "turn-open", "questions": [] },
                 { "requestId": "r-secret", "agentId": AGENT, "threadId": SECRET_THREAD, "turnId": "turn-secret", "questions": [{ "question": secret("prompt") }] },
                 { "requestId": "r-main", "agentId": AGENT, "threadId": MAIN_THREAD, "turnId": "turn-main", "questions": [{ "question": secret("main prompt") }] }
             ]),
-            "agent:list-conversation-reads" => json!({ AGENT: { "throughMessageId": null, "firstUnreadMessageId": null, "unreadCount": 3 } }),
+            "agent:list-conversation-reads" => json!({ AGENT: { "throughMessageId": null, "firstUnreadMessageId": null, "unreadCount": if b { 9 } else { 3 } } }),
             "agent:list-pinned-messages" => json!({
                 "agentId": AGENT,
                 "pins": [
                     { "messageId": "m-pin-open", "taskId": OPEN_TASK, "threadTitle": "Open chat", "pinnedAt": AT, "pinnedBy": { "kind": "agent", "agentId": AGENT }, "author": "user", "sender": null, "senderAgentId": null, "createdAt": AT, "text": format!("{} pinned", open_word()) },
                     { "messageId": "m-pin-secret", "taskId": SECRET_TASK, "threadTitle": secret("title"), "pinnedAt": AT, "pinnedBy": { "kind": "agent", "agentId": AGENT }, "author": "user", "sender": null, "senderAgentId": null, "createdAt": AT, "text": secret("pinned") },
+                    { "messageId": "m-pin-extra", "taskId": "t-extra0", "threadTitle": secret("extra pin title"), "pinnedAt": AT, "pinnedBy": { "kind": "agent", "agentId": AGENT }, "author": "user", "sender": null, "senderAgentId": null, "createdAt": AT, "text": secret("extra pin") },
                     { "messageId": "m-pin-main", "taskId": Value::Null, "threadTitle": Value::Null, "pinnedAt": AT, "pinnedBy": { "kind": "agent", "agentId": AGENT }, "author": "user", "sender": null, "senderAgentId": null, "createdAt": AT, "text": secret("main pin") }
                 ]
             }),
             "agent:tasks:list-archived" if payload["before"].is_object() => json!({ "tasks": [], "hasMore": false }),
-            "agent:tasks:list-archived" => json!({
-                "tasks": [closed(task(SECRET_TASK, SECRET_THREAD, &secret("archived title"))), closed(task(OPEN_TASK, OPEN_THREAD, "Archived open"))],
+            "agent:tasks:list-archived" => {
+                let rows = [vec![closed(task(SECRET_TASK, SECRET_THREAD, &secret("archived title"))), closed(task(OPEN_TASK, OPEN_THREAD, "Archived open"))], extra_tasks(2).into_iter().map(closed).collect::<Vec<_>>()].concat();
+                json!({
+                "tasks": rows,
                 "hasMore": true
-            }),
+            })
+            }
             "agent:search-conversation-messages" if payload["cursor"].is_string() => json!({ "results": [], "total": 12, "nextCursor": null }),
             "agent:search-conversation-messages" => json!({
                 "results": [
@@ -143,7 +161,7 @@ impl Chat {
                     { "agentId": AGENT, "message": message("m-s2", &secret("hit")), "taskId": SECRET_TASK },
                     { "agentId": AGENT, "message": message("m-s3", &secret("main hit")) }
                 ],
-                "total": 12, "nextCursor": "next"
+                "total": if b { 40 } else { 12 }, "nextCursor": "next"
             }),
             _ => {
                 self.unknown_channels.lock().unwrap().insert(channel.to_string());
@@ -158,12 +176,20 @@ impl Chat {
 }
 
 fn runtime() -> Value {
+    runtime_in(false)
+}
+
+fn runtime_in(b: bool) -> Value {
     let turn = |thread: &str, turn: &str| json!({ "agentId": AGENT, "threadId": thread, "turnId": turn });
+    let mut turns = vec![turn(OPEN_THREAD, "turn-open"), turn(SECRET_THREAD, "turn-secret"), turn(MAIN_THREAD, "turn-main")];
+    if b {
+        turns.push(turn("thr-extra0", "turn-extra0"));
+    }
     json!({
-        "agents": [agent()],
-        "activeTurns": [turn(OPEN_THREAD, "turn-open"), turn(SECRET_THREAD, "turn-secret"), turn(MAIN_THREAD, "turn-main")],
-        "work": [{ "id": "w1", "agentId": AGENT, "turnId": "turn-secret", "status": "running", "text": format!("{} work", canary()), "error": null }],
-        "latestMessages": [{ "agentId": AGENT, "id": "m-last", "text": format!("{} latest", canary()), "createdAt": AT }],
+        "agents": [agent_in(b)],
+        "activeTurns": turns,
+        "work": [{ "id": "w1", "agentId": AGENT, "turnId": "turn-secret", "status": "running", "text": format!("{} work{}", canary(), if b { " of the state B" } else { "" }), "error": null }],
+        "latestMessages": [{ "agentId": AGENT, "id": "m-last", "text": format!("{} latest{}", canary(), if b { " other" } else { "" }), "createdAt": AT }],
         "attentionComplete": true,
         "pendingPrompts": [
             { "requestId": "r-open", "agentId": AGENT, "threadId": OPEN_THREAD, "turnId": "turn-open", "questions": [] },
@@ -1315,5 +1341,211 @@ mod cases {
         eprintln!("T-CASES over the routes: {ran} rows ran, {skipped} skipped, of {} sampled (every {STEP}th row, and the first 4 rows of each answer code)", rows.len());
         assert!(ran > 200, "ran {ran}");
         assert!(failures.is_empty(), "{} rows differ:\n{}", failures.len(), failures.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+    }
+}
+
+// ----------------------------------------------------------------------------------------- T-DIFF and T-LOG
+
+mod diff_and_log {
+    use super::*;
+    use std::fmt::Write as _;
+    use std::sync::atomic::Ordering;
+
+    const SKIPPED: [&str; 6] = ["/v1/auth", "/v1/me", "/v1/team", "/v1/join", "/v1/invitations", "/v1/projects/sharing"];
+
+    fn secret_in(b: bool, text: &str) -> String {
+        if b { format!("{} B {text} and fifty more messages of the state B", canary()) } else { format!("{} {text}", canary()) }
+    }
+
+    fn owner_events(b: bool) -> Vec<Value> {
+        let secret = |text: &str| secret_in(b, text);
+        let extra: Vec<Value> = (0..if b { 3 } else { 0 }).map(|n| task(&format!("t-extra{n}"), &format!("thr-extra{n}"), &secret("extra"))).collect();
+        let tasks = [vec![task(OPEN_TASK, OPEN_THREAD, "Open chat"), task(SECRET_TASK, SECRET_THREAD, &secret("title"))], extra].concat();
+        vec![
+            json!({ "type": "agents-changed", "agents": [agent_in(b)] }),
+            json!({ "type": "agent-tasks-changed", "snapshot": { "agentId": AGENT, "limit": 4, "tasks": tasks } }),
+            conversation_event(MAIN_THREAD, &secret("main")),
+            json!({ "type": "agent-task-conversation", "taskId": SECRET_TASK, "snapshot": thread_snapshot(SECRET_TASK, SECRET_THREAD, &secret("thread")) }),
+            json!({ "type": "agent-task-conversation", "taskId": OPEN_TASK, "snapshot": thread_snapshot(OPEN_TASK, OPEN_THREAD, &format!("{} said", open_word())) }),
+            json!({ "type": "turn-progress", "agentId": AGENT, "threadId": SECRET_THREAD, "turnId": "turn-secret", "text": secret("progress") }),
+            json!({ "type": "prompt", "agentId": AGENT, "threadId": SECRET_THREAD, "turnId": "turn-secret", "requestId": "r-secret", "questions": [{ "question": secret("prompt") }] }),
+            json!({ "type": "agent-input-resolved", "kind": "prompt", "requestId": "r-secret", "agentId": AGENT }),
+            json!({ "type": "message-pins-changed", "agentId": AGENT }),
+            json!({ "type": "memories-changed", "agentId": AGENT }),
+            json!({ "type": "conversation-invalidated", "agentId": AGENT }),
+            json!({ "type": "queue-changed", "snapshot": { "agentId": AGENT, "deliveries": [{ "id": "d", "text": secret("queue") }, { "id": "d2", "text": secret("queue more") }] } }),
+            json!({ "type": "runtime-snapshot", "snapshot": runtime_in(b) }),
+        ]
+    }
+
+    async fn run(b: bool) -> (Vec<(String, u16, String)>, Vec<Value>, String) {
+        let setup = setup().await;
+        setup.chat.b.store(b, Ordering::SeqCst);
+        let capabilities = event_capabilities(&setup, true);
+        let names: Vec<&str> = capabilities.iter().map(String::as_str).collect();
+        let (ben, olga) = (Peer::open(&setup, "ben", &names).await, Peer::open(&setup, "olga", &names).await);
+        tokio::time::sleep(SETTLE).await;
+        for event in owner_events(b) {
+            setup.api.agent_event(&event, None);
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        tokio::time::sleep(SETTLE).await;
+        let decisions = json_file("scripts/fixtures/project-sharing-decisions.json");
+        let mut answers = Vec::new();
+        for (method, target, body) in [
+            ("GET", "/v1/agents".to_string(), None),
+            ("GET", "/v1/agents/g1/conversation".to_string(), None),
+            ("GET", "/v1/agents/conversation-reads".to_string(), None),
+            ("GET", "/v1/messages/search?q=hit".to_string(), None),
+            ("GET", "/v1/messages/search?q=hit&limit=1".to_string(), None),
+            ("POST", "/v1/agent-tasks/list".to_string(), Some(json!({ "agentId": AGENT }))),
+            ("POST", "/v1/agent-tasks/read".to_string(), Some(json!({ "agentId": AGENT, "taskId": OPEN_TASK }))),
+            ("POST", "/v1/agent-threads/reads".to_string(), Some(json!({ "agentId": AGENT }))),
+            ("POST", "/v1/agent-threads/list-archived".to_string(), Some(json!({ "agentId": AGENT, "before": null }))),
+            ("POST", "/v1/agent-thread-queue/list".to_string(), Some(json!({ "agentId": AGENT }))),
+            ("POST", "/v1/agent-thread-requests/list".to_string(), Some(json!({ "agentId": AGENT }))),
+            ("POST", "/v1/agent-prompts/list".to_string(), Some(json!({}))),
+            ("POST", "/v1/message-pins/list".to_string(), Some(json!({ "agentId": AGENT }))),
+        ] {
+            let (status, answer) = setup.raw("ben", method, &target, body, &setup.capabilities()).await;
+            answers.push((format!("{method} {target}"), status, answer));
+        }
+        for (path, _) in decisions["routes"].as_object().expect("the routes") {
+            let concrete = path.split('/').map(|part| if part.starts_with('$') || part.starts_with(':') { AGENT } else { part }).collect::<Vec<_>>().join("/");
+            if SKIPPED.iter().any(|prefix| concrete.starts_with(prefix)) {
+                continue;
+            }
+            for task_id in [OPEN_TASK, SECRET_TASK] {
+                let body = json!({ "agentId": AGENT, "botId": AGENT, "taskId": task_id, "threadId": OPEN_THREAD, "requestId": "r-open", "turnId": "turn-open", "messageId": "m", "text": "x", "input": { "agentId": AGENT } });
+                let (status, answer) = setup.raw("ben", "POST", &concrete, Some(body), &setup.capabilities()).await;
+                answers.push((format!("POST {concrete} {task_id}"), status, answer));
+            }
+            let target = format!("{concrete}?agentId={AGENT}&botId={AGENT}&q=hit");
+            let (status, answer) = setup.raw("ben", "GET", &target, None, &setup.capabilities()).await;
+            answers.push((format!("GET {target}"), status, answer));
+        }
+        let frames = ben.frames.lock().unwrap().clone();
+        let owner = format!("{}\n{}", olga.text(), setup.raw("olga", "GET", "/v1/agents/g1/conversation", None, &setup.capabilities()).await.1);
+        setup.api.stop().await.expect("stop");
+        (answers, frames, owner)
+    }
+
+    fn plain(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for key in ["ts", "time", "at", "sentAt", "receivedAt", "eventId", "seq", "sequence"] {
+                    map.remove(key);
+                }
+                map.values_mut().for_each(plain);
+            }
+            Value::Array(list) => list.iter_mut().for_each(plain),
+            _ => {}
+        }
+    }
+
+    /// T-DIFF: two host states that differ only in chats that are not picked for Ben give Ben the same answers and events.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_states_that_differ_only_in_unpicked_chats_give_the_sharee_the_same_bytes() {
+        let (a_answers, a_frames, a_owner) = run(false).await;
+        let (b_answers, b_frames, b_owner) = run(true).await;
+        assert_ne!(a_owner, b_owner, "the states must differ for the owner");
+        assert!(a_answers.len() > 1000, "only {} calls", a_answers.len());
+        let mut differ = Vec::new();
+        for (first, second) in a_answers.iter().zip(&b_answers) {
+            assert_eq!(first.0, second.0);
+            if (first.1, &first.2) != (second.1, &second.2) {
+                differ.push(format!("{}: {} {} / {} {}", first.0, first.1, first.2, second.1, second.2));
+            }
+        }
+        assert!(differ.is_empty(), "{} answers differ:\n{}", differ.len(), differ.join("\n"));
+        let normal = |frames: Vec<Value>| -> Vec<String> {
+            frames.into_iter().filter(|frame| frame["type"] != "team-presence").map(|mut frame| { plain(&mut frame); frame.to_string() }).collect()
+        };
+        let (a_frames, b_frames) = (normal(a_frames), normal(b_frames));
+        assert!(a_frames.len() > 3, "Ben got {} events", a_frames.len());
+        assert_eq!(a_frames, b_frames, "the events differ");
+    }
+
+    struct Log(Arc<Mutex<String>>);
+
+    struct Fields<'a>(&'a mut String);
+
+    impl tracing::field::Visit for Fields<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            let _ = write!(self.0, " {}={value:?}", field.name());
+        }
+    }
+
+    impl tracing::Subscriber for Log {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut line = format!("{} {}", event.metadata().level(), event.metadata().target());
+            event.record(&mut Fields(&mut line));
+            let mut log = self.0.lock().unwrap();
+            log.push_str(&line);
+            log.push('\n');
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// T-LOG: the log of a run that shares, reads, fails, listens and unshares holds no canary word, no open word, no
+    /// chat title, no name of a member and no line of the share file.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_log_of_a_run_holds_no_chat_text_title_name_or_share_line() {
+        let text = Arc::new(Mutex::new(String::new()));
+        tracing::subscriber::set_global_default(Log(Arc::clone(&text))).expect("this test is the only one that sets the log");
+        let setup = setup().await;
+        let capabilities = event_capabilities(&setup, true);
+        let names: Vec<&str> = capabilities.iter().map(String::as_str).collect();
+        let (ben, _olga) = (Peer::open(&setup, "ben", &names).await, Peer::open(&setup, "olga", &names).await);
+        tokio::time::sleep(SETTLE).await;
+        for event in owner_events(false) {
+            setup.api.agent_event(&event, None);
+        }
+        for (method, target, body) in [
+            ("POST", "/v1/agent-tasks/read", json!({ "agentId": AGENT, "taskId": SECRET_TASK })),
+            ("POST", "/v1/agent-tasks/read", json!({ "agentId": AGENT, "taskId": OPEN_TASK })),
+            ("POST", "/v1/agents/g1/messages", json!({ "text": "x", "taskId": SECRET_TASK })),
+            ("POST", "/v1/agents/g1/messages", json!({ "text": "x", "taskId": OPEN_TASK })),
+            ("POST", "/v1/agent-tasks/read", json!({ "agentId": AGENT, "taskId": [1, 2] })),
+            ("POST", "/v1/some/unknown/route", json!({ "text": "x" })),
+        ] {
+            setup.raw("ben", method, target, Some(body), &setup.capabilities()).await;
+        }
+        setup.raw("ben", "GET", "/v1/agents/g1/conversation", None, &setup.capabilities()).await;
+        setup.raw("ben", "GET", "/v1/messages/search?q=hit&cursor=next", None, &setup.capabilities()).await;
+        setup.share_ben(json!({ "all": false, "main": [], "tasks": [] }), "view").await;
+        setup.share_ben(json!({ "all": false, "main": [], "tasks": [OPEN_TASK] }), "chat").await;
+        tokio::time::sleep(SETTLE).await;
+        let damaged = setup_with(vec![OPEN_TASK, SECRET_TASK], "damaged").await;
+        for (method, target) in [("GET", "/v1/agents"), ("GET", "/v1/agents/g1/conversation")] {
+            damaged.raw("ben", method, target, None, &damaged.capabilities()).await;
+        }
+        damaged.api.stop().await.expect("stop");
+        let share_file = std::fs::read_to_string(setup._folder.path().join(codebot_host_admin::project_shares::PROJECT_SHARES_FILE)).expect("the share file");
+        drop(ben);
+        setup.api.stop().await.expect("stop");
+        let log = text.lock().unwrap().clone();
+        assert!(log.contains("did not decode"), "the log of the damaged share file is the control that the capture works:\n{log}");
+        eprintln!("T-LOG: {} log lines checked", log.lines().count());
+        let lower = log.to_lowercase();
+        for word in [canary(), open_word(), "Open chat", "Archived open", "t-secret", "thr-secret", &setup.ids["ben"], &setup.ids["olga"]] {
+            assert!(!lower.contains(&word.to_lowercase()), "the log holds {word}:\n{log}");
+        }
+        for name in PEOPLE {
+            let found = lower.split(|c: char| !c.is_alphanumeric()).any(|part| part == name);
+            assert!(!found, "the log holds the name {name}:\n{log}");
+        }
+        for line in share_file.lines().map(str::trim).filter(|line| line.len() > 16) {
+            assert!(!log.contains(line), "the log holds a line of the share file: {line}");
+        }
     }
 }
