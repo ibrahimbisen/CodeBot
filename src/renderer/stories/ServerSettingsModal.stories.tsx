@@ -620,6 +620,27 @@ export const MembersWithRoles: Story = {
   args: { initialSection: "members", agentAccess: storyAgentAccess() },
 };
 
+export const InviteByEmail: Story = {
+  args: {
+    server: { ...localServer, memberLimit: 10 },
+    onCreateInvite: async (input: { role: "admin" | "member"; email?: string }) => ({
+      id: "invite-email-story",
+      inviteUrl: "https://account.example.test/join?invite=story",
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1_000).toISOString(),
+      role: input.role,
+      usedAt: null,
+      email: input.email ?? null,
+      permanent: false,
+      useCount: 0,
+    }),
+    initialSection: "members",
+    knownPeople: () => [
+      { email: "ben@example.com", name: "Ben Ortiz", avatarUrl: null },
+      { email: "bella@example.com", name: null, avatarUrl: null },
+    ],
+  },
+};
+
 export const MembersEmpty: Story = {
   args: {
     initialSection: "members",

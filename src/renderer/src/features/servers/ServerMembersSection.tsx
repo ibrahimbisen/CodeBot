@@ -490,7 +490,7 @@ export function createServerMembersSection(
                   <SlidingTabs.Content value="email" class="server-settings-invite-mode-panel">
                     <Input
                       size="md"
-                      type="search"
+                      inputmode="email"
                       autocomplete="off"
                       spellcheck={false}
                       aria-label={t("people.search.label")}

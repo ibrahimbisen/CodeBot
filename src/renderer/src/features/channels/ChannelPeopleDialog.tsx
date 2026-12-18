@@ -164,6 +164,7 @@ export function ChannelPeopleDialog(props: {
                       people={candidates()}
                       selected={state.picked}
                       idPrefix="group-add"
+                      focusSearch
                       onToggle={(id, checked) => toggle("picked", id, checked)}
                       emails={
                         canInvite()

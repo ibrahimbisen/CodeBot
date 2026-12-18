@@ -589,7 +589,9 @@
   color: var(--codebot-text-muted);
   font-size: var(--codebot-text-sm);
 }
-.group-chat-dialog .person-publish-notice {
+.group-chat-dialog .person-publish-notice.ui-alert {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
   margin: var(--codebot-space-3) var(--channel-dialog-inset) 0;
 }
 .group-people-picker .channel-member-search {

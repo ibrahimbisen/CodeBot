@@ -51,7 +51,12 @@ export function ChannelInviteRows(props: { channelId: string }) {
                     invite().expired
                       ? t("channel.group.invite.expired")
                       : t("channel.group.invite.until", {
-                          time: format.date(new Date(invite().expiresAt), { month: "short", day: "numeric" }),
+                          time: format.date(new Date(invite().expiresAt), {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          }),
                         })
                   }
                   actions={
@@ -103,7 +108,7 @@ export function ChannelInviteRows(props: { channelId: string }) {
           </For>
         </div>
         <Show when={invites.list(props.channelId).length > 0}>
-          <p class="group-chat-hint group-section-note">{t("channel.group.invite.note")}</p>
+          <p class="group-chat-hint">{t("channel.group.invite.note")}</p>
         </Show>
       </section>
     </Show>

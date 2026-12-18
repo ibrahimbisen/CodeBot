@@ -167,7 +167,7 @@ export const messages = defineMessages("channel", {
   "channel.group.remove.confirm": "Remove",
   "channel.group.remove.cancel": "Keep",
   "channel.group.invite.title": "Invited",
-  "channel.group.invite.until": "Invited. The link works until {time}.",
+  "channel.group.invite.until": "Link works until {time}",
   "channel.group.invite.expired": "The link expired",
   "channel.group.invite.note":
     "CodeBot sends no email. Copy each link and send it yourself. A link works one time, and only for this email.",

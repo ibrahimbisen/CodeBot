@@ -410,7 +410,6 @@ function ServerSettings() {
       agents: { customAgents: hostCustomAgents.customAgents, saveCustomAgent: hostCustomAgents.saveCustomAgent },
     });
   });
-  const knownPeople = useKnownPeople(() => serverSettingsOpen() && serverSettingsTarget() !== undefined);
   const customAgents: CustomAgentSettingsApi = {
     get agents() {
       return localAgents.customAgents();
@@ -474,6 +473,7 @@ function ServerSettings() {
     leaveServer,
     revokeServerInvite,
   } = useServerSettings();
+  const knownPeople = useKnownPeople(() => serverSettingsOpen() && serverSettingsTarget() !== undefined);
   const browserProfileServerId = createMemo(() => serverSettingsTarget()?.id);
   const browserProfiles = createMemo(() => {
     const calls = desktopBrowserProfileCalls(browserProfileServerId());

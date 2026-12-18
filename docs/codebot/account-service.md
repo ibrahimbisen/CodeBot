@@ -65,7 +65,7 @@ With no `OIDC_ISSUER_URL` and no `NEXTCLOUD_URL`, the service keeps its own acco
 
 There is no email-code sign-in, no company sign-in, no SCIM, no invitation by email, no billing and no
 hosted server. A request to one of these paths gets 404. Invitations are links that the owner copies from the
-app. There is no plan limit: a host can have up to 1,000 members.
+app. A link made for an email works only for the account with that email. There is no plan limit: a host can have up to 1,000 members.
 
 ## Parts and ports
 

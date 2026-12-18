@@ -2,7 +2,7 @@ import { Checkbox, Input, Search } from "@codebot/ui";
 import { type GroupPerson, GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createMemo, createStore, For, Show } from "solid-js";
+import { createMemo, createStore, For, onSettled, Show } from "solid-js";
 import { type KnownPerson, personMatchRank, suggestPeople } from "../people/known-people";
 
 export function matchesPersonSearch(person: GroupPerson, search: string): boolean {
@@ -29,6 +29,7 @@ interface GroupPeoplePickerProps {
   selected: readonly string[];
   onToggle: (memberId: string, checked: boolean) => void;
   idPrefix: string;
+  focusSearch?: boolean;
   emails?: PickerEmails | undefined;
   empty?: JSX.Element;
   noMatch?: string | undefined;
@@ -38,6 +39,9 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
   const { t } = useText();
   const [view, setView] = createStore({ search: "" });
   let input: HTMLInputElement | undefined;
+  onSettled(() => {
+    if (props.focusSearch) input?.focus();
+  });
   const typed = () => view.search.trim();
   const searchLabel = () => (props.emails ? t("people.search.label") : t("channel.group.create.searchPeople"));
   const emailRow = (email: string, known: KnownPerson | undefined): PickerRow => ({

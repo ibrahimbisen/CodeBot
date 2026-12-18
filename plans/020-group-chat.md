@@ -91,3 +91,21 @@ IPC (renderer, `window.codebot`). Each one works on the local server and on a jo
 ## 7. Agents-only chat becomes a chat of people
 
 Channel settings > People > Add people (`ChannelEditor.tsx`, `ChannelPeopleDialog.tsx` with `startInAdd`). `set_people` on a chat with no people converts it: `next_people` keeps the actor at `"start"` (listed or not), a new person gets the next sequence (or `"start"` when ticked), `talk` becomes `"people"`, and `end_agent_memory` cuts the agent memory at the newest start point. Only an owner or admin may convert on a server (`require_manager_for_conversion`, also on the save route). Test: `t_chat_convert_a_chat_of_agents_becomes_a_chat_of_people_with_the_history_limit`.
+
+## 8. Invite people by email
+
+Capability `chat-email-invites-v1`, route `POST /v1/channels/people/invites`, IPC `agent:channels:invites`. One call with
+`action`: `list`, `invite { email, showEarlier }` or `cancel { inviteId }`. The answer is the list of open invitations of
+the chat. The link is only in the answer that made it.
+
+- **Who.** The owner or an admin of the server who is a person of the chat. A member gets 403, an admin outside the chat 404.
+- **Suggestions.** The app makes them on the computer of the user (`src/renderer/src/features/people/known-people.ts`).
+  Sources: the member lists that the user already sees, and the invitations of servers that the user administers.
+- **New people.** The account service has no search and no lookup by email. A full address shows "Invite {email}" and
+  nothing about an account.
+- **Binding.** The host makes a one-time invitation with the role Member and the email. The account service refuses
+  another account (`invite_email_mismatch`). The service does not check who owns an address, so the link is the secret.
+- **Join.** The host keeps the open invitations in `codebot-chat-invites-v1.json` (no link, no token). It adds a person
+  only when the invitation was used, a member has that email, and the inviter is still an admin in the chat. Then it
+  removes the entry, so a person who is removed later does not come back.
+- **Email.** Not sent. This needs an SMTP account for the account service. The user copies the link.

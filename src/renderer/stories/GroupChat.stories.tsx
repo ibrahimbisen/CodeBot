@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { App } from "../src/App";
 import { CodeBotPlayground } from "../src/preview/CodeBotPlayground";
 import { createMockCodeBot, type MockCodeBotControls, type MockCodeBotOptions } from "../src/preview/mock-codebot";
-import { STORY_PRESENCE, STORY_SERVERS, STORY_TEAM_MEMBERS } from "./fixtures";
+import { STORY_HOST_STATUS, STORY_PRESENCE, STORY_SERVERS, STORY_TEAM_MEMBERS } from "./fixtures";
 import { groupChatSeeds } from "./group-chat-fixtures";
 
 declare global {
@@ -89,5 +89,11 @@ export const NoOtherPeople: Story = {
         },
       }}
     />
+  ),
+};
+
+export const NotPublished: Story = {
+  render: () => (
+    <GroupChatPlayground options={{ hostStatus: { ...STORY_HOST_STATUS, phase: "idle", apiOnline: false } }} />
   ),
 };
