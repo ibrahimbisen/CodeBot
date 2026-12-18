@@ -110,7 +110,6 @@ impl Chat {
                 { "taskId": OPEN_TASK, "firstUnreadMessageId": null, "throughMessageId": null, "unreadCount": 1 },
                 { "taskId": SECRET_TASK, "firstUnreadMessageId": null, "throughMessageId": null, "unreadCount": 7 }
             ]),
-            "agent:tasks:list-archived" => json!({ "tasks": [closed(task("t-old-open", "thr-old", "Old")), closed(task(SECRET_TASK, SECRET_THREAD, &secret("archived")))], "hasMore": true }),
             "agent:tasks:start" => task("t-new", "thr-new", "New"),
             "agent:send-message" => json!({ "messageId": "m-new", "deliveries": [{ "id": "d-new", "recipientAgentId": AGENT, "status": "queued", "position": 1 }] }),
             "agent:list-queue" => json!({
@@ -131,6 +130,11 @@ impl Chat {
                     { "messageId": "m-pin-secret", "taskId": SECRET_TASK, "threadTitle": secret("title"), "pinnedAt": AT, "pinnedBy": { "kind": "agent", "agentId": AGENT }, "author": "user", "sender": null, "senderAgentId": null, "createdAt": AT, "text": secret("pinned") },
                     { "messageId": "m-pin-main", "taskId": Value::Null, "threadTitle": Value::Null, "pinnedAt": AT, "pinnedBy": { "kind": "agent", "agentId": AGENT }, "author": "user", "sender": null, "senderAgentId": null, "createdAt": AT, "text": secret("main pin") }
                 ]
+            }),
+            "agent:tasks:list-archived" if payload["before"].is_object() => json!({ "tasks": [], "hasMore": false }),
+            "agent:tasks:list-archived" => json!({
+                "tasks": [closed(task(SECRET_TASK, SECRET_THREAD, &secret("archived title"))), closed(task(OPEN_TASK, OPEN_THREAD, "Archived open"))],
+                "hasMore": true
             }),
             "agent:search-conversation-messages" if payload["cursor"].is_string() => json!({ "results": [], "total": 12, "nextCursor": null }),
             "agent:search-conversation-messages" => json!({
@@ -526,6 +530,27 @@ async fn the_main_chat_and_its_queue_are_closed_and_the_picked_thread_opens() {
     assert_eq!(setup.chat.reached("agent:send-message"), sent, "a closed message reaches no service");
     let (status, body) = setup.post("ben", "/v1/agents/g1/messages", message(json!(OPEN_TASK))).await;
     assert_eq!(status, 202, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_archived_list_and_the_search_do_not_tell_that_hidden_chats_exist() {
+    let setup = setup().await;
+    let (status, body) = setup.post("ben", "/v1/agent-threads/list-archived", json!({ "agentId": AGENT, "before": null })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_clean("ben", "list-archived", status, &body);
+    let page: Value = serde_json::from_str(&body).expect("JSON");
+    let ids: Vec<&str> = page["tasks"].as_array().expect("tasks").iter().filter_map(|task| task["id"].as_str()).collect();
+    assert_eq!(ids, [OPEN_TASK], "the readable archived chat shows: {body}");
+    assert_eq!(page["hasMore"], false, "the service had more raw rows, but none that Ben can read: {body}");
+    let (_, owner) = setup.post("olga", "/v1/agent-threads/list-archived", json!({ "agentId": AGENT, "before": null })).await;
+    assert!(leaks(&owner) && owner.contains("\"hasMore\":true"), "the owner's answer is not cut: {owner}");
+    // The search: the total and the cursor count only what Ben can read, and a cursor of the service is never passed on.
+    let (status, body) = setup.send("ben", "GET", "/v1/messages/search?q=hit&limit=1", None).await;
+    assert_eq!(status, 200, "{body}");
+    let found: Value = serde_json::from_str(&body).expect("JSON");
+    assert_eq!((found["total"].clone(), found["nextCursor"].clone()), (json!(1), Value::Null), "{body}");
+    let (status, _) = setup.send("ben", "GET", "/v1/messages/search?q=hit&cursor=next", None).await;
+    assert_eq!(status, 400, "a cursor that this host did not make is refused");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -968,4 +968,30 @@ mod tests {
         assert!(!chat_open(&scope, None));
         assert!(chat_open(&Scope::Full, None));
     }
+    #[test]
+    fn a_card_and_a_report_of_a_thread_that_the_member_cannot_read_lose_their_text() {
+        let scope = Scope::Scoped { main: true, tasks: ["t1".to_string()].into() };
+        let mut value = serde_json::json!({
+            "messages": [
+                { "id": "m1", "text": "MANGO answer", "exchange": { "senderTaskId": "t2" } },
+                { "id": "m2", "text": "open answer", "exchange": { "senderTaskId": "t1" } }
+            ],
+            "steps": [
+                { "stepId": "s1", "input": "{\"prompt\":\"MANGO brief\"}", "output": "{\"taskId\":\"t2\",\"title\":\"MANGO title\"}" },
+                { "stepId": "s2", "input": "{\"taskId\":\"t1\",\"text\":\"fine\"}", "output": "{\"taskId\":\"t1\"}" },
+                { "stepId": "s3", "input": "{\"taskId\":\"t2\"}" },
+                { "stepId": "s4", "input": "\"{\\\"taskId\\\":\\\"t2\\\"}\"", "output": "x", "diffs": [{ "path": "p" }] }
+            ]
+        });
+        thread_refs(&mut value, &scope);
+        assert_eq!(value["messages"][0]["text"], THREAD_RESULT_HIDDEN);
+        assert_eq!(value["messages"][1]["text"], "open answer");
+        assert_eq!(value["steps"][0]["input"], CARD_HIDDEN);
+        assert_eq!(value["steps"][0]["output"], CARD_HIDDEN);
+        assert!(value["steps"][1]["input"].as_str().is_some_and(|input| input.contains("fine")));
+        assert_eq!(value["steps"][2]["input"], CARD_HIDDEN);
+        assert_eq!(value["steps"][3]["output"], CARD_HIDDEN);
+        assert!(value["steps"][3].get("diffs").is_none());
+        assert!(!value.to_string().contains("MANGO"));
+    }
 }
