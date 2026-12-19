@@ -3,6 +3,7 @@ import type {
   IncomingChatInvitation,
   PeopleDirectory,
   PersonAccessEntry,
+  SentChatInvitation,
 } from "@codebot/contracts/chat-invitations";
 import type { CodeBotDesktopApi } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
@@ -96,11 +97,42 @@ function previewInvitations(now: number): IncomingChatInvitation[] {
   ];
 }
 
+function previewServerInvitations(now: number): SentChatInvitation[] {
+  const base = {
+    kind: "server",
+    role: "member",
+    userId: null,
+    createdAt: now - DAY,
+    expiresAt: now + 29 * DAY,
+  } as const;
+  return [
+    {
+      ...base,
+      inviteId: "preview-sent-1",
+      email: "ada@example.test",
+      name: "Ada Example",
+      state: "seen",
+      stateAt: now - 3_600_000,
+      delivery: "app",
+    },
+    {
+      ...base,
+      inviteId: "preview-sent-2",
+      email: "dot@example.test",
+      name: "Dot Example",
+      state: "declined",
+      stateAt: now - 7_200_000,
+      delivery: "app",
+    },
+  ];
+}
+
 export function createMockChatInvitations(): Pick<CodeBotDesktopApi, "chatInvitations"> {
   let invitations = previewInvitations(Date.now());
   let blocks: ChatInvitationBlock[] = [];
   let access = previewAccess(Date.now());
   let allowNew = false;
+  let sentServer = previewServerInvitations(Date.now());
   const listeners = new Set<() => void>();
   const changed = () => {
     for (const listener of listeners) listener();
@@ -138,6 +170,34 @@ export function createMockChatInvitations(): Pick<CodeBotDesktopApi, "chatInvita
       blocks: async () => ({ people: structuredClone(blocks) }),
       unblock: async ({ userId }) => {
         blocks = blocks.filter((item) => item.userId !== userId);
+      },
+      server: async (input) => {
+        if (input.action === "list") return { supported: true, invitations: structuredClone(sentServer) };
+        const now = Date.now();
+        const email =
+          "email" in input
+            ? input.email
+            : (PREVIEW_DIRECTORY.people.find((p) => p.userId === input.userId)?.email ?? "");
+        const sent: SentChatInvitation = {
+          kind: "server",
+          role: input.role,
+          inviteId: `preview-sent-${now}`,
+          email,
+          userId: "userId" in input ? input.userId : null,
+          name: null,
+          state: "sent",
+          stateAt: now,
+          createdAt: now,
+          expiresAt: now + 30 * DAY,
+          delivery: "userId" in input ? "app" : "link",
+        };
+        sentServer = [sent, ...sentServer];
+        return {
+          supported: true,
+          invitations: structuredClone(sentServer),
+          sent,
+          inviteUrl: `https://example.test/join?invite=${sent.inviteId}`,
+        };
       },
       onChanged: (listener) => {
         listeners.add(listener);

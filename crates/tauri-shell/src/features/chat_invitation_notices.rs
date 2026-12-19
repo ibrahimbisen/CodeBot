@@ -15,6 +15,8 @@ mod text {
     pub const BODY: &str = "invites you to the chat {chat}";
     pub const HIDDEN_TITLE: &str = "CodeBot";
     pub const HIDDEN_BODY: &str = "You have an invitation to a chat";
+    pub const SERVER_BODY: &str = "invites you to the whole server {chat}";
+    pub const SERVER_HIDDEN_BODY: &str = "You have an invitation to a server";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,9 +31,12 @@ fn notification(invitation: &Value, preference: NotificationPreference) -> Optio
     }
     let name = invitation.pointer("/from/name").and_then(Value::as_str).filter(|name| !name.is_empty());
     let chat = invitation.get("chatName").and_then(Value::as_str).filter(|chat| !chat.is_empty());
+    // An invitation to a whole server says so in the notice, with the name of the server.
+    let server = invitation.get("kind").and_then(Value::as_str) == Some("server");
+    let (body, hidden) = if server { (text::SERVER_BODY, text::SERVER_HIDDEN_BODY) } else { (text::BODY, text::HIDDEN_BODY) };
     Some(match (preference.message_preview, name, chat) {
-        (true, Some(name), Some(chat)) => Shown { title: text::TITLE.replace("{name}", name), body: text::BODY.replace("{chat}", chat) },
-        _ => Shown { title: text::HIDDEN_TITLE.into(), body: text::HIDDEN_BODY.into() },
+        (true, Some(name), Some(chat)) => Shown { title: text::TITLE.replace("{name}", name), body: body.replace("{chat}", chat) },
+        _ => Shown { title: text::HIDDEN_TITLE.into(), body: hidden.into() },
     })
 }
 
@@ -134,7 +139,14 @@ mod tests {
     #[test]
     fn the_texts_are_the_catalog_texts() {
         let catalog = include_str!("../../../../packages/i18n/src/messages/en/chat-invitations.ts");
-        for (key, value) in [("title", text::TITLE), ("body", text::BODY), ("hiddenTitle", text::HIDDEN_TITLE), ("hiddenBody", text::HIDDEN_BODY)] {
+        for (key, value) in [
+            ("title", text::TITLE),
+            ("body", text::BODY),
+            ("hiddenTitle", text::HIDDEN_TITLE),
+            ("hiddenBody", text::HIDDEN_BODY),
+            ("serverBody", text::SERVER_BODY),
+            ("serverHiddenBody", text::SERVER_HIDDEN_BODY),
+        ] {
             assert!(catalog.contains(&format!("\"chat-invitations.notice.{key}\": \"{value}\"")), "{key}");
         }
     }
@@ -147,6 +159,17 @@ mod tests {
         assert!(!format!("{hidden:?}").contains("Bob") && !format!("{hidden:?}").contains("Trip"));
         assert_eq!(notification(&invitation("a", Value::Null), ON), Some(hidden));
         assert_eq!(notification(&invitation("a", json!("Bob")), NotificationPreference { desktop_notifications: false, ..ON }), None);
+    }
+
+    #[test]
+    fn an_invitation_to_a_server_says_that_it_is_the_whole_server() {
+        let mut card = invitation("a", json!("Bob"));
+        card["kind"] = json!("server");
+        let shown = notification(&card, ON).unwrap();
+        assert_eq!((shown.title.as_str(), shown.body.as_str()), ("Bob", "invites you to the whole server Trip"));
+        let hidden = notification(&card, NotificationPreference { message_preview: false, ..ON }).unwrap();
+        assert_eq!(hidden.body, "You have an invitation to a server");
+        assert!(!format!("{hidden:?}").contains("Bob") && !format!("{hidden:?}").contains("Trip"));
     }
 
     #[test]

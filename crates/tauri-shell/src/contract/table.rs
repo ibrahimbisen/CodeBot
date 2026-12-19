@@ -425,6 +425,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "chat-invitations:list", kind: Request, scope: None },
     Endpoint { channel: "chat-invitations:seen", kind: Request, scope: None },
     Endpoint { channel: "chat-invitations:unblock", kind: Request, scope: None },
+    Endpoint { channel: "chat-invitations:server", kind: Request, scope: None },
     Endpoint { channel: "claude-settings:delete-file", kind: Request, scope: None },
     Endpoint { channel: "claude-settings:get", kind: Request, scope: None },
     Endpoint { channel: "claude-settings:plugin-command", kind: Request, scope: None },

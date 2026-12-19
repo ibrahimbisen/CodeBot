@@ -5,13 +5,13 @@ import {
   isChatName,
 } from "@codebot/contracts/chat-invitations";
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
-import { type DynamicRecord, isBoolean, isString } from "@codebot/contracts/runtime-values";
+import { type DynamicRecord, isBoolean, isOneOf, isString } from "@codebot/contracts/runtime-values";
 import { normalizeEmailAddress } from "@codebot/contracts/validation";
 import { Effect } from "effect";
 import { readJsonObject } from "../../server/json-body";
 import { json } from "../http/responses";
 import type { Router } from "../http/router";
-import type { InvitedPerson } from "../invitations/service";
+import { type InvitedPerson, serverChatKey } from "../invitations/service";
 import type { AccountServices } from "../services";
 import { invalidRequest, noContent, signedIn } from "./signed-in";
 
@@ -19,6 +19,7 @@ const READS = { name: "chat-invitation-reads", calls: 600 };
 const CREATES = { name: "chat-invitation-creates", calls: 120 };
 const ANSWERS = { name: "chat-invitation-answers", calls: 300 };
 const TOKEN_LIMIT = 512;
+const SERVER_INVITATION_ROLES = ["member", "admin"] as const;
 const FINGERPRINT_PATTERN = /^[A-Za-z0-9_-]{43,64}$/u;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const LINE_AND_DIRECTION_CHARACTERS = /[\u2028\u2029\u202A-\u202E\u2066-\u2069]/gu;
@@ -47,7 +48,7 @@ export function registerChatInvitationRoutes(router: Router, services: AccountSe
   const { invitations, remote } = services;
 
   router.get("/v2/chat-invitations/config", () =>
-    json({ version: CHAT_INVITATIONS_CONFIG_VERSION, email: invitations.emailOn }),
+    json({ version: CHAT_INVITATIONS_CONFIG_VERSION, email: invitations.emailOn, serverInvitations: true }),
   );
 
   router.post(
@@ -67,6 +68,33 @@ export function registerChatInvitationRoutes(router: Router, services: AccountSe
     ),
   );
 
+  router.post(
+    "/v2/remote/hosts/:hostId/server-invitations",
+    signedIn(services, CREATES, (user, { request, params }) =>
+      Effect.gen(function* () {
+        const body = yield* readJsonObject(request);
+        const person = readPerson(body);
+        const { role } = body;
+        const { hostId } = params;
+        if (!person || !hostId || !isOneOf(SERVER_INVITATION_ROLES, role) || !isChatKey(serverChatKey(hostId))) {
+          return invalidRequest();
+        }
+        return json(yield* invitations.createServer(user, { ...person, hostId, role }), 201);
+      }),
+    ),
+  );
+
+  router.get(
+    "/v2/remote/hosts/:hostId/server-invitations",
+    signedIn(services, READS, (user, { params }) =>
+      Effect.gen(function* () {
+        const { hostId } = params;
+        if (!hostId || !isChatKey(serverChatKey(hostId))) return invalidRequest();
+        return json({ invitations: yield* invitations.sentForServer(user.id, hostId) });
+      }),
+    ),
+  );
+
   router.get(
     "/v2/chat-invitations/sent",
     signedIn(services, READS, (user, { url }) =>
@@ -80,8 +108,11 @@ export function registerChatInvitationRoutes(router: Router, services: AccountSe
 
   router.get(
     "/v2/chat-invitations",
-    signedIn(services, READS, (user) =>
-      invitations.inbox(user.id).pipe(Effect.map((list) => json({ invitations: list }))),
+    signedIn(services, READS, (user, { url }) =>
+      // Only an app that asks for `server` gets the invitations to a whole server. An older app sees chats only.
+      invitations
+        .inbox(user.id, (url.searchParams.get("kinds") ?? "").split(",").includes("server"))
+        .pipe(Effect.map((list) => json({ invitations: list }))),
     ),
   );
 
