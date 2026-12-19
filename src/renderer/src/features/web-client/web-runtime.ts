@@ -633,7 +633,9 @@ export function createWebWorkspaceRuntime(
       if (
         event.type === "projects-changed" ||
         event.type === "project-chats-changed" ||
-        event.type === "project-activity-changed"
+        event.type === "project-activity-changed" ||
+        event.type === "channel-typing" ||
+        event.type === "channel-people-changed"
       )
         return;
       events.event(id, event);
