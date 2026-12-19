@@ -202,6 +202,7 @@ const projectOperations: ProjectOperations = {
   setAgentWorkspace: unused,
   removeAgent: unused,
   listChats: notUsed,
+  chatRefs: notUsed,
   getChat: notUsed,
   searchChats: notUsed,
   startChat: unused,

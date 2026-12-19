@@ -50,6 +50,16 @@ The lock is part of the Claude thread configuration, of the turn context key (`T
 Codex tool fingerprint and of the key of a confined process. A change restarts the provider session with
 the new lock before the next turn. A running turn keeps its lock.
 
+## Shared projects
+
+When an owner shares a project with a member who can chat, the agent works for that member on the host with the
+same lock as for the owner. A member who can only view gets no agent work. The lock decides how far the agent
+can read outside the project for a member who chats: Strict, no, except the state folder of the provider; Normal,
+the file tools no and the shell as in the table above; Open, everything that the OS user of the host can read. So a
+chat pick is a wall for the app, the events and the history tools, but not for a person who tells the agent to read
+its session files or the computer. Saving `chat` or `manage` on an Open project needs a confirmation.
+See `docs/architecture/servers.md`, section "Project sharing".
+
 ## Personal folders (Normal) and hidden areas (Strict)
 
 `personal-folders.ts` lists Desktop, Documents, Downloads, Pictures, Music, Videos, cloud folders (OneDrive,

@@ -523,6 +523,16 @@ async fn send_message_once(
     result
 }
 
+/// A provider that runs the tools of the owner's servers in its own process takes no message of a limited person while
+/// the agent has such tools ([`crate::external_tools`]).
+fn refuse_external_tools_for_limited(host: &Arc<AgentHost>, agent_id: &str, _provider: &str, sender: Option<&Value>) -> AgentResult<()> {
+    let Some(id) = sender.and_then(|sender| sender.get("id")).and_then(Value::as_str) else { return Ok(()) };
+    if crate::external_tools::refuses(host, agent_id, &[id.to_string()]) {
+        return Err(AgentError::new(crate::external_tools::text()));
+    }
+    Ok(())
+}
+
 /// `#sendUserMessage(input, sender, timezone, idempotencyKey)` of a person's message (not a welcome, an agent setup,
 /// a relayed voice message or a late answer).
 async fn send_user_message(
@@ -544,6 +554,7 @@ async fn send_user_message(
     let agent = store.get_or_create(&input.agent_id, None, None).await?;
     let agent_id = crate::store::agent::id(&agent).to_string();
     let provider = crate::providers::runtime::provider_for_agent(&Value::Object(agent.clone()));
+    refuse_external_tools_for_limited(host, &agent_id, &provider, sender)?;
     if input.provider_starts_later && crate::providers::model_choice::provider_available(host, &provider) {
         start_provider_later(host, &provider)?;
     } else {

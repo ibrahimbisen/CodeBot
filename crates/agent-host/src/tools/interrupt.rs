@@ -7,7 +7,7 @@ use super::call::param;
 use super::dispatch::Cx;
 use super::env::Res;
 use super::schema::{Z, trimmed};
-use super::{errors, turn};
+use super::{errors, share, turn};
 use crate::texts::text;
 use codebot_runtime::tools::{ToolError, tool_failure};
 use serde_json::{Map, Value};
@@ -38,5 +38,6 @@ pub async fn handle(cx: &Cx<'_>, params: &Value, caller: &str) -> Res<Value> {
         return Err(ToolError::failed(unknown_agent_message(&agent_id, &candidates)));
     }
     let requester_ids = turn::member_requesters(cx, caller, param(params, "turnId"))?;
-    env.interrupt_agent(params, &agent_id, reason.as_deref(), caller, &requester_ids).await
+    let audience = share::audience(env, caller, param(params, "threadId"), param(params, "turnId"))?;
+    env.interrupt_agent(params, &agent_id, reason.as_deref(), caller, &requester_ids, &audience).await
 }

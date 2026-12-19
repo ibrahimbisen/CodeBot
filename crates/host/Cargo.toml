@@ -29,6 +29,8 @@ codebot-workflows = { path = "../workflows" }
 codebot-team-webrtc = { path = "../team-webrtc" }
 # `redactText` of the agent template preview (`route-agent-publish.ts`).
 codebot-runtime = { path = "../runtime" }
+# The share store and the level rule of project sharing, and the stores of agent access levels and the server audit.
+codebot-host-admin = { path = "../host-admin" }
 futures-util = "0.3"
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }

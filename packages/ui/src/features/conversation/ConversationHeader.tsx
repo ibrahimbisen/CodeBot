@@ -18,8 +18,8 @@ export interface ConversationHeaderProps {
   title?: JSX.Element | undefined;
   modelPicker: ComponentProps<typeof ProviderModelPicker>;
   pendingModel?: ConversationHeaderPendingModel | undefined;
-  onSettingsIntent: () => void;
-  onOpenSettings: () => void;
+  onSettingsIntent?: (() => void) | undefined;
+  onOpenSettings?: (() => void) | undefined;
   onOpenChat?: (() => void) | undefined;
   remoteControl?: ConversationHeaderRemoteControl | undefined;
   pinnedMessages?: PinnedMessagesProps | undefined;
@@ -146,10 +146,17 @@ export function ConversationHeader(props: ConversationHeaderProps) {
               class="conversation-title no-drag"
               data-tab={titleTab()}
               data-selected={titleSelected()}
-              aria-label={props.onOpenChat ? t("conversation.header.mainChat") : t("conversation.header.settings")}
-              onPointerEnter={() => props.onOpenChat || props.onSettingsIntent()}
-              onFocus={() => props.onOpenChat || props.onSettingsIntent()}
-              onClick={() => (props.onOpenChat ?? props.onOpenSettings)()}
+              disabled={!props.onOpenChat && !props.onOpenSettings}
+              aria-label={
+                props.onOpenChat
+                  ? t("conversation.header.mainChat")
+                  : props.onOpenSettings
+                    ? t("conversation.header.settings")
+                    : undefined
+              }
+              onPointerEnter={() => props.onOpenChat || props.onSettingsIntent?.()}
+              onFocus={() => props.onOpenChat || props.onSettingsIntent?.()}
+              onClick={() => (props.onOpenChat ?? props.onOpenSettings)?.()}
             >
               <AgentAvatar agent={agent()} />
               <h1 class="conversation-agent-heading" dir="auto">

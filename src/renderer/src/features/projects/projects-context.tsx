@@ -20,7 +20,16 @@ import { AGENT_FOLDER_CREATE_CAPABILITY } from "@codebot/contracts/team-protocol
 import { classifyFailure } from "@codebot/telemetry";
 import type { HostFolderPick } from "@codebot/ui/features/conversation/HostFolderPicker";
 import { currentText } from "@codebot/ui/text";
-import { createEffect, createSignal, createStore, getOwner, onSettled, runWithOwner, untrack } from "solid-js";
+import {
+  createEffect,
+  createSignal,
+  createStore,
+  getOwner,
+  onCleanup,
+  onSettled,
+  runWithOwner,
+  untrack,
+} from "solid-js";
 import { actionToast } from "../../action-toast";
 import { createSimpleContext } from "../../simple-context";
 import { useTurns } from "../../turns";
@@ -29,6 +38,7 @@ import { taskWaitsFor } from "../agent-threads/conversation-threads";
 import { useAgentActions } from "../agents/agent-actions";
 import { useAgents } from "../agents/agents-context";
 import { browseHostFolders } from "../conversation/agent-folders-port";
+import { publishProjectScope } from "../conversation/project-scope";
 import { runSetupScript } from "../dev-servers/dev-servers-store";
 import { serverCanAdminister } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
@@ -142,6 +152,7 @@ const Projects = createSimpleContext({
     const [createOpen, setCreateOpen] = createSignal(false);
     const [settingsProjectId, setSettingsProjectId] = createSignal<string | null>(null);
     const [deleteProjectId, setDeleteProjectId] = createSignal<string | null>(null);
+    const [leaveProjectId, setLeaveProjectId] = createSignal<string | null>(null);
     const [pickerOpen, setPickerOpen] = createSignal<{ placement: OpenChatRequest["placement"] } | null>(null);
 
     function report(
@@ -161,6 +172,13 @@ const Projects = createSimpleContext({
     const activityOf = (projectId: string): ProjectActivity =>
       state.activity[projectId] ?? emptyProjectActivity(projectId);
     const detailOf = (projectId: string): ProjectDetail | undefined => state.details[projectId];
+    onCleanup(
+      publishProjectScope({
+        serverId,
+        projects: () => state.projects,
+        detail: detailOf,
+      }),
+    );
 
     async function refreshProjects(): Promise<void> {
       try {
@@ -343,6 +361,14 @@ const Projects = createSimpleContext({
       } catch (error) {
         report("project.error.action", error);
       }
+    }
+
+    async function leaveProject(projectId: string): Promise<void> {
+      await port.leave(projectId);
+      if (untrack(() => state.activeProjectId) === projectId) {
+        setActiveProject(untrack(() => visibleProjects().find((entry) => entry.id !== projectId)?.id ?? null));
+      }
+      await refreshProjects();
     }
 
     async function deleteProject(projectId: string): Promise<void> {
@@ -538,6 +564,11 @@ const Projects = createSimpleContext({
             }
           });
         }),
+        port.onSharingChanged((event) => {
+          void refreshProjects().then(() => {
+            if (untrack(() => state.details[event.projectId] !== undefined)) void loadDetail(event.projectId);
+          });
+        }),
         port.onChatsChanged((event) => applyChats(event.projectId, event.chats, event.removedTaskIds)),
         port.onActivityChanged((event) =>
           setState((current) => {
@@ -554,6 +585,22 @@ const Projects = createSimpleContext({
       () => serverLoadRequest(),
       (request) => {
         if (request?.serverId === serverId && request.nonce !== mountedLoadNonce) void refreshProjects();
+      },
+    );
+
+    createEffect(
+      () =>
+        state.projects
+          .filter(
+            (entry) =>
+              entry.sharing !== undefined &&
+              entry.sharing.myLevel !== "owner" &&
+              entry.sharing.chats === "picked" &&
+              state.details[entry.id] === undefined,
+          )
+          .map((entry) => entry.id),
+      (projectIds) => {
+        for (const projectId of projectIds) void loadDetail(projectId);
       },
     );
 
@@ -600,6 +647,9 @@ const Projects = createSimpleContext({
       setSettingsProjectId,
       deleteProjectId,
       setDeleteProjectId,
+      leaveProjectId,
+      setLeaveProjectId,
+      leaveProject,
       pickerOpen,
       setPickerOpen,
       createProject,

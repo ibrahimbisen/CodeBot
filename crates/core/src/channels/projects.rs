@@ -37,6 +37,10 @@ pub const GROUP: Group = Group {
         "projects:set-chat-pinned",
         "projects:set-chat-runtime",
         "projects:list-activity",
+        "projects:get-sharing",
+        "projects:set-sharing",
+        "projects:list-share-chats",
+        "projects:leave",
         "projects:choose-folder",
     ],
     remote: &[
@@ -63,8 +67,12 @@ pub const GROUP: Group = Group {
         "projects:set-chat-pinned",
         "projects:set-chat-runtime",
         "projects:list-activity",
+        "projects:get-sharing",
+        "projects:set-sharing",
+        "projects:list-share-chats",
+        "projects:leave",
     ],
-    events: &["projects:changed", "projects:chats-changed", "projects:activity-changed"],
+    events: &["projects:changed", "projects:chats-changed", "projects:activity-changed", "projects:sharing-changed"],
     register,
 };
 
@@ -113,6 +121,7 @@ fn register(registry: &mut Registry, context: &Context) {
         let admin = Arc::clone(&admin);
         tokio::spawn(async move { admin.provider_use_changed().await });
     })));
+    wire_local_sharing(context, &app);
     codebot_workflow_app::register(registry, &app);
     // Electron starts the project service with the app (`projects.start()`), before the window asks for the list.
     let starting = Arc::clone(&app);
@@ -150,6 +159,40 @@ fn register(registry: &mut Registry, context: &Context) {
         set_project_provider_use_source(None);
         set_project_providers_changed(None);
     });
+}
+
+/// The sharing requests of the local server (`LocalProjectSharing`): the person at this computer acts as the server
+/// owner. The share store and the rules are the host's (`codebot_host::api_routes::project_sharing`), the same that
+/// answers the members; a change of a share also tells the app windows (`projects:sharing-changed`).
+fn wire_local_sharing(context: &Context, app: &Arc<codebot_workflow_app::WorkflowApp>) {
+    use codebot_workflow_app::fail::Failure;
+    let host = super::host::app_host(context);
+    let Some(sharing) = host.team_api().routes().project_sharing().cloned() else { return };
+    let emitter = context.clone();
+    sharing.subscribe(Box::new(move |change| {
+        emitter.emit("projects:sharing-changed", serde_json::json!({ "serverId": "local", "projectId": change.project_id }));
+    }));
+    app.set_local_sharing(Arc::new(move |channel, payload| {
+        let (host, sharing) = (Arc::clone(&host), Arc::clone(&sharing));
+        Box::pin(async move {
+            let actor = {
+                let store = host.team_api().store();
+                let owner = store.lock().list_members().ok().and_then(|members| {
+                    members.iter().find(|member| member.role == codebot_team::auth::TeamRole::Owner).map(codebot_host::api_routes::project_sharing::Actor::of)
+                });
+                owner.unwrap_or_else(|| codebot_host::api_routes::project_sharing::Actor::plain("local-owner", true))
+            };
+            let id = || payload.as_str().map(str::to_owned).ok_or_else(|| Failure::text("Invalid project request."));
+            let answer = match channel {
+                "projects:get-sharing" => sharing.get_sharing(&actor, &id()?),
+                "projects:set-sharing" => sharing.set_sharing(&actor, &payload).await,
+                "projects:list-share-chats" => sharing.list_share_chats(&actor, &payload).await,
+                "projects:leave" => sharing.leave(&actor, &id()?).await.map(|()| serde_json::Value::Null),
+                other => return Err(Failure::text(format!("Unknown project channel {other}"))),
+            };
+            answer.map_err(|error| Failure::text(error.message))
+        })
+    }));
 }
 
 /// `setProjectProviderUseSource` and `setChatRuntimeSource` of the project service: the agent service reads the

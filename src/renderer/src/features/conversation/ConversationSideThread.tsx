@@ -29,6 +29,8 @@ import { useThreadMarketplaceSuggestionCard } from "./MarketplaceSuggestionChatC
 import { useThreadMcpSignInCard } from "./McpSignInChatCard";
 import { useMessageBackdropAction } from "./message-backdrop";
 import { naturalThreadRows } from "./narration-rows";
+import { ViewOnlyNote } from "./ProjectChatNotices";
+import { agentProjectScope, viewOnlyAgent } from "./project-scope";
 import { useThreadSettingLinkCard } from "./SettingLinkChatCard";
 import { stepDetailsLoader } from "./step-details-loader";
 import { createTurnSteps } from "./turn-steps";
@@ -295,7 +297,12 @@ export function ConversationSideThread(props: { threadId: string; resizer: JSX.E
             onPreview={(attachment) => fromThread(() => void previewAttachment(attachment))}
             onAttachmentAction={(attachment, action) => fromThread(() => attachmentAction(attachment, action))}
             backdropAction={backdropAction}
-            approval={current().thread.approval}
+            approval={viewOnlyAgent(current().agent.id) ? undefined : current().thread.approval}
+            readOnlyNote={
+              viewOnlyAgent(current().agent.id) ? (
+                <ViewOnlyNote owner={agentProjectScope(current().agent.id)?.ownerName ?? null} />
+              ) : undefined
+            }
             onRespondApproval={(decision) =>
               current().thread.onRespondApproval(decision, failureToast("prompt.approval.answerFailed"))
             }

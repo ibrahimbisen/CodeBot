@@ -92,6 +92,11 @@ pub fn task_requester_ids(host: &Arc<AgentHost>, task_id: &str) -> AgentResult<V
     Ok(host.mailbox().with(|mailbox| mailbox.task_requester_ids(task_id)))
 }
 
+/// The carried audience of the agent messages of a task (`None`: no record, as after a restart).
+pub fn task_audience_ids(host: &Arc<AgentHost>, task_id: &str) -> Option<Vec<String>> {
+    host.mailbox().with(|mailbox| mailbox.task_audience_ids(task_id))
+}
+
 /// `mailbox.requestsLeftByTask(agentId, taskId)`.
 pub fn requests_left_by_task(host: &Arc<AgentHost>, agent_id: &str, task_id: &str) -> AgentResult<Vec<String>> {
     Ok(host.mailbox().with(|mailbox| mailbox.requests_left_by_task(agent_id, task_id)))

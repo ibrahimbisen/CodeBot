@@ -69,6 +69,12 @@ function category(change: ServerAuditChange): Exclude<AuditFilter, "all"> {
     case "chat-person-removed":
       return "members";
     case "agent-level":
+    case "project-shared":
+    case "project-share-level":
+    case "project-share-chats":
+    case "project-unshared":
+    case "project-left":
+    case "project-trust":
       return "agents";
     default:
       return "roles";
@@ -89,8 +95,12 @@ type Value = Keyword | Step;
 const member = (name: ServerAuditName): Extract<Keyword, { kind: "member" }> => ({ kind: "member", name: name.name });
 const role = (name: string): Extract<Keyword, { kind: "role" }> => ({ kind: "role", name });
 
-function changeLine(entry: ServerAuditEntry, t: AppTranslate, show: (value: Value) => string): string {
+function changeLine(entry: ServerAuditEntry, t: AppTranslate, show: (value: Value) => string, actor: string): string {
   const change = entry.change;
+  const sharee = (name: ServerAuditName | null) =>
+    show(name ? member(name) : role(t("project.sharing.audit.everyone")));
+  const chats = (value: "all" | "picked") =>
+    value === "all" ? t("project.sharing.chats.all") : t("project.sharing.mark.picked");
   switch (change.kind) {
     case "member-joined":
       return t("server.audit.memberJoined", {
@@ -132,6 +142,43 @@ function changeLine(entry: ServerAuditEntry, t: AppTranslate, show: (value: Valu
           to: { kind: "level", value: change.to },
         }),
       });
+    case "project-shared":
+      return t("project.sharing.audit.shared", {
+        actor,
+        project: show(role(change.project.name)),
+        member: sharee(change.member),
+        level: show({ kind: "level", value: change.level }),
+        chats: chats(change.chats),
+      });
+    case "project-share-level":
+      return t("project.sharing.audit.level", {
+        actor,
+        project: show(role(change.project.name)),
+        member: sharee(change.member),
+        from: show({ kind: "level", value: change.from }),
+        to: show({ kind: "level", value: change.to }),
+      });
+    case "project-share-chats":
+      return t("project.sharing.audit.chats", {
+        actor,
+        project: show(role(change.project.name)),
+        member: sharee(change.member),
+        added: change.added,
+        removed: change.removed,
+      });
+    case "project-unshared":
+      return t("project.sharing.audit.unshared", {
+        actor,
+        project: show(role(change.project.name)),
+        member: sharee(change.member),
+      });
+    case "project-left":
+      return t("project.sharing.audit.left", {
+        project: show(role(change.project.name)),
+        member: sharee(change.member),
+      });
+    case "project-trust":
+      return t("project.sharing.audit.trust", { actor, project: show(role(change.project.name)) });
     case "chat-person-added":
       return t("channel.group.audit.personAdded", {
         member: show(member(change.member)),
@@ -165,7 +212,16 @@ function changeMark(change: ServerAuditChange): { icon: () => JSX.Element; tone:
     case "role-deleted":
       return { icon: () => <Trash2 />, tone: "danger" };
     case "agent-level":
+    case "project-share-level":
+    case "project-share-chats":
       return { icon: () => <KeyRound />, tone: "accent" };
+    case "project-shared":
+      return { icon: () => <UserRoundPlus />, tone: "success" };
+    case "project-unshared":
+    case "project-left":
+      return { icon: () => <LogOut />, tone: "danger" };
+    case "project-trust":
+      return { icon: () => <ShieldCheck />, tone: "accent" };
     case "chat-person-added":
       return { icon: () => <UserRoundPlus />, tone: "success" };
     case "chat-person-removed":
@@ -212,9 +268,9 @@ export function ServerAuditLogPanel(props: ServerAuditLogPanelProps) {
     value.kind === "step"
       ? `${keywordText(value.from)} ${t("server.audit.to")} ${keywordText(value.to)}`
       : keywordText(value);
-  const plainLine = (entry: ServerAuditEntry) => changeLine(entry, t, valueText);
   const actor = (entry: ServerAuditEntry) =>
     entry.actor?.name ?? (entry.change.kind === "member-joined" ? "" : t("server.audit.unknownActor"));
+  const plainLine = (entry: ServerAuditEntry) => changeLine(entry, t, valueText, actor(entry));
   const time = (at: string) =>
     format.date(new Date(at), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -255,7 +311,7 @@ export function ServerAuditLogPanel(props: ServerAuditLogPanelProps) {
 
   const LineView = (entry: ServerAuditEntry) => {
     const values: Value[] = [];
-    const marked = changeLine(entry, t, (value) => `${MARK}${values.push(value) - 1}${MARK}`);
+    const marked = changeLine(entry, t, (value) => `${MARK}${values.push(value) - 1}${MARK}`, actor(entry));
     return marked.split(MARK).map((piece, index) => {
       if (index % 2 === 0) return piece;
       const value = values[Number(piece)];

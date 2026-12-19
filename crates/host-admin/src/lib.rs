@@ -21,6 +21,7 @@ pub mod machine_alerts;
 pub mod models;
 pub mod picker;
 pub mod ports;
+pub mod project_shares;
 pub mod providers;
 pub mod reference;
 pub mod remote;
@@ -215,6 +216,7 @@ pub struct HostAdmin {
     machine_alerts: Arc<MachineAlertMonitor>,
     access: Arc<AgentAccessStore>,
     audit: Arc<ServerAuditStore>,
+    project_shares: Arc<project_shares::ProjectShareStore>,
 }
 
 fn read<T: ?Sized>(slot: &RwLock<Arc<T>>) -> Arc<T> {
@@ -251,6 +253,7 @@ impl HostAdmin {
             catalog: Arc::new(config.release_catalog.unwrap_or_else(ReleaseCatalog::of_process)),
             access: Arc::new(AgentAccessStore::new(&folder)),
             audit: Arc::new(ServerAuditStore::new(&folder)),
+            project_shares: Arc::new(project_shares::ProjectShareStore::new(&folder)),
             slots: Slots {
                 voice: RwLock::new(Arc::new(NoVoice)),
                 secrets: RwLock::new(Arc::new(NoSecrets)),
@@ -332,6 +335,11 @@ impl HostAdmin {
     /// Who may use which agent (the team API of the host uses the same store).
     pub fn access(&self) -> &Arc<AgentAccessStore> {
         &self.access
+    }
+
+    /// The project shares (`codebot-project-shares-v1.json`; the team API of the host uses the same store).
+    pub fn project_shares(&self) -> &Arc<project_shares::ProjectShareStore> {
+        &self.project_shares
     }
 
     /// The audit log of the servers (the team API of the host records member changes in it).

@@ -501,6 +501,30 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.channel_person_agent_level(person_id, agent_id)
     }
 
+    fn sharing_readers_of(&self, agent_id: &str, chat: codebot_app_services::host::SharedChat<'_>) -> Vec<String> {
+        self.service.sharing_readers_of(agent_id, chat)
+    }
+
+    fn sharing_can_read(&self, member_id: &str, agent_id: &str, chat: codebot_app_services::host::SharedChat<'_>) -> bool {
+        self.service.sharing_can_read(member_id, agent_id, chat)
+    }
+
+    fn sharing_can_write(&self, member_id: &str, agent_id: &str, chat: codebot_app_services::host::SharedChat<'_>) -> bool {
+        self.service.sharing_can_write(member_id, agent_id, chat)
+    }
+
+    fn sharing_ready(&self) -> bool {
+        self.service.sharing_ready()
+    }
+
+    fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
+        self.service.sharing_limited_members(agent_id)
+    }
+
+    fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) {
+        self.service.sharing_add_started(agent_id, member_ids, task_id);
+    }
+
     fn person_can_administer(&self, person_id: &str) -> bool {
         self.service.person_can_administer(person_id)
     }

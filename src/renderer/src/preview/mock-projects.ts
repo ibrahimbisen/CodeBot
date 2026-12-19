@@ -12,6 +12,8 @@ import {
   isAgentProvider,
   LOCAL_SERVER_ID,
   PROJECT_LIMITS,
+  PROJECT_SHARE_LIMIT_ERRORS,
+  PROJECT_SHARE_LIMITS,
   type ProjectAccessLevel,
   type ProjectActivity,
   type ProjectActivityChangedEvent,
@@ -24,10 +26,21 @@ import {
   type ProjectDetail,
   type ProjectFolderChange,
   type ProjectRuntime,
+  type ProjectShareChat,
+  type ProjectShareChats,
+  type ProjectShareEntry,
+  type ProjectShareMember,
+  type ProjectShareStarted,
+  type ProjectSharing,
+  type ProjectSharingChangedEvent,
+  type ProjectSharingExposure,
   type ProjectSummary,
+  type ProjectSummarySharing,
   type ProjectsChangedEvent,
   projectActivityState,
   projectFolders,
+  projectShareLimitPassed,
+  type TeamMemberSummary,
 } from "@codebot/contracts/ipc";
 import { type SourceMessages, sourceText } from "@codebot/i18n/source";
 import { clone, type Listener, type MockRuntime } from "./mock-support";
@@ -37,6 +50,20 @@ interface MockProjectAgentSeed {
   name: string;
   role: string;
   instructions?: string;
+  mainChatClosed?: boolean;
+}
+
+export type MockSharingFailure = "loading" | "read" | "chats" | "moreChats" | "stale" | "membersLoading";
+
+export interface MockSharingSeed {
+  viewer?: ProjectSummarySharing;
+  everyone?: ProjectShareEntry | null;
+  members?: ProjectShareMember[];
+  started?: ProjectShareStarted[];
+  trustedFullAccess?: boolean;
+  exposure?: Partial<ProjectSharingExposure>;
+  damaged?: boolean;
+  failure?: MockSharingFailure;
 }
 
 interface MockProjectChatSeed {
@@ -50,6 +77,8 @@ interface MockProjectChatSeed {
   needsInput?: boolean;
   archived?: boolean;
   pinned?: boolean;
+  startedBy?: string;
+  startedHidden?: boolean;
 }
 
 export interface MockProjectSeed {
@@ -64,6 +93,7 @@ export interface MockProjectSeed {
   archived?: boolean;
   agents: MockProjectAgentSeed[];
   chats?: MockProjectChatSeed[];
+  sharing?: MockSharingSeed;
 }
 
 export const MOCK_PROJECT_SEEDS: MockProjectSeed[] = [
@@ -154,6 +184,7 @@ interface ChatFlags {
 
 export interface MockProjectsHost {
   runtime: MockRuntime;
+  members: () => readonly Pick<TeamMemberSummary, "id" | "role">[];
   agents: () => ClientAgentSummary[];
   setAgents: (agents: ClientAgentSummary[]) => void;
   newAgent: (fields: Partial<ClientAgentSummary>) => ClientAgentSummary;
@@ -181,11 +212,18 @@ type ProjectErrorKey = Exclude<
   | "error.project.mainFolderMissing"
   | "error.project.providerOff"
   | "error.project.accountOff"
+  | "error.project.sharingLimit"
+  | "error.project.sharingEntryChatLimit"
+  | "error.project.sharingProjectChatLimit"
 >;
 
 function fail(key: ProjectErrorKey): never {
   throw new Error(sourceText(key));
 }
+
+type MockShares = Pick<ProjectSharing, "everyone" | "members" | "started" | "trustedFullAccess">;
+
+const UNSHARED: ProjectSummarySharing = { myLevel: "owner", shared: false, chats: "all", ownerName: null };
 
 function encodeCursor(offset: number): string {
   return `offset:${offset}`;
@@ -204,6 +242,12 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
   const changedListeners = new Set<Listener<ProjectsChangedEvent>>();
   const chatListeners = new Set<Listener<ProjectChatsChangedEvent>>();
   const activityListeners = new Set<Listener<ProjectActivityChangedEvent>>();
+  const sharingListeners = new Set<Listener<ProjectSharingChangedEvent>>();
+  const shares = new Map<string, MockShares>();
+  const sharingSeeds = new Map<string, MockSharingSeed>();
+  const closedMain = new Set<string>();
+  let staleOnce = true;
+  let sharesRevision = 0;
   let lastActivity = "";
   let counter = 0;
 
@@ -345,6 +389,7 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
             avatarHue: agent.avatarHue,
             avatarColor: agent.avatarColor ?? null,
             chatCount: host.tasks(agent.id).length,
+            ...(closedMain.has(agent.id) ? { mainChatShared: false } : {}),
           },
         ];
       }),
@@ -356,6 +401,42 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
     const next = { ...project, ...change, updatedAt: new Date().toISOString() };
     projects.set(project.id, next);
     return next;
+  }
+
+  const sharesOf = (projectId: string): MockShares =>
+    shares.get(projectId) ?? { everyone: null, members: [], started: [], trustedFullAccess: false };
+
+  function sharingOf(project: ProjectSummary): ProjectSharing {
+    const state = sharesOf(project.id);
+    const unlocked = project.accessLevel === "open" ? project.agentIds.length : 0;
+    const seed = sharingSeeds.get(project.id);
+    return clone({
+      projectId: project.id,
+      revision: sharesRevision,
+      ...(seed?.damaged ? { damaged: true as const } : {}),
+      ...state,
+      exposure: {
+        folderLock: project.accessLevel,
+        unlockedAgents: unlocked,
+        autoApproveAgents: unlocked,
+        needsTrust: unlocked > 0,
+        remoteScreenAllMembers: false,
+        otherAccess: [],
+        ...seed?.exposure,
+      },
+    });
+  }
+
+  function checkShareChats(project: ProjectSummary, chats: ProjectShareChats): void {
+    if (chats.all) return;
+    const tasks = new Set(project.agentIds.flatMap((agentId) => host.tasks(agentId).map((task) => task.id)));
+    if (!chats.main.every((id) => project.agentIds.includes(id)) || !chats.tasks.every((id) => tasks.has(id)))
+      fail("error.project.sharingUnknownChat");
+  }
+
+  function checkShareEntry(project: ProjectSummary, entry: ProjectShareEntry): void {
+    if (entry.level === "manage" && !entry.chats.all) fail("error.project.sharingManageNeedsAllChats");
+    checkShareChats(project, entry.chats);
   }
 
   function addAgent(project: ProjectSummary, input: ProjectAgentInput, id?: string): ProjectSummary {
@@ -422,12 +503,25 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
       replyRule: seed.replyRule ?? null,
       instructions: seed.instructions ?? "",
       agentIds: [],
-      ownerId: null,
+      ownerId: seed.sharing?.viewer ? "member-owner" : null,
+      sharing: seed.sharing?.viewer
+        ? { ...seed.sharing.viewer }
+        : { ...UNSHARED, shared: (seed.sharing?.members?.length ?? 0) > 0 || Boolean(seed.sharing?.everyone) },
       createdAt: now,
       updatedAt: now,
       archivedAt: seed.archived ? now : null,
     };
     projects.set(project.id, project);
+    if (seed.sharing) {
+      sharingSeeds.set(project.id, seed.sharing);
+      shares.set(project.id, {
+        everyone: seed.sharing.everyone ?? null,
+        members: seed.sharing.members ?? [],
+        started: seed.sharing.started ?? [],
+        trustedFullAccess: seed.sharing.trustedFullAccess ?? false,
+      });
+    }
+    for (const agent of seed.agents) if (agent.mainChatClosed) closedMain.add(agent.id);
     for (const agent of seed.agents)
       project = addAgent(
         project,
@@ -456,6 +550,20 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
         error: chat.failed ?? null,
       });
       if (chat.running) conversation.activeTurnId = `${task.id}-turn`;
+      if (chat.startedBy) {
+        const owned = sharesOf(project.id);
+        const row = owned.started.find((entry) => entry.memberId === chat.startedBy) ?? {
+          memberId: chat.startedBy,
+          tasks: [],
+          hidden: [],
+        };
+        row.tasks.push(task.id);
+        if (chat.startedHidden) row.hidden.push(task.id);
+        shares.set(project.id, {
+          ...owned,
+          started: [...owned.started.filter((entry) => entry.memberId !== chat.startedBy), row],
+        });
+      }
       if (chat.unread) host.setUnread(task.id, chat.unread);
       Object.assign(flagsOf(task.id), {
         archived: chat.archived === true,
@@ -517,6 +625,7 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
         instructions: input.instructions ?? "",
         agentIds: [],
         ownerId: null,
+        sharing: { ...UNSHARED },
         createdAt: now,
         updatedAt: now,
         archivedAt: null,
@@ -561,6 +670,7 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
     delete: async (projectId) => {
       const project = requireProject(projectId);
       projects.delete(projectId);
+      shares.delete(projectId);
       removeAgents(project.agentIds);
       emitProjects(null);
     },
@@ -734,6 +844,107 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
       return clone(chatOf(project, task));
     },
     listActivity: async () => clone(activity()),
+    getSharing: async (projectId) => {
+      const project = requireProject(projectId);
+      const failure = sharingSeeds.get(project.id)?.failure;
+      if (failure === "loading") return new Promise<ProjectSharing>(() => undefined);
+      if (failure === "read") throw new Error("The connection was lost.");
+      return sharingOf(project);
+    },
+    setSharing: async (input) => {
+      const project = requireProject(input.projectId);
+      if (sharingSeeds.get(project.id)?.failure === "stale" && staleOnce) {
+        staleOnce = false;
+        sharesRevision += 1;
+        fail("error.project.sharingStale");
+      }
+      if (input.revision !== sharesRevision) fail("error.project.sharingStale");
+      const passed = projectShareLimitPassed(input);
+      if (passed)
+        throw new Error(sourceText(PROJECT_SHARE_LIMIT_ERRORS[passed], { limit: PROJECT_SHARE_LIMITS[passed] }));
+      const plainMembers = new Set(host.members().flatMap((member) => (member.role === "member" ? [member.id] : [])));
+      if (!input.members.every((member) => plainMembers.has(member.memberId)))
+        fail("error.project.sharingUnknownMember");
+      const entries: ProjectShareEntry[] = [...input.members, ...(input.everyone ? [input.everyone] : [])];
+      for (const entry of entries) checkShareEntry(project, entry);
+      const before = sharesOf(project.id);
+      const trusted = before.trustedFullAccess || input.trustFullAccess === true;
+      if (sharingOf(project).exposure.needsTrust && !trusted && entries.some((entry) => entry.level !== "view"))
+        fail("error.project.sharingNeedsTrust");
+      const named = new Set(input.members.map((member) => member.memberId));
+      const hidden = new Map(input.hiddenStarted?.map((row) => [row.memberId, new Set(row.hidden)]));
+      shares.set(
+        project.id,
+        clone({
+          everyone: input.everyone,
+          members: input.members,
+          started: before.started
+            .filter((row) => input.everyone !== null || named.has(row.memberId))
+            .map((row) => {
+              const marks = hidden.get(row.memberId);
+              return marks ? { ...row, hidden: row.tasks.filter((taskId) => marks.has(taskId)) } : row;
+            }),
+          trustedFullAccess: trusted,
+        }),
+      );
+      sharesRevision += 1;
+      const next = touch(project, { sharing: { ...project.sharing, ...UNSHARED, shared: entries.length > 0 } });
+      emitProjects(next.id);
+      host.runtime.emit(sharingListeners, { serverId: LOCAL_SERVER_ID, projectId: next.id });
+      return sharingOf(next);
+    },
+    listShareChats: async (input) => {
+      const project = requireProject(input.projectId);
+      const failure = sharingSeeds.get(project.id)?.failure;
+      if (failure === "chats" || (failure === "moreChats" && input.cursor !== undefined))
+        throw new Error("The connection was lost.");
+      const started = sharesOf(project.id).started;
+      const agents = new Map(host.agents().map((agent) => [agent.id, agent]));
+      const rows = project.agentIds.flatMap((agentId): ProjectShareChat[] => [
+        {
+          agentId,
+          taskId: null,
+          title: "",
+          updatedAt: agents.get(agentId)?.updatedAt ?? null,
+          archived: false,
+          origin: "main",
+          startedBy: [],
+        },
+        ...host
+          .tasks(agentId)
+          .filter((task) => !task.routineId)
+          .map(
+            (task): ProjectShareChat => ({
+              agentId,
+              taskId: task.id,
+              title: task.title,
+              updatedAt: task.updatedAt,
+              archived: flagsOf(task.id).archived,
+              origin: task.origin,
+              startedBy: started.flatMap((row) => (row.tasks.includes(task.id) ? [row.memberId] : [])),
+            }),
+          )
+          .sort(
+            (left, right) =>
+              Number(left.archived) - Number(right.archived) ||
+              (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""),
+          ),
+      ]);
+      const offset = decodeCursor(input.cursor);
+      const end = offset + PROJECT_SHARE_LIMITS.chatsPage;
+      return clone({
+        chats: rows.slice(offset, end),
+        nextCursor: end < rows.length ? encodeCursor(end) : null,
+        total: rows.length,
+      });
+    },
+    leave: async (projectId) => {
+      const project = requireProject(projectId);
+      if (!project.sharing || project.sharing.myLevel === "owner" || project.sharing.canLeave === false)
+        fail("error.project.sharingNotShared");
+      projects.delete(projectId);
+      emitProjects(null);
+    },
     onChanged: (listener) => {
       changedListeners.add(listener);
       return () => changedListeners.delete(listener);
@@ -745,6 +956,10 @@ export function createMockProjects(seeds: readonly MockProjectSeed[], host: Mock
     onActivityChanged: (listener) => {
       activityListeners.add(listener);
       return () => activityListeners.delete(listener);
+    },
+    onSharingChanged: (listener) => {
+      sharingListeners.add(listener);
+      return () => sharingListeners.delete(listener);
     },
   };
 

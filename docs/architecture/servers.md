@@ -1714,7 +1714,7 @@ agent has one of four levels for a member:
 | `chat` | Also send, react, interrupt, edit the queue, ask a side question, reset the context, use tasks, and answer the agent's prompts, approvals and browser requests. |
 | `manage` | Also change the agent's settings, routines, memories, skills and publication (403 `error.team.agentManageDenied` below it). Delete stays admin only. |
 
-The **Everyone** role holds a level for each agent, `manage` for an agent that it does not list. A
+The **Everyone** role holds a level for each agent, `none` for an agent that it does not list. A
 custom role holds a name, a level for each agent (`none` for an agent that it does not list) and its
 member IDs (`TeamMemberSummary.id`). A member gets the highest level of Everyone and of each role that
 names them. An owner or an admin always gets `manage`. So a server with no roles works as before, and
@@ -1756,6 +1756,48 @@ Known limits:
 - The member levels of an agent's turn apply only to `list_agents`, `send_message` and the work that
   they start. `send_to_channel` and channel work, `read_agent` and the other tools that take the id of
   another agent, and the turn that a wait opens when it wakes do not use them.
+
+### Project sharing
+
+An owner or admin of a project can share it with the members of the same server: the project, its agents and
+the chats that they pick. A share has one member (or Everyone), one level (`view`, `chat` or `manage`) and a chat
+choice: all chats, also new ones, or a list of picked chats. A member with no share entry keeps the access that
+the roles give. An owner and an admin always have everything.
+
+- **File.** The shares are in `codebot-project-shares-v1.json` in the host's data folder, with a revision. There is no
+  database change. A file that is missing or does not decode gives no access through a share; the owner saves the
+  list again. An older build ignores the file.
+- **Capability.** `project-sharing-v1` (`packages/contracts/src/team-protocol/project-sharing-v1.ts`). The routes
+  are `/v1/projects/sharing/get` and `/v1/projects/sharing/set`; a save sends the revision that it read.
+- **Level and scope.** The host works out the level on the agent and the chat scope (`full`, `scoped` or `none`) at
+  each request and each event. Nothing is cached per connection. One entry decides for each member: the own entry,
+  else the Everyone entry.
+- **Scope gate.** For a member with a picked list, every route and event that names an agent is closed unless the
+  rule file `crates/team/data/project-sharing-scope.json` lists it, with a check of the chat. A copy of that file in
+  `packages/contracts/src/team-protocol/` is the same for the TypeScript host; a test compares them. A route or
+  event with no rule is closed. The code is in `crates/host/src/api_routes/scope_gate.rs` and
+  `crates/host/src/api_routes/project_sharing.rs`; the store is `crates/host-admin/src/project_shares.rs`.
+- **Agent tools.** An agent answers in a chat only with what every reader of that chat may read. The host also
+  closes tools that would reach more than the picked chats when a limited member asked: the browser pages of the
+  owner, the tools of connected servers, the apps of Codex, and a message to another chat of the same agent. The
+  table is `crates/agent-host/src/tools/share.rs`; the blocks for providers are in
+  `crates/agent-host/src/external_tools.rs`. A provider that cannot be limited call by call (ACP, Pi, Muse and custom
+  agents) does not take a message from a limited member.
+- **End of access.** When a share ends, a level drops below `chat`, a chat is unticked, a member leaves or an agent
+  leaves the project, the host stops the running turns that this member started in the affected chats and removes
+  their queued messages (`crates/agent-host/src/access_end.rs`).
+- **Git history.** For a limited member, the history of a folder that is a part of a repository shows only the
+  commits that touched that folder.
+- **Trust.** A save of `chat` or `manage` is refused when the folder lock of the project is Open, or not enforced,
+  unless the request says `trustFullAccess`. The host stores the confirmation and writes an audit entry.
+- **Audit.** `project-shared`, `project-share-level`, `project-share-chats`, `project-unshared`, `project-left`,
+  `project-trust`. The entries hold no chat title and no message text.
+
+What a chat pick does not hide: the memories of the agent, the files in its folders, the session files that the
+provider keeps (a person who can chat can ask the agent to read them), and, unless the folder lock is Strict, the
+rest of the computer. The share page says this. Cost is not limited or reported for each member. The common shared
+folder of the server and `list_projects` stay open to every member who can chat. The phone and the web client
+show the shared agents and the picked chats in the places where they show agents; they have no share page.
 
 ### Audit log
 

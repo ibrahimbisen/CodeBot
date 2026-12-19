@@ -79,6 +79,18 @@ impl Default for FileState {
     }
 }
 
+#[cfg(test)]
+impl FileState {
+    pub(crate) async fn keep_for_test(&self, server_id: &str, attachment_id: &str) {
+        let file = Attachment { bytes: Arc::new(vec![1, 2, 3]), name: "a".into(), mime_type: "text/plain".into() };
+        self.attachments.get(server_id, attachment_id, || async move { Ok(file) }, false, false).await.unwrap();
+    }
+
+    pub(crate) fn kept_for_test(&self) -> Vec<String> {
+        self.attachments.cached()
+    }
+}
+
 impl FileState {
     /// `#attachments.forget(serverId)` and `#attachmentPreviews.forget(serverId)`.
     pub(crate) fn forget(&self, server_id: &str) {

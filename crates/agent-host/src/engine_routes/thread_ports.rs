@@ -315,6 +315,10 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
     ports.answer(scope, "options.memoryReview", port_now(&weak, |host, _| {
         Ok(json!(source(host, "memoryReview", &[]).is_some_and(|value| workspace::truthy(&value))))
     }));
+    ports.answer(scope, "options.sharedWithLimited", port_now(&weak, move |host, request| {
+        let agent_id = arg_text(request, 0);
+        Ok(json!(!host.services().host().sharing_limited_members(&agent_id).is_empty()))
+    }));
     ports.answer(scope, "options.sectionTeammates", port_now(&weak, |host, request| {
         Ok(source(host, "sectionTeammates", request.args).unwrap_or(Value::Null))
     }));

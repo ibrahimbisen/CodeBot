@@ -227,12 +227,15 @@ pub async fn route_channels(
         return Err(HttpError::new(400, text("error.team.channelTaskCancelUnsupported")));
     }
     body.remove(CLOSED_AGENTS);
-    if let Some(stored) = stored.as_ref().filter(|stored| !admin && !super::channel_people::person_ids(stored).is_empty()) {
+    if let Some(stored) = stored.as_ref().filter(|_| !admin) {
+        let of_people = !super::channel_people::person_ids(stored).is_empty();
         let closed: Vec<String> = members(stored)
             .into_iter()
-            .filter(|id| view.hidden.contains(id) || view.require_level(id, "chat").is_err())
+            .filter(|id| view.scoped.contains_key(id) || (of_people && (view.hidden.contains(id) || view.require_level(id, "chat").is_err())))
             .collect();
-        body.insert(CLOSED_AGENTS.into(), json!(closed));
+        if of_people || !closed.is_empty() {
+            body.insert(CLOSED_AGENTS.into(), json!(closed));
+        }
     }
     if kind == "save" {
         let stored_members: HashSet<String> = stored.as_ref().map(members).unwrap_or_default().into_iter().collect();

@@ -40,6 +40,8 @@ import type {
   InvitePreview,
   LocalBrowserSecretResponse,
   PinnedMessagesSnapshot,
+  ProjectDetail,
+  ProjectSummary,
   ProviderModelSourceEntry,
   QueueSnapshot,
   ReadPendingApprovalInput,
@@ -82,6 +84,8 @@ import {
   isConversationMessage,
   isConversationReadState,
   isConversationWithReadState,
+  isProjectDetail,
+  isProjectSummaryList,
   isQueuedMessageReceipt,
   isQueueSnapshot,
   isSidebarLayoutSnapshot,
@@ -206,6 +210,8 @@ import {
   PENDING_PROMPTS_CAPABILITY,
   PENDING_PROMPTS_ROUTES,
 } from "@codebot/contracts/team-protocol/pending-prompts-v1";
+import { PROJECT_SHARING_CAPABILITY } from "@codebot/contracts/team-protocol/project-sharing-v1";
+import { PROJECTS_V1_ROUTES } from "@codebot/contracts/team-protocol/projects-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-accounts-v1";
 import {
   PROVIDER_MODEL_SOURCE_CAPABILITY,
@@ -397,6 +403,8 @@ export interface WebWorkspaceRuntime {
   channelCompactAvailability?: (channelId: string) => Promise<ChannelCompactAvailability>;
   listWaits?: (agentId: string) => Promise<AgentWaitsSnapshot>;
   listPinnedMessages?: (agentId: string) => Promise<PinnedMessagesSnapshot>;
+  listProjects?: () => Promise<ProjectSummary[]>;
+  getProject?: (projectId: string) => Promise<ProjectDetail>;
   setMessagePinned?: (input: SetMessagePinnedInput) => Promise<PinnedMessagesSnapshot>;
   cancelWait?: (agentId: string, waitId: string) => Promise<void>;
   readPendingApproval?: (input: ReadPendingApprovalInput) => Promise<AgentApproval | null>;
@@ -475,6 +483,7 @@ export interface WebRuntimeEvents {
   event(hostId: string, event: AgentEvent | TeamRealtimeEvent): void;
   accountChanged(): Promise<void>;
   serversChanged?(): Promise<void>;
+  projectsChanged?(hostId: string, projects: ProjectSummary[]): void;
   hostState?(hostId: string, state: WebHostState): void;
   hostSessionRevoked?(): void;
   hostTaken?(hostId: string): void;
@@ -629,11 +638,15 @@ export function createWebWorkspaceRuntime(
     },
     onHostStreamData: (data) => browserView.receive(data),
     onTeamEvent: async (id, event) => {
-      // The web client does not show projects.
+      // The web client does not show projects. It reads them only to know which chats the owner shared.
+      if (event.type === "projects-changed") {
+        events.projectsChanged?.(id, event.projects);
+        return;
+      }
       if (
-        event.type === "projects-changed" ||
         event.type === "project-chats-changed" ||
-        event.type === "project-activity-changed"
+        event.type === "project-activity-changed" ||
+        event.type === "project-sharing-changed"
       )
         return;
       events.event(id, event);
@@ -1483,6 +1496,19 @@ export function createWebWorkspaceRuntime(
       if (!capabilities.includes(MESSAGE_PINS_CAPABILITY))
         throw new Error(currentText().t("error.team.messagePinsUnsupported"));
       return decodeMessagePinsResponse(await request("POST", MESSAGE_PINS_ROUTES.list, { agentId }));
+    },
+    async listProjects() {
+      if (!capabilities.includes(PROJECT_SHARING_CAPABILITY)) return [];
+      const projects = await request("POST", PROJECTS_V1_ROUTES.list, {});
+      if (!isProjectSummaryList(projects)) throw new Error(currentText().t("error.remote.invalidData"));
+      return projects;
+    },
+    async getProject(projectId) {
+      if (!capabilities.includes(PROJECT_SHARING_CAPABILITY))
+        throw new Error(currentText().t("error.project.serverTooOld"));
+      const detail = await request("POST", PROJECTS_V1_ROUTES.get, { input: projectId });
+      if (!isProjectDetail(detail)) throw new Error(currentText().t("error.remote.invalidData"));
+      return detail;
     },
     async setMessagePinned(input) {
       if (!capabilities.includes(MESSAGE_PINS_CAPABILITY))

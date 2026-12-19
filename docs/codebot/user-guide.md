@@ -58,6 +58,26 @@ Archive a project to remove it from the list. Its chats and files stay. Open **A
 restore it. Delete a project to remove the project, its agents and its chats. The files in the folders
 stay.
 
+## Share a project
+
+On a server, you can share a project with a member of the same server.
+
+1. Open the project menu, then **Project settings**, then the tab **People**.
+2. Choose **Add people** and pick the member.
+3. Pick the level: **Can view** (reads), **Can chat** (also writes to the agent and answers its approval
+   questions) or **Can manage** (also changes the agent and the project files).
+4. Choose **Choose chats**. Pick **All chats, also new ones**, or **Only the chats I pick** and tick the chats.
+5. Choose **Share**, then **Save**.
+
+The member sees the project with the mark "Shared by" and only the picked chats. A chat that is not picked
+does not show in the list, the search or the notifications. You can change the chats or stop the share at any
+time; a running turn of the member stops at once.
+
+A chat pick does not hide what the agent knows from its memories, the files in its folders, or its session
+files. A member who can chat can ask the agent to read them. With the lock **Open** the agent can also read the rest
+of your computer, so a **Can chat** share needs a confirmation. Use **Strict** when you do not fully trust the
+person. A member can leave the project from its menu.
+
 ## Chats
 
 Each project has a chat list next to the main area.

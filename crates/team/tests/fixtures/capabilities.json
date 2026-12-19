@@ -1714,6 +1714,11 @@
    "name": "visiting-agents-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "project-sharing-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3423,7 +3428,8 @@
     "chat-guests-v1",
     "chat-guest-view-v1",
     "chat-invitations-v1",
-    "visiting-agents-v1"
+    "visiting-agents-v1",
+    "project-sharing-v1"
    ]
   },
   {
@@ -3772,7 +3778,8 @@
     "chat-guests-v1",
     "chat-guest-view-v1",
     "chat-invitations-v1",
-    "visiting-agents-v1"
+    "visiting-agents-v1",
+    "project-sharing-v1"
    ]
   },
   {
@@ -4121,7 +4128,8 @@
     "chat-guests-v1",
     "chat-guest-view-v1",
     "chat-invitations-v1",
-    "visiting-agents-v1"
+    "visiting-agents-v1",
+    "project-sharing-v1"
    ]
   },
   {
@@ -4470,7 +4478,8 @@
     "chat-guests-v1",
     "chat-guest-view-v1",
     "chat-invitations-v1",
-    "visiting-agents-v1"
+    "visiting-agents-v1",
+    "project-sharing-v1"
    ]
   }
  ],

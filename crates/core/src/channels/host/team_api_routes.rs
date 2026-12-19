@@ -26,7 +26,12 @@ use serde_json::{Value, json};
 use crate::channels::Context;
 
 /// Installs the route services of the app on the host's Team API (`options.vault`, ...).
-pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::store::SharedTeamStore) {
+pub fn install(
+    context: &Context,
+    routes: &RouteServices,
+    store: codebot_team::store::SharedTeamStore,
+    service: Arc<codebot_host::service::HostService>,
+) {
     routes.set_vault(Arc::new(VaultRoutes(Arc::clone(crate::channels::vault::connectors(context).vault()))));
     let voice_model = context.local_server_child.is_some();
     routes.set_host_settings(Arc::new(HostSettingsRoutes { admin: crate::channels::host_admin::host_admin(context), voice_model }));
@@ -42,20 +47,85 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     host.set_client_browser(routes.client_browser().clone());
     routes.set_chat_agents(Arc::new(AgentRoutes { host, registry }));
     let access = Arc::clone(crate::channels::host_admin::host_admin(context).access());
-    routes.set_agents(Arc::new(super::team_routes::AppAgents { services: context.services.clone(), access, store: store.clone() }));
-    routes.set_workflows(Arc::new(super::team_routes::AppWorkflows(crate::channels::workflows::shared(context))));
     let projects = Arc::clone(&crate::channels::projects::projects(context).0);
-    if let Some(events) = routes.events().cloned() {
+    let admin = crate::channels::host_admin::host_admin(context);
+    let service_for_end = Arc::clone(&service);
+    let sharing = codebot_host::api_routes::project_sharing::ProjectSharing::new(
+        Arc::clone(admin.project_shares()),
+        Arc::clone(admin.access()),
+        Arc::clone(admin.audit()),
+        store.clone(),
+        Arc::new(SharingBackend { context: context.clone(), projects: Arc::clone(&projects), service }),
+    );
+    routes.set_project_sharing(Arc::clone(&sharing));
+    let access_end = connect_access_end(&crate::channels::agent::host(context), &service_for_end, &sharing, admin.access());
+    routes.set_agents(Arc::new(super::team_routes::AppAgents {
+        services: context.services.clone(),
+        access,
+        store: store.clone(),
+        sharing: Some(Arc::clone(&sharing)),
+        host: crate::channels::agent::host(context),
+    }));
+    routes.set_workflows(Arc::new(super::team_routes::AppWorkflows(crate::channels::workflows::shared(context))));
+    {
+        let observing = Arc::clone(&sharing);
+        let events = routes.events().cloned();
+        let relist = Arc::clone(&projects);
+        let access_end_for_projects = Arc::clone(&access_end);
+        let changed = routes.access_notifier();
         projects.set_observer(Arc::new(move |name, payload| {
-            codebot_host::api_routes::projects::send_project_event(&events, name, &payload);
+            let sharing = Arc::clone(&observing);
+            if name == "projects:changed" {
+                // The index of the sharing rule follows the project list.
+                let relist = Arc::clone(&relist);
+                let sharing = Arc::clone(&sharing);
+                let changed = Arc::clone(&changed);
+                let ended = Arc::clone(&access_end_for_projects);
+                let ticket = sharing.list_ticket();
+                tokio::spawn(async move {
+                    if let Ok(Value::Array(list)) = relist.answer_as("projects:list", &Value::Null, None, None).await {
+                        follow_project_list_at(&sharing, ticket, &changed, &ended, &list);
+                    }
+                });
+            }
+            if let Some(events) = &events {
+                codebot_host::api_routes::projects::send_project_event(events, name, &payload, Some(&sharing));
+            }
         }));
+        if let Some(events) = routes.events().cloned() {
+            let sharing_events = Arc::clone(&sharing);
+            sharing.subscribe(Box::new(move |change| {
+                codebot_host::api_routes::projects::send_sharing_changed(&events, &sharing_events, change);
+            }));
+        }
     }
     let listing = Arc::clone(&projects);
+    let startup = Arc::clone(&sharing);
+    let startup_end = Arc::clone(&access_end);
     tokio::spawn(async move {
-        match listing.answer_as("projects:list", &Value::Null, None, None).await {
-            Ok(Value::Array(projects)) => codebot_host::api_routes::projects::remember_owners(&projects),
-            Ok(_) => {}
-            Err(failure) => tracing::warn!(message = %failure.message, "the project owners did not load"),
+        let mut wait = LIST_RETRY_FIRST;
+        let mut tries = 0u32;
+        loop {
+            let ticket = startup.list_ticket();
+            match listing.answer_as("projects:list", &Value::Null, None, None).await {
+                Ok(Value::Array(projects)) => {
+                    if startup.set_projects_at(ticket, &projects) {
+                        codebot_host::api_routes::projects::remember_owners(&projects);
+                    }
+                    startup.prune().await;
+                    startup_end();
+                    break;
+                }
+                Ok(_) => break,
+                Err(_) => {
+                    tries += 1;
+                    if tries == 1 || tries % 10 == 0 {
+                        tracing::warn!(tries, "the project list did not load; it is tried again");
+                    }
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(LIST_RETRY_LAST);
+                }
+            }
         }
     });
     routes.set_app(Arc::new(AppCalls { context: context.clone(), projects }));
@@ -92,6 +162,8 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
         services: context.services.clone(),
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
         store: store.clone(),
+        sharing: Some(Arc::clone(&sharing)),
+        host: crate::channels::agent::host(context),
     };
     audit_chat_people(context, &crate::channels::agent::host(context), store.clone());
     if context.local_server_child.is_none() {
@@ -106,6 +178,68 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     let _ = push.ports.session_use.set(Arc::clone(routes.session_use()));
     routes.set_push(Arc::new(PushRoutes(Arc::clone(&push.service))));
     routes.set_live_activity(Arc::new(LiveActivityRoutes(Arc::clone(&push.live))));
+}
+
+/// The end of access: every change of a share, of a member, of an access level or of the project list schedules a
+/// sweep of the open work of the agent host (`codebot_agent_host::access_end`). Returns the hook for other changes.
+pub fn connect_access_end(
+    host: &Arc<codebot_agent_host::AgentHost>,
+    service: &Arc<codebot_host::service::HostService>,
+    sharing: &Arc<codebot_host::api_routes::project_sharing::ProjectSharing>,
+    access: &Arc<codebot_host_admin::access::AgentAccessStore>,
+) -> Arc<dyn Fn() + Send + Sync> {
+    let ending = Arc::clone(host);
+    let access_end: Arc<dyn Fn() + Send + Sync> = Arc::new(move || codebot_agent_host::access_end::schedule(&ending));
+    service.on_access_end(Arc::clone(&access_end));
+    let hook = Arc::clone(&access_end);
+    sharing.subscribe(Box::new(move |_| hook()));
+    let hook = Arc::clone(&access_end);
+    access.subscribe(Box::new(move |_, _| hook()));
+    access_end
+}
+
+/// The wait before the first new try of a project list that failed, and the longest wait.
+const LIST_RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+const LIST_RETRY_LAST: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The project list changed: the index of the sharing rule follows it, the clients learn it, and the access end runs.
+pub fn follow_project_list(
+    sharing: &codebot_host::api_routes::project_sharing::ProjectSharing,
+    changed: &Arc<dyn Fn() + Send + Sync>,
+    ended: &Arc<dyn Fn() + Send + Sync>,
+    list: &[Value],
+) {
+    follow_project_list_at(sharing, sharing.list_ticket(), changed, ended, list);
+}
+
+/// As `follow_project_list`, for a list that was read after `ticket` was taken. An older list changes nothing.
+pub fn follow_project_list_at(
+    sharing: &codebot_host::api_routes::project_sharing::ProjectSharing,
+    ticket: u64,
+    changed: &Arc<dyn Fn() + Send + Sync>,
+    ended: &Arc<dyn Fn() + Send + Sync>,
+    list: &[Value],
+) {
+    if sharing.set_projects_at(ticket, list) {
+        changed();
+        ended();
+    }
+}
+
+/// The agent routes of the Team API over an agent host with its channels.
+pub fn agent_routes(host: Arc<codebot_agent_host::AgentHost>, registry: codebot_bridge::server::Registry) -> Arc<dyn codebot_host::api_routes::agents::TeamAgentApi> {
+    Arc::new(AgentRoutes { host, registry })
+}
+
+/// The agent list and the levels of the agents for the routes, over the app services and the share rule.
+pub fn app_agents(
+    services: AppServices,
+    access: Arc<codebot_host_admin::access::AgentAccessStore>,
+    store: codebot_team::store::SharedTeamStore,
+    sharing: Arc<codebot_host::api_routes::project_sharing::ProjectSharing>,
+    host: Arc<codebot_agent_host::AgentHost>,
+) -> Arc<dyn codebot_host::api_routes::agent_view::TeamAgents> {
+    Arc::new(super::team_routes::AppAgents { services, access, store, sharing: Some(sharing), host })
 }
 
 /// The audit entries of the people of a group chat (`chat-person-added`, `chat-person-removed`): the agent host gives the
@@ -225,8 +359,8 @@ impl PushPorts for AppPushPorts {
         let port = self.agents();
         let member = self.member()(member_id);
         let blocked = |agent_id: &str| match (&port, &member) {
-            (Some(port), Some(member)) if port.has_access() && !codebot_team::auth::can_administer_server(Some(member.role)) => {
-                port.level(member_id, "member", agent_id) == "none"
+            (Some(port), Some(member)) if !codebot_team::auth::can_administer_server(Some(member.role)) => {
+                (port.has_access() && port.level(member_id, "member", agent_id) == "none") || port.scope(member_id, "member", agent_id).is_scoped()
             }
             (_, None) => true,
             _ => false,
@@ -238,6 +372,23 @@ impl PushPorts for AppPushPorts {
                 (is_peer_hidden_provider(agent.get("provider"), protocol) || blocked(id)).then(|| id.to_string())
             })
             .collect()
+    }
+
+    fn chat_open(&self, member_id: &str, agent_id: &str, thread_id: Option<&str>, agents: &[Value], sharing: bool) -> bool {
+        use codebot_host::api_routes::agent_view::TeamAgents;
+        use codebot_host::api_routes::scope_gate::{chat_in_agents, chat_open};
+        let Some(port) = self.agents() else { return false };
+        let Some(member) = self.member()(member_id) else { return false };
+        if !sharing || codebot_team::auth::can_administer_server(Some(member.role)) || port.level(member_id, "member", agent_id) == "none" {
+            return false;
+        }
+        let scope = port.scope(member_id, "member", agent_id);
+        if !scope.is_scoped() {
+            return false;
+        }
+        let dyn_port: Arc<dyn TeamAgents> = port.clone();
+        let chat = thread_id.and_then(|thread| chat_in_agents(None, Some(&dyn_port), agents, agent_id, thread));
+        chat_open(&scope, chat.as_ref())
     }
 
     fn member_levels(&self, member_id: &str) -> (Option<String>, Levels) {
@@ -441,6 +592,59 @@ impl TeamPush for PushRoutes {
 
 /// The app's channels for the Team API routes (`codebot_host::api_routes::app_calls`): the channel handlers of the
 /// app, called in this process for the local server; their events go to the app windows.
+/// What project sharing reads of the app: the project chats, the agent lock, the approval setting, the screen policy.
+struct SharingBackend {
+    context: Context,
+    projects: Arc<codebot_workflow_app::WorkflowApp>,
+    service: Arc<codebot_host::service::HostService>,
+}
+
+impl codebot_host::api_routes::project_sharing::ProjectSharingBackend for SharingBackend {
+    fn chat_refs<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<codebot_host::api_routes::project_sharing::ChatRef>, ServiceFailure>> {
+        Box::pin(async move {
+            let rows = self.projects.chat_refs(project_id).await.map_err(|failure| ServiceFailure::Failed(failure.message))?;
+            Ok(rows.iter().filter_map(codebot_host::api_routes::project_sharing::ChatRef::of).collect())
+        })
+    }
+
+    fn read_chats<'a>(
+        &'a self,
+        channel: &'a str,
+        payload: Value,
+        readable: codebot_host::api_routes::project_sharing::Readable,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            self.projects
+                .answer_readable(channel, &payload, readable)
+                .await
+                .map_err(|failure| ServiceFailure::Failed(failure.message))
+        })
+    }
+
+    fn lock_enforced(&self, agent_id: &str, project: &Value) -> bool {
+        let agent = json!({ "id": agent_id });
+        codebot_workspace_app::agent_folders::lock_enforced(&agent, Some(project))
+    }
+
+    fn auto_approves(&self, agent_id: &str) -> bool {
+        let Ok(store) = crate::channels::agent::host(&self.context).store() else { return false };
+        let known: Vec<String> =
+            store.list().iter().filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_owned)).collect();
+        crate::prefs::Prefs::shared(&self.context).approval().auto_approves(agent_id, &known).unwrap_or(false)
+    }
+
+    fn remote_screen_all_members(&self) -> bool {
+        self.service
+            .get_remote_control_policy()
+            .ok()
+            .and_then(|policy| policy.get("access").and_then(Value::as_str).map(|access| access == "members"))
+            .unwrap_or(false)
+    }
+}
+
 pub struct AppCalls {
     context: Context,
     projects: Arc<codebot_workflow_app::WorkflowApp>,
@@ -485,8 +689,10 @@ impl TeamAppCalls for AppCalls {
     }
 
     fn has(&self, channel: &str) -> bool {
-        // The explorer's channels have no group module (`routes_remote`).
-        crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
+        // The sharing channels are Team API only: they have no renderer channel.
+        matches!(channel, "projects:get-sharing" | "projects:set-sharing" | "projects:list-share-chats" | "projects:leave")
+            // The explorer's channels have no group module (`routes_remote`).
+            || crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
     }
 
     fn workspace_file<'a>(
@@ -1190,12 +1396,40 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
         id: String,
     ) -> BoxFuture<'_, Result<codebot_host::api_routes::agents::AttachmentOwners, ServiceFailure>> {
         Box::pin(async move {
-            let (agents, channels) = self
+            let (agents, channels, chats) = self
                 .host
-                .run(move |host| async move { host.mailbox().with(|mailbox| mailbox.attachment_owners(&id)) })
+                .run(move |host| async move {
+                    let (agents, channels) = host.mailbox().with(|mailbox| mailbox.attachment_owners(&id));
+                    let chats = host.mailbox().with(|mailbox| mailbox.attachment_chats(&id));
+                    let mains: std::collections::HashMap<String, String> = host
+                        .store()
+                        .map(|store| {
+                            store
+                                .list()
+                                .into_iter()
+                                .filter_map(|agent| Some((agent.get("id")?.as_str()?.to_string(), agent.get("threadId")?.as_str()?.to_string())))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut named = Vec::new();
+                    for chat in chats {
+                        match (chat.task_id, chat.thread_id) {
+                            (Some(task), _) => named.push((chat.agent_id, Some(task))),
+                            (None, None) => named.push((chat.agent_id, None)),
+                            (None, Some(thread)) => {
+                                if mains.get(&chat.agent_id) == Some(&thread) {
+                                    named.push((chat.agent_id, None));
+                                } else if let Ok(Some(task)) = codebot_agent_host::threads::tasks::task_for_thread(&host, &thread) {
+                                    named.push((chat.agent_id, Some(task)));
+                                }
+                            }
+                        }
+                    }
+                    (agents, channels, named)
+                })
                 .await
                 .map_err(|error| ServiceFailure::Failed(error.message))?;
-            Ok(codebot_host::api_routes::agents::AttachmentOwners { agents, channels })
+            Ok(codebot_host::api_routes::agents::AttachmentOwners { agents, channels, chats })
         })
     }
 

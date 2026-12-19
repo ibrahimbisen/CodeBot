@@ -172,7 +172,8 @@ impl Inner {
             }
             "machine-alert" => self.hub.publish("machineAlert", &json!([server_id, event])),
             "live-voice" => self.hub.publish("liveVoice", &json!([server_id, event])),
-            "projects-changed" | "project-chats-changed" | "project-activity-changed" => {
+            "projects-changed" | "project-chats-changed" | "project-activity-changed" | "project-sharing-changed" => {
+                self.forget_attachments_of_changed_share(server_id, &event);
                 self.hub.publish("projectEvent", &json!([server_id, event]));
             }
             "client-browser-command" => {}

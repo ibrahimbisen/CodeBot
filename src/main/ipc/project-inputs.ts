@@ -7,20 +7,30 @@ import {
   isProjectAccessLevel,
   isProjectProviderUse,
   isProjectRuntime,
+  isProjectShareLevel,
   type ListProjectChatsInput,
+  type ListProjectShareChatsInput,
   PROJECT_CHAT_ARCHIVE_FILTERS,
   PROJECT_LIMITS,
+  PROJECT_SHARE_LIMIT_ERRORS,
+  PROJECT_SHARE_LIMITS,
   type ProjectAgentInput,
   type ProjectAgentRef,
   type ProjectChatRef,
   type ProjectFolderInput,
   type ProjectRuntime,
+  type ProjectShareChats,
+  type ProjectShareEntry,
+  type ProjectShareLimit,
+  type ProjectShareMember,
+  projectShareLimitPassed,
   type SearchProjectChatsInput,
   type SetProjectAgentWorkspaceInput,
   type SetProjectChatArchivedInput,
   type SetProjectChatPinnedInput,
   type SetProjectChatRuntimeInput,
   type SetProjectProviderUseInput,
+  type SetProjectSharingInput,
   type StartProjectChatInput,
   type UpdateProjectAgentInput,
   type UpdateProjectInput,
@@ -257,4 +267,92 @@ export function parseSetProjectChatRuntime(value: unknown): SetProjectChatRuntim
   const chat = parseProjectChatRef(value);
   if (!isObject(value) || value.runtime === undefined) throw new Error("runtime is required.");
   return { ...chat, runtime: value.runtime === null ? null : runtime(value.runtime) };
+}
+
+function identifiers(value: unknown, field: string, limit: number): string[] {
+  if (!Array.isArray(value) || value.length > limit) throw new Error(`Invalid ${field}.`);
+  return value.map((id) => requireString(id, field, INPUT_LIMITS.identifier));
+}
+
+function requireUnique(ids: readonly string[], field: string): void {
+  if (new Set(ids).size !== ids.length) throw new Error(`${field} must not name an id twice.`);
+}
+
+function shareChats(value: unknown): ProjectShareChats {
+  if (!isObject(value) || !isBoolean(value.all)) throw new Error("Invalid shared chats.");
+  if (value.all) return { all: true };
+  const main = identifiers(value.main, "main", PROJECT_LIMITS.agents);
+  requireUnique(main, "main");
+  return { all: false, main, tasks: identifiers(value.tasks, "tasks", PROJECT_SHARE_LIMITS.chatsPerEntry) };
+}
+
+function shareEntry(value: unknown): ProjectShareEntry {
+  if (!isObject(value) || !isProjectShareLevel(value.level)) throw new Error("Invalid project share.");
+  const chats = shareChats(value.chats);
+  if (value.level === "manage" && !chats.all) throw new Error(sourceText("error.project.sharingManageNeedsAllChats"));
+  return { level: value.level, chats };
+}
+
+function shareMemberId(value: DynamicRecord): string {
+  return requireString(value.memberId, "memberId", INPUT_LIMITS.identifier);
+}
+
+function shareMembers(value: unknown): ProjectShareMember[] {
+  if (!Array.isArray(value)) throw new Error("Invalid project share.");
+  const members = value.map((member): ProjectShareMember => {
+    if (!isObject(member)) throw new Error("Invalid project share.");
+    return { memberId: shareMemberId(member), ...shareEntry(member) };
+  });
+  requireUnique(
+    members.map((member) => member.memberId),
+    "members",
+  );
+  return members;
+}
+
+function hiddenStarted(value: unknown): NonNullable<SetProjectSharingInput["hiddenStarted"]> {
+  if (!Array.isArray(value)) throw new Error("Invalid hiddenStarted.");
+  const rows = value.map((row) => {
+    if (!isObject(row)) throw new Error("Invalid hiddenStarted.");
+    return {
+      memberId: shareMemberId(row),
+      hidden: identifiers(row.hidden, "hidden", PROJECT_SHARE_LIMITS.startedPerMember),
+    };
+  });
+  requireUnique(
+    rows.map((row) => row.memberId),
+    "hiddenStarted",
+  );
+  return rows;
+}
+
+export function parseSetProjectSharing(value: unknown): SetProjectSharingInput {
+  if (!isObject(value)) throw new Error("Invalid project sharing request.");
+  if (!isNumber(value.revision) || !Number.isSafeInteger(value.revision) || value.revision < 0)
+    throw new Error("Invalid revision.");
+  if (value.trustFullAccess !== undefined && !isBoolean(value.trustFullAccess))
+    throw new Error("trustFullAccess must be a boolean.");
+  if (Array.isArray(value.members) && value.members.length > PROJECT_SHARE_LIMITS.members)
+    throw new Error(shareLimitText("members"));
+  const input: SetProjectSharingInput = {
+    projectId: parseProjectId(value.projectId),
+    revision: value.revision,
+    everyone: value.everyone === null ? null : shareEntry(value.everyone),
+    members: shareMembers(value.members),
+    ...(value.hiddenStarted === undefined ? {} : { hiddenStarted: hiddenStarted(value.hiddenStarted) }),
+    ...(value.trustFullAccess === undefined ? {} : { trustFullAccess: value.trustFullAccess }),
+  };
+  const passed = projectShareLimitPassed(input);
+  if (passed) throw new Error(shareLimitText(passed));
+  return input;
+}
+
+function shareLimitText(limit: ProjectShareLimit): string {
+  return sourceText(PROJECT_SHARE_LIMIT_ERRORS[limit], { limit: PROJECT_SHARE_LIMITS[limit] });
+}
+
+export function parseListProjectShareChats(value: unknown): ListProjectShareChatsInput {
+  if (!isObject(value)) throw new Error("Invalid project share chats request.");
+  const cursor = pageCursor(value.cursor);
+  return { projectId: parseProjectId(value.projectId), ...(cursor === undefined ? {} : { cursor }) };
 }

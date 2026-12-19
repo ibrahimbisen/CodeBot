@@ -266,6 +266,12 @@ pub(crate) fn projects_wire_event(value: &Value) -> Option<Value> {
             record.get("activity")?.as_array()?;
             Some(json!({ "type": "project-activity-changed", "activity": record.get("activity") }))
         }
+        "project-sharing-changed" => {
+            if !identifier(record.get("projectId")) {
+                return None;
+            }
+            Some(json!({ "type": "project-sharing-changed", "projectId": record.get("projectId") }))
+        }
         _ => None,
     }
 }
@@ -303,6 +309,15 @@ fn read_message(text: &str) -> Received {
 }
 
 impl Inner {
+    /// A change of the shares of a project (`project-sharing-changed`): the cached files of this server are
+    /// forgotten, so that a file of a chat that is no longer shared is not served from the cache.
+    pub(crate) fn forget_attachments_of_changed_share(&self, server_id: &str, event: &Value) {
+        if event.get("type").and_then(Value::as_str) == Some("project-sharing-changed") {
+            self.files.forget(server_id);
+        }
+    }
+
+
     fn stream(&self) -> std::sync::MutexGuard<'_, StreamState> {
         lock(&self.stream)
     }
@@ -884,6 +899,7 @@ impl Inner {
                                 close_deadline = Some(tokio::time::Instant::now() + CLOSE_WAIT);
                             }
                             Received::Project(event) => {
+                                self.forget_attachments_of_changed_share(&server_id, &event);
                                 self.hub.publish("projectEvent", &json!([server_id, event]));
                             }
                             Received::Event(mut event, wire) => {

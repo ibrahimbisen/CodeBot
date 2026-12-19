@@ -1379,6 +1379,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
   );
   const mockProjects = createMockProjects(options.projects ?? [], {
     runtime,
+    members: () => (options.presence ?? STORY_PRESENCE).members,
     agents: () => agents,
     setAgents: (next) => {
       agents = next;

@@ -196,6 +196,9 @@ pub struct AttachmentOwners {
     pub agents: Vec<String>,
     /// The channels whose messages have the file.
     pub channels: Vec<String>,
+    /// The chats that have the file: `(agent, task)`; no task is the main chat. A chat that the host cannot name is not
+    /// here, so the file stays closed for a member who reads only some chats.
+    pub chats: Vec<(String, Option<String>)>,
 }
 
 /// The app's agent service for the Team API.
@@ -405,6 +408,10 @@ pub async fn route_agents(
             }
             if let Some(cursor) = query(request, "cursor") {
                 input["cursor"] = json!(cursor);
+            }
+            if !view.scoped.is_empty() {
+                let limit = input["limit"].as_i64().unwrap_or(50);
+                return Ok(Some(RouteAnswer::Json(200, super::chat_more::search_in_frame(agents, view, input, limit).await?)));
             }
             return Ok(Some(RouteAnswer::Json(200, call("agent:search-conversation-messages", input).await?)));
         }
@@ -795,6 +802,16 @@ async fn require_visible_attachment(
     let owners = agents.attachment_owners(id.to_string()).await.map_err(http)?;
     if owners.agents.is_empty() && owners.channels.is_empty() || owners.agents.iter().any(|id| !view.hidden.contains(id)) {
         return Ok(());
+    }
+    for (agent, task) in &owners.chats {
+        let Some(scope) = view.scoped.get(agent) else { continue };
+        let chat = match task {
+            Some(task) => codebot_host_admin::project_shares::Chat::Task(task),
+            None => codebot_host_admin::project_shares::Chat::Main,
+        };
+        if scope.can_read(&chat) {
+            return Ok(());
+        }
     }
     for channel_id in &owners.channels {
         if super::channels::require_visible_channel(request, Some(agents), view, channel_id).await.is_ok() {

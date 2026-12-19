@@ -608,3 +608,28 @@ async fn windows_server_processes_read_control_lines_from_descriptor_3() {
     other["controlFd"] = json!(4);
     assert_eq!(h.call_raw(SPAWN, Value::Null, other).await.unwrap_err()["code"], -32602);
 }
+
+/// The folder of an agent can be a part of a repository: the history shows only the commits that touched the folder.
+#[tokio::test]
+async fn the_log_of_a_part_of_a_repository_is_cut_to_that_part_when_asked() {
+    if !git_available() {
+        return;
+    }
+    let mut h = harness().await;
+    let root = h.root.clone();
+    git(&root, &["init", "-q"]);
+    std::fs::create_dir(root.join("sub")).unwrap();
+    std::fs::write(root.join("outside.txt"), "o").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "outside only"]);
+    std::fs::write(root.join("sub").join("s.txt"), "s").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "inside"]);
+    // The folder of the agent is `sub`, a part of the repository.
+    h.root = root.join("sub");
+    let whole = h.ok("explorer:git-log", json!({ "scope": scope(), "root": h.p(""), "skip": 0, "limit": 10 })).await;
+    assert_eq!(whole["commits"].as_array().unwrap().len(), 2, "the owner sees the whole history");
+    let log = h.ok("explorer:git-log", json!({ "scope": scope(), "root": h.p(""), "skip": 0, "limit": 10, "folderOnly": true })).await;
+    let subjects: Vec<&str> = log["commits"].as_array().unwrap().iter().map(|c| c["subject"].as_str().unwrap()).collect();
+    assert_eq!(subjects, ["inside"]);
+}

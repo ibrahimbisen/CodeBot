@@ -66,6 +66,8 @@ pub(super) struct AppAgents {
     pub(super) services: AppServices,
     pub(super) access: Arc<AgentAccessStore>,
     pub(super) store: SharedTeamStore,
+    pub(super) sharing: Option<Arc<codebot_host::api_routes::project_sharing::ProjectSharing>>,
+    pub(super) host: Arc<codebot_agent_host::host::AgentHost>,
 }
 
 impl AppAgents {
@@ -85,9 +87,36 @@ impl TeamAgents for AppAgents {
     }
 
     fn level(&self, member_id: &str, role: &str, agent_id: &str) -> String {
-        match self.server_id() {
-            Some(server_id) => level(&self.access.levels(&server_id), member_id, role, agent_id).to_string(),
-            None => "manage".to_string(),
+        let Some(server_id) = self.server_id() else { return "manage".to_string() };
+        let own = level(&self.access.levels(&server_id), member_id, role, agent_id).to_string();
+        let Some(sharing) = &self.sharing else { return own };
+        let actor = codebot_host::api_routes::project_sharing::Actor::plain(member_id, role == "owner" || role == "admin");
+        let effective = sharing.effective(&actor, agent_id, true);
+        effective.level.to_string()
+    }
+
+    fn scope(&self, member_id: &str, role: &str, agent_id: &str) -> codebot_host_admin::project_shares::Scope {
+        let Some(sharing) = &self.sharing else { return codebot_host_admin::project_shares::Scope::Full };
+        let actor = codebot_host::api_routes::project_sharing::Actor::plain(member_id, role == "owner" || role == "admin");
+        sharing.effective(&actor, agent_id, true).scope
+    }
+
+    fn task_of_thread(&self, agent_id: &str, thread_id: &str) -> Option<String> {
+        use codebot_agent_host::threads::tasks;
+        let task_id = tasks::task_for_thread(&self.host, thread_id).ok().flatten()?;
+        let record = tasks::task(&self.host, &task_id).ok().flatten()?;
+        (record.agent_id == agent_id && record.thread_id == thread_id).then_some(task_id)
+    }
+
+    fn limited(&self, member_id: &str, role: &str) -> bool {
+        use codebot_host_admin::project_shares::deciding_entry;
+        let Some(sharing) = &self.sharing else { return false };
+        if role == "owner" || role == "admin" {
+            return false;
+        }
+        match sharing.state() {
+            None => true,
+            Some(state) => state.projects.iter().any(|(_, record)| deciding_entry(Some(record), member_id).is_some_and(|entry| !entry.chats.all)),
         }
     }
 

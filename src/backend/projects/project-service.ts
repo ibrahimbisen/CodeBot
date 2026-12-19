@@ -67,9 +67,11 @@ import { readAgentInstructionsFile, saveAgentInstructionsFile } from "../agent/w
 import type { AgentService } from "../agent-service";
 import type { CodeBotDatabase } from "../codebot-database";
 import { runCauseEffect } from "../effect-boundary";
-import { ProjectChatQueries, type ProjectChatRow, searchExcerpt } from "./project-chat-queries";
+import { ProjectChatQueries, type ProjectChatRow, searchExcerpt, searchReadable } from "./project-chat-queries";
 import { setAgentProjectContextSource, setChatRuntimeSource, setProjectProviderUseSource } from "./project-context";
 import {
+  type ProjectChatReadable,
+  type ProjectChatRefRow,
   type ProjectOperations,
   type ProjectServiceEvent,
   projectIo,
@@ -1127,15 +1129,31 @@ export class ProjectService implements ProjectOperations {
     };
   }
 
-  listChats(input: ListProjectChatsInput): ProjectChatsPage {
+  listChats(input: ListProjectChatsInput, readable?: ProjectChatReadable): ProjectChatsPage {
     const project = this.#require(input.projectId);
-    const page = this.#queries.page(
-      project.agentIds,
-      input.archived ?? "exclude",
-      input.cursor,
-      Math.min(input.limit ?? DEFAULT_PAGE, PROJECT_LIMITS.chatsPage),
-    );
+    const archived = input.archived ?? "exclude";
+    const limit = Math.min(input.limit ?? DEFAULT_PAGE, PROJECT_LIMITS.chatsPage);
+    const page = readable
+      ? this.#queries.pageReadable(project.agentIds, archived, input.cursor, limit, (row) =>
+          readable(row.agentId, row.taskId),
+        )
+      : this.#queries.page(project.agentIds, archived, input.cursor, limit);
     return { chats: this.#chatViews(page.rows), nextCursor: page.nextCursor };
+  }
+
+  chatRefs(projectId: string): ProjectChatRefRow[] {
+    const project = this.#require(projectId);
+    const origins = new Map<string, "user" | "agent">();
+    for (const agentId of project.agentIds)
+      for (const task of this.#options.agents.listTasks(agentId).tasks) origins.set(task.threadId, task.origin);
+    return this.#queries.allRows(project.agentIds).map((row) => ({
+      agentId: row.agentId,
+      taskId: row.taskId,
+      title: row.title,
+      updatedAt: row.updatedAt,
+      archived: row.settings.archived || row.closedAt !== null,
+      origin: origins.get(row.threadId) ?? "user",
+    }));
   }
 
   #requireChatRow(ref: ProjectChatRef): { project: ProjectSummary; row: ProjectChatRow } {
@@ -1152,14 +1170,15 @@ export class ProjectService implements ProjectOperations {
     return chat;
   }
 
-  searchChats(input: SearchProjectChatsInput): ProjectChatSearchPage {
+  searchChats(input: SearchProjectChatsInput, readable?: ProjectChatReadable): ProjectChatSearchPage {
     const projects = input.projectId === undefined ? [...this.#projects.values()] : [this.#require(input.projectId)];
-    const page = this.#queries.search(
-      projects.flatMap((project) => project.agentIds),
-      input.query,
-      input.cursor,
-      Math.min(input.limit ?? DEFAULT_PAGE, PROJECT_LIMITS.chatsPage),
-    );
+    const agentIds = projects.flatMap((project) => project.agentIds);
+    const limit = Math.min(input.limit ?? DEFAULT_PAGE, PROJECT_LIMITS.chatsPage);
+    const page = readable
+      ? searchReadable(this.#queries, agentIds, input.query, input.cursor, limit, (row) =>
+          readable(row.agentId, row.taskId),
+        )
+      : this.#queries.search(agentIds, input.query, input.cursor, limit);
     const views = new Map(this.#chatViews(page.matches.map((match) => match.row)).map((chat) => [chat.threadId, chat]));
     const matches = page.matches.flatMap((match): ProjectChatMatch[] => {
       const chat = views.get(match.row.threadId);

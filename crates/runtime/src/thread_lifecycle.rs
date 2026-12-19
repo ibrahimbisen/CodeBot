@@ -120,6 +120,8 @@ pub struct ThreadLifecycle {
     holds: HashMap<String, RefreshHold>,
     next_hold: u64,
     archives: archive::ArchiveRetries,
+    /// The last answer of `options.sharedWithLimited` for each agent: a short error does not change the choice.
+    shared_answers: std::sync::Mutex<HashMap<String, bool>>,
 }
 
 /// The history database of the handoff code: the `store.database.readAgentHistory` port. A throw there is a defect

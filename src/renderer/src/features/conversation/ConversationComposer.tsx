@@ -83,7 +83,9 @@ import { createComposerResize } from "./composer-resize";
 import { useConversationController } from "./conversation-controller-context";
 import { composerDraftKey } from "./conversation-keys";
 import { useConversationViewScope } from "./conversation-scope";
+import { ViewOnlyNote } from "./ProjectChatNotices";
 import { planModeOn, setPlanMode } from "./plan-mode-store";
+import { agentProjectScope, viewOnlyAgent } from "./project-scope";
 import {
   createPromptHistoryBrowser,
   popPromptStash,
@@ -800,8 +802,14 @@ export function ConversationComposer() {
   );
   return (
     <Show
-      when={!channel?.readOnly()}
-      fallback={<p class="channel-preview-notice">{t("channel.conversation.archivedNotice")}</p>}
+      when={!channel?.readOnly() && !viewOnlyAgent(props.agent?.id)}
+      fallback={
+        channel?.readOnly() ? (
+          <p class="channel-preview-notice">{t("channel.conversation.archivedNotice")}</p>
+        ) : (
+          <ViewOnlyNote owner={agentProjectScope(props.agent?.id)?.ownerName ?? null} />
+        )
+      }
     >
       <ComposerBody />
       <Show when={editingScripts()} keyed>

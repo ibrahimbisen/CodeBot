@@ -85,6 +85,7 @@ import {
   type VerifiedRemoteSessionTicket,
 } from "./central-auth-manager";
 import { LiveActivityPushService, LiveActivitySendFailure } from "./live-activity-push";
+import type { ProjectSharingHost } from "./project-share-access";
 import type { PushNotificationStore } from "./push-notification-store";
 import {
   type NotificationRelayRequest,
@@ -182,6 +183,7 @@ interface HostServiceOptions {
   leftover?: ForwardedApiOptions["leftover"];
   sidebarPins?: SidebarPinStore;
   agentAccess?: AgentAccessStore;
+  projectShares?: ProjectSharingHost;
   serverAudit?: Pick<ServerAuditStore, "read" | "record">;
   agentTasks?: ForwardedApiOptions["agentTasks"];
   browserProfiles?: ForwardedApiOptions["browserProfiles"];
@@ -540,6 +542,7 @@ export class HostService extends EventEmitter<HostEvents> {
       ...(options.leftover === undefined ? {} : { leftover: options.leftover }),
       ...(options.sidebarPins === undefined ? {} : { sidebarPins: this.#sidebarPins(options.sidebarPins) }),
       ...(options.agentAccess === undefined ? {} : { agentAccess: options.agentAccess }),
+      ...(options.projectShares === undefined ? {} : { projectShares: options.projectShares }),
       ...(options.serverAudit === undefined ? {} : { serverAudit: options.serverAudit }),
       ...(options.agentTasks === undefined ? {} : { agentTasks: options.agentTasks }),
       ...(options.browserProfiles === undefined ? {} : { browserProfiles: options.browserProfiles }),
@@ -1718,14 +1721,17 @@ export class HostService extends EventEmitter<HostEvents> {
 
   #forgetMemberRoles(hostId: string, memberId: string): Effect.Effect<void> {
     const agentAccess = this.#options.agentAccess;
-    if (!agentAccess) return Effect.void;
-    return agentAccess
-      .removeMember(hostId, memberId)
-      .pipe(
-        Effect.catch((error) =>
-          Effect.sync(() => logger.warn("The removed member's roles did not save.", toLogValue(error))),
-        ),
-      );
+    const forgetShares = this.#options.projectShares?.removeMember(memberId) ?? Effect.void;
+    const forgetRoles = agentAccess
+      ? agentAccess
+          .removeMember(hostId, memberId)
+          .pipe(
+            Effect.catch((error) =>
+              Effect.sync(() => logger.warn("The removed member's roles did not save.", toLogValue(error))),
+            ),
+          )
+      : Effect.void;
+    return forgetShares.pipe(Effect.andThen(forgetRoles));
   }
 
   readonly revokeSession = Effect.fn("HostService.revokeSession")(
@@ -1751,7 +1757,7 @@ export class HostService extends EventEmitter<HostEvents> {
     return Effect.suspend(() => {
       const changes = memberAuditChanges(before, this.#options.store.listStoredMembers());
       const isTheirs = ({ change }: (typeof changes)[number]) =>
-        "member" in change && change.member.id === by?.memberId;
+        "member" in change && change.member?.id === by?.memberId;
       const theirs = changes.filter(isTheirs);
       const others = changes.filter((change) => !isTheirs(change));
       return Effect.andThen(audit.record(hostId, null, others), audit.record(hostId, by?.actor ?? null, theirs));

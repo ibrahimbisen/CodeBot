@@ -1537,6 +1537,32 @@ fn handle_result(inner: &Arc<Inner>, state: &mut State, thread_id: &str, message
     });
 }
 
+/// The tools that Claude has built in, and that the host knows. Every other name is closed in a turn with a limited asker:
+/// the tools of other MCP servers (`mcp__<server>__<tool>`), the tools that list and read MCP resources, and any tool that a
+/// later CLI adds.
+const KNOWN_TOOLS: [&str; 31] = [
+    "Bash", "BashOutput", "KillShell", "KillBash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead", "Glob", "Grep",
+    "LS", "WebFetch", "WebSearch", "Task", "Agent", "TaskOutput", "TaskStop", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate",
+    "TodoWrite", "ExitPlanMode", "EnterPlanMode", "AskUserQuestion", "Skill", "SlashCommand", "ToolSearch", "Workflow",
+];
+
+/// A tool of the app's own servers: `mcp__codebot__<tool>` or `mcp__codebot_browser__<tool>`, with no further `__` in the
+/// tool name (a server of the owner that is named "codebot: files" gives `mcp__codebot__files__<tool>`).
+fn is_own_tool(tool: &str) -> bool {
+    ["mcp__codebot__", "mcp__codebot_browser__"]
+        .iter()
+        .any(|prefix| tool.strip_prefix(prefix).is_some_and(|rest| !rest.is_empty() && !rest.contains("__")))
+}
+
+/// A tool that the host does not know as its own or as a built-in one of Claude.
+fn is_external_tool(tool: &str) -> bool {
+    if is_own_tool(tool) {
+        return false;
+    }
+    let name = tool.split('(').next().unwrap_or(tool);
+    !KNOWN_TOOLS.contains(&name)
+}
+
 fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: ControlCall) {
     let state = inner.lock();
     let Some(rt) = state.threads.get(thread_id).filter(|rt| rt.serial == serial) else { return };
@@ -1589,6 +1615,12 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
                 query.respond(&call.request_id, Ok(refuse("Profile generation has no tools.".into())));
                 return;
             }
+            if is_external_tool(&tool)
+                && let Some(text) = inner.host.external_tool_refusal(thread_id, &turn)
+            {
+                query.respond(&call.request_id, Ok(refuse(text)));
+                return;
+            }
             if gate.as_ref().is_some_and(|gate| gate.shell == super::lock_gate::Shell::Ask) && super::lock_gate::is_shell_tool(&tool) {
                 let command = input.get("command").and_then(Value::as_str).map_or(Value::Null, |command| json!(command));
                 approval = Some((
@@ -1631,6 +1663,16 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
             let input = request.get("input").cloned().unwrap_or(Value::Null);
             match (s(request, "callback_id").unwrap_or(""), &gate) {
                 (super::lock_gate::LOCK_HOOK, Some(gate)) => Ok(gate.hook(&input)),
+                (super::lock_gate::EXTERNAL_HOOK, _) => {
+                    let tool = s(&input, "tool_name").unwrap_or("");
+                    let refusal = if is_external_tool(tool) { inner.host.external_tool_refusal(thread_id, turn_id.as_deref().unwrap_or("")) } else { None };
+                    Ok(match refusal {
+                        Some(text) => json!({
+                            "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text }
+                        }),
+                        None => json!({}),
+                    })
+                }
                 (super::lock_gate::WORKSPACE_HOOK, _) => Ok(super::lock_gate::workspace_hook(&config, &input)),
                 (other, _) => Err(format!("No hook callback found for ID: {}", if other.is_empty() { "undefined" } else { other })),
             }
@@ -1828,6 +1870,37 @@ mod ask_user_question_tests {
     fn refuses_when_the_card_closed_without_an_answer() {
         let answer = user_questions_answer(&input(), None, &json!("toolu_1"));
         assert_eq!(answer["behavior"], "deny");
+    }
+}
+
+#[cfg(test)]
+mod external_tool_tests {
+    use super::is_external_tool;
+
+    #[test]
+    fn only_the_tools_of_other_servers_go_to_the_per_call_gate() {
+        for tool in ["mcp__crm__find", "mcp__claude-in-chrome__navigate", "mcp__computer-use__click"] {
+            assert!(is_external_tool(tool), "{tool}");
+        }
+        for tool in ["mcp__codebot__send_message", "mcp__codebot_browser__open", "Bash", "Write", "WebFetch", "Agent(claude)"] {
+            assert!(!is_external_tool(tool), "{tool}");
+        }
+    }
+    /// The CLI's own tools that list and read the resources of every connected MCP server have no `mcp__` name.
+    #[test]
+    fn the_tools_that_read_the_resources_of_other_servers_are_external() {
+        for tool in ["ListMcpResourcesTool", "ReadMcpResourceTool"] {
+            let closed = is_external_tool(tool)
+                || super::super::options::CLAUDE_HOST_TOOLS.contains(&tool)
+                || super::super::options::CLAUDE_DUPLICATE_TOOLS.contains(&tool);
+            assert!(closed, "{tool} passes the gate and is not disallowed");
+        }
+    }
+
+    /// The name of the owner's server "codebot: files" for the CLI is `codebot__files`.
+    #[test]
+    fn a_server_whose_name_starts_like_the_apps_own_server_is_external() {
+        assert!(is_external_tool("mcp__codebot__files__read_file"));
     }
 }
 

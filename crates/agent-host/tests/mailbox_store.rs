@@ -989,3 +989,41 @@ async fn the_owners_of_a_file_are_the_agents_and_channels_of_its_chats() {
     assert_eq!(owners(&ids[3]), (list(&["a3"]), list(&[])));
     assert_eq!(owners("unknown"), nobody());
 }
+
+/// `attachment_chats(id)`: the chat of each recipient for a file that a person sent; a file of an agent message or a
+/// channel has no chat (it stays closed for a member who reads only some chats).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_chats_of_a_file_are_the_threads_that_a_person_sent_it_to() {
+    let _clock = CLOCK.lock().await;
+    let temp = tempfile::tempdir().unwrap();
+    let user_data = temp.path().join("userData");
+    std::fs::create_dir_all(&user_data).unwrap();
+    let db = StoreDb::new(Arc::new(MainDb::new(None)), &user_data, APP_VERSION);
+    let mailbox = Mailbox::new(&user_data, &temp.path().join("shared"), db);
+    mailbox.initialize(Io::Spawn).await.unwrap();
+    let source = temp.path().join("note.txt");
+    std::fs::write(&source, "the file").unwrap();
+    let mut ids = Vec::new();
+    for extra in [
+        json!({ "sender": { "kind": "user" }, "recipientAgentIds": ["a1"] }),
+        json!({ "sender": { "kind": "user" }, "recipientAgentIds": ["a1"], "taskId": "t1" }),
+        json!({ "sender": { "kind": "agent", "agentId": "a3" }, "recipientAgentIds": ["a1"] }),
+        json!({ "sender": { "kind": "user" }, "recipientAgentIds": ["a1"], "channelId": "c1" }),
+    ] {
+        let drafts = mailbox.prepare_attachments(vec![source.display().to_string()], Io::Spawn).await.unwrap();
+        let id = drafts[0]["id"].as_str().unwrap().to_string();
+        let mut input = extra;
+        input["text"] = json!("See the file");
+        input["draftIds"] = json!([id]);
+        mailbox.enqueue(EnqueueInput::from_value(&input), Io::Spawn).await.unwrap();
+        let stored = mailbox.with(|store| store.list_stored_files());
+        let sent = stored.iter().filter_map(|file| file["attachment"]["id"].as_str()).find(|id| !ids.iter().any(|known| known == id));
+        ids.push(sent.expect("the sent file").to_string());
+    }
+    let chats = |id: &str| mailbox.with(|store| store.attachment_chats(id)).into_iter().map(|chat| (chat.agent_id, chat.task_id)).collect::<Vec<_>>();
+    assert_eq!(chats(&ids[0]), vec![("a1".to_string(), None)]);
+    assert_eq!(chats(&ids[1]), vec![("a1".to_string(), Some("t1".to_string()))]);
+    assert!(chats(&ids[2]).is_empty(), "a file of an agent message has no chat");
+    assert!(chats(&ids[3]).is_empty(), "a file of a channel has no chat");
+    assert!(chats("unknown").is_empty());
+}

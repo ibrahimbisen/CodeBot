@@ -90,7 +90,7 @@ pub enum EventTarget<'a> {
     Admins { capability: &'a str },
     /// The sockets of each member whose client has `capability`, with the event that `event_for(member id, admin)`
     /// gives that member (none: no event).
-    Members { capability: &'a str, event_for: &'a (dyn Fn(&str, bool) -> Option<Value> + Sync) },
+    Members { capability: &'a str, event_for: &'a (dyn Fn(&str, bool, &HashSet<String>) -> Option<Value> + Sync) },
 }
 
 /// Sends an event (JSON as is, `JSON.stringify(event)`) to the event sockets of the target.

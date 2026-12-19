@@ -1706,6 +1706,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_changed_share_forgets_the_cached_files_of_its_server_over_both_transports() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(Cipher), AppServices::default());
+        let manager = RemoteServerManager::new(config);
+        let files = &manager.0.files;
+        for (server, file) in [("host-1", "a"), ("host-2", "b")] {
+            files.keep_for_test(server, file).await;
+        }
+        assert_eq!(files.kept_for_test().len(), 2);
+        manager.0.forget_attachments_of_changed_share("host-1", &json!({ "type": "project-activity-changed", "activity": [] }));
+        assert_eq!(files.kept_for_test().len(), 2);
+        manager.0.forget_attachments_of_changed_share("host-1", &json!({ "type": "project-sharing-changed", "projectId": "p1" }));
+        assert_eq!(files.kept_for_test(), vec![crate::attachments::key("host-2", "b")]);
+        let payload = codebot_team::events::projects_event(&json!({ "type": "project-sharing-changed", "projectId": "p1" }))
+            .unwrap()
+            .unwrap();
+        let frame = json!({ "version": 2, "type": "event", "sequence": 1, "payload": payload });
+        manager.0.webrtc.0.handle_event("host-2", &frame.to_string());
+        assert!(files.kept_for_test().is_empty());
+    }
+
+    #[tokio::test]
     async fn a_project_changed_on_the_host_reaches_a_connected_client() {
         let folder = tempfile::tempdir().unwrap();
         let config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(Cipher), AppServices::default());
@@ -1729,6 +1751,7 @@ mod tests {
             changed(json!(["agent-1"])),
             json!({ "type": "project-chats-changed", "projectId": "project-1", "chats": [], "removedTaskIds": [] }),
             json!({ "type": "project-activity-changed", "activity": [] }),
+            json!({ "type": "project-sharing-changed", "projectId": "project-1" }),
         ];
         for (index, event) in sent.iter().enumerate() {
             let payload = codebot_team::events::projects_event(event).unwrap().unwrap();

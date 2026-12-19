@@ -27,6 +27,7 @@ changes, and respect the `STOP` conditions.
 | 016 | Batch channel summary queries | P1 | M | — | PARTIAL: batched unread counts were 2-100x slower; reverted |
 | 017 | Add direct remote protocol coverage | P1 | M | — | DONE |
 | 018 | Pin contract decoder edge behavior | P2 | M | — | DONE |
+| 019 | Share a project, its agents and chosen chats with server members | P1 | XL | 6 fix branches | IN PROGRESS: ready, waits for the group chat release |
 
 Allowed states: `TODO`, `IN PROGRESS`, `DONE`, `BLOCKED: <reason>`,
 `REJECTED: <reason>`.

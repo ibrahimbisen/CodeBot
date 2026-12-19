@@ -141,7 +141,7 @@ impl TeamAgentApi for Chat {
             "file-channel-closed" => (list(&[]), list(&["channel-closed"])),
             _ => (list(&[]), list(&[])),
         };
-        Box::pin(async move { Ok(AttachmentOwners { agents, channels }) })
+        Box::pin(async move { Ok(AttachmentOwners { agents, channels, chats: Vec::new() }) })
     }
     fn accept_with_phone(&self, request_id: Value, _: bool, _: Value) -> Answer<'_, ()> {
         self.accepted.lock().unwrap().push(request_id);
