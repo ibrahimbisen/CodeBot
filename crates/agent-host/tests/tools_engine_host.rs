@@ -6,6 +6,9 @@
 //! (`RECORD_ONLY=engine-host bun crates/agent-host/tools/record-tools.ts`). The other tests check the ports and the
 //! stand-ins of the host (each stand-in refuses until its owner's part lands).
 use codebot_agent_host::conversation::ThreadIdentity;
+use codebot_agent_host::engine_routes::workspace;
+use codebot_agent_host::member_files;
+use codebot_agent_host::member_rules::MemberRules;
 use codebot_agent_host::ports::SharedClient;
 use codebot_agent_host::{AgentHost, AgentHostConfig, tools};
 use codebot_app_services::AppServices;
@@ -352,4 +355,95 @@ async fn the_bindings_reach_the_host_parts() {
     assert_eq!(env.working_snapshot("nobody").unwrap(), None);
     assert_eq!(env.working_channel_snapshots("nobody").unwrap(), Vec::<Value>::new());
     assert_eq!(env.snapshot_with_turn("nobody", "turn-1").unwrap(), None);
+}
+
+struct OneMember;
+
+impl MemberRules for OneMember {
+    fn member_of_agent(&self, agent_id: &str) -> Option<String> {
+        (agent_id == "a1").then(|| "member-1".to_string())
+    }
+    fn member_of_mcp_server(&self, _mcp_server_id: &str) -> Option<String> {
+        None
+    }
+    fn is_member(&self, person_id: &str) -> bool {
+        person_id == "member-1"
+    }
+    fn mcp_server_lists_agent(&self, _mcp_server_id: &str, _agent_id: &str) -> bool {
+        false
+    }
+    fn claim_agent(&self, _agent_id: &str, _member_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn said(answer: Result<Value, String>) -> String {
+    match answer {
+        Ok(answer) => text(&answer),
+        Err(error) => error,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agent_of_a_member_has_no_tool_that_runs_outside_its_lock() {
+    let place = tempfile::tempdir().unwrap();
+    let mark = place.path().join("mark");
+    let refused = "not available to the agent of a server member";
+    let start = json!({ "name": "web", "command": format!("touch '{}'", mark.display()), "cwd": place.path().display().to_string() });
+    let free = world();
+    let before = said(call(&free, 1, "dev_server_start", start.clone()).await);
+    assert!(!before.contains(refused), "{before}");
+    let world = world();
+    world.host.set_member_rules(Arc::new(OneMember));
+    std::fs::remove_file(&mark).ok();
+    let tools = [
+        ("dev_server_start", start),
+        ("capture_screen", json!({})),
+        ("create_skill", json!({})),
+        ("create_project", json!({ "name": "All", "mainFolder": "/" })),
+    ];
+    for (index, (tool, arguments)) in tools.into_iter().enumerate() {
+        let answer = said(call(&world, index as i64 + 10, tool, arguments).await);
+        assert!(answer.contains(refused), "{tool}: {answer}");
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!mark.exists());
+    let other = said(call(&world, 30, "create_routine", json!({ "agentId": "agent-alice", "name": "x" })).await);
+    assert!(other.contains("cannot change this agent"), "{other}");
+}
+
+#[test]
+fn the_agent_of_a_member_always_has_a_strict_folder_lock() {
+    let world = world();
+    let shared = json!("/shared");
+    let agent = |id: &str| json!({ "id": id, "provider": "claude", "access": "full", "workspacePath": "/w" });
+    assert!(workspace::agent_folder_lock(&world.host, &agent("a1"), &shared).is_none());
+    world.host.set_member_rules(Arc::new(OneMember));
+    let lock = workspace::agent_folder_lock(&world.host, &agent("a1"), &shared).expect("a lock");
+    assert_eq!((lock["level"].clone(), lock["allowedFolders"].clone()), (json!("strict"), json!(["/w"])));
+    let private = std::path::PathBuf::from(lock["privateTemporaryFolder"].as_str().unwrap());
+    assert!(private.is_dir() && private.starts_with(world.host.user_data()));
+    assert!(!lock["readOnlyFolders"].to_string().contains("Transfers"));
+    assert_eq!(workspace::workspace_writable_roots(&world.host, &agent("a1"), &shared), [json!("/w")]);
+    assert_eq!(workspace::codex_sandbox_mode(&world.host, &agent("a1")), "workspace-write");
+    assert!(workspace::agent_folder_lock(&world.host, &agent("agent-alice"), &shared).is_none());
+}
+
+#[test]
+fn the_agent_of_a_member_gets_its_own_copy_of_a_file() {
+    let world = world();
+    let transfer = world.host.user_data().join("Transfers").join("transfer-1");
+    std::fs::create_dir_all(&transfer).unwrap();
+    let sent = transfer.join("photo.txt");
+    std::fs::write(&sent, "photo").unwrap();
+    let context = |agent: &str| json!({ "delivery": { "recipientAgentId": agent }, "managedAttachments": [{ "id": "1", "path": sent }] });
+    world.host.set_member_rules(Arc::new(OneMember));
+    let own = member_files::with_own_attachments(&world.host, &context("a1"));
+    let path = own["managedAttachments"][0]["path"].as_str().unwrap().to_string();
+    let readable = member_files::readable_folders(&world.host, "a1");
+    assert!(readable.iter().any(|folder| path.starts_with(folder.as_str())), "{path} in {readable:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "photo");
+    assert_eq!(member_files::with_own_attachments(&world.host, &context("agent-alice")), context("agent-alice"));
+    member_files::remove(&world.host, "a1");
+    assert!(!std::path::Path::new(&path).exists() && sent.exists());
 }
