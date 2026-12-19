@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use codebot_agent_host::AgentHost;
 use codebot_agent_host::attention::vault::AgentVault;
+use codebot_agent_host::member_rules::MemberRules as _;
 use codebot_catalog::password::{VaultAutofill, VaultWebsite, website_matches_origin};
 use codebot_connectors::Connectors;
 use codebot_connectors::vault::service::{VaultStatus, card_brand};
@@ -43,8 +44,19 @@ pub fn connect(host: &AgentHost, context: &Context) {
         tracing::warn!("The Vault is not given to the agents: no runtime.");
         return;
     };
+    host.attention().set_vault(Some(Arc::new(open(context, runtime))));
+}
+
+fn open(context: &Context, runtime: tokio::runtime::Handle) -> AppVault {
     let connectors = crate::channels::vault::connectors(context);
-    host.attention().set_vault(Some(Arc::new(AppVault { connectors, runtime, logins: Arc::default() })));
+    let rules = crate::member_rules::member_rules(context);
+    connectors.vault().set_own_items_only(Arc::new(move |agent_id| rules.member_of_agent(agent_id).is_some()));
+    AppVault { connectors, runtime, logins: Arc::default() }
+}
+
+#[cfg(test)]
+pub(crate) fn for_test(context: &Context) -> Arc<dyn AgentVault> {
+    Arc::new(open(context, tokio::runtime::Handle::current()))
 }
 
 struct AppVault {
@@ -55,9 +67,9 @@ struct AppVault {
 }
 
 /// `vaultItemAllows(item, agentId)`; no agent id: only the items for every agent (`#allows`).
-fn allows(agents: &Option<Vec<String>>, agent_id: Option<&str>) -> bool {
+fn allows(agents: &Option<Vec<String>>, agent_id: Option<&str>, own_only: bool) -> bool {
     match (agents, agent_id) {
-        (None, _) => true,
+        (None, _) => !own_only,
         (Some(_), None) => false,
         (Some(list), Some(agent)) => list.iter().any(|id| id == agent),
     }
@@ -92,6 +104,10 @@ fn with_prefix(prefix: &str, logins: Vec<Value>) -> Vec<Value> {
 }
 
 impl AppVault {
+    fn own_only(&self, agent_id: Option<&str>) -> bool {
+        agent_id.is_some_and(|agent| self.connectors.vault().own_items_only(agent))
+    }
+
     /// Runs the future on the app's runtime and waits for it here (the registry ports are not async).
     fn wait<T: Send + 'static>(&self, work: impl std::future::Future<Output = T> + Send + 'static) -> Result<T, String> {
         self.wait_for(MANAGER_WAIT, work)
@@ -142,11 +158,12 @@ impl AppVault {
             return None;
         }
         let record = vault.record();
+        let own_only = self.own_only(agent_id);
         Some(
             record
                 .logins
                 .iter()
-                .filter(|login| allows(&login.agents, agent_id) && matches_page(login, origin))
+                .filter(|login| allows(&login.agents, agent_id, own_only) && matches_page(login, origin))
                 .map(|login| {
                     json!({
                         "id": login.id,
@@ -176,6 +193,7 @@ impl AgentVault for AppVault {
         }
         let record = vault.record();
         let agent = Some(agent_id);
+        let own_only = self.own_only(agent);
         let origin = |added_by: &Option<String>, object: &mut Value| {
             if let Some(name) = added_by {
                 object["addedBy"] = json!(name);
@@ -184,7 +202,7 @@ impl AgentVault for AppVault {
         let logins: Vec<Value> = record
             .logins
             .iter()
-            .filter(|login| allows(&login.agents, agent))
+            .filter(|login| allows(&login.agents, agent, own_only))
             .map(|login| {
                 let mut item = json!({
                     "id": login.id,
@@ -199,7 +217,7 @@ impl AgentVault for AppVault {
         let cards: Vec<Value> = record
             .cards
             .iter()
-            .filter(|card| allows(&card.agents, agent))
+            .filter(|card| allows(&card.agents, agent, own_only))
             .map(|card| {
                 let last4: String = card.number.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
                 let mut item = json!({
@@ -219,7 +237,7 @@ impl AgentVault for AppVault {
         let contacts: Vec<Value> = record
             .contacts
             .iter()
-            .filter(|contact| allows(&contact.agents, agent))
+            .filter(|contact| allows(&contact.agents, agent, own_only))
             .filter_map(|contact| {
                 let mut item = serde_json::to_value(contact).ok()?;
                 item.as_object_mut()?.remove("agents");
@@ -252,6 +270,9 @@ impl AgentVault for AppVault {
                 found.extend(with_prefix(prefix, list));
             }
         };
+        if self.own_only(agent_id) {
+            return Ok(self.vault_logins(origin, agent_id).map(|logins| with_prefix(VAULT, logins)));
+        }
         let onepassword = Arc::clone(self.connectors.onepassword());
         let page = origin.to_string();
         take("1Password", "", self.listed_logins("1Password", origin, async move { onepassword.logins_for(&page).await.map_err(|e| e.message) }));
@@ -281,6 +302,10 @@ impl AgentVault for AppVault {
 
     fn secret_for(&self, login_id: &str, origin: &str, kind: &str, agent_id: Option<&str>) -> Result<Option<String>, PortError> {
         let failed = |message: String| PortError { message, plain: true, sources: None, logins: None };
+        let own_only = self.own_only(agent_id);
+        if own_only && !login_id.starts_with(VAULT) {
+            return Ok(None);
+        }
         if let Some(id) = login_id.strip_prefix(VAULT) {
             let vault = self.connectors.vault();
             if vault.status() != VaultStatus::Ready {
@@ -288,7 +313,7 @@ impl AgentVault for AppVault {
             }
             let record = vault.record();
             let Some(login) = record.logins.iter().find(|item| item.id == id) else { return Ok(None) };
-            if !allows(&login.agents, agent_id) || !matches_page(login, origin) {
+            if !allows(&login.agents, agent_id, own_only) || !matches_page(login, origin) {
                 return Ok(None);
             }
             if kind == "password" {
@@ -380,11 +405,11 @@ mod tests {
 
     #[test]
     fn an_item_for_some_agents_is_for_those_agents_only() {
-        assert!(allows(&None, Some("a")));
-        assert!(allows(&None, None));
-        assert!(allows(&Some(vec!["a".into()]), Some("a")));
-        assert!(!allows(&Some(vec!["a".into()]), Some("b")));
-        assert!(!allows(&Some(vec!["a".into()]), None));
+        assert!(allows(&None, Some("a"), false));
+        assert!(allows(&None, None, false));
+        assert!(allows(&Some(vec!["a".into()]), Some("a"), false));
+        assert!(!allows(&Some(vec!["a".into()]), Some("b"), false));
+        assert!(!allows(&Some(vec!["a".into()]), None, false));
     }
 
     #[test]

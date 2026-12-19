@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use codebot_app_services::{AppServices, CentralAuth, ServiceError};
 use codebot_host::app::open_team_store;
-use codebot_host::ports::{IdleRemoteScreen, LocalTeamApi, LockedScreenAccess, NoBrowser, NoMemberStores, NoRuntimeLockedAccess};
+use codebot_host::ports::{IdleRemoteScreen, LocalTeamApi, LockedScreenAccess, MemberStores, NoBrowser, NoRuntimeLockedAccess};
 use codebot_host::rpc;
 use codebot_host::service::{HostConfig, HostOptions, HostPorts, HostService, StatusListener, central_user};
 use codebot_team::auth::TeamRole;
@@ -136,11 +136,21 @@ impl CentralAuth for Account {
     }
 }
 
+#[derive(Default)]
+struct People(std::sync::atomic::AtomicUsize);
+
+impl MemberStores for People {
+    fn people_changed(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     account: Arc<Account>,
     service: Arc<HostService>,
     statuses: Arc<Mutex<Vec<Value>>>,
+    people: Arc<People>,
 }
 
 /// The host of `HostApp::new` on macOS (the platform of the recording), with the fake account.
@@ -160,6 +170,7 @@ async fn fixture_at(signed_in: bool, api_url: &'static str) -> Fixture {
     let statuses = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&statuses);
     let on_status: StatusListener = Arc::new(move |status| seen.lock().unwrap().push(status.clone()));
+    let people = Arc::new(People::default());
     let service = HostService::new(HostConfig {
         store,
         services,
@@ -170,7 +181,7 @@ async fn fixture_at(signed_in: bool, api_url: &'static str) -> Fixture {
             webrtc: None,
             browser: Arc::new(NoBrowser),
             locked: Some(locked),
-            members: Arc::new(NoMemberStores),
+            members: people.clone(),
         },
         options: HostOptions::default(),
         on_status: Some(on_status),
@@ -178,7 +189,7 @@ async fn fixture_at(signed_in: bool, api_url: &'static str) -> Fixture {
     if signed_in {
         service.apply_signed_in_account(central_user(&user())).await.expect("the account applies");
     }
-    Fixture { _dir: dir, account, service, statuses }
+    Fixture { _dir: dir, account, service, statuses, people }
 }
 
 fn is_iso(text: &str) -> bool {
@@ -397,4 +408,17 @@ async fn the_person_at_this_app_is_not_remote_and_remote_people_administer_by_ro
     assert!(!service.person_can_administer("member-gone"));
     // Only owners and admins: no member sees the agent (`LocalTeamApi` gives every member `manage`).
     assert!(!service.agent_visible_to_members("agent-1"));
+}
+
+#[tokio::test]
+async fn the_app_learns_that_a_person_was_switched_off_or_removed() {
+    let fixture = fixture(true).await;
+    rpc::handle(&fixture.service, "host:configure", &json!({ "serverName": "Studio" })).await.expect("configured");
+    let count = || fixture.people.0.load(std::sync::atomic::Ordering::SeqCst);
+    let started = count();
+    fixture.service.update_member("m2", None, Some(true), None).await.expect("switched off");
+    let switched = count();
+    assert!(switched > started);
+    fixture.service.remove_member("m2", None).await.expect("removed");
+    assert!(count() > switched);
 }

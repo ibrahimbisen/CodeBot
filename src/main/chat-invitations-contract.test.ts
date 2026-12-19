@@ -7,11 +7,13 @@ import {
   decodePeopleAccess,
   decodePeopleDirectory,
   decodeSentChatInvitations,
+  decodeServerInvitations,
   parseAllowNewPeople,
   parseChannelInvitations,
   parseChatInvitationDecline,
   parseChatInvitationSeen,
   parsePersonAccess,
+  parseServerInvitation,
 } from "@codebot/contracts/chat-invitations";
 import {
   CHAT_INVITATIONS_CAPABILITY,
@@ -96,8 +98,16 @@ describe("people directory", () => {
 
 describe("service settings", () => {
   it("reads the version and the mail flag", () => {
-    expect(decodeChatInvitationsConfig({ version: 1, email: true, extra: 1 })).toEqual({ version: 1, email: true });
-    expect(decodeChatInvitationsConfig({ version: 1 })).toEqual({ version: 1, email: false });
+    expect(decodeChatInvitationsConfig({ version: 1, email: true, extra: 1 })).toEqual({
+      version: 1,
+      email: true,
+      serverInvitations: false,
+    });
+    expect(decodeChatInvitationsConfig({ version: 1 })).toEqual({
+      version: 1,
+      email: false,
+      serverInvitations: false,
+    });
   });
 
   it("refuses a broken answer", () => {
@@ -343,6 +353,73 @@ describe("people access", () => {
       null,
     ]) {
       expect(() => parsePersonAccess(bad)).toThrow();
+    }
+  });
+});
+
+describe("invitations to a whole server", () => {
+  it("reads the kind and the role of a card, and keeps a chat card as it was", () => {
+    const [server, chat] = decodeIncomingChatInvitations({
+      invitations: [{ ...incoming, kind: "server", role: "admin" }, incoming],
+    });
+    expect(server).toMatchObject({ kind: "server", role: "admin" });
+    expect(chat && "kind" in chat).toBe(false);
+    expect(chat && "role" in chat).toBe(false);
+  });
+
+  it("does not take a role for a chat card, or a role that is not known", () => {
+    const [chat, odd] = decodeIncomingChatInvitations({
+      invitations: [
+        { ...incoming, role: "admin" },
+        { ...incoming, inviteId: "invite-2", kind: "server", role: "owner" },
+      ],
+    });
+    expect(chat && "role" in chat).toBe(false);
+    expect(odd?.kind).toBe("server");
+    expect(odd && "role" in odd).toBe(false);
+  });
+
+  it("reads the sent list with the role, and the answer of the service for the window", () => {
+    const answer = decodeServerInvitations({
+      supported: true,
+      invitations: [{ ...sent, kind: "server", role: "member" }],
+      sent: { ...sent, kind: "server", role: "admin", state: "sent" },
+      inviteUrl: "codebot://join?invite=x",
+    });
+    expect(answer.supported).toBe(true);
+    expect(answer.invitations[0]).toMatchObject({ kind: "server", role: "member", state: "seen" });
+    expect(answer.sent).toMatchObject({ role: "admin", state: "sent" });
+    expect(answer.inviteUrl).toBe("codebot://join?invite=x");
+    expect(decodeServerInvitations({})).toEqual({ supported: false, invitations: [] });
+  });
+
+  it("asks for a person or an email, with a role of member or admin", () => {
+    expect(parseServerInvitation({ serverId: "s", action: "list" })).toEqual({ serverId: "s", action: "list" });
+    expect(parseServerInvitation({ serverId: "s", action: "invite", role: "admin", userId: "u" })).toEqual({
+      serverId: "s",
+      action: "invite",
+      role: "admin",
+      userId: "u",
+    });
+    expect(parseServerInvitation({ serverId: "s", action: "invite", role: "member", email: "a@example.test" })).toEqual(
+      {
+        serverId: "s",
+        action: "invite",
+        role: "member",
+        email: "a@example.test",
+      },
+    );
+    for (const bad of [
+      {},
+      { serverId: "s", action: "invite", role: "member" },
+      { serverId: "s", action: "invite", role: "owner", userId: "u" },
+      { serverId: "s", action: "invite", userId: "u" },
+      { serverId: "s", action: "invite", role: "member", userId: "u", email: "a@example.test" },
+      { serverId: "s", action: "invite", role: "member", email: "  " },
+      { serverId: "", action: "list" },
+      { serverId: "s", action: "remove" },
+    ]) {
+      expect(() => parseServerInvitation(bad)).toThrow();
     }
   });
 });

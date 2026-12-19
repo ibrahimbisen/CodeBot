@@ -513,6 +513,7 @@ impl ThreadLifecycle {
         let defaults = sync(ports, "store.agentDefaults", &[])?;
         let context = sync(ports, "developer.context", std::slice::from_ref(agent))?;
         let context_of = |key: &str| context.get(key).cloned().unwrap_or(Value::Null);
+        let own_setup_only = context_of("ownSetupOnly") == json!(true);
         let memory = memory_context(arr(&memories), options["storedMemoryCount"].as_f64(), options["memoryLimit"].as_f64(), redactor);
         let memory_lines: Vec<String> = if memory_on && !memories_in_turns {
             let full = memory_context_update(None, &memory).unwrap_or_default();
@@ -540,11 +541,11 @@ impl ThreadLifecycle {
             "lockLines": context_of("lockLines"),
             "automationCommand": context_of("automationCommand"),
             "workspaceSkillPath": context_of("workspaceSkillPath"),
-            "userInstructionLines": self.user_instruction_lines(ports, client, redactor),
+            "userInstructionLines": if own_setup_only { Vec::new() } else { self.user_instruction_lines(ports, client, redactor) },
             "replyRuleLines": provider::reply_rule_lines(options["replyRule"].as_str(), redactor),
             "instructionsFileLines": if file_in_turns { Vec::new() } else { instructions_file_section(&options["instructionsFile"], redactor) },
             "foldersInFullAccess": descriptor(gs(agent, "provider").unwrap_or("")).folders_in_full_access,
-            "homeSkills": skills,
+            "homeSkills": if own_setup_only { json!([]) } else { json!(skills) },
             "memoryLines": memory_lines,
         });
         let text = crate::developer::developer_instructions(&json!({

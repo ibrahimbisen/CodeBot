@@ -48,6 +48,7 @@ import {
   guestChatName,
   isGuestChatServer,
   serverCanAdminister,
+  serverRoleCanAdminister,
   serverRotatesHostKey,
   serverSupportsCapability,
 } from "./features/servers/server-capabilities";
@@ -55,6 +56,7 @@ import { useServerSelection } from "./features/servers/server-selection";
 import { useServerSettings } from "./features/servers/server-settings";
 import { useServerSwitch } from "./features/servers/server-switch";
 import { useServers } from "./features/servers/servers-context";
+import { useServerAppInvites } from "./features/servers/use-server-app-invites";
 import type { HostProviderSettings } from "./features/settings/ProviderSettingsSection";
 import { useSettings } from "./features/settings/settings-context";
 import { settingsPort } from "./features/settings/settings-port";
@@ -482,6 +484,14 @@ function ServerSettings() {
     revokeServerInvite,
   } = useServerSettings();
   const knownPeople = useKnownPeople(() => serverSettingsOpen() && serverSettingsTarget() !== undefined);
+  const appInvites = useServerAppInvites({
+    server: serverSettingsTarget,
+    wanted: () => {
+      const target = serverSettingsTarget();
+      return serverSettingsOpen() && target !== undefined && serverRoleCanAdminister(target);
+    },
+    revoke: revokeServerInvite,
+  });
   const browserProfileServerId = createMemo(() => serverSettingsTarget()?.id);
   const browserProfiles = createMemo(() => {
     const calls = desktopBrowserProfileCalls(browserProfileServerId());
@@ -743,6 +753,7 @@ function ServerSettings() {
           onRotateHostKey={serverRotatesHostKey(server()) ? rotateHostKey : undefined}
           onCreateInvite={createServerInvite}
           knownPeople={knownPeople}
+          appInvites={appInvites}
           companySignIn={appPort().auth}
           ownerTransfer={
             server().kind === "remote" && serverSupportsCapability(server(), OWNER_TRANSFER_CAPABILITY)

@@ -103,6 +103,7 @@
  "error.provider.museMcpRequired": "Muse must support session MCP servers.",
  "error.provider.museMcpStartupFault": "Muse could not start an MCP server and blocked MCP in this session. CodeBot started a new Muse session with the chat history. Try again. If the error continues, turn off Computer Use or the failed MCP server for this agent.",
  "error.team.mcpAccessStale": "Someone changed the access to this MCP server. Make your change again.",
+ "error.team.mcpLocalNotForMembers": "Only the owner or an admin can use an MCP server that runs a program on this computer. Use a server with an http or https address.",
  "error.team.mcpServerListNeedsUpdate": "Update CodeBot on this device to use more than {limit} MCP servers on this server.",
  "error.team.mcpServerNotYours": "Only the person who added this MCP server, or an admin, can change it.",
  "error.team.mcpUnsupported": "MCP servers are not supported by this connection.",

@@ -3,6 +3,8 @@ use async_trait::async_trait;
 use codebot_app_services::{AuthRequest, CentralAuth};
 use std::sync::atomic::AtomicUsize;
 
+const INBOX: &str = "/v2/chat-invitations?kinds=chat,server";
+
 struct Account {
     user: Mutex<Option<String>>,
     old: AtomicBool,
@@ -32,12 +34,12 @@ impl CentralAuth for Account {
         if self.forbidden.load(Ordering::SeqCst) && path.starts_with("/v2/people/") {
             return Err(ServiceError::with_reference("Not allowed.", "http/403/remote_permission_denied"));
         }
-        if let Some(next) = self.late.lock().unwrap().take_if(|_| path == "/v2/chat-invitations") {
+        if let Some(next) = self.late.lock().unwrap().take_if(|_| path == INBOX) {
             *self.user.lock().unwrap() = Some(next);
         }
         Ok(match path {
             "/v2/chat-invitations/config" => json!({ "version": 1, "email": true }),
-            "/v2/chat-invitations" => json!({ "invitations": *self.list.lock().unwrap() }),
+            INBOX => json!({ "invitations": *self.list.lock().unwrap() }),
             "/v2/people" => json!({ "scope": "known", "truncated": false, "people": [{ "userId": "bob", "email": "bob@example.test", "avatarUrl": "/v2/pictures/1" }] }),
             "/v2/people/access" => json!({ "people": [{ "userId": "bob", "email": "bob@example.test", "access": "waiting", "avatarUrl": "/v2/pictures/1" }] }),
             "/v2/chat-invitations/blocks" => json!({ "people": [{ "userId": "eve", "name": "Eve" }] }),
@@ -109,6 +111,26 @@ async fn a_bad_card_is_dropped_and_its_text_cannot_lie() {
     assert_eq!(ids(&list), ["odd", "one"]);
     let shown = &list["invitations"][0];
     assert_eq!((&shown["chatName"], &shown["from"]["name"], &shown["from"]["avatarUrl"], &shown["extra"]), (&json!("Trip emoR"), &Value::Null, &Value::Null, &Value::Null));
+}
+
+#[tokio::test]
+async fn an_invitation_to_a_whole_server_keeps_its_kind_and_the_role_and_asks_for_servers() {
+    let (account, inbox, _) = world();
+    let mut server = card("srv");
+    server["kind"] = json!("server");
+    server["role"] = json!("admin");
+    server["chatName"] = json!("Studio\u{202e}");
+    let mut odd = card("odd");
+    odd["kind"] = json!("server");
+    odd["role"] = json!("owner");
+    odd["chatName"] = json!("");
+    *account.list.lock().unwrap() = vec![server, odd, card("one")];
+    let list = inbox.list().await;
+    assert!(account.calls.lock().unwrap().contains(&format!("GET {INBOX}")), "{:?}", account.calls.lock().unwrap());
+    let shown = &list["invitations"];
+    assert_eq!((&shown[0]["kind"], &shown[0]["role"], &shown[0]["chatName"]), (&json!("server"), &json!("admin"), &json!("Studio")));
+    assert_eq!((&shown[1]["kind"], &shown[1]["role"], &shown[1]["chatName"]), (&json!("server"), &json!("member"), &json!("Server")), "a role that is not known is shown as member");
+    assert!(shown[2].get("kind").is_none() && shown[2].get("role").is_none(), "a chat keeps its old shape");
 }
 
 #[tokio::test]

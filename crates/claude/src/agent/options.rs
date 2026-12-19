@@ -109,6 +109,12 @@ impl ThreadConfig {
     }
 }
 
+impl ThreadConfig {
+    pub fn private_temporary_folder(&self) -> Option<String> {
+        self.folder_lock.as_ref()?.get("privateTemporaryFolder")?.as_str().map(str::to_string)
+    }
+}
+
 fn strings(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
@@ -136,8 +142,8 @@ pub fn read_thread_config(params: &Value, chrome: bool) -> Result<ThreadConfig, 
         }
     }
     let profile_generation = params.get("profileGeneration") == Some(&Value::Bool(true));
-    let workspace_only = params.get("workspaceOnly") == Some(&Value::Bool(true));
     let folder_lock = read_folder_lock(params);
+    let workspace_only = params.get("workspaceOnly") == Some(&Value::Bool(true)) || folder_lock.is_some();
     let chrome = chrome && !profile_generation && !workspace_only && folder_lock.is_none();
     Ok(ThreadConfig {
         cwd,

@@ -6,6 +6,7 @@ import { usePlatform } from "../../platform";
 import { useAuth } from "../account/account-context";
 import { rememberGuestHostName } from "../channels/guest-chat-state";
 import { useGuestChats } from "../channels/guest-chats-context";
+import { useServerSelection } from "../servers/server-selection";
 import { invitationsPort } from "./invitations-port";
 import { createInvitationsStore, errorHasCode, type InvitationsSnapshot } from "./invitations-store";
 
@@ -28,6 +29,7 @@ export function toSidebarInvitations(
   shown: number,
 ): SidebarInvitation[] {
   return snapshot.invitations.slice(0, shown).map((item) => ({
+    ...(item.kind === "server" ? { kind: "server" as const, role: item.role ?? "member" } : {}),
     inviteId: item.inviteId,
     chatName: item.chatName,
     hostName: item.from.name?.trim() || fallbackName,
@@ -42,6 +44,7 @@ export function useSidebarInvitations(compact: () => boolean): () => InvitationP
   const platform = usePlatform();
   const guestChats = useGuestChats();
   const { centralAuth } = useAuth();
+  const { selectServer } = useServerSelection();
   const mainWindow = !platform.chatWindow;
   const store = createInvitationsStore({
     port: mainWindow ? invitationsPort() : emptyPort,
@@ -49,6 +52,7 @@ export function useSidebarInvitations(compact: () => boolean): () => InvitationP
       if (hostName !== null) rememberGuestHostName(serverId, hostName);
       guestChats.openInvitedChat(serverId);
     },
+    openServer: (serverId) => void selectServer(serverId, false),
     errorText: (error, kind, name) =>
       errorHasCode(error, "rate_limited")
         ? t("chat-invitations.card.rateLimited")
