@@ -34,7 +34,12 @@ export async function until<T>(
   throw new Error(`timeout: ${label}; last: ${last}`);
 }
 
-export async function startOwner(root: string, account: string, shell = SHELL) {
+export async function startOwner(
+  root: string,
+  account: string,
+  shell = SHELL,
+  environment: Record<string, string> = {},
+) {
   const folders = await makeFolders(root);
   const userData = join(root, "user-data");
   mkdirSync(join(userData, "provider-runtimes"), { recursive: true });
@@ -75,7 +80,7 @@ export async function startOwner(root: string, account: string, shell = SHELL) {
       CODEBOT_SHELL_LOG: "info",
       CODEBOT_SAFE_STORAGE_TEST_PASSWORD: "e2e-owner-store",
       CODEBOT_AUTH_API_URL: account,
-      ...(new URL(account).hostname === "localhost" ? { CODEBOT_DEV_REMOTE_ROLE: "client" } : {}),
+      ...environment,
       SPIKE_MODE: "app",
       SPIKE_EVAL_FILE: script,
       SPIKE_REPORT_DIR: join(root, "reports"),

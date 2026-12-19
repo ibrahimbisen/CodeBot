@@ -43,7 +43,9 @@ interface Server {
 }
 
 async function startApp(name: string, account: string, shell: string) {
-  const app = await startOwner(join(runDir, name), account.replace("127.0.0.1", "localhost"), shell);
+  const app = await startOwner(join(runDir, name), account.replace("127.0.0.1", "localhost"), shell, {
+    CODEBOT_DEV_REMOTE_ROLE: "client",
+  });
   running.apps.push(app.child);
   looks.push(async () => {
     const page = await app.steps.run<string>("async () => document.body.innerText", null, 5_000);

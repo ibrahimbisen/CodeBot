@@ -760,11 +760,11 @@ async function theService(): Promise<void> {
       again,
     );
     let reads = 0;
-    while (reads < 80 && (await c.people(dora)).status === 200) reads += 1;
+    while (reads < 320 && (await c.people(dora)).status === 200) reads += 1;
     const limited = await c.people(dora);
     checks.add(
-      "limit: 60 reads of the people list in 15 minutes",
-      reads === 60 && is(limited, 429, "rate_limited") && Number(limited.headers.get("Retry-After")) > 0,
+      "limit: 300 reads of the people list in 15 minutes",
+      reads === 300 && is(limited, 429, "rate_limited") && Number(limited.headers.get("Retry-After")) > 0,
       { reads, limited },
     );
   });
