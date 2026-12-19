@@ -4,7 +4,7 @@ import type { Router } from "../http/router";
 import type { AccountServices } from "../services";
 import { signedIn } from "./signed-in";
 
-const PEOPLE_READS = { name: "people", calls: 60 };
+const PEOPLE_READS = { name: "people", calls: 300 };
 
 export function registerPeopleRoutes(router: Router, services: AccountServices): void {
   router.get(

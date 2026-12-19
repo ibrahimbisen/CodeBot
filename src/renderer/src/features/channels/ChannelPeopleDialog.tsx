@@ -406,7 +406,16 @@ export function ChannelPeopleDialog(props: {
                       </For>
                     </div>
                   </Show>
-                  <Show when={agentRows().length > 0 && canManage() && access().canSetAgents}>
+                  <Show
+                    when={
+                      agentRows().length > 0 &&
+                      canManage() &&
+                      access().canSetAgents &&
+                      (channels.invites.guests(props.channelId).length > 0 ||
+                        channels.invites.list(props.channelId).length > 0 ||
+                        access().mayAskAgents)
+                    }
+                  >
                     <SwitchField
                       class="group-guest-agents"
                       size="default"

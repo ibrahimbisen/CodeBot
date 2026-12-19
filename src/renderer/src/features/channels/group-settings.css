@@ -199,10 +199,11 @@
 
 .gs-person {
   min-width: 0;
-  padding: var(--codebot-space-1) var(--codebot-space-2);
+  padding: var(--codebot-space-1) var(--codebot-space-3);
 }
 
 .gs-person .channel-member:is(.ui-item) {
+  padding-inline: 0;
   background: transparent;
 }
 
@@ -258,6 +259,19 @@
 
 .group-settings .group-invites .ui-item-title {
   overflow-wrap: anywhere;
+}
+
+.group-settings .group-invites .group-person-row {
+  flex-wrap: wrap;
+  row-gap: var(--codebot-space-1);
+}
+
+.group-settings .group-invites .ui-item-content {
+  flex: 1 1 9rem;
+}
+
+.group-settings .group-invites .group-person-row .ui-item-actions {
+  margin-inline-start: auto;
 }
 
 .gs-switch {

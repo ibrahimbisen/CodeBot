@@ -7,6 +7,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { ChannelEditor } from "../src/features/channels/ChannelEditor";
 import { ChannelsControllerProvider } from "../src/features/channels/channels-context";
 import type { ChannelsController } from "../src/features/channels/channels-controller";
+import { EVERY_STATE, type SeedInvitation } from "./add-people-scenarios";
 import { requireFixture, STORY_AGENTS } from "./fixtures";
 
 interface Scenario {
@@ -15,7 +16,7 @@ interface Scenario {
   instructions: string;
   agents: string[];
   people: { id: string; name: string; guest?: boolean }[];
-  invites: { email: string; expired?: boolean }[];
+  invites: SeedInvitation[];
   owner: boolean;
   mayAskAgents?: boolean;
   width: number;
@@ -107,8 +108,9 @@ function fakeController(scenario: Scenario): ChannelsController {
       list: () =>
         scenario.invites.map((invite, index) => ({
           inviteId: `invite-${index}`,
-          email: invite.email,
-          expired: invite.expired === true,
+          ...invite,
+          stateAt: Date.now() - invite.ageMs,
+          expired: invite.state === "expired",
           expiresAt: "2026-12-20T10:00:00Z",
           showEarlier: false,
         })),
@@ -118,6 +120,7 @@ function fakeController(scenario: Scenario): ChannelsController {
         canManage: scenario.owner,
         canSetAgents: scenario.owner,
       }),
+      mode: () => "new",
       link: () => (scenario.invites.length ? "https://example.test/invite" : null),
       setAgents: async () => ({ ok: true }),
       removeGuest: async () => ({ ok: true }),
@@ -181,7 +184,9 @@ const team: Scenario = {
     { id: "p1", name: "Daniel Okafor", guest: true },
     { id: "p2", name: "Priya Nair", guest: true },
   ],
-  invites: [{ email: "lena.fischer@example.com" }],
+  invites: [
+    { email: "lena.fischer@example.com", name: null, userId: null, state: "sent", ageMs: 60_000, delivery: "link" },
+  ],
   owner: true,
   width: 340,
 };
@@ -195,7 +200,16 @@ const twelve: Scenario = {
     { id: "p2", name: "Mohammed Al-Rashid Abdulaziz Al-Saud", guest: true },
     { id: "p3", name: "Sam Lee" },
   ],
-  invites: [{ email: "priyanka.venkataraman@longcompanyname.example.com", expired: true }],
+  invites: [
+    {
+      email: "priyanka.venkataraman@longcompanyname.example.com",
+      name: null,
+      userId: null,
+      state: "expired",
+      ageMs: 31 * 86_400_000,
+      delivery: "link",
+    },
+  ],
   owner: true,
   mayAskAgents: true,
   width: 340,
@@ -226,3 +240,7 @@ export const Twelve: Story = { render: () => <Page scenario={twelve} /> };
 export const TwelveWide: Story = { render: () => <Page scenario={{ ...twelve, width: 560 }} /> };
 export const NotOwner: Story = { render: () => <Page scenario={member} /> };
 export const NotOwnerWide: Story = { render: () => <Page scenario={{ ...member, width: 560 }} /> };
+export const EveryInvitation: Story = { render: () => <Page scenario={{ ...team, invites: EVERY_STATE }} /> };
+export const EveryInvitationWide: Story = {
+  render: () => <Page scenario={{ ...team, invites: EVERY_STATE, width: 560 }} />,
+};

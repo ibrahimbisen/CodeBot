@@ -1,5 +1,5 @@
 import { EMPTY_PEOPLE_DIRECTORY, type PeopleDirectory } from "@codebot/contracts/chat-invitations";
-import { createEffect, createSignal, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { useAuth } from "../account/account-context";
 
 export type DirectoryStatus = "idle" | "loading" | "ready" | "failed";
@@ -20,15 +20,16 @@ export function usePeopleDirectory(wanted: () => boolean): {
   refresh: () => void;
 } {
   const { centralAuth } = useAuth();
-  const accountKey = () => {
+  const open = createMemo(() => wanted());
+  const accountKey = createMemo(() => {
     const auth = centralAuth();
     return auth.status === "signed_in" ? auth.user.id : "";
-  };
+  });
   const [directory, setDirectory] = createSignal<PeopleDirectory>(EMPTY_PEOPLE_DIRECTORY);
   const [status, setStatus] = createSignal<DirectoryStatus>("idle");
   const [revision, setRevision] = createSignal(0);
   createEffect(
-    () => ({ open: wanted(), account: accountKey(), revision: revision() }),
+    () => ({ open: open(), account: accountKey(), revision: revision() }),
     ({ open, account }) => {
       if (!open) return;
       const api = window.codebot?.chatInvitations;

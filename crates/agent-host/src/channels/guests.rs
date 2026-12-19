@@ -702,8 +702,14 @@ pub fn watch(host: &Arc<AgentHost>) {
             runtime.spawn(async move {
                 let _turn = host.channels().guests.turn.lock().await;
                 host.channels().guests.asked.store(false, Ordering::SeqCst);
-                if read(&host).is_ok_and(|book| !book.invites.is_empty() || !book.doubts.is_empty()) {
-                    sweep_locked(&host, true).await;
+                let Ok(book) = read(&host) else { return };
+                if book.invites.is_empty() && book.doubts.is_empty() {
+                    return;
+                }
+                sweep_locked(&host, true).await;
+                let asked: BTreeSet<&str> = book.invites.iter().filter(|pending| pending.service).map(|pending| pending.channel_id.as_str()).collect();
+                for channel_id in asked {
+                    announce(&host, channel_id).await;
                 }
             });
         })

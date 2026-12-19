@@ -32,6 +32,7 @@ const secret = () => randomBytes(48).toString("hex");
 const runDir = await mkdtemp(join(process.env.CODEBOT_E2E_RUN_ROOT ?? tmpdir(), "two-apps-"));
 const closers: Array<() => Promise<unknown> | unknown> = [];
 const running: { apps: ChildProcess[]; signal?: SignalProcess } = { apps: [] };
+const looks: Array<() => Promise<void>> = [];
 const times: Record<string, number> = {};
 
 interface Server {
@@ -44,6 +45,10 @@ interface Server {
 async function startApp(name: string, account: string, shell: string) {
   const app = await startOwner(join(runDir, name), account, shell);
   running.apps.push(app.child);
+  looks.push(async () => {
+    const page = await app.steps.run<string>("async () => document.body.innerText", null, 5_000);
+    say(`--- ${name}\n${page.slice(0, 2_500)}`);
+  });
   closers.push(() => app.steps.stop());
   if (!(await app.steps.waitForHello(120_000))) throw new Error(`The page of ${name} did not start. See ${app.log}.`);
   const call = <R>(source: string, arg?: unknown) => app.steps.run<R>(source, arg ?? null, 60_000);
@@ -58,7 +63,7 @@ async function startApp(name: string, account: string, shell: string) {
         call<boolean>(
           `async ({ label, scope }) => {
             const found = [...document.querySelectorAll(scope + " button, " + scope + " [role=button], " + scope + " [role=menuitem]")]
-              .find((e) => !e.disabled && (e.getAttribute("aria-label") === label || e.innerText.trim() === label));
+              .find((e) => !e.disabled && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true" && (e.getAttribute("aria-label") === label || e.innerText.trim() === label));
             found?.click();
             return Boolean(found);
           }`,
@@ -173,6 +178,14 @@ async function main(): Promise<void> {
     api(service.origin, path, { token, ...(body === undefined ? {} : { body }) });
   const host = await startApp("ada", origin, HOST_SHELL);
   await host.signIn(ADA);
+  await host.call(
+    `async () => { await window.codebot.agent.createAgent({ name: "Helper", description: "Test", avatarSeed: crypto.randomUUID(), avatarHue: null, avatarColor: null, initialMessage: "hello" }, "local"); return true; }`,
+  );
+  await host.call(
+    `async () => window.codebot.hostAdmin.setAdvancedFeature({ feature: "channels", enabled: true }, "local")`,
+  );
+  await host.call(`async () => { setTimeout(() => location.reload(), 200); return true; }`);
+  await sleep(5_000);
   await saveChat(host, "trip", "Weekend trip");
   await saveChat(host, "work", "Work plans");
   await host.write("trip", "before the guest");
@@ -573,6 +586,7 @@ try {
   for (const check of checks.list.filter((entry) => !entry.passed))
     say(`  ${check.name}: ${JSON.stringify(check.detail)}`);
   say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+  for (const look of looks) await look().catch(() => undefined);
 } finally {
   for (const child of running.apps) {
     try {

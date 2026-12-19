@@ -38,6 +38,7 @@ export async function startOwner(root: string, account: string, shell = SHELL) {
   const folders = await makeFolders(root);
   const userData = join(root, "user-data");
   mkdirSync(join(userData, "provider-runtimes"), { recursive: true });
+  mkdirSync(join(root, "reports"), { recursive: true });
   writeFileSync(join(userData, "provider-runtimes", ".downloads"), "e2e: no runtime downloads\n");
   const setup = { version: 2, preferredProvider: "claude", completedAt: new Date().toISOString() };
   writeFileSync(join(userData, "codebot-setup-v2.json"), `${JSON.stringify(setup)}\n`);
