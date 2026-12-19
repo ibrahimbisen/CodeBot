@@ -54,7 +54,13 @@ fn the_level_follows_the_server_the_agent_the_hidden_list_and_the_kind() {
     assert_eq!(level(&prompt, server("all", false), true, None, false), Some("all"));
     assert_eq!(level(&done, server("needs-me", false), true, Some("all"), false), Some("all"));
     assert_eq!(level(&done, server("all", false), true, Some("needs-me"), false), None);
-    assert_eq!(level(&prompt, server("all", false), true, Some("nothing"), false), None);
+    // The own level `nothing` of an agent is its mute: no reply, but a question and an approval come through.
+    let approval = json!({ "type": "approval", "approval": { "agentId": "a1", "threadId": "t1", "kind": "command" } });
+    assert_eq!(level(&done, server("all", false), true, Some("nothing"), false), None, "muted: no reply");
+    assert_eq!(level(&prompt, server("all", false), true, Some("nothing"), false), Some("needs-me"), "muted: a question");
+    assert_eq!(level(&approval, server("all", false), true, Some("nothing"), false), Some("needs-me"), "muted: an approval");
+    assert_eq!(level(&prompt, server("nothing", false), true, Some("nothing"), false), None, "the server level wins");
+    assert_eq!(level(&prompt, server("all", true), true, Some("nothing"), false), None, "the server is muted");
     // A hidden agent under `all` counts `needs-me`, unless it has a level of its own.
     assert_eq!(level(&done, server("all", false), true, None, true), None);
     assert_eq!(level(&prompt, server("all", false), true, None, true), Some("needs-me"));

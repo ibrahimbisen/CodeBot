@@ -1112,6 +1112,14 @@ impl RemoteServerManager {
         Ok(snapshot)
     }
 
+    /// The owner mutes the agent or chat `agent_id` of this computer until `until` (ms since 1970). Only the local
+    /// server keeps an end time: the route of a joined server has no field for it.
+    pub async fn mute_agent_until(&self, server_id: &str, agent_id: &str, until: u64) -> Outcome<Value> {
+        let local = self.0.config.local_levels.as_ref().filter(|_| server_id == LOCAL_SERVER_ID);
+        let Some(local) = local else { return Err(Failure::text("error.team.agentNotificationLevelsUnsupported")) };
+        local.set_until(OWNER_NOTIFICATION_KEY, agent_id, until).await
+    }
+
     /// `checkRemoteDesktopSetup(serverId)`.
     pub async fn check_remote_desktop_setup(&self, server_id: &str) -> Outcome<Value> {
         if !self.supports_capability(server_id, REMOTE_DESKTOP_SETUP_CAPABILITY) {

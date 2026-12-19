@@ -24,6 +24,9 @@ pub const AGENT_NOTIFICATION_LEVEL_LIMIT: usize = 1000;
 pub struct MemberLevels {
     pub server: Option<String>,
     pub agents: Vec<(String, String)>,
+    /// When a timed mute ends (ms since 1970), by agent id. The agent has the level `nothing` until then. A mute
+    /// that has no entry here lasts until the member turns it off.
+    pub until: Vec<(String, u64)>,
 }
 
 type Listener = Arc<dyn Fn(&str) + Send + Sync>;
@@ -50,6 +53,22 @@ fn decode_levels(value: Option<&Value>) -> Vec<(String, String)> {
     })
 }
 
+fn decode_until(value: Option<&Value>) -> Vec<(String, u64)> {
+    value.and_then(Value::as_object).map_or_else(Vec::new, |record| {
+        record.iter().filter_map(|(id, at)| Some((id.clone(), at.as_u64().filter(|at| *at > 0)?))).collect()
+    })
+}
+
+/// The ms of now.
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64)
+}
+
+/// The entry of the agent ends at `until` (and has an end) before `at`.
+fn over(until: &[(String, u64)], agent: &str, at: u64) -> bool {
+    until.iter().any(|(id, end)| id == agent && *end <= at)
+}
+
 /// `decodeFile(parsed)`.
 fn decode_file(parsed: &Value) -> Option<Vec<(String, MemberLevels)>> {
     let record = parsed.as_object()?;
@@ -64,9 +83,13 @@ fn decode_file(parsed: &Value) -> Option<Vec<(String, MemberLevels)>> {
             .filter(|(_, value)| value.is_object())
             .map(|(key, value)| {
                 let levels = if version == 1.0 {
-                    MemberLevels { server: None, agents: decode_levels(Some(value)) }
+                    MemberLevels { server: None, agents: decode_levels(Some(value)), until: Vec::new() }
                 } else {
-                    MemberLevels { server: is_level(value.get("server")), agents: decode_levels(value.get("agents")) }
+                    MemberLevels {
+                        server: is_level(value.get("server")),
+                        agents: decode_levels(value.get("agents")),
+                        until: decode_until(value.get("until")),
+                    }
                 };
                 (key.clone(), levels)
             })
@@ -81,7 +104,16 @@ fn file_value(members: &[(String, MemberLevels)]) -> Value {
         for (agent, level) in &levels.agents {
             js::set_key(&mut agents, agent, Value::String(level.clone()));
         }
-        js::set_key(&mut out, key, json!({ "server": levels.server, "agents": agents }));
+        let mut member = json!({ "server": levels.server, "agents": agents });
+        // The key is there only for a timed mute: an app that does not know it ignores it.
+        if !levels.until.is_empty() {
+            let mut until = Map::new();
+            for (agent, at) in &levels.until {
+                js::set_key(&mut until, agent, json!(at));
+            }
+            member["until"] = Value::Object(until);
+        }
+        js::set_key(&mut out, key, member);
     }
     json!({ "version": 2, "members": out })
 }
@@ -150,9 +182,15 @@ impl AgentNotificationLevelStore {
             .unwrap_or_default()
     }
 
-    /// `levels(key)`.
+    /// `levels(key)`: without the mutes that have ended.
     pub fn levels(&self, key: &str) -> Vec<(String, String)> {
-        self.member(key).agents
+        self.levels_at(key, now())
+    }
+
+    /// [`Self::levels`] at the time `at` (ms).
+    pub fn levels_at(&self, key: &str, at: u64) -> Vec<(String, String)> {
+        let member = self.member(key);
+        member.agents.into_iter().filter(|(agent, _)| !over(&member.until, agent, at)).collect()
     }
 
     /// `serverLevel(key)`.
@@ -160,20 +198,55 @@ impl AgentNotificationLevelStore {
         self.member(key).server
     }
 
-    /// `snapshot(key, hidden)`: `{ server, agents: [{ agentId, level }] }`.
+    /// `snapshot(key, hidden)`: `{ server, agents: [{ agentId, level }] }`, and `mutedUntil: { agentId: ms }` when a
+    /// timed mute runs. A mute that has ended is not in it.
     pub fn snapshot(&self, key: &str, hidden: &[String]) -> Value {
+        self.snapshot_at(key, hidden, now())
+    }
+
+    /// [`Self::snapshot`] at the time `at` (ms).
+    pub fn snapshot_at(&self, key: &str, hidden: &[String], at: u64) -> Value {
         let member = self.member(key);
+        let shown = |agent: &String| !hidden.contains(agent) && !over(&member.until, agent, at);
         let agents: Vec<Value> = member
             .agents
             .iter()
-            .filter(|(agent, _)| !hidden.contains(agent))
+            .filter(|(agent, _)| shown(agent))
             .map(|(agent, level)| json!({ "agentId": agent, "level": level }))
             .collect();
-        json!({ "server": member.server, "agents": agents })
+        let mut snapshot = json!({ "server": member.server, "agents": agents });
+        let mut until = Map::new();
+        for (agent, end) in member.until.iter().filter(|(agent, _)| shown(agent)) {
+            js::set_key(&mut until, agent, json!(end));
+        }
+        if !until.is_empty() {
+            snapshot["mutedUntil"] = Value::Object(until);
+        }
+        snapshot
     }
 
-    /// `set(key, { agentId, level })`.
+    /// `set(key, { agentId, level })`. A timed mute of the agent ends.
     pub async fn set(&self, key: &str, agent_id: &str, level: Option<&str>) -> Outcome<Value> {
+        self.apply(key, agent_id, level, None).await
+    }
+
+    /// The agent has the level `nothing` (the mute) until `until` (ms since 1970). When the time comes, the store
+    /// removes the mute and tells its listeners, as it does for a change that the member makes.
+    pub async fn set_until(self: &Arc<Self>, key: &str, agent_id: &str, until: u64) -> Outcome<Value> {
+        let snapshot = self.apply(key, agent_id, Some("nothing"), Some(until)).await?;
+        let (store, key, agent_id) = (Arc::clone(self), key.to_string(), agent_id.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(until.saturating_sub(now()))).await;
+            // A later change of this agent has replaced or removed the end time: leave it.
+            let current = store.member(&key).until.into_iter().find(|(id, _)| *id == agent_id);
+            if current.is_some_and(|(_, end)| end == until) {
+                let _ = store.apply(&key, &agent_id, None, None).await;
+            }
+        });
+        Ok(snapshot)
+    }
+
+    async fn apply(&self, key: &str, agent_id: &str, level: Option<&str>, until: Option<u64>) -> Outcome<Value> {
         self.update(|members| {
             let current = members.iter().find(|(name, _)| name == key).map(|(_, levels)| levels.clone()).unwrap_or_default();
             let mut agents: Vec<(String, String)> = match level {
@@ -194,7 +267,12 @@ impl AgentNotificationLevelStore {
             if agents.len() > AGENT_NOTIFICATION_LEVEL_LIMIT {
                 agents.drain(..agents.len() - AGENT_NOTIFICATION_LEVEL_LIMIT);
             }
-            Some(with_entry(members, key, MemberLevels { server: current.server, agents }))
+            let mut ends: Vec<(String, u64)> = current.until.into_iter().filter(|(agent, _)| agent != agent_id).collect();
+            if let Some(until) = until {
+                ends = with_entry(&ends, agent_id, until);
+            }
+            ends.retain(|(agent, _)| agents.iter().any(|(id, _)| id == agent));
+            Some(with_entry(members, key, MemberLevels { server: current.server, agents, until: ends }))
         })
         .await?;
         self.changed(key);
@@ -205,7 +283,8 @@ impl AgentNotificationLevelStore {
     pub async fn set_server(&self, key: &str, level: Option<&str>) -> Outcome<Value> {
         self.update(|members| {
             let agents = members.iter().find(|(name, _)| name == key).map(|(_, levels)| levels.agents.clone()).unwrap_or_default();
-            Some(with_entry(members, key, MemberLevels { server: level.map(str::to_string), agents }))
+            let until = members.iter().find(|(name, _)| name == key).map(|(_, levels)| levels.until.clone()).unwrap_or_default();
+            Some(with_entry(members, key, MemberLevels { server: level.map(str::to_string), agents, until }))
         })
         .await?;
         self.changed(key);
@@ -273,6 +352,57 @@ mod tests {
         let empty = std::fs::read_to_string(folder.path().join(AGENT_NOTIFICATION_LEVELS_FILE)).unwrap();
         assert_eq!(empty, "{\"version\":2,\"members\":{}}\n");
         assert_eq!(seen.lock().unwrap().len(), 6);
+    }
+
+    #[tokio::test]
+    async fn a_timed_mute_ends_at_its_time_and_stays_over_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = AgentNotificationLevelStore::in_folder(folder.path());
+        store.load().unwrap();
+        let end = now() + 3_600_000;
+        store.set_until("owner", "chat", end).await.unwrap();
+        store.set("owner", "other", Some("needs-me")).await.unwrap();
+        let running = store.snapshot_at("owner", &[], end - 1);
+        assert_eq!(running["agents"][0], json!({"agentId": "chat", "level": "nothing"}));
+        assert_eq!(running["mutedUntil"], json!({"chat": end}));
+        // The app starts again: the file keeps the end time.
+        let again = AgentNotificationLevelStore::in_folder(folder.path());
+        again.load().unwrap();
+        assert_eq!(again.snapshot_at("owner", &[], end - 1), running);
+        // The time is over: the mute is not in the snapshot or the levels, so no notice is held back.
+        let over = again.snapshot_at("owner", &[], end);
+        assert_eq!(over, json!({"server": null, "agents": [{"agentId": "other", "level": "needs-me"}]}));
+        assert_eq!(again.levels_at("owner", end), vec![("other".to_string(), "needs-me".to_string())]);
+        assert_eq!(again.levels_at("owner", end - 1).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_new_choice_ends_the_timer_of_the_old_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = AgentNotificationLevelStore::in_folder(folder.path());
+        store.load().unwrap();
+        store.set_until("owner", "chat", now() + 3_600_000).await.unwrap();
+        store.set("owner", "chat", Some("nothing")).await.unwrap();
+        let snapshot = store.snapshot("owner", &[]);
+        assert_eq!(snapshot, json!({"server": null, "agents": [{"agentId": "chat", "level": "nothing"}]}));
+        store.set("owner", "chat", None).await.unwrap();
+        let text = std::fs::read_to_string(folder.path().join(AGENT_NOTIFICATION_LEVELS_FILE)).unwrap();
+        assert_eq!(text, "{\"version\":2,\"members\":{}}\n");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_store_removes_a_mute_and_tells_its_listeners_when_the_time_is_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = AgentNotificationLevelStore::in_folder(folder.path());
+        store.load().unwrap();
+        let seen = Arc::new(Mutex::new(0));
+        let count = Arc::clone(&seen);
+        store.subscribe(move |_| *count.lock().unwrap() += 1);
+        store.set_until("owner", "chat", now() + 60_000).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), 1);
+        tokio::time::sleep(std::time::Duration::from_secs(61)).await;
+        assert_eq!(*seen.lock().unwrap(), 2);
+        assert_eq!(store.snapshot("owner", &[]), json!({"server": null, "agents": []}));
     }
 
     #[test]
