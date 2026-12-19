@@ -4,7 +4,9 @@ import { useText } from "../../text";
 import { SidebarChannelRow } from "./SidebarChannelRow";
 import { SidebarChatOrderSubmenu } from "./SidebarChatOrderSubmenu";
 import { SidebarEmptyState } from "./SidebarEmptyState";
+import { SidebarGuestChatGroup } from "./SidebarGuestChatGroup";
 import { SidebarHiddenGroup } from "./SidebarHiddenGroup";
+import { SidebarInvitationCard } from "./SidebarInvitationCard";
 import { SidebarPinnedGroup } from "./SidebarPinnedGroup";
 import { SidebarSectionList } from "./SidebarSectionList";
 import { SidebarUnreadGroup, SidebarWaitingGroup } from "./SidebarWaitingGroup";
@@ -72,10 +74,20 @@ export function SidebarNav() {
         >
           <SidebarEmptyState />
         </Show>
+        <For each={props.invitations}>
+          {(invitation) => (
+            <SidebarInvitationCard
+              invitation={invitation}
+              onAccept={() => props.onAcceptInvitation?.(invitation.inviteId)}
+              onDecline={() => props.onDeclineInvitation?.(invitation.inviteId)}
+            />
+          )}
+        </For>
         <SidebarPinnedGroup />
         <SidebarWaitingGroup />
         <SidebarUnreadGroup />
         <SidebarSectionList />
+        <SidebarGuestChatGroup />
         <SidebarHiddenGroup />
         <Show when={props.showingArchivedChannels}>
           <section class="sidebar-chat-group sidebar-section" aria-label={t("sidebar.deletedChannels.title")}>
