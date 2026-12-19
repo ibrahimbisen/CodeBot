@@ -1275,6 +1275,10 @@ export function createRemoteTeamPeer(
           }
           return;
         }
+        if (message.code === "host_unavailable" && (isPeerOnline(state) || canRecoverPeer(state))) {
+          state.restartIceOnReady ||= !isPeerOnline(state);
+          return;
+        }
         if (message.code === "session_revoked")
           return yield* failPeerEffect(state, referenced(message.message, reference), actions, "session_revoked");
         const text = SIGNAL_ERROR_TEXT.get(message.code) ?? sourceText("error.remote.signalRefused");
