@@ -2660,7 +2660,8 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
 
 .sidebar-guest-chat-host {
   min-width: 0;
-  flex: 0 1 4ch;
+  max-width: max-content;
+  flex: 1 1 4ch;
   overflow: hidden;
   color: var(--codebot-text-muted);
   font-size: var(--codebot-text-sm);

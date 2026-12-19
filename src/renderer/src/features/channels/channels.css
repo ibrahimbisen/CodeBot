@@ -596,7 +596,7 @@
   line-height: var(--codebot-leading-sm);
   cursor: pointer;
 }
-.group-earlier .ui-checkbox-input:not(:checked) + .ui-checkbox-visual {
+.group-chat-dialog .ui-checkbox-input:not(:checked) + .ui-checkbox-visual {
   border-color: var(--codebot-text-muted);
 }
 .group-people-body .group-people-picker .channel-member-search {
@@ -609,7 +609,7 @@
 .group-people-body .channel-member-search input::-webkit-search-cancel-button {
   display: none;
 }
-.group-people-body .group-people-picker .channel-member-search input {
+.group-chat-dialog .channel-member-search input {
   padding-inline: 0;
 }
 .group-chat-dialog .person-publish-notice.ui-alert {

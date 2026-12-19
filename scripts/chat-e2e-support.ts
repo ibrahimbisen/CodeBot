@@ -34,7 +34,7 @@ export async function until<T>(
   throw new Error(`timeout: ${label}; last: ${last}`);
 }
 
-export async function startOwner(root: string, account: string) {
+export async function startOwner(root: string, account: string, shell = SHELL) {
   const folders = await makeFolders(root);
   const userData = join(root, "user-data");
   mkdirSync(join(userData, "provider-runtimes"), { recursive: true });
@@ -56,7 +56,7 @@ export async function startOwner(root: string, account: string) {
   });
   const log = join(root, "shell.log");
   const fd = openSync(log, "w");
-  const child = spawn(SHELL, [], {
+  const child = spawn(shell, [], {
     cwd: folders.workspace,
     stdio: ["ignore", fd, fd],
     detached: true,
@@ -90,6 +90,6 @@ export async function startOwner(root: string, account: string) {
     },
   });
   closeSync(fd);
-  say(`owner app: pid ${child.pid}, log ${log}`);
+  say(`${root.split("/").at(-1)} app: pid ${child.pid}, log ${log}`);
   return { child, steps, log };
 }

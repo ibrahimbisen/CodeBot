@@ -9,7 +9,8 @@ import { type GeneratedKeys, generateAccountKeys } from "../apps/auth-api/src/bu
 import type { OidcMock } from "./oidc-mock-server";
 
 export const ROOT = resolve(import.meta.dirname, "..");
-const SERVER_ENTRY = join(ROOT, "apps", "auth-api", "src", "bun", "server.ts");
+const SERVICE_ROOT = process.env.CODEBOT_E2E_ACCOUNT_ROOT || ROOT;
+const SERVER_ENTRY = join(SERVICE_ROOT, "apps", "auth-api", "src", "bun", "server.ts");
 const START_LIMIT_MS = 30_000;
 const STOP_LIMIT_MS = 20_000;
 const WAIT_LIMIT_MS = 30_000;
@@ -108,7 +109,7 @@ export async function startAccountService(input: AccountServiceInput): Promise<A
   const dataDir = input.dataDir ?? (await temporaryFolder("codebot-account-e2e"));
   const keys = input.keys ?? (await generateAccountKeys());
   const child: ChildProcess = spawn(process.execPath, ["--no-env-file", SERVER_ENTRY], {
-    cwd: ROOT,
+    cwd: SERVICE_ROOT,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     env: {
       ...inheritedEnvironment(),
