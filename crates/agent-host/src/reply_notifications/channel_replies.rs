@@ -80,6 +80,10 @@ pub fn notifications(
     let mut out = Vec::new();
     for (channel, agent_id, status, text) in new_replies(previous, next) {
         let Some(agent) = agents.iter().find(|agent| str_of(agent, "id") == Some(agent_id)) else { continue };
+        // The member muted this chat (`nothing`), or wants "mentions only" (`needs-me`): a reply is silent.
+        if str_of(channel, "id").is_some_and(|id| agent_levels.get(id).is_some_and(|own| own != "all")) {
+            continue;
+        }
         if agent.get("notifications").and_then(Value::as_bool) != Some(true)
             || agent_level(level, Some(agent_levels), Some(agent_id), false) != "all"
         {

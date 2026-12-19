@@ -55,6 +55,9 @@ export function channelReplyNotifications(
   if (options.level !== "all") return [];
   return newChannelReplies(previous, next).flatMap(({ channel, reply }) => {
     const agentId = reply.author.id;
+    // The member muted this chat ("nothing") or wants mentions only ("needs-me"): a reply is silent.
+    const own = options.agentLevels?.get(channel.id);
+    if (own !== undefined && own !== "all") return [];
     const agent = options.agents.find((candidate) => candidate.id === agentId);
     if (!agent?.notifications || agentNotificationLevel(options.level, options.agentLevels, agentId) !== "all")
       return [];

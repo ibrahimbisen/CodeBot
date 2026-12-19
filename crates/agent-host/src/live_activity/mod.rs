@@ -52,6 +52,11 @@ pub trait LiveActivityPorts: Send + Sync {
     fn member_active(&self, member_id: &str) -> bool;
     /// `viewer.hiddenAgentIds()` over `agents` (the `listAgents()` of the update).
     fn hidden_agents(&self, member_id: &str, protocol: i64, agents: &[Value]) -> HashSet<String>;
+    /// The agents and chats that the member muted (the level `nothing`): the activity shows no unread message of them.
+    /// A question or an approval of them still shows.
+    fn muted_chats(&self, _member_id: &str) -> HashSet<String> {
+        HashSet::new()
+    }
     /// `send(push)`: `"sent"`, `"gone"` (the activity ended on the phone) or `"unavailable"` (the service cannot push).
     fn send(&self, push: Value) -> Sent<'_>;
 }
@@ -487,6 +492,7 @@ impl LiveActivityPush {
         let host = self.host.upgrade()?;
         let agents = host.services().agents().list_agents().await.unwrap_or_default();
         let hidden = self.ports.hidden_agents(member_id, protocol, &agents);
+        let muted = self.ports.muted_chats(member_id);
         let options = exclusions(capabilities);
         let member = member_id.to_string();
         let (snapshot, reads) = host
@@ -504,7 +510,7 @@ impl LiveActivityPush {
             .flatten()
             .filter_map(|(agent_id, read)| {
                 let count = read.get("unreadCount").and_then(Value::as_f64).unwrap_or(0.0) as i64;
-                (count > 0 && !hidden.contains(agent_id)).then(|| (agent_id.clone(), count))
+                (count > 0 && !hidden.contains(agent_id) && !muted.contains(agent_id)).then(|| (agent_id.clone(), count))
             })
             .collect();
         Some(Read { snapshot, counts, agents, hidden })

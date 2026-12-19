@@ -386,7 +386,11 @@ pub fn answer(services: &AppServices, method: &str, params: &Value) -> Option<Ou
         "agent:notification-levels:list" => wait(remote.servers.notification_levels(&server)).map_err(Failure::from),
         "agent:notification-levels:set" => decoded(parse_set_agent_notification_level, &payload).and_then(|input| {
             let level = input.level.as_deref();
-            wait(remote.servers.set_agent_notification_level(&server, &input.agent_id, level)).map_err(Failure::from)
+            match input.until {
+                Some(until) => wait(remote.servers.mute_agent_until(&server, &input.agent_id, until)),
+                None => wait(remote.servers.set_agent_notification_level(&server, &input.agent_id, level)),
+            }
+            .map_err(Failure::from)
         }),
         "agent:get-runtime-snapshot" => {
             wait(remote.servers.refresh_runtime_snapshots());

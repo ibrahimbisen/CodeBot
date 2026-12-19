@@ -953,8 +953,8 @@ impl PushNotifications {
 
     /// A message of a person in a chat of people (plan 020, rule 8): each person of the chat who is away, not the sender,
     /// gets "name: preview" (sealed as every push). It respects the server level, the mute of the phone, and the level
-    /// of the person for this chat (`all`, `needs-me` as "mentions", `nothing` as "none"; none set: `all`). A mention
-    /// raises the level of the person to `all`.
+    /// of the person for this chat (`all`; `needs-me` and `nothing`, the mute, as "mentions only"; none set: `all`). A
+    /// mention always sends the push.
     async fn deliver_chat_message(self: Arc<Self>, message: Value) {
         let Some(host) = self.host.upgrade() else { return };
         let (Some(channel_id), Some(sender_id)) = (str_of(&message, "channelId"), str_of(&message, "senderId")) else { return };
@@ -984,13 +984,7 @@ impl PushNotifications {
             if server_level == "nothing" {
                 continue;
             }
-            // "nothing" is the mute of the chat: no push at all, a mention too. "needs-me" is "mentions only".
-            let level = match levels.get(channel_id).map(String::as_str) {
-                Some("nothing") => continue,
-                Some("needs-me") => "mentions",
-                _ => "all",
-            };
-            if level != "all" && !mentions.contains(&stored.member_id) {
+            if !chat_message_pushes(&levels, channel_id, mentions.contains(&stored.member_id)) {
                 continue;
             }
             let preview = if stored.preview() {
@@ -1310,9 +1304,35 @@ pub enum RegisterFailure {
     Secret,
 }
 
+/// A message of a chat of people sends a push to a member: when the chat has no level of the member, or `all`; for a
+/// mention of the member in each case. "nothing" is the mute of the chat, "needs-me" is "mentions only". `levels` has
+/// no mute that has ended (the level store drops it), so a timed mute that is over does not hold a push back.
+fn chat_message_pushes(levels: &crate::reply_notifications::content::Levels, channel_id: &str, mentioned: bool) -> bool {
+    match levels.get(channel_id).map(String::as_str) {
+        Some("nothing" | "needs-me") => mentioned,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_muted_chat_sends_a_push_for_a_mention_only() {
+        let levels = |level: Option<&str>| {
+            level.map(|level| [("chat".to_string(), level.to_string())].into()).unwrap_or_default()
+        };
+        assert!(chat_message_pushes(&levels(None), "chat", false), "no level: all messages");
+        assert!(chat_message_pushes(&levels(Some("all")), "chat", false));
+        assert!(!chat_message_pushes(&levels(Some("nothing")), "chat", false), "muted: a message");
+        assert!(chat_message_pushes(&levels(Some("nothing")), "chat", true), "muted: a mention");
+        assert!(!chat_message_pushes(&levels(Some("needs-me")), "chat", false));
+        assert!(chat_message_pushes(&levels(Some("needs-me")), "chat", true));
+        // The mute of another chat does not count.
+        let other: crate::reply_notifications::content::Levels = [("other".to_string(), "nothing".to_string())].into();
+        assert!(chat_message_pushes(&other, "chat", false));
+    }
 
     #[test]
     fn a_seal_matches_the_phone_format() {

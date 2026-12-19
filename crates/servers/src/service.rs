@@ -118,6 +118,10 @@ impl RemoteServers for RemoteServerManager {
         RemoteServerManager::set_agent_notification_level(self, server_id, agent_id, level).await.map_err(service_error)
     }
 
+    async fn mute_agent_until(&self, server_id: &str, agent_id: &str, until: u64) -> Result<Value, ServiceError> {
+        RemoteServerManager::mute_agent_until(self, server_id, agent_id, until).await.map_err(service_error)
+    }
+
     async fn forget_cached_attachments(&self, server_id: &str) {
         RemoteServerManager::forget_cached_attachments(self, server_id);
     }

@@ -23,6 +23,8 @@ export interface SetOwnServerNotificationLevelInput {
 export interface SetAgentNotificationLevelInput {
   agentId: string;
   level: ServerNotificationLevel | null;
+  /** The end of a timed mute (ms since 1970). Only with the level `nothing`, and only for this computer's own server. */
+  until?: number;
 }
 
 export function isServerNotificationLevel(value: unknown): value is ServerNotificationLevel {
@@ -52,12 +54,15 @@ export function isAgentNotificationLevelsSnapshot(value: unknown): value is Agen
 export function parseSetAgentNotificationLevelInput(value: unknown): SetAgentNotificationLevelInput {
   if (
     !isDynamicRecord(value) ||
-    Object.keys(value).some((key) => key !== "agentId" && key !== "level") ||
+    Object.keys(value).some((key) => key !== "agentId" && key !== "level" && key !== "until") ||
     !isIdentifier(value.agentId) ||
     (value.level !== null && !isServerNotificationLevel(value.level))
   )
     throw new Error("Invalid agent notification level request.");
-  return { agentId: value.agentId, level: value.level };
+  if (value.until === undefined || value.until === null) return { agentId: value.agentId, level: value.level };
+  if (value.level !== "nothing" || !Number.isSafeInteger(value.until) || Number(value.until) <= 0)
+    throw new Error("Invalid agent notification level request.");
+  return { agentId: value.agentId, level: value.level, until: Number(value.until) };
 }
 
 export function parseSetOwnServerNotificationLevelInput(value: unknown): SetOwnServerNotificationLevelInput {

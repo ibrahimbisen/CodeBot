@@ -213,6 +213,7 @@ export function SidebarAgentIndicator(props: { state: () => SidebarAgentState | 
                 "agent-row-agent-status-bumping-b": phase() === "bump-b",
                 "agent-row-agent-status-leaving": phase() === "out",
                 "agent-row-agent-status-still": !onScreen(),
+                "agent-row-agent-status-muted": mutedUnread(current()),
               },
             ]}
             aria-hidden="true"
@@ -261,6 +262,10 @@ export function SidebarAgentIndicator(props: { state: () => SidebarAgentState | 
       }}
     </Show>
   );
+}
+
+function mutedUnread(state: SidebarAgentState): boolean {
+  return state.kind === "unread" && state.muted === true;
 }
 
 function routinePhase(state: SidebarAgentState | undefined): SidebarRoutinePhase | undefined {

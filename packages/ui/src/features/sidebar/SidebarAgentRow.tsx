@@ -1,4 +1,4 @@
-import { AppWindow, Archive, buttonVariants, Clock3, ContextMenu, Lock } from "@codebot/ui";
+import { AppWindow, Archive, BellOff, buttonVariants, Clock3, ContextMenu, Lock } from "@codebot/ui";
 import type { JSX } from "@solidjs/web";
 import { createSignal, Show } from "solid-js";
 import type { AgentProfile } from "../../data";
@@ -32,6 +32,8 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
   const accessLabel = () => (lockLabel() ? `. ${lockLabel()}` : "");
   const archivedPeek = () => props.archivedPeekAgentId === rowProps.agent.id;
   const inWindow = () => props.windowAgentIds?.has(rowProps.agent.id) ?? false;
+  const muted = () => props.mutedAgentIds?.has(rowProps.agent.id) ?? false;
+  const mutedLabel = () => (muted() ? `. ${t("sidebar.mute.sign")}` : "");
   const windowLabel = () => (inWindow() ? `. ${t("sidebar.agentMenu.inWindow")}` : "");
   const paused = () => rowProps.userHidden === true && props.userHiddenAgentsWork !== true;
   const hiddenByUser = () => userHiddenSince(rowProps.agent.id) !== undefined;
@@ -94,7 +96,7 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
             "sidebar-agent-row-dragging": draggedChatId() === rowProps.agent.id,
           },
         ]}
-        aria-label={`${rowProps.agent.name}${title() ? `, ${title()}` : ""}${archivedPeek() ? `, ${t("sidebar.archived.badge")}` : ""}${accessLabel()}${windowLabel()}${labelDetail()}${stateLabel() ? `. ${stateLabel()}` : ""}${subagentLabel() ? `. ${subagentLabel()}` : ""}`}
+        aria-label={`${rowProps.agent.name}${title() ? `, ${title()}` : ""}${archivedPeek() ? `, ${t("sidebar.archived.badge")}` : ""}${accessLabel()}${windowLabel()}${mutedLabel()}${labelDetail()}${stateLabel() ? `. ${stateLabel()}` : ""}${subagentLabel() ? `. ${subagentLabel()}` : ""}`}
         title={props.compact ? undefined : routineLabel() || undefined}
         aria-pressed={props.activeAgentId === rowProps.agent.id ? "true" : "false"}
         data-cuelume-navigate=""
@@ -128,6 +130,11 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
                 <Show when={inWindow()}>
                   <span class="agent-row-access" title={t("sidebar.agentMenu.inWindow")}>
                     <AppWindow aria-hidden="true" />
+                  </span>
+                </Show>
+                <Show when={muted()}>
+                  <span class="agent-row-access" title={t("sidebar.mute.sign")}>
+                    <BellOff aria-hidden="true" />
                   </span>
                 </Show>
                 <Show when={subagents() !== undefined || processes() > 0}>

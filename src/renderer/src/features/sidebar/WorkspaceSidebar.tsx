@@ -822,7 +822,9 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
             : undefined
         }
         mutedAgentIds={listedMutedIds()}
-        onSetAgentMuted={muteSupported() ? (agentId, muted) => void setAgentMuted(agentId, muted) : undefined}
+        onSetAgentMuted={
+          muteSupported() ? (agentId, muted, until) => void setAgentMuted(agentId, muted, until) : undefined
+        }
         onHideAgent={hideAllowed() ? (agentId) => void setAgentHiddenByUser(agentId, true) : undefined}
         onRestoreAgent={hideAllowed() ? (agentId) => void setAgentHiddenByUser(agentId, false) : undefined}
         onNewAgentThread={newAgentThread()}

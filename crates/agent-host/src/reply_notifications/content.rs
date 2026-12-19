@@ -108,14 +108,16 @@ pub fn settled_request_keys<'a>(server_id: &str, snapshot: &Value, shown: impl I
     shown.filter(|key| key.starts_with(&prefix) && !pending.contains(*key)).map(str::to_owned).collect()
 }
 
-/// `agentNotificationLevel(serverLevel, agentLevels, agentId, hidden)`.
+/// `agentNotificationLevel(serverLevel, agentLevels, agentId, hidden)`. The own level `nothing` of an agent or chat is
+/// the mute: the reply and the message stay silent, a question, an approval and a mention come through, as for
+/// `needs-me`. Only the level of the whole server is "nothing at all".
 pub fn agent_level<'a>(server_level: &'a str, agent_levels: Option<&'a Levels>, agent_id: Option<&str>, hidden: bool) -> &'a str {
     let Some(agent_id) = agent_id else { return server_level };
     if server_level == "nothing" {
         return server_level;
     }
     if let Some(own) = agent_levels.and_then(|levels| levels.get(agent_id)) {
-        return own;
+        return if own == "nothing" { "needs-me" } else { own };
     }
     if hidden && server_level == "all" { "needs-me" } else { server_level }
 }

@@ -22,6 +22,8 @@ export interface SidebarAgentStatesInput {
   pendingApprovals: Record<string, SidebarApproval | undefined>;
   failedTurns: Record<string, string | undefined>;
   usageLimits?: Record<string, number | null>;
+  /** Muted chats: their unread count shows gray. A question or an approval still shows as it does. */
+  mutedAgentIds?: ReadonlySet<string> | undefined;
 }
 
 export function isAgentWorking(
@@ -44,9 +46,14 @@ export function computeSidebarAgentStates(input: SidebarAgentStatesInput): Recor
     if (marked) states[agentId] = marked;
     else if (isAgentWorking(agentId, input.activeTurns, input.queues)) states[agentId] = { kind: "working" };
     else if ((input.unreadReplies[agentId] ?? 0) > 0) {
-      states[agentId] = { kind: "unread", count: input.unreadReplies[agentId] ?? 1 };
-    } else if ((input.unreadThreadReplies?.[agentId] ?? 0) > 0) states[agentId] = { kind: "unread", count: 0 };
-    else if (input.recentReplies[agentId]) states[agentId] = { kind: "responded" };
+      states[agentId] = {
+        kind: "unread",
+        count: input.unreadReplies[agentId] ?? 1,
+        ...(input.mutedAgentIds?.has(agentId) ? { muted: true } : {}),
+      };
+    } else if ((input.unreadThreadReplies?.[agentId] ?? 0) > 0) {
+      states[agentId] = { kind: "unread", count: 0, ...(input.mutedAgentIds?.has(agentId) ? { muted: true } : {}) };
+    } else if (input.recentReplies[agentId]) states[agentId] = { kind: "responded" };
   }
   return states;
 }
@@ -157,6 +164,15 @@ function threadKey(agentId: string, threadId: string): string {
   return `${agentId}\n${threadId}`;
 }
 
-export function sidebarUnreadBadge(unreadCount: number, wait?: SidebarAgentState): SidebarAgentState | undefined {
-  return wait ?? (unreadCount > 0 ? { kind: "unread", count: Math.min(unreadCount, 99) } : undefined);
+export function sidebarUnreadBadge(
+  unreadCount: number,
+  wait?: SidebarAgentState,
+  muted = false,
+): SidebarAgentState | undefined {
+  return (
+    wait ??
+    (unreadCount > 0
+      ? { kind: "unread", count: Math.min(unreadCount, 99), ...(muted ? { muted: true } : {}) }
+      : undefined)
+  );
 }

@@ -137,13 +137,16 @@ const SERVER_NOTIFICATION_LEVELS: [&str; 3] = ["all", "needs-me", "nothing"];
 pub struct SetAgentNotificationLevel {
     pub agent_id: String,
     pub level: Option<String>,
+    /// The end of a timed mute (ms since 1970). Only with the level `nothing`.
+    pub until: Option<u64>,
 }
 
-/// `parseSetAgentNotificationLevelInput`: only `agentId` (an identifier) and `level` (`null` or a server level).
+/// `parseSetAgentNotificationLevelInput`: `agentId` (an identifier), `level` (`null` or a server level) and, for the
+/// level `nothing`, `until` (a time in the future that the app chooses, in ms, as a whole number).
 pub fn parse_set_agent_notification_level(value: &Value) -> AgentResult<SetAgentNotificationLevel> {
     let refused = || invalid("Invalid agent notification level request.");
     let fields = object(value).ok_or_else(refused)?;
-    if fields.keys().any(|key| key != "agentId" && key != "level") {
+    if fields.keys().any(|key| key != "agentId" && key != "level" && key != "until") {
         return Err(refused());
     }
     let agent_id = fields
@@ -156,7 +159,11 @@ pub fn parse_set_agent_notification_level(value: &Value) -> AgentResult<SetAgent
         Some(Value::String(level)) if SERVER_NOTIFICATION_LEVELS.contains(&level.as_str()) => Some(level.clone()),
         _ => return Err(refused()),
     };
-    Ok(SetAgentNotificationLevel { agent_id: agent_id.to_string(), level })
+    let until = match fields.get("until") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.as_u64().filter(|at| *at > 0 && level.as_deref() == Some("nothing")).ok_or_else(refused)?),
+    };
+    Ok(SetAgentNotificationLevel { agent_id: agent_id.to_string(), level, until })
 }
 
 #[cfg(test)]
@@ -207,8 +214,20 @@ mod tests {
     fn notification_level_requests() {
         assert_eq!(
             parse_set_agent_notification_level(&json!({ "agentId": "a", "level": null })).unwrap(),
-            SetAgentNotificationLevel { agent_id: "a".into(), level: None }
+            SetAgentNotificationLevel { agent_id: "a".into(), level: None, until: None }
         );
+        let timed = json!({ "agentId": "a", "level": "nothing", "until": 1_800_000_000_000_u64 });
+        assert_eq!(parse_set_agent_notification_level(&timed).unwrap().until, Some(1_800_000_000_000));
+        // An end time belongs to the mute only.
+        for bad in [
+            json!({ "agentId": "a", "level": "needs-me", "until": 5 }),
+            json!({ "agentId": "a", "level": null, "until": 5 }),
+            json!({ "agentId": "a", "level": "nothing", "until": 0 }),
+            json!({ "agentId": "a", "level": "nothing", "until": 1.5 }),
+            json!({ "agentId": "a", "level": "nothing", "until": "soon" }),
+        ] {
+            assert_eq!(message(parse_set_agent_notification_level(&bad)), "Invalid agent notification level request.");
+        }
         assert_eq!(
             parse_set_agent_notification_level(&json!({ "agentId": "a", "level": "needs-me" })).unwrap().level.as_deref(),
             Some("needs-me")

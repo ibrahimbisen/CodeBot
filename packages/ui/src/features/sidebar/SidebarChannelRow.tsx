@@ -1,6 +1,6 @@
 import { coordinatorText } from "@codebot/contracts/coordinator-text";
 import type { ChannelSummary } from "@codebot/contracts/ipc";
-import { Badge, buttonVariants, ContextMenu } from "@codebot/ui";
+import { Badge, BellOff, buttonVariants, ContextMenu } from "@codebot/ui";
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, Show } from "solid-js";
 import { useText } from "../../text";
@@ -27,7 +27,8 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
   const { t, format, sourceText } = useText();
   const active = () => props.activeChannelId === rowProps.channel.id;
   const channelWait = () => props.channelWaits?.[rowProps.channel.id];
-  const badgeState = createMemo(() => sidebarUnreadBadge(rowProps.channel.unreadCount, channelWait()));
+  const muted = () => props.mutedAgentIds?.has(rowProps.channel.id) ?? false;
+  const badgeState = createMemo(() => sidebarUnreadBadge(rowProps.channel.unreadCount, channelWait(), muted()));
   const wait = () => (rowProps.waiting ? channelWait() : undefined);
   const stateLabel = () => {
     const current = channelWait();
@@ -49,6 +50,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
     const offline = hostOffline() ? `. ${t("guest-chat.row.offline", { host: hostName() })}` : "";
     return `${offline}${chat.server.notificationsMuted ? `. ${t("guest-chat.row.muted")}` : ""}`;
   };
+  const mutedLabel = () => (muted() && !guest() ? `. ${t("sidebar.mute.sign")}` : "");
   const previewPending = () => props.channelPreviewsPending === true && !rowProps.channel.lastMessage;
   const time = () =>
     previewPending() || hostOffline() || guest()?.listed === false
@@ -79,7 +81,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
             "sidebar-guest-chat-offline": hostOffline(),
           },
         ]}
-        aria-label={`${shownName()}${title() ? `, ${title()}` : ""}${hostOffline() ? "" : labelPreview()}${guestLabel()}${waitLabel()}`}
+        aria-label={`${shownName()}${title() ? `, ${title()}` : ""}${hostOffline() ? "" : labelPreview()}${guestLabel()}${mutedLabel()}${waitLabel()}`}
         aria-pressed={active() ? "true" : "false"}
         data-cuelume-navigate=""
         onClick={(event: MouseEvent) => {
@@ -123,8 +125,11 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
             <Show
               when={wait()}
               fallback={
-                <span class={["agent-row-time", { "sidebar-guest-chat-state": guest() !== undefined }]}>
+                <span class={["agent-row-time", { "sidebar-guest-chat-state": guest() !== undefined || muted() }]}>
                   <Show when={guest()}>{(chat) => <SidebarGuestChatMarks chat={chat()} />}</Show>
+                  <Show when={muted() && !guest()}>
+                    <BellOff class="size-3.5" aria-hidden="true" />
+                  </Show>
                   <span class="agent-row-time-text">{time()}</span>
                 </span>
               }

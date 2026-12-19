@@ -29,6 +29,9 @@ export async function routeAgentNotificationLevels(
     return json(200, levels.snapshot(member.id, hiddenAgentIds));
   }
   requireVisibleBodyAgent(body, hiddenAgentIds);
+  // A joined server keeps no end time: the client times a mute of a joined server itself.
+  if (typeof body === "object" && body !== null && "until" in body)
+    throw new HttpError(400, "Invalid agent notification level request.");
   const input = parseSetAgentNotificationLevelInput(body);
   if (!agents.listAgents().some((agent) => agent.id === input.agentId))
     throw new HttpError(404, sourceText("error.team.agentNotFound"));

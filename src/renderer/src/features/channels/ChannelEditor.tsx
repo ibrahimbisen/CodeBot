@@ -34,12 +34,14 @@ import { ChannelContextActions } from "@codebot/ui/features/channels/ChannelCont
 import { type ChannelFolders, ChannelFoldersRow } from "@codebot/ui/features/channels/ChannelFolders";
 import { ChannelMemberRow } from "@codebot/ui/features/channels/ChannelMemberRow";
 import { ChannelPictureEditor } from "@codebot/ui/features/channels/ChannelPictureEditor";
+import { ChatMuteQuickAction } from "@codebot/ui/features/sidebar/ChatMuteItems";
 import { ContentExitMotion } from "@codebot/ui/menu-motion";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, createStore, For, onSettled, Show } from "solid-js";
 import { ChannelPeopleDialog } from "./ChannelPeopleDialog";
 import { useChannels } from "./channels-context";
 import { matchesAgentSearch, toggleChannelMember } from "./channels-draft";
+import { useChatMute } from "./chat-mute-context";
 import { GroupPeopleBlock } from "./GroupPeopleBlock";
 import { ClickToEdit, GroupHeading, QuickAction } from "./GroupSettingsParts";
 import { createGroupChatView } from "./group-chat-view";
@@ -64,6 +66,7 @@ function textMatches(text: string, query: string): boolean {
 
 export function ChannelEditor(props: ChannelEditorProps) {
   const channels = useChannels();
+  const chatMute = useChatMute();
   const { t } = useText();
   const agentList = channels.agents;
   const channel = () => channels.state.page?.channel;
@@ -487,6 +490,14 @@ export function ChannelEditor(props: ChannelEditorProps) {
         <Show when={props.onSearch}>
           {(search) => (
             <QuickAction icon={<Search aria-hidden="true" />} label={t("channel.page.search")} onClick={search()} />
+          )}
+        </Show>
+        <Show when={chatMute?.supported() && channel() ? channel() : undefined}>
+          {(current) => (
+            <ChatMuteQuickAction
+              muted={chatMute?.muted(current().id) ?? false}
+              onSetMuted={(muted, until) => chatMute?.setMuted(current().id, muted, until)}
+            />
           )}
         </Show>
       </nav>

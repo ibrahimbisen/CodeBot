@@ -180,7 +180,9 @@ function InteractiveSidebar(props: Parameters<typeof Sidebar>[0]) {
   const [tabIds, setTabIds] = createSignal(untrack(() => props.tabIds));
   const [activeAgentId, setActiveAgentId] = createSignal(untrack(() => props.activeAgentId));
   const [readAgentIds, setReadAgentIds] = createSignal<ReadonlySet<string>>(new Set());
-  const [mutedAgentIds, setMutedAgentIds] = createSignal<ReadonlySet<string>>(new Set());
+  const [mutedAgentIds, setMutedAgentIds] = createSignal<ReadonlySet<string>>(
+    untrack(() => props.mutedAgentIds ?? new Set()),
+  );
   const onHideAgent = untrack(() => props.onHideAgent);
   const onRestoreAgent = untrack(() => props.onRestoreAgent);
   return (
@@ -1433,4 +1435,22 @@ export const InvitationsConnectedAcceptFails: Story = {
   render: (storyArgs) => (
     <SettledArgs>{() => <ConnectedInvitations base={storyArgs} acceptMs={300} failAccept={true} />}</SettledArgs>
   ),
+};
+
+/** Two chats are muted: a crossed bell shows at the row and the unread count is gray. */
+export const MutedChats: Story = {
+  args: {
+    ...rowSizeArgs,
+    rowSize: "large",
+    mutedAgentIds: new Set(["research", "channel-2"]),
+    agentStates: {
+      ...rowSizeStates,
+      research: { kind: "unread", count: 3, muted: true },
+      sales: { kind: "unread", count: 2 },
+    },
+    channels: storyChannels
+      .slice(1, 3)
+      .map((channel) => ({ ...channel, unreadCount: channel.id === "channel-2" ? 4 : 1 })),
+  },
+  decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };

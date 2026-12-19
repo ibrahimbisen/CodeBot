@@ -274,6 +274,12 @@ pub trait RemoteServers: Send + Sync {
         not_found()
     }
 
+    /// The owner mutes an agent or a chat of the local server until `until` (ms since 1970): the level `nothing` with an
+    /// end time. A joined server does not keep an end time.
+    async fn mute_agent_until(&self, server_id: &str, agent_id: &str, until: u64) -> Result<Value, ServiceError> {
+        not_found()
+    }
+
     /// `readAgentConversationPage(agentId, anchor?, limit?, serverId?): ConversationPage`. `anchor`: the TS
     /// `ConversationPageAnchor` (`{ "type": "latest" }` when absent).
     async fn read_agent_conversation_page(
