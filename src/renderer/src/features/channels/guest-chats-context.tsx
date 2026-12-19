@@ -32,6 +32,7 @@ import {
 } from "./guest-chat-state";
 
 const GUEST_LOGO_FACES = 2;
+export const GUEST_RECONNECT_MS = 30_000;
 
 export interface GuestChatScopeEnvironment {
   server: () => ServerSummary;
@@ -220,6 +221,25 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
     if (online()) await load.reload();
     else await env.reconnect();
   }
+
+  createEffect(
+    () => env.isOpen() && phase() === "offline",
+    (waiting) => {
+      if (!waiting) return;
+      let asking = false;
+      const timer = setInterval(() => {
+        if (asking || untrack(() => env.server().state) === "connecting") return;
+        asking = true;
+        void env
+          .reconnect()
+          .catch(() => undefined)
+          .finally(() => {
+            asking = false;
+          });
+      }, GUEST_RECONNECT_MS);
+      return () => clearInterval(timer);
+    },
+  );
 
   return {
     serverId,

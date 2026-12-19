@@ -479,4 +479,20 @@ describe("a guest chat that does not open", () => {
     expect(chat.scope.phase()).toBe("ready");
     chat.dispose();
   });
+
+  it("asks again every 30 seconds for a host that is away, only while the chat is open", async () => {
+    vi.useFakeTimers();
+    const chat = scopeHarness();
+    chat.setServer({ state: "offline" });
+    await pass(60_000);
+    expect(chat.reconnect).not.toHaveBeenCalled();
+    chat.setOpen(true);
+    await pass(61_000);
+    expect(chat.reconnect).toHaveBeenCalledTimes(2);
+    chat.setServer({ connectionSequence: 2 });
+    await pass(61_000);
+    expect(chat.scope.phase()).toBe("ready");
+    expect(chat.reconnect).toHaveBeenCalledTimes(2);
+    chat.dispose();
+  });
 });

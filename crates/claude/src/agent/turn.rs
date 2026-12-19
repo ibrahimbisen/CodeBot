@@ -1772,6 +1772,7 @@ pub(crate) fn close_if_stop_ignored(inner: Arc<Inner>, thread_id: String, serial
         tracing::warn!(thread_id, "Closed a Claude query that did not end its turn after a stop.");
         let persist = rt.config.persist_session;
         let config = rt.config.clone();
+        complete_turn(&inner, &mut state, &thread_id, "interrupted", None, false);
         stop_background_cards(&inner.emitter, &mut state, &thread_id);
         if let Some(rt) = state.threads.remove(&thread_id) {
             rt.query.close();

@@ -39,7 +39,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
   const title = () => rowProps.channel.title.trim();
   const guest = () => props.guestChats?.get(rowProps.channel.id);
   const hostName = () => guest()?.host.name?.trim() || t("guest-chat.hostFallback");
-  const hostFirstName = () => hostName().split(/\s+/)[0] ?? hostName();
+  const hostFirstName = () => guest()?.host.name?.trim().split(/\s+/)[0];
   const hostOffline = () => guest()?.offline === true;
   const shownName = () =>
     guest() ? t("guest-chat.row.label", { name: rowProps.channel.name, host: hostName() }) : rowProps.channel.name;
@@ -107,7 +107,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
               <strong dir="auto" title={rowProps.channel.name}>
                 {rowProps.channel.name}
               </strong>
-              <Show when={guest()}>
+              <Show when={hostFirstName()}>
                 <span class="sidebar-guest-chat-host" dir="auto" title={hostName()}>
                   · {hostFirstName()}
                 </span>

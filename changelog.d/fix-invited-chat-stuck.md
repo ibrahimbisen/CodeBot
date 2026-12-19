@@ -8,3 +8,5 @@
   you from the first moment.
 - In the People window, a person who accepted but must wait for a working agent now shows as "Accepted. Comes in when
   the agents in this chat stop." Before, that person was not in the list at all.
+- An agent that does not react to Stop no longer stays "working" until you restart CodeBot. Such an agent also kept
+  invited people out of its chat.

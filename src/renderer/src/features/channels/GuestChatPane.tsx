@@ -53,7 +53,7 @@ function OpenGuestChat(props: { scope: GuestChatScope; account: () => CentralAut
   }
   const tryAgain = () => (
     <Button type="button" variant="secondary" loading={retrying()} onClick={() => void retry()}>
-      {t("common.retry")}
+      {t("common.tryAgain")}
     </Button>
   );
   async function takeOut(): Promise<void> {
