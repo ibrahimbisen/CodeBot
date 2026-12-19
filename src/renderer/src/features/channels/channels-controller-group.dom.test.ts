@@ -135,7 +135,10 @@ describe("group chat in the channels controller", () => {
   it("keeps the link of a new invitation and reads the list again when the people change", async () => {
     const { controller, dispose, invites, emit } = harness();
     await settle();
-    await controller.invites.addToNewChat("chat-1", ["zoe@example.test", "bad@example.test"]);
+    await controller.invites.addToNewChat("chat-1", [
+      { userId: null, email: "zoe@example.test" },
+      { userId: null, email: "bad@example.test" },
+    ]);
     await settle();
     expect(controller.invites.shared()).toMatchObject({ channelId: "chat-1", failed: [{ email: "bad@example.test" }] });
     expect(controller.invites.list("chat-1").map((invite) => invite.email)).toEqual(["zoe@example.test"]);
@@ -163,7 +166,7 @@ describe("group chat in the channels controller", () => {
     const { controller, dispose, invites } = harness({ guestsReady: false });
     await settle();
     expect(controller.invites.supported()).toBe(true);
-    const failed = await controller.invites.add("chat-1", ["zoe@example.test"], false);
+    const failed = await controller.invites.add("chat-1", [{ userId: null, email: "zoe@example.test" }], false);
     expect(failed[0]?.message).toContain("Update CodeBot");
     expect(invites).not.toHaveBeenCalled();
     dispose();

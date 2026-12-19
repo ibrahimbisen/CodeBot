@@ -18,7 +18,10 @@ import { ChannelMemberRow } from "@codebot/ui/features/channels/ChannelMemberRow
 import type { GroupPerson } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
 import { createStore, For, Show, snapshot } from "solid-js";
+import { useAuth } from "../account/account-context";
+import { mergeInvitablePeople } from "../people/invitable-people";
 import { useKnownPeople } from "../people/use-known-people";
+import { usePeopleDirectory } from "../people/use-people-directory";
 import { useServerSettings } from "../servers/server-settings";
 import { useServers } from "../servers/servers-context";
 import { usePresence } from "../team/team-context";
@@ -53,6 +56,18 @@ export function ChannelCreateDialog() {
   const peopleShown = () => channels.groupChatSupported();
   const agentList = channels.agents;
   const known = useKnownPeople();
+  const { directory } = usePeopleDirectory(() => channels.invites.supported());
+  const { centralAuth } = useAuth();
+  const invitable = () => {
+    const auth = centralAuth();
+    return mergeInvitablePeople({
+      directory: directory().people,
+      known: known(),
+      earlier: picked.emails.map((email) => ({ email, name: null, avatarUrl: null })),
+      ownEmail: auth.status === "signed_in" ? auth.user.email : null,
+      taken: new Set(),
+    });
+  };
   const [picked, setPicked] = createStore<{
     people: string[];
     emails: string[];
@@ -83,7 +98,7 @@ export function ChannelCreateDialog() {
         .filter((agent) => picked.agents.includes(agent.id))
         .map((agent) => agent.name),
       invitedNames: picked.emails.map(
-        (email) => known().find((person) => person.email === email)?.name ?? email.split("@")[0] ?? email,
+        (email) => invitable().find((person) => person.email === email)?.name ?? email.split("@")[0] ?? email,
       ),
     });
   const ready = () =>
@@ -100,7 +115,16 @@ export function ChannelCreateDialog() {
       channelId,
       draft: snapshot(draft()),
     });
-    if (saved && emails.length > 0) await channels.invites.addToNewChat(channelId, emails);
+    if (saved && emails.length > 0) {
+      const people = invitable();
+      await channels.invites.addToNewChat(
+        channelId,
+        emails.map((email) => {
+          const userId = people.find((person) => person.email === email)?.userId ?? null;
+          return userId ? { userId, email } : { userId: null, email };
+        }),
+      );
+    }
   }
   const invite = () => {
     channels.closeEditor();
@@ -158,22 +182,14 @@ export function ChannelCreateDialog() {
                       {t("channel.group.people")}
                       <span class="group-chat-optional">{t("channel.group.optional")}</span>
                     </legend>
-                    <p class="group-chat-hint">{t("channel.group.peopleHint")}</p>
                     <GroupPeoplePicker
-                      people={people()}
+                      members={people()}
                       selected={picked.people}
                       idPrefix="group-person"
                       onToggle={(id, checked) => toggle("people", id, checked)}
-                      emails={
-                        channels.invites.supported()
-                          ? {
-                              known: known(),
-                              picked: picked.emails,
-                              taken: new Set(),
-                              onToggle: (email, checked) => toggle("emails", email, checked),
-                            }
-                          : undefined
-                      }
+                      people={channels.invites.supported() ? invitable() : undefined}
+                      pickedEmails={picked.emails}
+                      onToggleEmail={(email, checked) => toggle("emails", email, checked)}
                       empty={
                         <Show
                           when={channels.state.peopleState !== "loading" && channels.state.peopleState !== "idle"}
@@ -196,9 +212,6 @@ export function ChannelCreateDialog() {
                         </Show>
                       }
                     />
-                    <Show when={channels.invites.supported() && picked.emails.length > 0}>
-                      <p class="group-chat-hint group-section-note">{t("channel.group.guest.onlyThisChat")}</p>
-                    </Show>
                   </fieldset>
                 </Show>
                 <fieldset class="channel-picker">

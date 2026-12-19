@@ -1,3 +1,4 @@
+import type { ChannelInvitations, ChannelInvitationsInput } from "@codebot/contracts/chat-invitations";
 import type {
   ChannelGuests,
   ChannelGuestsInput,
@@ -16,6 +17,7 @@ export interface GroupChatApi {
   setPeople: (input: SetChannelPeopleInput) => Promise<{ channelId: string; revision: number }>;
   setTyping: (input: ChannelTypingInput) => Promise<void>;
   guests: (input: ChannelGuestsInput) => Promise<ChannelGuests>;
+  invitations?: ((input: ChannelInvitationsInput) => Promise<ChannelInvitations>) | undefined;
   subscribe: (listener: (event: GroupChatEvent) => void) => () => void;
 }
 
@@ -25,6 +27,7 @@ export function desktopGroupChat(api: CodeBotDesktopApi, serverId: () => string)
     setPeople: (input) => api.agent.setChannelPeople(input),
     setTyping: (input) => api.agent.channelTyping(input),
     guests: (input) => api.agent.channelGuests(input, serverId()),
+    invitations: (input) => api.agent.channelInvitations(input, serverId()),
     subscribe: (listener) =>
       api.agent.onScopedEvent(({ serverId: source, event }) => {
         if (source !== serverId()) return;
