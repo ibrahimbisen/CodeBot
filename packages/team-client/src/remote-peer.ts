@@ -1658,6 +1658,7 @@ export function createRemoteTeamPeer(
               channelBrowser: true,
               channelSeenSubtasks: true,
               channelTaskWaits: true,
+              groupChat: true,
               mcpManyServers: true,
               providerManyAccounts: true,
               providerAccountUsageDetails: true,
@@ -1897,6 +1898,7 @@ export function createRemoteTeamPeer(
                   channelIsolation: true,
                   channelPicture: true,
                   channelBrowser: true,
+                  groupChat: true,
                   providerManyAccounts: true,
                 }),
               )
