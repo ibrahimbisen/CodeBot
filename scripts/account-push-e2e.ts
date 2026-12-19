@@ -1,7 +1,9 @@
 // The iPhone push relay of the account service (Live Activities and notifications), with a mock of Apple's HTTP/2
 // service: the headers, the two Apple addresses, the answers, the settings that are missing or wrong.
+import { Database } from "bun:sqlite";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer, type Http2Server, type IncomingHttpHeaders, type ServerHttp2Session } from "node:http2";
+import { join } from "node:path";
 import { type DynamicRecord, isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { jwtVerify } from "jose";
 import {
@@ -112,6 +114,9 @@ async function phoneInvitations(service: AccountService, apple: Awaited<ReturnTy
     const email = `${name}@example.com`;
     const body = { email, password: "e2e-own-password-7c1d", ...device };
     const answer = await api(service.origin, "/v1/auth/password/sign-up", { body });
+    const database = new Database(join(service.dataDir, "account.sqlite"));
+    database.query("UPDATE users SET created_at = 1 WHERE email = ?").run(email);
+    database.close();
     return { email, body, token: textField(answer.body, "sessionToken") };
   };
   const phone = () => ({ deviceId: crypto.randomUUID(), deviceName: "Phone", platform: "ios" });

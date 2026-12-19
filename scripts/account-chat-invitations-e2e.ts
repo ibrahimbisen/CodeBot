@@ -641,6 +641,22 @@ async function theService(): Promise<void> {
     );
     const link = await c.call(`/v2/remote/hosts/${at.hostId}/invites`, ada, { role: "admin" });
     await c.acceptToken(eve, textField(link.body, "token"));
+    const squatter = await person(origin, "Squatter");
+    const toNew = await c.invite(at, { email: squatter.email }, "chat-new", "Secret");
+    const entry = objectField(toNew.body, "invitation");
+    checks.add(
+      "attack: an account under 7 days with an unconfirmed email gets no card for that email, only the link works",
+      toNew.status === 201 &&
+        entry?.delivery === "link" &&
+        entry.userId === null &&
+        (await c.inbox(squatter)).length === 0 &&
+        is(await c.accept(squatter, inviteId(toNew)), 404, "invite_invalid"),
+      entry,
+    );
+    change(service, "INSERT INTO account_confirmed_emails VALUES (?, ?, ?)", squatter.id, squatter.email, Date.now());
+    await c.invite(at, { email: squatter.email }, "chat-new", "Secret");
+    checks.add("email: a confirmed new account gets the card", (await c.inbox(squatter)).length === 1);
+
     const byAdmin = await c.invite(at, { email: bob.email }, "chat-admin", "By admin", eve);
     checks.add("create: an admin can invite", byAdmin.status === 201 && (await c.inbox(bob)).length === 1);
     await c.removeMember(at, eve);
@@ -758,6 +774,29 @@ async function theService(): Promise<void> {
         is(await c.preview(textField(made.body, "token")), 404, "invite_invalid"),
     );
   });
+
+  const closed = await Promise.all(
+    [
+      ["GET", "/v2/people"],
+      ["POST", "/v2/remote/hosts/any/chat-invitations"],
+      ["GET", "/v2/chat-invitations/sent?chatKey=any"],
+      ["GET", "/v2/chat-invitations"],
+      ["POST", "/v2/chat-invitations/seen"],
+      ["POST", "/v2/chat-invitations/claim"],
+      ["POST", "/v2/chat-invitations/any/accept"],
+      ["POST", "/v2/chat-invitations/any/decline"],
+      ["GET", "/v2/chat-invitations/blocks"],
+      ["PUT", "/v2/chat-invitations/blocks/any"],
+      ["DELETE", "/v2/chat-invitations/blocks/any"],
+      ["PUT", "/v2/me/push-device"],
+      ["DELETE", "/v2/me/push-device"],
+    ].map(async ([method, path]) => (await fetch(`${origin}${path}`, { method: method ?? "" })).status),
+  );
+  checks.add(
+    "attack: every new route needs a sign-in",
+    closed.every((status) => status === 401),
+    closed,
+  );
 
   const answers = await c.call("/v2/chat-invitations", bob);
   checks.add("answers are never stored by a cache", answers.headers.get("Cache-Control") === "no-store");

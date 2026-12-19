@@ -225,7 +225,7 @@ export class ChatInvitationService {
     const self = () => refused(400, "invite_self", "You cannot invite yourself.");
     if ("email" in person) {
       if (person.email === user.email.trim().toLowerCase()) return yield* self();
-      const userId = yield* storeCall(() => this.#store.accountByEmail(person.email));
+      const userId = yield* storeCall(() => this.#store.trustedAccountByEmail(person.email, this.#now()));
       return { userId, email: person.email, byEmail: true };
     }
     if (person.userId === user.id) return yield* self();
@@ -242,10 +242,9 @@ export class ChatInvitationService {
     chatKey: string,
   ): Effect.fn.Return<string | null, ChatInvitationFailure> {
     const { userId } = invitee;
-    if (!userId) return null;
     const declines = yield* storeCall(() => this.#store.declines(user.id, userId, chatKey));
     const mayAsk = declines.count < MAXIMUM_DECLINES && declines.last <= this.#now() - WAIT_AFTER_DECLINE_MS;
-    if (mayAsk) return userId;
+    if (!userId || mayAsk) return userId;
     const seesAll = seesAllAccounts({ userId: user.id, directoryOwnerId: this.#directoryOwnerId });
     if (invitee.byEmail && !seesAll) return null;
     return yield* refused(429, "invite_declined", "This person does not want this invitation.");

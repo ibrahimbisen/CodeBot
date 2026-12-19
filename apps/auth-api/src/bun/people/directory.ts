@@ -5,7 +5,7 @@ import {
 } from "@codebot/contracts/chat-invitations";
 import { OWN_ACCOUNT_ISSUER } from "../login/identity-store";
 
-const NEW_ACCOUNT_MS = 7 * 24 * 60 * 60_000;
+export const NEW_ACCOUNT_MS = 7 * 24 * 60 * 60_000;
 
 export const CAN_SIGN_IN_SQL = `EXISTS(
   SELECT 1 FROM account_identities
@@ -20,7 +20,7 @@ const SHARES_ADDRESS_SQL = `EXISTS(
    WHERE mine.user_id = ? AND mine.status = 'active' AND theirs.user_id = users.id
 )`;
 
-const CONFIRMED_SQL = `EXISTS(
+export const CONFIRMED_SQL = `EXISTS(
   SELECT 1 FROM account_confirmed_emails
    WHERE account_confirmed_emails.user_id = users.id AND account_confirmed_emails.email = users.email
 )`;

@@ -11,7 +11,7 @@ import {
   INVITE_STILL_GRANTED_SQL,
   type SqlCondition,
 } from "../../server/remote-control-plane";
-import { CAN_SIGN_IN_SQL } from "../people/directory";
+import { CAN_SIGN_IN_SQL, CONFIRMED_SQL, NEW_ACCOUNT_MS } from "../people/directory";
 
 const DAY_MS = 24 * 60 * 60_000;
 const INBOX_LIMIT = 200;
@@ -141,10 +141,13 @@ export class ChatInvitationStore {
     return row !== null;
   }
 
-  async accountByEmail(email: string): Promise<string | null> {
+  async trustedAccountByEmail(email: string, now: number): Promise<string | null> {
     const row = await this.#database
-      .prepare(`SELECT id FROM users WHERE email = ? AND ${CAN_SIGN_IN_SQL}`)
-      .bind(email)
+      .prepare(
+        `SELECT id FROM users
+          WHERE email = ? AND ${CAN_SIGN_IN_SQL} AND (users.created_at <= ? OR ${CONFIRMED_SQL})`,
+      )
+      .bind(email, now - NEW_ACCOUNT_MS)
       .first<{ id: string }>();
     return row?.id ?? null;
   }
@@ -160,7 +163,11 @@ export class ChatInvitationStore {
     return row !== null;
   }
 
-  async declines(fromUserId: string, toUserId: string, chatKey: string): Promise<{ count: number; last: number }> {
+  async declines(
+    fromUserId: string,
+    toUserId: string | null,
+    chatKey: string,
+  ): Promise<{ count: number; last: number }> {
     const row = await this.#database
       .prepare(
         `SELECT COUNT(*) AS count, COALESCE(MAX(declined_at), 0) AS last FROM chat_invitations
