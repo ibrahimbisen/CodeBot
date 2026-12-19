@@ -19,6 +19,7 @@ CREATE TABLE chat_invitations (
 
 CREATE INDEX chat_invitations_to ON chat_invitations(to_user_id, expires_at);
 CREATE INDEX chat_invitations_from ON chat_invitations(from_user_id, chat_key, created_at);
+CREATE INDEX chat_invitations_host ON chat_invitations(host_id, chat_key);
 
 CREATE TABLE chat_invite_blocks (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

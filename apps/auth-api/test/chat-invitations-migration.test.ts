@@ -48,6 +48,7 @@ describe("chat invitations migration", () => {
       "account_push_devices",
       "chat_invitations",
       "chat_invitations_from",
+      "chat_invitations_host",
       "chat_invitations_to",
       "chat_invite_blocks",
     ]);
