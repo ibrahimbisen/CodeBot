@@ -1108,3 +1108,91 @@ fn regex_text(value: &str) -> String {
 fn sbpl(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into())
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod member_tests {
+    use super::*;
+    use std::process::Command;
+
+    struct Place {
+        _root: tempfile::TempDir,
+        workspace: PathBuf,
+        outside: PathBuf,
+        confinement: ProcessConfinement,
+    }
+
+    fn place() -> Place {
+        let root = tempfile::tempdir().unwrap();
+        let path = std::fs::canonicalize(root.path()).unwrap();
+        let (workspace, private, outside) = (path.join("workspace"), path.join("private"), path.join("owner.txt"));
+        std::fs::create_dir_all(&workspace).unwrap();
+        make_private_folder(&private);
+        std::fs::write(&outside, "secret of the owner").unwrap();
+        let confinement = ProcessConfinement {
+            writable_roots: vec![workspace.display().to_string()],
+            strict: true,
+            private_temporary_folder: Some(private.display().to_string()),
+            ..ProcessConfinement::default()
+        };
+        Place { _root: root, workspace, outside, confinement }
+    }
+
+    fn shell(place: &Place, script: &str) -> (bool, String) {
+        let target = SpawnTarget { command: "/bin/sh".into(), args: vec!["-c".into(), script.into()], windows_verbatim: false };
+        let confined = confine_spawn_target(target, &place.confinement, &StatePaths::default()).unwrap();
+        let output = Command::new(confined.command).args(confined.args).current_dir(&place.workspace).output().unwrap();
+        (output.status.success(), format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)))
+    }
+
+    #[test]
+    fn the_agent_of_a_member_works_in_its_own_folders() {
+        let place = place();
+        let (ok, said) = shell(&place, "echo hello > mine.txt && cat mine.txt && echo temporary > \"$TMPDIR/a\" && cat \"$TMPDIR/a\" && pwd");
+        assert!(ok && said.contains("hello") && said.contains("temporary"), "{said}");
+        let (ok, said) = shell(&place, "git init -q . && git status --short && /usr/bin/curl --version");
+        assert!(ok, "{said}");
+    }
+
+    #[test]
+    fn the_agent_of_a_member_does_not_read_the_files_of_the_owner() {
+        let place = place();
+        let outside = place.outside.display().to_string();
+        std::os::unix::fs::symlink(&place.outside, place.workspace.join("link")).unwrap();
+        let attempts = [
+            format!("cat '{outside}'"),
+            "cat link".to_string(),
+            format!("ln '{outside}' hard && cat hard"),
+            "ls \"$HOME\"".to_string(),
+            "ls /Users/Shared".to_string(),
+            "ls /private/tmp".to_string(),
+            "ls /Volumes".to_string(),
+            format!("echo changed > '{outside}'"),
+            "/usr/bin/security find-generic-password -s anything".to_string(),
+        ];
+        for attempt in attempts {
+            let (ok, said) = shell(&place, &attempt);
+            assert!(!ok && !said.contains("secret of the owner"), "{attempt}: {said}");
+        }
+        assert_eq!(std::fs::read_to_string(&place.outside).unwrap(), "secret of the owner");
+    }
+
+    #[test]
+    fn the_agent_of_a_member_does_not_reach_the_services_of_the_owner() {
+        let place = place();
+        let socket = place.outside.with_extension("sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(isolation_rules(&[]).iter().any(|rule| rule.contains("com.apple.pasteboard.1")));
+        let connect = format!("/usr/bin/nc -U -w 1 '{}' </dev/null", socket.display());
+        assert!(Command::new("/bin/sh").arg("-c").arg(&connect).output().unwrap().status.success());
+        assert!(!shell(&place, &connect).0);
+    }
+
+    #[test]
+    fn the_lock_of_the_owner_does_not_change() {
+        let mut place = place();
+        place.confinement.private_temporary_folder = None;
+        place.confinement.strict = false;
+        let (ok, said) = shell(&place, &format!("cat '{}' && ls /private/tmp > /dev/null", place.outside.display()));
+        assert!(ok && said.contains("secret of the owner"), "{said}");
+    }
+}

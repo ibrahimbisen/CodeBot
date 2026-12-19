@@ -460,6 +460,23 @@ mod tests {
     }
 
     #[test]
+    fn a_private_temporary_folder_replaces_the_shared_ones() {
+        let facts = Facts { platform: Platform::Darwin, env: &[], home: "/Users/ann" };
+        let input = LockSandboxInput { config_directory: "/Users/ann/.claude", engine_folder: None, skill_folders: &["/Users/ann/.claude/skills".into()] };
+        let lock = |private: Option<&str>| {
+            FolderLock::from_json(&json!({ "level": "strict", "allowedFolders": ["/Users/ann/a"], "excludedFolders": [], "readOnlyFolders": [], "privateTemporaryFolder": private })).unwrap()
+        };
+        let locked = lock_sandbox(&lock(Some("/Users/ann/private")), &input, &facts, "/private/var/folders/x/T/");
+        let has = |key: &str, path: &str| strings(locked.pointer(key)).iter().any(|one| one == path);
+        assert!(has("/filesystem/allowWrite", "/Users/ann/private") && !has("/filesystem/allowWrite", "/tmp"));
+        assert!(has("/filesystem/denyRead", "/Users") && has("/filesystem/denyRead", "/private/tmp"));
+        assert!(!has("/filesystem/allowRead", "/Users/ann/.claude/skills"));
+        let open = lock_sandbox(&lock(None), &input, &facts, "/private/var/folders/x/T/");
+        assert!(strings(open.pointer("/filesystem/allowWrite")).contains(&"/tmp".to_string()));
+        assert!(strings(open.pointer("/filesystem/allowRead")).contains(&"/Users/ann/.claude/skills".to_string()));
+    }
+
+    #[test]
     fn strict_hides_the_home_area_on_linux() {
         let facts = Facts { platform: Platform::Linux, env: &[], home: "/home/ann" };
         assert_eq!(strict_hidden_folders(&facts), ["/home", "/mnt", "/media", "/run/media"]);

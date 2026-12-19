@@ -324,9 +324,11 @@ impl LockGate {
         if let Some(path) = options::write_in_excluded(tool, &target, cwd, &self.lock.excluded_folders) {
             return deny(excluded_write_message(&path));
         }
-        let outside_private = self.lock.private_temporary_folder.is_some()
+        let private = self.lock.private_temporary_folder.is_some();
+        let roots = if private { self.writable_folders() } else { self.lock.allowed_folders.clone() };
+        let outside_private = private
             && !target.get("file_path").and_then(Value::as_str).is_some_and(|path| self.holds(path));
-        let outside = options::write_outside_roots(tool, &target, cwd, &self.writable_folders())
+        let outside = options::write_outside_roots(tool, &target, cwd, &roots)
             .or_else(|| outside_private.then(|| target["file_path"].as_str().unwrap_or("an unknown path").to_string()));
         match outside {
             Some(outside) => deny(format!(
@@ -338,6 +340,9 @@ impl LockGate {
 
     fn shell_verdict(&self, input: &serde_json::Map<String, Value>) -> Verdict {
         match self.shell {
+            Shell::Ask if self.lock.private_temporary_folder.is_some() => {
+                deny("Folder lock: the OS sandbox is not available on this computer, so this agent cannot run commands.".into())
+            }
             Shell::Ask => Verdict::Ask,
             Shell::Sandbox if input.get("dangerouslyDisableSandbox") == Some(&Value::Bool(true)) => {
                 deny("Folder lock: a command cannot run outside the sandbox. Send the command again without that option.".into())
@@ -544,4 +549,64 @@ impl ClaudeAgentClient {
 /// `initializationResult()`: true when the query started.
 async fn query_ready(query: &Arc<Query>) -> bool {
     query.initialization().await.is_ok()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn gate(root: &Path, shell: Shell, private: bool) -> LockGate {
+        let text = |name: &str| root.join(name).display().to_string();
+        let mut lock = json!({ "level": "strict", "allowedFolders": [text("workspace")], "excludedFolders": [], "readOnlyFolders": [text("files")] });
+        if private {
+            lock["privateTemporaryFolder"] = json!(text("private"));
+        }
+        for name in ["workspace", "private", "files"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        LockGate {
+            lock: FolderLock::from_json(&lock).unwrap(),
+            cwd: text("workspace"),
+            shell,
+            config_directory: text("config"),
+            readable_folders: vec![text("files")],
+            session_folder: Mutex::new(None),
+        }
+    }
+
+    fn allowed(gate: &LockGate, tool: &str, input: Value) -> bool {
+        matches!(gate.verdict(tool, &input, &gate.cwd), Verdict::Allow)
+    }
+
+    #[test]
+    fn the_agent_of_a_member_reads_and_writes_only_its_own_folders() {
+        let place = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(place.path()).unwrap();
+        let gate = gate(&root, Shell::Sandbox, true);
+        std::fs::write(root.join("owner.txt"), "secret").unwrap();
+        std::os::unix::fs::symlink(root.join("owner.txt"), root.join("workspace/link")).unwrap();
+        let path = |name: &str| root.join(name).display().to_string();
+        for own in ["workspace/a.txt", "private/a.txt"] {
+            assert!(allowed(&gate, "Write", json!({ "file_path": path(own), "content": "" })), "{own}");
+            assert!(allowed(&gate, "Read", json!({ "file_path": path(own) })), "{own}");
+        }
+        assert!(allowed(&gate, "Read", json!({ "file_path": path("files/a.txt") })));
+        assert!(!allowed(&gate, "Write", json!({ "file_path": path("files/a.txt"), "content": "" })));
+        for other in [path("owner.txt"), path("workspace/link"), "/tmp/other.txt".to_string(), path("config/skills/a/SKILL.md")] {
+            assert!(!allowed(&gate, "Read", json!({ "file_path": other })), "{other}");
+            assert!(!allowed(&gate, "Write", json!({ "file_path": other, "content": "" })), "{other}");
+            assert!(!allowed(&gate, "Edit", json!({ "file_path": other, "old_string": "a", "new_string": "b" })), "{other}");
+        }
+        assert!(allowed(&gate, "Bash", json!({ "command": "ls" })));
+        assert!(!allowed(&gate, "Bash", json!({ "command": "ls", "dangerouslyDisableSandbox": true })));
+    }
+
+    #[test]
+    fn without_a_sandbox_the_agent_of_a_member_runs_no_command() {
+        let place = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(place.path()).unwrap();
+        let command = json!({ "command": "ls" });
+        assert!(matches!(gate(&root, Shell::Ask, true).verdict("Bash", &command, "/"), Verdict::Deny(_)));
+        assert!(matches!(gate(&root, Shell::Ask, false).verdict("Bash", &command, "/"), Verdict::Ask));
+    }
 }

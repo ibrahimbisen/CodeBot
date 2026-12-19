@@ -142,8 +142,8 @@ pub fn read_thread_config(params: &Value, chrome: bool) -> Result<ThreadConfig, 
         }
     }
     let profile_generation = params.get("profileGeneration") == Some(&Value::Bool(true));
-    let workspace_only = params.get("workspaceOnly") == Some(&Value::Bool(true));
     let folder_lock = read_folder_lock(params);
+    let workspace_only = params.get("workspaceOnly") == Some(&Value::Bool(true)) || folder_lock.is_some();
     let chrome = chrome && !profile_generation && !workspace_only && folder_lock.is_none();
     Ok(ThreadConfig {
         cwd,

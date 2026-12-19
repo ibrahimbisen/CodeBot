@@ -246,6 +246,7 @@ pub fn developer_context(host: &AgentHost, agent: &Value) -> Result<Value, Strin
         "folders": folders,
         "excluded": workspace::workspace_excluded_folders(host, agent),
         "lockLines": workspace::lock_instructions(host, agent, &folders),
+        "ownSetupOnly": host.member_of_agent(agent.get("id").and_then(Value::as_str).unwrap_or_default()).is_some(),
         "automationCommand": automation_run_command(&root, agent_id, "<routineId>", "<what happened>", Some("<waitId>"), platform),
         "workspaceSkillPath": skill_path.display().to_string(),
     }))
