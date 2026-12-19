@@ -347,7 +347,8 @@ async function openScreen(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof CoreError && error.code === -32601) return JSON.stringify({ ok: null });
-      if (process.env.PROJECT_SHARING_UI_TRACE) say(`refused ${channel}: ${message}`);
+      if (process.env.PROJECT_SHARING_UI_TRACE)
+        say(`refused ${channel} ${JSON.stringify(args?.[0] ?? null).slice(0, 160)}: ${message}`);
       return JSON.stringify({ err: process.env.PROJECT_SHARING_UI_TRACE ? `${message} [${channel}]` : message });
     }
   });
@@ -455,7 +456,13 @@ async function readSharing(core: Core, serverId: string, projectId: string): Pro
   return core.scoped("projects:get-sharing", serverId, projectId);
 }
 
-async function shareViaCore(core: Core, host: Host, member: string, taskIds: string[]): Promise<void> {
+async function shareViaCore(
+  core: Core,
+  host: Host,
+  member: string,
+  taskIds: string[],
+  level: "view" | "chat" = "chat",
+): Promise<void> {
   const current = await readSharing(core, "local", host.projectId);
   await core.scoped("projects:set-sharing", "local", {
     projectId: host.projectId,
@@ -463,7 +470,7 @@ async function shareViaCore(core: Core, host: Host, member: string, taskIds: str
     everyone: current.everyone,
     members: [
       ...current.members.filter((entry: Json) => entry.memberId !== member),
-      { memberId: member, level: "chat", chats: { all: false, main: [], tasks: taskIds } },
+      { memberId: member, level, chats: { all: false, main: [], tasks: taskIds } },
     ],
   });
 }
@@ -517,11 +524,40 @@ async function ownServerCase(browser: Browser, port: number, startCore: (name: s
     await shot(screen, "own-2-after-save");
     assert.equal(await errorToasts(screen), 0, "no error toast on the own server");
 
-    const afterSave = screen.sharingEvents.length;
-    await unshareViaCore(host.core, host);
-    await waitForEvent(screen, host.projectId, afterSave);
-    await sleep(800);
-    await shot(screen, "own-3-after-unshare");
+    const dialogSave = page.getByRole("alertdialog").getByRole("button", { name: text("project.sharing.save") });
+    const save = async () => {
+      const before = screen.sharingEvents.length;
+      await page
+        .getByRole("button", { name: text("project.sharing.save"), exact: true })
+        .last()
+        .click();
+      await sleep(600);
+      if (await dialogSave.isVisible()) {
+        await shot(screen, "own-4-confirm");
+        await dialogSave.click();
+      }
+      await waitForEvent(screen, host.projectId, before);
+      await page.getByText(text("project.sharing.saved")).waitFor({ timeout: WAIT_MS });
+    };
+    await page.getByLabel(`alice: ${text("project.sharing.level.view")}`).selectOption("chat");
+    await sleep(400);
+    await shot(screen, "own-3-change-level");
+    await save();
+    assert.equal((await readSharing(host.core, "local", host.projectId)).members[0].level, "chat");
+    await page.getByRole("button", { name: text("project.sharing.changeChats") }).click();
+    await page.getByText("closed chat", { exact: true }).click();
+    await shot(screen, "own-5-change-chats");
+    await page.getByRole("button", { name: text("project.sharing.pick.saveChats"), exact: true }).click();
+    await save();
+    const changed = (await readSharing(host.core, "local", host.projectId)).members[0].chats.tasks;
+    assert.deepEqual([...changed].sort(), [host.openTask, host.closedTask].sort(), "both chats are shared now");
+
+    await page.getByRole("button", { name: text("project.sharing.removeName", { name: "alice" }) }).click();
+    await sleep(400);
+    await shot(screen, "own-6-stop-sharing");
+    await page.getByRole("button", { name: text("project.sharing.remove.confirm"), exact: true }).click();
+    await save();
+    await shot(screen, "own-7-not-shared");
     assert.equal((await readSharing(host.core, "local", host.projectId)).members.length, 0);
     assert.deepEqual(screen.errors, [], "no script error in the page");
   } finally {
@@ -613,7 +649,23 @@ async function joinedCase(browser: Browser, port: number, startCore: (name: stri
       assert.ok(!titles.includes("closed chat"), "the closed chat does not reach the member");
     });
 
+    await check("the member opens the picked chat and reads it", async () => {
+      await screen.page.getByText("hello open").first().click();
+      await sleep(2500);
+      await shot(screen, "joined-4-picked-chat");
+      assert.equal(await errorToasts(screen), 0);
+    });
     let before = screen.sharingEvents.length;
+    await shareViaCore(host.core, host, host.alice.id, [host.openTask], "view");
+    await seen(before);
+    await check("with Can view the member has no box to write", async () => {
+      await screen.page
+        .getByText(text("project.sharing.viewOnly.note", { owner: text("project.sharing.ownerHost") }))
+        .first()
+        .waitFor({ timeout: WAIT_MS });
+      await shot(screen, "joined-5-view-only");
+    });
+    before = screen.sharingEvents.length;
     await everyoneViaCore(host.core, host, [host.openTask]);
     await seen(before);
     await check("with a share for everyone only, Leave does not show (canLeave false)", async () => {

@@ -1783,6 +1783,12 @@ the roles give. An owner and an admin always have everything.
   table is `crates/agent-host/src/tools/share.rs`; the blocks for providers are in
   `crates/agent-host/src/external_tools.rs`. A provider that cannot be limited call by call (ACP, Pi, Muse and custom
   agents) does not take a message from a limited member.
+- **Channels and group chats.** The host finds the person who asked for each work in a channel
+  (`crates/agent-host/src/channels/askers.rs`) and uses the same limits for it. A person who is limited on one agent
+  is limited in the turns of every agent that they ask, so a fully shared agent is not a way around a pick. Agents
+  of which the person reads only some chats take no request from them in a channel. A limited member does not write,
+  delete or test a routine of a channel, also not through an agent, because a routine runs with no person who asks.
+  The guests of one chat (`chat-guests-v1`) are not limited members: the switch "let guests ask the agents" of the chat decides for them.
 - **End of access.** When a share ends, a level drops below `chat`, a chat is unticked, a member leaves or an agent
   leaves the project, the host stops the running turns that this member started in the affected chats and removes
   their queued messages (`crates/agent-host/src/access_end.rs`).

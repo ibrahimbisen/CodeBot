@@ -71,6 +71,11 @@ fn task(id: &str, thread: &str, title: &str) -> Value {
     })
 }
 
+fn branched(mut task: Value) -> Value {
+    task["branch"] = json!({ "sourceTaskId": SECRET_TASK, "sourceTitle": format!("{} source title", canary()), "sourceMessageId": "m-source", "throughMessageId": "m-through" });
+    task
+}
+
 fn closed(mut task: Value) -> Value {
     task["state"] = json!("closed");
     task["outcome"] = json!("completed");
@@ -111,7 +116,7 @@ impl Chat {
             }),
             "agent:read-conversation-page" => json!({ "snapshot": { "agentId": AGENT, "threadId": MAIN_THREAD, "messages": [message("m-main", &secret("page"))] }, "hasOlder": false }),
             "agent:tasks:list" => {
-                let listed = [vec![task(OPEN_TASK, OPEN_THREAD, "Open chat"), task(SECRET_TASK, SECRET_THREAD, &secret("secret title"))], extra_tasks(3)].concat();
+                let listed = [vec![branched(task(OPEN_TASK, OPEN_THREAD, "Open chat")), task(SECRET_TASK, SECRET_THREAD, &secret("secret title"))], extra_tasks(3)].concat();
                 json!({
                 "agentId": AGENT, "limit": 4,
                 "tasks": listed
@@ -149,7 +154,7 @@ impl Chat {
             }),
             "agent:tasks:list-archived" if payload["before"].is_object() => json!({ "tasks": [], "hasMore": false }),
             "agent:tasks:list-archived" => {
-                let rows = [vec![closed(task(SECRET_TASK, SECRET_THREAD, &secret("archived title"))), closed(task(OPEN_TASK, OPEN_THREAD, "Archived open"))], extra_tasks(2).into_iter().map(closed).collect::<Vec<_>>()].concat();
+                let rows = [vec![closed(task(SECRET_TASK, SECRET_THREAD, &secret("archived title"))), closed(branched(task(OPEN_TASK, OPEN_THREAD, "Archived open")))], extra_tasks(2).into_iter().map(closed).collect::<Vec<_>>()].concat();
                 json!({
                 "tasks": rows,
                 "hasMore": true
@@ -625,6 +630,10 @@ async fn the_threads_of_the_agent_are_cut_to_the_picked_one() {
     assert_eq!(ids, [OPEN_TASK]);
     let (_, owner) = setup.post("olga", "/v1/agent-tasks/list", json!({ "agentId": AGENT })).await;
     assert!(leaks(&owner));
+    let (status, body) = setup.post("ben", "/v1/agent-threads/branches", json!({ "agentId": AGENT })).await;
+    assert_eq!((status, body.as_str()), (200, "{\"branches\":[]}\n"));
+    let (_, owner) = setup.post("olga", "/v1/agent-threads/branches", json!({ "agentId": AGENT })).await;
+    assert!(owner.contains(SECRET_TASK), "{owner}");
     let (status, body) = setup.post("ben", "/v1/agent-tasks/read", json!({ "agentId": AGENT, "taskId": OPEN_TASK })).await;
     assert_eq!(status, 200, "{body}");
     assert!(body.contains(open_word()), "the positive control: the picked thread opens");
@@ -635,6 +644,13 @@ async fn the_threads_of_the_agent_are_cut_to_the_picked_one() {
         assert_clean("ben", path, status, &answer);
     }
     assert_eq!(setup.chat.reached("agent:tasks:stop"), 0);
+    for path in ["/v1/channels/routines/create", "/v1/channels/routines/update", "/v1/channels/routines/delete", "/v1/channels/routines/test", "/v1/routines-once/create", "/v1/routines-once/update"] {
+        let body = json!({ "channelId": "c1", "routineId": "r1", "name": "x", "instructions": "x", "schedule": { "kind": "daily", "time": "09:00" } });
+        let (status, answer) = setup.post("ben", path, body.clone()).await;
+        assert!(status == 404 && answer.contains("This chat is not shared"), "{path}: {status} {answer}");
+        let (_, owner) = setup.post("olga", path, body).await;
+        assert!(!owner.contains("This chat is not shared"), "{path}: {owner}");
+    }
     // A missing task id is not a way past the check.
     let (status, _) = setup.post("ben", "/v1/agent-tasks/read", json!({ "agentId": AGENT })).await;
     assert_eq!(status, 404);
@@ -925,7 +941,7 @@ async fn the_events_of_a_closed_chat_never_reach_the_sharee() {
     let send = |event: Value| setup.api.agent_event(&event, None);
     // The agent roster and the thread list are told to the host first, as the agent service does.
     send(json!({ "type": "agents-changed", "agents": [agent()] }));
-    send(json!({ "type": "agent-tasks-changed", "snapshot": { "agentId": AGENT, "limit": 4, "tasks": [task(OPEN_TASK, OPEN_THREAD, "Open chat"), task(SECRET_TASK, SECRET_THREAD, &secret("title"))] } }));
+    send(json!({ "type": "agent-tasks-changed", "snapshot": { "agentId": AGENT, "limit": 4, "tasks": [branched(task(OPEN_TASK, OPEN_THREAD, "Open chat")), task(SECRET_TASK, SECRET_THREAD, &secret("title"))] } }));
     tokio::time::sleep(SETTLE).await;
     send(conversation_event(MAIN_THREAD, &secret("main")));
     send(json!({ "type": "agent-task-conversation", "taskId": SECRET_TASK, "snapshot": thread_snapshot(SECRET_TASK, SECRET_THREAD, &secret("thread")) }));
@@ -1147,7 +1163,7 @@ fn every_route_of_the_host_has_a_gate_decision() {
         routes.iter().filter(|(_, word)| *word == "rule" || *word == "project").map(|(path, _)| shape(path)).collect();
     let without_decision: Vec<&String> = rows.iter().filter(|row| !row_decisions.iter().any(|path| matches(path, row))).collect();
     assert!(without_decision.is_empty(), "rows with no decision `rule`: {without_decision:?}");
-    assert_eq!(file["routes"].as_array().map(Vec::len), Some(90));
+    assert_eq!(file["routes"].as_array().map(Vec::len), Some(91));
 }
 
 /// T-COMPLETE-E: every event type of the agent service is in exactly one list of the rule file, and every function of
@@ -1179,7 +1195,7 @@ fn every_event_type_and_every_send_function_has_a_gate_decision() {
     let names = |value: &Value| -> Vec<String> { value.as_array().expect("a list").iter().map(|item| item.as_str().unwrap_or_default().to_string()).collect() };
     let rows: Vec<String> = file["events"].as_array().expect("rows").iter().map(|row| row["type"].as_str().unwrap_or_default().to_string()).collect();
     let (quiet, dropped) = (names(&file["noAgentEvents"]), names(&file["droppedEvents"]));
-    assert_eq!((rows.len(), quiet.len(), dropped.len()), (30, 15, 16));
+    assert_eq!((rows.len(), quiet.len(), dropped.len()), (30, 17, 16));
     for kind in &types {
         let places = [&rows, &quiet, &dropped].iter().filter(|list| list.contains(kind)).count();
         assert_eq!(places, 1, "the event type {kind} is in {places} lists of the rule file");

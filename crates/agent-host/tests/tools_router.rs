@@ -1537,10 +1537,22 @@ mod sharing {
 
     #[test]
     fn the_channel_write_tools_are_closed_in_a_limited_turn_that_is_not_channel_work() {
-        for tool in ["send_to_channel", "create_channel", "update_channel", "messaging_post", "channel_create_routine", "channel_update_routine", "channel_delete_routine"] {
-            assert!(share::CLOSED_CHANNEL_WRITES.contains(&tool), "{tool}");
-        }
         closed_group("codebot", share::CLOSED_CHANNEL_WRITES);
+    }
+
+    #[test]
+    fn the_routines_of_a_channel_and_the_chat_apps_are_closed_for_a_limited_person_in_channel_work_too() {
+        for tool in ["send_to_channel", "create_channel", "update_channel", "messaging_post", "channel_create_routine", "channel_update_routine", "channel_delete_routine"] {
+            assert!(share::CLOSED_CHANNEL_ROUTINES_AND_APPS.contains(&tool), "{tool}");
+        }
+        closed_group("codebot", share::CLOSED_CHANNEL_ROUTINES_AND_APPS);
+        for tool in share::CLOSED_CHANNEL_ROUTINES_AND_APPS {
+            for (who, closed) in [(BEN, true), (OWNER, false), (ADMIN, false)] {
+                let env = ShareEnv::new();
+                env.user_turn("turn", "m1", who);
+                assert_eq!(refused(&env, CHANNEL_THREAD, "codebot", tool), closed, "{tool} in channel work for {who}");
+            }
+        }
     }
 
     #[test]

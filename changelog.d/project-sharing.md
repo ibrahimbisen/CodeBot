@@ -12,6 +12,8 @@
 
 ### Security
 
+- A person who reads only some chats cannot use the owner's signed-in browser or connected tools, also not when they
+  ask an agent in a channel or a group chat. This person cannot make or change the routines of a channel.
 - A chat pick does not hide the memories of the agent, the files in its folders, the session files of the provider,
   and, unless the folder lock is Strict, the rest of the computer. Cost is not limited for each member.
 - A damaged or missing share file gives no access through a share.

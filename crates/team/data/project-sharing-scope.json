@@ -40,6 +40,7 @@
     { "method": "GET", "path": "/v1/agents/conversation-reads", "rule": "list", "filter": "conversationReads" },
     { "method": "POST", "path": "/v1/agent-tasks/list", "rule": "list", "filter": "tasksSnapshot" },
     { "method": "POST", "path": "/v1/agent-threads/reads", "rule": "list", "filter": "threadReads" },
+    { "method": "POST", "path": "/v1/agent-threads/branches", "rule": "list", "filter": "threadBranches" },
     { "method": "POST", "path": "/v1/agent-threads/list-archived", "rule": "list", "filter": "archivedThreads" },
     { "method": "POST", "path": "/v1/agent-thread-queue/list", "rule": "list", "filter": "threadQueue" },
     { "method": "POST", "path": "/v1/agent-thread-requests/list", "rule": "list", "filter": "threadRequests" },
@@ -191,7 +192,9 @@
     "channel-memories-changed",
     "channel-routines-changed",
     "agent-access-changed",
-    "leftover-reminder"
+    "leftover-reminder",
+    "channel-people-changed",
+    "channel-typing"
   ],
   "droppedEvents": [
     "message-pins-changed",

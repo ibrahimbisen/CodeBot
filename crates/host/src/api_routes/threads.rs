@@ -97,6 +97,10 @@ const READ_ONLY: &[&str] = &[
     "/v1/agent-threads/branches",
     "/v1/agent-threads/list-archived",
     "/v1/agent-threads/read-older",
+    "/v1/agent-threads/reads",
+    "/v1/agent-threads/read",
+    "/v1/agent-thread-queue/list",
+    "/v1/agent-thread-requests/list",
 ];
 
 fn http(failure: ServiceFailure) -> HttpError {

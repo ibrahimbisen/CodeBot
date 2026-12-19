@@ -25,6 +25,7 @@ import {
   type ProjectSummary,
   type ProjectsChangedEvent,
   type SearchProjectChatsInput,
+  type ServerSummary,
   type SetProjectAgentWorkspaceInput,
   type SetProjectChatArchivedInput,
   type SetProjectChatPinnedInput,
@@ -141,7 +142,29 @@ function ipcProjectsPort(serverId: string): EngineProjectsPort {
   };
 }
 
+async function serverConnected(serverId: string): Promise<void> {
+  if (serverId === "local") return;
+  const servers = window.codebot.servers;
+  const waiting = (list: readonly ServerSummary[]) => {
+    const server = list.find((entry) => entry.id === serverId);
+    return server?.kind === "remote" && !server.compatibility && server.state !== "online";
+  };
+  let stop: (() => void) | undefined;
+  const connected = new Promise<void>((done) => {
+    stop = servers.onEvent((list) => {
+      if (!waiting(list)) done();
+    });
+  });
+  try {
+    if (waiting(await servers.list())) await connected;
+  } catch {
+  } finally {
+    stop?.();
+  }
+}
+
 async function engineServesProjects(serverId: string): Promise<boolean> {
+  await serverConnected(serverId);
   const unserved = [sourceText("error.project.serverTooOld")];
   try {
     await window.codebot.projects.get(PROBE_PROJECT_ID, serverId);

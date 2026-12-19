@@ -1,11 +1,13 @@
-import { Button, Lock, MessageCirclePlus } from "@codebot/ui";
+import { Button, Lock, MessageCircle, MessageCirclePlus } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
-import { Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { AgentProjectScope } from "./project-scope";
 
 export function ClosedMainChat(props: {
   agentName: string;
   scope: AgentProjectScope;
+  chats?: readonly { id: string; title: string }[];
+  onOpenChat?: ((taskId: string) => void) | undefined;
   onNewChat: (() => void) | undefined;
 }) {
   const { t } = useText();
@@ -24,6 +26,20 @@ export function ClosedMainChat(props: {
         {t("project.sharing.closedMain.title", { agent: props.agentName })}
       </h2>
       <p class="project-closed-main-body">{body()}</p>
+      <Show when={props.onOpenChat !== undefined && (props.chats?.length ?? 0) > 0}>
+        <ul class="project-closed-main-chats" aria-label={t("project.sharing.closedMain.row")}>
+          <For each={props.chats}>
+            {(chat) => (
+              <li>
+                <Button type="button" variant="ghost" onClick={() => props.onOpenChat?.(chat.id)}>
+                  <MessageCircle aria-hidden="true" />
+                  <span class="project-closed-main-chat">{chat.title}</span>
+                </Button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
       <Show when={canStart() ? props.onNewChat : undefined}>
         {(start) => (
           <Button type="button" variant="secondary" onClick={() => start()()}>

@@ -478,6 +478,14 @@ fn closed_for_limited(path: &str) -> bool {
     CLOSED_FOR_LIMITED.iter().any(|prefix| path.starts_with(prefix))
 }
 
+fn writes_channel_routine(path: &str, body: &Value) -> bool {
+    match path {
+        "/v1/channels/routines/create" | "/v1/channels/routines/update" | "/v1/channels/routines/delete" | "/v1/channels/routines/test" => true,
+        "/v1/routines-once/create" | "/v1/routines-once/update" => body.get("channelId").is_some_and(|id| !id.is_null()),
+        _ => false,
+    }
+}
+
 fn closed() -> HttpError {
     HttpError::new(404, text("error.project.chatNotShared"))
 }
@@ -569,6 +577,9 @@ pub async fn check(request: &RouteRequest<'_>, view: &AgentView, routes: &RouteS
     }
     let row = rules().route(request.method, request.path).filter(|_| view.sharing_capability);
     let body = body_of(request).map_err(|_| closed())?;
+    if writes_channel_routine(request.path, &body) {
+        return Err(closed());
+    }
     if closed_for_limited(request.path) && rules().route(request.method, request.path).is_none() {
         // Judged by the agent that the route names. A route that names none, or a scoped one, is closed; an agent that the
         // member has in full is not touched by the picks on another agent.
@@ -760,6 +771,15 @@ fn summaries(value: &mut Value, ctx: &Ctx<'_>) {
 fn tasks_snapshot(snapshot: &mut Value, ctx: &Ctx<'_>) {
     let Some(agent) = snapshot["agentId"].as_str().map(str::to_string).or_else(|| ctx.named.map(str::to_string)) else { return };
     retain(snapshot, "tasks", |task| task["id"].as_str().is_some_and(|id| ctx.reads_task(&agent, Some(id))));
+    cut_branches(snapshot, &agent, ctx);
+}
+
+fn cut_branches(value: &mut Value, agent: &str, ctx: &Ctx<'_>) {
+    for task in value.get_mut("tasks").and_then(Value::as_array_mut).into_iter().flatten() {
+        if task["branch"].is_object() && !ctx.reads_task(agent, task["branch"]["sourceTaskId"].as_str()) {
+            task["branch"] = Value::Null;
+        }
+    }
 }
 
 fn runtime_snapshot(snapshot: &mut Value, ctx: &Ctx<'_>) {
@@ -899,6 +919,14 @@ pub fn apply_filter(name: &str, mut value: Value, ctx: &Ctx<'_>) -> Value {
         "archivedThreads" => {
             let agent = ctx.named.unwrap_or_default().to_string();
             retain(&mut value, "tasks", |task| task["id"].as_str().is_some_and(|task| ctx.reads_task(&agent, Some(task))));
+            cut_branches(&mut value, &agent, ctx);
+        }
+        "threadBranches" => {
+            let agent = ctx.named.unwrap_or_default().to_string();
+            retain(&mut value, "branches", |branch| {
+                branch["taskId"].as_str().is_some_and(|task| ctx.reads_task(&agent, Some(task)))
+                    && ctx.reads_task(&agent, branch["sourceTaskId"].as_str())
+            });
         }
         "threadQueue" | "threadRequests" => threads_of(&mut value, ctx),
         "prompts" => retain(&mut value, "prompts", |prompt| {

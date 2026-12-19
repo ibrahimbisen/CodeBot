@@ -58,6 +58,7 @@ pub const TABLE: &[Group] = &[
     group("codebot", CLOSED_SETTINGS, Decision::Closed),
     group("codebot", CLOSED_DEV_SERVERS, Decision::Closed),
     group("codebot", CLOSED_SCREEN, Decision::Closed),
+    group("codebot", CLOSED_CHANNEL_ROUTINES_AND_APPS, Decision::Closed),
     group("codebot", CLOSED_CHANNEL_WRITES, Decision::ClosedOutsideChannels),
     group("codebot_browser", BROWSER_SIGN_INS, Decision::Closed),
     group("codebot_browser", BROWSER_PAGES, Decision::Closed),
@@ -243,11 +244,22 @@ pub const CLOSED_SCREEN: &[&str] = &[
     "list_capture_sources",
 ];
 
-/// Channel and chat-app reads of history and all channel writes. Open only in channel work.
-pub const CLOSED_CHANNEL_WRITES: &[&str] = &[
-    "channel_history",
+pub const CLOSED_CHANNEL_ROUTINES_AND_APPS: &[&str] = &[
     "messaging_history",
     "messaging_list_places",
+    "channel_create_routine",
+    "channel_update_routine",
+    "channel_delete_routine",
+    "send_to_channel",
+    "create_channel",
+    "update_channel",
+    "messaging_remember",
+    "messaging_forget_memory",
+    "messaging_post",
+];
+
+pub const CLOSED_CHANNEL_WRITES: &[&str] = &[
+    "channel_history",
     "channel_assign",
     "channel_transfer",
     "channel_result",
@@ -258,15 +270,6 @@ pub const CLOSED_CHANNEL_WRITES: &[&str] = &[
     "channel_add_member",
     "channel_remove_member",
     "channel_set_instructions",
-    "channel_create_routine",
-    "channel_update_routine",
-    "channel_delete_routine",
-    "send_to_channel",
-    "create_channel",
-    "update_channel",
-    "messaging_remember",
-    "messaging_forget_memory",
-    "messaging_post",
 ];
 
 /// The saved sign-ins and cards of the owner.

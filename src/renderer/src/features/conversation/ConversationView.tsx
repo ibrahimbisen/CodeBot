@@ -159,11 +159,15 @@ export function ConversationView(props: ConversationProps) {
           }
         >
           {(scope) => (
-            <ClosedMainChat
-              agentName={props.agent?.name ?? ""}
-              scope={scope()}
-              onNewChat={props.threads ? startNewThread : undefined}
-            />
+            <Show when={!sideThreadOpen()}>
+              <ClosedMainChat
+                agentName={props.agent?.name ?? ""}
+                scope={scope()}
+                chats={props.threads?.tasks.filter((task) => task.state !== "closed")}
+                onOpenChat={props.threads?.header.onOpen}
+                onNewChat={props.threads ? startNewThread : undefined}
+              />
+            </Show>
           )}
         </Show>
         <ConversationTerminal />

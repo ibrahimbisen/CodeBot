@@ -2077,6 +2077,31 @@
   line-height: var(--codebot-leading-md);
 }
 
+.project-closed-main-chats {
+  display: flex;
+  width: 100%;
+  max-width: 420px;
+  min-height: 0;
+  max-height: 40%;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.project-closed-main-chats button {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.project-closed-main-chat {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .project-view-only-note {
   overflow-wrap: anywhere;
 }
