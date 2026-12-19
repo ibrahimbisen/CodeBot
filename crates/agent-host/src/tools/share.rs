@@ -374,17 +374,7 @@ pub fn audience(env: &dyn ToolEnv, agent_id: &str, thread_id: &str, turn_id: &st
             }
         }
     }
-    add_all(&mut ids, turn::member_requesters_in(env, agent_id, turn_id)?);
-    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
-        if context.pointer("/delivery/sender/kind").and_then(Value::as_str) != Some("agent") {
-            continue;
-        }
-        let message_id = context.pointer("/delivery/messageId").and_then(Value::as_str).unwrap_or_default();
-        match env.audience_ids(message_id)? {
-            Some(carried) => add_all(&mut ids, carried),
-            None => add_all(&mut ids, env.sharing_limited_members(agent_id)?),
-        }
-    }
+    add_all(&mut ids, askers(env, agent_id, turn_id)?);
     Ok(ids)
 }
 
@@ -396,6 +386,8 @@ pub fn askers(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<Strin
     add_all(&mut ids, turn::member_requesters_in(env, agent_id, turn_id)?);
     for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
         if context.pointer("/delivery/sender/kind").and_then(Value::as_str) != Some("agent") {
+            let delivery_id = context.pointer("/delivery/id").and_then(Value::as_str).unwrap_or_default();
+            add_all(&mut ids, env.channel_limited_askers(agent_id, delivery_id)?);
             continue;
         }
         let message_id = context.pointer("/delivery/messageId").and_then(Value::as_str).unwrap_or_default();

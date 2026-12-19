@@ -148,6 +148,7 @@ pub struct ProjectSharing {
     listeners: Mutex<Vec<Listener>>,
     issued: std::sync::atomic::AtomicU64,
     index_ready: tokio::sync::Notify,
+    were_limited: Mutex<HashSet<String>>,
     /// How long a request waits for the first project list, in milliseconds.
     index_wait_ms: std::sync::atomic::AtomicU64,
 }
@@ -187,7 +188,7 @@ impl ProjectSharing {
         team: SharedTeamStore,
         backend: Arc<dyn ProjectSharingBackend>,
     ) -> Arc<Self> {
-        let this = Arc::new(Self { store, access, audit, team, backend, cache: RwLock::default(), listeners: Mutex::default(), issued: Default::default(), index_ready: Default::default(), index_wait_ms: std::sync::atomic::AtomicU64::new(3_000) });
+        let this = Arc::new(Self { store, access, audit, team, backend, cache: RwLock::default(), listeners: Mutex::default(), issued: Default::default(), index_ready: Default::default(), were_limited: Mutex::default(), index_wait_ms: std::sync::atomic::AtomicU64::new(3_000) });
         let weak = Arc::downgrade(&this);
         this.store.subscribe(Box::new(move |_, project_id| {
             if let (Some(this), Some(project_id)) = (weak.upgrade(), project_id) {
@@ -406,6 +407,22 @@ impl ProjectSharing {
             Some(_) => true,
             None => member_id == "local" || member_id.starts_with("local-user:"),
         }
+    }
+
+    pub fn limited_person(&self, member_id: &str, agent_id: &str) -> bool {
+        let Some(member) = self.team.lock().member(member_id).filter(|member| !member.disabled) else { return true };
+        if member.role != TeamRole::Member {
+            return false;
+        }
+        let picks = self.state().is_none_or(|state| {
+            state.projects.iter().any(|(_, record)| deciding_entry(Some(record), member_id).is_some_and(|entry| !entry.chats.all))
+        });
+        let mut were_limited = self.were_limited.lock().unwrap_or_else(PoisonError::into_inner);
+        if picks {
+            were_limited.insert(member_id.to_owned());
+            return true;
+        }
+        were_limited.contains(member_id) && !self.scope_of(&Actor::of(&member), agent_id, true).can_read(&Chat::Main)
     }
 
     /// `addStarted(agentId, memberIds, taskId)`: only members whose scope on the agent is `scoped` get the record.

@@ -396,6 +396,9 @@ pub trait ToolEnv {
     fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) -> Res<()> {
         Ok(())
     }
+    fn channel_limited_askers(&self, agent_id: &str, delivery_id: &str) -> Res<Vec<String>> {
+        Ok(Vec::new())
+    }
     /// The carried audience of an agent message (`None`: no record, as after a restart).
     fn audience_ids(&self, message_id: &str) -> Res<Option<Vec<String>>> {
         Ok(None)

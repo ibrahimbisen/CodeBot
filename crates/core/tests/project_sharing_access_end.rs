@@ -316,6 +316,7 @@ use tokio::net::TcpStream;
 
 const PASSWORD: &str = "correct horse battery";
 const AGENT: &str = "agent-1";
+const OTHER: &str = "agent-2";
 const PEOPLE: [&str; 4] = ["olga", "dana", "ben", "cat"];
 
 type Team = (String, HashMap<&'static str, String>, HashMap<&'static str, String>);
@@ -399,6 +400,9 @@ impl codebot_app_services::host::HostService for Adapter {
     fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
         self.0.sharing_limited_members(agent_id)
     }
+    fn sharing_limited_person(&self, person_id: &str, agent_id: &str) -> bool {
+        self.0.sharing_limited_person(person_id, agent_id)
+    }
     fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) {
         self.0.sharing_add_started(agent_id, member_ids, task_id);
     }
@@ -463,7 +467,7 @@ async fn world_with(indexed: bool, open: bool) -> World {
     store.initialize().expect("initialize");
     if open {
         let server = store.identity().expect("an identity").server_id;
-        let file = json!({ "version": 1, "servers": { server: { "revision": 1, "everyone": { AGENT: "chat" }, "roles": [] } } });
+        let file = json!({ "version": 1, "servers": { server: { "revision": 1, "everyone": { AGENT: "chat", OTHER: "chat" }, "roles": [] } } });
         std::fs::write(folder.path().join("codebot-agent-access-v1.json"), file.to_string()).expect("write the access file");
     }
     let store = SharedTeamStore::new(store);
@@ -1036,4 +1040,129 @@ async fn a_codex_thread_that_started_before_the_share_starts_again_with_the_apps
     let turns = lock(&world.factory.turn_starts).clone();
     assert!(turns[turns.len() - 1].to_string().contains("purple-elephant"), "the chat is kept when the share ends");
     world.api.stop().await.expect("stop");
+}
+
+mod through_a_channel {
+    use super::*;
+    use codebot_agent_host::channels::apply::{apply, parse_command};
+
+    async fn in_channel(world: &World, people: bool, members: &[&str]) {
+        start_agent(&world.host).await;
+        let input = codebot_agent_host::delivery::SendMessageInput::from_value(&json!({ "agentId": OTHER, "text": "hello" }));
+        world
+            .host
+            .run(move |host| async move { codebot_agent_host::delivery::send_message(&host, input, None, None, false).await })
+            .await
+            .expect("the agent thread runs")
+            .expect("the message is accepted");
+        wait_for("the first turns end", || open_rows(&world.host).is_empty()).await;
+        let members: Vec<Value> = members.iter().map(|id| json!({ "agentId": id, "responsibilities": "" })).collect();
+        let mut draft = json!({ "name": "Team", "title": "", "instructions": "", "members": members, "leadAgentId": OTHER });
+        if people {
+            draft["people"] = ["olga", "ben"].iter().map(|who| json!({ "memberId": world.ids[who], "since": "start" })).collect();
+        }
+        let command = parse_command(&json!({ "type": "save", "operationId": "s1", "channelId": "c1", "draft": draft })).expect("a save");
+        let actor = json!({ "kind": "member", "id": world.ids["olga"], "name": "Olga" });
+        world.host.run(move |host| async move { apply(&host, command, actor, Vec::new()).await }).await.expect("the agent thread runs").expect("the channel is saved");
+    }
+
+    async fn ask(world: &World, who: &str, operation: &str, recipient: Value) -> (u16, String) {
+        let body = json!({ "type": "send", "operationId": operation, "channelId": "c1", "text": "please hang", "recipientAgentId": recipient, "replyToMessageId": null, "attachmentDraftIds": [] });
+        world.http(who, "POST", "/v1/channels/commands", Some(body)).await
+    }
+
+    fn channel_rows(world: &World) -> Vec<codebot_agent_host::mailbox::queries::EndDelivery> {
+        world.host.mailbox().with(|mailbox| mailbox.channel_deliveries())
+    }
+
+    async fn running(world: &World, before: usize) -> (String, String) {
+        wait_for("the channel turn runs", || {
+            lock(&world.factory.turn_ids).len() > before && channel_rows(world).iter().any(|row| row.turn_id.is_some())
+        })
+        .await;
+        let (thread, turn) = lock(&world.factory.turn_ids).last().cloned().expect("a turn");
+        (thread.as_str().unwrap_or_default().to_string(), turn)
+    }
+
+    async fn connect(world: &World) {
+        let config = json!({
+            "id": "", "name": "s1", "transport": "stdio", "enabled": true, "command": "c", "args": [], "env": [],
+            "envPassthrough": [], "workingDirectory": "", "url": "", "headers": [],
+        });
+        world
+            .host
+            .run(move |host| async move { codebot_agent_host::service_parts::mcp::save_mcp_server(&host, &json!({ "config": config })).await })
+            .await
+            .expect("the agent thread runs")
+            .expect("the server is saved");
+        codebot_agent_host::service_parts::mcp::set_agent_access(&world.host, Arc::new(|_, _| true));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_turn_that_a_limited_person_asks_for_in_a_channel_is_closed_for_the_tools_of_the_owner() {
+        for people in [false, true] {
+            let world = world_with(true, true).await;
+            in_channel(&world, people, &[OTHER]).await;
+            let one = world.thread("one").await;
+            world.share(&[("ben", "chat", picked(&[&one]))]).await;
+            let gate = lock(&world.factory.gate).clone().expect("the provider got a gate");
+            let before = lock(&world.factory.turn_ids).len();
+            let (status, body) = ask(&world, "ben", "m1", json!(OTHER)).await;
+            assert_eq!(status, 200, "{body}");
+            let (thread, turn) = running(&world, before).await;
+            assert!(gate.refusal(&thread, &turn).is_some(), "people {people}: the turn of Ben in the channel reaches the connected tools");
+            world.api.stop().await.expect("stop");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_owner_keeps_the_tools_in_a_channel_with_a_limited_person() {
+        let world = world_with(true, true).await;
+        in_channel(&world, true, &[OTHER]).await;
+        let one = world.thread("one").await;
+        world.share(&[("ben", "chat", picked(&[&one]))]).await;
+        let gate = lock(&world.factory.gate).clone().expect("the provider got a gate");
+        let before = lock(&world.factory.turn_ids).len();
+        let (status, body) = ask(&world, "olga", "m1", json!(OTHER)).await;
+        assert_eq!(status, 200, "{body}");
+        let (thread, turn) = running(&world, before).await;
+        assert_eq!(gate.refusal(&thread, &turn), None);
+        world.api.stop().await.expect("stop");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_channel_turn_of_a_limited_person_does_not_start_and_does_not_go_on_with_connected_tools() {
+        let world = world_with(true, true).await;
+        in_channel(&world, true, &[OTHER]).await;
+        let one = world.thread("one").await;
+        world.share(&[("ben", "chat", picked(&[&one]))]).await;
+        let before = lock(&world.factory.turn_ids).len();
+        assert_eq!(ask(&world, "ben", "m1", json!(OTHER)).await.0, 200);
+        running(&world, before).await;
+        let stops = world.stops();
+        connect(&world).await;
+        wait_for("the running channel turn stops", || world.stops() > stops && channel_rows(&world).is_empty()).await;
+        let turns = lock(&world.factory.turn_ids).len();
+        let _ = ask(&world, "ben", "m2", json!(OTHER)).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(lock(&world.factory.turn_ids).len(), turns, "a new turn of Ben started with the connected tools");
+        assert_eq!(ask(&world, "olga", "m3", json!(OTHER)).await.0, 200);
+        wait_for("the owner's turn runs", || lock(&world.factory.turn_ids).len() > turns).await;
+        world.api.stop().await.expect("stop");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_limited_person_does_not_ask_an_agent_of_which_they_read_only_some_chats() {
+        for people in [false, true] {
+            let world = world_with(true, true).await;
+            in_channel(&world, people, &[AGENT, OTHER]).await;
+            let one = world.thread("one").await;
+            world.share(&[("ben", "chat", picked(&[&one]))]).await;
+            let before = lock(&world.factory.turn_ids).len();
+            let (status, body) = ask(&world, "ben", "m1", json!(AGENT)).await;
+            assert!(status >= 400 && !body.contains("Channel not found"), "people {people}: {status} {body}");
+            assert_eq!(lock(&world.factory.turn_ids).len(), before);
+            world.api.stop().await.expect("stop");
+        }
+    }
 }

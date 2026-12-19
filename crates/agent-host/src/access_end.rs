@@ -9,6 +9,7 @@
 use crate::host::AgentHost;
 use crate::mailbox::queries::EndDelivery;
 use codebot_app_services::host::{HostService, SharedChat};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -84,6 +85,12 @@ async fn stop_turn(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str, task_id
     stopped.is_ok()
 }
 
+async fn stop_channel_turn(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> bool {
+    let snapshot = host.conversation().with(host, |runtime| runtime.snapshot_with_turn(agent_id, turn_id));
+    let thread = snapshot.ok().flatten().and_then(|snapshot| snapshot.get("threadId").and_then(Value::as_str).map(str::to_string));
+    crate::delivery::interrupt_execution(host, agent_id, turn_id, thread.as_deref()).await.is_ok()
+}
+
 /// One sweep. It never fails: a stop or a removal that fails is counted and logged with no name and no text.
 pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
     crate::startup::ready(host).await;
@@ -124,18 +131,23 @@ pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
             entry.0 &= ended(service.as_ref(), row);
             entry.1 |= tools.contains(&row.id);
         }
+        let channels = crate::external_tools::channel_work(host);
         let mut stops = Vec::new();
         for ((agent_id, turn_id), (all_ended, with_tools, task_id)) in turns {
-            if !(all_ended || with_tools) || !tried.insert(format!("stop:{agent_id}:{turn_id}")) || !first_ask(host, agent_id, turn_id) {
-                continue;
+            if all_ended || with_tools {
+                stops.push((agent_id, turn_id, task_id, false));
             }
-            acted = true;
-            stops.push(async move {
-                // One stop that fails or is slow must not delay the others.
-                let done = tokio::time::timeout(STOP_LIMIT, stop_turn(host, agent_id, turn_id, task_id)).await.unwrap_or(false);
-                (agent_id, turn_id, done)
-            });
         }
+        stops.extend(channels.iter().filter_map(|row| Some((row.agent_id.as_str(), row.turn_id.as_deref()?, None, true))));
+        stops.retain(|(agent_id, turn_id, ..)| tried.insert(format!("stop:{agent_id}:{turn_id}")) && first_ask(host, agent_id, turn_id));
+        acted |= !stops.is_empty();
+        // One stop that fails or is slow must not delay the others.
+        let stops = stops.into_iter().map(|(agent_id, turn_id, task_id, channel)| async move {
+            let stop = async {
+                if channel { stop_channel_turn(host, agent_id, turn_id).await } else { stop_turn(host, agent_id, turn_id, task_id).await }
+            };
+            (agent_id, turn_id, tokio::time::timeout(STOP_LIMIT, stop).await.unwrap_or(false))
+        });
         for (agent_id, turn_id, done) in futures_util::future::join_all(stops).await {
             if done {
                 total.stopped += 1;

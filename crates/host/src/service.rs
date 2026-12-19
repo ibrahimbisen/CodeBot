@@ -1993,6 +1993,12 @@ impl HostService {
         }
     }
 
+    pub fn sharing_limited_person(&self, person_id: &str, agent_id: &str) -> bool {
+        self.configured()
+            && self.channel_person_is_remote(person_id)
+            && self.ports.api.project_sharing().is_some_and(|sharing| sharing.limited_person(person_id, agent_id))
+    }
+
     /// `addStarted(agentId, memberIds, taskId)`.
     pub fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) {
         if let Some(sharing) = self.ports.api.project_sharing() {

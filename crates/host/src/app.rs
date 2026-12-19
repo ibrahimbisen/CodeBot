@@ -521,6 +521,10 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.sharing_limited_members(agent_id)
     }
 
+    fn sharing_limited_person(&self, person_id: &str, agent_id: &str) -> bool {
+        !self.guests.has_guest(person_id) && self.service.sharing_limited_person(person_id, agent_id)
+    }
+
     fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) {
         self.service.sharing_add_started(agent_id, member_ids, task_id);
     }

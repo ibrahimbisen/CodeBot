@@ -2,6 +2,7 @@
 //! own process, and gives the host no per-call refusal, takes no work from a limited person while such tools exist.
 //! Claude and Antigravity ask the host for each call, so they are not in this rule.
 use crate::host::AgentHost;
+use crate::mailbox::queries::EndDelivery;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -36,10 +37,7 @@ pub fn any_limited(host: &Arc<AgentHost>, agent_id: &str, people: &[String]) -> 
         return false;
     }
     let env = crate::tools::host_env::HostEnv::detached(host);
-    match crate::tools::share::limited_ids(&env, agent_id, people) {
-        Ok(limited) => !limited.is_empty(),
-        Err(_) => true,
-    }
+    crate::tools::share::limited_turn(&env, agent_id, people).unwrap_or(true)
 }
 
 /// The agent's provider.
@@ -71,5 +69,17 @@ pub fn start_block(host: &Arc<AgentHost>, agent_id: &str) -> Option<String> {
         .filter(|row| row.agent_id == agent_id && !row.queued && row.turn_id.is_none())
         .flat_map(|row| row.people.iter().cloned())
         .collect();
-    refuses(host, agent_id, &people).then(text)
+    let channel = channel_work(host).iter().any(|row| row.agent_id == agent_id && row.turn_id.is_none());
+    (channel || refuses(host, agent_id, &people)).then(text)
+}
+
+pub fn channel_work(host: &Arc<AgentHost>) -> Vec<EndDelivery> {
+    let rows = host.mailbox().with(|mailbox| mailbox.channel_deliveries());
+    rows.into_iter()
+        .filter(|row| {
+            let provider = provider_of(host, &row.agent_id);
+            let limited = || crate::channels::askers::limited_askers(host, &row.agent_id, &row.id).map_or(true, |people| !people.is_empty());
+            !asks_per_call(&provider) && limited() && present(host, &row.agent_id, &provider)
+        })
+        .collect()
 }

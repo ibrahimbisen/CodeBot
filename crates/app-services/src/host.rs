@@ -110,6 +110,10 @@ pub trait HostService: Send + Sync {
         Vec::new()
     }
 
+    fn sharing_limited_person(&self, person_id: &str, agent_id: &str) -> bool {
+        false
+    }
+
     /// `addStarted(agentId, memberIds, taskId)`: records a chat that these members started. It changes no entry.
     fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) {}
 

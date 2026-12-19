@@ -1904,6 +1904,24 @@ impl MailboxStore {
         rows
     }
 
+    pub fn channel_deliveries(&self) -> Vec<EndDelivery> {
+        let msgs = self.msgs();
+        self.state
+            .deliveries
+            .iter()
+            .filter(|delivery| matches!(status(delivery), "starting" | "running"))
+            .filter(|delivery| self.message_of(delivery, Some(&msgs)).is_some_and(|message| truthy(message, "channelId")))
+            .map(|delivery| EndDelivery {
+                id: s(delivery, "id").to_string(),
+                agent_id: s(delivery, "recipientAgentId").to_string(),
+                queued: false,
+                turn_id: str_of(delivery, "turnId").filter(|turn| !turn.is_empty()).map(str::to_string),
+                task_id: None,
+                people: Vec::new(),
+            })
+            .collect()
+    }
+
     /// `hasQueuedDelivery(agentId)`.
     pub fn has_queued_delivery(&self, agent_id: &str) -> bool {
         self.state.deliveries.iter().any(|d| s(d, "recipientAgentId") == agent_id && status(d) == "queued")
