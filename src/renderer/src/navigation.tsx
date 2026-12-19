@@ -256,7 +256,11 @@ const Navigation = createSimpleContext({
       else if (chatUnderPage()) windowPage.showAgents();
       else goInHistory(-1);
     };
-    const goForward = () => goInHistory(1);
+    const goForward = () => {
+      const pageForward = windowPage.pageForward();
+      if (pageForward) pageForward.back();
+      else goInHistory(1);
+    };
 
     const handledElsewhere = (event: Event): boolean =>
       event.defaultPrevented ||
@@ -300,6 +304,7 @@ const Navigation = createSimpleContext({
         previous: history.previous,
         next: history.next,
         pageBack: windowPage.pageBack,
+        pageForward: windowPage.pageForward,
         chatUnderPage,
         goBack,
         goForward,

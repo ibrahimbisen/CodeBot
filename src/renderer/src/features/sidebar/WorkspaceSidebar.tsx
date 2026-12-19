@@ -141,6 +141,11 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     if (pageBack) return { name: pageBack.name };
     return chatName(chatHistory.chatUnderPage() ?? chatHistory.previous());
   };
+  const forwardTarget = (): { name: string } | null => {
+    const pageForward = chatHistory.pageForward();
+    if (pageForward) return { name: pageForward.name };
+    return chatName(chatHistory.next());
+  };
   const chatName = (entry: ChatHistoryEntry | undefined): { name: string } | null => {
     if (!entry) return null;
     if (entry.kind === "agent") return { name: agentList().find((agent) => agent.id === entry.id)?.name ?? "" };
@@ -572,7 +577,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         }}
         chatHistory={{
           back: backTarget(),
-          forward: chatName(chatHistory.next()),
+          forward: forwardTarget(),
           keys: chatHistoryKeys(t),
           onBack: chatHistory.goBack,
           onForward: chatHistory.goForward,
