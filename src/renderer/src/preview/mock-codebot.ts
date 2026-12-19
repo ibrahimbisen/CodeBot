@@ -261,6 +261,7 @@ import {
   type MockChannelSeed,
   type MockGroupChatEvent,
 } from "./mock-channels";
+import { createMockChatInvitations } from "./mock-chat-invitations";
 import { createMockClaudeSettings } from "./mock-claude-settings";
 import { createMockCloudSync } from "./mock-cloud-sync";
 import { type MockCrmSeed, mockCrm } from "./mock-crm";
@@ -4164,6 +4165,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     velm: createMockVelm(),
     terminal: createMockTerminal(),
     ...createMockMemoryUsage(),
+    ...createMockChatInvitations(),
     ...createMockDevServers(),
     ...createMockClaudeSettings(),
   };
