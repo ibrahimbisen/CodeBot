@@ -157,16 +157,16 @@ fi
 # ---- input checks ---------------------------------------------------------------------------------------------
 case "$OBC" in "$HOME"/*) ;; *) die "OBC must be under \$HOME." ;; esac
 command -v gh >/dev/null || die "gh is not installed."
-# The next version: major.minor of package.json and one more than the highest build number of any release, draft or tag.
+# The next version: major.minor of package.json and one more than the highest build number of that major.minor in any
+# release, draft or tag. A new major.minor starts at build 1.
 next_version() { # <commit>
   local base highest releases tags
   base="$(git -C "$REPO_ROOT" show "$1:package.json" | jq -r .version | cut -d. -f1,2)"
   releases="$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" --jq '.[].tag_name')" || return 1
   tags="$(git -C "$REPO_ROOT" ls-remote --tags "$REMOTE" | sed 's|.*refs/tags/||')" || return 1
   highest="$(printf '%s\n' "$releases" "$tags" \
-    | sed -nE 's/^v[0-9]+\.[0-9]+\.([0-9]+)$/\1/p' | sort -n | tail -n 1)"
-  [ -n "$highest" ] || return 1
-  echo "$base.$((highest + 1))"
+    | sed -nE "s/^v${base//./\\.}\.([0-9]+)\$/\1/p" | sort -n | tail -n 1)"
+  echo "$base.$((${highest:-0} + 1))"
 }
 if [ "$mode" = publish ] && [ -z "$tag" ]; then
   new_release=1
