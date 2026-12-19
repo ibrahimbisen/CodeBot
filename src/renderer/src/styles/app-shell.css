@@ -2616,10 +2616,6 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   opacity: 0.7;
 }
 
-.agent-row-preview {
-  display: none;
-}
-
 .sidebar[data-row-size="small"] .agent-row:not(.sidebar-pinned-row) .agent-row-agent-status {
   zoom: 0.75;
 }
@@ -2816,6 +2812,17 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sidebar:is([data-row-size="medium"], [data-row-size="small"]) .agent-row:not(.sidebar-pinned-row) {
+  .agent-row-preview,
+  .agent-row-time-text {
+    display: none;
+  }
+
+  .agent-row-time:not(.sidebar-guest-chat-state) {
+    display: none;
+  }
 }
 
 .sidebar:not(.sidebar-compact) .agent-row {

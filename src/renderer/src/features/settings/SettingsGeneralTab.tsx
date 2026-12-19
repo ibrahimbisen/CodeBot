@@ -251,6 +251,19 @@ function AppearanceRows(props: SettingsGeneralTabProps) {
     value === undefined ? "" : format.percent(value / 100);
   return (
     <>
+      <SettingsSection title={i18n.t("settings.appearance.sidebarTitle")}>
+        <ItemGroup class="settings-modal-card">
+          <Item data-settings-row="sidebar.rowSize.title" class="settings-modal-row">
+            <ItemContent>
+              <ItemTitle>{i18n.t("sidebar.rowSize.title")}</ItemTitle>
+              <ItemDescription>{i18n.t("settings.agentRowSize.description")}</ItemDescription>
+            </ItemContent>
+            <ItemActions>
+              <AgentRowSizeSelect value={agentRowSize()} onChange={changeAgentRowSize} mount={props.selectMount} />
+            </ItemActions>
+          </Item>
+        </ItemGroup>
+      </SettingsSection>
       <SettingsSection title={i18n.t("settings.appearance.colorsTitle")}>
         <ItemGroup class="settings-modal-card">
           <Item data-settings-row="settings.appearance.theme.title" class="settings-modal-row">
@@ -355,15 +368,6 @@ function AppearanceRows(props: SettingsGeneralTabProps) {
                 </SelectTrigger>
                 <SelectContent mount={props.selectMount} />
               </Select>
-            </ItemActions>
-          </Item>
-          <Item data-settings-row="sidebar.rowSize.title" class="settings-modal-row">
-            <ItemContent>
-              <ItemTitle>{i18n.t("sidebar.rowSize.title")}</ItemTitle>
-              <ItemDescription>{i18n.t("settings.agentRowSize.description")}</ItemDescription>
-            </ItemContent>
-            <ItemActions>
-              <AgentRowSizeSelect value={agentRowSize()} onChange={changeAgentRowSize} mount={props.selectMount} />
             </ItemActions>
           </Item>
           <Item data-settings-row="settings.interfaceFont.title" class="settings-modal-row">

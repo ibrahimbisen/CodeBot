@@ -98,8 +98,10 @@ export function SidebarPeopleSection(sectionProps: { sectionId: string }) {
                         </span>
                         <span class="agent-row-copy">
                           <span class="agent-row-heading">
-                            <strong>{teamMemberName(member)}</strong>
-                            <span>{thread() ? sidebarMessageTime(thread()?.updatedAt ?? "", format) : ""}</span>
+                            <strong title={teamMemberName(member)}>{teamMemberName(member)}</strong>
+                            <span class="agent-row-time-text">
+                              {thread() ? sidebarMessageTime(thread()?.updatedAt ?? "", format) : ""}
+                            </span>
                           </span>
                           <span class="agent-row-preview">{thread()?.lastMessage.text ?? presence(member.online)}</span>
                         </span>
