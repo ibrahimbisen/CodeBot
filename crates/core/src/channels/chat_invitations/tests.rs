@@ -7,6 +7,7 @@ struct Account {
     user: Mutex<Option<String>>,
     old: AtomicBool,
     down: AtomicBool,
+    forbidden: AtomicBool,
     list: Mutex<Vec<Value>>,
     calls: Mutex<Vec<String>>,
     late: Mutex<Option<String>>,
@@ -28,6 +29,9 @@ impl CentralAuth for Account {
         if self.old.load(Ordering::SeqCst) {
             return Err(ServiceError::with_reference("Not found.", "http/404/not_found"));
         }
+        if self.forbidden.load(Ordering::SeqCst) && path.starts_with("/v2/people/") {
+            return Err(ServiceError::with_reference("Not allowed.", "http/403/remote_permission_denied"));
+        }
         if let Some(next) = self.late.lock().unwrap().take_if(|_| path == "/v2/chat-invitations") {
             *self.user.lock().unwrap() = Some(next);
         }
@@ -35,6 +39,7 @@ impl CentralAuth for Account {
             "/v2/chat-invitations/config" => json!({ "version": 1, "email": true }),
             "/v2/chat-invitations" => json!({ "invitations": *self.list.lock().unwrap() }),
             "/v2/people" => json!({ "scope": "known", "truncated": false, "people": [{ "userId": "bob", "email": "bob@example.test", "avatarUrl": "/v2/pictures/1" }] }),
+            "/v2/people/access" => json!({ "people": [{ "userId": "bob", "email": "bob@example.test", "access": "waiting", "avatarUrl": "/v2/pictures/1" }] }),
             "/v2/chat-invitations/blocks" => json!({ "people": [{ "userId": "eve", "name": "Eve" }] }),
             _ => Value::Null,
         })
@@ -54,6 +59,7 @@ fn world() -> (Arc<Account>, Arc<Inbox>, Arc<AtomicUsize>) {
         user: Mutex::new(Some("ann".into())),
         old: AtomicBool::default(),
         down: AtomicBool::default(),
+        forbidden: AtomicBool::default(),
         list: Mutex::new(vec![card("one")]),
         calls: Mutex::default(),
         late: Mutex::default(),
@@ -146,4 +152,20 @@ async fn a_declined_card_goes_away_and_seen_names_only_known_cards() {
     let error = inbox.known("one").await.unwrap_err();
     assert_eq!(error.data, Some(json!({ "reference": "http/404/invite_invalid" })), "the card reads this code");
     assert_eq!(inbox.directory().await.unwrap()["people"][0]["avatarUrl"], "https://account.example.test/v2/pictures/1");
+}
+
+#[tokio::test]
+async fn the_owner_reads_and_changes_the_access_and_the_others_get_an_empty_list() {
+    let (account, inbox, changes) = world();
+    let access = inbox.access().await.unwrap();
+    assert_eq!((access["people"][0]["access"].as_str(), access["people"][0]["avatarUrl"].as_str()), (Some("waiting"), Some("https://account.example.test/v2/pictures/1")));
+    assert_eq!(inbox.set_access("bob", "allowed").await.unwrap(), Value::Null);
+    assert!(account.calls.lock().unwrap().contains(&r#"PUT /v2/people/bob/access {"state":"allowed"}"#.to_string()), "{:?}", account.calls.lock().unwrap());
+    assert_eq!(changes.load(Ordering::SeqCst), 1);
+    account.forbidden.store(true, Ordering::SeqCst);
+    assert_eq!(inbox.access().await.unwrap(), json!({ "supported": false, "people": [], "truncated": false }));
+    assert!(inbox.set_access("bob", "allowed").await.is_err());
+    account.forbidden.store(false, Ordering::SeqCst);
+    account.old.store(true, Ordering::SeqCst);
+    assert_eq!(inbox.access().await.unwrap()["supported"], false);
 }
