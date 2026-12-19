@@ -34,8 +34,8 @@ import { useWindowPage } from "../window/window-page-context";
 import { ChannelErrorNotice, ChannelRemovedNotice } from "./ChannelConversationParts";
 import { createChannelConversation } from "./channel-conversation";
 import { useChannels } from "./channels-context";
-import { guestAgentProfile, guestChannelSource, guestHostName } from "./GuestChatParts";
-import { guestSelfMemberId } from "./guest-chat-state";
+import { GuestOfflineNotice, guestAgentProfile, guestChannelSource } from "./GuestChatParts";
+import type { GuestChatScope } from "./guest-chats-context";
 
 export function WorkspaceChannelConversation(props: { account: () => CentralAuthUser }) {
   const channels = useChannels();
@@ -53,7 +53,7 @@ export function WorkspaceChannelConversation(props: { account: () => CentralAuth
 export function DesktopChannelConversation(props: {
   channelId: string;
   account: () => CentralAuthUser;
-  guest?: { view: () => ChatGuestView } | undefined;
+  guest?: { view: () => ChatGuestView; scope: GuestChatScope } | undefined;
 }) {
   const channels = useChannels();
   const { t } = useText();
@@ -62,8 +62,14 @@ export function DesktopChannelConversation(props: {
   const connectors = useConnectors();
   const { selectAgent, messageFocusRequest, globalSearchOpen } = useNavigation();
   const auth = useAuth();
-  const { teamPresence, readerMemberId } = usePresence();
-  const { activeServer, activeServerSupportsCapability, joinServerOpen } = useServers();
+  const guest = props.guest;
+  const ownPresence = usePresence();
+  const ownServers = useServers();
+  const { activeServerSupportsCapability, joinServerOpen } = ownServers;
+  const activeServer = guest ? guest.scope.server : ownServers.activeServer;
+  const teamPresence = guest ? guest.scope.presence : ownPresence.teamPresence;
+  const readerMemberId = guest ? () => guest.view().memberId : ownPresence.readerMemberId;
+  const connectionReady = guest ? guest.scope.ready : scope.loaded;
   const advanced = useAdvancedFeatures();
   const { serverSettingsOpen } = useServerSettings();
   const {
@@ -92,7 +98,7 @@ export function DesktopChannelConversation(props: {
   const isOwnSender = (senderId: string) => {
     const state = auth.centralAuth();
     return isReaderAuthor(senderId, {
-      memberId: readerMemberId() ?? guestSelfMemberId(),
+      memberId: readerMemberId(),
       accountUserId: state.status === "signed_in" ? state.user.id : null,
       onOwnComputer: activeServer()?.kind === "local",
     });
@@ -106,11 +112,10 @@ export function DesktopChannelConversation(props: {
   const prompts = createMemo(() =>
     Object.values(pendingPrompts()).flatMap((event) => (event?.type === "prompt" ? [event] : [])),
   );
-  const guest = props.guest;
   const view = createChannelConversation({
     channelId: props.channelId,
     isOwnSender,
-    connectionReady: () => scope.loaded(),
+    connectionReady,
     hostOffline: () => activeServer()?.state === "offline" || activeServer()?.state === "error",
     routines: {
       localHost: () => activeServer()?.kind === "local",
@@ -133,7 +138,9 @@ export function DesktopChannelConversation(props: {
     return guestChannelSource(view.source, {
       view: guest.view,
       group: view.group,
-      hostName: () => guestHostName(guest.view(), t("guest-chat.hostFallback")),
+      hostName: () => guest.scope.hostName() ?? t("guest-chat.hostFallback"),
+      host: guest.scope.host,
+      faces: guest.scope.otherPeople,
       hostOffline,
     });
   });
@@ -156,13 +163,18 @@ export function DesktopChannelConversation(props: {
   trackUsageLimitShown(usageLimitAsk);
   const shownAgentStatus = (): AgentStatus => {
     if (guest) return { ...agentStatus(), phase: "ready" };
-    return scope.loaded() ? agentStatus() : { ...agentStatus(), phase: "starting" };
+    return connectionReady() ? agentStatus() : { ...agentStatus(), phase: "starting" };
   };
-  const responseStyle = createServerResponseStyle(activeServer, window.codebot.hostAdmin);
+  const responseStyle = createServerResponseStyle(() => (guest ? undefined : activeServer()), window.codebot.hostAdmin);
   return (
     <Conversation
       channel={channelSource()}
-      notice={<ChannelErrorNotice />}
+      hostCalls={guest?.scope.calls.conversation}
+      notice={
+        <Show when={guest && hostOffline()} fallback={<ChannelErrorNotice />}>
+          <GuestOfflineNotice hostName={guest?.scope.hostName() ?? t("guest-chat.hostFallback")} />
+        </Show>
+      }
       platform={platform.appInfo()?.platform}
       connectors={connectors.active}
       appSettingOpener={appSettingRowOpener(
@@ -185,8 +197,8 @@ export function DesktopChannelConversation(props: {
       hasOlder={view.hasOlder()}
       unloadedHistory={view.unloadedHistory()}
       queue={undefined}
-      browserTabs={browserTabs()}
-      activeBrowserTabId={activeBrowserTabId()}
+      browserTabs={guest ? [] : browserTabs()}
+      activeBrowserTabId={guest ? null : activeBrowserTabId()}
       browserVisibilitySuspended={browserVisibilitySuspended()}
       workspaceCovered={windowPage.conversationCovered()}
       browserControlState={browserControlState()}

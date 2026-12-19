@@ -1,6 +1,5 @@
 import type { ChatGuestView, ServerConnectionIssueCode, ServerConnectionState } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
-import { createSignal } from "solid-js";
 
 export type GuestChatPhase = "connecting" | "ready" | "offline" | "removed" | "update" | "failed";
 export type GuestViewFailure = "none" | "removed" | "update" | "failed";
@@ -48,10 +47,6 @@ export function guestViewFailure(error: unknown, message: string): Exclude<Guest
   return "failed";
 }
 
-const [guestSelfMemberId, setGuestSelfMemberId] = createSignal<string | null>(null);
-
-export { guestSelfMemberId, setGuestSelfMemberId };
-
 const HOST_NAME_KEY = "codebot.guestChatHost.";
 
 export function rememberGuestHostName(serverId: string, hostName: string): void {
@@ -60,4 +55,29 @@ export function rememberGuestHostName(serverId: string, hostName: string): void 
 
 export function rememberedGuestHostName(serverId: string | undefined): string | null {
   return serverId === undefined ? null : window.localStorage.getItem(HOST_NAME_KEY + serverId);
+}
+
+export function forgetGuestHostName(serverId: string): void {
+  window.localStorage.removeItem(HOST_NAME_KEY + serverId);
+}
+
+const GUEST_CHAT_ID_PREFIX = "guest:";
+
+export function guestChatId(serverId: string): string {
+  return GUEST_CHAT_ID_PREFIX + serverId;
+}
+
+export function guestChatServerId(chatId: string): string | null {
+  return chatId.startsWith(GUEST_CHAT_ID_PREFIX) ? chatId.slice(GUEST_CHAT_ID_PREFIX.length) : null;
+}
+
+const OPEN_CHAT_KEY = "codebot.guestChatOpen.";
+
+export function rememberOpenGuestChat(ownServerId: string, serverId: string | null): void {
+  if (serverId === null) window.localStorage.removeItem(OPEN_CHAT_KEY + ownServerId);
+  else window.localStorage.setItem(OPEN_CHAT_KEY + ownServerId, serverId);
+}
+
+export function rememberedOpenGuestChat(ownServerId: string): string | null {
+  return window.localStorage.getItem(OPEN_CHAT_KEY + ownServerId);
 }

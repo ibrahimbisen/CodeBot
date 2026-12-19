@@ -21,7 +21,6 @@ type WorkspaceFrameProps = ParentProps<
     connection?: JSX.Element;
     initialLoading?: boolean;
     after?: JSX.Element;
-    guestChat?: boolean;
   } & Omit<JSX.HTMLAttributes<HTMLDivElement>, "children">
 >;
 
@@ -44,11 +43,10 @@ export function WorkspaceFrame(props: WorkspaceFrameProps) {
     "children",
     "connection",
     "initialLoading",
-    "guestChat",
     "class",
   );
 
-  const compactWidth = () => props.guestChat === true || (props.compact && (!pageOpen() || layout.leftPanelNarrow()));
+  const compactWidth = () => props.compact && (!pageOpen() || layout.leftPanelNarrow());
   const leftPanelWidth = () => {
     return compactWidth() ? LEFT_PANEL_COMPACT : layout.leftPanelWidth();
   };
@@ -70,10 +68,9 @@ export function WorkspaceFrame(props: WorkspaceFrameProps) {
         props.class,
         {
           "app-frame-sidebar-compact": props.compact,
-          "app-frame-sidebar-closed": layout.sidebarClosed() || props.guestChat === true,
-          "app-frame-guest-chat": props.guestChat === true,
+          "app-frame-sidebar-closed": layout.sidebarClosed(),
           "app-frame-edge": platform.appInfo() !== null,
-          "app-frame-with-server-rail": layout.serverRailVisible() || props.guestChat === true,
+          "app-frame-with-server-rail": layout.serverRailVisible(),
           "app-frame-page-open": pageOpen(),
           "app-frame-platform-darwin": platform.appInfo()?.platform === "darwin",
           "app-frame-tall-window-buttons": platform.appInfo()?.tallWindowButtons === true,

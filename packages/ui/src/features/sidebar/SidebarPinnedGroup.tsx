@@ -7,6 +7,7 @@ import { ChannelAvatar } from "../channels/ChannelAvatar";
 import { SidebarAgentContextMenu } from "./SidebarAgentContextMenu";
 import { SidebarAgentIndicator, SidebarPinnedAvatar } from "./SidebarAgentIndicator";
 import { SidebarChannelContextMenu } from "./SidebarChannelContextMenu";
+import { guestChatHostOffline, SidebarGuestChatContextMenu } from "./SidebarGuestChat";
 import { SidebarNameTooltip } from "./SidebarNameTooltip";
 import { sidebarUnreadBadge } from "./sidebar-agent-states";
 import { sidebarAgentStateLabel } from "./sidebar-filtering";
@@ -55,7 +56,21 @@ export function SidebarPinnedGroup() {
           <For each={resolvedPinnedItems()}>
             {(item) => {
               const key = () => sidebarPinnedItemKey(item.ref);
+              const guest = () => (item.chat.kind === "channel" ? props.guestChats?.get(item.chat.id) : undefined);
+              const guestOffline = () => {
+                const chat = guest();
+                return chat !== undefined && guestChatHostOffline(chat.server);
+              };
               const name = () => chatName(item.chat);
+              const fullName = () => {
+                const chat = guest();
+                return chat
+                  ? t("guest-chat.row.label", {
+                      name: name(),
+                      host: chat.host.name?.trim() || t("guest-chat.hostFallback"),
+                    })
+                  : name();
+              };
               const active = () => chatIsActive(item.chat);
               const [menuOpen, setMenuOpen] = createSignal(false);
               const pinnedPreview = () => {
@@ -83,8 +98,8 @@ export function SidebarPinnedGroup() {
               const rowLabel = () => {
                 if (item.chat.kind === "channel") {
                   return stateLabel()
-                    ? t("sidebar.pinned.channelWithState", { name: name(), state: stateLabel() })
-                    : t("sidebar.pinned.channel", { name: name() });
+                    ? t("sidebar.pinned.channelWithState", { name: fullName(), state: stateLabel() })
+                    : t("sidebar.pinned.channel", { name: fullName() });
                 }
                 return stateLabel()
                   ? t("sidebar.pinned.agentWithState", { name: name(), state: stateLabel() })
@@ -122,7 +137,7 @@ export function SidebarPinnedGroup() {
                   }}
                 >
                   <SidebarNameTooltip
-                    name={name()}
+                    name={fullName()}
                     title={item.chat.kind === "agent" ? item.chat.agent.title : item.chat.channel.title}
                     preview={pinnedPreview()}
                     detail={stateLabel()}
@@ -135,7 +150,7 @@ export function SidebarPinnedGroup() {
                         class={[
                           buttonVariants({ variant: "ghost" }),
                           "agent-row sidebar-pinned-row",
-                          { "agent-row-active": active() },
+                          { "agent-row-active": active(), "sidebar-guest-chat-offline": guestOffline() },
                         ]}
                         aria-label={rowLabel()}
                         title={props.compact ? undefined : stateLabel() || undefined}
@@ -176,13 +191,14 @@ export function SidebarPinnedGroup() {
                                 <span class="agent-row-avatar sidebar-pinned-avatar">
                                   <ChannelAvatar
                                     members={channel().members}
-                                    people={channel().people}
-                                    profiles={props.channelPeople}
+                                    people={guest()?.people ?? channel().people}
+                                    profiles={guest()?.profiles ?? props.channelPeople}
+                                    host={guest()?.host}
                                     agents={props.agents}
                                     layout="cluster"
                                     icon={channel().icon}
                                     imageUrl={channel().imageUrl}
-                                    channelId={channel().id}
+                                    channelId={guest()?.logoId ?? channel().id}
                                     name={channel().name}
                                   />
                                   <SidebarAgentIndicator state={channelBadge} />
@@ -214,7 +230,16 @@ export function SidebarPinnedGroup() {
                           {(agent) => <SidebarAgentContextMenu agent={agent()} pinned={true} />}
                         </Match>
                         <Match when={item.chat.kind === "channel" ? item.chat.channel : undefined}>
-                          {(channel) => <SidebarChannelContextMenu channel={channel()} pinned={true} />}
+                          {(channel) => (
+                            <Show
+                              when={guest()}
+                              fallback={<SidebarChannelContextMenu channel={channel()} pinned={true} />}
+                            >
+                              {(chat) => (
+                                <SidebarGuestChatContextMenu chatId={channel().id} chat={chat()} pinned={true} />
+                              )}
+                            </Show>
+                          )}
                         </Match>
                       </Switch>
                     </ContextMenu.Root>

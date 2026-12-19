@@ -1054,24 +1054,77 @@ function guestServer(id: string, name: string, patch: Partial<typeof storyLocalS
   };
 }
 
-const guestChats = [
-  { server: guestServer("guest-sprint", "Sprint Planning"), name: "Sprint Planning", hostName: "Mehmet" },
+interface StoryGuest {
+  id: string;
+  name: string;
+  host: string;
+  unreadCount?: number;
+  patch?: Partial<typeof storyLocalServer>;
+}
+
+const storyGuests: StoryGuest[] = [
+  { id: "guest-sprint", name: "Sprint Planning", host: "Mehmet" },
+  { id: "guest-lisbon", name: "Lisbon Trip 2027", host: "Aylin", unreadCount: 2 },
   {
-    server: guestServer("guest-long", "Quarterly budget review with the whole finance group"),
+    id: "guest-long",
     name: "Quarterly budget review with the whole finance group",
-    hostName: "Mehmet Yildirim-Schneider",
+    host: "Mehmet Yildirim-Schneider",
   },
-  {
-    server: guestServer("guest-garage", "Garage Band", { notificationsMuted: true }),
-    name: "Garage Band",
-    hostName: "Aylin",
-  },
-  {
-    server: guestServer("guest-book", "Book Club", { state: "offline" }),
-    name: "Book Club",
-    hostName: "Deniz",
-  },
+  { id: "guest-garage", name: "Garage Band", host: "Aylin", patch: { notificationsMuted: true } },
+  { id: "guest-book", name: "Book Club", host: "Deniz", patch: { state: "offline" } },
 ];
+const guestProfiles = [
+  { memberId: "yusuf", name: "Yusuf" },
+  { memberId: "kaan", name: "Kaan" },
+];
+const guestPeople = guestProfiles.map(({ memberId }) => ({ memberId, since: "start" as const }));
+const guestChats = new Map(
+  storyGuests.map(({ id, name, host, patch }) => [
+    id,
+    {
+      server: guestServer(id, name, patch),
+      host: { memberId: `host-${host}`, name: host },
+      logoId: id,
+      people: guestPeople,
+      profiles: guestProfiles,
+      listed: true,
+    },
+  ]),
+);
+const guestChannels = storyGuests.map(
+  ({ id, name, unreadCount = 0 }): ChannelSummary => ({
+    id,
+    name,
+    title: "",
+    instructions: "",
+    members: [],
+    leadAgentId: null,
+    archived: false,
+    revision: 1,
+    createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+    unreadCount,
+    activeTasks: 0,
+    lastMessage: null,
+    people: guestPeople,
+  }),
+);
+const guestFolderArgs = {
+  ...folderWorkArgs,
+  guestChats,
+  channels: guestChannels,
+  topChatIds: new Set(["guest-sprint"]),
+  onSelectChannel: fn(),
+  layout: {
+    ...folderLayout,
+    agentAssignments: {
+      ...folderLayout.agentAssignments,
+      "guest-lisbon": folderIds.internal,
+      "guest-long": folderIds.clients,
+      "guest-garage": folderIds.clients,
+      "guest-book": folderIds.internal,
+    },
+  },
+};
 
 const invitation: SidebarInvitation = {
   inviteId: "invite-design-review",
@@ -1083,23 +1136,23 @@ const invitation: SidebarInvitation = {
 };
 
 export const InvitedChats: Story = {
-  args: { guestChats },
+  args: { ...guestFolderArgs, activeAgentId: "", activeChannelId: "guest-garage" },
   decorators: [(Story) => <div style={{ width: "300px", height: "100vh" }}>{Story()}</div>],
 };
 
 export const InvitedChatsNarrow: Story = {
-  args: { guestChats, compact: true },
+  args: { ...guestFolderArgs, compact: true },
   decorators: [(Story) => <div style={{ width: "72px", height: "100vh" }}>{Story()}</div>],
 };
 
 export const InvitationCard: Story = {
-  args: { guestChats, invitations: [invitation], onAcceptInvitation: fn(), onDeclineInvitation: fn() },
+  args: { ...guestFolderArgs, invitations: [invitation], onAcceptInvitation: fn(), onDeclineInvitation: fn() },
   decorators: [(Story) => <div style={{ width: "300px", height: "100vh" }}>{Story()}</div>],
 };
 
 export const InvitationCardBusy: Story = {
   args: {
-    guestChats,
+    ...guestFolderArgs,
     invitations: [
       { ...invitation, pending: "accept" },
       {

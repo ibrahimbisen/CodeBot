@@ -1,0 +1,377 @@
+import type {
+  ChannelPage,
+  ChannelSummary,
+  ChatGuestView,
+  CodeBotDesktopApi,
+  ScopedAgentEvent,
+  ServerSummary,
+} from "@codebot/contracts/ipc";
+import { createRoot, createSignal, flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EMPTY_TEAM_PRESENCE } from "../../app-defaults";
+import { createMockCodeBot } from "../../preview/mock-codebot";
+import { composerDraftKey } from "../conversation/conversation-keys";
+import type { ConversationRuntime } from "../conversation/conversation-runtime";
+import type { ChannelsPort } from "./channels-port";
+import type { GroupChatApi } from "./group-chat-port";
+import { guestChatCalls } from "./guest-chat-calls";
+import { createGuestChatScope } from "./guest-chats-context";
+
+const HOST = "host-a";
+
+const server: ServerSummary = {
+  id: HOST,
+  name: "Chat: Trip",
+  logoUrl: null,
+  notificationsMuted: false,
+  notificationsMutedUntil: null,
+  notificationLevel: "all",
+  kind: "remote",
+  state: "online",
+  apiUrl: "https://host-a.example.com",
+  remoteDesktopAvailable: false,
+  platform: "darwin",
+  role: "member",
+  active: false,
+  connectionSequence: 1,
+  compatibility: {
+    localAppVersion: "1.0.0",
+    hostAppVersion: "1.0.0",
+    localProtocol: { minimum: 1, maximum: 1 },
+    hostProtocol: { minimum: 1, maximum: 1 },
+    negotiatedProtocol: 1,
+    capabilities: ["channel-chats-v1", "group-chat-v1", "chat-guest-view-v1"],
+  },
+};
+
+const view: ChatGuestView = {
+  channelId: "c1",
+  memberId: "me",
+  chatName: "Trip",
+  hostName: "Ada",
+  mayAskAgents: true,
+  agents: [{ id: "host-agent", name: "Max" }],
+};
+
+const GUEST_CALLS = [
+  "agent.listChannels",
+  "agent.readChannel",
+  "agent.channelCommand",
+  "agent.channelTyping",
+  "agent.chatGuestView",
+  "agent.chooseAttachments",
+  "agent.importAttachmentData",
+  "agent.discardDraftAttachment",
+  "agent.downloadAttachments",
+  "agent.openAttachment",
+  "agent.stopAttachmentDownload",
+  "servers.listPeople",
+];
+
+const LOCAL_ONLY = [
+  "agent.onAttachmentImport",
+  "agent.onAttachmentDownload",
+  "agent.retryAttachmentImport",
+  "agent.discardAttachmentImport",
+];
+
+function summary(change: Partial<ChannelSummary> = {}): ChannelSummary {
+  return {
+    id: "c1",
+    name: "Trip",
+    title: "",
+    instructions: "",
+    members: [],
+    leadAgentId: null,
+    archived: false,
+    revision: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    unreadCount: 0,
+    activeTasks: 0,
+    lastMessage: null,
+    people: [
+      { memberId: "me", since: "start" },
+      { memberId: "ada", since: "start" },
+      { memberId: "bob", since: "start" },
+    ],
+    ...change,
+  };
+}
+
+type Answers = Readonly<Record<string, () => object | undefined>>;
+
+interface RecordedCall {
+  name: string;
+  args: readonly unknown[];
+}
+
+function recordingApi(answers: Answers = {}) {
+  const calls: RecordedCall[] = [];
+  const listeners = new Set<(event: ScopedAgentEvent) => void>();
+  const recorded = <T extends object>(group: string, target: T): T =>
+    new Proxy(target, {
+      get: (_target, key) => {
+        const name = `${group}.${String(key)}`;
+        if (name === "agent.onScopedEvent")
+          return (listener: (event: ScopedAgentEvent) => void) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          };
+        return (...args: unknown[]) => {
+          calls.push({ name, args });
+          return name.includes(".on") ? () => undefined : Promise.resolve(answers[name]?.());
+        };
+      },
+    });
+  const { api: mock } = createMockCodeBot({});
+  const api: CodeBotDesktopApi = {
+    ...mock,
+    agent: recorded("agent", mock.agent),
+    servers: recorded("servers", mock.servers),
+  };
+  const emit = (event: ScopedAgentEvent) =>
+    flush(() => {
+      for (const listener of listeners) listener(event);
+    });
+  return { api, calls, emit };
+}
+
+async function settle() {
+  for (let index = 0; index < 8; index += 1) {
+    flush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+type AnyCall = (input: { type: "send"; channelId: string }) => Promise<void>;
+
+function isCall(value: unknown): value is AnyCall {
+  return typeof value === "function";
+}
+
+async function everyCall(group: ChannelsPort["agent"] | GroupChatApi | ConversationRuntime["agent"]) {
+  for (const value of Object.values<unknown>({ ...group })) {
+    if (isCall(value)) await Promise.resolve(value({ type: "send", channelId: "c1" })).catch(() => undefined);
+  }
+}
+
+function scopeHarness() {
+  let channels = [summary()];
+  let viewAnswer: () => ChatGuestView = () => view;
+  const page = (): ChannelPage => ({
+    channel: channels[0] ?? summary(),
+    messages: [],
+    tasks: [],
+    olderCursor: null,
+    throughSequence: 4,
+  });
+  const recorded = recordingApi({
+    "agent.listChannels": () => channels,
+    "agent.readChannel": page,
+    "agent.channelCommand": () => channels[0],
+    "agent.chatGuestView": () => viewAnswer(),
+    "servers.listPeople": () => [
+      { memberId: "me", name: "Norbert" },
+      { memberId: "ada", name: "Ada", avatarUrl: "https://pictures.example.com/ada.png" },
+      { memberId: "bob", name: "Bob" },
+    ],
+  });
+  const [open, setOpen] = createSignal(false);
+  const [current, setCurrent] = createSignal(server);
+  const harness = createRoot((dispose) => ({
+    dispose,
+    scope: createGuestChatScope({
+      server: current,
+      calls: guestChatCalls(recorded.api, HOST),
+      account: () => "account",
+      isOpen: open,
+      readable: () => true,
+      onChannelsChanged: (listener) =>
+        recorded.api.agent.onScopedEvent(({ serverId, event }) => {
+          if (serverId === HOST && event.type === "channels-changed") listener(event.channelId);
+        }),
+      presence: { read: async () => EMPTY_TEAM_PRESENCE, subscribe: () => () => undefined },
+    }),
+  }));
+  return {
+    ...recorded,
+    ...harness,
+    setOpen: (value: boolean) => flush(() => setOpen(value)),
+    setServer: (change: Partial<ServerSummary>) => flush(() => setCurrent({ ...server, ...change })),
+    setChannels: (next: ChannelSummary[]) => {
+      channels = next;
+    },
+    failView: (error: Error) => {
+      viewAnswer = () => {
+        throw error;
+      };
+    },
+  };
+}
+
+const changed = (serverId: string): ScopedAgentEvent => ({
+  serverId,
+  event: { type: "channels-changed", channelId: "c1", revision: 2 },
+});
+
+afterEach(() => window.localStorage.clear());
+
+describe("calls for a chat on the computer of another person", () => {
+  it("sends only the calls that a guest may use, and only to that host", async () => {
+    const { api, calls } = recordingApi();
+    const guest = guestChatCalls(api, HOST);
+    await guest.readView();
+    await everyCall(guest.port.agent);
+    if (guest.port.groupChat) await everyCall(guest.port.groupChat);
+    await everyCall(guest.conversation.agent);
+    for (const call of calls) {
+      if (LOCAL_ONLY.includes(call.name)) continue;
+      expect(GUEST_CALLS).toContain(call.name);
+      expect(call.args.at(-1), call.name).toBe(HOST);
+    }
+    expect(new Set(calls.map((call) => call.name).filter((name) => !LOCAL_ONLY.includes(name)))).toEqual(
+      new Set(GUEST_CALLS),
+    );
+  });
+
+  it("refuses every command except send and read", async () => {
+    const { api, calls } = recordingApi();
+    const { port } = guestChatCalls(api, HOST);
+    await expect(port.agent.channelCommand({ type: "archive", channelId: "c1", operationId: "one" })).rejects.toThrow();
+    await expect(
+      port.agent.channelCommand({
+        type: "stop",
+        channelId: "c1",
+        operationId: "two",
+        taskId: "t",
+        recipientAgentId: null,
+      }),
+    ).rejects.toThrow();
+    await expect(port.agent.respondToApproval({ requestId: "approval", decision: "accept" })).rejects.toThrow();
+    expect(calls).toEqual([]);
+  });
+
+  it("cleans up a file of the own computer on the own computer", async () => {
+    const { api, calls } = recordingApi();
+    const { conversation } = guestChatCalls(api, HOST);
+    await conversation.agent.discardDraftAttachment("own-file", "local");
+    await conversation.agent.discardDraftAttachment("guest-file");
+    expect(calls.map((call) => call.args)).toEqual([
+      ["own-file", "local"],
+      ["guest-file", HOST],
+    ]);
+  });
+
+  it("keeps a draft of the same chat id apart for each host", () => {
+    expect(composerDraftKey({ agentId: "c1", serverId: HOST })).not.toBe(
+      composerDraftKey({ agentId: "c1", serverId: "local" }),
+    );
+  });
+});
+
+describe("a guest chat scope", () => {
+  it("shows the last message and the unread count while the chat is closed", async () => {
+    const chat = scopeHarness();
+    await settle();
+    expect(chat.scope.sidebarChannel()).toMatchObject({ id: `guest:${HOST}`, name: "Trip", unreadCount: 0 });
+    expect(chat.calls.some((call) => call.name === "agent.readChannel")).toBe(false);
+    chat.setChannels([
+      summary({
+        unreadCount: 2,
+        lastMessage: {
+          authorName: "Ada",
+          author: { kind: "member", id: "ada" },
+          text: "Hi",
+          at: "2026-02-01T00:00:00.000Z",
+        },
+      }),
+    ]);
+    const before = chat.calls.length;
+    chat.emit(changed("local"));
+    chat.emit(changed("host-b"));
+    await settle();
+    expect(chat.calls.length).toBe(before);
+    chat.emit(changed(HOST));
+    await settle();
+    expect(chat.scope.sidebarChannel()).toMatchObject({ unreadCount: 2, lastMessage: { text: "Hi" } });
+    chat.dispose();
+  });
+
+  it("shows the photo of the host and not the own face", async () => {
+    const chat = scopeHarness();
+    await settle();
+    expect(chat.scope.host()).toMatchObject({ memberId: "ada", avatarUrl: "https://pictures.example.com/ada.png" });
+    expect(chat.scope.sidebarChat().people.map((person) => person.memberId)).toEqual(["bob"]);
+    chat.dispose();
+  });
+
+  it("reads and marks the chat only while it is open, and sends to its host only", async () => {
+    const chat = scopeHarness();
+    await settle();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    chat.setOpen(true);
+    await settle();
+    expect(chat.scope.controller.state.selectedId).toBe("c1");
+    expect(chat.scope.controller.state.page?.channel.id).toBe("c1");
+    chat.scope.controller.setTyping("c1", true);
+    await chat.scope.controller.send({
+      type: "send",
+      operationId: "send",
+      channelId: "c1",
+      text: "Hello",
+      recipientAgentId: null,
+      replyToMessageId: null,
+      attachmentDraftIds: [],
+    });
+    chat.setOpen(false);
+    await settle();
+    expect(chat.scope.controller.state.selectedId).toBeNull();
+    const commands = chat.calls.filter((call) => call.name === "agent.channelCommand");
+    expect(commands.map((call) => call.args[0])).toMatchObject([{ type: "read" }, { type: "send" }]);
+    for (const call of chat.calls) {
+      if (LOCAL_ONLY.includes(call.name)) continue;
+      expect(GUEST_CALLS).toContain(call.name);
+      expect(call.args.at(-1), call.name).toBe(HOST);
+    }
+    chat.dispose();
+  });
+
+  it("reads again after a new connection, with no timer", async () => {
+    const chat = scopeHarness();
+    await settle();
+    const lists = () => chat.calls.filter((call) => call.name === "agent.listChannels").length;
+    const first = lists();
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(lists()).toBe(first);
+    chat.setServer({ state: "offline" });
+    await settle();
+    expect(chat.scope.phase()).toBe("offline");
+    expect(chat.scope.ready()).toBe(false);
+    chat.setServer({ connectionSequence: 2 });
+    await settle();
+    expect(lists()).toBe(first + 1);
+    expect(chat.scope.phase()).toBe("ready");
+    chat.dispose();
+  });
+
+  it("is gone when the host removes the person or deletes the chat", async () => {
+    const deleted = scopeHarness();
+    await settle();
+    deleted.setChannels([]);
+    deleted.emit(changed(HOST));
+    await settle();
+    expect(deleted.scope.phase()).toBe("removed");
+    expect(deleted.scope.sidebarChannel().unreadCount).toBe(0);
+    deleted.dispose();
+    const removed = scopeHarness();
+    await settle();
+    removed.setServer({
+      state: "error",
+      issue: { code: "authentication_required", message: "Sign in again.", retryable: false },
+    });
+    await settle();
+    expect(removed.scope.phase()).toBe("removed");
+    removed.dispose();
+  });
+});

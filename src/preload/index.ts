@@ -631,9 +631,16 @@ listen(IPC_ENDPOINTS.attachmentImports.importProgress, (value) => {
   if (attachmentImportFiles.has(progress.requestId)) emitAttachmentImport({ type: "progress", ...progress });
 });
 
-async function importFiles(files: File[]): Promise<void> {
+function attachmentServerId(target: EventTarget | null): string {
+  const panel =
+    (target instanceof Element ? target.closest(".conversation-panel") : null) ??
+    document.querySelector(".conversation-panel");
+  return (panel instanceof HTMLElement && panel.dataset.attachmentServer) || selectedServerId;
+}
+
+async function importFiles(files: File[], target: EventTarget | null): Promise<void> {
   if (files.length === 0) return;
-  const serverId = selectedServerId;
+  const serverId = attachmentServerId(target);
   const named = files.map((file) => ({ file, name: file.name || `pasted-${Date.now()}.png` }));
   const fits = ({ file }: NamedFile) => file.size <= ATTACHMENT_LIMITS.fileBytes;
   const fitting = named.filter(fits);
@@ -713,19 +720,19 @@ window.addEventListener("drop", (event) => {
   const files = [...(event.dataTransfer?.files ?? [])];
   if (!files.length) return;
   event.preventDefault();
-  void importFiles(files);
+  void importFiles(files, event.target);
 });
 window.addEventListener("paste", (event) => {
   const files = clipboardFiles(event.clipboardData);
   if (files.length) {
     event.preventDefault();
-    void importFiles(files);
+    void importFiles(files, event.target);
   }
 });
 window.addEventListener("change", (event) => {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || input.dataset.codebotAttachmentPicker !== "true") return;
-  void importFiles([...(input.files ?? [])]);
+  void importFiles([...(input.files ?? [])], input);
 });
 
 function decodeChannelPeopleSaved(value: unknown): { channelId: string; revision: number } {
