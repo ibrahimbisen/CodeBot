@@ -202,6 +202,7 @@ pub struct RouteServices {
     chat_agents: OnceLock<Arc<dyn agents::TeamAgentApi>>,
     chat_invites: OnceLock<()>,
     chat_guests: OnceLock<()>,
+    chat_invitations: OnceLock<()>,
     app: OnceLock<Arc<dyn app_calls::TeamAppCalls>>,
     member_prefs: OnceLock<Arc<dyn app_calls::TeamMemberPrefs>>,
     events: OnceLock<app_calls::TeamEvents>,
@@ -268,6 +269,10 @@ impl RouteServices {
 
     pub fn chat_agents(&self) -> Option<&Arc<dyn agents::TeamAgentApi>> {
         self.chat_agents.get()
+    }
+
+    pub fn set_chat_invitations(&self) {
+        let _ = self.chat_invitations.set(());
     }
 
     pub fn set_chat_guests(&self) {
@@ -467,6 +472,9 @@ impl RouteServices {
             served.extend(channel_people::CAPABILITIES.iter().map(|name| (*name).to_string()));
             if self.chat_invites.get().is_some() {
                 served.insert(channel_people::INVITES_CAPABILITY.to_string());
+            }
+            if self.chat_invitations.get().is_some() {
+                served.insert(channel_people::INVITATIONS_CAPABILITY.to_string());
             }
             if self.chat_guests.get().is_some() {
                 served.insert(channel_people::GUESTS_CAPABILITY.to_string());

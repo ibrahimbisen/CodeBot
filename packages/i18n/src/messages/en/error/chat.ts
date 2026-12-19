@@ -15,6 +15,12 @@ export const messages = defineMessages("error.chat", {
   "error.chat.inviteNotPublished": "Publish this server first. Then you can invite people.",
   "error.chat.inviteIsMember": "This person is already on the server. Pick them in the list of people.",
   "error.chat.inviteLimit": "This chat has too many open invitations. Remove one first.",
+  "error.chat.inviteDailyLimit": "You sent many invitations today. Try again tomorrow.",
+  "error.chat.inviteRateLimited": "You sent many invitations in a short time. Wait a few minutes and try again.",
+  "error.chat.inviteRefused": "This person does not want this invitation.",
+  "error.chat.invitePersonUnknown": "This person is not in your list any more. Type their full email address.",
+  "error.chat.inviteTakenBack": "This invitation was taken back.",
+  "error.chat.inviteAccountChanged": "You use another account now. Open the invitation again.",
   "error.chat.guestHostUpdate":
     "Update CodeBot on {computer} first. The app there is too old to keep a guest inside one chat, so no invitation was made.",
   "error.chat.guestAppUpdate": "Update CodeBot on this computer to open this chat. This version is too old for it.",

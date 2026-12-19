@@ -1084,6 +1084,10 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     let (channel_id, action) = codebot_agent_host::channels::guests::parse(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
                     Ok(codebot_agent_host::channels::guests::act(&self.host, person, &channel_id, action).await)
                 }
+                "invitations" => {
+                    let (channel_id, action) = codebot_agent_host::channels::invitations::parse(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
+                    Ok(codebot_agent_host::channels::invitations::act(&self.host, person, &channel_id, action).await)
+                }
                 "server-guests" => Ok(codebot_agent_host::channels::guests::server_guests(&self.host, &[member_id]).await),
                 "guest-ids" => {
                     let ids = codebot_agent_host::channels::guests::guest_ids(&self.host, payload.as_str().unwrap_or_default()).await;

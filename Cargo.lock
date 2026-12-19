@@ -980,6 +980,7 @@ dependencies = [
  "async-trait",
  "codebot-bridge",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "url",
 ]

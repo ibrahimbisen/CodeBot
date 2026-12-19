@@ -2405,3 +2405,26 @@ selects the guest server, so the chat still opens in its own window, and the ser
 no unread count, last message or folder place yet: the list is not a second scope of the guest server. The card for an
 open invitation (`SidebarInvitationCard`) is a view only; nothing passes it data.
 See [plan 020](../../plans/020-group-chat.md), section 9.
+
+### Invitations to a chat
+
+`POST /v1/channels/invitations` (`chat-invitations-v1`, `crates/agent-host/src/channels/invitations.rs`) lists, sends and cancels
+invitations. The old route `/v1/channels/guests` does not change. The HTTP calls to the account service are in
+`crates/app-services/src/chat_invitations.rs`. A 404 on its `/v2/chat-invitations/config` means an old service: the host then
+makes today's link.
+
+- `codebot-chat-guest-invites-v1.json` says who may enter and from which message. The account service says only the state of
+  an invitation. A person enters a chat only when both agree: the book has the invitation and the address has the member.
+- The sweep in `guests.rs` ends the access of each guest who is not in the chat and has no invitation in the book. It waits
+  with that when the account service does not answer, or when a joined invitation has no known member yet. A waiting guest
+  reads nothing, because the gate asks for the people of the chat.
+- The book keeps the account that made each invitation. Another account on the same computer does not use or delete it.
+- Before a new invitation, the book gets a doubt for the chat. When the answer is lost, the next sweep takes back each
+  invitation that the book does not know.
+- The link of an invitation stays in memory until the app closes. It is never in a file or a log.
+
+The invited side is `crates/core/src/channels/chat_invitations.rs`. It reads the inbox at the start, after a sign-in, on
+`directoryInvalidated`, when the main window gets the focus (at most each 15 s) and each 60 s. `accept_chat_invitation` in
+`crates/servers/src/webrtc_manager.rs` uses the same last part as a join by link (`add_accepted_host`). After a successful
+accept, a failed list read or connection is not an error: the app tries again. The notification is in
+`crates/tauri-shell/src/features/chat_invitation_notices.rs`.

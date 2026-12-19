@@ -45,6 +45,7 @@ pub mod interrupt;
 pub mod limit;
 pub mod markdown;
 pub mod guests;
+pub mod invitations;
 pub mod invites;
 pub mod people;
 pub mod renderer;
