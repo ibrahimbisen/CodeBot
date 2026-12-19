@@ -2,8 +2,6 @@ import {
   AppWindow,
   Archive,
   ArchiveRestore,
-  Bell,
-  BellOff,
   CheckCheck,
   CircleDot,
   ContextMenu,
@@ -17,6 +15,7 @@ import {
 import { Show } from "solid-js";
 import type { AgentProfile } from "../../data";
 import { useText } from "../../text";
+import { ChatMuteItems } from "./ChatMuteItems";
 import { DeleteIcon, EditIcon } from "./SidebarIcons";
 import { SidebarMoveToSubmenu } from "./SidebarMoveToSubmenu";
 import type { SidebarPinnedItem } from "./sidebar-pins";
@@ -63,12 +62,11 @@ export function SidebarAgentContextMenu(menuProps: { agent: AgentProfile; pinned
         </Show>
         <Show when={props.onSetAgentMuted}>
           {(setMuted) => (
-            <ContextMenu.Item data-cuelume-tap="toggle" onSelect={() => setMuted()(menuProps.agent.id, !muted())}>
-              <Show when={muted()} fallback={<BellOff class="agent-context-icon size-4" aria-hidden="true" />}>
-                <Bell class="agent-context-icon size-4" aria-hidden="true" />
-              </Show>
-              <span>{muted() ? t("sidebar.agentMenu.unmute") : t("sidebar.agentMenu.mute")}</span>
-            </ContextMenu.Item>
+            <ChatMuteItems
+              menu={ContextMenu}
+              muted={muted()}
+              onSetMuted={(on, until) => setMuted()(menuProps.agent.id, on, until)}
+            />
           )}
         </Show>
         <Show when={!menuProps.userHidden && props.onNewAgentThread}>

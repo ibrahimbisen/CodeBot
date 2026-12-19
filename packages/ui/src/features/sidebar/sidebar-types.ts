@@ -153,7 +153,8 @@ export interface SidebarProps {
   onMarkAgentRead?: ((agentId: string) => void) | undefined;
   onMarkAgentUnread?: ((agentId: string) => void) | undefined;
   mutedAgentIds?: ReadonlySet<string> | undefined;
-  onSetAgentMuted?: ((agentId: string, muted: boolean) => void) | undefined;
+  /** `until`: the end of a timed mute (ms since 1970); none: until the person turns it off. */
+  onSetAgentMuted?: ((agentId: string, muted: boolean, until?: number) => void) | undefined;
   onHideAgent?: ((agentId: string) => void) | undefined;
   onRestoreAgent?: ((agentId: string) => void) | undefined;
   onNewAgentThread?: ((agentId: string) => void) | undefined;
@@ -204,7 +205,7 @@ export type SidebarAgentState =
   | { kind: "waiting"; reason: SidebarWaitReason; detail: string | null }
   | { kind: "working" }
   | { kind: "responded" }
-  | { kind: "unread"; count: number }
+  | { kind: "unread"; count: number; muted?: boolean }
   | { kind: "routine"; phase: SidebarRoutinePhase; count: number }
   | { kind: "limited"; resetsAt: number | null };
 

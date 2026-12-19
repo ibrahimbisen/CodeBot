@@ -377,6 +377,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_mute_is_personal_for_two_people_in_one_chat() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = AgentNotificationLevelStore::in_folder(folder.path());
+        store.load().unwrap();
+        let end = now() + 3_600_000;
+        // Ada mutes the chat for an hour; Ben has nothing set, and then mutes it without an end.
+        store.set_until("ada", "chat", end).await.unwrap();
+        assert_eq!(store.levels("ada"), vec![("chat".to_string(), "nothing".to_string())]);
+        assert!(store.levels("ben").is_empty(), "the mute of Ada does not reach Ben");
+        assert_eq!(store.snapshot("ben", &[]), json!({"server": null, "agents": []}));
+        store.set("ben", "chat", Some("nothing")).await.unwrap();
+        // Ada turns hers off: Ben keeps his.
+        store.set("ada", "chat", None).await.unwrap();
+        assert!(store.levels("ada").is_empty());
+        assert_eq!(store.levels("ben"), vec![("chat".to_string(), "nothing".to_string())]);
+        assert_eq!(store.snapshot("ben", &[]).get("mutedUntil"), None, "no end time for Ben");
+    }
+
+    #[tokio::test]
     async fn a_new_choice_ends_the_timer_of_the_old_one() {
         let folder = tempfile::tempdir().unwrap();
         let store = AgentNotificationLevelStore::in_folder(folder.path());

@@ -31,6 +31,14 @@
   line-height: 16px;
 }
 
+.agent-row-agent-status-unread.agent-row-agent-status-muted {
+  --sidebar-felt-under: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--codebot-text-muted) 80%, var(--codebot-bg-sidebar)),
+    color-mix(in srgb, var(--codebot-text-muted) 60%, var(--codebot-bg-sidebar))
+  );
+}
+
 .agent-row-unread-count {
   position: relative;
   margin-inline-end: -0.06em;
@@ -210,4 +218,9 @@
   height: 0;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* A muted chat: the unread count is dull, not plum. */
+.agent-row-agent-status-unread.agent-row-agent-status-muted::before {
+  filter: brightness(0.8) saturate(0) contrast(1.05);
 }

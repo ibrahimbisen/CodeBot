@@ -79,7 +79,11 @@ export function SidebarPinnedGroup() {
               const channelWait = () => (item.chat.kind === "channel" ? props.channelWaits?.[item.chat.id] : undefined);
               const channelBadge = createMemo(() =>
                 item.chat.kind === "channel"
-                  ? sidebarUnreadBadge(item.chat.channel.unreadCount, channelWait())
+                  ? sidebarUnreadBadge(
+                      item.chat.channel.unreadCount,
+                      channelWait(),
+                      props.mutedAgentIds?.has(item.chat.id) ?? false,
+                    )
                   : undefined,
               );
               const subagents = () => (item.chat.kind === "agent" ? props.agentSubagents?.[item.chat.id] : undefined);

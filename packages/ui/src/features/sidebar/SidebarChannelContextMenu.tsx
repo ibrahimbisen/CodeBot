@@ -1,7 +1,8 @@
 import type { ChannelSummary } from "@codebot/contracts/ipc";
-import { Archive, Bell, BellOff, ContextMenu, MessagesSquare, Pin, PinOff, RotateCcw } from "@codebot/ui";
+import { Archive, ContextMenu, MessagesSquare, Pin, PinOff, RotateCcw } from "@codebot/ui";
 import { Show } from "solid-js";
 import { useText } from "../../text";
+import { ChatMuteItems } from "./ChatMuteItems";
 import { DeleteIcon, EditIcon } from "./SidebarIcons";
 import { SidebarMoveToSubmenu } from "./SidebarMoveToSubmenu";
 import type { SidebarPinnedItem } from "./sidebar-pins";
@@ -30,14 +31,13 @@ export function SidebarChannelContextMenu(menuProps: { channel: ChannelSummary; 
           </Show>
           <span>{menuProps.pinned ? t("sidebar.unpin") : t("sidebar.pin")}</span>
         </ContextMenu.Item>
-        <Show when={(menuProps.channel.people?.length ?? 0) > 0 && props.onSetAgentMuted}>
+        <Show when={props.onSetAgentMuted}>
           {(setMuted) => (
-            <ContextMenu.Item data-cuelume-tap="toggle" onSelect={() => setMuted()(menuProps.channel.id, !muted())}>
-              <Show when={muted()} fallback={<BellOff class="agent-context-icon size-4" aria-hidden="true" />}>
-                <Bell class="agent-context-icon size-4" aria-hidden="true" />
-              </Show>
-              <span>{muted() ? t("sidebar.channelMenu.unmute") : t("sidebar.channelMenu.mute")}</span>
-            </ContextMenu.Item>
+            <ChatMuteItems
+              menu={ContextMenu}
+              muted={muted()}
+              onSetMuted={(on, until) => setMuted()(menuProps.channel.id, on, until)}
+            />
           )}
         </Show>
         <SidebarMoveToSubmenu chatId={menuProps.channel.id} />
