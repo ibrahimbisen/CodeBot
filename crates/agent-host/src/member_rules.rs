@@ -1,0 +1,72 @@
+use crate::host::AgentHost;
+use crate::tools::env::{Res, ToolEnv};
+use serde_json::Value;
+use std::sync::Arc;
+
+pub trait MemberRules: Send + Sync {
+    fn member_of_agent(&self, agent_id: &str) -> Option<String>;
+    fn member_of_mcp_server(&self, mcp_server_id: &str) -> Option<String>;
+    fn is_member(&self, person_id: &str) -> bool;
+    fn mcp_server_lists_agent(&self, mcp_server_id: &str, agent_id: &str) -> bool;
+    fn claim_agent(&self, agent_id: &str, member_id: &str) -> Result<(), String>;
+}
+
+impl AgentHost {
+    pub fn member_of_agent(&self, agent_id: &str) -> Option<String> {
+        self.member_rules().and_then(|rules| rules.member_of_agent(agent_id))
+    }
+
+    pub fn member_of_mcp_server(&self, mcp_server_id: &str) -> Option<String> {
+        self.member_rules().and_then(|rules| rules.member_of_mcp_server(mcp_server_id))
+    }
+
+    pub fn is_member(&self, person_id: &str) -> bool {
+        self.member_rules().is_some_and(|rules| rules.is_member(person_id))
+    }
+
+    pub fn claim_agent_for_member(&self, agent_id: &str, member_id: &str) -> Result<(), String> {
+        self.member_rules().map_or(Ok(()), |rules| rules.claim_agent(agent_id, member_id))
+    }
+}
+
+pub(crate) fn member_behind_turn(host: &Arc<AgentHost>, env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Option<String>> {
+    if let Some(member) = host.member_of_agent(agent_id) {
+        return Ok(Some(member));
+    }
+    Ok(members_behind_turn(host, env, agent_id, turn_id)?.into_iter().next())
+}
+
+pub(crate) fn members_behind_turn(host: &Arc<AgentHost>, env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
+    let mut people = people_behind_turn(host, env, agent_id, turn_id)?;
+    people.retain(|person| host.is_member(person));
+    Ok(people)
+}
+
+pub(crate) fn people_behind_turn(host: &Arc<AgentHost>, env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
+    let mut found: Vec<String> = Vec::new();
+    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
+        let text = |path: &str| context.pointer(path).and_then(Value::as_str).unwrap_or_default();
+        let sender_agent = Some(text("/delivery/sender/agentId")).filter(|_| text("/delivery/sender/kind") == "agent");
+        for person in people_behind_message(host, env, text("/delivery/messageId"), sender_agent)? {
+            if !found.contains(&person) {
+                found.push(person);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn people_behind_message(host: &Arc<AgentHost>, env: &dyn ToolEnv, message_id: &str, sender_agent: Option<&str>) -> Res<Vec<String>> {
+    if let Some(agent_id) = sender_agent {
+        let mut people = env.requester_ids(message_id)?;
+        people.extend(host.member_of_agent(agent_id));
+        return Ok(people);
+    }
+    let sender = env.sender_member(message_id)?;
+    Ok(sender.as_ref().and_then(|member| member.get("id")).and_then(Value::as_str).map(str::to_string).into_iter().collect())
+}
+
+pub(crate) fn sent_by(host: &Arc<AgentHost>, env: &dyn ToolEnv, message_id: &str, person_id: &str) -> bool {
+    let sent = people_behind_message(host, env, message_id, None).unwrap_or_default();
+    sent.iter().any(|person| person == person_id) || env.requester_ids(message_id).is_ok_and(|people| people.iter().any(|person| person == person_id))
+}

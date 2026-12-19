@@ -424,6 +424,12 @@ pub async fn route_agents(
             };
             let id = request_id(body.get("requestId"))?;
             require_request_agent(agents, view, &id, caller).await?;
+            if decision == "accept" && !view.admin {
+                let agent = agents.agent_for_request(id.clone()).await;
+                if agent.is_some_and(|agent| !view.made(&agent)) {
+                    return Err(HttpError::new(403, text("error.team.approvalNotForMembers")));
+                }
+            }
             let input = json!({ "requestId": id, "decision": decision });
             call_as("agent:respond-to-approval", input).await?;
             return Ok(Some(RouteAnswer::Empty(204)));
@@ -705,6 +711,9 @@ pub async fn route_agents(
                 && !can_administer_server(Some(request.member.role))
             {
                 return Err(HttpError::new(403, text("error.host.borrowMemberFullAccess")));
+            }
+            if body.get("computerUse") == Some(&json!(true)) && !can_administer_server(Some(request.member.role)) {
+                return Err(HttpError::new(403, text("error.team.computerUseNotForMembers")));
             }
             body.insert("agentId".into(), json!(agent_id));
             RouteAnswer::Json(200, call("agent:update", Value::Object(body)).await?)

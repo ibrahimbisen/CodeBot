@@ -2561,6 +2561,13 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   white-space: nowrap;
 }
 
+/* An invitation to a whole server says so in full, so this line may wrap. */
+.sidebar-invitation-copy .sidebar-invitation-scope {
+  overflow: visible;
+  color: var(--codebot-text-primary);
+  white-space: normal;
+}
+
 .sidebar-invitation-error {
   grid-column: 1 / -1;
   color: var(--codebot-text-danger, var(--codebot-text-muted));

@@ -1,3 +1,4 @@
+import type { SentChatInvitation } from "@codebot/contracts/chat-invitations";
 import {
   type AgentAccessChange,
   type AgentAccessSnapshot,
@@ -17,11 +18,13 @@ import { createSignal, createStore } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import type { ServerBrowserProfilesOptions } from "../src/features/browser/ServerBrowserProfilesPanel";
+import type { InvitablePerson } from "../src/features/people/invitable-people";
 import { OwnerTransferPrompt } from "../src/features/servers/OwnerTransferPrompt";
 import type { ServerAuditOptions } from "../src/features/servers/ServerAuditSection";
 import type { OwnerTransferCalls } from "../src/features/servers/ServerOwnerTransferSection";
 import type { ServerAgentAccessOptions } from "../src/features/servers/ServerRolesSection";
 import { ServerSettingsModal, type ServerSettingsModalProps } from "../src/features/servers/ServerSettingsModal";
+import { createServerAppInvites } from "../src/features/servers/server-app-invites";
 import {
   STORY_AGENT_SUMMARIES,
   STORY_HOST_STATUS,
@@ -618,6 +621,83 @@ export const AuditLogEmpty: Story = {
 
 export const MembersWithRoles: Story = {
   args: { initialSection: "members", agentAccess: storyAgentAccess() },
+};
+
+const appInviteNow = Date.now();
+const appInviteSent = (
+  id: string,
+  email: string,
+  name: string,
+  state: "sent" | "seen" | "joined" | "declined" | "expired",
+  role: "member" | "admin" = "member",
+): SentChatInvitation => ({
+  kind: "server",
+  role,
+  inviteId: id,
+  email,
+  userId: `user-${id}`,
+  name,
+  state,
+  stateAt: appInviteNow - 90 * 60_000,
+  createdAt: appInviteNow - 3 * 60 * 60_000,
+  expiresAt: appInviteNow + 29 * 24 * 60 * 60_000,
+  delivery: "app",
+});
+
+const appInviteStore = createServerAppInvites({
+  api: () => ({
+    server: async () => ({
+      supported: true,
+      invitations: [
+        appInviteSent("a", "ben@example.com", "Ben Ortiz", "seen"),
+        appInviteSent("b", "dot@example.com", "Dot Rivera", "declined"),
+        appInviteSent("c", "cy@example.com", "Cy Lang", "joined", "admin"),
+        appInviteSent("d", "fay@example.com", "Fay Moreau", "sent"),
+      ],
+    }),
+  }),
+  serverId: () => localServer.id,
+  revoke: async () => undefined,
+});
+void appInviteStore.load();
+
+const appInvitePeople: InvitablePerson[] = [
+  {
+    key: "person:ada",
+    email: "ada@example.com",
+    name: "Ada Example",
+    avatarUrl: null,
+    userId: "ada",
+    group: "known",
+    unconfirmed: false,
+  },
+  {
+    key: "person:ben",
+    email: "ben@example.com",
+    name: "Ben Ortiz",
+    avatarUrl: null,
+    userId: "user-a",
+    group: "known",
+    unconfirmed: false,
+  },
+  {
+    key: "person:eli",
+    email: "eli@example.com",
+    name: "Eli Park",
+    avatarUrl: null,
+    userId: "eli",
+    group: "codebot",
+    unconfirmed: false,
+  },
+];
+
+/** The new way: the invitation goes to the app of the person. The owner sees the state of each one. */
+export const InviteInTheApp: Story = {
+  args: {
+    server: { ...localServer, memberLimit: 10 },
+    initialSection: "members",
+    appInvites: { store: appInviteStore, people: () => appInvitePeople },
+  },
 };
 
 export const InviteByEmail: Story = {

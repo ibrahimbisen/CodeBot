@@ -1241,6 +1241,15 @@ impl AgentService for AgentHost {
         Ok(on_agent_thread(self, move |host| async move { crate::people::stop_turns(&host, &agent_ids).await }).await?)
     }
 
+    async fn stop_member_turns(&self) -> Result<u32, ServiceError> {
+        Ok(on_agent_thread(self, |host| async move { crate::people::stop_member_turns(&host).await }).await?)
+    }
+
+    async fn stop_person_work(&self, person_id: &str, agent_ids: Vec<String>) -> Result<(), ServiceError> {
+        let person_id = person_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move { crate::people::stop_person_work(&host, &person_id, &agent_ids).await }).await?)
+    }
+
     // ---------- live voice (RT-WIRE3-B, `crate::live_voice`) ----------
 
     /// `startLiveVoice(input, voice, owner)`: a failure is `AgentLifecycleFailed({ operation: "startLiveVoice", cause

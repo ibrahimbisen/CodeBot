@@ -27,8 +27,10 @@ pub async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender
     let Some(call) = ToolCall::from_json(params) else {
         return Err(ToolError::Failed("Invalid dynamic tool request.".to_string()));
     };
-    let host = HostMarketplace { host: Arc::clone(env.host()), app: app_messaging(env.host()) };
-    let mcp = McpTools::new(Arc::new(super::mcp_servers::HostMcp::new(env, request)));
+    let servers = super::mcp_servers::HostMcp::behind_turn(env, request, sender, &call.turn_id)?;
+    let member = servers.member().map(str::to_string);
+    let host = HostMarketplace { host: Arc::clone(env.host()), app: app_messaging(env.host()), member };
+    let mcp = McpTools::new(Arc::new(servers));
     let tools = MarketplaceTools::new(Arc::new(host), Some(Arc::new(mcp)));
     let ctx = NetCtx { call: &call, sender: Some(sender), cancel: &request.signal };
     match tools.handle(ctx).await? {
@@ -41,6 +43,7 @@ pub async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender
 struct HostMarketplace {
     host: Arc<AgentHost>,
     app: Option<Arc<dyn AppMessaging>>,
+    member: Option<String>,
 }
 
 impl HostMarketplace {
@@ -94,7 +97,10 @@ impl MarketplaceHost for HostMarketplace {
             .inspect_err(|error| tracing::warn!(error = %self.host.redact_mcp(&error.message), "Could not read the MCP servers."))
             .ok()?;
         let home = self.host.home().display().to_string();
-        let config = saved.into_iter().find(|config| {
+        let mine = |config: &McpServerConfig| {
+            self.member.is_none() || self.host.member_of_mcp_server(&config.id) == self.member
+        };
+        let config = saved.into_iter().filter(mine).find(|config| {
             codebot_catalog::plugins::catalog_plugin_slug(&catalog_config(config), &listed, &home).as_deref() == Some(app_id)
         })?;
         Some(MarketplaceAppServer { config, setup_steps: server.setup_steps.clone() })

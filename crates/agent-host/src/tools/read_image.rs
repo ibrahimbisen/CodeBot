@@ -87,7 +87,24 @@ fn fit(file: &[u8]) -> Fit {
     Fit::Fitted { data_url: data_url(mime, &bytes), width: fitted.width(), height: fitted.height(), source_width, source_height }
 }
 
+fn read_opened(mut file: std::fs::File) -> Result<Vec<u8>, String> {
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
+    if size == 0 {
+        return Err("The image file is empty. Ask the user to attach the image again.".into());
+    }
+    if size > READ_IMAGE_MAX_FILE_BYTES {
+        return Err(format!("The image file is larger than {} MB.", READ_IMAGE_MAX_FILE_BYTES / 1024 / 1024));
+    }
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
 fn read_file(env: &HostEnv, sender: &str, path: &str) -> Result<Vec<u8>, String> {
+    if env.host().member_of_agent(sender).is_some() {
+        let source = super::attachments::open_sources(env.host(), sender, &[path.to_string()])?.remove(0);
+        return read_opened(source.file);
+    }
     let agent = env.host().store().map_err(|error| error.message)?.get(sender).map(Value::Object).unwrap_or(Value::Null);
     let workspace = crate::engine_routes::workspace::agent_working_directory(env.host(), &agent);
     let candidate = match workspace.as_str() {

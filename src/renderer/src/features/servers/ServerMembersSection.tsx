@@ -48,16 +48,18 @@ import { prefersReducedMotion } from "@codebot/ui/utils";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, For, onCleanup, Show, untrack } from "solid-js";
 import { desktopAnalytics } from "../../analytics";
+import { GroupPeoplePicker } from "../channels/GroupPeoplePicker";
 import type { KnownPerson } from "../people/known-people";
 import { PersonSuggestionList } from "../people/PersonSuggestionList";
 import { createShareLink, ShareLinkChoices, ShareLinkToggle } from "../people/ShareLinkButtons";
+import { ServerAppInviteList } from "./ServerAppInviteList";
 import { ServerGuestsSection } from "./ServerGuestsSection";
 import { ServerInvitesEmpty } from "./ServerInvitesEmpty";
 import type { ServerRolesSection } from "./ServerRolesSection";
 import { serverRoleCanAdminister } from "./server-capabilities";
 import type { ServerSettingsSectionHost } from "./server-settings-section";
 
-type InviteMode = "link" | "email" | "perma";
+type InviteMode = "app" | "link" | "email" | "perma";
 type InviteRole = Exclude<TeamRole, "owner">;
 
 const ROLE_OPTIONS: InviteRole[] = ["member", "admin"];
@@ -162,8 +164,14 @@ export function createServerMembersSection(
     return limit !== null && activeMembers().length >= limit;
   };
   const knownPeople = (): readonly KnownPerson[] | undefined => props.knownPeople?.();
+  // The new way: the invitation goes to the app of the person. An older app or service has no such way: only the link stays.
+  const appInvites = () => props.appInvites;
+  const appSupported = () => canManage() && appInvites()?.store.supported() === true;
   const memberEmails = createMemo(
     () => new Set(activeMembers().flatMap((member) => (member.email ? [member.email.toLowerCase()] : []))),
+  );
+  const appPeople = createMemo(() =>
+    (appInvites()?.people() ?? []).filter((person) => !memberEmails().has(person.email)),
   );
   const invitedEmail = () => {
     const email = normalizeEmailAddress(panels.invite.email);
@@ -211,6 +219,22 @@ export function createServerMembersSection(
       busy() === null &&
       (panels.invite.mode !== "email" || invitedEmail() !== null),
   );
+
+  // The new way is the first choice when it works. When it stops working, the link comes back.
+  let appOffered = false;
+  createEffect(appSupported, (supported) => {
+    const mode = untrack(() => panels.invite.mode);
+    if (supported && !appOffered && mode === "link") {
+      appOffered = true;
+      setPanels((state) => {
+        state.invite.mode = "app";
+      });
+    } else if (!supported && mode === "app") {
+      setPanels((state) => {
+        state.invite.mode = "link";
+      });
+    }
+  });
 
   createEffect(
     () => ({ invites: props.invites, currentTime: now() }),
@@ -469,6 +493,9 @@ export function createServerMembersSection(
           description={t("server.invite.description")}
           actions={
             <SlidingTabs.List aria-label={t("server.invite.method")}>
+              <Show when={appSupported()}>
+                <SlidingTabs.Trigger value="app">{t("chat-invitations.server.tab")}</SlidingTabs.Trigger>
+              </Show>
               <SlidingTabs.Trigger value="link">{t("server.invite.link")}</SlidingTabs.Trigger>
               <Show when={knownPeople()}>
                 <SlidingTabs.Trigger value="email">{t("server.invite.byEmail")}</SlidingTabs.Trigger>
@@ -482,6 +509,13 @@ export function createServerMembersSection(
           <Card class="server-settings-invite-card">
             <div class="server-settings-invite-composer">
               <SlidingTabs.ContentSlot>
+                <Show when={appSupported()}>
+                  <SlidingTabs.Content value="app" class="server-settings-invite-mode-panel">
+                    <Text variant="caption" tone="muted" class="server-settings-invite-hint">
+                      {published() ? t("chat-invitations.server.hint") : t("people.publish.needed")}
+                    </Text>
+                  </SlidingTabs.Content>
+                </Show>
                 <SlidingTabs.Content value="link" class="server-settings-invite-mode-panel">
                   <Input
                     ref={(element) => (inviteLinkInput = element)}
@@ -555,69 +589,100 @@ export function createServerMembersSection(
                 </SelectTrigger>
                 <SelectContent mount={host.menuMount()} />
               </Select>
-              <Show
-                when={panels.invite.mode === "email" && panels.invite.email ? null : panels.invite.result}
-                fallback={
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="default"
-                    loading={busy() === "invite"}
-                    disabled={!canInvite()}
-                    onClick={() => void createInvite()}
-                  >
-                    {t("server.invite.createLink")}
-                  </Button>
-                }
-              >
-                {(result) => (
-                  <div class="server-settings-invite-share">
-                    <Show when={panels.invite.mode !== "email"}>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        class="server-settings-invite-new-link"
-                        aria-label={t("server.invite.createNewLinkLabel")}
-                        title={t("server.invite.createNewLink")}
-                        loading={busy() === "invite"}
-                        disabled={!canInvite()}
-                        onClick={() => void createInvite()}
-                      >
-                        <RefreshCw />
-                        {t("server.invite.newLink")}
-                      </Button>
-                    </Show>
-                    <Show when={!inviteUsed() && !inviteExpired()}>
-                      <CopyButton
-                        class="server-settings-invite-copy"
-                        value={result().inviteUrl}
-                        label={t("server.invite.copyLink")}
-                        copiedLabel={t("common.copied")}
-                        size="sm"
-                        variant="default"
-                        onCopy={() => trackInvite("invite_link_copied")}
-                        onCopyError={host.showCopyError}
-                      />
-                      <ShareLinkToggle share={inviteShare} />
-                      <Button
-                        size="icon-sm"
-                        variant="default"
-                        aria-label={t("server.invite.showQr")}
-                        aria-expanded={panels.invite.showQr ? "true" : "false"}
-                        onClick={() => {
-                          if (!panels.invite.showQr) trackInvite("invite_qr_shown");
-                          setPanels((state) => {
-                            state.invite.showQr = !state.invite.showQr;
-                          });
-                        }}
-                      >
-                        <ScanLine />
-                      </Button>
-                    </Show>
-                  </div>
-                )}
+              <Show when={panels.invite.mode !== "app"}>
+                <Show
+                  when={panels.invite.mode === "email" && panels.invite.email ? null : panels.invite.result}
+                  fallback={
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      loading={busy() === "invite"}
+                      disabled={!canInvite()}
+                      onClick={() => void createInvite()}
+                    >
+                      {t("server.invite.createLink")}
+                    </Button>
+                  }
+                >
+                  {(result) => (
+                    <div class="server-settings-invite-share">
+                      <Show when={panels.invite.mode !== "email"}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          class="server-settings-invite-new-link"
+                          aria-label={t("server.invite.createNewLinkLabel")}
+                          title={t("server.invite.createNewLink")}
+                          loading={busy() === "invite"}
+                          disabled={!canInvite()}
+                          onClick={() => void createInvite()}
+                        >
+                          <RefreshCw />
+                          {t("server.invite.newLink")}
+                        </Button>
+                      </Show>
+                      <Show when={!inviteUsed() && !inviteExpired()}>
+                        <CopyButton
+                          class="server-settings-invite-copy"
+                          value={result().inviteUrl}
+                          label={t("server.invite.copyLink")}
+                          copiedLabel={t("common.copied")}
+                          size="sm"
+                          variant="default"
+                          onCopy={() => trackInvite("invite_link_copied")}
+                          onCopyError={host.showCopyError}
+                        />
+                        <ShareLinkToggle share={inviteShare} />
+                        <Button
+                          size="icon-sm"
+                          variant="default"
+                          aria-label={t("server.invite.showQr")}
+                          aria-expanded={panels.invite.showQr ? "true" : "false"}
+                          onClick={() => {
+                            if (!panels.invite.showQr) trackInvite("invite_qr_shown");
+                            setPanels((state) => {
+                              state.invite.showQr = !state.invite.showQr;
+                            });
+                          }}
+                        >
+                          <ScanLine />
+                        </Button>
+                      </Show>
+                    </div>
+                  )}
+                </Show>
               </Show>
             </div>
+            <Show when={panels.invite.mode === "app" && appSupported() && !inviteBlocked() ? appInvites() : undefined}>
+              {(app) => (
+                <>
+                  <GroupPeoplePicker
+                    members={[]}
+                    selected={[]}
+                    onToggle={() => undefined}
+                    idPrefix="server-app-invite"
+                    people={appPeople()}
+                    taken={memberEmails()}
+                    invite={{
+                      chatName: () => props.server.name,
+                      stateOf: (row) => app().store.stateOf(row),
+                      onInvite: (row) => {
+                        if (published()) void app().store.invite(row, panels.invite.role);
+                      },
+                      onUndo: (row) => void app().store.undo(row),
+                      onCopyError: host.showCopyError,
+                    }}
+                  />
+                  <ServerAppInviteList
+                    store={app().store}
+                    serverName={props.server.name}
+                    role={panels.invite.role}
+                    onCopyError={host.showCopyError}
+                  />
+                </>
+              )}
+            </Show>
             <ShareLinkChoices share={inviteShare} />
             <Show when={panels.invite.mode === "email" && !inviteBlocked() ? knownPeople() : undefined}>
               {(known) => (

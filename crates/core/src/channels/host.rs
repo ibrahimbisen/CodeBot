@@ -58,7 +58,7 @@ mod workspace_file;
 #[cfg(test)]
 mod capability_guard;
 
-pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
+pub(crate) fn app_host(context: &Context) -> Arc<HostApp> {
     let shared = context.shared(|context| {
         let sender = context.clone();
         let on_status: StatusListener = Arc::new(move |status| sender.emit(codebot_host::rpc::EVENT, status.clone()));
