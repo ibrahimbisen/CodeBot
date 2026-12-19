@@ -6,6 +6,7 @@ pub const INVITE_ORIGIN: &str = "https://codebot.example";
 pub const INVITE_PATH: &str = "/join";
 pub const CONTROL_PLANE_ORIGIN: &str = "https://api.codebot.example";
 const INVITE_FIELDS: [&str; 4] = ["api", "fingerprint", "invite", "server"];
+const WEB_INVITE_FIELDS: usize = 3;
 const INVALID: &str = "The CodeBot invitation link is invalid.";
 
 /// `InviteLinkPayload`.
@@ -130,6 +131,9 @@ pub fn parse_invite_url(value: &str, options: &InviteOptions) -> Result<InvitePa
     let pairs: Vec<(String, String)> = url.query_pairs().map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
     let mut keys: Vec<&str> = pairs.iter().map(|(key, _)| key.as_str()).collect();
     keys.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
+    if url.scheme() != "codebot" && url.path() == INVITE_PATH && empty_search(&url) && !empty_hash(&url) {
+        return parse_web_invite(&url, options);
+    }
     let only_fields = keys.len() == INVITE_FIELDS.len()
         && INVITE_FIELDS.iter().enumerate().all(|(index, field)| {
             keys[index] == *field && pairs.iter().filter(|(key, _)| key == field).count() == 1
@@ -150,6 +154,21 @@ pub fn parse_invite_url(value: &str, options: &InviteOptions) -> Result<InvitePa
     Ok(payload)
 }
 
+fn parse_web_invite(url: &Url, options: &InviteOptions) -> Result<InvitePayload, String> {
+    let pairs: Vec<(String, String)> =
+        url::form_urlencoded::parse(url.fragment().unwrap_or_default().as_bytes()).map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
+    let field = |name: &str| {
+        let mut found = pairs.iter().filter(|(key, _)| key == name).map(|(_, value)| value.clone());
+        found.next().filter(|_| found.next().is_none()).ok_or_else(|| INVALID.to_string())
+    };
+    if pairs.len() != WEB_INVITE_FIELDS || !url.username().is_empty() || url.password().is_some() {
+        return Err(INVALID.into());
+    }
+    let payload = InvitePayload { api_url: format!("{}/", origin(url)), server_id: field("server")?, fingerprint: field("fingerprint")?, token: field("invite")? };
+    validate(&payload, options)?;
+    Ok(payload)
+}
+
 fn write_payload(mut url: Url, payload: &InvitePayload) -> String {
     url.query_pairs_mut()
         .append_pair("api", &payload.api_url)
@@ -165,6 +184,19 @@ pub fn create_invite_url(payload: &InvitePayload, options: &InviteOptions) -> Re
     let api = Url::parse(&payload.api_url).map_err(|_| INVALID.to_string())?;
     let base = if is_self_hosted(&api, options) { "codebot://join" } else { "https://codebot.example/join" };
     Ok(write_payload(Url::parse(base).map_err(|_| INVALID.to_string())?, payload))
+}
+
+pub fn create_web_invite_url(payload: &InvitePayload, options: &InviteOptions) -> Result<String, String> {
+    validate(payload, options)?;
+    let mut url = Url::parse(&payload.api_url).map_err(|_| INVALID.to_string())?;
+    url.set_path(INVITE_PATH);
+    let secret = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("server", &payload.server_id)
+        .append_pair("fingerprint", &payload.fingerprint)
+        .append_pair("invite", &payload.token)
+        .finish();
+    url.set_fragment(Some(&secret));
+    Ok(url.to_string())
 }
 
 #[cfg(test)]
@@ -190,6 +222,34 @@ mod tests {
         let development = InviteOptions { allow_local_development_api_url: true, self_hosted_api_origin: None };
         assert!(parse_invite_url(&link("http://localhost:3000/"), &development).is_ok());
         assert!(parse_invite_url(&format!("{}&x=1", link("https://api.codebot.example/")), &InviteOptions::default()).is_err());
+    }
+
+    #[test]
+    fn a_web_link_names_the_account_service_by_its_own_address() {
+        let own = InviteOptions { allow_local_development_api_url: false, self_hosted_api_origin: Some("https://account.example.test".into()) };
+        let payload = InvitePayload {
+            api_url: "https://account.example.test/".into(),
+            server_id: "0b6f6d6e-1c1a-4b6f-9a3e-0e8c4c1f2a3b".into(),
+            fingerprint: FINGERPRINT.into(),
+            token: TOKEN.into(),
+        };
+        let link = create_web_invite_url(&payload, &own).unwrap();
+        assert!(link.starts_with("https://account.example.test/join#server=0b6f6d6e"), "{link}");
+        assert_eq!(parse_invite_url(&link, &own).unwrap(), payload);
+        assert!(parse_invite_url(&link, &InviteOptions::default()).is_err(), "another account service");
+        let evil = link.replace("account.example.test", "evil.example.test");
+        for bad in [
+            evil,
+            format!("{link}&api=https%3A%2F%2Fevil.example.test%2F"),
+            format!("{link}&invite={TOKEN}"),
+            link.replace("/join#", "/other#"),
+            link.replace("/join#", "/join?api=x#"),
+            link.replace("https://account", "https://user:secret@account"),
+            link.replace("https:", "http:"),
+            link.replace("&invite=", "&token="),
+        ] {
+            assert!(parse_invite_url(&bad, &own).is_err(), "{bad}");
+        }
     }
 
     #[test]

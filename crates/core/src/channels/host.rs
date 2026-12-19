@@ -99,7 +99,10 @@ pub(super) fn app_host(context: &Context) -> Arc<HostApp> {
         if let Some(chats) = app.team_api().routes().chat_agents() {
             app.guest_chats().set_chats(Arc::clone(chats));
             if app.guest_chats().available() {
-                app.team_api().install_routes(|routes| routes.set_chat_guests());
+                app.team_api().install_routes(|routes| {
+                    routes.set_chat_guests();
+                    routes.set_chat_invitations();
+                });
             }
         }
         let stopping = Arc::clone(&app);

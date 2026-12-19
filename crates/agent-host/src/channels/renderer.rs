@@ -175,7 +175,16 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             Ok(super::guests::server_guests(&host, &ids).await?)
         }
     });
-    registry.register(INVITATIONS, move |_| async move { Err(AgentError::text("error.chat.serverTooOld").into()) });
+    let invitations_host = Arc::clone(host);
+    registry.register(INVITATIONS, move |call| {
+        let host = Arc::clone(&invitations_host);
+        async move {
+            host.remember(&call);
+            let (channel_id, action) = super::invitations::parse(&scoped_payload(&call.params)?)?;
+            let person = crate::identity::chat_actor(&host, Some(&channel_id), true).await?;
+            Ok(super::invitations::act(&host, person, &channel_id, action).await?)
+        }
+    });
     registry.register(GUEST_VIEW, move |_| async move { Err(AgentError::text("error.chat.guestNotFound").into()) });
     let typing_host = Arc::clone(host);
     registry.register(TYPING, move |call| {

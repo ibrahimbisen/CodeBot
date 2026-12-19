@@ -478,6 +478,7 @@
     "/v1/channels/delete": "closed",
     "/v1/channels/guest-view": "open",
     "/v1/channels/guests": "closed",
+    "/v1/channels/invitations": "closed",
     "/v1/channels/history/delete": "closed",
     "/v1/channels/image": "open",
     "/v1/channels/memories": "closed",

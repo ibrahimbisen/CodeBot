@@ -556,6 +556,10 @@ impl codebot_app_services::HostService for SharedHost {
         self.guests.invite(channel_id, chat_name, email).await.map_err(service_error)
     }
 
+    async fn chat_guest_invitation(&self, channel_id: &str, chat_name: &str, person: Value) -> Result<Value, ServiceError> {
+        self.guests.invitation(channel_id, chat_name, &person).await.map_err(service_error)
+    }
+
     async fn chat_guest_invites(&self, channel_id: &str) -> Result<Value, ServiceError> {
         self.guests.invites(channel_id).await.map_err(service_error)
     }

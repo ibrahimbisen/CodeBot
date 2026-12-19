@@ -10,6 +10,7 @@ mod capability {
     pub const GROUP_CHAT: &str = "group-chat-v1";
     pub const CHAT_INVITES: &str = "chat-email-invites-v1";
     pub const CHAT_GUESTS: &str = "chat-guests-v1";
+    pub const CHAT_INVITATIONS: &str = "chat-invitations-v1";
     pub const CHAT_GUEST_VIEW: &str = "chat-guest-view-v1";
     pub const AGENT_TASKS: &str = "agent-tasks-v1";
     pub const THREAD_FILES: &str = "agent-thread-files-v1";
@@ -113,6 +114,7 @@ mod route {
     pub const CHANNELS_TYPING: &str = "/v1/channels/typing";
     pub const CHANNELS_PEOPLE_INVITES: &str = "/v1/channels/people/invites";
     pub const CHANNELS_GUESTS: &str = "/v1/channels/guests";
+    pub const CHANNELS_INVITATIONS: &str = "/v1/channels/invitations";
     pub const TEAM_GUESTS: &str = "/v1/team/guests";
     pub const CHANNELS_GUEST_VIEW: &str = "/v1/channels/guest-view";
 
@@ -971,6 +973,12 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
                 )));
             }
             remote.post(route::CHANNELS_GUESTS, action.wire(&channel_id), object)
+        }),
+        "agent:channels:invitations" => checked(codebot_agent_host::channels::invitations::parse, payload).and_then(|(channel_id, action)| {
+            if !remote.supports(capability::CHAT_INVITATIONS) {
+                return Err(Failure::text(text("error.chat.serverTooOld")));
+            }
+            remote.post(route::CHANNELS_INVITATIONS, action.wire(&channel_id), object)
         }),
         "agent:channels:server-guests" => {
             if !remote.supports(capability::CHAT_GUESTS) {

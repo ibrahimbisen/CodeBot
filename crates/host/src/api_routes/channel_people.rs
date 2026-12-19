@@ -23,6 +23,7 @@ pub const CAPABILITY: &str = "group-chat-v1";
 /// The capabilities these routes serve.
 pub const CAPABILITIES: &[&str] = &[CAPABILITY];
 pub const INVITES_CAPABILITY: &str = "chat-email-invites-v1";
+pub const INVITATIONS_CAPABILITY: &str = "chat-invitations-v1";
 pub const GUESTS_CAPABILITY: &str = "chat-guests-v1";
 /// `GROUP_CHAT_ROUTES`.
 const SET_PEOPLE: &str = "/v1/channels/people/set";
@@ -30,6 +31,7 @@ const TYPING: &str = "/v1/channels/typing";
 const PEOPLE: &str = "/v1/team/people";
 const INVITES: &str = "/v1/channels/people/invites";
 const GUESTS: &str = "/v1/channels/guests";
+const INVITATIONS: &str = "/v1/channels/invitations";
 const SERVER_GUESTS: &str = "/v1/team/guests";
 /// `GROUP_CHAT_PEOPLE_LIST_LIMIT`.
 const PEOPLE_LIST_LIMIT: usize = 1_000;
@@ -143,7 +145,7 @@ pub async fn route_channel_people(
     agents: Option<&Arc<dyn TeamAgentApi>>,
     view: &AgentView,
 ) -> Result<Option<RouteAnswer>, HttpError> {
-    if request.method != "POST" || ![SET_PEOPLE, TYPING, PEOPLE, INVITES, GUESTS, SERVER_GUESTS].contains(&request.path) {
+    if request.method != "POST" || ![SET_PEOPLE, TYPING, PEOPLE, INVITES, GUESTS, INVITATIONS, SERVER_GUESTS].contains(&request.path) {
         return Ok(None);
     }
     let Some(agents) = agents.filter(|_| request.has(CAPABILITY)) else {
@@ -154,6 +156,9 @@ pub async fn route_channel_people(
         return Ok(Some(RouteAnswer::Json(200, json!({ "people": people_of(&request.members()) }))));
     }
     if (request.path == GUESTS || request.path == SERVER_GUESTS) && !request.has(GUESTS_CAPABILITY) {
+        return Err(HttpError::new(400, text("error.chat.serverTooOld")));
+    }
+    if request.path == INVITATIONS && !request.has(INVITATIONS_CAPABILITY) {
         return Err(HttpError::new(400, text("error.chat.serverTooOld")));
     }
     if request.path == SERVER_GUESTS {
@@ -182,11 +187,12 @@ pub async fn route_channel_people(
         agents.channels("typing", json!({ "channelId": channel_id, "typing": typing }), &caller).await.map_err(http)?;
         return Ok(Some(RouteAnswer::Json(200, json!({}))));
     }
-    if request.path == GUESTS {
+    if request.path == GUESTS || request.path == INVITATIONS {
         if !admin && body.get("action").and_then(Value::as_str) != Some("list") {
             return Err(HttpError::new(403, text("error.chat.inviteManage")));
         }
-        let answer = agents.channels("guests", Value::Object(body), &caller).await.map_err(http)?;
+        let method = if request.path == GUESTS { "guests" } else { "invitations" };
+        let answer = agents.channels(method, Value::Object(body), &caller).await.map_err(http)?;
         return Ok(Some(RouteAnswer::Json(200, answer)));
     }
     if request.path == INVITES {

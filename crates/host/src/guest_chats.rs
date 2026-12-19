@@ -336,6 +336,15 @@ impl GuestChats {
         door.service.create_invite(TeamRole::Member, Some(email.to_string()), None).await
     }
 
+    pub async fn invitation(&self, channel_id: &str, chat_name: &str, person: &Value) -> HostResult<Value> {
+        let _turn = self.turn.lock().await;
+        let door = self.opened(channel_id, chat_name).await?;
+        self.finish_ending(channel_id).await?;
+        let account = self.account_id().ok_or_else(unavailable)?;
+        let chat_key = codebot_app_services::chat_invitations::chat_key(&account, channel_id);
+        door.service.create_chat_invite(&chat_key, chat_name, person).await
+    }
+
     pub async fn invites(&self, channel_id: &str) -> HostResult<Value> {
         match self.door(channel_id) {
             Some(door) => door.service.list_invites().await,

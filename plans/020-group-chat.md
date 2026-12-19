@@ -135,3 +135,10 @@ open a chat for guests. The old route makes a guest too when the host can.
   member takes the place of the guest in the chat, and the guest access ends.
 - **What a guest can still learn.** The account service lists the names and emails of the people of the address: the owner
   and the other guests of the same chat. The agents' messages in the chat are visible. Guests on the phone get no push yet.
+
+## 10. Invitations without a link (Mac)
+
+1. The inviter picks a person (`userId`) or types an email. The host makes the chat address, then the invitation, then writes the book, then cancels the older invitation.
+2. A typed email uses the `userId` when the people list has that email and the person is known or has a confirmed email. Else the answer is a link.
+3. The invited Mac shows the card from its inbox. Accept needs no fingerprint from a link: the key of the address comes from the account service.
+4. Tests: `crates/core/tests/chat_guests_two_computers.rs` (inviter), `crates/servers/tests/join_account.rs` (accept), `crates/core/src/channels/chat_invitations/tests.rs` (inbox).

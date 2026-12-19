@@ -9,11 +9,14 @@ use crate::manager::{Inner, RemoteServerManager, account_email, lock, required_s
 use crate::store::StoredServer;
 use crate::trace::Phase;
 use crate::webrtc::TransportEvent;
+use codebot_app_services::chat_invitations;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 const CHAT_SERVER_NAME_PREFIX: &str = "Chat: ";
+const ACCEPTED_HOST_RETRIES: [std::time::Duration; 3] =
+    [std::time::Duration::from_secs(2), std::time::Duration::from_secs(10), std::time::Duration::from_secs(30)];
 
 /// The account's view of the hosts (`#accountHidden`, `#keyChangedAt`).
 #[derive(Default)]
@@ -397,14 +400,7 @@ impl Inner {
             }
             Err(error) => return Err(error.into()),
         };
-        let on_this_computer = if Some(accepted_host.as_str()) == self.local_host_id().await.as_deref() {
-            Some(LOCAL_SERVER_ID.to_string())
-        } else if lock(&self.this_computer_servers).contains(&accepted_host) {
-            Some(accepted_host.clone())
-        } else {
-            None
-        };
-        if let Some(server_id) = on_this_computer {
+        if let Some(server_id) = self.server_on_this_computer(&accepted_host).await {
             self.set_active_server_id(&server_id);
             self.persist().await?;
             self.emit_changed();
@@ -413,28 +409,101 @@ impl Inner {
         if accepted_host != invite.server_id {
             return Err(Failure::text("error.remote.inviteAcceptedOtherHost"));
         }
+        self.add_accepted_host(&accepted_host, Some(&host_fingerprint)).await?;
+        self.webrtc.connect(&accepted_host).await?;
+        self.emit_changed();
+        required_summary(self.list(), &accepted_host)
+    }
+
+    async fn server_on_this_computer(&self, host_id: &str) -> Option<String> {
+        if Some(host_id) == self.local_host_id().await.as_deref() {
+            Some(LOCAL_SERVER_ID.to_string())
+        } else {
+            lock(&self.this_computer_servers).contains(host_id).then(|| host_id.to_string())
+        }
+    }
+
+    async fn add_accepted_host(self: &Arc<Self>, host_id: &str, expected: Option<&str>) -> Outcome<()> {
         let unhidden = {
             let mut state = lock(&self.store);
             let before = state.hidden_host_ids.len();
-            state.hidden_host_ids.retain(|id| *id != accepted_host);
+            state.hidden_host_ids.retain(|id| id != host_id);
             before != state.hidden_host_ids.len()
         };
         if unhidden {
             self.persist().await?;
         }
         self.sync_webrtc_hosts().await?;
-        let synchronized = lock(&self.store).find(&accepted_host).map(|server| server.fingerprint().to_string());
-        if synchronized.as_deref() != Some(host_fingerprint.as_str()) {
+        let synchronized = lock(&self.store).find(host_id).map(|server| server.fingerprint().to_string());
+        if synchronized.is_none() || expected.is_some_and(|expected| synchronized.as_deref() != Some(expected)) {
             return Err(Failure::text("error.remote.inviteIdentityChanged"));
         }
-        lock(&self.store).forget_unreadable(&accepted_host);
-        self.set_active_server_id(&accepted_host);
-        lock(&self.connections).set_state(&accepted_host, "connecting");
+        lock(&self.store).forget_unreadable(host_id);
+        self.set_active_server_id(host_id);
+        lock(&self.connections).set_state(host_id, "connecting");
         self.persist().await?;
         self.sync_scopes();
-        self.webrtc.connect(&accepted_host).await?;
+        Ok(())
+    }
+
+    async fn account_user_id(&self) -> Option<String> {
+        let user = self.config.services.account().get_signed_in_user().await.ok()?;
+        user.get("id").and_then(Value::as_str).map(str::to_string)
+    }
+
+    pub(crate) async fn accept_chat_invitation(self: &Arc<Self>, invite_id: &str, host_id: &str, user_id: &str) -> Outcome<String> {
+        if !self.webrtc.available() {
+            return Err(Failure::text("error.remote.webRtcUnavailable"));
+        }
+        if lock(&self.unlisted_servers).contains(host_id) || self.server_on_this_computer(host_id).await.is_some() {
+            return Err(Failure::text("error.chat.guestSelf"));
+        }
+        let changed = || Failure::text("error.chat.inviteAccountChanged");
+        if self.account_user_id().await.as_deref() != Some(user_id) {
+            return Err(changed());
+        }
+        let account = self.config.services.account();
+        let accepted = chat_invitations::accept(account.as_ref(), invite_id).await.map_err(|error| match chat_invitations::code(&error) {
+            Some("owner_membership_protected" | "invite_self") => Failure::text("error.chat.guestSelf"),
+            _ if chat_invitations::status(&error) == Some(404) => {
+                codebot_app_services::ServiceError::with_reference(crate::texts::text("error.chat.inviteTakenBack"), chat_invitations::INVITE_INVALID).into()
+            }
+            _ => error.into(),
+        })?;
+        if accepted != host_id {
+            return Err(Failure::text("error.remote.inviteAcceptedOtherHost"));
+        }
+        if self.account_user_id().await.as_deref() != Some(user_id) {
+            return Err(changed());
+        }
+        match self.add_accepted_host(host_id, None).await {
+            Ok(()) => self.connect_later(host_id),
+            Err(failure) => {
+                tracing::warn!(error = %failure, "An accepted chat is not in the list of servers yet. The app tries again.");
+                self.add_later(host_id);
+            }
+        }
         self.emit_changed();
-        required_summary(self.list(), &accepted_host)
+        Ok(accepted)
+    }
+
+    fn connect_later(self: &Arc<Self>, host_id: &str) {
+        self.resume_reconnect(host_id);
+        self.ensure_transport(host_id, false);
+    }
+
+    fn add_later(self: &Arc<Self>, host_id: &str) {
+        let (this, id) = (Arc::downgrade(self), host_id.to_string());
+        tokio::spawn(async move {
+            for wait in ACCEPTED_HOST_RETRIES {
+                tokio::time::sleep(wait).await;
+                let Some(this) = this.upgrade() else { return };
+                if RemoteServerManager(Arc::clone(&this)).sync_remote_hosts().await.is_ok() && lock(&this.store).has(&id) {
+                    this.connect_later(&id);
+                    return;
+                }
+            }
+        });
     }
 
     /// The `webrtc-v2` branch of `retryConnection`.

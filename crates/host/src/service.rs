@@ -481,7 +481,7 @@ impl HostService {
         if !self.uses_account_directory() {
             return;
         }
-        if self.store.lock().member(membership_id).is_some() {
+        if self.store.lock().member(membership_id).is_some_and(|member| !member.disabled) {
             return;
         }
         let _writes = self.member_writes.lock().await;
@@ -1767,6 +1767,53 @@ impl HostService {
             }
         }
         Ok(Value::Object(result))
+    }
+
+    pub async fn create_chat_invite(&self, chat_key: &str, chat_name: &str, person: &Value) -> HostResult<Value> {
+        let _operation = self.operation();
+        let Some(identity) = self.identity() else { return Err(HostError::text("error.host.nameBeforePublish")) };
+        let Some(api_url) = self.remote_invite_api_url().await else { return Err(HostError::text("error.host.publishBeforeInvite")) };
+        let mut input = json!({
+            "chatKey": chat_key,
+            "chatName": codebot_app_services::chat_invitations::chat_name(chat_name),
+            "fingerprint": identity.fingerprint,
+        });
+        for key in ["userId", "email"] {
+            if let Some(value) = person.get(key).filter(|value| value.is_string()) {
+                input[key] = value.clone();
+            }
+        }
+        let account = self.services.account();
+        let made = codebot_app_services::chat_invitations::create(account.as_ref(), &identity.server_id, &input).await.map_err(from_service)?;
+        let answer = || -> HostResult<Value> {
+            self.assert_still_active_host(&identity.server_id)?;
+            let field = |key: &str| made.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).ok_or_else(|| HostError::plain("Invalid chat invitation."));
+            let payload = invite::InvitePayload {
+                api_url: api_url.clone(),
+                server_id: identity.server_id.clone(),
+                fingerprint: identity.fingerprint.clone(),
+                token: field("token")?.to_string(),
+            };
+            let options = invite::InviteOptions {
+                allow_local_development_api_url: cfg!(debug_assertions),
+                self_hosted_api_origin: invite::self_hosted_api_origin(Some(&api_url)),
+            };
+            Ok(json!({
+                "id": field("inviteId")?,
+                "email": field("email")?,
+                "expiresAt": iso_of(made.get("expiresAt").and_then(Value::as_f64).unwrap_or(f64::NAN))?,
+                "inviteUrl": invite::create_web_invite_url(&payload, &options).map_err(HostError::plain)?,
+                "invitation": made.get("invitation").cloned().unwrap_or(Value::Null),
+            }))
+        };
+        let answer = answer();
+        if answer.is_err()
+            && let Some(invite_id) = made.get("inviteId").and_then(Value::as_str)
+            && let Err(error) = account.revoke_remote_invite(invite_id).await
+        {
+            tracing::warn!(error = %error.message, "An unfinished chat invitation was not revoked.");
+        }
+        answer
     }
 
     // ------------------------------------------------------------------------------------------- presence

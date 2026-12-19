@@ -525,6 +525,11 @@ impl RemoteServerManager {
         Ok(())
     }
 
+    pub async fn accept_chat_invitation(&self, invite_id: &str, host_id: &str, user_id: &str) -> Outcome<String> {
+        let _operation = self.0.owned()?;
+        self.0.accept_chat_invitation(invite_id, host_id, user_id).await
+    }
+
     /// `join({ inviteUrl })`.
     pub async fn join(&self, invite_url: &str) -> Outcome<Value> {
         let inner = &self.0;
