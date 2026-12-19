@@ -317,6 +317,7 @@ async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), R
         clear_channel_contexts(host, &agent_id).await?;
         stage = "api-keys";
         remove_api_keys(host, &agent_id).await?;
+        crate::member_files::remove(host, &agent_id);
         match stop_agent_process(host, agent, &sessions).await {
             Ok(kept) => process_kept_for_work = kept,
             Err(error) => tracing::warn!(

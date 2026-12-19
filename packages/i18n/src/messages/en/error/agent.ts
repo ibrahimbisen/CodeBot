@@ -5,6 +5,12 @@ export const messages = defineMessages("error.agent", {
     "History is unavailable for this request. Read recent history again, or use channel_history for channel work.",
   "error.agent.historyArgumentsInvalid":
     "Incorrect history arguments: {detail} Correct the arguments and try again. codebot.tool_describe gives the schema.",
+  "error.agent.agentNotOfMember":
+    "The person who asks is a member of this server and cannot change this agent. Only the owner, an admin or the member who made the agent can do that.",
+  "error.agent.toolNotForMembers":
+    "This tool is not available to the agent of a server member. It works with the owner's computer, files or settings.",
+  "error.agent.toolNotForMemberRequest":
+    "A server member sent this request. Only the owner or an admin can ask for this action.",
   "error.agent.toolRequestInvalid":
     "Invalid tool discovery arguments. Use the declared schema and an original qualified tool name.",
   "error.agent.toolCallArgumentsNotObject":

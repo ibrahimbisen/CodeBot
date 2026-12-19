@@ -80,7 +80,8 @@ pub fn list(host: &AgentHost, agent_id: &str) -> Result<Vec<Value>, String> {
         })
         .collect();
     let vault = root(host).join(VAULT_FOLDER).join(agent_id);
-    for name in key_files(&vault) {
+    let shared = if host.member_of_agent(agent_id).is_some() { Vec::new() } else { key_files(&vault) };
+    for name in shared {
         if keys.iter().any(|(own, _)| *own == name) {
             continue;
         }

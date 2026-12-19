@@ -33,6 +33,20 @@ pub fn configure_step<'a>(work: impl Future<Output = AgentResult<Agent>> + Send 
     Box::pin(work)
 }
 
+pub fn for_member(host: Arc<AgentHost>, member_id: String) -> Configure<'static> {
+    Box::new(move |agent| {
+        configure_step(async move {
+            let agent_id = crate::store::agent::id(&agent).to_string();
+            host.claim_agent_for_member(&agent_id, &member_id).map_err(AgentError::new)?;
+            let mut change = Map::new();
+            change.insert("agentId".into(), Value::String(agent_id));
+            change.insert("access".into(), Value::String("workspace".into()));
+            change.insert("computerUse".into(), Value::Bool(false));
+            super::service::update(&host, change, None, false).await
+        })
+    })
+}
+
 fn text_of(input: &Map<String, Value>, key: &str) -> String {
     input.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }

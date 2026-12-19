@@ -91,6 +91,16 @@ fn same_file(opened: &std::fs::Metadata, checked: &std::fs::Metadata) -> bool {
     }
 }
 
+fn has_other_names(file: &std::fs::File) -> bool {
+    #[cfg(unix)]
+    return file.metadata().is_ok_and(|metadata| std::os::unix::fs::MetadataExt::nlink(&metadata) > 1);
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        false
+    }
+}
+
 /// `#openSourceEffect(agentId, inputPath, WORKSPACE_OR_SHARED)`.
 /// `any_readable` is the `allowAnyReadablePath` scope of a browser upload: a symbolic link and a path outside the
 /// agent's folders are fine, and the file must still be a regular file.
@@ -205,7 +215,11 @@ fn roots_of(host: &Arc<AgentHost>, agent_id: &str) -> Result<(Value, String, Roo
     let agent = Value::Object(store.existing(agent_id).map_err(|error| error.message)?);
     let shared_root = store.shared_root().display().to_string();
     let workspace = realpath(text(&agent, "workspacePath")).map_err(|error| reason(&error, "realpath"))?;
-    let shared = realpath(&shared_root).map_err(|error| reason(&error, "realpath"))?;
+    let shared = if host.member_of_agent(agent_id).is_some() {
+        workspace.clone()
+    } else {
+        realpath(&shared_root).map_err(|error| reason(&error, "realpath"))?
+    };
     let folders = crate::engine_routes::workspace::effective_agent_folders(host, &agent)
         .iter()
         .filter_map(Value::as_str)
@@ -227,9 +241,15 @@ pub(super) fn open_sources_in(
     any_readable: bool,
 ) -> Result<Vec<GeneratedSource>, String> {
     let (agent, shared_root, roots) = roots_of(host, agent_id)?;
+    let of_member = host.member_of_agent(agent_id).is_some();
+    let any_readable = any_readable && !of_member;
     let mut sources = Vec::new();
     for path in paths {
-        sources.push(open_source(host, &agent, &shared_root, &roots, path, any_readable)?);
+        let source = open_source(host, &agent, &shared_root, &roots, path, any_readable)?;
+        if of_member && has_other_names(&source.file) {
+            return Err("The file has more than one name (a hard link). Make a copy of it first.".to_string());
+        }
+        sources.push(source);
     }
     let unique: HashSet<&str> = sources.iter().map(|source| source.path.as_str()).collect();
     if unique.len() != sources.len() {

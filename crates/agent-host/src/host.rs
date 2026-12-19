@@ -154,6 +154,7 @@ pub struct AgentHost {
     /// `#mcp.redact` (`redactMcpValues` with the MCP gateway's secret values): the MCP part sets it.
     mcp_redactor: std::sync::OnceLock<McpRedactor>,
     mcp_server_owners: OnceLock<Arc<dyn McpServerOwners>>,
+    member_rules: OnceLock<Arc<dyn crate::member_rules::MemberRules>>,
     /// The person's own Chrome (`options.clientBrowser`), set when the Team API host serves it.
     client_browser: OnceLock<Arc<dyn codebot_runtime::tools::net::browser::client::ClientBrowser>>,
     /// The turn route (RT-WIRE3, [`crate::turns`]).
@@ -271,6 +272,7 @@ impl AgentHost {
             stopping: std::sync::atomic::AtomicBool::new(false),
             mcp_redactor: std::sync::OnceLock::new(),
             mcp_server_owners: OnceLock::new(),
+            member_rules: OnceLock::new(),
             client_browser: OnceLock::new(),
             turns: crate::turns::TurnRoute::default(),
             engine_routes: crate::engine_routes::EngineRoutes::default(),
@@ -348,6 +350,16 @@ impl AgentHost {
 
     pub fn client_browser(&self) -> Option<Arc<dyn codebot_runtime::tools::net::browser::client::ClientBrowser>> {
         self.client_browser.get().cloned()
+    }
+
+    pub fn set_member_rules(&self, rules: Arc<dyn crate::member_rules::MemberRules>) {
+        if self.member_rules.set(rules).is_err() {
+            tracing::warn!("The member rules were already set.");
+        }
+    }
+
+    pub fn member_rules(&self) -> Option<Arc<dyn crate::member_rules::MemberRules>> {
+        self.member_rules.get().cloned()
     }
 
     pub fn mcp_server_owners(&self) -> Option<Arc<dyn McpServerOwners>> {

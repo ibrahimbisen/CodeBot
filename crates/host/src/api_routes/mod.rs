@@ -839,6 +839,17 @@ impl RouteServices {
         };
         Some(move |agent_id: &str| port.level(&member_id, role, agent_id) == "none")
     }
+
+    pub fn tab_owner_refused_for(&self, member: &MemberSummary) -> Option<impl Fn(&str) -> bool + '_> {
+        let port = self.agents.get()?;
+        if !port.has_access() || codebot_team::auth::can_administer_server(Some(member.role)) {
+            return None;
+        }
+        let member_id = member.id.clone();
+        Some(move |agent_id: &str| {
+            agent_id.is_empty() || port.level(&member_id, "member", agent_id) == "none" || !port.made(&member_id, agent_id)
+        })
+    }
 }
 
 /// The check of `#handle` before the routes: an agent of the path (`/v1/agents/<id>`) or of the query (`agentId`,

@@ -870,13 +870,24 @@ impl BrowserApp {
                 missing.insert(profile);
             }
         }
+        let mut own_sessions = HashMap::new();
+        for agent in saved.tabs.iter().filter(|t| t.agent_session.is_none() && t.profile.is_none()).filter_map(|t| t.owner_agent_id.clone()) {
+            if !own_sessions.contains_key(&agent) {
+                let session = self.agent_tab_session(&agent).await.ok().flatten().filter(|session| matches!(session, TabSession::Agent { .. }));
+                own_sessions.insert(agent, session);
+            }
+        }
         {
             let mut s = lock(&self.state);
             for stored in saved.tabs.into_iter().filter(|t| !t.profile.as_ref().is_some_and(|p| missing.contains(p))) {
+                let own_session = stored.owner_agent_id.as_ref().and_then(|agent| own_sessions.get(agent)).cloned().flatten();
                 let mut tab = AppTab::new(stored.id, stored.url, stored.owner_thread_id, stored.owner_agent_id);
                 tab.environment = stored.environment;
                 tab.agent_session = stored.agent_session;
                 tab.profile = stored.profile;
+                if tab.agent_session.is_none() && tab.profile.is_none() {
+                    (tab.agent_session, tab.profile) = sessions::stored_fields(own_session.as_ref());
+                }
                 tab.shared_thread_ids = stored.shared_thread_ids;
                 tab.user_opened = stored.user_opened;
                 tab.pending_restore = true;
