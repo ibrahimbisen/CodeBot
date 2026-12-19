@@ -222,8 +222,17 @@ pub(crate) fn workspace_hook(config: &ThreadConfig, input: &Value) -> Value {
 impl LockGate {
     fn writable_folders(&self) -> Vec<String> {
         let mut folders = self.lock.allowed_folders.clone();
-        folders.extend(temporary_paths(Platform::current(), &default_tmpdir()));
+        match &self.lock.private_temporary_folder {
+            Some(private) => folders.push(private.clone()),
+            None => folders.extend(temporary_paths(Platform::current(), &default_tmpdir())),
+        }
         folders
+    }
+
+    fn holds(&self, path: &str) -> bool {
+        let Some(real) = resolve_existing(Path::new(path), 0) else { return false };
+        let inside = |folder: &String| resolve_existing(Path::new(&crate::lock::resolve(folder)), 0).is_some_and(|root| real.starts_with(root));
+        self.writable_folders().iter().any(inside)
     }
 
     fn readable(&self) -> Vec<String> {
@@ -315,7 +324,11 @@ impl LockGate {
         if let Some(path) = options::write_in_excluded(tool, &target, cwd, &self.lock.excluded_folders) {
             return deny(excluded_write_message(&path));
         }
-        match options::write_outside_roots(tool, &target, cwd, &self.lock.allowed_folders) {
+        let outside_private = self.lock.private_temporary_folder.is_some()
+            && !target.get("file_path").and_then(Value::as_str).is_some_and(|path| self.holds(path));
+        let outside = options::write_outside_roots(tool, &target, cwd, &self.writable_folders())
+            .or_else(|| outside_private.then(|| target["file_path"].as_str().unwrap_or("an unknown path").to_string()));
+        match outside {
             Some(outside) => deny(format!(
                 "Folder lock: {outside} is outside the project folders, or it is a settings file of the provider. This write is blocked, and no approval can allow it. {OUTSIDE_RULE}"
             )),
@@ -510,7 +523,8 @@ impl ClaudeAgentClient {
             )
         });
         let mut readable_folders = lock.read_only_folders.clone();
-        for folder in skill_folders {
+        let own = lock.private_temporary_folder.is_some();
+        for folder in skill_folders.into_iter().filter(|_| !own) {
             if !readable_folders.contains(&folder) {
                 readable_folders.push(folder);
             }

@@ -51,6 +51,7 @@ pub struct FolderLock {
     pub read_only_folders: Vec<String>,
     /// `projectId`: the project of the lock (the name of its container).
     pub project_id: Option<String>,
+    pub private_temporary_folder: Option<String>,
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
@@ -74,6 +75,7 @@ impl FolderLock {
             excluded_folders: strings(value.get("excludedFolders")),
             read_only_folders: strings(value.get("readOnlyFolders")),
             project_id: value.get("projectId").and_then(Value::as_str).map(str::to_string),
+            private_temporary_folder: value.get("privateTemporaryFolder").and_then(Value::as_str).map(str::to_string),
         })
     }
 }
@@ -84,6 +86,28 @@ pub fn temporary_paths(platform: Platform, tmpdir: &str) -> Vec<String> {
     let tmp = if tmpdir.len() > 1 { tmpdir.trim_end_matches(['/', '\\']) } else { tmpdir };
     paths.push(tmp.to_string());
     unique(paths)
+}
+
+pub fn shared_temporary_folders(platform: Platform, tmpdir: &str) -> Vec<String> {
+    let mut paths = temporary_paths(platform, tmpdir);
+    paths.extend(temporary_paths(platform, &default_tmpdir()));
+    if platform == Platform::Darwin {
+        paths.push("/var/folders".into());
+    }
+    let real = |path: String| std::fs::canonicalize(&path).map_or(path, |real| real.to_string_lossy().into_owned());
+    unique(paths.into_iter().map(real).collect())
+}
+
+fn own_command_folder(platform: Platform) -> Option<String> {
+    #[cfg(unix)]
+    if platform == Platform::Darwin {
+        use std::os::unix::fs::MetadataExt;
+        let home = std::env::home_dir()?;
+        let user = std::fs::metadata(home).ok()?.uid();
+        return Some(format!("/private/tmp/claude-{user}"));
+    }
+    let _ = platform;
+    None
 }
 
 pub fn default_tmpdir() -> String {
@@ -354,20 +378,33 @@ pub struct LockSandboxInput<'a> {
 
 /// `claudeLockSandbox(lock, input, platform, home)`.
 pub fn lock_sandbox(lock: &FolderLock, input: &LockSandboxInput<'_>, facts: &Facts<'_>, tmpdir: &str) -> Value {
-    let base = workspace_sandbox(&lock.allowed_folders, &lock.excluded_folders, facts.platform, tmpdir);
+    let mut base = workspace_sandbox(&lock.allowed_folders, &lock.excluded_folders, facts.platform, tmpdir);
+    let own_folder = own_command_folder(facts.platform);
+    if let Some(private) = &lock.private_temporary_folder {
+        let mut allow_write = lock.allowed_folders.clone();
+        allow_write.push(private.clone());
+        allow_write.extend(own_folder.iter().cloned());
+        base["filesystem"]["allowWrite"] = json!(allow_write);
+    }
     let level = lock.level.unwrap_or(Level::Normal);
     if level == Level::Edit {
         return base;
     }
     let hidden = if level == Level::Strict { strict_hidden_folders(facts) } else { personal_folders(facts) };
-    let deny_read: Vec<String> =
+    let mut deny_read: Vec<String> =
         hidden.into_iter().filter(|h| !lock.allowed_folders.iter().any(|allowed| is_path_inside(allowed, h))).collect();
+    if lock.private_temporary_folder.is_some() && facts.platform == Platform::Darwin {
+        deny_read.extend(shared_temporary_folders(facts.platform, tmpdir));
+        deny_read.extend(own_folder.iter().map(|folder| format!("{folder}/-*")));
+    }
     if deny_read.is_empty() {
         return base;
     }
     let mut allow_read: Vec<String> = strings(base.pointer("/filesystem/allowWrite"));
     allow_read.extend(lock.read_only_folders.iter().cloned());
-    allow_read.extend(input.skill_folders.iter().cloned());
+    if lock.private_temporary_folder.is_none() {
+        allow_read.extend(input.skill_folders.iter().cloned());
+    }
     if level == Level::Strict {
         allow_read.push(join(input.config_directory, "shell-snapshots", facts.platform));
         if let Some(engine) = input.engine_folder {

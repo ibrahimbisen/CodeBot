@@ -8,7 +8,7 @@
 use crate::texts::{Param, text, text_with};
 use codebot_claude::container::Policy;
 use codebot_claude::launch::ContainerPlan;
-use codebot_claude::lock::{Facts, Platform, strict_hidden_folders, temporary_paths};
+use codebot_claude::lock::{Facts, Platform, shared_temporary_folders, strict_hidden_folders, temporary_paths};
 use codebot_providers::process::SpawnTarget;
 use std::path::{Path, PathBuf};
 
@@ -24,13 +24,15 @@ pub struct ProcessConfinement {
     pub readable_folders: Vec<String>,
     /// The project's lock container (`container`): the process starts in it with `exec`.
     pub container: Option<ContainerPlan>,
+    pub private_temporary_folder: Option<String>,
 }
 
 impl ProcessConfinement {
     /// The part of `#confinedKey` that this confinement gives.
     pub fn key(&self) -> String {
         format!(
-            "{:?}|{:?}|{}|{}",
+            "{:?}|{:?}|{:?}|{}|{}",
+            self.private_temporary_folder,
             self.writable_roots,
             self.excluded_folders,
             self.strict,
@@ -785,7 +787,10 @@ pub fn find_bubblewrap() -> Option<&'static str> {
 pub fn confine_spawn_target(target: SpawnTarget, confinement: &ProcessConfinement, state: &StatePaths) -> Result<SpawnTarget, String> {
     let mut writable = confinement.writable_roots.clone();
     writable.extend(state.writable.iter().cloned());
-    writable.extend(temporary_paths(platform(), &tmpdir()));
+    match &confinement.private_temporary_folder {
+        Some(private) => writable.push(private.clone()),
+        None => writable.extend(temporary_paths(platform(), &tmpdir())),
+    }
     let excluded = &confinement.excluded_folders;
     let mut protected = state.protected.clone();
     protected.extend(excluded.iter().cloned());
@@ -812,9 +817,16 @@ pub fn confine_spawn_target(target: SpawnTarget, confinement: &ProcessConfinemen
             if !Path::new(SANDBOX_EXEC).exists() {
                 return Err(unavailable("macOS sandbox-exec"));
             }
-            let read_rules = if confinement.strict { strict_read_rules(&target, &writable, confinement) } else { Vec::new() };
+            let mut read_rules = if confinement.strict { strict_read_rules(&target, &writable, confinement) } else { Vec::new() };
+            if confinement.private_temporary_folder.is_some() {
+                read_rules.extend(isolation_rules(&writable));
+            }
             let profile = seatbelt_profile(&writable, &protected, state, &held, &read_rules);
-            let mut args = vec!["-p".to_string(), profile, target.command];
+            let mut args = vec!["-p".to_string(), profile];
+            if let Some(private) = &confinement.private_temporary_folder {
+                args.extend(["/usr/bin/env".to_string(), format!("TMPDIR={private}"), "GIT_CONFIG_GLOBAL=/dev/null".to_string()]);
+            }
+            args.push(target.command);
             args.extend(target.args);
             Ok(SpawnTarget { command: SANDBOX_EXEC.to_string(), args, windows_verbatim: false })
         }
@@ -858,11 +870,60 @@ fn is_inside(root: &str, target: &str) -> bool {
 fn strict_read_rules(target: &SpawnTarget, writable: &[String], confinement: &ProcessConfinement) -> Vec<String> {
     let env = facts_env();
     let home = home();
-    let hidden = strict_hidden_folders(&Facts { platform: platform(), env: &env, home: &home });
+    let mut hidden = strict_hidden_folders(&Facts { platform: platform(), env: &env, home: &home });
     let mut readable = writable.to_vec();
     readable.extend(confinement.readable_folders.iter().cloned());
     readable.extend(strict_readable_folders(&target.command));
-    seatbelt_read_rules(&hidden, &readable)
+    if confinement.private_temporary_folder.is_none() {
+        return seatbelt_read_rules(&hidden, &readable);
+    }
+    hidden.extend(shared_temporary_folders(platform(), &tmpdir()));
+    let mut rules = seatbelt_read_rules(&hidden, &readable);
+    let above: Vec<String> = unique(
+        readable
+            .iter()
+            .flat_map(|path| real_paths(path))
+            .flat_map(|path| Path::new(&path).ancestors().map(|folder| folder.to_string_lossy().into_owned()).collect::<Vec<_>>())
+            .collect(),
+    );
+    rules.push(format!(
+        "(allow file-read-metadata {})",
+        above.iter().map(|path| format!("(literal {})", sbpl(path))).collect::<Vec<_>>().join(" ")
+    ));
+    rules
+}
+
+const ISOLATED_SERVICES: [&str; 12] = [
+    "com.apple.pasteboard.1",
+    "com.apple.windowserver.active",
+    "com.apple.windowserver",
+    "com.apple.screencapture.interactive",
+    "com.apple.replayd",
+    "com.apple.metadata.mds",
+    "com.apple.metadata.mds.legacy",
+    "com.apple.spotlight.IndexAgent",
+    "com.apple.coreservices.appleevents",
+    "com.apple.coreservices.launchservicesd",
+    "com.apple.lsd.open",
+    "com.apple.tccd",
+];
+
+fn isolation_rules(writable: &[String]) -> Vec<String> {
+    let services: Vec<String> = ISOLATED_SERVICES.iter().map(|name| format!("(global-name {})", sbpl(name))).collect();
+    let sockets: Vec<String> = unique(writable.iter().flat_map(|path| real_paths(path)).collect())
+        .iter()
+        .map(|path| format!("(remote unix-socket (subpath {}))", sbpl(path)))
+        .collect();
+    vec![
+        "(deny lsopen)".into(),
+        "(deny appleevent-send)".into(),
+        "(deny job-creation)".into(),
+        "(deny process-info* (target others))".into(),
+        format!("(deny mach-lookup {})", services.join(" ")),
+        "(deny network-outbound (remote unix-socket))".into(),
+        "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))".into(),
+        format!("(allow network-outbound {})", sockets.join(" ")),
+    ]
 }
 
 /// `seatbeltReadRules(hidden, readable)`.

@@ -90,7 +90,12 @@ impl Default for WorkspaceConfig {
     }
 }
 
+const NO_REPOSITORY_COMMAND: &str = if cfg!(windows) { "where" } else { "false" };
+
+pub type GitRefusal = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 pub struct Workspace {
+    git_refusal: Mutex<Option<GitRefusal>>,
     config_folders: Option<FolderSource>,
     files: Files,
     git_command: String,
@@ -173,6 +178,7 @@ impl Workspace {
             }
         });
         Arc::new(Self {
+            git_refusal: Mutex::default(),
             config_folders: config.folders,
             files: Files { desktop: config.desktop },
             git_command: config.git_command,
@@ -239,20 +245,29 @@ impl Workspace {
 
     /// `git` with the `PATH` that the TypeScript main process sends; a core with its own folder source uses its own
     /// `PATH` (a page must not choose the program that runs).
-    fn git(&self, params: &Value) -> Git {
+    fn git(&self, params: &Value, agent_id: &str) -> Git {
         let search_path = match self.config_folders {
             Some(_) => None,
             None => params.get("searchPath").and_then(Value::as_str).map(str::to_owned),
         };
-        Git::new(self.git_command.clone(), search_path, self.slow_refs.clone())
+        Git::new(self.git_command_for(agent_id), search_path, self.slow_refs.clone())
     }
 
-    fn checkpoints(&self, params: &Value) -> crate::checkpoints::Checkpoints {
+    pub fn set_git_refusal(&self, refuses: GitRefusal) {
+        *self.git_refusal.lock().unwrap() = Some(refuses);
+    }
+
+    fn git_command_for(&self, agent_id: &str) -> String {
+        let refusal = self.git_refusal.lock().unwrap().clone();
+        if refusal.is_some_and(|refuses| refuses(agent_id)) { NO_REPOSITORY_COMMAND.into() } else { self.git_command.clone() }
+    }
+
+    fn checkpoints(&self, params: &Value, agent_id: &str) -> crate::checkpoints::Checkpoints {
         let search_path = match self.config_folders {
             Some(_) => None,
             None => params.get("searchPath").and_then(Value::as_str).map(str::to_owned),
         };
-        crate::checkpoints::Checkpoints::new(self.git_command.clone(), search_path)
+        crate::checkpoints::Checkpoints::new(self.git_command_for(agent_id), search_path)
     }
 
     /// Saves a file checkpoint of the agent's project folder at a turn start (`turn-start`) or end (`turn-end`), with
@@ -266,7 +281,7 @@ impl Workspace {
     ) -> Result<Option<crate::checkpoints::Checkpoint>> {
         let Some(source) = &self.config_folders else { return Ok(None) };
         let Some(folder) = source(&agent_id).and_then(|folders| folders.into_iter().next()) else { return Ok(None) };
-        let checkpoints = crate::checkpoints::Checkpoints::new(self.git_command.clone(), None);
+        let checkpoints = crate::checkpoints::Checkpoints::new(self.git_command_for(&agent_id), None);
         blocking(move || checkpoints.capture(Some(&folder), &agent_id, kind, turn_id.as_deref(), thread_id.as_deref())).await
     }
 
@@ -331,27 +346,27 @@ impl Workspace {
             "explorer:git-status" => {
                 let input: Scoped<StatusInput> = payload(&params)?;
                 let roots = self.roots_of(&params, &input.scope.agent_id).await?;
-                out(self.git(&params).status(&roots, &input.rest).await?)
+                out(self.git(&params, &input.scope.agent_id).status(&roots, &input.rest).await?)
             }
             "explorer:git-log" => {
                 let input: Scoped<LogInput> = payload(&params)?;
                 let roots = self.roots_of(&params, &input.scope.agent_id).await?;
-                out(self.git(&params).log(&roots, &input.rest).await?)
+                out(self.git(&params, &input.scope.agent_id).log(&roots, &input.rest).await?)
             }
             "explorer:git-commit-files" => {
                 let input: Scoped<CommitInput> = payload(&params)?;
                 let roots = self.roots_of(&params, &input.scope.agent_id).await?;
-                out(self.git(&params).commit_files(&roots, &input.rest).await?)
+                out(self.git(&params, &input.scope.agent_id).commit_files(&roots, &input.rest).await?)
             }
             "explorer:git-diff" => {
                 let input: Scoped<DiffInput> = payload(&params)?;
                 let roots = self.roots_of(&params, &input.scope.agent_id).await?;
-                out(self.git(&params).diff(&roots, &input.rest).await?)
+                out(self.git(&params, &input.scope.agent_id).diff(&roots, &input.rest).await?)
             }
             "explorer:checkpoints" => {
                 let scope: Scope = payload(&params)?;
                 let folder = self.folders_for(&params, &scope.agent_id)?.into_iter().next();
-                let checkpoints = self.checkpoints(&params);
+                let checkpoints = self.checkpoints(&params, &scope.agent_id);
                 out(blocking(move || checkpoints.list(folder.as_deref(), &scope.agent_id)).await?)
             }
             "explorer:checkpoint-restore" => {
@@ -365,20 +380,20 @@ impl Workspace {
                     return Err(Error::InvalidParams("Invalid explorer checkpoint input.".into()));
                 }
                 let folder = self.folders_for(&params, &input.scope.agent_id)?.into_iter().next();
-                let checkpoints = self.checkpoints(&params);
+                let checkpoints = self.checkpoints(&params, &input.scope.agent_id);
                 out(blocking(move || checkpoints.restore(folder.as_deref(), &input.scope.agent_id, &input.id)).await?)
             }
             "explorer:git-action-plan" => {
                 local_only(&params)?;
                 let input: Scoped<ActionInput> = payload(&params)?;
                 let roots = self.roots_of(&params, &input.scope.agent_id).await?;
-                out(self.git(&params).action_plan(&roots, &input.rest).await?)
+                out(self.git(&params, &input.scope.agent_id).action_plan(&roots, &input.rest).await?)
             }
             "explorer:git-action-run" => {
                 local_only(&params)?;
                 let input: Scoped<RunInput> = payload(&params)?;
                 let roots = self.roots_of(&params, &input.scope.agent_id).await?;
-                out(self.git(&params).action_run(&roots, &input.rest).await?)
+                out(self.git(&params, &input.scope.agent_id).action_run(&roots, &input.rest).await?)
             }
             "workspace:file-map.refresh" => {
                 #[derive(Deserialize)]

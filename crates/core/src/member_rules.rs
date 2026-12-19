@@ -5,8 +5,15 @@ use codebot_agent_host::member_rules::MemberRules;
 use codebot_host_admin::access::{AgentAccessStore, Levels};
 use codebot_team::auth::can_administer_server;
 use codebot_team::store::SharedTeamStore;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
+
+struct People {
+    active: BTreeSet<String>,
+    disabled: BTreeSet<String>,
+    claimed: BTreeSet<String>,
+}
 
 struct Parts {
     agents: Arc<AgentAccessStore>,
@@ -14,6 +21,8 @@ struct Parts {
     mcp_owners: Arc<McpServerOwnersStore>,
     mcp_access: Arc<McpAccessStore>,
 }
+
+pub mod departed;
 
 pub struct AppMemberRules {
     context: Context,
@@ -41,6 +50,23 @@ impl AppMemberRules {
     pub fn agent_owner(&self, agent_id: &str) -> Option<String> {
         let Levels::Open(state) = self.parts().agents.levels(&self.server_id()?) else { return None };
         state.owners?.get(agent_id).and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned)
+    }
+
+    pub fn browser_profile(&self, agent_id: &str) -> Value {
+        json!({ "kind": if self.member_of_agent(agent_id).is_some() { "agent" } else { "shared" } })
+    }
+
+    fn people(&self) -> Option<People> {
+        self.server_id()?;
+        let members = self.parts().team.lock().list_members().ok()?;
+        if members.is_empty() {
+            return None;
+        }
+        let Levels::Open(state) = self.parts().agents.levels(&self.server_id()?) else { return None };
+        let claimed = state.owners.unwrap_or_default().values().filter_map(Value::as_str).map(str::to_owned).collect();
+        let active = members.iter().filter(|member| !member.disabled).map(|member| member.id.clone()).collect();
+        let disabled = members.iter().filter(|member| member.disabled).map(|member| member.id.clone()).collect();
+        Some(People { active, disabled, claimed })
     }
 
     pub fn agents_of(&self, member_id: &str) -> Vec<String> {

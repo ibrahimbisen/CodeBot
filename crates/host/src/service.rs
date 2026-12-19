@@ -976,6 +976,10 @@ impl HostService {
             if state.start_operation.as_ref().is_some_and(|(current, _)| *current == number) {
                 state.start_operation = None;
             }
+            drop(state);
+            if outcome.is_ok() {
+                this.ports.members.people_changed();
+            }
             outcome
         }
         .boxed()
@@ -1409,6 +1413,7 @@ impl HostService {
         if !closed.is_empty() || member_chat_colors_changed(&before, &self.stored_members()) {
             self.ports.api.refresh_presence();
         }
+        self.ports.members.people_changed();
         Ok(())
     }
 
@@ -1483,6 +1488,7 @@ impl HostService {
         if role.is_some() {
             self.ports.api.agent_access_changed();
         }
+        self.ports.members.people_changed();
         self.ports.api.refresh_presence();
         Ok(serde_json::to_value(member).unwrap_or(Value::Null))
     }
@@ -1508,6 +1514,7 @@ impl HostService {
             self.audit_members(host_id, &before, Some(&by));
         }
         self.forget_member(host_id.as_deref(), member_id);
+        self.ports.members.people_changed();
         self.ports.screen.revoke_member(member_id.to_string()).await?;
         self.ports.browser.release_user_control_held_by(ControlHolder::Member(member_id.to_string()));
         self.ports.api.refresh_presence();

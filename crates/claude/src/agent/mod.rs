@@ -730,7 +730,8 @@ impl ClaudeAgentClient {
             )
         };
         let handoff = !config.profile_generation;
-        let user_setup = !config.profile_generation && host.user_setup();
+        let private_folder = config.private_temporary_folder();
+        let user_setup = !config.profile_generation && private_folder.is_none() && host.user_setup();
         let config_directory = inner.config_directory();
         let user_settings_file = options::read_settings_file(&config_directory.join("settings.json"));
         let agent_environment = host.agent_environment();
@@ -826,7 +827,7 @@ impl ClaudeAgentClient {
         } else {
             Vec::new()
         };
-        if handoff {
+        if handoff && private_folder.is_none() {
             let taken: Vec<String> = sdk_servers.iter().chain(user_servers.iter()).map(|(name, _)| name.clone()).collect();
             let setup_servers = inner.claude_setup_mcp_servers(config, &taken).await;
             user_servers.extend(setup_servers);
@@ -941,6 +942,11 @@ impl ClaudeAgentClient {
             for (key, value) in options::short_prompt_cache_environment(&cli_environment) {
                 env_set(&mut env, key, value);
             }
+        }
+        if let Some(folder) = &private_folder {
+            env_set(&mut env, "CLAUDE_CODE_TMPDIR", folder);
+            env_set(&mut env, "GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" });
+            env_set(&mut env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1");
         }
         env_set(&mut env, "CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
         env_set(&mut env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");

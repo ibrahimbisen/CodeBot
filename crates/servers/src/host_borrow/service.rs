@@ -505,7 +505,8 @@ impl HostBorrowService {
                 borrowed.push(id.to_string());
             }
         }
-        let stopped = agents.stop_turns(borrowed).await.map_err(service_failure)?;
+        let stopped = agents.stop_turns(borrowed).await.map_err(service_failure)?
+            + agents.stop_member_turns().await.map_err(service_failure)?;
         tracing::info!(stopped, "The owner stopped the work of members on this computer.");
         self.tick().await;
         Ok(json!({ "stopped": stopped }))

@@ -12,6 +12,7 @@
 //! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
 use codebot_agent_host::host::HostHooks;
+use codebot_agent_host::member_rules::MemberRules as _;
 use codebot_agent_host::providers::runtime::ProviderRuntimeOptions;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_bridge::server::Registry;
@@ -206,6 +207,8 @@ pub fn host(context: &Context) -> Arc<AgentHost> {
             access: crate::channels::mcp_servers::mcp_access_store(context),
         }));
         host.set_member_rules(crate::member_rules::member_rules(context));
+        let rules = crate::member_rules::member_rules(context);
+        context.core.workspace.set_git_refusal(Arc::new(move |agent_id| rules.member_of_agent(agent_id).is_some()));
         let stopping = Arc::clone(&host);
         context.on_shutdown(TEARDOWN_ORDER, "the agent service", move || async move {
             let host = Arc::clone(&stopping);

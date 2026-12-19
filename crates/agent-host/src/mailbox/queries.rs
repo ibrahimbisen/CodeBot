@@ -469,6 +469,12 @@ impl MailboxStore {
         self.state.deliveries.iter().filter(|d| s(d, "recipientAgentId") == agent_id).collect()
     }
 
+    pub fn queued_work(&self) -> Vec<(String, String, String)> {
+        let text = |delivery: &Value, key: &str| s(delivery, key).to_string();
+        let queued = self.state.deliveries.iter().filter(|delivery| status(delivery) == "queued");
+        queued.map(|delivery| (text(delivery, "recipientAgentId"), text(delivery, "id"), text(delivery, "messageId"))).collect()
+    }
+
     /// `#queuedFor(agentId)`: queued, in queue order.
     pub(super) fn queued_for(&self, agent_id: &str) -> Vec<&Value> {
         let mut queued: Vec<&Value> = self.deliveries_for(agent_id).into_iter().filter(|d| status(d) == "queued").collect();

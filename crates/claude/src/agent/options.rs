@@ -109,6 +109,12 @@ impl ThreadConfig {
     }
 }
 
+impl ThreadConfig {
+    pub fn private_temporary_folder(&self) -> Option<String> {
+        self.folder_lock.as_ref()?.get("privateTemporaryFolder")?.as_str().map(str::to_string)
+    }
+}
+
 fn strings(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }

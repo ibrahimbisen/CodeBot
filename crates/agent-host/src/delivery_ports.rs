@@ -171,6 +171,7 @@ fn attachments_of(message: &Value) -> Vec<(String, String)> {
 
 /// `deliveryPromptInput(context, sources)`: the input items of one delivery of a turn.
 pub fn delivery_prompt_input(host: &Arc<AgentHost>, context: &Value, sources: &Value) -> Value {
+    let context = &crate::member_files::with_own_attachments(host, context);
     let redactor = host.parts().redactor();
     let resolved = resolved_pieces(host, &redactor, context, sources);
     codebot_runtime::delivery::delivery_prompt_input(&json!({
