@@ -61,6 +61,7 @@ pub mod lifecycle;
 // VOICE-B: `#liveVoiceRelayed` and its port `hooks.liveVoiceRelayed`.
 pub mod live_voice;
 pub mod agent_processes;
+pub mod member_rules;
 pub mod memories;
 pub mod memory_review;
 pub mod people;

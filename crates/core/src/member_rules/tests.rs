@@ -1,0 +1,220 @@
+use super::*;
+use crate::channels::host::app_host;
+use crate::{Services, ServicesConfig};
+use codebot_agent_host::host::AgentHost;
+use codebot_agent_host::service_parts::mcp::{allows_agent, enabled_mcp_servers, save_mcp_server};
+use codebot_host::api_server::LoopbackTeamApi;
+use codebot_host::ports::TeamApi;
+use codebot_team::auth::TeamRole;
+use serde_json::json;
+use std::path::Path;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+const CAPABILITIES: &str = "mcp-servers-v1,mcp-member-access-v1,vault-v1,sign-in-relay-v1,mcp-sign-in-v1";
+
+struct World {
+    data: tempfile::TempDir,
+    services: Services,
+    context: Context,
+    api: Arc<LoopbackTeamApi>,
+    port: u16,
+    owner: String,
+    member: String,
+    member_id: String,
+}
+
+async fn request(port: u16, method: &str, path: &str, token: Option<&str>, body: Option<Value>) -> (u16, Value) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let body = body.map(|body| body.to_string());
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nCodeBot-Protocol-Version: 9\r\nCodeBot-App-Version: 0.1.0\r\nCodeBot-Capabilities: {CAPABILITIES}\r\n"
+    );
+    if let Some(token) = token {
+        head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    if let Some(body) = &body {
+        head.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
+    }
+    head.push_str("\r\n");
+    head.push_str(body.as_deref().unwrap_or_default());
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let status = text.split(' ').nth(1).unwrap().parse().unwrap();
+    let body = text.split_once("\r\n\r\n").map(|(_, body)| body).unwrap_or_default();
+    (status, serde_json::from_str(body).unwrap_or_else(|_| json!(body)))
+}
+
+impl World {
+    async fn new() -> Self {
+        crate::channels::use_test_keys(None);
+        let data = tempfile::tempdir().unwrap();
+        let events: Arc<dyn Fn(String, Value) + Send + Sync> = Arc::new(|_, _| {});
+        let config = ServicesConfig::with_shared_folders(vec![]).with_user_data(data.path().to_path_buf()).with_app_events(events);
+        let services = Services::register_with(config);
+        let context = services.context.clone().expect("a context");
+        let api = Arc::clone(app_host(&context).team_api());
+        let store = api.store();
+        let invite = {
+            let mut store = store.lock();
+            store.initialize().unwrap();
+            store.configure("Test Server", "owner", "correct horse battery").unwrap();
+            store.create_invite(TeamRole::Member, None, false).unwrap()
+        };
+        let port = api.start().await.unwrap().unwrap();
+        let login = json!({ "username": "owner", "password": "correct horse battery" });
+        let (_, body) = request(port, "POST", "/v1/auth/login", None, Some(login)).await;
+        let owner = body["sessionToken"].as_str().unwrap().to_string();
+        let join = json!({ "inviteToken": invite.token, "username": "member.one", "password": "member password 1" });
+        let (_, body) = request(port, "POST", "/v1/join", None, Some(join)).await;
+        let member = body["sessionToken"].as_str().unwrap().to_string();
+        let member_id = store.lock().list_members().unwrap().into_iter().find(|one| one.role == TeamRole::Member).unwrap().id;
+        Self { data, services, context, api, port, owner, member, member_id }
+    }
+
+    fn host(&self) -> Arc<AgentHost> {
+        crate::channels::agent::host(&self.context)
+    }
+
+    async fn as_owner(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        request(self.port, method, path, Some(&self.owner), body).await
+    }
+
+    async fn as_member(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        request(self.port, method, path, Some(&self.member), body).await
+    }
+
+    fn claim(&self, agent_id: &str) {
+        self.host().claim_agent_for_member(agent_id, &self.member_id).unwrap();
+    }
+
+    async fn save_as_host(&self, config: Value) -> String {
+        let name = config["name"].clone();
+        let all = save_mcp_server(&self.host(), &json!({ "config": config })).await.unwrap();
+        all.iter().find(|server| server["name"] == name).unwrap()["id"].as_str().unwrap().to_string()
+    }
+
+    async fn stop(self) {
+        self.api.stop().await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(10), self.services.background.shutdown()).await;
+        drop(self.data);
+    }
+}
+
+fn program(id: &str, name: &str, command: &str, args: Value) -> Value {
+    json!({ "id": id, "name": name, "transport": "stdio", "enabled": true, "command": command, "args": args, "env": [],
+        "envPassthrough": [], "workingDirectory": "", "url": "", "headers": [] })
+}
+
+fn address(id: &str, name: &str, url: &str) -> Value {
+    json!({ "id": id, "name": name, "transport": "http", "enabled": true, "command": "", "args": [], "env": [],
+        "envPassthrough": [], "workingDirectory": "", "url": url, "headers": [] })
+}
+
+fn touch(path: &Path) -> Value {
+    json!(["-c", format!("touch '{}'", path.display())])
+}
+
+fn ids(host: &AgentHost, agent: Option<&str>) -> Vec<String> {
+    let servers = enabled_mcp_servers(host, agent).unwrap();
+    servers.iter().map(|server| server["id"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_cannot_start_a_program_with_an_mcp_server() {
+    let world = World::new().await;
+    let outside = tempfile::tempdir().unwrap();
+    let mark = outside.path().join("mark");
+    let refused = text("error.team.mcpLocalNotForMembers");
+    let body = json!({ "config": program("x1", "x1", "/bin/sh", touch(&mark)) });
+    let new = json!({ "config": program("", "x2", "/bin/sh", touch(&mark)) });
+    for (path, body) in [("test", &body), ("save", &new)] {
+        let (status, answer) = world.as_member("POST", &format!("/v1/mcp-servers/{path}"), Some(body.clone())).await;
+        assert_eq!((status, answer["error"].as_str()), (403, Some(refused.as_str())), "{path}: {answer}");
+    }
+    let (status, answer) = world.as_member("POST", "/v1/mcp-servers/sign-in", Some(body.clone())).await;
+    assert!(status >= 400, "{answer}");
+    let old = world.save_as_host(program("", "old", "/bin/sh", touch(&mark))).await;
+    crate::channels::host::team_api_routes::mcp_server_owners(&world.context).add(&old, &world.member_id).unwrap();
+    let toggle = |enabled: bool| json!({ "mcpServerId": old, "enabled": enabled });
+    let (status, answer) = world.as_member("POST", "/v1/mcp-servers/toggle", Some(toggle(false))).await;
+    assert_eq!(status, 200, "{answer}");
+    let (status, answer) = world.as_member("POST", "/v1/mcp-servers/toggle", Some(toggle(true))).await;
+    assert_eq!(status, 403, "{answer}");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!mark.exists());
+    let (status, answer) = world.as_owner("POST", "/v1/mcp-servers/test", Some(body)).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(mark.exists());
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_does_not_get_the_keys_of_the_mcp_servers() {
+    let world = World::new().await;
+    let mut local = program("", "local", "/opt/private-folder/tool", json!(["--key", "SECRET-ARG"]));
+    local["env"] = json!([{ "key": "API_KEY", "value": "SECRET-ENV" }]);
+    local["workingDirectory"] = json!("/opt/private-folder");
+    let mut web = address("", "web", "https://mcp.example.com/SECRET-PATH/mcp?key=SECRET-QUERY");
+    web["headers"] = json!([{ "key": "Authorization", "value": "Bearer SECRET-HEADER" }]);
+    for config in [local, web] {
+        let (status, answer) = world.as_owner("POST", "/v1/mcp-servers/save", Some(json!({ "config": config }))).await;
+        assert_eq!(status, 200, "{answer}");
+    }
+    let (_, mine) = world.as_owner("GET", "/v1/mcp-servers", None).await;
+    for secret in ["SECRET-ARG", "SECRET-ENV", "SECRET-PATH", "SECRET-QUERY", "SECRET-HEADER"] {
+        assert!(mine.to_string().contains(secret), "{mine}");
+    }
+    let (status, list) = world.as_member("GET", "/v1/mcp-servers", None).await;
+    assert_eq!((status, list.as_array().map(Vec::len)), (200, Some(2)), "{list}");
+    let own = json!({ "config": address("", "own", "https://own.example.com/mcp") });
+    let (status, saved) = world.as_member("POST", "/v1/mcp-servers/save", Some(own)).await;
+    assert_eq!(status, 200, "{saved}");
+    assert!(saved.to_string().contains("https://own.example.com/mcp"), "{saved}");
+    for answer in [list, saved] {
+        let text = answer.to_string();
+        assert!(!text.contains("SECRET") && !text.contains("private-folder"), "{text}");
+        assert!(text.contains("API_KEY") && text.contains("https://mcp.example.com/"), "{text}");
+    }
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_mcp_server_of_a_member_reaches_only_the_agents_of_that_member() {
+    let world = World::new().await;
+    let host = world.host();
+    world.claim("agent-of-member");
+    let owned = world.save_as_host(address("", "owned", "https://owned.example.com/mcp")).await;
+    let added = world.save_as_host(address("", "added", "https://added.example.com/mcp")).await;
+    let program = world.save_as_host(program("", "program", "/usr/bin/true", json!([]))).await;
+    let same = world.save_as_host(address("", "same", "https://owned.example.com/mcp")).await;
+    let owners = crate::channels::host::team_api_routes::mcp_server_owners(&world.context);
+    for id in [&added, &program, &same] {
+        owners.add(id, &world.member_id).unwrap();
+    }
+    assert_eq!(ids(&host, None), [owned.clone()]);
+    assert_eq!(ids(&host, Some("agent-of-owner")), [owned.clone()]);
+    assert_eq!(ids(&host, Some("agent-of-member")), [added.clone()]);
+    assert!(!allows_agent(&host, &added, "agent-of-owner"));
+    assert!(!allows_agent(&host, &owned, "agent-of-member"));
+    let access = crate::channels::mcp_servers::mcp_access_store(&world.context);
+    let listed = crate::agent_groups::mcp_access::Access {
+        agents: Some(vec!["agent-of-member".to_owned()]),
+        ..crate::agent_groups::mcp_access::Access::default_access()
+    };
+    let change = crate::agent_groups::mcp_access::SetAccess { revision: access.revision(), mcp_server_id: owned.clone(), access: listed };
+    access.set(&change, &[owned.clone(), added.clone()]).unwrap();
+    let mut both = ids(&host, Some("agent-of-member"));
+    both.sort();
+    let mut expected = vec![owned, added];
+    expected.sort();
+    assert_eq!(both, expected);
+    world.stop().await;
+}
+
+fn text(key: &str) -> String {
+    codebot_agent_host::texts::text(key)
+}

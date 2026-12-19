@@ -158,6 +158,45 @@ fn not_yours() -> HttpError {
     HttpError::new(403, text("error.team.mcpServerNotYours"))
 }
 
+fn local_program() -> HttpError {
+    HttpError::new(403, text("error.team.mcpLocalNotForMembers"))
+}
+
+pub(crate) fn require_remote_mcp(config: &Value) -> Result<(), HttpError> {
+    if server_field(config, "transport") == Some("http") { Ok(()) } else { Err(local_program()) }
+}
+
+fn site_of(url: &str) -> String {
+    let Ok(address) = url::Url::parse(url) else { return String::new() };
+    format!("{}/", address.origin().ascii_serialization())
+}
+
+fn names_only(pairs: Option<&Value>) -> Value {
+    let names = pairs.and_then(Value::as_array).into_iter().flatten();
+    Value::Array(names.map(|pair| json!({ "key": pair.get("key").cloned().unwrap_or(json!("")), "value": "" })).collect())
+}
+
+fn without_secrets(mut server: Value) -> Value {
+    let Some(fields) = server.as_object_mut() else { return Value::Null };
+    for name in ["env", "headers"] {
+        let names = names_only(fields.get(name));
+        fields.insert(name.into(), names);
+    }
+    for name in ["args", "envPassthrough"] {
+        fields.insert(name.into(), json!([]));
+    }
+    fields.insert("workingDirectory".into(), json!(""));
+    if let Some(command) = fields.get("command").and_then(Value::as_str) {
+        let program = command.rsplit(['/', '\\']).next().unwrap_or_default().split_whitespace().next().unwrap_or_default().to_string();
+        fields.insert("command".into(), json!(program));
+    }
+    if let Some(url) = fields.get("url").and_then(Value::as_str).filter(|url| !url.is_empty()) {
+        let address = site_of(url);
+        fields.insert("url".into(), json!(address));
+    }
+    server
+}
+
 fn server_field<'a>(server: &'a Value, field: &str) -> Option<&'a str> {
     server.get(field).and_then(Value::as_str)
 }
@@ -254,7 +293,14 @@ fn visible_servers(access: Option<&McpAccess<'_>>, servers: Vec<Value>) -> Value
     match access {
         None => Value::Array(servers),
         Some(access) => Value::Array(
-            servers.into_iter().filter(|server| server_field(server, "id").is_some_and(|id| access.sees(id))).collect(),
+            servers
+                .into_iter()
+                .filter_map(|server| match access.level(server_field(&server, "id")?).as_str() {
+                    "none" => None,
+                    "manage" => Some(server),
+                    _ => Some(without_secrets(server)),
+                })
+                .collect(),
         ),
     }
 }
@@ -292,6 +338,7 @@ pub async fn route_mcp(
             let config = body.get("config").cloned().unwrap_or(Value::Null);
             let id = server_field(&config, "id");
             if let Some(access) = &access {
+                require_remote_mcp(&config)?;
                 if let Some(id) = id.filter(|id| has(Some(id))) {
                     access.require_own(id)?;
                 }
@@ -310,12 +357,19 @@ pub async fn route_mcp(
         }
         "servers:mcp:set-enabled" => {
             if let Some(access) = &access {
-                access.require_own(body.get("mcpServerId").and_then(Value::as_str).unwrap_or_default())?;
+                let id = body.get("mcpServerId").and_then(Value::as_str).unwrap_or_default();
+                access.require_own(id)?;
+                if body.get("enabled") != Some(&Value::Bool(false))
+                    && let Some(server) = current.iter().find(|server| server_field(server, "id") == Some(id))
+                {
+                    require_remote_mcp(server)?;
+                }
             }
             require_mcp_list_fits(request, current.len())?
         }
         _ => {
             if let Some(access) = &access {
+                require_remote_mcp(body.get("config").unwrap_or(&Value::Null))?;
                 access.require_visible_test(&current, body.get("config").unwrap_or(&Value::Null))?;
             }
         }
@@ -569,6 +623,7 @@ pub async fn route_mcp_sign_in(
             let config = sign_in_config(&body)?;
             let url = config.get("url").and_then(Value::as_str).unwrap_or_default();
             if let Some(access) = &access {
+                require_remote_mcp(body.get("config").unwrap_or(&Value::Null))?;
                 access.require_own_address(&servers, url)?;
             }
             let key = sign_in_key(owners, url);

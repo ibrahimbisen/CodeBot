@@ -205,6 +205,7 @@ pub fn host(context: &Context) -> Arc<AgentHost> {
             owners: crate::channels::host::team_api_routes::mcp_server_owners(context),
             access: crate::channels::mcp_servers::mcp_access_store(context),
         }));
+        host.set_member_rules(crate::member_rules::member_rules(context));
         let stopping = Arc::clone(&host);
         context.on_shutdown(TEARDOWN_ORDER, "the agent service", move || async move {
             let host = Arc::clone(&stopping);
