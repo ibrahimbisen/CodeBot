@@ -478,6 +478,8 @@ pub fn island_presentation(value: Field<'_>) -> bool {
 // The agent dock (`ipc-agent-dock.ts`).
 
 const DOCK_SEATS: usize = 24;
+pub(super) const DOCK_SAVED_SEATS: usize = 200;
+const DOCK_OWN_SENDERS: usize = 8;
 const DOCK_MESSAGES: usize = 60;
 const DOCK_COUNT: f64 = 10_000.0;
 const DOCK_DISPLAYS: usize = 16;
@@ -772,6 +774,8 @@ pub fn dock_presentation(value: Field<'_>) -> bool {
         && list(field("agents"), AGENTS, dock_agent)
         && list(field("chats"), DOCK_SEATS, chat)
         && list(field("results"), DOCK_RESULTS, dock_result)
+        && optional(field("saved"), |saved| nullable(saved, |saved| list(saved, DOCK_SAVED_SEATS, seat_ref)))
+        && optional(field("ownSenderIds"), |ids| list(ids, DOCK_OWN_SENDERS, identifier))
 }
 
 /// The recorded verdicts of the TypeScript checks (`tools/record-overlay-checks.ts`).

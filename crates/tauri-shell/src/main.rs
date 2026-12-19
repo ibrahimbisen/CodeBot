@@ -345,6 +345,7 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
             if channel == codebot_core::appearance::APPEARANCE_EVENT {
                 shell::apply_appearance(&events, &value);
             }
+            overlays::app_event(&events, &channel, &value);
             // An event for one window (`explorer:changed` to the watching window), without the field that names it.
             let mut value = value;
             let _ = if let Some(label) = windows::addressed(&channel, &mut value) {

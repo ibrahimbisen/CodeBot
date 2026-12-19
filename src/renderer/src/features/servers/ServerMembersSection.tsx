@@ -501,6 +501,8 @@ export function createServerMembersSection(
                       size="md"
                       inputmode="email"
                       autocomplete="off"
+                      autocorrect="off"
+                      autocapitalize="off"
                       spellcheck={false}
                       aria-label={t("people.search.label")}
                       placeholder={t("people.search.label")}

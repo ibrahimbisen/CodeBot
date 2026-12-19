@@ -61,6 +61,8 @@ export interface AgentDockChatModel {
   thread?: { taskId: string; title: string } | null | undefined;
   threads?: AgentDockThreadChoices | null | undefined;
   messages: readonly AgentMessage[];
+  loading?: boolean | undefined;
+  notice?: string | null | undefined;
   working: boolean;
   wait: SidebarWaitReason | null;
   approval?: { approval: AgentApproval; attempt: number } | null | undefined;
@@ -129,6 +131,7 @@ export function AgentDockChat(props: {
     | undefined;
   onRemoveFile?: ((file: DraftAttachment) => void) | undefined;
   error: string | null;
+  notice?: string | undefined;
   sending: boolean;
   focusRequest: number;
   onDraftChange: (value: string) => void;
@@ -452,7 +455,13 @@ export function AgentDockChat(props: {
           <div class="agent-dock-messages-content" ref={(element) => sizes.observe(element)}>
             <Show
               when={messages().length > 0 || pending().length > 0}
-              fallback={<p class="agent-dock-empty">{t("agent.dock.empty", { name: name() })}</p>}
+              fallback={
+                <Show when={!props.chat.notice}>
+                  <p class="agent-dock-empty">
+                    {props.chat.loading ? t("agent.dock.loading") : t("agent.dock.empty", { name: name() })}
+                  </p>
+                </Show>
+              }
             >
               <For each={messages()}>
                 {(message) => {
@@ -638,6 +647,13 @@ export function AgentDockChat(props: {
         )}
       </Show>
 
+      <Show when={props.error ? null : (props.notice ?? props.chat.notice)}>
+        {(notice) => (
+          <p class="agent-dock-notice-line" role="status">
+            {notice()}
+          </p>
+        )}
+      </Show>
       <Show when={props.error}>{(error) => <p class="agent-dock-error">{error()}</p>}</Show>
 
       <div class="composer-wrap agent-dock-composer-wrap">

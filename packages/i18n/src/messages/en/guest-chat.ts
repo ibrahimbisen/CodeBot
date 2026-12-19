@@ -27,4 +27,13 @@ export const messages = defineMessages("guest-chat", {
   "guest-chat.join.title": "Join the chat {name}",
   "guest-chat.join.description": "You will see only this chat.",
   "guest-chat.join.button": "Join chat",
+  "guest-chat.list.title": "Invited chats",
+  "guest-chat.row.label": "{name}, {host}’s chat",
+  "guest-chat.row.offline": "{host}’s Mac is offline",
+  "guest-chat.row.preview": "Invited by {host}",
+  "guest-chat.row.muted": "Muted",
+  "guest-chat.invite.from": "Invitation from {host}",
+  "guest-chat.invite.label": "Invitation to the chat {name}",
+  "guest-chat.invite.accept": "Accept",
+  "guest-chat.invite.decline": "Decline",
 });

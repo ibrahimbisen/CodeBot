@@ -29,6 +29,8 @@ import { isBoolean, isDynamicRecord, isOneOf, isString } from "./runtime-values"
 
 export const AGENT_DOCK_LIMITS = {
   seats: 24,
+  savedSeats: 200,
+  ownSenders: 8,
   messages: 60,
   count: 10_000,
   displays: 16,
@@ -254,12 +256,15 @@ export interface AgentDockPresentation {
   agents: AgentDockAgent[];
   chats: AgentDockChat[];
   results: AgentDockResult[];
+  saved?: AgentDockSeatRef[] | null;
+  ownSenderIds?: string[];
 }
 
 export type AgentDockAction =
   | { type: "open-chat"; serverId: string; seat: AgentDockSeatRef | null }
   | { type: "add"; serverId: string; seat: AgentDockSeatRef }
   | { type: "remove"; serverId: string; seat: AgentDockSeatRef }
+  | { type: "set-seats"; serverId: string; seats: AgentDockSeatRef[] }
   | { type: "move"; serverId: string; seat: AgentDockSeatRef; before: AgentDockSeatRef | null }
   | {
       type: "send";
@@ -352,7 +357,11 @@ export function isAgentDockPresentation(value: unknown): value is AgentDockPrese
     isList(value.availableChannels, AGENT_DOCK_LIMITS.channels, isChannel) &&
     isList(value.agents, INPUT_LIMITS.agents, isAgent) &&
     isList(value.chats, AGENT_DOCK_LIMITS.seats, isChat) &&
-    isList(value.results, AGENT_DOCK_LIMITS.results, isResult)
+    isList(value.results, AGENT_DOCK_LIMITS.results, isResult) &&
+    (value.saved === undefined ||
+      value.saved === null ||
+      isList(value.saved, AGENT_DOCK_LIMITS.savedSeats, isSeatRef)) &&
+    (value.ownSenderIds === undefined || isList(value.ownSenderIds, AGENT_DOCK_LIMITS.ownSenders, isIdentifier))
   );
 }
 
@@ -367,6 +376,8 @@ export function isAgentDockAction(value: unknown): value is AgentDockAction {
     case "add":
     case "remove":
       return isSeatRef(value.seat);
+    case "set-seats":
+      return isList(value.seats, AGENT_DOCK_LIMITS.savedSeats, isSeatRef);
     case "move":
       return isSeatRef(value.seat) && (value.before === null || isSeatRef(value.before));
     case "open-agent":

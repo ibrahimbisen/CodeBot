@@ -15,6 +15,7 @@ pub mod browser_dock;
 pub mod checks;
 pub mod contract;
 pub mod dock;
+pub mod dock_seats;
 pub mod geometry;
 pub mod host;
 pub mod island;
@@ -36,6 +37,7 @@ pub(crate) mod windows_os;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -337,6 +339,8 @@ pub struct Overlays {
     state: Mutex<State>,
     jobs: Mutex<VecDeque<Job>>,
     in_flight: Mutex<Waiters>,
+    open_chat: Mutex<Option<Value>>,
+    chat_change_waits: AtomicBool,
     /// The thread of the event loop ([`setup`] runs there).
     main_thread: std::thread::ThreadId,
 }
@@ -384,6 +388,7 @@ pub fn setup(app: &AppHandle, user_data: PathBuf) {
         tracing::error!(%error, "Unable to initialize Dynamic Island");
     }
     let mut dock = Dock::new(kind);
+    dock.set_seat_edits(dock_seats::SeatEdits::load(user_data.join(dock_seats::FILE)));
     if let Some(reclaim_ms) = reclaim_ms_for_test() {
         island.set_reclaim_ms(reclaim_ms);
         dock.set_reclaim_ms(reclaim_ms);
@@ -406,6 +411,8 @@ pub fn setup(app: &AppHandle, user_data: PathBuf) {
         }),
         jobs: Mutex::new(VecDeque::new()),
         in_flight: Mutex::new(HashMap::new()),
+        open_chat: Mutex::new(None),
+        chat_change_waits: AtomicBool::new(false),
         main_thread: std::thread::current().id(),
     });
     app.manage(Arc::clone(&overlays));
@@ -454,6 +461,43 @@ pub fn before_start(user_data: Option<PathBuf>) {
         linux::prefer_x11_for_overlays(&user_data);
     }
     let _ = user_data;
+}
+
+const CHAT_CHANGE_WAIT: Duration = Duration::from_millis(300);
+
+fn changes_chat(open: &Value, channel: &str, value: &Value) -> bool {
+    let (seat, event) = (&open["seat"], &value["event"]);
+    if channel != "agent:event" || open["serverId"] != value["serverId"] {
+        return false;
+    }
+    let id = match seat["kind"].as_str() {
+        Some("channel") => &event["channelId"],
+        _ => ["snapshot", "page", "turn"]
+            .iter()
+            .map(|part| &event[*part]["agentId"])
+            .find(|id| id.is_string())
+            .unwrap_or(&event["agentId"]),
+    };
+    id.is_string() && *id == seat["id"]
+}
+
+pub fn app_event(app: &AppHandle, channel: &str, value: &Value) {
+    let Some(overlays) = app.try_state::<Arc<Overlays>>() else { return };
+    let changes = overlays
+        .open_chat
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .as_ref()
+        .is_some_and(|open| changes_chat(open, channel, value));
+    if !changes || overlays.chat_change_waits.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let overlays = Arc::clone(overlays.inner());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(CHAT_CHANGE_WAIT).await;
+        overlays.chat_change_waits.store(false, Ordering::Release);
+        let _ = overlays.ask(|controllers, host| controllers.dock.chat_changed(host)).await;
+    });
 }
 
 fn rejected_island(name: &str) -> String {
@@ -748,7 +792,16 @@ pub async fn call(app: &AppHandle, sender: &str, channel: &str, args: &[Value]) 
             if matches!(action.kind.as_str(), "send" | "start-thread") {
                 return overlays.dock_send(action).await.map(null);
             }
-            overlays.ask(move |controllers, host| controllers.dock.route_action(host, &sender, &action)).await?.map(null)
+            if matches!(action.kind.as_str(), "add" | "remove" | "move") {
+                return overlays.ask(move |controllers, host| controllers.dock.edit_seats(host, &action)).await?.map(null);
+            }
+            let open_chat = overlays
+                .ask(move |controllers, host| {
+                    controllers.dock.route_action(host, &sender, &action).map(|()| controllers.dock.open_chat().cloned())
+                })
+                .await??;
+            *overlays.open_chat.lock().unwrap_or_else(|error| error.into_inner()) = open_chat;
+            Ok(Value::Null)
         }
         "agent-dock:set-interactive" => {
             dock_call(&overlays, sender, input, contract::dock_interactive, |controllers, host, label, state| {
@@ -1012,6 +1065,10 @@ mod tests {
         let backend = catalog("error/backend.ts");
         assert!(backend.contains(&entry("error.backend.windowTemporarilyUnavailable", island::TEXT_WINDOW_TEMPORARILY_UNAVAILABLE)));
         assert!(backend.contains(&entry("error.backend.windowUnavailable", tauri_host::TEXT_WINDOW_UNAVAILABLE)));
+        let dock = catalog("error/app.ts");
+        assert!(dock.contains(&entry("error.app.dockFull", dock_seats::TEXT_FULL)));
+        assert!(dock.contains(&entry("error.app.dockSeatGone", dock_seats::TEXT_SEAT_GONE)));
+        assert!(dock.contains(&entry("error.app.dockServerChanged", dock_seats::TEXT_SERVER_CHANGED)));
         assert!(catalog("menu.ts").contains(&entry("menu.hideDynamicIsland", tauri_host::TEXT_HIDE_ISLAND)));
     }
 

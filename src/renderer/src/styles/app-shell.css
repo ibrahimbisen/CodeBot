@@ -2520,7 +2520,103 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   padding-block: 5px;
 }
 
-.sidebar:is([data-row-size="medium"], [data-row-size="small"]) .agent-row-preview {
+.sidebar:is([data-row-size="medium"], [data-row-size="small"]) .sidebar-invitation-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+  margin: 6px 8px;
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-lg);
+  padding: 10px 12px;
+}
+
+.sidebar-invitation-logo {
+  display: flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+}
+
+.sidebar-invitation-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.sidebar-invitation-copy strong {
+  overflow: hidden;
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-lg);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-invitation-copy span {
+  overflow: hidden;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-invitation-error {
+  grid-column: 1 / -1;
+  color: var(--codebot-text-danger, var(--codebot-text-muted));
+  font-size: var(--codebot-text-sm);
+}
+
+.sidebar-invitation-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.sidebar-guest-chat-title {
+  gap: 4px;
+}
+
+.sidebar-guest-chat-title strong {
+  flex: 0 1 auto;
+  min-width: 3ch;
+}
+
+.sidebar-guest-chat-host {
+  min-width: 0;
+  flex: 1000 1000 auto;
+  overflow: hidden;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container (max-width: 160px) {
+  .sidebar-guest-chat-host {
+    display: none;
+  }
+}
+
+.sidebar-guest-chat-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--codebot-text-muted);
+}
+
+.sidebar-guest-chat-offline :is(.agent-row-title strong, .agent-row-preview) {
+  color: var(--codebot-text-muted);
+}
+
+.sidebar-guest-chat-offline .channel-logo {
+  filter: grayscale(1);
+  opacity: 0.7;
+}
+
+.agent-row-preview {
   display: none;
 }
 

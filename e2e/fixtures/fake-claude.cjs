@@ -299,7 +299,18 @@ function sendInit() {
   );
 }
 
+const SLOW_TURN_MS = 6_000;
+
 function turn(message) {
+  if (promptText(message).includes("[claude slow]")) {
+    sendInit();
+    setTimeout(() => answerTurn(message), SLOW_TURN_MS);
+    return;
+  }
+  answerTurn(message);
+}
+
+function answerTurn(message) {
   turns += 1;
   const started = Date.now();
   const text = promptText(message);

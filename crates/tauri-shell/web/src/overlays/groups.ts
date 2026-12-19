@@ -13,6 +13,16 @@ export interface OverlayGroups {
   dynamicIsland: CodeBotDesktopApi["dynamicIsland"];
   agentDock: CodeBotDesktopApi["agentDock"];
   browserDock: CodeBotDesktopApi["browserDock"];
+  agent: Pick<
+    CodeBotDesktopApi["agent"],
+    | "respondToBrowserSecret"
+    | "importAttachmentData"
+    | "discardDraftAttachment"
+    | "readConversationPage"
+    | "readTask"
+    | "readChannel"
+  >;
+  servers: Pick<CodeBotDesktopApi["servers"], "list">;
   browser: Pick<
     Browser,
     | "openPictureInPicture"
@@ -43,6 +53,15 @@ async function load(): Promise<OverlayGroups | null> {
     dynamicIsland: real.dynamicIsland,
     agentDock: real.agentDock,
     browserDock: real.browserDock,
+    agent: {
+      respondToBrowserSecret: real.agent.respondToBrowserSecret,
+      importAttachmentData: real.agent.importAttachmentData,
+      discardDraftAttachment: real.agent.discardDraftAttachment,
+      readConversationPage: real.agent.readConversationPage,
+      readTask: real.agent.readTask,
+      readChannel: real.agent.readChannel,
+    },
+    servers: { list: real.servers.list },
     browser: {
       openPictureInPicture: real.browser.openPictureInPicture,
       closePictureInPicture: real.browser.closePictureInPicture,

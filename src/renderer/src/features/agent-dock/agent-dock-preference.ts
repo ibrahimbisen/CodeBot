@@ -199,6 +199,11 @@ export function agentDockSeats(
   );
 }
 
+export function savedAgentDockSeats(serverId: string): AgentDockSeatRef[] | null {
+  seatsVersion();
+  return readSeats(serverId);
+}
+
 export function sameAgentDockSeats(a: readonly AgentDockSeatRef[], b: readonly AgentDockSeatRef[]): boolean {
   return a.length === b.length && a.every((seat, index) => seat.kind === b[index]?.kind && seat.id === b[index]?.id);
 }
