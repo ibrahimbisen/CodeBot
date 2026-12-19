@@ -546,6 +546,7 @@
   line-height: var(--codebot-leading-sm);
 }
 .group-people-dialog .group-people-body {
+  padding-top: 2px;
   padding-bottom: var(--codebot-space-3);
 }
 .group-people-dialog .group-people-alert {
@@ -595,6 +596,9 @@
   line-height: var(--codebot-leading-sm);
   cursor: pointer;
 }
+.group-earlier .ui-checkbox-input:not(:checked) + .ui-checkbox-visual {
+  border-color: var(--codebot-text-muted);
+}
 .group-people-body .group-people-picker .channel-member-search {
   height: var(--codebot-control-lg);
   margin-inline: var(--channel-dialog-inset);
@@ -604,6 +608,9 @@
 }
 .group-people-body .channel-member-search input::-webkit-search-cancel-button {
   display: none;
+}
+.group-people-body .group-people-picker .channel-member-search input {
+  padding-inline: 0;
 }
 .group-chat-dialog .person-publish-notice.ui-alert {
   grid-template-columns: minmax(0, 1fr);

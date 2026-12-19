@@ -38,7 +38,7 @@ interface GroupPeoplePickerProps {
   people?: readonly InvitablePerson[] | undefined;
   taken?: ReadonlySet<string> | undefined;
   pickedEmails?: readonly string[] | undefined;
-  onToggleEmail?: ((email: string, checked: boolean) => void) | undefined;
+  onToggleEmail?: ((email: string, checked: boolean, linkOnly: boolean) => void) | undefined;
   invite?: PickerInvite | undefined;
   empty?: JSX.Element;
 }
@@ -109,7 +109,7 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
       : row.email !== null && props.pickedEmails?.includes(row.email) === true;
   const tick = (row: InviteRow, checked: boolean) => {
     if (row.kind === "member") props.onToggle(row.memberId ?? "", checked);
-    else if (row.email) props.onToggleEmail?.(row.email, checked);
+    else if (row.email) props.onToggleEmail?.(row.email, checked, row.unconfirmed && row.userId === null);
     if (!checked || !canInvitePeople() || !typed()) return;
     setView((state) => {
       state.search = "";

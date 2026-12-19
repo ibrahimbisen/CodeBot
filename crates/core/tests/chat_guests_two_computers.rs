@@ -146,7 +146,7 @@ impl Account {
         assert_eq!(init.method, "POST");
         let body: Value = serde_json::from_str(init.body.as_deref().unwrap()).unwrap();
         assert!(body["chatKey"].as_str().unwrap().len() == 32 && !body.to_string().contains("trip"), "{body}");
-        let known = self.directory.lock().unwrap().iter().find(|person| person["userId"] == body["userId"] || person["email"] == body["email"]).cloned();
+        let known = self.directory.lock().unwrap().iter().find(|person| person["userId"] == body["userId"] || (person["email"] == body["email"] && person["unconfirmed"] == false)).cloned();
         let email = body["email"].as_str().map(str::to_string).or_else(|| known.as_ref().map(|person| person["email"].as_str().unwrap().to_string())).ok_or_else(|| refused(404, "person_not_found"))?;
         let user_id = known.map_or(Value::Null, |person| person["userId"].clone());
         let older: Vec<Value> = self.cards.lock().unwrap().iter().filter(|card| card["chatKey"] == body["chatKey"] && card["email"] == email.as_str()).map(|card| card["inviteId"].clone()).collect();
@@ -1088,6 +1088,19 @@ async fn a_person_who_accepts_stays_in_the_chat() {
     let (status, page) = w.page(&ann, "trip").await;
     assert_eq!((status, texts(&page)), (200, vec!["before".to_string()]));
     assert_eq!(w.send(&ann, "trip", "g1", "hello", json!({})).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_typed_email_that_is_not_confirmed_gives_only_a_link_although_the_person_is_known() {
+    let w = world_with_cards().await;
+    let sam = "sam@example.test";
+    w.account.directory.lock().unwrap().push(json!({ "userId": "sam-id", "email": sam, "name": "Sam", "avatarUrl": null, "known": true, "unconfirmed": true }));
+    let typed = w.invitations(json!({ "channelId": "trip", "action": "invite", "email": sam, "showEarlier": false })).await.expect("the invitation");
+    assert_eq!((typed["invites"][0]["delivery"].as_str(), typed["invites"][0]["userId"].as_str()), (Some("link"), None), "{typed}");
+    assert!(w.account.open_card("sam-id").is_none(), "no card reaches the account");
+    let clicked = w.invite_person("trip", "sam-id", false).await;
+    assert_eq!((clicked["invites"][0]["delivery"].as_str(), clicked["invites"][0]["userId"].as_str()), (Some("app"), Some("sam-id")), "{clicked}");
+    assert_eq!(clicked["invites"].as_array().unwrap().len(), 1, "the link is replaced");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

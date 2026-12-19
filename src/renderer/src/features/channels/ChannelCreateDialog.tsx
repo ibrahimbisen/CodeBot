@@ -71,18 +71,20 @@ export function ChannelCreateDialog() {
   const [picked, setPicked] = createStore<{
     people: string[];
     emails: string[];
+    linkOnly: string[];
     agents: string[];
     name: string;
     search: string;
   }>({
     people: [],
     emails: [],
+    linkOnly: [],
     agents: [],
     name: "",
     search: "",
   });
   const filteredAgents = () => agentList().filter((agent) => matchesAgentSearch(agent, picked.search));
-  const toggle = (key: "people" | "emails" | "agents", id: string, checked: boolean) =>
+  const toggle = (key: "people" | "emails" | "linkOnly" | "agents", id: string, checked: boolean) =>
     setPicked((state) => {
       state[key] = checked
         ? [...state[key].filter((item) => item !== id), id]
@@ -109,6 +111,7 @@ export function ChannelCreateDialog() {
     });
   async function create(): Promise<void> {
     const emails = [...picked.emails];
+    const linkOnly = new Set(picked.linkOnly);
     const saved = await channels.command({
       type: "save",
       operationId: crypto.randomUUID(),
@@ -120,7 +123,8 @@ export function ChannelCreateDialog() {
       await channels.invites.addToNewChat(
         channelId,
         emails.map((email) => {
-          const userId = people.find((person) => person.email === email)?.userId ?? null;
+          const listed = linkOnly.has(email) ? undefined : people.find((person) => person.email === email);
+          const userId = listed?.userId ?? null;
           return userId ? { userId, email } : { userId: null, email };
         }),
       );
@@ -189,7 +193,10 @@ export function ChannelCreateDialog() {
                       onToggle={(id, checked) => toggle("people", id, checked)}
                       people={channels.invites.supported() ? invitable() : undefined}
                       pickedEmails={picked.emails}
-                      onToggleEmail={(email, checked) => toggle("emails", email, checked)}
+                      onToggleEmail={(email, checked, linkOnly) => {
+                        toggle("emails", email, checked);
+                        toggle("linkOnly", email, checked && linkOnly);
+                      }}
                       empty={
                         <Show
                           when={channels.state.peopleState !== "loading" && channels.state.peopleState !== "idle"}

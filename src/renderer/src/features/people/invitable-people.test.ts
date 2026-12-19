@@ -45,6 +45,14 @@ describe("mergeInvitablePeople", () => {
     expect(list.map((entry) => entry.email)).toEqual(["jordan@example.test"]);
   });
 
+  it("still marks an email that is not confirmed when the address is known from elsewhere", () => {
+    const list = merged({
+      directory: [{ ...person("u9", "sam@example.test", "Sam Test"), unconfirmed: true }],
+      known: [{ email: "sam@example.test", name: "Sam", avatarUrl: null }],
+    });
+    expect(list).toMatchObject([{ userId: "u9", unconfirmed: true }]);
+  });
+
   it("keeps an earlier invitation as a person you know", () => {
     const list = merged({ earlier: [{ email: "robin@example.test", name: null, avatarUrl: null }] });
     expect(list.find((entry) => entry.email === "robin@example.test")).toMatchObject({ group: "known", userId: null });
@@ -111,6 +119,15 @@ describe("enterTarget", () => {
   it("chooses a complete email", () => {
     expect(target("robin@example.test")?.kind).toBe("typed");
     expect(target("lee@example.test")?.userId).toBe("u3");
+  });
+
+  it("sends a typed email that is not confirmed as an email, and a typed name to the account", () => {
+    const directory = [{ ...person("u9", "sam@example.test", "Sam Test"), unconfirmed: true }];
+    const unconfirmed = merged({ directory });
+    const pick = (search: string) =>
+      enterTarget(buildInviteRows({ members: [], people: unconfirmed, search, taken: new Set() }), search);
+    expect(pick("sam@example.test")).toMatchObject({ email: "sam@example.test", userId: null });
+    expect(pick("sam")?.userId).toBe("u9");
   });
 });
 

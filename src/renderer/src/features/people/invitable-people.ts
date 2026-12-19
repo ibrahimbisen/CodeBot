@@ -49,7 +49,7 @@ export function mergeInvitablePeople(sources: InviteSources): InvitablePerson[] 
     held.name = held.name ?? person.name;
     held.avatarUrl = held.avatarUrl ?? person.avatarUrl;
     held.userId = held.userId ?? person.userId;
-    held.unconfirmed = held.unconfirmed && person.unconfirmed;
+    held.unconfirmed = held.unconfirmed || person.unconfirmed;
     if (person.group === "known") held.group = "known";
     if (held.userId) byUser.set(held.userId, held);
   };
@@ -195,9 +195,9 @@ export function sortRowsByOrder(rows: readonly InviteRow[], order: readonly stri
 }
 
 export function enterTarget(result: InviteRows, search: string): InviteRow | null {
-  if (!search.trim()) return null;
-  if (result.rows.length === 1) return result.rows[0] ?? null;
   const first = result.rows[0];
-  if (first && result.typedEmail !== null && first.email === result.typedEmail) return first;
-  return null;
+  if (!search.trim() || !first) return null;
+  const typedInFull = result.typedEmail !== null && first.email === result.typedEmail;
+  if (typedInFull && first.unconfirmed) return { ...first, userId: null };
+  return typedInFull || result.rows.length === 1 ? first : null;
 }

@@ -370,14 +370,6 @@ async fn email_of(host: &Arc<AgentHost>, user_id: &str) -> AgentResult<Option<St
     }
 }
 
-async fn card_for(host: &Arc<AgentHost>, email: &str) -> Option<String> {
-    let directory = chat_invitations::directory(host.services().account().as_ref()).await.ok().flatten()?;
-    let people = directory.get("people")?.as_array()?;
-    let person = people.iter().find(|person| field(person, "email").eq_ignore_ascii_case(email))?;
-    let sure = person["known"] == true || person["unconfirmed"] == false;
-    Some(field(person, "userId")).filter(|id| sure && !id.is_empty()).map(str::to_string)
-}
-
 fn refusal(error: codebot_app_services::ServiceError) -> AgentError {
     let key = match chat_invitations::code(&error) {
         Some("already_joined") => "error.chat.guestInChat",
@@ -431,7 +423,6 @@ pub(super) async fn invite(host: &Arc<AgentHost>, actor: &Value, channel_id: &st
             let email = email_of(host, &id).await?;
             (Some(id), email)
         }
-        Person::Email(email) if by_service => (card_for(host, &email).await, Some(email)),
         Person::Email(email) => (None, Some(email)),
     };
     if email.as_deref().is_some_and(|email| field(&me, "email").eq_ignore_ascii_case(email)) {
