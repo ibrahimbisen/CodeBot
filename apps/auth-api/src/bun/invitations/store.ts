@@ -514,7 +514,7 @@ export class ChatInvitationStore {
 
   async savePushDevice(
     tokenHash: string,
-    device: { token: string; environment: "production" | "development" },
+    device: { token: string; environment: "production" | "development"; serverInvitations: boolean },
     now: number,
   ): Promise<boolean> {
     const session = `FROM auth_sessions s JOIN mobile_auth_sessions m ON m.session_id = s.id
@@ -525,12 +525,13 @@ export class ChatInvitationStore {
         .bind(device.token, tokenHash, now),
       this.#database
         .prepare(
-          `INSERT INTO account_push_devices(session_id, user_id, token, environment, updated_at)
-           SELECT s.id, s.user_id, ?, ?, ? ${session}
+          `INSERT INTO account_push_devices(session_id, user_id, token, environment, server_invitations, updated_at)
+           SELECT s.id, s.user_id, ?, ?, ?, ? ${session}
            ON CONFLICT(session_id) DO UPDATE SET
-             token = excluded.token, environment = excluded.environment, updated_at = excluded.updated_at`,
+             token = excluded.token, environment = excluded.environment,
+             server_invitations = excluded.server_invitations, updated_at = excluded.updated_at`,
         )
-        .bind(device.token, device.environment, now, tokenHash, now),
+        .bind(device.token, device.environment, device.serverInvitations ? 1 : 0, now, tokenHash, now),
     ]);
     return (saved?.meta.changes ?? 0) === 1;
   }
@@ -544,24 +545,28 @@ export class ChatInvitationStore {
       .run();
   }
 
-  async devicesFor(inviteId: string, now: number): Promise<{ userId: string; devices: DeviceRow[] } | null> {
+  async devicesFor(
+    inviteId: string,
+    now: number,
+  ): Promise<{ userId: string; kind: InvitationKind; devices: DeviceRow[] } | null> {
     const { results } = await this.#database
       .prepare(
-        `SELECT d.session_id, d.token, d.environment, d.user_id FROM remote_invites
+        `SELECT d.session_id, d.token, d.environment, d.user_id, c.kind FROM remote_invites
            JOIN chat_invitations c ON c.invite_id = remote_invites.invite_id
            JOIN account_push_devices d ON d.user_id = c.to_user_id
            JOIN auth_sessions s ON s.id = d.session_id AND s.revoked_at IS NULL AND s.expires_at > ?
           WHERE remote_invites.invite_id = ?
             AND remote_invites.used_at IS NULL AND remote_invites.revoked_at IS NULL
             AND c.joined_at IS NULL AND c.declined_at IS NULL AND c.cancelled_at IS NULL
+            AND (c.kind = 'chat' OR d.server_invitations = 1)
             AND NOT EXISTS(SELECT 1 FROM chat_invite_blocks b
                             WHERE b.user_id = c.to_user_id AND b.blocked_user_id = c.from_user_id)
           ORDER BY d.updated_at DESC LIMIT 20`,
       )
       .bind(now, inviteId)
-      .all<DeviceRow & { user_id: string }>();
+      .all<DeviceRow & { user_id: string; kind: InvitationKind }>();
     const [first] = results;
-    return first ? { userId: first.user_id, devices: results } : null;
+    return first ? { userId: first.user_id, kind: first.kind, devices: results } : null;
   }
 
   async forgetDevice(device: DeviceRow): Promise<void> {

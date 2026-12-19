@@ -28,12 +28,13 @@ export type ApnsRelayResult = "sent" | "gone" | "rejected" | "unavailable";
 export interface InvitationPush {
   token: string;
   environment: "production" | "development";
+  kind: "chat" | "server";
   inviteId: string;
   title: string;
   body: string;
 }
 
-const INVITATION_KIND = "chat-invitation";
+const INVITATION_KINDS = { chat: "chat-invitation", server: "server-invitation" } as const;
 const ACTIVITY_NAME = "AgentActivity";
 const NOTIFICATION_TITLE = "CodeBot";
 const ACTIVITY_ALERT = { title: NOTIFICATION_TITLE, body: NOTIFICATION_TITLE };
@@ -96,7 +97,7 @@ export class ApnsRelaySender {
     this: ApnsRelaySender,
     push: InvitationPush,
   ): Effect.fn.Return<ApnsRelayResult, ApnsProviderError> {
-    const data = { kind: INVITATION_KIND, inviteId: push.inviteId };
+    const data = { kind: INVITATION_KINDS[push.kind], inviteId: push.inviteId };
     return yield* this.#deliver(
       push,
       {

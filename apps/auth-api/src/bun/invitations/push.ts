@@ -17,7 +17,9 @@ export function sendInvitationPush(input: {
     if (!limit.success) return;
     const text = translateFor("en");
     const title = text("chat-invitations.notice.hiddenTitle");
-    const body = text("chat-invitations.notice.hiddenBody");
+    const body = text(
+      found.kind === "server" ? "chat-invitations.notice.serverHiddenBody" : "chat-invitations.notice.hiddenBody",
+    );
     yield* Effect.forEach(
       found.devices,
       (device) =>
@@ -28,6 +30,7 @@ export function sendInvitationPush(input: {
           const result = yield* sender.sendInvitation({
             token: device.token,
             environment: device.environment,
+            kind: found.kind,
             inviteId,
             title,
             body,

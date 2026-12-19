@@ -424,13 +424,12 @@ export class RemoteTeamDirectoryClient {
     });
   }
 
-  /** The chats that other people invite this account to. An old account service has no such list: the answer is null. */
   incomingChatInvitations(): Effect.Effect<IncomingChatInvitation[] | null, DirectoryFailure> {
     return Effect.gen({ self: this }, function* (): Effect.fn.Return<
       IncomingChatInvitation[] | null,
       DirectoryFailure
     > {
-      const value = yield* this.#request("/v2/chat-invitations").pipe(
+      const value = yield* this.#request("/v2/chat-invitations?kinds=chat,server").pipe(
         Effect.catch((error) =>
           error instanceof RemoteDirectoryError && error.status === 404 ? Effect.succeed(null) : Effect.fail(error),
         ),
@@ -446,7 +445,6 @@ export class RemoteTeamDirectoryClient {
     );
   }
 
-  /** Gives the host of the chat. The host is in the server list after this call. */
   acceptChatInvitation(inviteId: string): Effect.Effect<{ hostId: string }, DirectoryFailure> {
     return Effect.gen({ self: this }, function* (): Effect.fn.Return<{ hostId: string }, DirectoryFailure> {
       const value = yield* this.#request(`/v2/chat-invitations/${encodeURIComponent(inviteId)}/accept`, {
@@ -465,13 +463,17 @@ export class RemoteTeamDirectoryClient {
     }).pipe(Effect.asVoid);
   }
 
-  /** The account service sends the push for an invitation to this phone. Null stops it. */
   setPushDevice(
     device: { token: string; environment: "production" | "development" } | null,
   ): Effect.Effect<void, DirectoryFailure> {
     return this.#request(
       "/v2/me/push-device",
-      device ? { method: "PUT", body: { token: device.token, environment: device.environment } } : { method: "DELETE" },
+      device
+        ? {
+            method: "PUT",
+            body: { token: device.token, environment: device.environment, kinds: ["chat", "server"] },
+          }
+        : { method: "DELETE" },
     ).pipe(Effect.asVoid);
   }
 
