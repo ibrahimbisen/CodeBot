@@ -5,6 +5,7 @@ import {
   decodeChatInvitationList,
   decodePeopleAccess,
   decodePeopleDirectory,
+  decodeServerInvitations,
 } from "@codebot/contracts/chat-invitations";
 import { ATTACHMENT_LIMITS, INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import {
@@ -2029,6 +2030,7 @@ const codebotApi: CodeBotDesktopApi = {
     decline: decodeVoid,
     blocks: decodeChatInvitationBlocks,
     unblock: decodeVoid,
+    server: decodeServerInvitations,
     changed: decodeVoid,
   }),
   memoryUsage: bridgeGroup(IPC_ENDPOINTS.memoryUsage, {

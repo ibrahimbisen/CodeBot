@@ -377,14 +377,15 @@ async function openScreen(
 
 async function finishFirstRun(screen: Screen): Promise<void> {
   await screen.core.call("app:save-setup", { preferredProvider: "codex", preferredModel: "gpt-5.5" });
-  const skip = screen.page.getByText("Continue without an account");
-  if (
-    await until(
-      "the first screen",
-      async () => (await skip.isVisible()) || (await screen.page.locator("aside, nav").count()) > 0,
-    )
-  )
-    if (await skip.isVisible()) await skip.click();
+  const ways = [screen.page.getByText("Open Own Server"), screen.page.getByText("Continue without an account")];
+  await until("the first screen", async () => {
+    for (const way of ways)
+      if (await way.isVisible()) {
+        await way.click({ timeout: 2_000 }).catch(() => undefined);
+        return false;
+      }
+    return (await screen.page.locator("aside, nav").count()) > 0;
+  });
 }
 
 async function shot(screen: Screen, name: string): Promise<string> {

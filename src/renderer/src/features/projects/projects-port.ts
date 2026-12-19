@@ -147,7 +147,9 @@ async function serverConnected(serverId: string): Promise<void> {
   const servers = window.codebot.servers;
   const waiting = (list: readonly ServerSummary[]) => {
     const server = list.find((entry) => entry.id === serverId);
-    return server?.kind === "remote" && !server.compatibility && server.state !== "online";
+    if (server?.kind !== "remote") return false;
+    if (server.capabilitiesPending) return true;
+    return server.state !== "online" && !server.compatibility?.capabilities.length;
   };
   let stop: (() => void) | undefined;
   const connected = new Promise<void>((done) => {

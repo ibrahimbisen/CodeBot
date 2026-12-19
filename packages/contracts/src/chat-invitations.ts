@@ -22,6 +22,9 @@ export type DirectoryScope = (typeof DIRECTORY_SCOPES)[number];
 export type PersonAccess = (typeof PERSON_ACCESS_STATES)[number];
 export type ChatInvitationState = (typeof CHAT_INVITATION_STATES)[number];
 export type ChatInvitationDelivery = (typeof CHAT_INVITATION_DELIVERIES)[number];
+/** `server`: an invitation to the whole server. No `kind`: an invitation to one chat. */
+export const SERVER_INVITATION_ROLES = ["member", "admin"] as const;
+export type ServerInvitationRole = (typeof SERVER_INVITATION_ROLES)[number];
 
 export interface DirectoryPerson {
   userId: string;
@@ -72,6 +75,9 @@ export interface PersonAccessInput {
 }
 
 export interface SentChatInvitation {
+  /** Only for an invitation to a whole server. */
+  kind?: "server";
+  role?: ServerInvitationRole;
   inviteId: string;
   email: string;
   userId: string | null;
@@ -90,6 +96,10 @@ export interface IncomingChatInvitationSender {
 }
 
 export interface IncomingChatInvitation {
+  /** Only for an invitation to a whole server: `chatName` is then the name of the server. */
+  kind?: "server";
+  /** The role that the owner chose. Only with `kind: "server"`. */
+  role?: ServerInvitationRole;
   inviteId: string;
   hostId: string;
   chatName: string;
@@ -101,7 +111,26 @@ export interface IncomingChatInvitation {
 export interface ChatInvitationsConfig {
   version: number;
   email: boolean;
+  /** False or absent: the service is older and cannot invite a person to a whole server. */
+  serverInvitations: boolean;
 }
+
+export type ServerInvitationInput =
+  | { serverId: string; action: "list" }
+  | { serverId: string; action: "invite"; role: ServerInvitationRole; userId: string }
+  | { serverId: string; action: "invite"; role: ServerInvitationRole; email: string };
+
+export interface ServerInvitations {
+  /** False when the service or the server is too old: show the link and the QR code only. */
+  supported: boolean;
+  invitations: SentChatInvitation[];
+  /** The invitation that this call made. */
+  sent?: SentChatInvitation;
+  /** The link of the invitation that this call made, for the owner who wants to send it by hand. */
+  inviteUrl?: string;
+}
+
+export const EMPTY_SERVER_INVITATIONS: ServerInvitations = { supported: false, invitations: [] };
 
 export interface ChatInvitationList {
   supported: boolean;
@@ -264,7 +293,11 @@ export function decodeChatInvitationsConfig(value: unknown): ChatInvitationsConf
   const record = decodeRecord(value, "chat invitations settings");
   if (!isNumber(record.version) || !Number.isSafeInteger(record.version) || record.version < 1)
     throw new Error("Invalid chat invitations settings.");
-  return { version: record.version, email: record.email === true };
+  return {
+    version: record.version,
+    email: record.email === true,
+    serverInvitations: record.serverInvitations === true,
+  };
 }
 
 function decodeSentChatInvitation(value: unknown): SentChatInvitation | null {
@@ -280,6 +313,8 @@ function decodeSentChatInvitation(value: unknown): SentChatInvitation | null {
   )
     return null;
   return {
+    ...(value.kind === "server" ? { kind: "server" as const } : {}),
+    ...(isOneOf(SERVER_INVITATION_ROLES, value.role) ? { role: value.role } : {}),
     inviteId: value.inviteId,
     email: value.email,
     userId: isIdentifier(value.userId) ? value.userId : null,
@@ -313,6 +348,8 @@ function decodeIncomingChatInvitation(value: unknown): IncomingChatInvitation | 
   )
     return null;
   return {
+    ...(value.kind === "server" ? { kind: "server" as const } : {}),
+    ...(value.kind === "server" && isOneOf(SERVER_INVITATION_ROLES, value.role) ? { role: value.role } : {}),
     inviteId: value.inviteId,
     hostId: value.hostId,
     chatName: value.chatName,
@@ -437,6 +474,35 @@ export function parseChannelInvitations(value: unknown): ChannelInvitationsInput
         return { channelId, action, userId: value.userId, showEarlier: value.showEarlier };
       if (hasEmail && isBoundedString(value.email, INPUT_LIMITS.email) && value.email.trim())
         return { channelId, action, email: value.email, showEarlier: value.showEarlier };
+    }
+  }
+  throw invalid();
+}
+
+export function decodeServerInvitations(value: unknown): ServerInvitations {
+  const record = decodeRecord(value, "server invitations");
+  const sent = decodeSentChatInvitation(record.sent);
+  return {
+    supported: record.supported === true,
+    invitations: decodeSentChatInvitations(record),
+    ...(sent ? { sent } : {}),
+    ...(isBoundedString(record.inviteUrl, INPUT_LIMITS.inviteUrl) ? { inviteUrl: record.inviteUrl } : {}),
+  };
+}
+
+export function parseServerInvitation(value: unknown): ServerInvitationInput {
+  const invalid = () => new Error("Provide a valid server invitation request.");
+  if (!isDynamicRecord(value) || !isIdentifier(value.serverId)) throw invalid();
+  const { serverId, action } = value;
+  if (action === "list") return { serverId, action };
+  if (action === "invite" && isOneOf(SERVER_INVITATION_ROLES, value.role)) {
+    const { role } = value;
+    const hasUser = value.userId !== undefined;
+    if (hasUser !== (value.email !== undefined)) {
+      if (hasUser && isIdentifier(value.userId)) return { serverId, action, role, userId: value.userId };
+      if (isBoundedString(value.email, INPUT_LIMITS.email) && value.email.trim()) {
+        return { serverId, action, role, email: value.email };
+      }
     }
   }
   throw invalid();

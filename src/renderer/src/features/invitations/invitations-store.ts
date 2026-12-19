@@ -35,6 +35,8 @@ export interface InvitationsSnapshot {
 export interface InvitationsStoreEnv {
   port: Pick<InvitationsPort, "list" | "seen" | "accept" | "decline">;
   openChat: (serverId: string, hostName: string | null) => void;
+  /** After the person accepted an invitation to a whole server: the server is in the list, show it. */
+  openServer?: (serverId: string) => void;
   errorText: (error: unknown, kind: "accept" | "decline" | "block", name: string | null) => string;
   setTimer?: (run: () => void, ms: number) => TimerHandle;
   clearTimer?: (handle: TimerHandle) => void;
@@ -160,7 +162,8 @@ export function createInvitationsStore(env: InvitationsStoreEnv) {
         pending: without(state.pending, inviteId),
       });
       stopSeen(inviteId);
-      env.openChat(serverId, item.from.name?.trim() || null);
+      if (item.kind === "server" && env.openServer) env.openServer(serverId);
+      else env.openChat(serverId, item.from.name?.trim() || null);
     } catch (error) {
       if (mine !== generation) return;
       acceptedHere.delete(inviteId);

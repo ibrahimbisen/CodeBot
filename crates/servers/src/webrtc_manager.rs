@@ -488,6 +488,59 @@ impl Inner {
         Ok(accepted)
     }
 
+    /// The invitations of the app to the whole server (`chat-invitations:server`). A server that is not reached through the
+    /// account service, and an older account service, answer `supported: false`: the window then shows the link only.
+    pub(crate) async fn server_invitations(&self, server_id: &str, input: &Value) -> Outcome<Value> {
+        let unsupported = || json!({ "supported": false, "invitations": [] });
+        if !self.control_plane_for(server_id)? {
+            return Ok(unsupported());
+        }
+        let account = self.config.services.account();
+        if !chat_invitations::supports_servers(account.as_ref()).await? {
+            return Ok(unsupported());
+        }
+        let sent = match input.get("action").and_then(Value::as_str) {
+            Some("invite") => Some(self.invite_to_server(server_id, input).await?),
+            _ => None,
+        };
+        let Some(list) = chat_invitations::sent_server(account.as_ref(), server_id).await? else { return Ok(unsupported()) };
+        let mut answer = json!({ "supported": true, "invitations": list });
+        if let (Some((invitation, url)), Some(object)) = (sent, answer.as_object_mut()) {
+            object.insert("sent".into(), invitation);
+            object.insert("inviteUrl".into(), json!(url));
+        }
+        Ok(answer)
+    }
+
+    async fn invite_to_server(&self, server_id: &str, input: &Value) -> Outcome<(Value, String)> {
+        let server = lock(&self.store).require(server_id)?;
+        if server.fingerprint().is_empty() {
+            return Err(Failure::text("error.remote.inviteNeedsConnection"));
+        }
+        let role = input.get("role").and_then(Value::as_str).filter(|role| ["member", "admin"].contains(role)).ok_or_else(|| Failure::text("error.remote.invalidData"))?;
+        let mut body = json!({ "role": role });
+        for key in ["userId", "email"] {
+            if let Some(value) = input.get(key).and_then(Value::as_str) {
+                body[key] = json!(value);
+            }
+        }
+        let account = self.config.services.account();
+        let made = chat_invitations::create_server(account.as_ref(), server_id, &body).await?;
+        let control_plane_url = self.control_plane_url().await?;
+        let payload = crate::invite::InvitePayload {
+            api_url: control_plane_url.clone(),
+            server_id: server_id.to_string(),
+            fingerprint: server.fingerprint().to_string(),
+            token: made.get("token").and_then(Value::as_str).unwrap_or_default().to_string(),
+        };
+        let options = crate::invite::InviteOptions {
+            allow_local_development_api_url: self.config.invites.allow_local_development_api_url,
+            self_hosted_api_origin: crate::invite::self_hosted_api_origin(Some(&control_plane_url)),
+        };
+        let url = crate::invite::create_invite_url(&payload, &options).map_err(Failure::plain)?;
+        Ok((made.get("invitation").cloned().unwrap_or(Value::Null), url))
+    }
+
     fn connect_later(self: &Arc<Self>, host_id: &str) {
         self.resume_reconnect(host_id);
         self.ensure_transport(host_id, false);

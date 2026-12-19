@@ -1,6 +1,7 @@
 import {
   EMPTY_PEOPLE_ACCESS,
   EMPTY_PEOPLE_DIRECTORY,
+  EMPTY_SERVER_INVITATIONS,
   emptyChatInvitationList,
   parseAllowNewPeople,
   parseChatInvitationAccept,
@@ -8,6 +9,7 @@ import {
   parseChatInvitationSeen,
   parseChatInvitationUnblock,
   parsePersonAccess,
+  parseServerInvitation,
 } from "@codebot/contracts/chat-invitations";
 import { sourceText } from "@codebot/i18n/source";
 import { handler, type IpcGroupHandlers, payloadHandler } from "./define-ipc-group";
@@ -31,6 +33,11 @@ export function chatInvitationIpcHandlers(): Pick<IpcGroupHandlers, "chatInvitat
       decline: payloadHandler(parseChatInvitationDecline, async () => undefined),
       blocks: handler(async () => ({ people: [] })),
       unblock: payloadHandler(parseChatInvitationUnblock, async () => undefined),
+      server: payloadHandler(parseServerInvitation, (input) =>
+        input.action === "list"
+          ? Promise.resolve({ ...EMPTY_SERVER_INVITATIONS })
+          : Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+      ),
     },
   };
 }
