@@ -1042,3 +1042,14 @@ image shows its own thumbnail, every other file shows the file icon, and the mes
 a file in the share sheet. The thumbnail reads the attachment through the query key the chat uses,
 so a file already read in a message is not fetched again. The editor changes the text, removes the
 files the message already has, and adds new ones.
+
+## Group chat settings page (desktop)
+
+`ChannelEditor.tsx` draws the page; the state and the save logic stay in it. `GroupPeopleBlock.tsx` has the people rows,
+removal, invitations and "Guests may ask the agents". `GroupSettingsParts.tsx` has the click-to-edit text and the quick
+buttons. The Add people window (`ChannelPeopleDialog`) opens from one function, `openAddPeople`, in `ChannelEditor.tsx`.
+The Search button needs `onSearch` from the conversation; it opens the chat search. There is no Mute button, because
+no per-chat mute exists. A guest has no settings page (`guestChannelSource` returns no pane). A member who does not
+administer the server sees the page without Add people, removal, invitations, folders and Delete history. The panel
+has a solid background (`group-settings.css`), so a chat backdrop does not show through. Delete history is the
+`part="delete"` row of `ChannelContextActions`.

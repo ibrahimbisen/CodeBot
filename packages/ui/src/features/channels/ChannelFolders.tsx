@@ -6,6 +6,7 @@ import {
 } from "@codebot/contracts/ipc";
 import { Button, Plus, toast, UsersRound } from "@codebot/ui";
 import { SettingsLinkGroup, SettingsLinkRow } from "@codebot/ui/components/SettingsPanel";
+import type { JSX } from "@solidjs/web";
 import { createStore, For, onSettled, Show } from "solid-js";
 import { useText } from "../../text";
 import { FolderRow } from "../conversation/AgentFolders";
@@ -120,7 +121,7 @@ export function createChannelFolders(source: () => ChannelFolderSource | undefin
 
 export type ChannelFolders = ReturnType<typeof createChannelFolders>;
 
-export function ChannelFoldersRow(props: { folders: ChannelFolders; onOpen: () => void }) {
+export function ChannelFoldersRow(props: { folders: ChannelFolders; onOpen: () => void; icon?: JSX.Element }) {
   const { t } = useText();
   const value = () => {
     const folders = props.folders.state.list?.folders;
@@ -131,7 +132,14 @@ export function ChannelFoldersRow(props: { folders: ChannelFolders; onOpen: () =
       ? t("agentSettings.folders.valueCount", { count: folders.length })
       : t("agentSettings.folders.valueNone");
   };
-  return <SettingsLinkRow label={t("channel.settings.folders.title")} value={value()} onClick={props.onOpen} />;
+  return (
+    <SettingsLinkRow
+      icon={props.icon}
+      label={t("channel.settings.folders.title")}
+      value={value()}
+      onClick={props.onOpen}
+    />
+  );
 }
 
 export function ChannelFoldersPage(props: { folders: ChannelFolders; channelName: string }) {

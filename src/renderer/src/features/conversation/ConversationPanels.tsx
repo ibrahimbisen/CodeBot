@@ -255,6 +255,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     openSidePanelPane,
     toggleSidePanel,
     closeSidePanelPane,
+    openChatSearch,
     openSidePanelFile,
     closeSidePanelFile,
     moveSidePanelFile,
@@ -839,6 +840,10 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
           maxWidth={sidePanelMaxWidth}
           onWidthChange={paneWidthChange(split)}
           onClose={() => closeSidePanelPane("settings")}
+          onSearch={() => {
+            closeSidePanelPane("settings");
+            openChatSearch();
+          }}
         />
       ) : null}
       <Show when={props.agent}>

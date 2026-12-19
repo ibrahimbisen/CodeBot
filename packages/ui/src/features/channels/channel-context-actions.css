@@ -3,3 +3,51 @@
   text-overflow: clip;
   white-space: normal;
 }
+
+.channel-delete-row {
+  display: flex;
+  height: auto;
+  min-height: 0;
+  white-space: normal;
+  width: 100%;
+  align-items: center;
+  gap: var(--codebot-space-3);
+  border: 1px solid color-mix(in srgb, var(--codebot-danger) 35%, transparent);
+  border-radius: var(--codebot-radius-lg);
+  padding: var(--codebot-space-3);
+  background: transparent;
+  color: var(--codebot-danger);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.channel-delete-row:hover {
+  background: color-mix(in srgb, var(--codebot-danger) 10%, transparent);
+}
+
+.channel-delete-row:focus-visible {
+  outline: 2px solid var(--codebot-danger);
+  outline-offset: 2px;
+}
+
+.channel-delete-row > svg {
+  width: var(--codebot-icon-md);
+  height: var(--codebot-icon-md);
+  flex: 0 0 auto;
+}
+
+.channel-delete-row-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.channel-delete-row-title {
+  font-weight: var(--codebot-weight-medium, 500);
+}
+
+.channel-delete-row-hint {
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+}

@@ -442,6 +442,7 @@ export function ChannelSettingsPane(
                 state.routines.open = true;
               })
             }
+            onSearch={props.onSearch}
             folders={folderCalls() ? channelFolders : undefined}
             onOpenFolders={() =>
               setPanel((state) => {

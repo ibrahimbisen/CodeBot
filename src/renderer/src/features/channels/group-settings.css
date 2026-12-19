@@ -1,0 +1,352 @@
+/* The settings page of a group chat. A solid background, so that a backdrop does not show through the text. */
+#channel-side-panel {
+  background: var(--chat-background, var(--window-solid-canvas, var(--codebot-bg-canvas)));
+}
+
+.group-settings {
+  --gs-panel: var(--chat-background, var(--window-solid-canvas, var(--codebot-bg-canvas)));
+  --gs-card: color-mix(in srgb, var(--codebot-text-primary) 6%, var(--gs-panel));
+  --gs-line: color-mix(in srgb, var(--codebot-text-primary) 9%, var(--gs-panel));
+  --channel-dialog-inset: var(--codebot-space-3);
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-6);
+  padding-block-end: var(--codebot-space-6);
+  background: var(--gs-panel);
+}
+
+.gs-hero {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--codebot-space-1);
+  padding-top: var(--codebot-space-2);
+  text-align: center;
+}
+
+.gs-hero .agent-settings-avatar-picker {
+  margin-block-end: var(--codebot-space-2);
+}
+
+.gs-edit {
+  display: flex;
+  max-width: 100%;
+  justify-content: center;
+}
+
+.gs-edit-button {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: var(--codebot-space-2);
+  border: 0;
+  border-radius: var(--codebot-radius-md);
+  padding: 2px var(--codebot-space-2);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: text;
+}
+
+.gs-edit-button:hover {
+  background: var(--codebot-hover);
+}
+
+.gs-edit-button:focus-visible {
+  outline: 2px solid var(--codebot-focus-ring);
+  outline-offset: 1px;
+}
+
+.gs-edit-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gs-edit-empty {
+  color: var(--codebot-text-muted);
+}
+
+.gs-edit-icon {
+  width: var(--codebot-icon-sm, 14px);
+  height: var(--codebot-icon-sm, 14px);
+  flex: 0 0 auto;
+  color: var(--codebot-text-muted);
+}
+
+.gs-name {
+  width: 100%;
+  font-size: var(--codebot-text-2xl);
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.gs-name .gs-edit-input,
+.gs-description .gs-edit-input {
+  width: 100%;
+  text-align: center;
+}
+
+.gs-counts {
+  margin: 0;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+}
+
+.gs-description {
+  width: 100%;
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-md);
+}
+
+.gs-quick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  gap: var(--codebot-space-2);
+}
+
+.gs-quick-action {
+  display: flex;
+  min-height: 4rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--codebot-space-1);
+  border: 1px solid var(--gs-line);
+  border-radius: var(--codebot-radius-lg);
+  padding: var(--codebot-space-2);
+  background: var(--gs-card);
+  color: var(--codebot-text-primary);
+  font: inherit;
+  font-size: var(--codebot-text-sm);
+  cursor: pointer;
+}
+
+.gs-quick-action > svg {
+  width: var(--codebot-icon-md);
+  height: var(--codebot-icon-md);
+  color: var(--codebot-accent);
+}
+
+.gs-quick-action:hover {
+  background: color-mix(in srgb, var(--codebot-text-primary) 10%, var(--gs-panel));
+}
+
+.gs-quick-action:focus-visible {
+  outline: 2px solid var(--codebot-focus-ring);
+  outline-offset: 2px;
+}
+
+.gs-section {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--codebot-space-2);
+}
+
+.gs-heading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--codebot-space-2);
+}
+
+.gs-title,
+.gs-subtitle {
+  margin: 0;
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-md);
+  font-weight: 600;
+}
+
+.gs-subtitle {
+  margin-top: var(--codebot-space-2);
+  font-size: var(--codebot-text-sm);
+  color: var(--codebot-text-secondary);
+}
+
+.gs-count {
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+}
+
+.gs-note {
+  margin: 0;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+}
+
+.gs-card {
+  border: 1px solid var(--gs-line);
+  border-radius: var(--codebot-radius-lg);
+  background: var(--gs-card);
+}
+
+.gs-list {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  list-style: none;
+}
+
+.gs-list > li + li {
+  border-top: 1px solid var(--gs-line);
+}
+
+.gs-person {
+  min-width: 0;
+  padding: var(--codebot-space-1) var(--codebot-space-2);
+}
+
+.gs-person .channel-member:is(.ui-item) {
+  background: transparent;
+}
+
+.gs-person .ui-item-title {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--codebot-space-2);
+  font-weight: 500;
+}
+
+.gs-person .ui-item-description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gs-person .ui-item-title > span[dir="auto"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gs-empty {
+  padding: var(--codebot-space-3);
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+}
+
+.gs-filter {
+  margin-block-end: var(--codebot-space-1);
+}
+
+.gs-alert {
+  margin: 0;
+}
+
+.group-settings .group-invites {
+  border: 1px solid var(--gs-line);
+  border-radius: var(--codebot-radius-lg);
+  padding-block: var(--codebot-space-2);
+  background: var(--gs-card);
+}
+
+.group-settings .group-invites .group-section-title {
+  padding-inline: var(--codebot-space-3);
+}
+
+.group-settings .group-invites .group-chat-hint {
+  padding-inline: var(--codebot-space-3);
+}
+
+.group-settings .group-invites .ui-item-title {
+  overflow-wrap: anywhere;
+}
+
+.gs-switch {
+  padding: var(--codebot-space-2) var(--codebot-space-3);
+}
+
+.gs-rules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-2);
+  padding: var(--codebot-space-3);
+}
+
+.gs-rules-label,
+.gs-browser-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--codebot-space-2);
+  font-weight: 500;
+}
+
+.gs-rules-label > svg,
+.gs-browser-label > svg {
+  width: var(--codebot-icon-md);
+  height: var(--codebot-icon-md);
+  color: var(--codebot-text-muted);
+}
+
+.gs-browser {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--codebot-space-2);
+  padding: var(--codebot-space-2) var(--codebot-space-3);
+}
+
+.gs-browser-select {
+  max-width: 100%;
+}
+
+.gs-links.settings-link-group {
+  overflow: hidden;
+}
+
+.gs-danger {
+  margin-top: var(--codebot-space-4);
+}
+
+.gs-links.settings-link-group {
+  margin: 0;
+}
+
+.gs-links .settings-link {
+  padding-inline: var(--codebot-space-3);
+}
+
+.gs-section > .gs-heading + .gs-card,
+.gs-section > .gs-heading + .gs-list {
+  margin-top: 0;
+}
+
+.gs-section > .gs-heading:not(:first-child) {
+  margin-top: var(--codebot-space-3);
+}
+
+.gs-edit {
+  min-width: 0;
+}
+
+.gs-edit-button.gs-edit-button {
+  height: auto;
+  min-height: 0;
+  white-space: normal;
+}
+
+.gs-person .ui-item-title,
+.group-settings .group-invites .ui-item-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gs-person .ui-item-title > span[dir="auto"] {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.group-settings .channel-context-actions {
+  border-color: var(--gs-line);
+  background: var(--gs-card);
+}
