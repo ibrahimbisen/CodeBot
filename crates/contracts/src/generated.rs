@@ -609,6 +609,8 @@ pub struct AppBehaviorPreference {
     pub keep_awake: Option<bool>,
     #[serde(rename = "keepAwakeOnBattery")]
     pub keep_awake_on_battery: Option<bool>,
+    #[serde(rename = "keepAwakeLidClosed")]
+    pub keep_awake_lid_closed: Option<bool>,
     #[serde(rename = "quitGuard")]
     pub quit_guard: Option<AppBehaviorPreferenceQuitGuard>,
 }
@@ -624,6 +626,8 @@ pub struct AppBehaviorPreferenceChange {
     pub keep_awake: Option<bool>,
     #[serde(rename = "keepAwakeOnBattery", default, skip_serializing_if = "Option::is_none")]
     pub keep_awake_on_battery: Option<bool>,
+    #[serde(rename = "keepAwakeLidClosed", default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake_lid_closed: Option<bool>,
     #[serde(rename = "quitGuard", default, skip_serializing_if = "Option::is_none")]
     pub quit_guard: Option<AppBehaviorPreferenceChangeQuitGuard>,
 }

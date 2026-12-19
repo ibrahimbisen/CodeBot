@@ -2,7 +2,7 @@
   "name": "codebot",
   "productName": "OpenBot Code",
   "desktopName": "codebot.desktop",
-  "version": "0.80.0",
+  "version": "0.81.0",
   "description": "A local-first multi-agent desktop workspace for Codex, Claude, and Grok.",
   "author": {
     "name": "Norbert Bodziony",
@@ -525,6 +525,7 @@
     "test:account-user-disabled": "bun scripts/account-user-disabled-e2e.ts",
     "test:account-remote-access": "bun scripts/account-remote-access-e2e.ts",
     "test:account-chat-invitations": "bun apps/auth-api/scripts/chat-invitation-races-e2e.ts && bun scripts/account-chat-invitations-e2e.ts",
+    "test:account-people-access": "bun scripts/account-people-access-e2e.ts",
     "test:account-join-page": "bun scripts/account-join-page-e2e.ts",
     "test:account-push": "bun scripts/account-push-e2e.ts",
     "test:account-signal": "bun scripts/account-signal-e2e.ts",

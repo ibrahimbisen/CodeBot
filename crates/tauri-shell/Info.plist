@@ -17,6 +17,11 @@
     <string>CodeBot</string>
     <key>CFBundleName</key>
     <string>CodeBot</string>
+    <key>SMPrivilegedExecutables</key>
+    <dict>
+      <key>app.codebot.desktop.lid</key>
+      <string>identifier "app.codebot.desktop.lid" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "PBF542K4U3"</string>
+    </dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>CodeBot uses the microphone to transcribe voice prompts locally on this Mac.</string>
     <key>NSLocationUsageDescription</key>

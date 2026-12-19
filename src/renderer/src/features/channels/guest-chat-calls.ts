@@ -2,7 +2,7 @@ import type { ChatGuestView, CodeBotDesktopApi } from "@codebot/contracts/ipc";
 import { currentText } from "@codebot/ui/text";
 import type { ConversationRuntime } from "../conversation/conversation-runtime";
 import type { ChannelsPort } from "./channels-port";
-import type { GroupChatApi } from "./group-chat-port";
+import { type GroupChatApi, ownAgentsForChats } from "./group-chat-port";
 
 export interface GuestChatCalls {
   readView: () => Promise<ChatGuestView>;
@@ -24,6 +24,8 @@ function guestGroupChat(api: CodeBotDesktopApi, serverId: string): GroupChatApi 
     setPeople: refused,
     setTyping: (input) => api.agent.channelTyping(input, serverId),
     guests: refused,
+    visiting: (input) => api.agent.channelVisitingAgents(input, serverId),
+    ownAgents: () => ownAgentsForChats(api),
     subscribe: (listener) =>
       api.agent.onScopedEvent(({ serverId: source, event }) => {
         if (source !== serverId) return;

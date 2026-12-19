@@ -239,7 +239,7 @@ const GROUPS: Readonly<Record<string, GroupPlan>> = {
   },
   hostBorrow: { owner: "core", rust: "none", note: "`host-borrow-service.ts`" },
   memoryUsage: { owner: "core (`memory_usage`)", rust: "all", note: "memory of the app and its processes on this computer" },
-  chatInvitations: { owner: "core (`chat_invitations`)", rust: "all", note: "people list and invitations to group chats; the answers are those of an old service until package 4" },
+  chatInvitations: { owner: "core (`chat_invitations`)", rust: "all", note: "people list and invitations to group chats; the answers are those of an old service until package 4; the owner of the service allows people" },
 };
 
 /** The worker who owns each group's port (the manager's split of 2026-12-10). */

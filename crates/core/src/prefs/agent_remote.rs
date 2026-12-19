@@ -19,6 +19,8 @@ use super::inputs;
 use super::remote::Remote;
 
 /// The `agent` channels with a remote branch answered here.
+const VISITING_AGENTS: &str = "agent:channels:visiting";
+
 pub const AGENT_ROUTED: &[&str] = &[
     "agent:get-sidebar-layout",
     "agent:mutate-sidebar-layout",
@@ -128,6 +130,7 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:channels:invitations",
     "agent:channels:server-guests",
     "agent:channels:guest-view",
+    VISITING_AGENTS,
 ];
 
 /// The `backgroundProcesses` channels with a remote branch answered here.
@@ -284,7 +287,7 @@ pub fn answer(services: &AppServices, method: &str, params: &Value) -> Option<Ou
     use codebot_agent_host::threads::inputs as threads;
     use codebot_agent_host::{attention, delivery, reads};
     use codebot_app_services::RemoteRequestInit;
-    if !AGENT_ROUTED.contains(&method) && !BACKGROUND_PROCESSES.contains(&method) {
+    if method == VISITING_AGENTS || !AGENT_ROUTED.contains(&method) && !BACKGROUND_PROCESSES.contains(&method) {
         return None;
     }
     let Ok((server, payload)) = inputs::envelope(params) else { return None };

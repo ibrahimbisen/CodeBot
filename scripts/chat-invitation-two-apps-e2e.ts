@@ -26,6 +26,8 @@ const GUEST_SHELL = process.env.CODEBOT_E2E_GUEST_SHELL_BIN || SHELL;
 const oldHost = process.env.CODEBOT_E2E_HOST_SHELL_BIN !== undefined;
 const oldGuest = process.env.CODEBOT_E2E_GUEST_SHELL_BIN !== undefined;
 const oldService = process.env.CODEBOT_E2E_ACCOUNT_ROOT !== undefined;
+const opening = process.env.CODEBOT_E2E_CASE === "opening";
+const newGuest = !oldGuest;
 const mode = oldService ? "old-service" : oldHost ? "old-host" : oldGuest ? "old-guest" : "new";
 const checks = new Checks();
 const secret = () => randomBytes(48).toString("hex");
@@ -114,7 +116,8 @@ async function startApp(name: string, account: string, shell: string) {
     await Promise.race([gone, sleep(15_000)]);
     running.apps = running.apps.filter((child) => child !== app.child);
   };
-  return { call, failure, text, press, type, signIn, write, read, quit, log: app.log };
+  const freeze = (on: boolean) => app.child.pid && process.kill(-app.child.pid, on ? "SIGSTOP" : "SIGCONT");
+  return { call, failure, text, press, type, signIn, write, read, quit, freeze, log: app.log };
 }
 
 type App = Awaited<ReturnType<typeof startApp>>;
@@ -126,6 +129,136 @@ const saveChat = (app: App, channelId: string, name: string) =>
     `async ({ channelId, name }) => window.codebot.agent.channelCommand({ type: "save", operationId: crypto.randomUUID(), channelId, draft: { name, title: "", instructions: "", members: [], leadAgentId: null, people: [], talk: "people" } }, "local")`,
     { channelId, name },
   );
+
+const OPENING = "Opening the chat…";
+
+async function openingCase(
+  host: App,
+  guest: App,
+  annId: string,
+  startHost: () => Promise<App>,
+  startGuest: () => Promise<App>,
+): Promise<void> {
+  const screen = (app: App) => app.text("body");
+  const shows = async (label: string, ok: (value: string) => boolean, ms: number) => {
+    const started = Date.now();
+    const value = await until(label, () => screen(guest), ok, ms);
+    times[label] = Date.now() - started;
+    checks.add(label, !value.includes(OPENING), value.slice(0, 300));
+  };
+  const agentId = await host.call<string>(
+    `async () => (await window.codebot.agent.listAgents("local")).find((agent) => agent.name === "Helper").id`,
+  );
+  await host.call(
+    `async (agentId) => window.codebot.agent.channelCommand({ type: "save", operationId: crypto.randomUUID(), channelId: "busy", draft: { name: "Busy products", title: "", instructions: "", members: [{ agentId }], leadAgentId: agentId, people: [], talk: "people" } }, "local")`,
+    agentId,
+  );
+  await host.call(
+    `async (agentId) => window.codebot.agent.channelCommand({ type: "send", operationId: crypto.randomUUID(), channelId: "busy", text: "[claude long] work", recipientAgentId: agentId, replyToMessageId: null, attachmentDraftIds: [] }, "local")`,
+    agentId,
+  );
+  await host.call(
+    `async (userId) => window.codebot.agent.channelInvitations({ channelId: "busy", action: "invite", userId, showEarlier: false }, "local")`,
+    annId,
+  );
+  const sidebar = () => guest.text(".sidebar-invitation-card");
+  await until("the card", sidebar, (value) => value.includes("Busy products"), 75_000);
+  await guest.press("Accept", ".sidebar-invitation-card");
+  const refusal = (value: string) =>
+    newGuest ? value.includes("Ada Owner’s Mac has not let you in yet.") : value.includes(OPENING);
+  if (!newGuest) {
+    await until("the old app waits", () => screen(guest), refusal, 30_000);
+    await sleep(40_000);
+    const still = await screen(guest);
+    checks.add("the old app stays on the spinner without an end", still.includes(OPENING), still);
+    return;
+  }
+  await shows("a working agent: the screen says who has not let the person in", refusal, 30_000);
+  const listed = await host.call<ChannelInvitations>(
+    `async () => window.codebot.agent.channelInvitations({ channelId: "busy", action: "list" }, "local")`,
+  );
+  if (!oldHost)
+    checks.add("the inviter sees the waiting person", listed.invites[0]?.state === "joined", listed.invites);
+  await host.call(
+    `async () => { const page = await window.codebot.agent.readChannel({ channelId: "busy" }, "local"); const task = page.tasks.find((entry) => ["queued", "running", "waiting"].includes(entry.state)); return window.codebot.agent.channelCommand({ type: "stop", operationId: crypto.randomUUID(), channelId: "busy", taskId: task.id, recipientAgentId: null }, "local"); }`,
+  );
+  const composer = () =>
+    guest.call<boolean>(
+      `async () => document.querySelector(".guest-chat-offline") === null && document.querySelector(".channel-empty.group-removed") === null && document.querySelector(".group-people-button") !== null`,
+    );
+  const opens = async (label: string, ms = 90_000) => {
+    const started = Date.now();
+    await until(label, composer, Boolean, ms);
+    times[label] = Date.now() - started;
+    checks.add(label, true, times[label]);
+  };
+  await opens("the agent stops: the chat opens by itself");
+  await host.write("busy", "hello from Ada");
+  const hello = (value: string) => value.includes("hello from Ada");
+  await shows("the new message shows", hello, 30_000);
+
+  const openRow = () =>
+    until(
+      "the row of the chat",
+      () =>
+        guest.call<boolean>(
+          `async () => { const row = document.querySelector(".channel-row"); row?.click(); return row !== null && row.getAttribute("aria-pressed") === "true"; }`,
+        ),
+      Boolean,
+      60_000,
+    );
+  await host.quit();
+  const away = (value: string) => value.includes("Mac is offline.");
+  await shows("the host goes away: the messages stay", (value) => away(value) && hello(value), 90_000);
+  checks.add(
+    "the row has the offline sign",
+    await guest.call<boolean>(`async () => document.querySelector(".sidebar-guest-chat-offline") !== null`),
+  );
+  await guest.quit();
+  guest = await startGuest();
+  await openRow();
+  await shows("a start while the host is off: the screen says offline", away, 30_000);
+  await guest.press("Try again", ".channel-empty");
+  await sleep(2_000);
+  checks.add(
+    "Try again does not bring the spinner back",
+    !(await screen(guest)).includes(OPENING),
+    await screen(guest),
+  );
+  host = await startHost();
+  await opens("the host is back: the chat opens by itself", 120_000);
+  await shows("the messages are back", hello, 30_000);
+
+  await guest.quit();
+  host.freeze(true);
+  guest = await startGuest();
+  await openRow();
+  await shows(
+    "the host does not answer: the screen says so",
+    (value) => away(value) || value.includes("does not answer."),
+    40_000,
+  );
+  host.freeze(false);
+  await opens("the host answers again: the chat opens by itself", 120_000);
+
+  guest.freeze(true);
+  await sleep(75_000);
+  guest.freeze(false);
+  await opens("this computer slept: the chat is open", 60_000);
+  await host.write("busy", "after the sleep");
+  await shows("a message after the sleep shows", (value) => value.includes("after the sleep"), 60_000);
+
+  await host.call(
+    `async () => { const list = await window.codebot.agent.channelGuests({ channelId: "busy", action: "list" }, "local"); return window.codebot.agent.channelGuests({ channelId: "busy", action: "remove", memberId: list.guests[0].memberId }, "local"); }`,
+  );
+  await until(
+    "a removed person: no spinner",
+    () => screen(guest),
+    (value) => !hello(value) && !value.includes(OPENING),
+    75_000,
+  );
+  checks.add("a removed person: no spinner", true, await screen(guest));
+}
 
 async function main(): Promise<void> {
   for (const shell of [HOST_SHELL, GUEST_SHELL]) if (!existsSync(shell)) throw new Error(`No shell at ${shell}.`);
@@ -251,6 +384,17 @@ async function main(): Promise<void> {
     checks.add(`${label}: earlier messages stay hidden`, !page.includes("before the guest"));
     await stays(label, channelId);
   };
+
+  if (opening) {
+    await openingCase(
+      host,
+      guest,
+      ann.id,
+      async () => startApp("ada", origin, HOST_SHELL),
+      async () => startApp("ann", origin, GUEST_SHELL),
+    );
+    return;
+  }
 
   if (mode === "old-host") {
     await joinByLink("old app invites, new app joins by link", "trip");
@@ -584,7 +728,7 @@ let code = 1;
 try {
   await main();
   checks.add("times", true, times);
-  code = (await checks.writeReport(`chat-invitation-two-apps-${mode}`)) ? 0 : 1;
+  code = (await checks.writeReport(`chat-invitation-two-apps-${opening ? "opening-" : ""}${mode}`)) ? 0 : 1;
 } catch (error) {
   for (const check of checks.list.filter((entry) => !entry.passed))
     say(`  ${check.name}: ${JSON.stringify(check.detail)}`);

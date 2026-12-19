@@ -141,3 +141,19 @@ describe("sortRowsByOrder", () => {
     expect(sorted.map((row) => row.key)).toEqual([third.key, first.key, second.key]);
   });
 });
+
+describe("people who wait for the owner", () => {
+  it("marks a waiting person in the rows, and no other person", () => {
+    const waiting = { ...person("u9", "wes@example.test", "Wes Test"), access: "waiting" as const };
+    const list = mergeInvitablePeople({
+      directory: [...DIRECTORY, waiting],
+      known: [],
+      earlier: [],
+      ownEmail: null,
+      taken: new Set(),
+    });
+    expect(list.filter((entry) => entry.notAllowed).map((entry) => entry.userId)).toEqual(["u9"]);
+    const rows = buildInviteRows({ members: [], people: list, search: "", taken: new Set() });
+    expect(rows.rows.filter((row) => row.notAllowed).map((row) => row.userId)).toEqual(["u9"]);
+  });
+});

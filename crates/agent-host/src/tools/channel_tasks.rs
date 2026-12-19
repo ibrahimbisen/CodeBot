@@ -265,7 +265,7 @@ async fn history(host: &Arc<AgentHost>, channel_id: &str, args: &Value) -> Res<V
     }
     if let Some(message_id) = args.get("messageId").and_then(Value::as_str) {
         let entry = channels.message(channel_id, message_id).map_err(agent_failed)?;
-        let Some(entry) = entry.filter(|entry| int(entry, "sequence") > reset && !is_member_thinking(entry)) else {
+        let Some(entry) = entry.filter(|entry| int(entry, "sequence") > reset && !is_member_thinking(entry) && !crate::channels::visiting::written_by_visiting(entry)) else {
             return Err(failed("Message not found in this channel."));
         };
         let offset = whole(args.get("offset")).unwrap_or(0) as usize;
@@ -275,7 +275,7 @@ async fn history(host: &Arc<AgentHost>, channel_id: &str, args: &Value) -> Res<V
     let all: Vec<Value> = page["messages"].as_array().cloned().unwrap_or_default();
     let shown: Vec<Value> = all.iter().filter(|entry| int(entry, "sequence") > reset).cloned().collect();
     let older = if shown.len() < all.len() { Value::Null } else { page["olderCursor"].clone() };
-    let visible: Vec<Value> = shown.into_iter().filter(|entry| !is_member_thinking(entry)).collect();
+    let visible: Vec<Value> = shown.into_iter().filter(|entry| !is_member_thinking(entry) && !crate::channels::visiting::written_by_visiting(entry)).collect();
     let floor = crate::channels::people::agent_floor(&page["channel"]);
     let tasks = if floor > 0 {
         channels.tasks_since(channel_id, floor + 1).map_err(agent_failed)?

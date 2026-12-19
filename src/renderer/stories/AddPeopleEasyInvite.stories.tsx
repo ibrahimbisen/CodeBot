@@ -6,6 +6,7 @@ import {
   EVERY_STATE,
   fakePeople,
   LONG_PEOPLE,
+  OWNER_PEOPLE,
   type Scenario,
   scenarioMock,
 } from "./add-people-scenarios";
@@ -84,6 +85,7 @@ function Playground(props: { scenario: Partial<Scenario>; presence?: "only-me" |
 
 export const NoPeople: Story = { render: () => <Playground scenario={{ people: [] }} /> };
 export const ThreePeople: Story = { render: () => <Playground scenario={{}} /> };
+export const OwnerSeesWaiting: Story = { render: () => <Playground scenario={{ people: OWNER_PEOPLE }} /> };
 export const TwoHundredPeople: Story = { render: () => <Playground scenario={{ people: fakePeople(200, 9) }} /> };
 export const LongNames: Story = { render: () => <Playground scenario={{ people: LONG_PEOPLE }} /> };
 export const SlowSend: Story = { render: () => <Playground scenario={{ sendMs: 60_000 }} /> };

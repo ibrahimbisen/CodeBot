@@ -1,14 +1,16 @@
 import type {
   ChatInvitationBlock,
   IncomingChatInvitation,
+  PeopleAccess,
   PeopleDirectory,
+  PersonAccess,
   SentChatInvitation,
 } from "@codebot/contracts/chat-invitations";
 import { Effect, Schema } from "effect";
 import { randomToken, sha256 } from "../../server/crypto";
 import { RemoteControlPlaneError } from "../../server/remote-control-plane";
 import type { AuthUser } from "../../server/types";
-import { findVisiblePerson, readPeople, seesAllAccounts } from "../people/directory";
+import { findVisiblePerson, readPeople, readPeopleAccess, seesAllAccounts, setPersonAccess } from "../people/directory";
 import { ChatInvitationStore } from "./store";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -80,6 +82,30 @@ export class ChatInvitationService {
   people(userId: string): Effect.Effect<PeopleDirectory, ChatInvitationFailure> {
     return storeCall(() => readPeople(this.#database, { userId, directoryOwnerId: this.#directoryOwnerId }));
   }
+
+  /** Only the owner may read the list of access and change it. This is the check; the window only hides the buttons. */
+  readonly #requireOwner = (userId: string): Effect.Effect<string, ChatInvitationFailure> =>
+    this.#directoryOwnerId !== null && userId === this.#directoryOwnerId
+      ? Effect.succeed(this.#directoryOwnerId)
+      : Effect.fail(permissionDenied());
+
+  peopleAccess(userId: string): Effect.Effect<PeopleAccess, ChatInvitationFailure> {
+    return this.#requireOwner(userId).pipe(
+      Effect.flatMap((ownerId) => storeCall(() => readPeopleAccess(this.#database, ownerId))),
+    );
+  }
+
+  readonly setPersonAccess = Effect.fn("ChatInvitationService.setPersonAccess")(function* (
+    this: ChatInvitationService,
+    userId: string,
+    targetId: string,
+    access: PersonAccess,
+  ): Effect.fn.Return<void, ChatInvitationFailure> {
+    yield* this.#requireOwner(userId);
+    if (targetId === userId) return yield* refused(400, "access_self", "The owner needs no permission.");
+    const found = yield* storeCall(() => setPersonAccess(this.#database, targetId, access, this.#now()));
+    if (!found) return yield* personNotFound();
+  });
 
   readonly create = Effect.fn("ChatInvitationService.create")(function* (
     this: ChatInvitationService,

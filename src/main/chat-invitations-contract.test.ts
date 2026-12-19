@@ -4,11 +4,13 @@ import {
   decodeChatInvitationList,
   decodeChatInvitationsConfig,
   decodeIncomingChatInvitations,
+  decodePeopleAccess,
   decodePeopleDirectory,
   decodeSentChatInvitations,
   parseChannelInvitations,
   parseChatInvitationDecline,
   parseChatInvitationSeen,
+  parsePersonAccess,
 } from "@codebot/contracts/chat-invitations";
 import {
   CHAT_INVITATIONS_CAPABILITY,
@@ -218,8 +220,8 @@ describe("channel invitations", () => {
 describe("the Team API route", () => {
   const codec = optionalRouteCodec(CHAT_INVITATIONS_ROUTES.channel);
 
-  it("is registered last and is a new capability", () => {
-    expect(TEAM_CURRENT_CAPABILITIES.at(-1)).toBe(CHAT_INVITATIONS_CAPABILITY);
+  it("is registered right before the visiting agents and is a new capability", () => {
+    expect(TEAM_CURRENT_CAPABILITIES.at(-2)).toBe(CHAT_INVITATIONS_CAPABILITY);
   });
 
   it("keeps the fields of the request and drops the others", () => {
@@ -284,5 +286,52 @@ describe("the Team API route", () => {
         canSetAgents: true,
       }),
     ).toThrow();
+  });
+});
+
+describe("people access", () => {
+  it("reads the owner marks of the list of people, and drops them for an old service", () => {
+    const owner = decodePeopleDirectory({
+      scope: "all",
+      truncated: false,
+      manage: true,
+      people: [{ ...person, access: "waiting" }, { ...person, userId: "user-2", access: "owner" }, person],
+    });
+    expect(owner.manage).toBe(true);
+    expect(owner.people.map((entry) => entry.access)).toEqual(["waiting", undefined, undefined]);
+    const old = decodePeopleDirectory({ scope: "known", truncated: false, people: [person] });
+    expect(old).toEqual({ scope: "known", truncated: false, people: [person] });
+    expect(decodePeopleDirectory({ scope: "none", truncated: false, people: [] }).scope).toBe("none");
+  });
+
+  it("reads the list of access, and the answer of an old service", () => {
+    const entry = {
+      userId: "user-1",
+      email: "a@example.test",
+      name: null,
+      avatarUrl: null,
+      access: "waiting",
+      unconfirmed: true,
+      createdAt: 5,
+    };
+    const read = decodePeopleAccess({ people: [entry, { ...entry, access: "x" }, { ...entry, userId: "" }] });
+    expect(read).toEqual({ supported: true, truncated: false, people: [entry] });
+    expect(decodePeopleAccess({ supported: false, people: [] })).toEqual({
+      supported: false,
+      truncated: false,
+      people: [],
+    });
+  });
+
+  it("accepts only the three states for a change", () => {
+    expect(parsePersonAccess({ userId: "user-1", access: "allowed" })).toEqual({ userId: "user-1", access: "allowed" });
+    for (const bad of [
+      { userId: "user-1", access: "owner" },
+      { userId: "", access: "allowed" },
+      { access: "allowed" },
+      null,
+    ]) {
+      expect(() => parsePersonAccess(bad)).toThrow();
+    }
   });
 });

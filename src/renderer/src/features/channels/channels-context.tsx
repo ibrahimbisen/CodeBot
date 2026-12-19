@@ -7,6 +7,7 @@ import { CHAT_GUESTS_CAPABILITY } from "@codebot/contracts/team-protocol/chat-gu
 import { CHAT_HISTORY_CAPABILITY } from "@codebot/contracts/team-protocol/chat-history-v1";
 import { GROUP_CHAT_CAPABILITY } from "@codebot/contracts/team-protocol/group-chat-v1";
 import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
+import { VISITING_AGENTS_CAPABILITY } from "@codebot/contracts/team-protocol/visiting-agents-v1";
 import { createContext, type ParentProps, untrack, useContext } from "solid-js";
 import { noteAgentRequest } from "../../agent-requests";
 import { useAuth } from "../account/account-context";
@@ -106,6 +107,7 @@ export function ChannelsProvider(props: ParentProps) {
     },
     groupChatSupported: () => activeServerSupportsCapability(GROUP_CHAT_CAPABILITY),
     guestsReady: () => activeServerSupportsCapability(CHAT_GUESTS_CAPABILITY),
+    visitingReady: () => activeServerSupportsCapability(VISITING_AGENTS_CAPABILITY),
     hostName: () => activeServer()?.name ?? "",
     selfMemberId: () => readerMemberId(),
     canManagePeople: () => serverRoleCanAdminister(activeServer()),

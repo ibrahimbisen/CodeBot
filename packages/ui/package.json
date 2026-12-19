@@ -335,6 +335,7 @@
     "./features/settings/SettingsDialogShell": "./src/features/settings/SettingsDialogShell.tsx",
     "./features/settings/SettingsMobileConnectTab": "./src/features/settings/SettingsMobileConnectTab.tsx",
     "./features/settings/BlockedPeopleSection": "./src/features/settings/BlockedPeopleSection.tsx",
+    "./features/settings/PeopleAccessSection": "./src/features/settings/PeopleAccessSection.tsx",
     "./features/settings/SettingsProfileTab": "./src/features/settings/SettingsProfileTab.tsx",
     "./features/live-pages/LivePageShareDialog": "./src/features/live-pages/LivePageShareDialog.tsx",
     "./features/settings/CloudSyncCard": "./src/features/settings/CloudSyncCard.tsx",

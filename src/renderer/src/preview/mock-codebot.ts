@@ -569,6 +569,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     keepRunningInBackground: false,
     keepAwake: false,
     keepAwakeOnBattery: false,
+    keepAwakeLidClosed: false,
     quitGuard: "always",
   };
   let languagePreference = clone<AppLanguagePreference>(options.languagePreference ?? { language: "system" });

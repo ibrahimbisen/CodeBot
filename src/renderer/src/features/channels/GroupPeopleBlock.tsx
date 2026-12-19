@@ -6,6 +6,7 @@ import { ChannelInviteRows } from "./ChannelInviteRows";
 import { useChannels } from "./channels-context";
 import { peopleAfterRemove, sinceMessageTime } from "./group-chat";
 import type { GroupChatView } from "./group-chat-view";
+import { VisitingAgentsBlock, VisitingTrustSwitch } from "./VisitingAgents";
 
 /**
  * The people of one group chat: rows, remove, invitations, and "Guests may ask the agents".
@@ -178,6 +179,9 @@ export function GroupPeopleBlock(props: {
                     </Show>
                   }
                 />
+                <Show when={!mine() && !archived()}>
+                  <VisitingTrustSwitch channelId={props.channelId} memberId={person.memberId} />
+                </Show>
               </li>
             );
           }}
@@ -186,6 +190,7 @@ export function GroupPeopleBlock(props: {
           <li class="gs-empty">{t("channel.page.filterNone")}</li>
         </Show>
       </ul>
+      <VisitingAgentsBlock channelId={props.channelId} matches={props.matches} />
       <Show when={canInvite()}>
         <ChannelInviteRows channelId={props.channelId} />
       </Show>

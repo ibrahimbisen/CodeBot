@@ -304,7 +304,9 @@ An invitation to a chat is a normal member invitation of the computer (`remote_i
 
 | Route | What it does |
 | --- | --- |
-| `GET /v2/people` | The people that the caller may invite by account |
+| `GET /v2/people` | The people that the caller may invite by account (see the rules below) |
+| `GET /v2/people/access` | The owner only (`ACCOUNT_DIRECTORY_OWNER_ID`, others get 403): all accounts with their state |
+| `PUT /v2/people/:userId/access` | The owner only: `{ "state": "allowed" \| "waiting" \| "refused" }`. 204 |
 | `GET /v2/chat-invitations/config` | The version, and if the service sends email (no sign-in) |
 | `POST /v2/remote/hosts/:hostId/chat-invitations` | Invite an account ID or an email (owner or admin of the computer) |
 | `GET /v2/chat-invitations/sent?chatKey=` | What the caller sent for a chat, one line for each person |
@@ -320,8 +322,14 @@ accounts that may know about it.
 
 Rules that keep strangers out:
 
-- Strangers can create an account. A caller sees only people with whom the caller shares a computer.
-  `ACCOUNT_DIRECTORY_OWNER_ID` names one account that sees all accounts.
+- Strangers can create an account. `ACCOUNT_DIRECTORY_OWNER_ID` names the owner of the list of people. With an owner,
+  a new account is "waiting": it sees nobody and is in no list, but sign-in, its own computers and the links and cards
+  that it gets work as before. The owner allows or refuses an account (table `account_access`; no row = waiting). An
+  allowed account sees the allowed accounts and the owner, with name and email, and can invite them by ID. It gets no
+  other right of the owner (`seesAllAccounts` stays owner only). The owner sees the allowed and the waiting accounts
+  (marked `access: "waiting"`); a refused account is in no list. One statement (`peopleStatement`) decides all of this,
+  also for an invitation by ID. A change shows at the next read; it ends no chat. Without an owner, nobody decides and a
+  caller sees only people with whom the caller shares a computer, as before.
 - An invitation by email gives the same answer with and without an account. The inviter sees `sent` until the person
   joins. "Seen" and "declined" do not show. The directory owner sees all states.
 - The service does not check email addresses yet, so no account has a confirmed email. An email that somebody typed makes

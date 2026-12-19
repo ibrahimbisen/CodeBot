@@ -51,6 +51,8 @@ import { useVelmActions, velmAvailableOn } from "../velm/velm-actions";
 import { BlockedPeople } from "./BlockedPeople";
 import type { LiveVoiceAccountChoice } from "./LiveVoiceAccountRow";
 import { createNotificationLevelsStore } from "./notification-levels-store";
+import { PeopleAccess } from "./PeopleAccess";
+import { createPeopleAccessStore } from "./people-access-store";
 import { createProfileActivityStore } from "./profile-activity-store";
 import { renderProfileShareImage } from "./profile-share-image";
 import { SettingsAdvancedFeaturesTab } from "./SettingsAdvancedFeaturesTab";
@@ -135,6 +137,7 @@ export function SettingsModal(props: SettingsModalProps) {
   const advancedFeatures = useAdvancedFeatures();
   const [activeTab, setActiveTab] = createSignal<SettingsTab>(untrack(() => props.initialTab) ?? "general");
   let modalElement: HTMLElement | undefined;
+  const peopleAccess = createPeopleAccessStore(() => props.open);
   const profile = createSettingsProfileStore(props, () => activeTab() === "profile");
   const profileActivity = createProfileActivityStore(
     () => props.open && activeTab() === "profile",
@@ -293,6 +296,15 @@ export function SettingsModal(props: SettingsModalProps) {
                   >
                     <NavIcon aria-hidden="true" />
                     <span>{i18n.t(item.titleKey)}</span>
+                    <Show when={item.value === "profile" && peopleAccess.waiting() > 0}>
+                      <span
+                        class="settings-modal-nav-count"
+                        role="img"
+                        aria-label={i18n.t("chat-invitations.access.waitingBadge", { count: peopleAccess.waiting() })}
+                      >
+                        {peopleAccess.waiting()}
+                      </span>
+                    </Show>
                   </Tabs.Trigger>
                 </>
               );
@@ -440,6 +452,7 @@ export function SettingsModal(props: SettingsModalProps) {
             canRevokeSession={Boolean(props.onRevokeAccountSession)}
             onSignOut={props.onSignOut}
             service={props.accountService}
+            peopleAccess={<PeopleAccess store={peopleAccess} />}
             blockedPeople={<BlockedPeople />}
           />
         </Tabs.Content>

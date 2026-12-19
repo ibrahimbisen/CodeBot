@@ -81,5 +81,6 @@ async fn remove(host: &Arc<AgentHost>, id: &str, channel: &Value) -> AgentResult
     let revision = channel["revision"].as_i64().unwrap_or(0);
     hooks.changed(id, revision + 1, false);
     super::guests::chat_deleted(host, id);
+    super::visiting::chat_deleted(host, id);
     Ok(())
 }

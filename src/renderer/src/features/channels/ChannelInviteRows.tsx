@@ -47,7 +47,7 @@ export function ChannelInviteRows(props: { channelId: string }) {
       const result = await invites.cancel(props.channelId, inviteId);
       return result.ok ? null : result.message;
     });
-  const entries = () => invites.list(props.channelId).filter((entry) => entry.state !== "joined");
+  const entries = () => invites.list(props.channelId);
   return (
     <Show when={entries().length > 0 || state.error}>
       <section class="channel-picker group-invites" aria-label={t("chat-invitations.people.invited")}>

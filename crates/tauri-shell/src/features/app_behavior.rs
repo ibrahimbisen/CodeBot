@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use super::lid::LidSwitch;
 use super::login_item::LoginItem;
 
 /// `APP_BEHAVIOR_PREFERENCE_FILE` in `src/main/application-services.ts`.
@@ -73,6 +74,7 @@ pub struct Change {
     pub keep_running_in_background: Option<bool>,
     pub keep_awake: Option<bool>,
     pub keep_awake_on_battery: Option<bool>,
+    pub keep_awake_lid_closed: Option<bool>,
     pub quit_guard: Option<QuitGuard>,
 }
 
@@ -92,6 +94,7 @@ pub fn parse_change(input: &Value) -> Result<Change, String> {
         keep_running_in_background: switch("keepRunningInBackground")?,
         keep_awake: switch("keepAwake")?,
         keep_awake_on_battery: switch("keepAwakeOnBattery")?,
+        keep_awake_lid_closed: switch("keepAwakeLidClosed")?,
         quit_guard: None,
     };
     if let Some(value) = record.get("quitGuard") {
@@ -108,6 +111,7 @@ struct Values {
     keep_running_in_background: bool,
     keep_awake: bool,
     keep_awake_on_battery: bool,
+    keep_awake_lid_closed: bool,
     quit_guard: QuitGuard,
 }
 
@@ -122,6 +126,7 @@ fn decode(text: &str, menu_bar: bool) -> Option<Values> {
         keep_running_in_background: if menu_bar { parsed.get("menuBar") != Some(&Value::Bool(false)) } else { flag("keepRunningInBackground") },
         keep_awake: flag("keepAwake"),
         keep_awake_on_battery: flag("keepAwakeOnBattery"),
+        keep_awake_lid_closed: flag("keepAwakeLidClosed"),
         quit_guard: parsed.get("quitGuard").and_then(QuitGuard::parse).unwrap_or_default(),
     })
 }
@@ -132,6 +137,7 @@ type Listener = Box<dyn Fn() + Send + Sync>;
 pub struct AppBehavior {
     path: PathBuf,
     login_item: Option<Box<dyn LoginItem>>,
+    lid: Option<Box<dyn LidSwitch>>,
     offers: Offers,
     values: Mutex<Values>,
     writes: Mutex<()>,
@@ -145,6 +151,7 @@ impl AppBehavior {
             keep_running_in_background: offers.menu_bar,
             keep_awake: false,
             keep_awake_on_battery: false,
+            keep_awake_lid_closed: false,
             quit_guard: QuitGuard::default(),
         };
         match std::fs::read_to_string(&path) {
@@ -158,7 +165,11 @@ impl AppBehavior {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => tracing::error!(%error, "The app behavior settings could not be read."),
         }
-        Self { path, login_item, offers, values: Mutex::new(values), writes: Mutex::new(()), listeners: Mutex::new(Vec::new()) }
+        Self { path, login_item, lid: None, offers, values: Mutex::new(values), writes: Mutex::new(()), listeners: Mutex::new(Vec::new()) }
+    }
+
+    pub fn with_lid(self, lid: Option<Box<dyn LidSwitch>>) -> Self {
+        Self { lid, ..self }
     }
 
     fn values(&self) -> Values {
@@ -177,6 +188,10 @@ impl AppBehavior {
         self.offers.keep_awake && self.values().keep_awake_on_battery
     }
 
+    pub fn keep_awake_lid_closed(&self) -> bool {
+        self.lid.as_ref().is_some_and(|lid| self.values().keep_awake_lid_closed && lid.installed())
+    }
+
     pub fn quit_guard(&self) -> QuitGuard {
         if self.offers.quit_guard { self.values().quit_guard } else { QuitGuard::default() }
     }
@@ -192,6 +207,7 @@ impl AppBehavior {
             "keepRunningInBackground": self.offers.background.then_some(values.keep_running_in_background),
             "keepAwake": self.offers.keep_awake.then_some(values.keep_awake),
             "keepAwakeOnBattery": self.offers.keep_awake.then_some(values.keep_awake_on_battery),
+            "keepAwakeLidClosed": self.lid.as_ref().map(|_| self.keep_awake_lid_closed()),
             "quitGuard": self.offers.quit_guard.then_some(values.quit_guard.name()),
         })
     }
@@ -202,16 +218,21 @@ impl AppBehavior {
         if let (Some(enabled), Some(item)) = (change.launch_at_login, &self.login_item) {
             item.write(enabled)?;
         }
+        let lid_closed = change.keep_awake_lid_closed.filter(|_| self.lid.is_some());
+        if let (Some(true), Some(lid)) = (lid_closed, &self.lid) {
+            lid.turn_on()?;
+        }
         let keep_running = change.keep_running_in_background.filter(|_| self.offers.background);
         let keep_awake = change.keep_awake.filter(|_| self.offers.keep_awake);
         let on_battery = change.keep_awake_on_battery.filter(|_| self.offers.keep_awake);
         let quit_guard = change.quit_guard.filter(|_| self.offers.quit_guard);
-        if keep_running.is_some() || keep_awake.is_some() || on_battery.is_some() || quit_guard.is_some() {
+        if keep_running.is_some() || keep_awake.is_some() || on_battery.is_some() || lid_closed.is_some() || quit_guard.is_some() {
             let current = self.values();
             let next = Values {
                 keep_running_in_background: keep_running.unwrap_or(current.keep_running_in_background),
                 keep_awake: keep_awake.unwrap_or(current.keep_awake),
                 keep_awake_on_battery: on_battery.unwrap_or(current.keep_awake_on_battery),
+                keep_awake_lid_closed: lid_closed.unwrap_or(current.keep_awake_lid_closed),
                 quit_guard: quit_guard.unwrap_or(current.quit_guard),
             };
             let running_key = if self.offers.menu_bar { "menuBar" } else { "keepRunningInBackground" };
@@ -220,6 +241,7 @@ impl AppBehavior {
                 running_key: next.keep_running_in_background,
                 "keepAwake": next.keep_awake,
                 "keepAwakeOnBattery": next.keep_awake_on_battery,
+                "keepAwakeLidClosed": next.keep_awake_lid_closed,
                 "quitGuard": next.quit_guard.name(),
             });
             crate::prefs::write_json_atomically(&self.path, &file).map_err(|error| error.to_string())?;
@@ -227,6 +249,9 @@ impl AppBehavior {
             for listener in self.listeners.lock().unwrap_or_else(|e| e.into_inner()).iter() {
                 listener();
             }
+        }
+        if let (Some(false), Some(lid)) = (lid_closed, &self.lid) {
+            lid.turn_off();
         }
         Ok(self.get())
     }
@@ -291,7 +316,7 @@ mod tests {
         let behavior = AppBehavior::load(path.clone(), Some(Box::new(FakeLogin(login.clone(), false))), Offers::desktop("macos"));
         assert_eq!(
             behavior.get(),
-            json!({"launchAtLogin": false, "keepRunningInBackground": true, "keepAwake": false, "keepAwakeOnBattery": false, "quitGuard": "always"})
+            json!({"launchAtLogin": false, "keepRunningInBackground": true, "keepAwake": false, "keepAwakeOnBattery": false, "keepAwakeLidClosed": null, "quitGuard": "always"})
         );
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
@@ -307,7 +332,7 @@ mod tests {
         assert_eq!(saved["quitGuard"], json!("never"));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(file, json!({"version": 1, "menuBar": false, "keepAwake": false, "keepAwakeOnBattery": false, "quitGuard": "never"}));
+        assert_eq!(file, json!({"version": 1, "menuBar": false, "keepAwake": false, "keepAwakeOnBattery": false, "keepAwakeLidClosed": false, "quitGuard": "never"}));
         let again = AppBehavior::load(path, None, Offers::desktop("macos"));
         assert!(!again.keep_running_in_background());
         assert_eq!(again.quit_guard(), QuitGuard::Never);
@@ -325,7 +350,7 @@ mod tests {
         assert_eq!(behavior.quit_guard(), QuitGuard::Always);
         assert_eq!(
             behavior.get(),
-            json!({"launchAtLogin": null, "keepRunningInBackground": true, "keepAwake": null, "keepAwakeOnBattery": null, "quitGuard": null})
+            json!({"launchAtLogin": null, "keepRunningInBackground": true, "keepAwake": null, "keepAwakeOnBattery": null, "keepAwakeLidClosed": null, "quitGuard": null})
         );
         let unchanged = behavior.set(&Change { keep_awake: Some(true), quit_guard: Some(QuitGuard::Never), ..Change::default() }).unwrap();
         assert_eq!(unchanged["keepAwake"], Value::Null);
@@ -333,7 +358,7 @@ mod tests {
         assert_eq!(file["menuBar"], json!(false), "an ignored change does not write");
         behavior.set(&Change { keep_running_in_background: Some(false), ..Change::default() }).unwrap();
         let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(file, json!({"version": 1, "keepRunningInBackground": false, "keepAwake": true, "keepAwakeOnBattery": false, "quitGuard": "always"}));
+        assert_eq!(file, json!({"version": 1, "keepRunningInBackground": false, "keepAwake": true, "keepAwakeOnBattery": false, "keepAwakeLidClosed": false, "quitGuard": "always"}));
     }
 
     #[test]
@@ -348,6 +373,52 @@ mod tests {
         let failed = behavior.set(&Change { launch_at_login: Some(true), keep_awake: Some(true), ..Change::default() });
         assert_eq!(failed, Err("The login item could not be written.".to_owned()));
         assert!(!behavior.keep_awake(), "nothing else changes when the login item fails");
+    }
+
+    struct FakeLid {
+        installed: Arc<AtomicBool>,
+        approved: bool,
+    }
+
+    impl LidSwitch for FakeLid {
+        fn installed(&self) -> bool {
+            self.installed.load(Ordering::SeqCst)
+        }
+        fn turn_on(&self) -> Result<(), String> {
+            if !self.approved {
+                return Err("no approval".into());
+            }
+            self.installed.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        fn turn_off(&self) {
+            self.installed.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn with_fake_lid(path: &std::path::Path, installed: &Arc<AtomicBool>, approved: bool) -> AppBehavior {
+        let lid = FakeLid { installed: installed.clone(), approved };
+        AppBehavior::load(path.to_owned(), None, Offers::desktop("macos")).with_lid(Some(Box::new(lid)))
+    }
+
+    #[test]
+    fn the_lid_switch_is_off_until_macos_gets_the_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(APP_BEHAVIOR_PREFERENCE_FILE);
+        let installed = Arc::new(AtomicBool::new(false));
+        let on = Change { keep_awake_lid_closed: Some(true), ..Change::default() };
+        let refused = with_fake_lid(&path, &installed, false);
+        assert_eq!(refused.get()["keepAwakeLidClosed"], json!(false), "off by default");
+        assert_eq!(refused.set(&on), Err("no approval".to_owned()));
+        assert!(!path.exists(), "a refusal saves nothing");
+        let behavior = with_fake_lid(&path, &installed, true);
+        assert_eq!(behavior.set(&on).unwrap()["keepAwakeLidClosed"], json!(true));
+        assert!(with_fake_lid(&path, &installed, false).keep_awake_lid_closed(), "the next start needs no approval");
+        behavior.set(&Change { keep_awake_lid_closed: Some(false), ..Change::default() }).unwrap();
+        assert!(!installed.load(Ordering::SeqCst), "off removes the helper");
+        behavior.set(&on).unwrap();
+        installed.store(false, Ordering::SeqCst);
+        assert!(!behavior.keep_awake_lid_closed(), "off when the helper is gone");
     }
 
     #[test]

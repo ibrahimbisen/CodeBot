@@ -13,7 +13,9 @@ import type {
   ChatInvitationList,
   ChatInvitationSeenInput,
   ChatInvitationUnblockInput,
+  PeopleAccess,
   PeopleDirectory,
+  PersonAccessInput,
 } from "./chat-invitations";
 import type { ServerClaim } from "./hosted-servers";
 import type {
@@ -885,6 +887,7 @@ import type { AccountSession, MobileConnectedDevice, MobileConnectLink, MobileCo
 import type { AcceptedOwnerTransfer, OwnerTransfer } from "./owner-transfer";
 import type { AgentActiveQueues } from "./team-protocol/agent-active-queues-v1";
 import type { ChannelCompactAvailability } from "./team-protocol/channel-compact-availability-v1";
+import type { VisitingAgents, VisitingAgentsInput } from "./visiting-agents";
 
 declare const payloadType: unique symbol;
 declare const resultType: unique symbol;
@@ -1775,6 +1778,7 @@ export const IPC_ENDPOINTS = {
     channelInvites: scopedRequest<ChannelInvitesInput, ChannelInvites>()("agent:channels:invites"),
     channelGuests: scopedRequest<ChannelGuestsInput, ChannelGuests>()("agent:channels:guests"),
     channelInvitations: scopedRequest<ChannelInvitationsInput, ChannelInvitations>()("agent:channels:invitations"),
+    channelVisitingAgents: scopedRequest<VisitingAgentsInput, VisitingAgents>()("agent:channels:visiting"),
     serverGuests: scopedQuery<ServerGuests>()("agent:channels:server-guests"),
     chatGuestView: scopedQuery<ChatGuestView>()("agent:channels:guest-view"),
     clearChannelContext: scopedRequest<string, void>()("agent:channels:clear-context"),
@@ -2464,6 +2468,8 @@ export const IPC_ENDPOINTS = {
   },
   chatInvitations: {
     directory: request<undefined, PeopleDirectory>()("people:directory"),
+    access: request<undefined, PeopleAccess>()("people:access"),
+    setAccess: request<PersonAccessInput, void>()("people:set-access"),
     list: request<undefined, ChatInvitationList>()("chat-invitations:list"),
     seen: request<ChatInvitationSeenInput, void>()("chat-invitations:seen"),
     accept: request<ChatInvitationAcceptInput, ChatInvitationAccepted>()("chat-invitations:accept"),

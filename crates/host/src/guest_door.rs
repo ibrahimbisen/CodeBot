@@ -9,7 +9,7 @@ use codebot_team::store::MemberSummary;
 use serde_json::{Map, Value, json};
 
 use crate::api_routes::agents::{Caller, TeamAgentApi};
-use crate::api_routes::channel_people::person_ids;
+use crate::api_routes::channel_people::{VISITING, VISITING_CAPABILITY, person_ids};
 use crate::api_routes::{RouteAnswer, RouteRequest, ServiceFailure, channels, js_slice};
 use crate::error::HostError;
 use crate::ports::{BoxFuture, HostResult};
@@ -34,6 +34,7 @@ pub const CAPABILITIES: &[&str] = &[
     "zip-attachments",
     "eml-attachments",
     VIEW_CAPABILITY,
+    VISITING_CAPABILITY,
 ];
 
 const EVENT_CAPABILITIES: &[&str] = &[CHATS, GROUP_CHAT, LEVELS, VIEW_CAPABILITY];
@@ -69,6 +70,7 @@ pub trait GuestChatPort: Send + Sync {
 enum GuestRoute {
     Presence,
     Leave,
+    Visiting,
     Agents,
     DirectThreads,
     Channels,
@@ -98,6 +100,7 @@ fn guest_route(method: &str, path: &str) -> Option<GuestRoute> {
         ("POST", "/v1/team/people") => GuestRoute::People,
         ("GET", "/v1/channels/image") => GuestRoute::Image,
         ("POST", "/v1/attachments") => GuestRoute::Upload,
+        ("POST", VISITING) => GuestRoute::Visiting,
         ("POST", "/v1/channels/guest-view") => GuestRoute::View,
         ("POST", "/v1/agent-notification-levels") => GuestRoute::Levels,
         ("POST", "/v1/agent-notification-levels/set") => GuestRoute::SetLevel,
@@ -270,6 +273,17 @@ impl GuestGate {
                     .collect();
                 Ok(RouteAnswer::Json(200, Value::Array(shown)))
             }
+            GuestRoute::Visiting => {
+                if !request.has(VISITING_CAPABILITY) {
+                    return Err(HttpError::new(426, text("error.chat.guestAppUpdate")));
+                }
+                let body = self.body(request)?;
+                if body.get("action").and_then(Value::as_str) == Some("trust") {
+                    return Err(HttpError::new(403, text("error.chat.visitingOwner")));
+                }
+                let answer = self.chats.channels("visiting", Value::Object(body), &caller).await.map_err(http)?;
+                Ok(RouteAnswer::Json(200, answer))
+            }
             GuestRoute::Read => self.read(request, &caller, may_ask).await,
             GuestRoute::Command => self.command(request, &caller, may_ask).await,
             GuestRoute::Typing => {
@@ -384,7 +398,8 @@ impl GuestGate {
         match kind {
             "read" => input["throughSequence"] = field("throughSequence"),
             "send" => {
-                let asks = !field("recipientAgentId").is_null() || field("askAgents") == json!(true);
+                let visiting = field("recipientAgentId").as_str().is_some_and(|id| id.starts_with("visiting:"));
+                let asks = !(field("recipientAgentId").is_null() || visiting) || field("askAgents") == json!(true);
                 if asks && !may_ask {
                     return Err(HttpError::new(403, text("error.chat.guestNoAgents")));
                 }

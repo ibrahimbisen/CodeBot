@@ -37,6 +37,9 @@ export function inviteStateView(
   if (entry.expired || entry.state === "expired") {
     return { text: t("chat-invitations.people.expired"), again: true, link: false };
   }
+  if (entry.state === "joined") {
+    return { text: t("chat-invitations.people.comesIn"), again: false, link: false };
+  }
   if (entry.state === "declined") {
     return {
       text: t("chat-invitations.people.declined", { time: whenPhrase(entry.stateAt, now, t, format) }),

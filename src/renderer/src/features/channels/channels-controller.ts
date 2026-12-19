@@ -29,6 +29,7 @@ import type { ChannelFoldersMode } from "./channel-folders-port";
 import { createChannelInvites } from "./channel-invites";
 import type { ChannelsPort } from "./channels-port";
 import type { GroupChatEvent } from "./group-chat-port";
+import { createVisitingAgents } from "./visiting-agents";
 
 interface ChannelsState {
   channels: ChannelSummary[];
@@ -66,6 +67,7 @@ export interface ChannelsEnvironment {
   foldersMode: () => ChannelFoldersMode | null;
   groupChatSupported?: () => boolean;
   guestsReady?: () => boolean;
+  visitingReady?: () => boolean;
   hostName?: () => string;
   selfMemberId?: () => string | null;
   canManagePeople?: () => boolean;
@@ -535,6 +537,12 @@ export function createChannelsController(env: ChannelsEnvironment) {
     hostReady: () => env.guestsReady?.() ?? true,
     hostName: () => env.hostName?.() ?? "",
   });
+  const visiting = createVisitingAgents({
+    api: groupChat,
+    current: () => !disposed,
+    scopeKey: env.scopeKey,
+    ready: () => env.visitingReady?.() ?? false,
+  });
   async function loadPeople(): Promise<void> {
     const api = groupChat();
     if (!api || state.peopleState === "loading") return;
@@ -584,6 +592,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
     }
     void loadPeople();
     invites.changed(event.channelId);
+    visiting.changed(event.channelId);
     void (event.channelId === state.selectedId ? refresh(undefined, true) : refresh(undefined, false));
   }
   createEffect(
@@ -700,6 +709,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
     groupChatSupported: () => groupChat() !== undefined,
     canManagePeople,
     invites,
+    visiting,
     selfMemberId: () => env.selfMemberId?.() ?? null,
     people: () => state.people,
     loadPeople,

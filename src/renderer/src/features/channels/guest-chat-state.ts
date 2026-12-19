@@ -1,16 +1,25 @@
 import type { ChatGuestView, ServerConnectionIssueCode, ServerConnectionState } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 
-export type GuestChatPhase = "connecting" | "ready" | "offline" | "removed" | "update" | "failed";
-export type GuestViewFailure = "none" | "removed" | "update" | "failed";
+export type GuestChatPhase =
+  | "connecting"
+  | "ready"
+  | "offline"
+  | "silent"
+  | "waiting"
+  | "removed"
+  | "update"
+  | "failed";
+export type GuestViewFailure = "none" | "removed" | "update" | "waiting" | "failed";
 
 export interface GuestChatSnapshot {
   state: ServerConnectionState;
   issue: ServerConnectionIssueCode | null;
-  workspaceLoaded: boolean;
   view: ChatGuestView | null;
   viewFailure: GuestViewFailure;
   removedFromList: boolean;
+  unreachable: boolean;
+  stalled: boolean;
 }
 
 const UPDATE_ISSUES: readonly ServerConnectionIssueCode[] = [
@@ -30,14 +39,16 @@ export function guestChatPhase(snapshot: GuestChatSnapshot): GuestChatPhase {
     return "update";
   if (snapshot.state === "offline" || snapshot.state === "error" || snapshot.issue === "network_unavailable")
     return "offline";
-  if (snapshot.state === "connecting" || !snapshot.workspaceLoaded) return "connecting";
+  if (snapshot.state === "connecting") return snapshot.unreachable ? "offline" : "connecting";
   if (snapshot.view) return "ready";
-  return snapshot.viewFailure === "failed" ? "failed" : "connecting";
+  if (snapshot.viewFailure !== "none") return snapshot.viewFailure;
+  return snapshot.stalled ? "silent" : "connecting";
 }
 
 export function guestViewFailure(error: unknown, message: string): Exclude<GuestViewFailure, "none"> {
   const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
   if (status === 426 || message === sourceText("error.chat.guestAppUpdate")) return "update";
+  if (message === sourceText("error.backend.channelNotFound")) return "waiting";
   if (
     status === 403 ||
     message === sourceText("error.chat.guestNotFound") ||

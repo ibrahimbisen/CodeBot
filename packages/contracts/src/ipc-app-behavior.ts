@@ -7,6 +7,7 @@ export interface AppBehaviorPreference {
   keepRunningInBackground: boolean | null;
   keepAwake: boolean | null;
   keepAwakeOnBattery: boolean | null;
+  keepAwakeLidClosed: boolean | null;
   quitGuard: QuitGuard | null;
 }
 
@@ -15,5 +16,6 @@ export interface AppBehaviorPreferenceChange {
   keepRunningInBackground?: boolean;
   keepAwake?: boolean;
   keepAwakeOnBattery?: boolean;
+  keepAwakeLidClosed?: boolean;
   quitGuard?: QuitGuard;
 }

@@ -3,6 +3,7 @@ import {
   decodeChatInvitationAccepted,
   decodeChatInvitationBlocks,
   decodeChatInvitationList,
+  decodePeopleAccess,
   decodePeopleDirectory,
 } from "@codebot/contracts/chat-invitations";
 import { ATTACHMENT_LIMITS, INPUT_LIMITS } from "@codebot/contracts/input-limits";
@@ -138,6 +139,7 @@ import {
 } from "@codebot/contracts/ipc-events";
 import { decodeAcceptedOwnerTransfer, decodeOwnerTransfer } from "@codebot/contracts/owner-transfer";
 import { decodeChannelCompactAvailability } from "@codebot/contracts/team-protocol/channel-compact-availability-v1";
+import { decodeVisitingAgents } from "@codebot/contracts/visiting-agents";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   decodeAccountUsageFromMain,
@@ -779,6 +781,7 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   channelInvites: decodeChannelInvites,
   channelGuests: decodeChannelGuests,
   channelInvitations: decodeChannelInvitations,
+  channelVisitingAgents: decodeVisitingAgents,
   serverGuests: decodeServerGuests,
   chatGuestView: decodeChatGuestView,
   clearChannelContext: decodeVoid,
@@ -2009,6 +2012,8 @@ const codebotApi: CodeBotDesktopApi = {
   }),
   chatInvitations: bridgeGroup(IPC_ENDPOINTS.chatInvitations, {
     directory: decodePeopleDirectory,
+    access: decodePeopleAccess,
+    setAccess: decodeVoid,
     list: decodeChatInvitationList,
     seen: decodeVoid,
     accept: decodeChatInvitationAccepted,

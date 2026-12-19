@@ -78,6 +78,19 @@ pub async fn directory(account: &dyn CentralAuth) -> Result<Option<Value>, Servi
     optional(account.request_authorized("/v2/people", AuthRequest::get(), None).await)
 }
 
+/// The list of access, for the owner of the service. `None`: the service has no such list, or the caller is not the owner.
+pub async fn people_access(account: &dyn CentralAuth) -> Result<Option<Value>, ServiceError> {
+    match account.request_authorized("/v2/people/access", AuthRequest::get(), None).await {
+        Err(error) if status(&error) == Some(403) => Ok(None),
+        answer => optional(answer),
+    }
+}
+
+pub async fn set_person_access(account: &dyn CentralAuth, user_id: &str, state: &str) -> Result<(), ServiceError> {
+    let path = format!("/v2/people/{}/access", segment(user_id)?);
+    account.request_authorized(&path, AuthRequest::json("PUT", &json!({ "state": state })), None).await.map(|_| ())
+}
+
 pub async fn create(account: &dyn CentralAuth, host_id: &str, invitation: &Value) -> Result<Value, ServiceError> {
     let path = format!("/v2/remote/hosts/{}/chat-invitations", segment(host_id)?);
     account.request_authorized(&path, AuthRequest::json("POST", invitation), None).await

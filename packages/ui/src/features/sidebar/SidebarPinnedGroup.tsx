@@ -7,7 +7,7 @@ import { ChannelAvatar } from "../channels/ChannelAvatar";
 import { SidebarAgentContextMenu } from "./SidebarAgentContextMenu";
 import { SidebarAgentIndicator, SidebarPinnedAvatar } from "./SidebarAgentIndicator";
 import { SidebarChannelContextMenu } from "./SidebarChannelContextMenu";
-import { guestChatHostOffline, SidebarGuestChatContextMenu } from "./SidebarGuestChat";
+import { SidebarGuestChatContextMenu } from "./SidebarGuestChat";
 import { SidebarNameTooltip } from "./SidebarNameTooltip";
 import { sidebarUnreadBadge } from "./sidebar-agent-states";
 import { sidebarAgentStateLabel } from "./sidebar-filtering";
@@ -57,10 +57,7 @@ export function SidebarPinnedGroup() {
             {(item) => {
               const key = () => sidebarPinnedItemKey(item.ref);
               const guest = () => (item.chat.kind === "channel" ? props.guestChats?.get(item.chat.id) : undefined);
-              const guestOffline = () => {
-                const chat = guest();
-                return chat !== undefined && guestChatHostOffline(chat.server);
-              };
+              const guestOffline = () => guest()?.offline === true;
               const name = () => chatName(item.chat);
               const fullName = () => {
                 const chat = guest();
