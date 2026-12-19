@@ -64,7 +64,7 @@ fn create_makes_the_record_and_one_agent_by_default() {
     assert_eq!((&record["ownerId"], &record["agentIds"]), (&json!("owner"), &json!([])));
     assert_eq!(
         plan["agents"],
-        json!([{ "projectId": "project-9", "name": "Site", "role": "", "runtime": null, "access": "workspace", "instructions": null }])
+        json!([{ "projectId": "project-9", "name": "Site Dev", "role": "", "runtime": null, "access": "workspace", "instructions": null }])
     );
 }
 
@@ -333,4 +333,18 @@ fn the_methods_answer_over_the_dispatch() {
     assert_eq!(archived["change"]["archivedAt"], "t");
     assert!(dispatch::call("workflows:projectService.nothing", &json!({})).is_err());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn first_agent_name_is_the_project_name_plus_dev() {
+    use codebot_workflows::project_service::first_agent_name;
+    assert_eq!(first_agent_name("Open Bot Code"), "Open Bot Code Dev");
+    assert_eq!(first_agent_name("Site Dev"), "Site Dev");
+    assert_eq!(first_agent_name("site developer"), "site developer");
+    assert_eq!(first_agent_name("Devon"), "Devon Dev");
+    let long = first_agent_name(&"x".repeat(80));
+    assert_eq!(long, format!("{} Dev", "x".repeat(76)));
+    assert_eq!(long.encode_utf16().count(), 80);
+    let wide = first_agent_name(&"😀".repeat(40));
+    assert!(wide.ends_with(" Dev") && wide.encode_utf16().count() <= 80);
 }

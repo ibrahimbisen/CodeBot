@@ -47,6 +47,7 @@ import {
   type UpdateProjectAgentInput,
   type UpdateProjectInput,
 } from "@codebot/contracts/ipc";
+import { firstAgentName } from "@codebot/contracts/project-agent-name";
 import { isOneOf } from "@codebot/contracts/runtime-values";
 import { sourceText } from "@codebot/i18n/source";
 import { createCodeBotLogger, toLogValue } from "@codebot/logging";
@@ -600,7 +601,7 @@ export class ProjectService implements ProjectOperations {
     if (!name) fail("error.project.nameRequired");
     if (this.#projects.size >= PROJECT_LIMITS.projects)
       throw new Error(sourceText("error.project.limit", { limit: PROJECT_LIMITS.projects }));
-    const agentInputs = input.agents?.length ? input.agents : [{ name, role: "" }];
+    const agentInputs = input.agents?.length ? input.agents : [{ name: firstAgentName(name), role: "" }];
     if (agentInputs.length > PROJECT_LIMITS.agents)
       throw new Error(sourceText("error.project.agentLimit", { limit: PROJECT_LIMITS.agents }));
     const main = await this.#checkedFolder(input.mainFolder);
