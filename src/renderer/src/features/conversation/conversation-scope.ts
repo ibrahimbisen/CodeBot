@@ -2789,6 +2789,7 @@ export function createConversationViewScope(props: ConversationProps) {
     chatSearchOpen,
     chatSearchQuery,
     chatSearchTotal,
+    openChatSearch: search.openChatSearch,
     closeBrowserTab,
     takeBrowserControl,
     releaseBrowserControl,
