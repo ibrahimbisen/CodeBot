@@ -345,3 +345,8 @@
   text-overflow: clip;
   white-space: normal;
 }
+
+.group-settings .channel-context-actions {
+  border-color: var(--gs-line);
+  background: var(--gs-card);
+}

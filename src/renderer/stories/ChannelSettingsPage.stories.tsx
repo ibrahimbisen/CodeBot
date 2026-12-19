@@ -70,7 +70,12 @@ function fakeController(scenario: Scenario): ChannelsController {
   ];
   const controller = {
     state,
-    agents: () => agents,
+    agents: () => [
+      ...agents,
+      ...agentsFor([...scenario.agents, "Spare Helper"])
+        .slice(-1)
+        .map((agent) => ({ ...agent, id: "story-spare" })),
+    ],
     people: () => people,
     selfMemberId: () => self,
     canManagePeople: () => scenario.owner,
