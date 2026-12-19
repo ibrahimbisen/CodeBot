@@ -26,9 +26,11 @@ use codebot_bridge::server::Registry;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
 
+pub mod agent_states;
 pub mod apply;
 pub mod assignment;
 pub mod builders;
+pub mod capture;
 pub mod commands;
 pub mod complete;
 pub mod contract;
@@ -44,10 +46,12 @@ pub mod events;
 pub mod interrupt;
 pub mod limit;
 pub mod markdown;
+pub mod packet;
 pub mod guests;
 pub mod invitations;
 pub mod invites;
 pub mod people;
+pub mod recover;
 pub mod renderer;
 pub mod routing;
 pub mod service;
@@ -94,6 +98,7 @@ pub struct Channels {
     pub typing: people::TypingState,
     pub invites: invites::InviteState,
     pub guests: guests::GuestState,
+    pub asking: agent_states::AskingThreads,
     /// The hooks a test installed ([`set_hooks`]); none: [`hooks::ServiceHooks`].
     hooks: Mutex<Option<Arc<dyn hooks::ChannelHooks>>>,
 }
