@@ -6,6 +6,11 @@ import { SidebarChatOrderSubmenu } from "./SidebarChatOrderSubmenu";
 import { SidebarEmptyState } from "./SidebarEmptyState";
 import { SidebarHiddenGroup } from "./SidebarHiddenGroup";
 import { SidebarInvitationCard } from "./SidebarInvitationCard";
+import {
+  SidebarInvitationCompact,
+  SidebarInvitationMoreButton,
+  SidebarInvitationNoticeRow,
+} from "./SidebarInvitationExtras";
 import { SidebarPinnedGroup } from "./SidebarPinnedGroup";
 import { SidebarSectionList } from "./SidebarSectionList";
 import { SidebarUnreadGroup, SidebarWaitingGroup } from "./SidebarWaitingGroup";
@@ -75,15 +80,40 @@ export function SidebarNav() {
         >
           <SidebarEmptyState />
         </Show>
-        <For each={props.invitations}>
-          {(invitation) => (
-            <SidebarInvitationCard
-              invitation={invitation}
-              onAccept={() => props.onAcceptInvitation?.(invitation.inviteId)}
-              onDecline={() => props.onDeclineInvitation?.(invitation.inviteId)}
-            />
-          )}
-        </For>
+        <Show
+          when={!props.compact}
+          fallback={
+            <Show when={props.invitations?.[0]}>
+              {(first) => (
+                <SidebarInvitationCompact
+                  invitation={first()}
+                  count={(props.invitations?.length ?? 0) + (props.invitationMore?.count ?? 0)}
+                  onOpen={props.onExpand}
+                />
+              )}
+            </Show>
+          }
+        >
+          <For each={props.invitations}>
+            {(invitation) => (
+              <SidebarInvitationCard
+                invitation={invitation}
+                onAccept={() => props.onAcceptInvitation?.(invitation.inviteId)}
+                onDecline={() => props.onDeclineInvitation?.(invitation.inviteId)}
+              />
+            )}
+          </For>
+          <Show when={props.invitationMore}>{(more) => <SidebarInvitationMoreButton more={more()} />}</Show>
+          <Show when={props.invitationNotice}>
+            {(notice) => (
+              <SidebarInvitationNoticeRow
+                notice={notice()}
+                onBlock={props.onBlockInvitationSender}
+                onDismiss={props.onDismissInvitationNotice}
+              />
+            )}
+          </Show>
+        </Show>
         <SidebarPinnedGroup />
         <SidebarWaitingGroup />
         <SidebarUnreadGroup />
