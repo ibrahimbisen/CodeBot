@@ -100,6 +100,9 @@ export const messages = defineMessages("settings", {
   "settings.keepAwakeOnBattery.title": "Also on battery",
   "settings.keepAwakeOnBattery.description":
     "Keep the computer awake on battery power too. The battery runs down faster.",
+  "settings.keepAwakeLidClosed.title": "Keep working with the lid closed",
+  "settings.keepAwakeLidClosed.description":
+    "Only while charging. The Mac stays warm: do not put it in a bag. macOS asks for your password when you turn this on. Turning it off removes the helper.",
   "settings.restoreWorkspace.title": "Restore the last workspace on launch",
   "settings.restoreWorkspace.description": "Open the workspace and tasks from your previous session.",
   "settings.quitGuard.title": "Warn before quitting (⌘Q)",

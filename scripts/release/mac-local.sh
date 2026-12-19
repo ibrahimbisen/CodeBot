@@ -369,6 +369,7 @@ else
     # Resources, so the stage script signs the libraries with the app's identity here.
     APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY" bun crates/tauri-shell/tools/stage-voice-runtime.ts
     bun crates/tauri-shell/tools/verify-voice-runtime.ts .codebot-build/tauri-resources/voice/runtime
+    APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY" crates/tauri-shell/lid-helper/build.sh
     # The Computer Use driver (pinned in native-runtime.lock.json, checked by hash). The Electron build shipped it in
     # Resources/cua-driver; without it the settings say "This build ... carries no Computer Use driver".
     bun scripts/install-cua-driver.ts darwin arm64
@@ -395,7 +396,7 @@ else
     # The version is in this config on purpose: cargo does not watch package.json, so with a warm cache the app would
     # keep the version of the last build inside and offer its own update for ever. A changed config rebuilds the shell.
     jq -n --arg key "$(tr -d '\n' < "$PUBKEY_FILE")" --arg version "$version" '{version: $version, plugins: {updater: {pubkey: $key}}}' > "$WORK/updater-key.json"
-    configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$WORK/updater-key.json" --config tauri.velm.conf.json --config tauri.cua-driver.mac.conf.json)
+    configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$WORK/updater-key.json" --config tauri.velm.conf.json --config tauri.cua-driver.mac.conf.json --config tauri.lid-helper.mac.conf.json)
     if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
     # The secrets are read here and exist only in the environment of this one command.
     TAURI_SIGNING_PRIVATE_KEY="$(cat "$KEY_FILE")" \
@@ -479,6 +480,12 @@ else
     bad "Computer Use driver was re-signed or is unsigned"
   fi
   plist="$APP/Contents/Info.plist"
+  lid="$APP/Contents/Library/LaunchServices/app.codebot.desktop.lid"
+  lid_owner="$(/usr/libexec/PlistBuddy -c 'Print :SMPrivilegedExecutables:app.codebot.desktop.lid' "$plist" 2>/dev/null || echo missing)"
+  check "lid helper is signed as the app expects" codesign --verify --strict -R="$lid_owner" "$lid"
+  launchctl plist __TEXT,__info_plist "$lid" > "$WORK/lid-info.txt" 2>/dev/null || true
+  lid_client="$(sed -n 's/^.*"\(identifier .*\)";$/\1/p' "$WORK/lid-info.txt" | sed 's/\\"/"/g')"
+  check "app is signed as the lid helper expects" codesign --verify --strict -R="${lid_client:-missing}" "$APP"
   for key in CFBundleName CFBundleDisplayName; do
     value="$(/usr/libexec/PlistBuddy -c "Print :$key" "$plist" 2>/dev/null || true)"
     [ "$value" = "CodeBot" ] && ok "$key=CodeBot" || bad "$key=$value (want CodeBot)"

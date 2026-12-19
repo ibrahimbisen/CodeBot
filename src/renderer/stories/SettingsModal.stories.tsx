@@ -34,6 +34,7 @@ const storyGeneralSettings: GeneralSettingsValue = {
   keepRunningInBackground: false,
   keepAwake: false,
   keepAwakeOnBattery: false,
+  keepAwakeLidClosed: false,
   quitGuard: "working",
 };
 

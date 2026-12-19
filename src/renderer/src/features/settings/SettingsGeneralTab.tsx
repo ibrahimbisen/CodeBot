@@ -211,6 +211,15 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
                   description={i18n.t("settings.keepAwakeOnBattery.description")}
                 />
               </Show>
+              <Show when={props.value.keepAwakeLidClosed !== null}>
+                <SwitchField
+                  data-settings-row="settings.keepAwakeLidClosed.title"
+                  checked={props.value.keepAwakeLidClosed === true}
+                  onChange={(checked) => props.onUpdateSetting("keepAwakeLidClosed", checked)}
+                  label={i18n.t("settings.keepAwakeLidClosed.title")}
+                  description={i18n.t("settings.keepAwakeLidClosed.description")}
+                />
+              </Show>
             </ItemGroup>
           </SettingsSection>
         </Show>

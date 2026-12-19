@@ -18,6 +18,9 @@ pub mod lifecycle;
 pub mod linux_desktop;
 pub mod logs;
 pub mod navigation;
+pub mod lid;
+#[cfg(target_os = "macos")]
+pub mod lid_helper;
 pub mod login_item;
 pub mod agent_replies;
 pub mod notifications;
@@ -274,11 +277,14 @@ async fn run_blocking(work: impl FnOnce() -> Result<Value, String> + Send + 'sta
 /// the main window opens.
 pub fn start(app: &AppHandle, user_data: &Path) {
     let login_item = login_item::create(packaged(), &app_variant());
-    let behavior = Arc::new(app_behavior::AppBehavior::load(
+    let behavior = app_behavior::AppBehavior::load(
         user_data.join(app_behavior::APP_BEHAVIOR_PREFERENCE_FILE),
         login_item,
         app_behavior::Offers::desktop(std::env::consts::OS),
-    ));
+    );
+    #[cfg(target_os = "macos")]
+    let behavior = behavior.with_lid(lid::create());
+    let behavior = Arc::new(behavior);
     let bounds = window_state::Recorder::new(user_data.join(window_state::MAIN_WINDOW_STATE_FILE));
     bounds.restore();
     app.manage(Started {
@@ -312,6 +318,8 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     #[cfg(target_os = "macos")]
     keys::install(app);
     power::start(app);
+    #[cfg(target_os = "macos")]
+    lid::start(app);
 }
 
 fn sync_tray(app: &AppHandle) {

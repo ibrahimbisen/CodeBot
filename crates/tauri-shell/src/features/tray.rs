@@ -85,6 +85,10 @@ impl Tray {
         self.change(app, |state| state.remote_control = names);
     }
 
+    pub fn remote_controlled(&self) -> bool {
+        !self.state.lock().unwrap_or_else(|e| e.into_inner()).remote_control.is_empty()
+    }
+
     fn change(&self, app: &AppHandle, change: impl FnOnce(&mut State)) {
         let (before, after) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
