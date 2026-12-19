@@ -477,7 +477,7 @@ fn package(host: &AgentHost, channel: &Value, agent: &Agent, ask: &Ask, others: 
     let messages: Vec<Value> = channels
         .messages_since(channel_id, Some(sequence), Some(CONTEXT_MESSAGES), since)?
         .iter()
-        .filter(|entry| entry["sequence"].as_i64().unwrap_or(0) >= since && entry["author"]["kind"] != "coordinator" && entry["message"]["itemType"].is_null())
+        .filter(|entry| entry["sequence"].as_i64().unwrap_or(0) >= since && entry["author"]["kind"] != "coordinator" && matches!(entry["message"]["itemType"].as_str(), None | Some("final_answer")))
         .filter_map(|entry| {
             let text = clean_text(entry.pointer("/message/text").and_then(Value::as_str).unwrap_or_default(), CONTEXT_TEXT_LIMIT);
             let kind = if entry["author"]["kind"] == "member" { "person" } else { "agent" };
@@ -565,6 +565,7 @@ pub fn named(host: &AgentHost, channel: &Value, text: &str, recipient: Option<&s
         super::builders::typed_names(&members, &super::builders::slice_from(text, end)).into_iter().for_each(&mut add);
     }
     mentions.into_iter().map(|mention| mention.id).for_each(&mut add);
+    chat.agents.iter().filter(|agent| text.contains(&format!("](agent:{})", agent.agent_id))).for_each(|agent| add(agent.agent_id.clone()));
     out
 }
 
