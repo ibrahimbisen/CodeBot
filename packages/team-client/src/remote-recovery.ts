@@ -23,7 +23,7 @@ const recoveryCall = <A>(operation: () => Promise<A>) =>
 
 export const REMOTE_RETRY_INTERVAL_MS = 2_000;
 export const REMOTE_RETRY_LIMIT = 5;
-export const REMOTE_RETRY_COOLDOWN_MS = 30_000;
+export const REMOTE_RETRY_COOLDOWN_MS = 10_000;
 const REMOTE_RETRY_JITTER = 0.2;
 
 function remoteRetryDelay(attempt: number): number {
