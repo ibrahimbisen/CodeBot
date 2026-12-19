@@ -1,5 +1,6 @@
 use async_trait::async_trait;
-use codebot_agent_host::channels::apply::apply;
+use codebot_agent_host::channels::apply::{apply, command as command_of};
+use codebot_agent_host::channels::people::{event_people, may_read_thread, set_people};
 use codebot_agent_host::channels::recover::recover;
 use codebot_agent_host::channels::service::page_as;
 use codebot_agent_host::channels::store::store;
@@ -55,11 +56,14 @@ struct FakeCodex {
     turns: Arc<AtomicU64>,
     threads: Arc<AtomicU64>,
     prompts: Arc<Mutex<Vec<String>>>,
+    sessions: Arc<Mutex<Vec<String>>>,
+    released: Arc<AtomicBool>,
 }
 
 impl FakeCodex {
     fn run_turn(&self, thread: Value, turn: String, prompt: String) {
         let sender = self.sender.clone();
+        let released = Arc::clone(&self.released);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             let note = |method: &str, params: Value| {
@@ -72,6 +76,16 @@ impl FakeCodex {
                 note("item/completed", json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": id, "text": text, "phase": kind } }));
             };
             note("turn/started", json!({ "threadId": thread, "turn": { "id": turn } }));
+            if prompt.contains("please wait") {
+                item("commentary", "SECRET progress", "note");
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !released.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                item("final_answer", "SECRET answer", "answer");
+                note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
+                return;
+            }
             if prompt.contains("please break") {
                 note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "failed", "error": { "message": "The model broke." } } }));
                 return;
@@ -118,6 +132,7 @@ impl RuntimeClient for FakeCodex {
                 let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
                 let prompt = params["input"].to_string();
                 lock(&self.prompts).push(prompt.clone());
+                lock(&self.sessions).push(params["threadId"].to_string());
                 self.run_turn(params["threadId"].clone(), turn.clone(), prompt);
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
             }
@@ -140,6 +155,8 @@ struct FakeFactory {
     turns: Arc<AtomicU64>,
     threads: Arc<AtomicU64>,
     prompts: Arc<Mutex<Vec<String>>>,
+    sessions: Arc<Mutex<Vec<String>>>,
+    released: Arc<AtomicBool>,
 }
 
 impl ClientFactory for FakeFactory {
@@ -159,6 +176,8 @@ impl ClientFactory for FakeFactory {
             turns: Arc::clone(&self.turns),
             threads: Arc::clone(&self.threads),
             prompts: Arc::clone(&self.prompts),
+            sessions: Arc::clone(&self.sessions),
+            released: Arc::clone(&self.released),
         }))
     }
 }
@@ -251,7 +270,61 @@ impl World {
     }
 
     async fn page(&self) -> Value {
-        self.host.run(|host| async move { page_as(&host, "c1", None, Some("sam")).unwrap() }).await.unwrap()
+        self.page_of("sam").await
+    }
+
+    async fn page_of(&self, who: &'static str) -> Value {
+        self.host.run(move |host| async move { page_as(&host, "c1", None, Some(who)).unwrap() }).await.unwrap()
+    }
+
+    async fn join(&self, who: &'static str, earlier: bool) {
+        self.host
+            .run(move |host| async move {
+                let channel = store(&host).channel("c1").unwrap();
+                let mut people = channel["people"].as_array().unwrap().clone();
+                people.push(if earlier { json!({ "memberId": who, "since": "start" }) } else { json!({ "memberId": who }) });
+                set_people(&host, person("pat"), "c1", channel["revision"].as_i64().unwrap(), Value::Array(people), None).await.unwrap();
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn reads_thread(&self, who: &'static str) -> bool {
+        let agent = self.agents[0].0.clone();
+        self.host
+            .run(move |host| async move {
+                let thread = store(&host).context("c1", &agent).unwrap().thread_id;
+                let event = json!({ "type": "conversation-delta", "threadId": thread });
+                let told = event_people(&host, &event).unwrap().iter().any(|id| id == who);
+                assert_eq!(told, may_read_thread(&host, &thread, who).unwrap());
+                told
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn started(&self, turns: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while lock(&self.factory.prompts).len() < turns {
+            assert!(Instant::now() < deadline, "turn {turns} did not start");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    async fn remember(&self, text: &'static str) {
+        self.host
+            .run(move |host| async move {
+                let assignments = store(&host).assignments("c1").unwrap();
+                let turn = assignments.last().unwrap()["turnId"].as_str().unwrap().to_string();
+                host.with_db(|db| codebot_db::channel_memory::ChannelMemoryStore::new(db).save_from_tool("c1", text, &turn, &format!("remember-{text}")).unwrap()).unwrap();
+            })
+            .await
+            .unwrap();
+    }
+
+    fn release(&self) {
+        self.factory.released.store(true, Ordering::SeqCst);
     }
 
     async fn settled(&self) -> Value {
@@ -365,4 +438,147 @@ async fn an_old_request_does_not_start_by_itself_after_a_restart() {
     assert!(task("old")["error"].as_str().unwrap().starts_with("The app closed before the agent started."));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(lock(&world.factory.prompts).is_empty());
+}
+
+fn texts(page: &Value) -> Vec<String> {
+    page["messages"].as_array().unwrap().iter().map(|entry| entry["message"]["text"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn people_who_join_during_a_run_come_in_at_once_and_read_nothing_from_before() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.send("sam", "m1", "the old plan", false, None).await;
+    world.send("sam", "m2", "please wait", false, Some(&ada)).await;
+    world.started(1).await;
+    world.join("dana", false).await;
+    world.send("sam", "m3", "welcome", false, None).await;
+    world.join("eve", false).await;
+
+    assert_eq!(world.page().await["tasks"][0]["state"], "running", "the agent goes on");
+    let (dana, eve) = (world.page_of("dana").await, world.page_of("eve").await);
+    assert_eq!((texts(&dana), texts(&eve)), (vec!["welcome".to_string()], vec![]));
+    for page in [&dana, &eve] {
+        assert_eq!((&page["tasks"], &page["agentStates"][0]["state"], &page["agentStates"][0]["earlier"]), (&json!([]), &json!("working"), &json!(true)), "{page}");
+        assert!(!page.to_string().contains("SECRET") && !page.to_string().contains("please wait"), "{page}");
+    }
+    assert!(world.page().await["agentStates"].as_array().unwrap().iter().all(|state| state["state"] == "working"));
+    assert!(world.reads_thread("sam").await && !world.reads_thread("dana").await && !world.reads_thread("eve").await);
+
+    world.send("dana", "m4", "continue, what did they say before?", false, Some(&ada)).await;
+    let task = world.page().await["tasks"][0]["id"].clone();
+    let stop = json!({ "type": "stop", "operationId": "x", "channelId": "c1", "taskId": task, "recipientAgentId": null });
+    assert!(apply(&world.host, stop, person("dana"), vec![]).await.is_err(), "the earlier work is not theirs");
+    assert_eq!(lock(&world.factory.prompts).len(), 1, "the new question waits");
+    world.release();
+    let page = world.settled().await;
+    assert!(texts(&page).contains(&"SECRET answer".to_string()), "the people from before get their answer: {page}");
+    let hello = format!("Hello from {ada}");
+    let asked = "continue, what did they say before?".to_string();
+    let (dana, eve) = (world.page_of("dana").await, world.page_of("eve").await);
+    assert_eq!(texts(&dana).into_iter().filter(|text| text != "I look at the question.").collect::<Vec<_>>(), ["welcome".to_string(), asked.clone(), hello.clone()]);
+    assert_eq!(texts(&eve).into_iter().filter(|text| text != "I look at the question.").collect::<Vec<_>>(), [asked, hello.clone()]);
+    assert!(dana.get("agentStates").is_none() && dana["tasks"].as_array().unwrap().len() == 1, "{dana}");
+    let (prompts, sessions) = (lock(&world.factory.prompts).clone(), lock(&world.factory.sessions).clone());
+    assert!(!prompts[1].contains("SECRET") && !prompts[1].contains("please wait") && !prompts[1].contains("the old plan") && !prompts[1].contains("welcome"), "{}", prompts[1]);
+    assert_ne!(sessions[0], sessions[1], "the new question runs in a new session");
+    assert!(world.reads_thread("dana").await && world.reads_thread("eve").await);
+    let last = world.host.run(|host| async move { store(&host).list("eve", false).unwrap() }).await.unwrap();
+    assert_eq!((&last[0]["lastMessage"]["text"], &last[0]["unreadCount"]), (&json!(hello), &json!(2)), "{last:?}");
+
+    world.send("sam", "m5", "one more", false, Some(&ada)).await;
+    world.settled().await;
+    assert_eq!(lock(&world.factory.sessions)[2], sessions[1], "the next question keeps the session");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_who_joins_with_the_earlier_messages_follows_the_run() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.send("sam", "m1", "please wait", false, Some(&ada)).await;
+    world.started(1).await;
+    world.join("dana", true).await;
+    assert!(world.reads_thread("dana").await);
+    assert_eq!(world.page_of("dana").await["agentStates"][0]["state"], "working");
+    world.release();
+    world.settled().await;
+    assert!(texts(&world.page_of("dana").await).contains(&"SECRET answer".to_string()));
+    world.send("dana", "m2", "and now?", false, Some(&ada)).await;
+    world.settled().await;
+    let sessions = lock(&world.factory.sessions).clone();
+    assert_eq!(sessions[0], sessions[1], "the agent keeps its memory");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_about_an_earlier_answer_is_answered_for_all_without_the_earlier_text() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.send("sam", "m1", "please wait", false, Some(&ada)).await;
+    world.started(1).await;
+    world.join("dana", false).await;
+    world.release();
+    let page = world.settled().await;
+    let answer = page["messages"].as_array().unwrap().iter().find(|entry| entry["message"]["text"] == "SECRET answer").unwrap()["id"].clone();
+    let reply = |operation: &str| json!({ "type": "send", "operationId": operation, "channelId": "c1", "text": "tell me more", "recipientAgentId": ada, "replyToMessageId": answer, "attachmentDraftIds": [] });
+    assert!(apply(&world.host, reply("d"), person("dana"), vec![]).await.is_err(), "dana cannot quote what she cannot read");
+    apply(&world.host, reply("s"), person("sam"), vec![]).await.unwrap();
+    world.settled().await;
+    let dana = world.page_of("dana").await;
+    assert!(texts(&dana).contains(&format!("Hello from {ada}")) && !dana.to_string().contains("SECRET"), "{dana}");
+    assert!(!lock(&world.factory.prompts)[1].contains("SECRET"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_ignores_stop_keeps_nobody_out_and_gives_nothing_away() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.send("sam", "m1", "please wait", false, Some(&ada)).await;
+    world.started(1).await;
+    let task = world.page().await["tasks"][0]["id"].clone();
+    let host = Arc::clone(&world.host);
+    let stop = tokio::spawn(async move {
+        let command = json!({ "type": "stop", "operationId": "x", "channelId": "c1", "taskId": task, "recipientAgentId": null });
+        host.run(|host| async move { command_of(&host, command, person("sam")).await }).await
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::timeout(Duration::from_secs(20), world.join("dana", false)).await.expect("dana comes in");
+    world.send("dana", "m2", "hello there", false, Some(&ada)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    world.release();
+    let _ = tokio::time::timeout(Duration::from_secs(20), stop).await.expect("the stop ends");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let dana = world.page_of("dana").await;
+        assert!(!dana.to_string().contains("SECRET"), "{dana}");
+        if texts(&dana).contains(&format!("Hello from {ada}")) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no answer: {dana}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let prompts = lock(&world.factory.prompts).clone();
+    assert!(!prompts[1].contains("SECRET") && !prompts[1].contains("please wait"), "{}", prompts[1]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_answers_again_after_somebody_joined_a_quiet_chat() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.send("sam", "m1", "the old plan", false, Some(&ada)).await;
+    world.settled().await;
+    world.remember("SECRET fact").await;
+    world.host.run(|host| async move { codebot_agent_host::transfer_parts::create_channel_memory(&host, &json!({ "channelId": "c1", "text": "The house rule" })).unwrap() }).await.unwrap();
+    world.join("dana", false).await;
+    world.send("dana", "m2", "hello there", false, Some(&ada)).await;
+    world.settled().await;
+    assert!(texts(&world.page_of("dana").await).contains(&format!("Hello from {ada}")));
+    let (prompts, sessions) = (lock(&world.factory.prompts).clone(), lock(&world.factory.sessions).clone());
+    assert!(!prompts[1].contains("the old plan"));
+    assert_ne!(sessions[0], sessions[1]);
+    assert!(!prompts[1].contains("SECRET") && prompts[1].contains("The house rule"), "{}", prompts[1]);
+    world.remember("The new fact").await;
+    world.send("dana", "m3", "and now?", false, Some(&ada)).await;
+    world.settled().await;
+    let last = lock(&world.factory.prompts)[2].clone();
+    assert!(last.contains("The new fact") && last.contains("hello there") && !last.contains("SECRET"), "{last}");
 }

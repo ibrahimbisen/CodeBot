@@ -247,12 +247,16 @@ fn history_message_part(entry: &Value, offset: usize) -> Value {
 }
 
 /// `channel_history`.
-async fn history(host: &Arc<AgentHost>, channel_id: &str, args: &Value) -> Res<Value> {
+async fn history(host: &Arc<AgentHost>, channel: &Value, task: &Value, args: &Value) -> Res<Value> {
     let channels = store(host);
-    let reset = channels.context_reset_sequence(channel_id).map_err(agent_failed)?;
+    let channel_id = s(channel, "id");
+    let floor = channels.task_floor(channel, s(task, "id")).map_err(agent_failed)?;
+    let earlier = channels.above(channel_id, floor).map_err(agent_failed)?;
+    let reset = channels.context_reset_marker(channel_id).map_err(agent_failed)?.max(floor);
     if let Some(attachment_id) = args.get("attachmentId").and_then(Value::as_str) {
         let found = channels.messages(channel_id, None, None).map_err(agent_failed)?.iter().any(|entry| {
             int(entry, "sequence") > reset
+                && earlier.shows(entry)
                 && entry.pointer("/message/attachments").and_then(Value::as_array).is_some_and(|list| list.iter().any(|item| s(item, "id") == attachment_id))
         });
         if !found {
@@ -265,23 +269,18 @@ async fn history(host: &Arc<AgentHost>, channel_id: &str, args: &Value) -> Res<V
     }
     if let Some(message_id) = args.get("messageId").and_then(Value::as_str) {
         let entry = channels.message(channel_id, message_id).map_err(agent_failed)?;
-        let Some(entry) = entry.filter(|entry| int(entry, "sequence") > reset && !is_member_thinking(entry) && !crate::channels::visiting::written_by_visiting(entry)) else {
+        let Some(entry) = entry.filter(|entry| int(entry, "sequence") > reset && earlier.shows(entry) && !is_member_thinking(entry) && !crate::channels::visiting::written_by_visiting(entry)) else {
             return Err(failed("Message not found in this channel."));
         };
         let offset = whole(args.get("offset")).unwrap_or(0) as usize;
         return Ok(history_message_part(&entry, offset));
     }
-    let page = channels.page(channel_id, whole(args.get("beforeSequence")), 100).map_err(agent_failed)?;
+    let page = channels.page_since(channel_id, whole(args.get("beforeSequence")), 100, if floor > 0 { floor + 1 } else { 0 }).map_err(agent_failed)?;
     let all: Vec<Value> = page["messages"].as_array().cloned().unwrap_or_default();
     let shown: Vec<Value> = all.iter().filter(|entry| int(entry, "sequence") > reset).cloned().collect();
     let older = if shown.len() < all.len() { Value::Null } else { page["olderCursor"].clone() };
     let visible: Vec<Value> = shown.into_iter().filter(|entry| !is_member_thinking(entry) && !crate::channels::visiting::written_by_visiting(entry)).collect();
-    let floor = crate::channels::people::agent_floor(&page["channel"]);
-    let tasks = if floor > 0 {
-        channels.tasks_since(channel_id, floor + 1).map_err(agent_failed)?
-    } else {
-        page["tasks"].as_array().cloned().unwrap_or_default()
-    };
+    let tasks = page["tasks"].as_array().cloned().unwrap_or_default();
     Ok(bounded_history_page(&page["channel"], &visible, &tasks, &older, &page["throughSequence"]))
 }
 
@@ -766,7 +765,7 @@ pub async fn tool(env: &HostEnv, channel_id: &str, agent_id: &str, turn_id: &str
         return manage(env, channel_id, s(&task, "id"), agent_id, &operation_id, &person, tool, args).await;
     }
     if tool == "channel_history" {
-        return history(host, channel_id, args).await;
+        return history(host, &channel, &task, args).await;
     }
     let channels = store(host);
     if channels.db(|db| db.command_result(&format!("channels:{operation_id}"))).map_err(agent_failed)?.is_some() {

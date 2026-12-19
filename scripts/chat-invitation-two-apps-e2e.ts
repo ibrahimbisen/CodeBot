@@ -10,7 +10,7 @@ import type {
   ChannelInvitationsInput,
   ChatInvitationList,
 } from "@codebot/contracts/chat-invitations";
-import type { ChannelGuests, ChannelSummary } from "@codebot/contracts/ipc";
+import type { ChannelGuests, ChannelPage, ChannelSummary } from "@codebot/contracts/ipc";
 import { generateAccountKeys } from "../apps/auth-api/src/bun/keys";
 import { api, Checks, freePort, startAccountService, textField } from "./account-e2e-support";
 import { SHELL, say, sleep, startOwner, until } from "./chat-e2e-support";
@@ -164,24 +164,10 @@ async function openingCase(
   const sidebar = () => guest.text(".sidebar-invitation-card");
   await until("the card", sidebar, (value) => value.includes("Busy products"), 75_000);
   await guest.press("Accept", ".sidebar-invitation-card");
-  const refusal = (value: string) =>
-    newGuest ? value.includes("Ada Owner’s Mac has not let you in yet.") : value.includes(OPENING);
-  if (!newGuest) {
-    await until("the old app waits", () => screen(guest), refusal, 30_000);
-    await sleep(40_000);
-    const still = await screen(guest);
-    checks.add("the old app stays on the spinner without an end", still.includes(OPENING), still);
-    return;
-  }
-  await shows("a working agent: the screen says who has not let the person in", refusal, 30_000);
-  const listed = await host.call<ChannelInvitations>(
-    `async () => window.codebot.agent.channelInvitations({ channelId: "busy", action: "list" }, "local")`,
-  );
-  if (!oldHost)
-    checks.add("the inviter sees the waiting person", listed.invites[0]?.state === "joined", listed.invites);
-  await host.call(
-    `async () => { const page = await window.codebot.agent.readChannel({ channelId: "busy" }, "local"); const task = page.tasks.find((entry) => ["queued", "running", "waiting"].includes(entry.state)); return window.codebot.agent.channelCommand({ type: "stop", operationId: crypto.randomUUID(), channelId: "busy", taskId: task.id, recipientAgentId: null }, "local"); }`,
-  );
+  const listed = () =>
+    host.call<ChannelInvitations>(
+      `async () => window.codebot.agent.channelInvitations({ channelId: "busy", action: "list" }, "local")`,
+    );
   const composer = () =>
     guest.call<boolean>(
       `async () => document.querySelector(".guest-chat-offline") === null && document.querySelector(".channel-empty.group-removed") === null && document.querySelector(".group-people-button") !== null`,
@@ -192,10 +178,42 @@ async function openingCase(
     times[label] = Date.now() - started;
     checks.add(label, true, times[label]);
   };
-  await opens("the agent stops: the chat opens by itself");
+  const ownPage = () =>
+    host.call<ChannelPage>(`async () => window.codebot.agent.readChannel({ channelId: "busy" }, "local")`);
+  const works = (page: ChannelPage) => page.tasks.some((task) => ["queued", "running", "waiting"].includes(task.state));
+  await opens("an agent works: the person comes in at once", 30_000);
+  checks.add("the agent goes on", works(await ownPage()));
+  checks.add(
+    "nobody waits in the list of the inviter",
+    (await listed()).invites[0]?.state !== "joined",
+    await listed(),
+  );
+  if (newGuest)
+    await shows(
+      "the line about the earlier question",
+      (value) => value.includes("An agent is answering an earlier question."),
+      30_000,
+    );
+  checks.add("the question from before is hidden", !(await screen(guest)).includes("[claude long]"));
   await host.write("busy", "hello from Ada");
   const hello = (value: string) => value.includes("hello from Ada");
   await shows("the new message shows", hello, 30_000);
+  await host.call(
+    `async () => { const page = await window.codebot.agent.readChannel({ channelId: "busy" }, "local"); const task = page.tasks.find((entry) => ["queued", "running", "waiting"].includes(entry.state)); return window.codebot.agent.channelCommand({ type: "stop", operationId: crypto.randomUUID(), channelId: "busy", taskId: task.id, recipientAgentId: null }, "local"); }`,
+  );
+  if (newGuest)
+    await shows(
+      "the line goes away when the agent stops",
+      (value) => !value.includes("An agent is answering an earlier question."),
+      60_000,
+    );
+  await host.call(
+    `async (agentId) => window.codebot.agent.channelCommand({ type: "send", operationId: crypto.randomUUID(), channelId: "busy", text: "what is new?", recipientAgentId: agentId, replyToMessageId: null, attachmentDraftIds: [] }, "local")`,
+    agentId,
+  );
+  await shows("the next answer shows", (value) => value.includes("E2E claude reply"), 90_000);
+  checks.add("the next answer holds nothing from before", !(await screen(guest)).includes("[claude long]"));
+  if (!newGuest) return;
 
   const openRow = () =>
     until(

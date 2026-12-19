@@ -1007,10 +1007,13 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                                 return Ok(Value::Array(Vec::new()));
                             }
                             let messages = channels.messages(&channel_id, None, None)?;
+                            let since = people::access(&channels.channel(&channel_id)?, &member_id).since().unwrap_or(0);
+                            let earlier = channels.earlier(&channel_id, since)?;
+                            let sequence = |message: &Value| if earlier.shows(message) { message["sequence"].clone() } else { json!(0) };
                             Ok(Value::Array(
                                 messages
                                     .iter()
-                                    .map(|message| json!({ "id": message.get("id"), "author": message.get("author"), "sequence": message.get("sequence") }))
+                                    .map(|message| json!({ "id": message.get("id"), "author": message.get("author"), "sequence": sequence(message) }))
                                     .collect(),
                             ))
                         })

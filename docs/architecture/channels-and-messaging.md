@@ -225,8 +225,12 @@ section 9 of the plan, and "Chats for guests" in [servers](servers.md)).
   starts one. An agent works with the sign-in and the usage limit of the computer that runs the server.
 - The access level of an agent still applies. A member without access to an agent does not see its name or its answers
   in the chat. A member without `chat` access cannot start it: the host answers `error.chat.agentNoAccess`.
-- When a person without earlier messages joins, the agents of the chat forget the chat before that point
-  (`end_agent_memory`). The host refuses the change while an agent works in the chat.
+- A person joins at once, also while an agent works (`crates/agent-host/src/channels/earlier.rs`). Without the earlier
+  messages, an answer belongs to the question that it answers: when that question is from before `since`, the person
+  does not see the answer, the task, its live progress or its files. They see an agent state with `earlier: true`. The agent is
+  not stopped. Its next question for that person starts a new session, and its packet, `channel_history` and the
+  automatic channel memories hold only what every reader of that question may read. Manual channel memories, the agent's
+  own memories and its work folder stay available to it.
 - Mute sets the member's notification level for the chat id (`/v1/agent-notification-levels/set`).
 - `channels.read` and `/v1/channels/read` send `agentStates` for these chats: each asked agent that works, waits for an
   approval, or did not answer, with the reason only when it is a fixed app text. Both sides show it above the message

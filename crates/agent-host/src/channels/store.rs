@@ -204,7 +204,8 @@ impl ChannelStore<'_> {
         if since <= 0 {
             return self.messages(channel_id, before, limit);
         }
-        let args = vec![json!(channel_id), json!(since), json!(before.unwrap_or(MAX_SAFE_INTEGER)), json!(limit.unwrap_or(-1))];
+        let hidden = self.earlier(channel_id, since)?.ids();
+        let args = vec![json!(channel_id), json!(since), json!(before.unwrap_or(MAX_SAFE_INTEGER)), hidden.clone(), hidden, json!(limit.unwrap_or(-1))];
         self.all("chMessagesFrom", args)?.iter().rev().map(stored_message).collect()
     }
 
@@ -335,6 +336,7 @@ impl ChannelStore<'_> {
     /// The tasks whose request message a person who reads from `since` on may read. A task carries the text of its
     /// request (`instruction`), so a task of an earlier message is not theirs.
     pub fn tasks_since(&self, channel_id: &str, since: i64) -> AgentResult<Vec<Value>> {
+        let earlier = self.earlier(channel_id, since)?;
         let mut kept = Vec::new();
         for task in self.tasks(channel_id)? {
             let request = task["requestMessageId"].as_str().unwrap_or_default();
@@ -342,7 +344,7 @@ impl ChannelStore<'_> {
                 Some(message) => message["sequence"].as_i64().unwrap_or(0) >= since,
                 None => false,
             };
-            if readable {
+            if readable && !earlier.has(task["id"].as_str().unwrap_or_default()) {
                 kept.push(task);
             }
         }
@@ -408,7 +410,11 @@ impl ChannelStore<'_> {
     /// [`ChannelStore::older_extent`] from `since` on.
     pub fn older_extent_since(&self, channel_id: &str, before: i64, since: i64) -> AgentResult<Value> {
         let row = if since > 0 {
-            self.get("chOlderExtentFrom", vec![json!(channel_id), json!(since), json!(channel_id), json!(since), json!(before)])?
+            let hidden = self.earlier(channel_id, since)?.ids();
+            self.get(
+                "chOlderExtentFrom",
+                vec![json!(channel_id), json!(since), hidden.clone(), hidden.clone(), json!(channel_id), json!(since), json!(before), hidden.clone(), hidden],
+            )?
         } else {
             self.get("chOlderExtent", vec![json!(channel_id), json!(channel_id), json!(before)])?
         };
@@ -481,9 +487,12 @@ impl ChannelStore<'_> {
 
     /// `contextResetSequence(channelId)`: the sequence of the newest shown context-reset marker, or 0.
     pub fn context_reset_sequence(&self, channel_id: &str) -> AgentResult<i64> {
+        Ok(self.context_reset_marker(channel_id)?.max(super::people::agent_floor(&self.channel(channel_id)?)))
+    }
+
+    pub fn context_reset_marker(&self, channel_id: &str) -> AgentResult<i64> {
         let row = self.get("chContextResetSequence", vec![json!(channel_id), json!(CONTEXT_RESET_ITEM_TYPE)])?;
-        let reset = row.and_then(|row| row["sequence"].as_i64()).unwrap_or(0);
-        Ok(reset.max(super::people::agent_floor(&self.channel(channel_id)?)))
+        Ok(row.and_then(|row| row["sequence"].as_i64()).unwrap_or(0))
     }
 
     pub fn clear_context_thread(&self, agent_id: &str, thread_id: &str) -> AgentResult<()> {

@@ -6,6 +6,18 @@ All notable changes to CodeBot will be documented here. The project follows
 
 ## [Unreleased]
 
+## [0.81.0] - 2026-12-19
+
+### Added
+
+- Settings > People on your CodeBot lets you choose who may use your CodeBot.
+- Invite a person to one group chat only. The person sees only this chat, and no other chat, agent, project or file.
+- People whom you trust can bring their own agents into your group chat.
+
+### Changed
+
+- A group chat that another person invited you to opens in the normal place, and your list stays visible.
+
 ## [0.80.0] - 2026-12-01
 
 ### Added

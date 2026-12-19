@@ -639,7 +639,7 @@ fn work_note(item: &Value) -> bool {
 }
 
 fn guest_agent_state(state: &Value, member_id: &str, may_ask: bool) -> Value {
-    let mut shown = copied(state, &["taskId", "agentId", "name", "state", "reason"]);
+    let mut shown = copied(state, &["taskId", "agentId", "name", "state", "reason", "earlier"]);
     if may_ask && state["state"] == "failed" && state["requestedBy"].as_str() == Some(member_id) {
         shown.insert("retry".into(), json!(true));
     }
@@ -728,12 +728,14 @@ mod tests {
         let page = json!({ "channel": channel, "messages": [item, event, note], "tasks": [{ "id": "task-1" }], "agentStates": [
             { "taskId": "t", "agentId": "max", "name": "Max", "state": "failed", "reason": null, "requestedBy": "g" },
             { "taskId": "u", "agentId": "max", "name": "Max", "state": "failed", "reason": null, "requestedBy": "o" },
+            { "taskId": "v", "agentId": "max", "name": "Max", "state": "working", "earlier": true },
         ] });
         let shown = guest_page(&page, "g", true);
         assert_eq!((shown["messages"].as_array().unwrap().len(), &shown["tasks"]), (2, &json!([])));
         assert_eq!(shown["agentStates"], json!([
             { "taskId": "t", "agentId": "max", "name": "Max", "state": "failed", "reason": null, "retry": true },
             { "taskId": "u", "agentId": "max", "name": "Max", "state": "failed", "reason": null },
+            { "taskId": "v", "agentId": "max", "name": "Max", "state": "working", "earlier": true },
         ]));
         assert!(guest_page(&page, "g", false)["agentStates"][0].get("retry").is_none());
     }

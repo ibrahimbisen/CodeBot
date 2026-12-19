@@ -10,6 +10,7 @@ export const messages = defineMessages("guest-chat", {
   "guest-chat.people.title": "People in this chat",
   "guest-chat.agent.approval": "{name} waits for {host} to approve a step.",
   "guest-chat.agent.failed": "{name} did not answer.",
+  "guest-chat.agent.earlier": "An agent is answering an earlier question.",
   "guest-chat.agent.askAgain": "Ask again to get an answer.",
   "guest-chat.connecting": "Opening the chat…",
   "guest-chat.offline.title": "{host}’s Mac is offline.",

@@ -54,7 +54,10 @@ pub fn page_as(host: &Arc<AgentHost>, channel_id: &str, before: Option<i64>, vie
     };
     let mut page = page_with_viewer(host, channel_id, before, &PageHooks { usage_limited: &usage_limited, channel_turn_limit: &channel_turn_limit }, viewer)?;
     if before.is_none() {
-        let states = super::agent_states::agent_states(host, &page)?;
+        let mut states = super::agent_states::agent_states(host, &page)?;
+        if let Some(viewer) = viewer {
+            states.extend(super::agent_states::earlier_states(host, &page["channel"], viewer)?);
+        }
         if !states.is_empty() {
             page["agentStates"] = Value::Array(states);
         }

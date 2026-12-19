@@ -1252,11 +1252,11 @@ fn group_chat_agent_states(value: &Value) -> Res {
             Some(reason) => reason.as_str().is_some_and(|reason| utf16_len(reason) <= AGENT_STATE_REASON_LIMIT),
         };
         let retry_ok = state.get("retry").is_none_or(Value::is_boolean);
-        if !ident(state.get("taskId")) || !ident(state.get("agentId")) || !name_ok || !kind_ok || !reason_ok || !retry_ok {
+        if !ident(state.get("taskId")) || !ident(state.get("agentId")) || !name_ok || !kind_ok || !reason_ok || !retry_ok || !state.get("earlier").is_none_or(Value::is_boolean) {
             return invalid();
         }
         let mut shown = Obj::new();
-        for key in ["taskId", "agentId", "name", "state", "reason", "retry"] {
+        for key in ["taskId", "agentId", "name", "state", "reason", "retry", "earlier"] {
             if let Some(field) = state.get(key) {
                 shown.insert(key.to_string(), field.clone());
             }

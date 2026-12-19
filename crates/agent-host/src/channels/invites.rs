@@ -387,7 +387,6 @@ async fn join(host: &Arc<AgentHost>, pending: &Pending, member: &str) -> AgentRe
             match people::set_people(&host, pending.invited_by.clone(), &pending.channel_id, revision, Value::Array(list), None).await {
                 Ok(_) => return Ok(Joined::Done),
                 Err(error) if error.message == AgentError::text("error.chat.peopleStale").message => {}
-                Err(error) if error.message == AgentError::text("error.chat.agentsBusy").message => return Ok(Joined::Later),
                 Err(error) => return Err(error),
             }
         }

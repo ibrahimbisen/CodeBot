@@ -77,6 +77,15 @@ pub fn same_request(task: &Value, other: &Value) -> bool {
     task["sourceMessageIds"].as_array().into_iter().flatten().any(|id| others.contains(id))
 }
 
+pub fn continued_sources(task: &Value, message_id: &Value) -> Value {
+    let mut sources = task["sourceMessageIds"].as_array().cloned().unwrap_or_default();
+    if sources.len() > 30 {
+        sources.drain(1..sources.len() - 29);
+    }
+    sources.push(message_id.clone());
+    Value::Array(sources)
+}
+
 /// `requireMember(channel, agentId)`.
 pub fn require_member(host: &AgentHost, channel: &Value, agent_id: &str) -> AgentResult<()> {
     let member = channel["members"].as_array().into_iter().flatten().any(|member| member["agentId"].as_str() == Some(agent_id));

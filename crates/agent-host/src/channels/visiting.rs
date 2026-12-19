@@ -468,12 +468,13 @@ fn package(host: &AgentHost, channel: &Value, agent: &Agent, ask: &Ask, others: 
     let channels = store(host);
     let channel_id = field(channel, "id");
     let Some(since) = people::access(channel, &agent.owner_member_id).since() else { return Ok(None) };
-    let Some(question) = channels.message(channel_id, &ask.message_id)? else { return Ok(None) };
-    let sequence = question["sequence"].as_i64().unwrap_or(0);
-    let question = clean_text(question.pointer("/message/text").and_then(Value::as_str).unwrap_or_default(), QUESTION_LIMIT);
+    let Some(entry) = channels.message(channel_id, &ask.message_id)? else { return Ok(None) };
+    let sequence = entry["sequence"].as_i64().unwrap_or(0);
+    let question = clean_text(entry.pointer("/message/text").and_then(Value::as_str).unwrap_or_default(), QUESTION_LIMIT);
     if sequence < since || question.is_empty() {
         return Ok(None);
     }
+    let since = since.max(channels.entry_floor(channel, &entry)? + 1);
     let messages: Vec<Value> = channels
         .messages_since(channel_id, Some(sequence), Some(CONTEXT_MESSAGES), since)?
         .iter()

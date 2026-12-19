@@ -3,7 +3,7 @@
 //! `archive`, `restore`, `send`, `request`, `stop`, `resume`, `reassign`, `cancel`) and the agents' `handoff`.
 //!
 //! `#steerEffect` and `steersWhenBusy` are in [`super::steer`]: a correction of a running task joins its running turn.
-use super::builders::{TASK_EXPECTED_RESULT, descendants, new_task, recipients, require_member, same_request};
+use super::builders::{TASK_EXPECTED_RESULT, continued_sources, descendants, new_task, recipients, require_member, same_request};
 use super::commands::{committed, eligible_members, message, publish, serialize, terminal};
 use super::contract::{STORED_CHANNEL_INSTRUCTIONS_LIMIT, is_bounded, is_channel_draft, is_identifier, is_sequence, normalize_channel_draft};
 use super::dispatch::{dispatch_hooks, wake};
@@ -282,7 +282,10 @@ pub async fn apply(host: &Arc<AgentHost>, command: Value, actor: Value, notes: V
         "send" => send(host, &channel, &command, &actor, &operation_id).await,
         "request" => request(host, &channel, &command, &operation_id),
         "handoff" => handoff(host, &channel, &command, &actor, &operation_id).await,
-        _ => task_command(host, &channel, &command, &operation_id).await,
+        _ => {
+            super::earlier::require_visible_task(host, &channel, &actor_id, s(&command, "taskId"))?;
+            task_command(host, &channel, &command, &operation_id).await
+        }
     }
 }
 
@@ -497,7 +500,13 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
     if reply_to.is_some() && referenced.is_none() {
         return Err(AgentError::text("error.backend.channelReferenceUnavailable"));
     }
-    let all_tasks = channels.tasks(&current_id)?;
+    let since = people::require_reader(&current, s(actor, "id"))?;
+    let (earlier, closed) = (channels.earlier(&current_id, since)?, channels.above(&current_id, people::agent_floor(&current))?);
+    let all_tasks: Vec<Value> = channels
+        .tasks(&current_id)?
+        .into_iter()
+        .filter(|task| !earlier.has(s(task, "id")) && !(terminal(task) && closed.has(s(task, "id"))))
+        .collect();
     let open: Vec<&Value> = all_tasks.iter().filter(|task| !terminal(task)).collect();
     let eligible = eligible_members(host, &current);
     let recipient = command["recipientAgentId"].as_str();
@@ -553,7 +562,7 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
     } else {
         Vec::new()
     };
-    let replied_member = if continued.is_empty() && referenced.as_ref().is_some_and(|referenced| s(referenced, "taskId").is_empty() && referenced["author"]["kind"] == "agent") {
+    let replied_member = if continued.is_empty() && referenced.as_ref().is_some_and(|referenced| !all_tasks.iter().any(|task| task["id"] == referenced["taskId"]) && referenced["author"]["kind"] == "agent") {
         let author = referenced.as_ref().map(|referenced| s(&referenced["author"], "id").to_string()).unwrap_or_default();
         eligible.iter().find(|agent| **agent == author).cloned()
     } else {
@@ -570,10 +579,7 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
                 if is_reply_task(item) && !held_reply(item) {
                     next["expectedResult"] = json!(TASK_EXPECTED_RESULT);
                 }
-                let mut sources = item["sourceMessageIds"].as_array().cloned().unwrap_or_default();
-                sources = sources[sources.len().saturating_sub(30)..].to_vec();
-                sources.push(json!(id));
-                next["sourceMessageIds"] = Value::Array(sources);
+                next["sourceMessageIds"] = continued_sources(item, &json!(id));
                 next["revision"] = json!(revision(item) + 1);
                 next["state"] = json!("queued");
                 next["error"] = Value::Null;
@@ -648,7 +654,8 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     if people_chat && let Some(reply) = command["replyToMessageId"].as_str().filter(|reply| !reply.is_empty()) {
         let since = people::require_reader(channel, s(actor, "id"))?;
         let found = channels.message(s(channel, "id"), reply)?;
-        if !found.is_some_and(|found| found["sequence"].as_i64().unwrap_or(0) >= since) {
+        let earlier = channels.earlier(s(channel, "id"), since)?;
+        if !found.is_some_and(|found| earlier.shows(&found)) {
             return Err(AgentError::text("error.backend.channelReferenceUnavailable"));
         }
     }

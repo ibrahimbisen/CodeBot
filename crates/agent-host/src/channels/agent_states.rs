@@ -1,4 +1,4 @@
-use super::people::is_people_chat;
+use super::people::{Access, access, is_people_chat};
 use super::service::is_reply_task;
 use super::store::store;
 use crate::engine_routes::user_errors::is_fixed_source_text;
@@ -73,6 +73,25 @@ pub fn agent_states(host: &Arc<AgentHost>, page: &Value) -> AgentResult<Vec<Valu
             }
             _ => {}
         }
+    }
+    Ok(states)
+}
+
+pub fn earlier_states(host: &Arc<AgentHost>, channel: &Value, viewer: &str) -> AgentResult<Vec<Value>> {
+    let Access::Since(since) = access(channel, viewer) else { return Ok(Vec::new()) };
+    if since == 0 {
+        return Ok(Vec::new());
+    }
+    let channels = store(host);
+    let earlier = channels.earlier(s(channel, "id"), since)?;
+    let mut shown: HashSet<String> = HashSet::new();
+    let mut states = Vec::new();
+    for task in channels.tasks(s(channel, "id"))? {
+        let agent_id = task["ownerAgentId"].as_str().unwrap_or_else(|| s(channel, "leadAgentId"));
+        if !matches!(s(&task, "state"), "queued" | "running" | "waiting") || !earlier.has(s(&task, "id")) || agent_id.is_empty() || !shown.insert(agent_id.to_string()) {
+            continue;
+        }
+        states.push(json!({ "taskId": task["id"], "agentId": agent_id, "name": super::commands::member_name(host, agent_id), "state": "working", "earlier": true }));
     }
     Ok(states)
 }

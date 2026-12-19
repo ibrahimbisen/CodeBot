@@ -4,7 +4,7 @@
 //!
 //! Differences from TypeScript: `logger.warn` lines are `tracing::warn!`; the answer is decoded by hand with the same
 //! rules as `RoutingDecision` (one field only, `onExcessProperty: "error"`).
-use super::builders::{descendants, dispatch_message, new_task, require_member, requester, typed_address};
+use super::builders::{continued_sources, descendants, dispatch_message, new_task, require_member, requester, typed_address};
 use super::commands::{eligible_members, message, publish, terminal};
 use super::dispatch::{Routed, held_by_limit};
 use super::dispatch_hooks::DispatchHooks;
@@ -180,7 +180,9 @@ async fn decide(host: &Arc<AgentHost>, dispatch: &Arc<dyn DispatchHooks>, mut ch
     let Some(lead) = lead else { return Err(Fail::Routing(crate::texts::text("error.backend.channelLeadRequired"))) };
     let lead_id = agent_text(lead, "id");
     let summary = channels.summary(&channel_id)?;
-    let reset = channels.context_reset_sequence(&channel_id)?;
+    let people_floor = channels.task_floor(&channel, &agent_text(&task, "id"))?;
+    let reset = channels.context_reset_marker(&channel_id)?.max(people_floor);
+    let earlier = channels.above(&channel_id, people_floor)?;
     let members: Vec<Value> = channel["members"].as_array().cloned().unwrap_or_default();
     let agents: Vec<Value> = super::hooks(host).agents().into_iter().filter(|agent| members.iter().any(|member| member["agentId"] == agent["id"])).collect();
     let mut member_ids: Vec<String> = Vec::new();
@@ -210,7 +212,7 @@ async fn decide(host: &Arc<AgentHost>, dispatch: &Arc<dyn DispatchHooks>, mut ch
         let listed = channels.messages(&channel_id, None, Some(ROUTING_RECENT_MESSAGES as i64 + 1))?;
         let kept: Vec<Value> = listed
             .into_iter()
-            .filter(|item| item["id"] != task_request && item["sequence"].as_i64().unwrap_or(0) > summary.through_sequence.max(reset) && !is_member_thinking(item) && !super::visiting::written_by_visiting(item))
+            .filter(|item| item["id"] != task_request && earlier.shows(item) && item["sequence"].as_i64().unwrap_or(0) > summary.through_sequence.max(reset) && !is_member_thinking(item) && !super::visiting::written_by_visiting(item))
             .collect();
         kept[kept.len().saturating_sub(ROUTING_RECENT_MESSAGES)..]
             .iter()
@@ -226,7 +228,7 @@ async fn decide(host: &Arc<AgentHost>, dispatch: &Arc<dyn DispatchHooks>, mut ch
     let open_tasks: Vec<Value> = channels
         .tasks(&channel_id)?
         .iter()
-        .filter(|item| item["id"] != task["id"] && !terminal(item))
+        .filter(|item| item["id"] != task["id"] && !terminal(item) && !earlier.has(item["id"].as_str().unwrap_or_default()))
         .map(|item| {
             let owner = match item["ownerAgentId"].as_str() {
                 Some(owner) => json!(key_of(owner)),
@@ -271,7 +273,7 @@ async fn decide(host: &Arc<AgentHost>, dispatch: &Arc<dyn DispatchHooks>, mut ch
             .collect();
         body.insert("agents".into(), Value::Array(listed));
         body.insert("task".into(), routed_task.clone());
-        if !summary.text.is_empty() {
+        if people_floor == 0 && !summary.text.is_empty() {
             body.insert("summary".into(), json!(summary.text));
         }
         body.insert("recent".into(), Value::Array(recent.clone()));
@@ -322,7 +324,7 @@ async fn decide(host: &Arc<AgentHost>, dispatch: &Arc<dyn DispatchHooks>, mut ch
         }
     };
     let continued = match &decision {
-        Decision::TaskId(id) => channels.tasks(&channel_id)?.into_iter().find(|item| item["id"] == id.as_str() && item["id"] != task["id"] && !terminal(item)),
+        Decision::TaskId(id) => channels.tasks(&channel_id)?.into_iter().find(|item| item["id"] == id.as_str() && item["id"] != task["id"] && !terminal(item) && !earlier.has(id)),
         _ => None,
     };
     if let Some(existing) = continued
@@ -349,10 +351,7 @@ async fn decide(host: &Arc<AgentHost>, dispatch: &Arc<dyn DispatchHooks>, mut ch
         let mut resumed = existing.clone();
         resumed["requestMessageId"] = task["requestMessageId"].clone();
         resumed["attachmentDraftIds"] = task["attachmentDraftIds"].clone();
-        let mut sources: Vec<Value> = existing["sourceMessageIds"].as_array().cloned().unwrap_or_default();
-        sources = sources[sources.len().saturating_sub(30)..].to_vec();
-        sources.push(task["requestMessageId"].clone());
-        resumed["sourceMessageIds"] = Value::Array(sources);
+        resumed["sourceMessageIds"] = continued_sources(&existing, &task["requestMessageId"]);
         resumed["dependencies"] = json!([]);
         resumed["state"] = json!("queued");
         resumed["revision"] = json!(existing["revision"].as_i64().unwrap_or(0) + 1);

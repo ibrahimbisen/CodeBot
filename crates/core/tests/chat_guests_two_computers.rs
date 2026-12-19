@@ -800,7 +800,8 @@ async fn an_attacker_with_a_guest_login_reaches_nothing_outside_the_chat() {
     }
     assert!(tried > 1_000, "{tried} closed calls");
 
-    for target in ["/v1/channels/../agents", "/v1/channels/%2e%2e/team/members", "//v1/team/members", "/v1/team/members/", "/V1/team/members", "/v1/attachments/..%2f..%2fetc%2fpasswd", "/v1/attachments/%2e%2e", "/remote-screen", "/", "/v1/events"] {
+    assert_eq!(w.call(&ann, "GET", "/v1/channels/../agents", Value::Null).await, (200, json!([])), "the open list, which is empty for every guest");
+    for target in ["/v1/channels/../team/members", "/v1/channels/%2e%2e/team/members", "//v1/team/members", "/v1/team/members/", "/V1/team/members", "/v1/attachments/..%2f..%2fetc%2fpasswd", "/v1/attachments/%2e%2e", "/remote-screen", "/", "/v1/events"] {
         let (status, body) = w.call(&ann, "GET", target, Value::Null).await;
         assert!(status >= 400, "{target}: {status} {body}");
     }
@@ -1105,29 +1106,35 @@ async fn a_person_who_accepts_stays_in_the_chat() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_person_who_accepted_comes_in_when_the_agent_of_the_chat_stops() {
+async fn people_who_accept_while_an_agent_works_come_in_at_once_and_read_nothing_from_before() {
     let w = world().await;
     w.account.cards_on.store(true, Ordering::SeqCst);
     w.account.knows(ANN_ID, ANN);
     w.chat("trip", "Trip", json!([{ "agentId": "max" }]), json!([{ "memberId": w.ids["brother"] }])).await;
     w.ask_max("trip", "t1").await;
+    let before = w.local("agent:channels:read", json!({ "channelId": "trip" })).await.unwrap()["tasks"][0]["state"].clone();
     w.invite_person("trip", ANN_ID, false).await;
     let (_, id) = w.account.accept_card(ANN_ID).expect("the invitation is accepted");
-    w.listed("trip").await;
     w.host_event();
     tokio::time::sleep(SETTLE).await;
+    assert!(states(&w.listed("trip").await).is_empty(), "nobody waits");
     let ann = w.session("trip", &id);
-    let (status, refused) = w.call(&ann, "POST", "/v1/channels/guest-view", json!({})).await;
-    assert_eq!((status, refused["error"].as_str().or(refused["message"].as_str())), (404, Some("Channel not found.")), "{refused}");
-    assert_eq!(w.call(&ann, "GET", "/v1/channels", Value::Null).await.0, 404);
-    assert_eq!(states(&w.listed("trip").await), ["joined"], "the owner sees who waits");
+    let bob = w.join("trip", BOB, "Bob", false).await;
+    for guest in [&ann, &bob] {
+        assert_eq!(w.call(guest, "POST", "/v1/channels/guest-view", json!({})).await.0, 200);
+        let (status, page) = w.page(guest, "trip").await;
+        assert_eq!((status, texts(&page)), (200, vec![]), "{page}");
+        assert_eq!((&page["tasks"], &page["agentStates"][0]["state"], &page["agentStates"][0]["earlier"]), (&json!([]), &json!("working"), &json!(true)), "{page}");
+    }
+    assert_eq!(w.local("agent:channels:read", json!({ "channelId": "trip" })).await.unwrap()["tasks"][0]["state"].clone(), before, "the agent is not stopped");
+    let dan = w.join("trip", "dan@example.test", "Dan", true).await;
+    assert!(!texts(&w.page(&dan, "trip").await.1).is_empty(), "a person with the earlier messages reads them");
+    assert_eq!(w.send(&ann, "trip", "a1", "hello all", json!({})).await.0, 200);
+    for guest in [&ann, &bob] {
+        assert_eq!(texts(&w.page(guest, "trip").await.1), ["hello all"]);
+    }
     w.stop_max("trip").await;
-    w.host_event();
-    tokio::time::sleep(SETTLE).await;
-    assert!(states(&w.listed("trip").await).is_empty());
-    assert_eq!(w.call(&ann, "POST", "/v1/channels/guest-view", json!({})).await.0, 200);
-    let (status, page) = w.page(&ann, "trip").await;
-    assert_eq!((status, texts(&page)), (200, vec![]), "the person is in the chat and reads nothing from before");
+    assert!(w.page(&ann, "trip").await.1.get("agentStates").is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

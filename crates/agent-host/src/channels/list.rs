@@ -71,8 +71,9 @@ impl ChannelStore<'_> {
                 super::people::Access::Everyone => 0,
                 super::people::Access::Since(since) => since,
             };
+            let hidden = if since > 0 { self.earlier(channel["id"].as_str().unwrap_or_default(), since)?.ids() } else { Value::Null };
             let latest_text = if since > 0 {
-                self.get_row("chLatestFrom", vec![channel["id"].clone(), json!(since)])?
+                self.get_row("chLatestFrom", vec![channel["id"].clone(), json!(since), hidden.clone(), hidden.clone()])?
                 .and_then(|row| row["latest_json"].as_str().map(str::to_string))
             } else {
                 row["latest_json"].as_str().map(str::to_string)
@@ -101,7 +102,7 @@ impl ChannelStore<'_> {
                 json!(format!("{SETTING_LINK_ITEM_TYPE_PREFIX}%")),
             ];
             let unread = if since > 0 {
-                unread_args.push(json!(since));
+                unread_args.extend([json!(since), hidden.clone(), hidden]);
                 self.get_row("chUnreadCountFrom", unread_args)?
             } else {
                 self.get_row("chUnreadCount", unread_args)?

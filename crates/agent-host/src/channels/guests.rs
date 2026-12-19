@@ -440,7 +440,7 @@ pub(super) async fn invite(host: &Arc<AgentHost>, actor: &Value, channel_id: &st
             }
             make_private(host, actor, channel_id).await?;
             if !add_person(host, actor, channel_id, &member, show_earlier).await? {
-                return Err(AgentError::text("error.chat.agentsBusy"));
+                return Err(AgentError::text("error.chat.peopleStale"));
             }
             return Ok(Invited::Added(member));
         }
@@ -587,7 +587,6 @@ async fn add_person(host: &Arc<AgentHost>, actor: &Value, channel_id: &str, memb
             match people::set_people(&host, actor.clone(), &channel_id, revision, Value::Array(list), None).await {
                 Ok(_) => return Ok(true),
                 Err(error) if error.message == AgentError::text("error.chat.peopleStale").message => {}
-                Err(error) if error.message == AgentError::text("error.chat.agentsBusy").message => return Ok(false),
                 Err(error) => return Err(error),
             }
         }

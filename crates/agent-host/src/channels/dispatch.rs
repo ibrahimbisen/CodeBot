@@ -555,6 +555,21 @@ async fn pump(host: &Arc<AgentHost>, channel_id: &str) -> AgentResult<()> {
             }
             continue;
         }
+        match super::earlier::prepare_memory(host, &channel, &task, &owner).await {
+            Ok(true) => {}
+            Ok(false) => {
+                lock(&state(host).waiting_for_agents).insert(channel_id.to_string());
+                continue;
+            }
+            Err(error) => {
+                report(host, &error);
+                task["state"] = json!("failed");
+                task["error"] = json!("Could not queue this assignment. Resume to try again.");
+                channels.update(&channels.channel(channel_id)?, ChannelChange { tasks: vec![task], ..ChannelChange::default() }, None)?;
+                publish(host, channel_id)?;
+                continue;
+            }
+        }
         state(host).release_place(&text(&task, "id"));
         match assign(host, &dispatch, channel_id, &channel, &task, &owner).await? {
             Flow::Next => continue,

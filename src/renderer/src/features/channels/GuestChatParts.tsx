@@ -175,6 +175,11 @@ function GuestAgentStates(props: { channelId: string; hostName: string; states: 
           </p>
         )}
       </For>
+      <Show when={props.states.some((state) => state.earlier)}>
+        <p class="channel-wait-note" role="status">
+          {t("guest-chat.agent.earlier")}
+        </p>
+      </Show>
       <Show when={failures().length > 0}>
         <div class="channel-paused-tasks">
           <For each={failures()}>
@@ -275,7 +280,7 @@ export function guestChannelSource(
       guest.hostOffline()
         ? []
         : (guest.page()?.agentStates ?? [])
-            .filter((state) => state.state === "working")
+            .filter((state) => state.state === "working" && !state.earlier)
             .map((state) => ({ id: state.agentId, name: state.name })),
     group: base.group && {
       ...base.group,

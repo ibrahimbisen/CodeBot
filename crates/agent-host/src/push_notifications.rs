@@ -868,10 +868,12 @@ impl PushNotifications {
             let targets = match &channel {
                 Some(channel) => {
                     let id = channel.id.clone();
+                    let thread_id = content::request_thread(&event).map(str::to_string);
                     let people = host
                         .run(move |host| async move {
-                            let channel = crate::channels::store::store(&host).channel(&id).ok()?;
-                            crate::channels::people::is_people_chat(&channel).then(|| crate::channels::people::person_ids(&channel))
+                            let store = crate::channels::store::store(&host);
+                            let channel = store.channel(&id).ok()?;
+                            crate::channels::people::is_people_chat(&channel).then(|| store.thread_readers(&channel, &thread_id.unwrap_or_default()).unwrap_or_default())
                         })
                         .await
                         .ok()

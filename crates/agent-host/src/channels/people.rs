@@ -109,7 +109,7 @@ pub async fn hidden_from_local(host: &Arc<AgentHost>, thread_id: &str) -> bool {
         return false;
     }
     match crate::identity::local_person_ids(host).await {
-        Ok(ids) => access_any(&channel, &ids) == Access::Denied,
+        Ok(ids) => !store.thread_readers(&channel, thread_id).is_ok_and(|readers| readers.contains(&resolve(&channel, &ids))),
         Err(_) => true,
     }
 }
@@ -331,7 +331,7 @@ pub fn publish_message_push(host: &AgentHost, channel: &Value, actor: &Value, me
         "senderId": actor["id"],
         "senderName": actor["name"],
         "text": text,
-        "people": person_ids(channel),
+        "people": store(host).entry_readers(channel, message_id).unwrap_or_default(),
         "mentions": mentions,
     });
     host.services().agent_events().publish(CHAT_PUSH_EVENT, &json!([payload]));
@@ -420,17 +420,15 @@ pub async fn end_agent_memory(host: &Arc<AgentHost>, channel: &Value, next: &[Va
     let channels = store(host);
     let id = channel["id"].as_str().unwrap_or_default();
     let contexts = channels.contexts(id)?;
-    let open = channels.tasks(id)?.iter().any(|task| matches!(task["state"].as_str(), Some("queued" | "running" | "waiting")));
-    let mut busy = open;
+    let mut busy = channels.tasks(id)?.iter().any(|task| matches!(task["state"].as_str(), Some("queued" | "running" | "waiting")));
     for (agent_id, thread_id) in &contexts {
         busy = busy || super::history::channel_session_busy(host, agent_id, thread_id)?;
     }
     if busy {
-        return Err(AgentError::text("error.chat.agentsBusy"));
+        return Ok(());
     }
     for (agent_id, thread_id) in &contexts {
-        crate::lifecycle::removal::forget_execution_thread(host, thread_id).await?;
-        channels.clear_context_thread(agent_id, thread_id)?;
+        super::earlier::forget(host, id, agent_id, thread_id, floor).await?;
     }
     let summary = channels.summary(id)?;
     let next = super::store::ChannelSummaryText { version: summary.version + 1, through_sequence: floor, text: String::new() };
@@ -438,10 +436,13 @@ pub async fn end_agent_memory(host: &Arc<AgentHost>, channel: &Value, next: &[Va
 }
 
 pub fn may_read_thread(host: &AgentHost, thread_id: &str, member_id: &str) -> AgentResult<bool> {
-    match store(host).channel_for_thread(thread_id)? {
-        Some(channel_id) => may_read(host, &channel_id, member_id),
-        None => Ok(true),
+    let channels = store(host);
+    let Some(channel_id) = channels.channel_for_thread(thread_id)? else { return Ok(true) };
+    let channel = channels.channel(&channel_id)?;
+    if !is_people_chat(&channel) || is_internal_actor(member_id) {
+        return Ok(true);
     }
+    Ok(channels.thread_readers(&channel, thread_id)?.iter().any(|id| id == member_id))
 }
 
 pub fn hidden_files(host: &AgentHost, member_id: &str) -> AgentResult<Vec<String>> {
@@ -453,8 +454,9 @@ pub fn hidden_files(host: &AgentHost, member_id: &str) -> AgentResult<Vec<String
             continue;
         }
         let since = access(&channel, member_id).since();
+        let earlier = since.map(|since| channels.earlier(&id, since)).transpose()?;
         for entry in channels.messages(&id, None, None)? {
-            if since.is_some_and(|since| entry["sequence"].as_i64().unwrap_or(0) >= since) {
+            if earlier.as_ref().is_some_and(|earlier| earlier.shows(&entry)) {
                 continue;
             }
             let files = entry["message"]["attachments"].as_array();
@@ -492,7 +494,7 @@ pub fn event_people(host: &AgentHost, event: &Value) -> Option<Vec<String>> {
     let thread = thread_text_event_thread(event)?;
     let store = store(host);
     let channel = store.channel(&store.channel_for_thread(thread).ok().flatten()?).ok()?;
-    is_people_chat(&channel).then(|| person_ids(&channel))
+    is_people_chat(&channel).then(|| store.thread_readers(&channel, thread).unwrap_or_default())
 }
 
 /// The person at this app may see an event of a chat of `people`, as far as the app knows without an account lookup:

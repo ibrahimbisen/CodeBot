@@ -204,6 +204,7 @@ export interface ChannelAgentState {
   state: (typeof CHANNEL_AGENT_STATES)[number];
   reason?: string | null;
   retry?: boolean;
+  earlier?: boolean;
 }
 
 export type ChannelCommand =
@@ -537,7 +538,8 @@ function isChannelAgentState(value: unknown): value is ChannelAgentState {
     isBoundedString(value.name, INPUT_LIMITS.accountName) &&
     isOneOf(CHANNEL_AGENT_STATES, value.state) &&
     (value.reason === undefined || value.reason === null || isString(value.reason)) &&
-    (value.retry === undefined || typeof value.retry === "boolean")
+    (value.retry === undefined || typeof value.retry === "boolean") &&
+    (value.earlier === undefined || typeof value.earlier === "boolean")
   );
 }
 
