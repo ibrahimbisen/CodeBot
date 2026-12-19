@@ -387,7 +387,16 @@ const docks: Json[] = [
       { kind: "agent", agent, mood: "connecting", state: { kind: "limited", resetsAt: null }, temporary: false },
     ],
   },
-  { ...dock, display: { kind: "primary" } },
+  {
+    ...dock,
+    display: { kind: "primary" },
+    saved: [
+      { kind: "agent", id: "agent-1" },
+      { kind: "channel", id: "ch1" },
+    ],
+    ownSenderIds: ["member-1"],
+  },
+  { ...dock, saved: null },
   { ...dock, display: { kind: "all" } },
 ];
 const dockIds = { serverId: "local", agentId: "agent-1" };
@@ -399,6 +408,7 @@ const dockActions: Json[] = [
   { type: "open-chat", serverId: "local", seat: null },
   { type: "add", serverId: "local", seat: { kind: "channel", id: "ch1" } },
   { type: "remove", serverId: "local", seat: { kind: "agent", id: "agent-1" } },
+  { type: "set-seats", serverId: "local", seats: [{ kind: "agent", id: "agent-1" }] },
   { type: "move", serverId: "local", seat: { kind: "agent", id: "agent-1" }, before: { kind: "agent", id: "agent-2" } },
   { type: "move", serverId: "local", seat: { kind: "channel", id: "ch1" }, before: null },
   { type: "open-agent", ...dockIds, confirmModel: true },

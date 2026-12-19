@@ -600,6 +600,9 @@ fn dock_action_valid(value: &Value) -> bool {
         _ if !id("serverId") => false,
         "open-chat" => present_null("seat") || seat_ref(field("seat")),
         "add" | "remove" => seat_ref(field("seat")),
+        "set-seats" => field("seats")
+            .as_array()
+            .is_some_and(|seats| seats.len() <= super::checks::DOCK_SAVED_SEATS && seats.iter().all(seat_ref)),
         "move" => seat_ref(field("seat")) && (present_null("before") || seat_ref(field("before"))),
         "open-agent" => id("agentId") && flag("confirmModel"),
         "open-window" | "new-thread" | "usage-limit-wait" => id("agentId"),

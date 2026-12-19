@@ -19,6 +19,10 @@ export async function startOverlaySurface(surface: string, root: HTMLElement): P
   const { createMockCodeBot } = await import("../../../../../src/renderer/src/preview/mock-codebot");
   const api = createMockCodeBot().api;
   if (groups) useOverlayGroups(api, groups);
+  if (groups && surface === "agent-dock") {
+    Object.assign(api.agent, groups.agent);
+    Object.assign(api.servers, groups.servers);
+  }
   window.codebot = api;
   installPointerForward();
   const tauri = window.__TAURI__;

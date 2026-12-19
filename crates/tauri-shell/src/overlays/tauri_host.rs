@@ -449,6 +449,9 @@ impl Host for TauriHost<'_> {
             // The page keeps painting while the screen is locked or the window is covered, so that the screenshot
             // run can take snapshots of it.
             let _ = window.with_webview(|webview| super::macos::keep_painting(webview.inner()));
+            if spec.surface == Surface::Dock && !shown_in_test() {
+                crate::test_render::order_in(&window);
+            }
         }
         {
             let mut data = self.data.borrow_mut();
@@ -520,6 +523,11 @@ impl Host for TauriHost<'_> {
 
     fn show_inactive(&self, label: &str) {
         if !may_show() {
+            if label.starts_with(super::dock::LABEL_PREFIX)
+                && let Some(window) = self.window(label)
+            {
+                crate::test_render::order_in(&window);
+            }
             return;
         }
         let Some(window) = self.window(label) else { return };

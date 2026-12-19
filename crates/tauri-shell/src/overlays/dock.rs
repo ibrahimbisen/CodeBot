@@ -9,6 +9,7 @@ use super::contract::{
     DOCK_DISPLAY_LABEL_LIMIT, DOCK_DISPLAYS_LIMIT, DockAction, DockDisplayChoice, DockInteractive, DockPlacement,
     DragPhase, js_len,
 };
+use super::dock_seats::{self, SeatEdits};
 use super::geometry::{
     DOCK_SIZE_DEFAULT, Display, Edge, Extent, Rect, WindowKind, display_matching, dock_drag_offset, dock_window_bounds,
     dock_window_height, fitted_dock_bounds, primary, zoomed_rect,
@@ -19,6 +20,7 @@ pub const LABEL_PREFIX: &str = "dock-";
 pub const CHANNEL_PRESENTATION: &str = "agent-dock:presentation";
 pub const CHANNEL_ACTION: &str = "agent-dock:action";
 pub const CHANNEL_CLOSE_CHAT: &str = "agent-dock:close-chat";
+pub const CHANNEL_CHAT_CHANGED: &str = "agent-dock:chat-changed";
 pub const CHANNEL_MOVED: &str = "agent-dock:moved";
 const REOPEN_MAX: usize = 3;
 const REOPEN_WINDOW_MS: u64 = 60_000;
@@ -46,6 +48,8 @@ pub struct Dock {
     placement: Option<DockPlacement>,
     windows: Vec<DockWindow>,
     chat_owner: Option<String>,
+    open_chat: Option<Value>,
+    seat_edits: SeatEdits,
     offsets: HashMap<u64, f64>,
     drag: Option<(String, Drag)>,
     reopens: Vec<u64>,
@@ -66,6 +70,8 @@ impl Dock {
             placement: None,
             windows: Vec::new(),
             chat_owner: None,
+            open_chat: None,
+            seat_edits: SeatEdits::default(),
             offsets: HashMap::new(),
             drag: None,
             reopens: Vec::new(),
@@ -149,6 +155,7 @@ impl Dock {
             Some((value, placement)) => (Some(value), Some(placement)),
             None => (None, None),
         };
+        let value = value.map(|value| self.with_seat_edits(host, value));
         if self.presentation == value {
             return;
         }
@@ -181,6 +188,46 @@ impl Dock {
         };
         if moved {
             self.reconcile(host);
+        }
+    }
+
+    pub fn set_seat_edits(&mut self, edits: SeatEdits) {
+        self.seat_edits = edits;
+    }
+
+    fn with_seat_edits(&mut self, host: &dyn Host, presentation: Value) -> Value {
+        let server = presentation["serverId"].as_str().unwrap_or_default().to_owned();
+        let Some(seats) = self.seat_edits.get(&server).cloned() else { return presentation };
+        if presentation["saved"].as_array() == Some(&seats) {
+            self.seat_edits.settle(&server);
+            return presentation;
+        }
+        tell_seats(host, &server, &seats);
+        dock_seats::seated(&presentation, &seats)
+    }
+
+    pub fn edit_seats(&mut self, host: &dyn Host, action: &DockAction) -> Result<(), String> {
+        let presentation = self.presentation.as_ref().ok_or(dock_seats::TEXT_SERVER_CHANGED)?;
+        let server = presentation["serverId"].as_str().unwrap_or_default().to_owned();
+        let seats = dock_seats::edited(presentation, self.seat_edits.get(&server), action)?;
+        let next = dock_seats::seated(presentation, &seats);
+        self.seat_edits.set(&server, seats.clone());
+        self.presentation = Some(next);
+        self.live(host);
+        for entry in &self.windows {
+            host.send(&entry.label, CHANNEL_PRESENTATION, self.presentation());
+        }
+        tell_seats(host, &server, &seats);
+        Ok(())
+    }
+
+    pub fn open_chat(&self) -> Option<&Value> {
+        self.open_chat.as_ref().filter(|_| self.chat_owner.is_some())
+    }
+
+    pub fn chat_changed(&self, host: &dyn Host) {
+        if let Some(owner) = self.chat_owner.as_deref().filter(|owner| host.exists(owner)) {
+            host.send(owner, CHANNEL_CHAT_CHANGED, Value::Null);
         }
     }
 
@@ -428,6 +475,7 @@ impl Dock {
                 host.send(&previous, CHANNEL_CLOSE_CHAT, Value::Null);
             }
             self.chat_owner = if action.closes_chat() { None } else { Some(label.to_owned()) };
+            self.open_chat = if action.closes_chat() { None } else { Some(action.value.clone()) };
         }
         let main = host.ensure_main_window()?;
         if matches!(action.kind.as_str(), "open-agent" | "open-browser-takeover" | "open-channel" | "open-settings") {
@@ -610,6 +658,12 @@ impl Dock {
         for label in self.labels() {
             self.close_window(host, &label);
         }
+    }
+}
+
+fn tell_seats(host: &dyn Host, server: &str, seats: &[Value]) {
+    if let Some(main) = host.main_window() {
+        host.send(&main, CHANNEL_ACTION, json!({ "type": "set-seats", "serverId": server, "seats": seats }));
     }
 }
 

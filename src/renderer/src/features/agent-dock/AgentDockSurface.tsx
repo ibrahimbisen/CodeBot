@@ -6,6 +6,7 @@ import type {
   AgentDockApproval,
   AgentDockChannel,
   AgentDockExtent,
+  AgentDockMessage,
   AgentDockPresentation,
   AgentDockSeatRef as AgentDockSeatContract,
   AgentRuntimeApproval,
@@ -16,6 +17,7 @@ import {
   AgentDock,
   type AgentDockChatAnswers,
   type AgentDockChatModel,
+  type AgentDockNotice,
   type AgentDockSeat,
   type AgentDockSeatRef,
   type AgentDockShapeRect,
@@ -35,6 +37,7 @@ import {
   AgentDockEdgeStrip,
 } from "./AgentDockEdgeStrip";
 import { createAgentDockFiles } from "./agent-dock-files";
+import { createAgentDockOpenChat, dockMessages } from "./agent-dock-open-chat";
 import { agentDockPort } from "./agent-dock-port";
 import { createAgentDockVoice } from "./agent-dock-voice";
 
@@ -124,6 +127,15 @@ export function AgentDockSurface() {
   };
 
   const perform = (action: AgentDockAction) => agentDockPort().agentDock.performAction(action);
+  const openChat = createAgentDockOpenChat(presentation);
+  const [notice, setNotice] = createSignal<AgentDockNotice | null>(null);
+  const act = (action: AgentDockAction) =>
+    void perform(action).catch((error: unknown) =>
+      setNotice((shown) => ({
+        id: (shown?.id ?? 0) + 1,
+        text: errorMessage(error, t("agent.dock.actionFailed")),
+      })),
+    );
 
   const menuOpen = () => document.querySelector(".ui-action-menu") !== null;
   const inUse = () => pointerIn || near || chatOpen || dragging || shelfShown || menuOpen();
@@ -252,6 +264,7 @@ export function AgentDockSurface() {
   onSettled(() => {
     const unsubscribe = agentDockPort().agentDock.onPresentation(apply);
     const stopCloseChat = agentDockPort().agentDock.onCloseChat(() => setCloseRequest((value) => value + 1));
+    const stopChatChanged = agentDockPort().agentDock.onChatChanged(openChat.refresh);
     void agentDockPort()
       .agentDock.getPresentation()
       .then((value) => {
@@ -327,6 +340,7 @@ export function AgentDockSurface() {
     return () => {
       unsubscribe();
       stopCloseChat();
+      stopChatChanged();
       menus.disconnect();
       document.removeEventListener("mouseover", onPointer);
       document.removeEventListener("mousemove", onPointer);
@@ -364,19 +378,6 @@ export function AgentDockSurface() {
   const chats = createMemo(() => {
     const bySeat = new Map<string, AgentDockChatModel>();
     for (const chat of presentation()?.chats ?? []) {
-      const messages = chat.messages.map(
-        (message): AgentMessage => ({
-          id: message.id,
-          author: message.author,
-          ...(message.senderAgentId ? { senderAgentId: message.senderAgentId } : {}),
-          ...(message.senderMember ? { senderMember: message.senderMember } : {}),
-          kind: message.kind,
-          body: message.body,
-          time: "",
-          attachments: message.attachments,
-          ...(message.visual ? { itemType: chatVisualItemType() } : {}),
-        }),
-      );
       bySeat.set(agentDockSeatKey(chat.seat), {
         thread: chat.thread ?? null,
         threads: chat.threads
@@ -385,7 +386,7 @@ export function AgentDockSurface() {
               threads: chat.threads.threads.map((thread) => ({ ...thread, kind: "side" as const })),
             }
           : null,
-        messages,
+        messages: chat.messages.map(shownMessage),
         working: chat.working,
         wait: chat.wait,
         approval: chat.approval ? { approval: shownApproval(chat.approval), attempt: chat.approval.attempt } : null,
@@ -398,16 +399,27 @@ export function AgentDockSurface() {
   });
   const agents = createMemo(() => [...(presentation()?.agents ?? [])]);
   const results = createMemo(() => [...(presentation()?.results ?? [])]);
-  const chat = (seat: AgentDockSeatRef): AgentDockChatModel =>
-    chats().get(agentDockSeatKey(seat)) ?? {
-      messages: [],
-      working: false,
-      wait: null,
-      approval: null,
-      prompt: null,
-      takeover: null,
-      usageLimit: null,
+  const publishedMessages = (seat: AgentDockSeatRef) =>
+    presentation()?.chats.find((chat) => agentDockSeatKey(chat.seat) === agentDockSeatKey(seat))?.messages ?? [];
+  const openMessages = createMemo(() => {
+    const read = openChat.history();
+    const seat = openChat.seat();
+    if (!read || !seat) return null;
+    const { messages, behind } = dockMessages(publishedMessages(seat), read.messages);
+    return { messages: messages.map(shownMessage), working: behind ? read.working : null };
+  });
+  const chat = (seat: AgentDockSeatRef): AgentDockChatModel => {
+    const published = chats().get(agentDockSeatKey(seat));
+    const model = published ?? NO_CHAT;
+    if (!openChat.covers(seat)) return model;
+    const merged = openMessages();
+    return {
+      ...model,
+      ...(merged ? { messages: merged.messages, working: merged.working ?? model.working } : {}),
+      loading: merged === null && model.messages.length === 0 && openChat.problem() === null,
+      notice: openChat.problem(),
     };
+  };
   function agentsToConfirm(seat: AgentDockSeatRef, text: string): string[] {
     const value = presentation();
     if (!value) return [];
@@ -519,23 +531,26 @@ export function AgentDockSurface() {
             }}
             onOpenChange={(seat) => {
               chatOpen = seat !== null;
+              openChat.setSeat(seat);
               sync();
               void perform({ type: "open-chat", serverId: server, seat: seat && contractSeat(seat) }).catch(
                 () => undefined,
               );
             }}
-            onAdd={(seat) =>
-              void perform({ type: "add", serverId: server, seat: contractSeat(seat) }).catch(() => undefined)
-            }
-            onRemove={(seat) =>
-              void perform({ type: "remove", serverId: server, seat: contractSeat(seat) }).catch(() => undefined)
-            }
+            onAdd={(seat) => act({ type: "add", serverId: server, seat: contractSeat(seat) })}
+            onRemove={(seat) => act({ type: "remove", serverId: server, seat: contractSeat(seat) })}
+            notice={notice()}
+            onNoticeClose={() => setNotice(null)}
             onMove={async (seat, before) => {
-              await perform({
+              const move = perform({
                 type: "move",
                 serverId: server,
                 seat: contractSeat(seat),
                 before: before ? contractSeat(before) : null,
+              });
+              await move.catch((error: unknown) => {
+                setNotice({ id: (notice()?.id ?? 0) + 1, text: errorMessage(error, t("agent.dock.actionFailed")) });
+                throw error;
               });
             }}
             onSend={async (seat, text, attachmentDraftIds) => {
@@ -578,6 +593,7 @@ export function AgentDockSurface() {
                       },
                 );
                 failed = null;
+                openChat.refresh();
                 return { messageId: clientMessageId };
               } catch (error) {
                 failed = { seatKey, taskId, text, clientMessageId };
@@ -587,30 +603,24 @@ export function AgentDockSurface() {
               }
             }}
             onOpenInMain={(seat) =>
-              void perform(
+              act(
                 seat.kind === "channel"
                   ? { type: "open-channel", serverId: server, channelId: seat.id }
                   : { type: "open-agent", serverId: server, agentId: seat.id },
-              ).catch(() => undefined)
+              )
             }
-            onOpenWindow={(agentId) =>
-              void perform({ type: "open-window", serverId: server, agentId }).catch(() => undefined)
-            }
+            onOpenWindow={(agentId) => act({ type: "open-window", serverId: server, agentId })}
             onOpenThread={(seat, threadId) =>
-              void perform({ type: "open-thread", serverId: server, agentId: seat.id, threadId }).catch(() => undefined)
+              act({ type: "open-thread", serverId: server, agentId: seat.id, threadId })
             }
-            onNewThread={(seat) =>
-              void perform({ type: "new-thread", serverId: server, agentId: seat.id }).catch(() => undefined)
-            }
+            onNewThread={(seat) => act({ type: "new-thread", serverId: server, agentId: seat.id })}
             answers={answersFor(server)}
             files={files}
             agents={agents()}
-            onSelectAgent={(agentId) =>
-              void perform({ type: "open-agent", serverId: server, agentId }).catch(() => undefined)
-            }
-            onOpenLink={(url) => void perform({ type: "open-link", url }).catch(() => undefined)}
-            onOpenSettings={() => void perform({ type: "open-settings" }).catch(() => undefined)}
-            onHide={() => void perform({ type: "hide" }).catch(() => undefined)}
+            onSelectAgent={(agentId) => act({ type: "open-agent", serverId: server, agentId })}
+            onOpenLink={(url) => act({ type: "open-link", url })}
+            onOpenSettings={() => act({ type: "open-settings" })}
+            onHide={() => act({ type: "hide" })}
             results={results()}
             loadChatExtras={loadChatStyles}
             onShelfChange={(shown) => {
@@ -641,6 +651,30 @@ export function AgentDockSurface() {
 
 async function loadChatStyles(): Promise<void> {
   await import("./agent-dock-chat.css");
+}
+
+const NO_CHAT: AgentDockChatModel = {
+  messages: [],
+  working: false,
+  wait: null,
+  approval: null,
+  prompt: null,
+  takeover: null,
+  usageLimit: null,
+};
+
+function shownMessage(message: AgentDockMessage): AgentMessage {
+  return {
+    id: message.id,
+    author: message.author,
+    ...(message.senderAgentId ? { senderAgentId: message.senderAgentId } : {}),
+    ...(message.senderMember ? { senderMember: message.senderMember } : {}),
+    kind: message.kind,
+    body: message.body,
+    time: "",
+    attachments: message.attachments,
+    ...(message.visual ? { itemType: chatVisualItemType() } : {}),
+  };
 }
 
 function uiChannel(channel: AgentDockChannel): AgentDockUiChannel {

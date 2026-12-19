@@ -1569,6 +1569,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
       setExtent: async () => undefined,
       setXWayland: async () => undefined,
       onCloseChat: () => () => undefined,
+      onChatChanged: () => () => undefined,
       listDisplays: async () => [{ id: 1, label: "Built-in Retina Display", primary: true, internal: true }],
       drag: async () => undefined,
       onMoved: () => () => undefined,

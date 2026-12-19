@@ -38,6 +38,14 @@ pub fn render_mode_from(test_mode: bool, value: Option<&str>) -> bool {
     test_mode && shell::test_mode_from(value)
 }
 
+pub const HIDDEN_MAIN_ENV: &str = "CODEBOT_SHELL_TEST_HIDDEN_MAIN";
+
+pub fn stays_hidden(label: &str) -> bool {
+    label == shell::MAIN_LABEL
+        && shell::test_mode()
+        && shell::test_mode_from(std::env::var(HIDDEN_MAIN_ENV).ok().as_deref())
+}
+
 /// The builder options of an app window in the rendering test mode: no background throttling.
 pub fn builder_options(builder: WebviewWindowBuilder<'_, Wry, AppHandle>) -> WebviewWindowBuilder<'_, Wry, AppHandle> {
     if render_mode() { builder.background_throttling(BackgroundThrottlingPolicy::Disabled) } else { builder }
@@ -46,7 +54,7 @@ pub fn builder_options(builder: WebviewWindowBuilder<'_, Wry, AppHandle>) -> Web
 /// After `build`, in the rendering test mode: puts the window in the window list, invisible and click-through, and
 /// stops WebKit's occlusion check (see the module doc). Does nothing in the other modes.
 pub fn order_in(window: &WebviewWindow) {
-    if !render_mode() {
+    if !render_mode() || stays_hidden(window.label()) {
         return;
     }
     #[cfg(target_os = "macos")]
