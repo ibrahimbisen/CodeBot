@@ -85,6 +85,7 @@ import { browserIpcHandlers } from "./ipc/browser-handlers";
 import { channelFolderIpcHandlers } from "./ipc/channel-folder-handlers";
 import { channelMemoryIpcHandlers } from "./ipc/channel-memory-handlers";
 import { channelRoutineIpcHandlers } from "./ipc/channel-routine-handlers";
+import { chatInvitationIpcHandlers } from "./ipc/chat-invitation-handlers";
 import { claudeSettingsIpcHandlers } from "./ipc/claude-settings-handlers";
 import { cloudSyncIpcHandlers } from "./ipc/cloud-sync-handlers";
 import { computerUseIpcHandlers } from "./ipc/computer-use-handlers";
@@ -572,6 +573,7 @@ const {
   forwardAttachmentImportProgress,
   forwardInstanceTransferUploadProgress,
   forwardOwnerTransfersChanged,
+  forwardChatInvitationsChanged,
   forwardProjectEvent,
   forwardRemoteProjectEvent,
 } = createRendererForwarders({
@@ -941,6 +943,7 @@ function registerIpcHandlers({
       ...macAutomationIpcHandlers({ platform: process.platform }),
       ...terminalIpcHandlers(),
       ...memoryUsageIpcHandlers(),
+      ...chatInvitationIpcHandlers(),
       ...devServerIpcHandlers(),
       ...claudeSettingsIpcHandlers(),
       ...backgroundProcessIpcHandlers({
@@ -1746,6 +1749,7 @@ if (!hasSingleInstanceLock) {
       built.vault.onChanged(forwardVaultState);
       remoteServers.on("changed", forwardServers);
       remoteServers.on("directoryInvalidated", forwardOwnerTransfersChanged);
+      remoteServers.on("directoryInvalidated", forwardChatInvitationsChanged);
       remoteServers.on("agent", (serverId, event, bufferedLive) => {
         forwardAgentEvent(serverId, event, bufferedLive);
       });

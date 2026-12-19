@@ -8,8 +8,12 @@ import { requestSourceIp } from "./http/source-ip";
 import { createAccountLogger, type Logger, routeConsoleToLogger } from "./logging";
 import { checkSecretKey, SecretKeyMismatch } from "./login/key-check";
 import { MARKETPLACE_CATALOG_FOLDER, marketplaceBundleFolder, seedMarketplaceCatalog } from "./marketplace-seed";
+import { registerChatInvitationRoutes } from "./routes/chat-invitations";
 import { registerHealthRoutes } from "./routes/health";
+import { registerJoinPage } from "./routes/join";
 import { registerLoginRoutes } from "./routes/login";
+import { registerPeopleRoutes } from "./routes/people";
+import { registerPushDeviceRoutes } from "./routes/push-device";
 import { registerRemoteAccessRoutes } from "./routes/remote-access";
 import { BackgroundTasks } from "./runtime/background";
 import { FileBucket } from "./runtime/file-bucket";
@@ -25,6 +29,7 @@ const MIGRATION_CHAINS = [
 ];
 const DATABASE_FILE = "account.sqlite";
 const LOGIN_PRUNE_INTERVAL_MS = 10 * 60_000;
+const INVITATION_PRUNE_INTERVAL_MS = 60 * 60_000;
 const AUTH_EVENT_RETRY_INTERVAL_MS = 30_000;
 const MAXIMUM_REQUEST_BYTES = 8 * 1024 * 1024;
 const STOP_REQUEST_LIMIT_MS = 10_000;
@@ -96,6 +101,10 @@ export async function startAccountService(
   const router = new Router();
   registerHealthRoutes(router, services);
   registerLoginRoutes(router, services, services.login);
+  registerPeopleRoutes(router, services);
+  registerChatInvitationRoutes(router, services);
+  registerPushDeviceRoutes(router, services);
+  registerJoinPage(router);
   await registerRemoteAccessRoutes(router, services);
   scheduler.add({
     name: "login-prune",
@@ -103,6 +112,13 @@ export async function startAccountService(
     run: () => runApiEffect(services.login.prune()),
   });
 
+  scheduler.add({
+    name: "chat-invitation-prune",
+    intervalMs: INVITATION_PRUNE_INTERVAL_MS,
+    run: async () => {
+      await runApiEffect(services.invitations.prune());
+    },
+  });
   scheduler.add({
     name: "account-revalidate",
     intervalMs: config.login.revalidateSeconds * 1_000,

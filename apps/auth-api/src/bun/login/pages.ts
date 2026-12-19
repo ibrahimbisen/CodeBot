@@ -1,3 +1,4 @@
+import { en, translateFor } from "@codebot/i18n";
 import type { LoginScreen, OwnLoginProblem } from "./login-service";
 
 const TEXT = {
@@ -40,6 +41,8 @@ const TEXT = {
   toSignInLink: "Sign in",
 } as const;
 
+const GET_CODEBOT_URL = "https://github.com/ibrahimbisen/CodeBot/releases/latest";
+
 const OWN_PROBLEM_TEXT: Readonly<Record<OwnLoginProblem, string>> = {
   wrong_password: "The email address or the password is not correct.",
   email_invalid: "Enter a valid email address.",
@@ -76,6 +79,9 @@ input[type=email],input[type=password],input.field{box-sizing:border-box;width:1
 input[type=text]{box-sizing:border-box;width:100%;font:inherit;font-size:1.4rem;letter-spacing:.12em;text-transform:uppercase;padding:.55rem .7rem;border:1px solid GrayText;border-radius:.4rem;background:Field;color:FieldText}
 button{font:inherit;padding:.6rem 1.1rem;border-radius:.4rem;border:1px solid GrayText;background:ButtonFace;color:ButtonText;cursor:pointer}
 button.primary{background:#1f5fbf;border-color:#1f5fbf;color:#fff}
+[hidden]{display:none!important}
+bdi{font-weight:600;overflow-wrap:anywhere}
+a.button{display:inline-block;padding:.6rem 1.1rem;border-radius:.4rem;background:#1f5fbf;color:#fff;text-decoration:none}
 .actions{display:flex;gap:.6rem;margin-top:1.1rem}
 .error{border-left:.25rem solid #c0392b;padding:.5rem .75rem;margin-bottom:1rem}
 dl{margin:0 0 1rem;display:grid;grid-template-columns:auto 1fr;gap:.3rem 1rem}
@@ -245,5 +251,23 @@ ${nameField}<label for="email">${TEXT.emailLabel}</label>
 ${passwordAgain}<div class="actions"><button class="primary" type="submit">${create ? TEXT.createAction : TEXT.signInAction}</button></div>
 </form>
 ${switchLine}`,
+  );
+}
+
+export function joinPage(): string {
+  const translate = translateFor("en");
+  const title = escapeHtml(translate("chat-invitations.page.title"));
+  return page(
+    translate("chat-invitations.page.title"),
+    `<h1>${title}</h1>
+<p id="invites" data-text="${escapeHtml(en["chat-invitations.page.invites"])}" hidden></p>
+<div id="mac" hidden>
+<p><a class="button" id="open">${escapeHtml(translate("chat-invitations.page.open"))}</a></p>
+<p><a href="${GET_CODEBOT_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(translate("chat-invitations.page.get"))}</a></p>
+<p>${escapeHtml(translate("chat-invitations.page.comeBack"))}</p>
+</div>
+<p id="phone" hidden>${escapeHtml(translate("chat-invitations.page.phone"))}</p>
+<p id="dead" role="status" hidden>${escapeHtml(translate("chat-invitations.page.dead"))}</p>
+<script src="/join.js" type="module"></script>`,
   );
 }

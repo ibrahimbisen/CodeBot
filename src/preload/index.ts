@@ -1,3 +1,10 @@
+import {
+  decodeChannelInvitations,
+  decodeChatInvitationAccepted,
+  decodeChatInvitationBlocks,
+  decodeChatInvitationList,
+  decodePeopleDirectory,
+} from "@codebot/contracts/chat-invitations";
 import { ATTACHMENT_LIMITS, INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import {
   type AgentIpcRequest,
@@ -771,6 +778,7 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   channelTyping: decodeVoid,
   channelInvites: decodeChannelInvites,
   channelGuests: decodeChannelGuests,
+  channelInvitations: decodeChannelInvitations,
   serverGuests: decodeServerGuests,
   chatGuestView: decodeChatGuestView,
   clearChannelContext: decodeVoid,
@@ -1998,6 +2006,16 @@ const codebotApi: CodeBotDesktopApi = {
     reset: decodeVoid,
     data: decodeTerminalData,
     exit: decodeTerminalExit,
+  }),
+  chatInvitations: bridgeGroup(IPC_ENDPOINTS.chatInvitations, {
+    directory: decodePeopleDirectory,
+    list: decodeChatInvitationList,
+    seen: decodeVoid,
+    accept: decodeChatInvitationAccepted,
+    decline: decodeVoid,
+    blocks: decodeChatInvitationBlocks,
+    unblock: decodeVoid,
+    changed: decodeVoid,
   }),
   memoryUsage: bridgeGroup(IPC_ENDPOINTS.memoryUsage, {
     read: decodeMemoryUsage,

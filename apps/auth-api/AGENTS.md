@@ -11,6 +11,10 @@ The Bun entry (`src/bun/server.ts`) is the service that CodeBot runs; see `docs/
   accounts (email and password, `LoginService.ownSubmit`, page `/login`, test `test:account-own-login`). Every authenticated request passes
   `AccountGuard`. Tests: `test:account-login`, `test:account-user-disabled`, `test:account-remote-access`,
   `test:account-signal`. They use `scripts/oidc-mock-server.ts`; do not call a real provider.
+- People and chat invitations: `src/bun/people`, `src/bun/invitations`, page `/join`. Chat SQL in
+  `server/remote-control-plane.ts` runs only with the option `chatInvitations`, because the upstream Worker has no such
+  tables. An answer must never show if an email has an account. Tests: `test:account-chat-invitations`,
+  `test:account-join-page`, `test:account-push`.
 - CodeBot tables go in `migrations-codebot/`, never in `migrations/`.
 - Marketplace: read routes, downloads, install receipts and skill publishing (`MARKETPLACE_ROUTE_FILES`; auto-approved,
   Community, owner only; no agent publishing, no admin routes), bundles in

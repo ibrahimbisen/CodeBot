@@ -22,6 +22,7 @@ pub const SET_PEOPLE: &str = "agent:channels:set-people";
 pub const TYPING: &str = "agent:channels:typing";
 pub const INVITES: &str = "agent:channels:invites";
 pub const GUESTS: &str = "agent:channels:guests";
+pub const INVITATIONS: &str = "agent:channels:invitations";
 pub const SERVER_GUESTS: &str = "agent:channels:server-guests";
 pub const GUEST_VIEW: &str = "agent:channels:guest-view";
 
@@ -29,7 +30,7 @@ pub const DELETE: &str = "agent:channels:delete";
 pub const LIST: &str = "agent:channels:list";
 pub const COMMAND: &str = "agent:channels:command";
 
-pub const METHODS: &[&str] = &[READ, LIST, COMMAND, DELETE, DELETE_MESSAGE, SET_IMAGE, CLEAR_CONTEXT, DELETE_HISTORY, SET_PEOPLE, TYPING, INVITES, GUESTS, SERVER_GUESTS, GUEST_VIEW];
+pub const METHODS: &[&str] = &[READ, LIST, COMMAND, DELETE, DELETE_MESSAGE, SET_IMAGE, CLEAR_CONTEXT, DELETE_HISTORY, SET_PEOPLE, TYPING, INVITES, GUESTS, INVITATIONS, SERVER_GUESTS, GUEST_VIEW];
 
 /// `INPUT_LIMITS.identifier`.
 const IDENTIFIER_LIMIT: usize = 128;
@@ -174,6 +175,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             Ok(super::guests::server_guests(&host, &ids).await?)
         }
     });
+    registry.register(INVITATIONS, move |_| async move { Err(AgentError::text("error.chat.serverTooOld").into()) });
     registry.register(GUEST_VIEW, move |_| async move { Err(AgentError::text("error.chat.guestNotFound").into()) });
     let typing_host = Arc::clone(host);
     registry.register(TYPING, move |call| {

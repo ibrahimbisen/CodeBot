@@ -167,7 +167,7 @@ const JOINED_NOW_SQL = `EXISTS(
    WHERE host_id = ? AND user_id = ? AND status = 'active' AND membership_id = ? AND updated_at = ?
 )`;
 
-const INVITE_STILL_GRANTED_SQL = `(
+export const INVITE_STILL_GRANTED_SQL = `(
   EXISTS(
     SELECT 1 FROM remote_memberships
      WHERE host_id = remote_invites.host_id AND user_id = remote_invites.created_by_user_id
@@ -179,6 +179,48 @@ const INVITE_STILL_GRANTED_SQL = `(
        AND COALESCE(removed_at, updated_at) >= remote_invites.created_at
   )
 )`;
+
+const CHAT_INVITATION_OPEN_FOR_SQL = `NOT EXISTS(
+  SELECT 1 FROM chat_invitations
+   WHERE chat_invitations.invite_id = remote_invites.invite_id
+     AND (chat_invitations.cancelled_at IS NOT NULL OR chat_invitations.declined_at IS NOT NULL
+       OR chat_invitations.to_user_id <> ?)
+)`;
+
+export const CHAT_INVITATION_SHOWN_SQL = `EXISTS(
+  SELECT 1 FROM chat_invitations
+   WHERE chat_invitations.invite_id = remote_invites.invite_id AND chat_invitations.to_user_id = ?
+     AND chat_invitations.joined_at IS NULL AND chat_invitations.declined_at IS NULL
+     AND chat_invitations.cancelled_at IS NULL
+     AND (chat_invitations.by_email = 0 OR chat_invitations.claimed_at IS NOT NULL OR EXISTS(
+       SELECT 1 FROM account_confirmed_emails JOIN users ON users.id = account_confirmed_emails.user_id
+        WHERE users.id = chat_invitations.to_user_id AND users.email = account_confirmed_emails.email
+          AND users.email = chat_invitations.to_email
+     ))
+     AND EXISTS(
+       SELECT 1 FROM account_identities
+        WHERE account_identities.user_id = chat_invitations.from_user_id AND account_identities.status = 'active'
+     )
+     AND NOT EXISTS(
+       SELECT 1 FROM chat_invite_blocks
+        WHERE chat_invite_blocks.user_id = chat_invitations.to_user_id
+          AND chat_invite_blocks.blocked_user_id = chat_invitations.from_user_id
+     )
+)`;
+
+export interface ChatInvitationSettings {
+  directoryOwnerId: string | null;
+}
+
+export const CHAT_INVITATION_HIDDEN_SQL = "(by_email = 1 AND from_user_id IS NOT ?)";
+
+function inviteOpen(invite: RemoteInviteRow, now: number): boolean {
+  return !invite.revoked_at && invite.expires_at > now && (invite.max_uses === null || !invite.used_at);
+}
+
+function inviteInvalid(): RemoteControlPlaneError {
+  return new RemoteControlPlaneError(404, "invite_invalid", "The invitation is invalid or expired.");
+}
 
 function removedAtAfterChange(change: { revoke: boolean; leave: boolean; activating: boolean }) {
   if (!change.revoke) return change.activating ? "NULL" : "removed_at";
@@ -541,6 +583,7 @@ export class RemoteControlPlane {
 
   readonly #database: D1Database;
   readonly #signer: RemoteTicketSigner;
+  readonly #chatInvitations: ChatInvitationSettings | null;
 
   constructor(
     bindings: Pick<
@@ -567,12 +610,14 @@ export class RemoteControlPlane {
       fetch?: RemoteFetch;
       now?: () => number;
       schedule?: (delivery: Effect.Effect<void, RemoteFailure>) => void;
+      chatInvitations?: ChatInvitationSettings;
     } = {},
   ) {
     if (!bindings.REMOTE_TICKET_PRIVATE_JWK || !bindings.REMOTE_TICKET_PUBLIC_JWKS || !bindings.REMOTE_TICKET_KEY_ID) {
       throw new RemoteControlPlaneError(503, "remote_not_configured", "Remote ticket signing is not configured.");
     }
     this.#database = bindings.DB;
+    this.#chatInvitations = options.chatInvitations ?? null;
     this.#signer = sharedTicketSigner({
       privateJwk: bindings.REMOTE_TICKET_PRIVATE_JWK,
       publicJwks: bindings.REMOTE_TICKET_PUBLIC_JWKS,
@@ -1249,6 +1294,7 @@ export class RemoteControlPlane {
         permanent: invite.max_uses === null,
         devicePublicKey: invite.device_public_key,
         keyHandovers: yield* this.#keyHandovers(invite.host_id),
+        ...(yield* this.#chatPreview(invite.invite_id)),
       };
     },
     (operation) => operation.pipe(Effect.provide(this.#layer)),
@@ -1310,10 +1356,7 @@ export class RemoteControlPlane {
           .bind(tokenHash)
           .first<RemoteInviteRow>(),
       );
-      const permanent = invite?.max_uses === null;
-      if (!invite || invite.revoked_at || invite.expires_at <= now || (!permanent && invite.used_at)) {
-        return yield* new RemoteControlPlaneError(404, "invite_invalid", "The invitation is invalid or expired.");
-      }
+      if (!invite || !inviteOpen(invite, now)) return yield* inviteInvalid();
       if (invite.email && invite.email !== user.email.trim().toLowerCase()) {
         return yield* new RemoteControlPlaneError(
           403,
@@ -1321,135 +1364,46 @@ export class RemoteControlPlane {
           "The invitation is for another account.",
         );
       }
-      const existingMembership = yield* remoteCall(() =>
+      return yield* this.#acceptInvitation(user, invite, now, {
+        sql: this.#chatInvitations
+          ? `(${INVITE_STILL_GRANTED_SQL} AND ${CHAT_INVITATION_OPEN_FOR_SQL})`
+          : INVITE_STILL_GRANTED_SQL,
+        binds: this.#chatInvitations ? [user.id, user.id] : [user.id],
+      });
+    },
+    (operation) => operation.pipe(Effect.provide(this.#layer)),
+  ).bind(this);
+
+  readonly acceptChatInvitation = Effect.fn("RemoteControlPlane.acceptChatInvitation")(
+    function* (this: RemoteControlPlane, user: AuthUser, inviteId: string) {
+      const dependencies = yield* RemoteDependencies;
+      const now = dependencies.now();
+      const invite = yield* remoteCall(() =>
         dependencies.database
           .prepare(
-            "SELECT membership_id, role, status FROM remote_memberships WHERE host_id = ? AND user_id = ? LIMIT 1",
+            `SELECT i.invite_id, i.host_id, i.email, i.role, i.expires_at, i.used_at, i.revoked_at, i.max_uses,
+                i.use_count, c.joined_at
+         FROM chat_invitations c JOIN remote_invites i ON i.invite_id = c.invite_id
+         WHERE c.invite_id = ? AND c.to_user_id = ? LIMIT 1`,
           )
-          .bind(invite.host_id, user.id)
-          .first<Pick<RemoteMembershipRow, "membership_id" | "role" | "status">>(),
+          .bind(inviteId, user.id)
+          .first<RemoteInviteRow & { joined_at: number | null }>(),
       );
-      if (existingMembership?.role === "owner") {
-        return yield* new RemoteControlPlaneError(
-          409,
-          "owner_membership_protected",
-          "The owner cannot accept a member invitation.",
-        );
+      if (!invite) return yield* inviteInvalid();
+      if (invite.joined_at || invite.used_at) {
+        const member = yield* this.#activeMembership(invite.host_id, user.id);
+        if (!member) return yield* inviteInvalid();
+        return { hostId: invite.host_id, membershipId: member.membership_id, role: member.role };
       }
-      const granted = yield* remoteCall(() =>
-        dependencies.database
-          .prepare(`SELECT 1 AS granted FROM remote_invites WHERE invite_id = ? AND ${INVITE_STILL_GRANTED_SQL}`)
-          .bind(invite.invite_id, user.id)
-          .first<{ granted: number }>(),
+      if (!inviteOpen(invite, now)) return yield* inviteInvalid();
+      return yield* this.#acceptInvitation(user, invite, now, {
+        sql: `(${INVITE_STILL_GRANTED_SQL} AND ${CHAT_INVITATION_SHOWN_SQL})`,
+        binds: [user.id, user.id],
+      }).pipe(
+        Effect.mapError((error) =>
+          error instanceof RemoteControlPlaneError && error.code === "invite_already_used" ? inviteInvalid() : error,
+        ),
       );
-      if (!granted) {
-        return yield* new RemoteControlPlaneError(404, "invite_invalid", "The invitation is invalid or expired.");
-      }
-      if (existingMembership?.status === "active") {
-        return {
-          hostId: invite.host_id,
-          membershipId: existingMembership.membership_id,
-          role: existingMembership.role,
-        };
-      }
-      const memberSeat = yield* this.#memberSeat(invite.host_id, user.id);
-      yield* this.#requireMemberSeat(memberSeat);
-      const membershipId = crypto.randomUUID();
-      const seat = memberSeat.binds;
-      const joinedId = existingMembership?.membership_id ?? membershipId;
-      const joinedNow = [invite.host_id, user.id, joinedId, now] as const;
-      const accepted = yield* remoteCall(() =>
-        dependencies.database.batch([
-          dependencies.database
-            .prepare(
-              permanent
-                ? `INSERT INTO remote_memberships(
-                 membership_id, host_id, user_id, role, status, created_at, updated_at
-               ) SELECT ?, ?, ?, ?, 'active', ?, ?
-                 FROM remote_invites
-                WHERE invite_id = ? AND revoked_at IS NULL AND expires_at > ? AND ${memberSeat.sql}
-                  AND ${INVITE_STILL_GRANTED_SQL}
-               ON CONFLICT(host_id, user_id) DO UPDATE SET
-                 role = excluded.role, status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL
-                WHERE remote_memberships.status = 'revoked' AND remote_memberships.role <> 'owner'`
-                : `INSERT INTO remote_memberships(
-                 membership_id, host_id, user_id, role, status, created_at, updated_at
-               ) SELECT ?, ?, ?, ?, 'active', ?, ?
-                 FROM remote_invites
-                WHERE invite_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
-                  AND ${memberSeat.sql} AND ${INVITE_STILL_GRANTED_SQL}
-               ON CONFLICT(host_id, user_id) DO UPDATE SET
-                 role = excluded.role, status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL
-                WHERE remote_memberships.status = 'revoked' AND remote_memberships.role <> 'owner'`,
-            )
-            .bind(
-              membershipId,
-              invite.host_id,
-              user.id,
-              invite.role,
-              now,
-              now,
-              invite.invite_id,
-              now,
-              ...seat,
-              user.id,
-            ),
-          permanent
-            ? dependencies.database
-                .prepare(
-                  `UPDATE remote_invites SET use_count = use_count + 1
-                WHERE invite_id = ? AND revoked_at IS NULL AND expires_at > ? AND ${memberSeat.sql}
-                  AND ${INVITE_STILL_GRANTED_SQL} AND ${JOINED_NOW_SQL}`,
-                )
-                .bind(invite.invite_id, now, ...seat, user.id, ...joinedNow)
-            : dependencies.database
-                .prepare(
-                  `UPDATE remote_invites SET used_at = ?
-                WHERE invite_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
-                  AND ${memberSeat.sql} AND ${INVITE_STILL_GRANTED_SQL} AND ${JOINED_NOW_SQL}`,
-                )
-                .bind(now, invite.invite_id, now, ...seat, user.id, ...joinedNow),
-          dependencies.database
-            .prepare(
-              `UPDATE remote_sessions SET ended_at = ? WHERE host_id = ? AND user_id = ? AND ended_at IS NULL
-                AND ${JOINED_NOW_SQL}`,
-            )
-            .bind(now, invite.host_id, user.id, ...joinedNow),
-          this.#authEventStatement({ type: "account-servers-changed", userId: user.id }, now),
-        ]),
-      );
-      if ((accepted[0]?.meta.changes ?? 0) !== 1 || (accepted[1]?.meta.changes ?? 0) !== 1) {
-        const concurrent = yield* remoteCall(() =>
-          dependencies.database
-            .prepare(
-              "SELECT membership_id, role FROM remote_memberships WHERE host_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
-            )
-            .bind(invite.host_id, user.id)
-            .first<Pick<RemoteMembershipRow, "membership_id" | "role">>(),
-        );
-        if ((accepted[0]?.meta.changes ?? 0) === 0 && concurrent && concurrent.role !== "owner") {
-          return { hostId: invite.host_id, membershipId: concurrent.membership_id, role: concurrent.role };
-        }
-        yield* this.#requireMemberSeat(memberSeat);
-        return yield* new RemoteControlPlaneError(409, "invite_already_used", "The invitation was already used.");
-      }
-      const membership = yield* remoteCall(() =>
-        dependencies.database
-          .prepare(
-            "SELECT membership_id, role FROM remote_memberships WHERE host_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
-          )
-          .bind(invite.host_id, user.id)
-          .first<Pick<RemoteMembershipRow, "membership_id" | "role">>(),
-      );
-      if (!membership) {
-        return yield* new RemoteControlPlaneError(
-          500,
-          "membership_missing",
-          "The accepted membership could not be loaded.",
-        );
-      }
-      yield* this.#flushAuthEvents();
-      return { hostId: invite.host_id, membershipId: membership.membership_id, role: membership.role };
     },
     (operation) => operation.pipe(Effect.provide(this.#layer)),
   ).bind(this);
@@ -1527,16 +1481,39 @@ export class RemoteControlPlane {
           .bind(inviteId)
           .first<{ host_id: string }>(),
       );
-      if (!invite) return yield* new RemoteControlPlaneError(404, "invite_not_found", "The invitation does not exist.");
-      yield* this.#requireRole(invite.host_id, userId, ["owner", "admin"]);
+      const ownChatInvitation = yield* this.#madeChatInvitation(inviteId, userId);
+      if (!ownChatInvitation) {
+        if (!invite) {
+          return yield* new RemoteControlPlaneError(404, "invite_not_found", "The invitation does not exist.");
+        }
+        yield* this.#requireRole(invite.host_id, userId, ["owner", "admin"]);
+      }
+      const now = dependencies.now();
+      const open: SqlCondition = {
+        sql: `invite_id = ? AND joined_at IS NULL AND cancelled_at IS NULL
+          AND NOT EXISTS(SELECT 1 FROM remote_invites
+                          WHERE remote_invites.invite_id = chat_invitations.invite_id AND used_at IS NOT NULL)`,
+        binds: [inviteId],
+      };
       yield* remoteCall(() =>
-        dependencies.database
-          .prepare(
-            "UPDATE remote_invites SET revoked_at = ? WHERE invite_id = ? AND (used_at IS NULL OR max_uses IS NULL)",
-          )
-          .bind(dependencies.now(), inviteId)
-          .run(),
+        dependencies.database.batch([
+          dependencies.database
+            .prepare(
+              "UPDATE remote_invites SET revoked_at = ? WHERE invite_id = ? AND (used_at IS NULL OR max_uses IS NULL)",
+            )
+            .bind(now, inviteId),
+          ...(this.#chatInvitations
+            ? [
+                this.#chatEventStatement("to_user_id", now, open),
+                this.#chatEventStatement("from_user_id", now, open),
+                dependencies.database
+                  .prepare(`UPDATE chat_invitations SET cancelled_at = ? WHERE ${open.sql}`)
+                  .bind(now, ...open.binds),
+              ]
+            : []),
+        ]),
       );
+      if (this.#chatInvitations) yield* this.#flushAuthEvents();
     },
     (operation) => operation.pipe(Effect.provide(this.#layer)),
   ).bind(this);
@@ -2448,6 +2425,9 @@ export class RemoteControlPlane {
       const creditMoveId = `server-removed:${crypto.randomUUID()}`;
       yield* remoteCall(() =>
         dependencies.database.batch([
+          ...(this.#chatInvitations
+            ? this.#chatHostRemovedStatements(this.#chatInvitations, ownerUserId, hostId, now)
+            : []),
           dependencies.database
             .prepare(
               `INSERT INTO credit_ledger(
@@ -3284,6 +3264,276 @@ export class RemoteControlPlane {
     (operation) => operation.pipe(Effect.provide(this.#layer)),
   ).bind(this);
 
+  readonly #acceptInvitation = Effect.fn("RemoteControlPlane.acceptInvitation")(function* (
+    this: RemoteControlPlane,
+    user: AuthUser,
+    invite: RemoteInviteRow,
+    now: number,
+    granted: SqlCondition,
+  ): Effect.fn.Return<
+    { hostId: string; membershipId: string; role: RemoteMemberRole },
+    RemoteFailure,
+    RemoteDependencies
+  > {
+    const dependencies = yield* RemoteDependencies;
+    const permanent = invite.max_uses === null;
+    const existingMembership = yield* remoteCall(() =>
+      dependencies.database
+        .prepare("SELECT membership_id, role, status FROM remote_memberships WHERE host_id = ? AND user_id = ? LIMIT 1")
+        .bind(invite.host_id, user.id)
+        .first<Pick<RemoteMembershipRow, "membership_id" | "role" | "status">>(),
+    );
+    if (existingMembership?.role === "owner") {
+      return yield* new RemoteControlPlaneError(
+        409,
+        "owner_membership_protected",
+        "The owner cannot accept a member invitation.",
+      );
+    }
+    const stillGranted = yield* remoteCall(() =>
+      dependencies.database
+        .prepare(`SELECT 1 AS granted FROM remote_invites WHERE invite_id = ? AND ${granted.sql}`)
+        .bind(invite.invite_id, ...granted.binds)
+        .first<{ granted: number }>(),
+    );
+    if (!stillGranted) return yield* inviteInvalid();
+    if (existingMembership?.status === "active") {
+      yield* this.#chatInvitationJoined(invite.invite_id, user.id, now);
+      return {
+        hostId: invite.host_id,
+        membershipId: existingMembership.membership_id,
+        role: existingMembership.role,
+      };
+    }
+    const memberSeat = yield* this.#memberSeat(invite.host_id, user.id);
+    yield* this.#requireMemberSeat(memberSeat);
+    const membershipId = crypto.randomUUID();
+    const seat = memberSeat.binds;
+    const joinedId = existingMembership?.membership_id ?? membershipId;
+    const joinedNow = [invite.host_id, user.id, joinedId, now] as const;
+    const accepted = yield* remoteCall(() =>
+      dependencies.database.batch([
+        dependencies.database
+          .prepare(
+            permanent
+              ? `INSERT INTO remote_memberships(
+               membership_id, host_id, user_id, role, status, created_at, updated_at
+             ) SELECT ?, ?, ?, ?, 'active', ?, ?
+               FROM remote_invites
+              WHERE invite_id = ? AND revoked_at IS NULL AND expires_at > ? AND ${memberSeat.sql}
+                AND ${granted.sql}
+             ON CONFLICT(host_id, user_id) DO UPDATE SET
+               role = excluded.role, status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL
+              WHERE remote_memberships.status = 'revoked' AND remote_memberships.role <> 'owner'`
+              : `INSERT INTO remote_memberships(
+               membership_id, host_id, user_id, role, status, created_at, updated_at
+             ) SELECT ?, ?, ?, ?, 'active', ?, ?
+               FROM remote_invites
+              WHERE invite_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+                AND ${memberSeat.sql} AND ${granted.sql}
+             ON CONFLICT(host_id, user_id) DO UPDATE SET
+               role = excluded.role, status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL
+              WHERE remote_memberships.status = 'revoked' AND remote_memberships.role <> 'owner'`,
+          )
+          .bind(
+            membershipId,
+            invite.host_id,
+            user.id,
+            invite.role,
+            now,
+            now,
+            invite.invite_id,
+            now,
+            ...seat,
+            ...granted.binds,
+          ),
+        permanent
+          ? dependencies.database
+              .prepare(
+                `UPDATE remote_invites SET use_count = use_count + 1
+              WHERE invite_id = ? AND revoked_at IS NULL AND expires_at > ? AND ${memberSeat.sql}
+                AND ${granted.sql} AND ${JOINED_NOW_SQL}`,
+              )
+              .bind(invite.invite_id, now, ...seat, ...granted.binds, ...joinedNow)
+          : dependencies.database
+              .prepare(
+                `UPDATE remote_invites SET used_at = ?
+              WHERE invite_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+                AND ${memberSeat.sql} AND ${granted.sql} AND ${JOINED_NOW_SQL}`,
+              )
+              .bind(now, invite.invite_id, now, ...seat, ...granted.binds, ...joinedNow),
+        dependencies.database
+          .prepare(
+            `UPDATE remote_sessions SET ended_at = ? WHERE host_id = ? AND user_id = ? AND ended_at IS NULL
+              AND ${JOINED_NOW_SQL}`,
+          )
+          .bind(now, invite.host_id, user.id, ...joinedNow),
+        this.#authEventStatement({ type: "account-servers-changed", userId: user.id }, now),
+        ...(this.#chatInvitations
+          ? this.#chatJoinedStatements(invite.invite_id, user.id, now, { sql: JOINED_NOW_SQL, binds: [...joinedNow] })
+          : []),
+      ]),
+    );
+    if ((accepted[0]?.meta.changes ?? 0) !== 1 || (accepted[1]?.meta.changes ?? 0) !== 1) {
+      const concurrent = yield* remoteCall(() =>
+        dependencies.database
+          .prepare(
+            "SELECT membership_id, role FROM remote_memberships WHERE host_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+          )
+          .bind(invite.host_id, user.id)
+          .first<Pick<RemoteMembershipRow, "membership_id" | "role">>(),
+      );
+      if ((accepted[0]?.meta.changes ?? 0) === 0 && concurrent && concurrent.role !== "owner") {
+        yield* this.#chatInvitationJoined(invite.invite_id, user.id, now);
+        return { hostId: invite.host_id, membershipId: concurrent.membership_id, role: concurrent.role };
+      }
+      yield* this.#requireMemberSeat(memberSeat);
+      return yield* new RemoteControlPlaneError(409, "invite_already_used", "The invitation was already used.");
+    }
+    const membership = yield* remoteCall(() =>
+      dependencies.database
+        .prepare(
+          "SELECT membership_id, role FROM remote_memberships WHERE host_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+        )
+        .bind(invite.host_id, user.id)
+        .first<Pick<RemoteMembershipRow, "membership_id" | "role">>(),
+    );
+    if (!membership) {
+      return yield* new RemoteControlPlaneError(
+        500,
+        "membership_missing",
+        "The accepted membership could not be loaded.",
+      );
+    }
+    yield* this.#flushAuthEvents();
+    return { hostId: invite.host_id, membershipId: membership.membership_id, role: membership.role };
+  });
+
+  readonly #activeMembership = Effect.fn("RemoteControlPlane.activeMembership")(function* (
+    this: RemoteControlPlane,
+    hostId: string,
+    userId: string,
+  ): Effect.fn.Return<Pick<RemoteMembershipRow, "membership_id" | "role"> | null, RemoteFailure, RemoteDependencies> {
+    const dependencies = yield* RemoteDependencies;
+    return yield* remoteCall(() =>
+      dependencies.database
+        .prepare(
+          "SELECT membership_id, role FROM remote_memberships WHERE host_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+        )
+        .bind(hostId, userId)
+        .first<Pick<RemoteMembershipRow, "membership_id" | "role">>(),
+    );
+  });
+
+  readonly #madeChatInvitation = Effect.fn("RemoteControlPlane.madeChatInvitation")(function* (
+    this: RemoteControlPlane,
+    inviteId: string,
+    userId: string,
+  ): Effect.fn.Return<boolean, RemoteFailure, RemoteDependencies> {
+    if (!this.#chatInvitations) return false;
+    const dependencies = yield* RemoteDependencies;
+    const made = yield* remoteCall(() =>
+      dependencies.database
+        .prepare("SELECT 1 AS made FROM chat_invitations WHERE invite_id = ? AND from_user_id = ? LIMIT 1")
+        .bind(inviteId, userId)
+        .first<{ made: number }>(),
+    );
+    return made !== null;
+  });
+
+  readonly #chatPreview = Effect.fn("RemoteControlPlane.chatPreview")(function* (
+    this: RemoteControlPlane,
+    inviteId: string,
+  ): Effect.fn.Return<{ chatName?: string; fromName?: string }, RemoteFailure, RemoteDependencies> {
+    if (!this.#chatInvitations) return {};
+    const dependencies = yield* RemoteDependencies;
+    const chat = yield* remoteCall(() =>
+      dependencies.database
+        .prepare(
+          `SELECT c.chat_name, u.name FROM chat_invitations c JOIN users u ON u.id = c.from_user_id
+         WHERE c.invite_id = ? LIMIT 1`,
+        )
+        .bind(inviteId)
+        .first<{ chat_name: string; name: string | null }>(),
+    );
+    if (!chat) return {};
+    return { chatName: chat.chat_name, ...(chat.name ? { fromName: chat.name } : {}) };
+  });
+
+  readonly #chatInvitationJoined = Effect.fn("RemoteControlPlane.chatInvitationJoined")(function* (
+    this: RemoteControlPlane,
+    inviteId: string,
+    userId: string,
+    now: number,
+  ): Effect.fn.Return<void, RemoteFailure, RemoteDependencies> {
+    if (!this.#chatInvitations) return;
+    const dependencies = yield* RemoteDependencies;
+    const open: SqlCondition = {
+      sql: `EXISTS(SELECT 1 FROM chat_invitations
+             WHERE invite_id = ? AND joined_at IS NULL AND declined_at IS NULL AND cancelled_at IS NULL)`,
+      binds: [inviteId],
+    };
+    const [used] = yield* remoteCall(() =>
+      dependencies.database.batch([
+        dependencies.database
+          .prepare(
+            `UPDATE remote_invites SET used_at = ?
+              WHERE invite_id = ? AND used_at IS NULL AND revoked_at IS NULL AND ${open.sql}`,
+          )
+          .bind(now, inviteId, ...open.binds),
+        ...this.#chatJoinedStatements(inviteId, userId, now, open),
+      ]),
+    );
+    if ((used?.meta.changes ?? 0) === 1) yield* this.#flushAuthEvents();
+  });
+
+  #chatJoinedStatements(inviteId: string, userId: string, now: number, joined: SqlCondition): D1PreparedStatement[] {
+    return [
+      this.#chatEventStatement("from_user_id", now, {
+        sql: `invite_id = ? AND ${joined.sql}`,
+        binds: [inviteId, ...joined.binds],
+      }),
+      this.#database
+        .prepare(
+          `UPDATE chat_invitations SET joined_at = ?, to_user_id = COALESCE(to_user_id, ?)
+            WHERE invite_id = ? AND joined_at IS NULL AND ${joined.sql}`,
+        )
+        .bind(now, userId, inviteId, ...joined.binds),
+    ];
+  }
+
+  #chatHostRemovedStatements(
+    settings: ChatInvitationSettings,
+    ownerUserId: string,
+    hostId: string,
+    now: number,
+  ): D1PreparedStatement[] {
+    const open: SqlCondition = {
+      sql: `host_id = ? AND joined_at IS NULL AND cancelled_at IS NULL
+        AND (declined_at IS NULL OR ${CHAT_INVITATION_HIDDEN_SQL})
+        AND (expires_at > ? OR EXISTS(
+          SELECT 1 FROM remote_invites WHERE remote_invites.invite_id = chat_invitations.invite_id
+            AND remote_invites.revoked_at < chat_invitations.expires_at))
+        AND NOT EXISTS(SELECT 1 FROM remote_invites
+                        WHERE remote_invites.invite_id = chat_invitations.invite_id AND used_at IS NOT NULL)
+        AND EXISTS(SELECT 1 FROM remote_hosts
+                    WHERE remote_hosts.host_id = chat_invitations.host_id AND owner_user_id = ?)`,
+      binds: [hostId, settings.directoryOwnerId, now, ownerUserId],
+    };
+    return [
+      this.#chatEventStatement("to_user_id", now, open),
+      this.#database.prepare(`UPDATE chat_invitations SET cancelled_at = ? WHERE ${open.sql}`).bind(now, ...open.binds),
+    ];
+  }
+
+  #chatEventStatement(
+    column: "from_user_id" | "to_user_id",
+    now: number,
+    condition: SqlCondition,
+  ): D1PreparedStatement {
+    return chatInvitationEventStatement(this.#database, column, now, condition);
+  }
+
   readonly #requireRole = Effect.fn("RemoteControlPlane.requireRole")(function* (
     this: RemoteControlPlane,
     hostId: string,
@@ -3680,6 +3930,22 @@ export function authEventStatement(
        SELECT ?, ?, ?, 0, ?${condition ? ` WHERE ${condition.sql}` : ""}`,
     )
     .bind(crypto.randomUUID(), JSON.stringify(event), now, now, ...(condition?.binds ?? []));
+}
+
+export function chatInvitationEventStatement(
+  database: D1Database,
+  column: "from_user_id" | "to_user_id",
+  now: number,
+  condition: SqlCondition,
+): D1PreparedStatement {
+  return database
+    .prepare(
+      `INSERT INTO remote_auth_events(event_id, payload, created_at, attempts, next_attempt_at)
+       SELECT lower(hex(randomblob(16))), json_object('type', 'account-servers-changed', 'userId', user_id), ?, 0, ?
+         FROM (SELECT DISTINCT ${column} AS user_id FROM chat_invitations
+                WHERE ${column} IS NOT NULL AND ${condition.sql})`,
+    )
+    .bind(now, now, ...condition.binds);
 }
 
 function remoteSignalNotConfigured(): RemoteControlPlaneError {

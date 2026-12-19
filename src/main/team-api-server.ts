@@ -89,6 +89,7 @@ import { CHANNEL_FOLDERS_CAPABILITY } from "@codebot/contracts/team-protocol/cha
 import { CHAT_COLORS_CAPABILITY } from "@codebot/contracts/team-protocol/chat-colors-v1";
 import { CHAT_EMAIL_INVITES_CAPABILITY } from "@codebot/contracts/team-protocol/chat-email-invites-v1";
 import { CHAT_GUEST_VIEW_CAPABILITY, CHAT_GUESTS_CAPABILITY } from "@codebot/contracts/team-protocol/chat-guests-v1";
+import { CHAT_INVITATIONS_CAPABILITY } from "@codebot/contracts/team-protocol/chat-invitations-v1";
 import { CLAUDE_API_KEY_CAPABILITY } from "@codebot/contracts/team-protocol/claude-api-key-v1";
 import { CLAUDE_CHROME_CAPABILITY } from "@codebot/contracts/team-protocol/claude-chrome-v1";
 import { CLAUDE_COMPACT_WINDOW_CAPABILITY } from "@codebot/contracts/team-protocol/claude-compact-window-v1";
@@ -3209,7 +3210,8 @@ export class TeamApiServer {
           capability === GROUP_CHAT_CAPABILITY ||
           capability === CHAT_EMAIL_INVITES_CAPABILITY ||
           capability === CHAT_GUESTS_CAPABILITY ||
-          capability === CHAT_GUEST_VIEW_CAPABILITY
+          capability === CHAT_GUEST_VIEW_CAPABILITY ||
+          capability === CHAT_INVITATIONS_CAPABILITY
         )
           return false;
         if (capability === SLASH_COMMANDS_CAPABILITY) return this.#options.slashCommands !== undefined;
