@@ -4,7 +4,6 @@ import { useText } from "../../text";
 import { SidebarChannelRow } from "./SidebarChannelRow";
 import { SidebarChatOrderSubmenu } from "./SidebarChatOrderSubmenu";
 import { SidebarEmptyState } from "./SidebarEmptyState";
-import { SidebarGuestChatGroup } from "./SidebarGuestChatGroup";
 import { SidebarHiddenGroup } from "./SidebarHiddenGroup";
 import { SidebarInvitationCard } from "./SidebarInvitationCard";
 import { SidebarPinnedGroup } from "./SidebarPinnedGroup";
@@ -31,6 +30,7 @@ export function SidebarNav() {
     setListFilter,
     shownPeople,
     startCreateSection,
+    topChats,
     unreadChats,
     updateSidebarNativeDrag,
     userHiddenAgentList,
@@ -41,6 +41,7 @@ export function SidebarNav() {
     resolvedPinnedItems().length === 0 &&
     waitingChats().length === 0 &&
     unreadChats().length === 0 &&
+    topChats().length === 0 &&
     filteredChats().length === 0;
   return (
     <nav
@@ -86,8 +87,14 @@ export function SidebarNav() {
         <SidebarPinnedGroup />
         <SidebarWaitingGroup />
         <SidebarUnreadGroup />
+        <Show when={topChats().length > 0}>
+          <div class="sidebar-chat-group sidebar-top-chats">
+            <For each={topChats()}>
+              {(chat) => (chat.kind === "channel" ? <SidebarChannelRow channel={chat.channel} top /> : null)}
+            </For>
+          </div>
+        </Show>
         <SidebarSectionList />
-        <SidebarGuestChatGroup />
         <SidebarHiddenGroup />
         <Show when={props.showingArchivedChannels}>
           <section class="sidebar-chat-group sidebar-section" aria-label={t("sidebar.deletedChannels.title")}>

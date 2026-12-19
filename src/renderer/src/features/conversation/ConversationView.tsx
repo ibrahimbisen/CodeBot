@@ -92,6 +92,7 @@ export function ConversationView(props: ConversationProps) {
           element.addEventListener("drop", () => setTimeout(() => setDropActive(false)), { capture: true });
         }}
         aria-label={t("conversation.view.label")}
+        data-attachment-server={props.hostCalls ? props.server?.id : undefined}
         onKeyDown={handleChatSearchShortcut}
         class={[
           "conversation-panel",

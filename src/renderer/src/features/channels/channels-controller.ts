@@ -72,6 +72,8 @@ export interface ChannelsEnvironment {
   beforeOpen: () => void;
   canMarkRead: () => boolean;
   onList?: (channels: ChannelSummary[], scope: string) => void;
+  refreshOnFocus?: () => boolean;
+  guestChatId?: () => string | null;
 }
 
 export type ChannelsController = ReturnType<typeof createChannelsController>;
@@ -481,7 +483,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
   );
   onSettled(() => {
     const focus = () => {
-      void refresh();
+      if (env.refreshOnFocus?.() ?? true) void refresh();
     };
     window.addEventListener("focus", focus);
     return () => {
@@ -643,6 +645,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
   }
   return {
     state,
+    openChatId: () => env.guestChatId?.() ?? state.selectedId,
     port: env.port,
     hasUnread: () => state.channels.some((channel) => channel.unreadCount > 0),
     markAllRead,

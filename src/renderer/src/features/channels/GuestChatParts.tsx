@@ -1,6 +1,6 @@
-import type { ChatGuestView } from "@codebot/contracts/ipc";
+import type { ChannelPerson, ChatGuestView, TeamPerson } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
-import { Button, Dialog, IconButton, UsersRound, WifiOff, X } from "@codebot/ui";
+import { Button, CloudOff, Dialog, IconButton, UsersRound, X } from "@codebot/ui";
 import type { AgentProfile } from "@codebot/ui/data";
 import { ChannelAvatar } from "@codebot/ui/features/channels/ChannelAvatar";
 import { GroupPersonRow, GroupTypingLine } from "@codebot/ui/features/channels/GroupChatParts";
@@ -10,10 +10,6 @@ import type { ConversationChannelSource } from "../conversation/conversation-typ
 import { ChannelEmptyState } from "./ChannelConversationParts";
 import { useChannels } from "./channels-context";
 import type { GroupChatView } from "./group-chat-view";
-
-export function guestHostName(view: Pick<ChatGuestView, "hostName"> | null, fallback: string): string {
-  return view?.hostName.trim() ? view.hostName : fallback;
-}
 
 export function guestAgentProfile(agent: ChatGuestView["agents"][number]): AgentProfile {
   return {
@@ -67,9 +63,42 @@ function GuestPeopleDialog(props: { group: GroupChatView; onClose: () => void })
   );
 }
 
-function GuestChatHeader(props: { channelId: string; hostName: string; group: GroupChatView }) {
-  const channels = useChannels();
+const GUEST_HEADER_NAMES = 2;
+
+export function GuestOfflineNotice(props: { hostName: string }) {
   const { t } = useText();
+  return (
+    <div class="group-offline guest-chat-offline" role="status">
+      <CloudOff aria-hidden="true" />
+      <span>
+        {t("guest-chat.offline.title", { host: props.hostName })} {t("guest-chat.offline.bar")}
+      </span>
+    </div>
+  );
+}
+
+function GuestChatHeader(props: {
+  channelId: string;
+  hostName: string;
+  host: TeamPerson;
+  hostOffline: boolean;
+  faces: readonly ChannelPerson[];
+  group: GroupChatView;
+}) {
+  const channels = useChannels();
+  const { t, format } = useText();
+  const subtitle = () => {
+    const names = props.group
+      .others()
+      .filter((person) => person.memberId !== props.host.memberId)
+      .map((person) => person.name);
+    if (names.length === 0) return t("guest-chat.header.host", { host: props.hostName });
+    const first = names.slice(0, GUEST_HEADER_NAMES);
+    const rest = names.length - first.length;
+    const people =
+      rest > 0 ? t("guest-chat.header.more", { names: first.join(", "), count: rest }) : format.list(first);
+    return t("guest-chat.header.people", { host: props.hostName, people });
+  };
   const [peopleOpen, setPeopleOpen] = createSignal(false);
   const page = () => {
     const current = channels.state.page;
@@ -79,10 +108,11 @@ function GuestChatHeader(props: { channelId: string; hostName: string; group: Gr
     <Show when={page()}>
       {(current) => (
         <>
-          <div class="conversation-title channel-title no-drag">
+          <div class={["conversation-title channel-title no-drag", { "guest-chat-title-offline": props.hostOffline }]}>
             <ChannelAvatar
               members={[]}
-              people={current().channel.people}
+              people={props.faces}
+              host={props.host}
               profiles={channels.people()}
               agents={[]}
               icon={current().channel.icon}
@@ -92,7 +122,7 @@ function GuestChatHeader(props: { channelId: string; hostName: string; group: Gr
             />
             <span class="channel-header-copy">
               <h1>{current().channel.name}</h1>
-              <span class="channel-header-title">{t("guest-chat.hostChat", { host: props.hostName })}</span>
+              <span class="channel-header-title">{subtitle()}</span>
             </span>
           </div>
           <Button
@@ -114,24 +144,10 @@ function GuestChatHeader(props: { channelId: string; hostName: string; group: Gr
   );
 }
 
-function GuestAboveComposer(props: {
-  hostName: string;
-  hostOffline: boolean;
-  mayAskAgents: boolean;
-  group: GroupChatView;
-}) {
+function GuestAboveComposer(props: { mayAskAgents: boolean; group: GroupChatView }) {
   const { t } = useText();
   return (
     <>
-      <Show when={props.hostOffline}>
-        <div class="group-offline" role="status">
-          <WifiOff aria-hidden="true" />
-          <span>
-            <strong>{t("guest-chat.offline.title", { host: props.hostName })}</strong>
-            <span>{t("guest-chat.offline.body")}</span>
-          </span>
-        </div>
-      </Show>
       <GroupTypingLine names={props.group.typingNames()} />
       <Show when={props.mayAskAgents}>
         <div class="group-ask-agents">
@@ -159,6 +175,8 @@ export function guestChannelSource(
     view: () => ChatGuestView;
     group: GroupChatView;
     hostName: () => string;
+    host: () => TeamPerson;
+    faces: () => readonly ChannelPerson[];
     hostOffline: () => boolean;
   },
 ): ConversationChannelSource {
@@ -172,16 +190,18 @@ export function guestChannelSource(
       ...base.group,
       callsAgents: (text) => mayAsk() && base.group?.callsAgents(text) === true,
     },
-    HeaderTitle: () => <GuestChatHeader channelId={base.id} hostName={guest.hostName()} group={guest.group} />,
-    SettingsPane: () => null,
-    AboveComposer: () => (
-      <GuestAboveComposer
+    HeaderTitle: () => (
+      <GuestChatHeader
+        channelId={base.id}
         hostName={guest.hostName()}
+        host={guest.host()}
         hostOffline={guest.hostOffline()}
-        mayAskAgents={mayAsk()}
+        faces={guest.faces()}
         group={guest.group}
       />
     ),
+    SettingsPane: () => null,
+    AboveComposer: () => <GuestAboveComposer mayAskAgents={mayAsk()} group={guest.group} />,
     EmptyState: () => <ChannelEmptyState channelId={base.id} group={group} />,
   };
 }

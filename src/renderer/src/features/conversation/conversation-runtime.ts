@@ -133,6 +133,6 @@ export interface AgentNotificationLevelCalls {
   subscribe?(listener: (levels: AgentNotificationLevelsSnapshot) => void): () => void;
 }
 
-export function conversationRuntime(props: Pick<ConversationProps, "runtime">): ConversationRuntime {
-  return props.runtime ?? window.codebot;
+export function conversationRuntime(props: Pick<ConversationProps, "runtime" | "hostCalls">): ConversationRuntime {
+  return props.runtime ?? props.hostCalls ?? window.codebot;
 }

@@ -56,6 +56,7 @@ export function createSidebarScope(props: SidebarProps) {
     sectionWorkingCount,
     setListFilter,
     shownPeople,
+    topChats,
     unreadChats,
     userHiddenAgentList,
     userHiddenSince,
@@ -191,6 +192,7 @@ export function createSidebarScope(props: SidebarProps) {
     () => [
       resolvedPinnedItems(),
       waitingChats(),
+      topChats(),
       unreadChats(),
       filteredChats(),
       orderedPeople(),
@@ -284,6 +286,7 @@ export function createSidebarScope(props: SidebarProps) {
     startSectionDragging,
     stopSidebarDragging,
     toggleAgentThreads,
+    topChats,
     unreadChats,
     updateSectionEditorName,
     updateSidebarNativeDrag,
