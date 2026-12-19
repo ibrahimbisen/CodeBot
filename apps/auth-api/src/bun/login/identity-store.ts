@@ -2,6 +2,7 @@ import { isAvatarColor } from "@codebot/contracts/ipc";
 import { validateProfileName } from "@codebot/contracts/validation";
 import { Effect, Schema } from "effect";
 import type { AuthUser } from "../../server/types";
+import { allowNewAccount } from "../people/allow-new";
 import { accountAddress } from "./account-address";
 import type { ProviderIdentity } from "./provider";
 import type { SecretBox } from "./secret-box";
@@ -256,6 +257,7 @@ export class IdentityStore {
              ON CONFLICT DO NOTHING`,
           )
           .bind(input.passwordHash, now, now, userId),
+        allowNewAccount(this.#database, userId, now),
       ]),
     );
     const created =
@@ -347,6 +349,7 @@ export class IdentityStore {
              ON CONFLICT DO NOTHING`,
           )
           .bind(identity.issuer, identity.subject, identity.username, ciphertext, now, now, now, now, userId),
+        allowNewAccount(this.#database, userId, now),
       ]),
     );
     return createdUser?.meta.changes === 1 && createdIdentity?.meta.changes === 1 ? userId : null;

@@ -27,6 +27,7 @@ pub const GROUP: Group = Group {
         "people:directory",
         "people:access",
         "people:set-access",
+        "people:set-allow-new",
         "chat-invitations:list",
         "chat-invitations:seen",
         "chat-invitations:accept",
@@ -347,6 +348,11 @@ impl Inbox {
         (self.changed)();
         Ok(Value::Null)
     }
+
+    async fn set_allow_new(&self, allow_new: bool) -> Result<Value, RpcError> {
+        chat_invitations::set_allow_new(self.services.account().as_ref(), allow_new).await.map_err(rpc)?;
+        Ok(Value::Null)
+    }
 }
 
 pub fn inbox(context: &Context) -> Arc<Inbox> {
@@ -435,6 +441,14 @@ fn register(registry: &mut Registry, context: &Context) {
             let user_id = identifier(value.get("userId")).ok_or_else(|| invalid("Provide a valid person."))?;
             let state = value["access"].as_str().filter(|state| ACCESS_STATES.contains(state)).ok_or_else(|| invalid("Provide a valid state."))?;
             this.set_access(&user_id, state).await
+        }
+    });
+    let this = Arc::clone(&shared);
+    registry.register("people:set-allow-new", move |call| {
+        let this = Arc::clone(&this);
+        async move {
+            let allow_new = input(&call)["allowNew"].as_bool().ok_or_else(|| invalid("Provide a valid choice."))?;
+            this.set_allow_new(allow_new).await
         }
     });
     let this = Arc::clone(&shared);

@@ -10,6 +10,7 @@ import { Effect, Schema } from "effect";
 import { randomToken, sha256 } from "../../server/crypto";
 import { RemoteControlPlaneError } from "../../server/remote-control-plane";
 import type { AuthUser } from "../../server/types";
+import { setAllowNew } from "../people/allow-new";
 import { findVisiblePerson, readPeople, readPeopleAccess, seesAllAccounts, setPersonAccess } from "../people/directory";
 import { ChatInvitationStore } from "./store";
 
@@ -92,6 +93,12 @@ export class ChatInvitationService {
   peopleAccess(userId: string): Effect.Effect<PeopleAccess, ChatInvitationFailure> {
     return this.#requireOwner(userId).pipe(
       Effect.flatMap((ownerId) => storeCall(() => readPeopleAccess(this.#database, ownerId))),
+    );
+  }
+
+  setAllowNew(userId: string, allowNew: boolean): Effect.Effect<void, ChatInvitationFailure> {
+    return this.#requireOwner(userId).pipe(
+      Effect.flatMap(() => storeCall(() => setAllowNew(this.#database, allowNew, this.#now()))),
     );
   }
 

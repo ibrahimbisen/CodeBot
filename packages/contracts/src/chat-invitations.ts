@@ -58,6 +58,12 @@ export interface PeopleAccess {
   supported: boolean;
   people: PersonAccessEntry[];
   truncated: boolean;
+  /** True: a new account is allowed at once. Absent: the service is too old for this switch. */
+  allowNew?: boolean;
+}
+
+export interface AllowNewPeopleInput {
+  allowNew: boolean;
 }
 
 export interface PersonAccessInput {
@@ -228,7 +234,14 @@ export function decodePeopleAccess(value: unknown): PeopleAccess {
     supported: record.supported !== false,
     truncated: record.truncated === true,
     people: decodeItems(record.people, PEOPLE_DIRECTORY_LIMIT, decodePersonAccessEntry),
+    ...(isBoolean(record.allowNew) ? { allowNew: record.allowNew } : {}),
   };
+}
+
+export function parseAllowNewPeople(value: unknown): AllowNewPeopleInput {
+  const record = decodeRecord(value, "allow new people");
+  if (!isBoolean(record.allowNew)) throw new Error("Invalid choice for new people.");
+  return { allowNew: record.allowNew };
 }
 
 export function parsePersonAccess(value: unknown): PersonAccessInput {

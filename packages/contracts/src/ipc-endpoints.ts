@@ -4,6 +4,7 @@ import type { AppInterfaceSizePreference, SetAppInterfaceSizePreferenceInput } f
 import type { AppLanguagePreference, SetAppLanguagePreferenceInput } from "./app-language";
 import type { AppLogoColorPreference, SetAppLogoColorPreferenceInput } from "./app-logo-color";
 import type {
+  AllowNewPeopleInput,
   ChannelInvitations,
   ChannelInvitationsInput,
   ChatInvitationAccepted,
@@ -2470,6 +2471,7 @@ export const IPC_ENDPOINTS = {
     directory: request<undefined, PeopleDirectory>()("people:directory"),
     access: request<undefined, PeopleAccess>()("people:access"),
     setAccess: request<PersonAccessInput, void>()("people:set-access"),
+    setAllowNew: request<AllowNewPeopleInput, void>()("people:set-allow-new"),
     list: request<undefined, ChatInvitationList>()("chat-invitations:list"),
     seen: request<ChatInvitationSeenInput, void>()("chat-invitations:seen"),
     accept: request<ChatInvitationAcceptInput, ChatInvitationAccepted>()("chat-invitations:accept"),

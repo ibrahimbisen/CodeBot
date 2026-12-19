@@ -12,6 +12,10 @@ export interface PeopleAccessStore {
   saveFailed: () => boolean;
   waiting: () => number;
   set: (userId: string, access: PersonAccess) => Promise<void>;
+  /** `null`: the service is too old for this switch. */
+  allowNew: () => boolean | null;
+  savingAllowNew: () => boolean;
+  setAllowNew: (allowNew: boolean) => Promise<void>;
   reload: () => void;
 }
 
@@ -20,6 +24,8 @@ export function createPeopleAccessStore(open: () => boolean): PeopleAccessStore 
   const [status, setStatus] = createSignal<PeopleAccessStatus>("hidden");
   const [saving, setSaving] = createSignal<string | null>(null);
   const [saveFailed, setSaveFailed] = createSignal(false);
+  const [allowNew, setAllowNew] = createSignal<boolean | null>(null);
+  const [savingAllowNew, setSavingAllowNew] = createSignal(false);
   const [revision, setRevision] = createSignal(0);
   const wanted = createMemo(() => open());
   createEffect(
@@ -35,6 +41,7 @@ export function createPeopleAccessStore(open: () => boolean): PeopleAccessStore 
         .then((answer: PeopleAccess) => {
           if (!current) return;
           setPeople(answer.people);
+          setAllowNew(answer.allowNew ?? null);
           setStatus(answer.supported ? "ready" : "hidden");
         })
         .catch(() => {
@@ -51,6 +58,19 @@ export function createPeopleAccessStore(open: () => boolean): PeopleAccessStore 
     saving,
     saveFailed,
     waiting: () => people().filter((person) => person.access === "waiting").length,
+    allowNew,
+    savingAllowNew,
+    async setAllowNew(next) {
+      setSavingAllowNew(true);
+      setSaveFailed(false);
+      try {
+        await invitationsPort().setAllowNew({ allowNew: next });
+        setAllowNew(next);
+      } catch {
+        setSaveFailed(true);
+      }
+      setSavingAllowNew(false);
+    },
     reload: () => setRevision((value) => value + 1),
     async set(userId, access) {
       setSaving(userId);

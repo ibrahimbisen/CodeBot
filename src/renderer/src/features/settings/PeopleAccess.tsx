@@ -22,6 +22,13 @@ export function PeopleAccess(props: { store: PeopleAccessStore }) {
           get saving() {
             return props.store.saving();
           },
+          get allowNew() {
+            return props.store.allowNew();
+          },
+          get savingAllowNew() {
+            return props.store.savingAllowNew();
+          },
+          onAllowNew: (allowNew) => void props.store.setAllowNew(allowNew),
           onSet: (userId, access) => void props.store.set(userId, access),
           onRetry: () => props.store.reload(),
         }}

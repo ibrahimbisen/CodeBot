@@ -91,6 +91,11 @@ pub async fn set_person_access(account: &dyn CentralAuth, user_id: &str, state: 
     account.request_authorized(&path, AuthRequest::json("PUT", &json!({ "state": state })), None).await.map(|_| ())
 }
 
+pub async fn set_allow_new(account: &dyn CentralAuth, allow_new: bool) -> Result<(), ServiceError> {
+    let body = json!({ "allowNew": allow_new });
+    account.request_authorized("/v2/people/access", AuthRequest::json("PUT", &body), None).await.map(|_| ())
+}
+
 pub async fn create(account: &dyn CentralAuth, host_id: &str, invitation: &Value) -> Result<Value, ServiceError> {
     let path = format!("/v2/remote/hosts/{}/chat-invitations", segment(host_id)?);
     account.request_authorized(&path, AuthRequest::json("POST", invitation), None).await

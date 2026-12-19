@@ -6,6 +6,7 @@ import {
   type PersonAccess,
 } from "@codebot/contracts/chat-invitations";
 import { OWN_ACCOUNT_ISSUER } from "../login/identity-store";
+import { readAllowNew } from "./allow-new";
 
 export const CAN_SIGN_IN_SQL = `EXISTS(
   SELECT 1 FROM account_identities
@@ -149,6 +150,7 @@ export async function readPeopleAccess(database: D1Database, ownerId: string): P
     .all<AccessRow>();
   return {
     supported: true,
+    allowNew: await readAllowNew(database),
     truncated: results.length > PEOPLE_DIRECTORY_LIMIT,
     people: results.slice(0, PEOPLE_DIRECTORY_LIMIT).map((row) => ({
       userId: row.id,

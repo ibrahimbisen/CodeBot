@@ -100,6 +100,7 @@ export function createMockChatInvitations(): Pick<CodeBotDesktopApi, "chatInvita
   let invitations = previewInvitations(Date.now());
   let blocks: ChatInvitationBlock[] = [];
   let access = previewAccess(Date.now());
+  let allowNew = false;
   const listeners = new Set<() => void>();
   const changed = () => {
     for (const listener of listeners) listener();
@@ -107,10 +108,13 @@ export function createMockChatInvitations(): Pick<CodeBotDesktopApi, "chatInvita
   return {
     chatInvitations: {
       directory: async () => structuredClone(PREVIEW_DIRECTORY),
-      access: async () => ({ supported: true, truncated: false, people: structuredClone(access) }),
+      access: async () => ({ supported: true, truncated: false, people: structuredClone(access), allowNew }),
       setAccess: async ({ userId, access: state }) => {
         access = access.map((person) => (person.userId === userId ? { ...person, access: state } : person));
         changed();
+      },
+      setAllowNew: async (input) => {
+        ({ allowNew } = input);
       },
       list: async () => ({ supported: true, invitations: structuredClone(invitations) }),
       seen: async () => undefined,

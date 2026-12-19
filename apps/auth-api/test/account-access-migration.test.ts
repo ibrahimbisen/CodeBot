@@ -49,6 +49,17 @@ describe("account access migration", () => {
     expect(database.prepare("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 2 });
   });
 
+  it("starts with the switch for new accounts off, and keeps one row", () => {
+    const database = oldDatabase();
+    apply(database, "0004_account_access.sql");
+    database.exec("INSERT INTO account_access VALUES ('a', 'allowed', 1)");
+    apply(database, "0005_allow_new_accounts.sql");
+    expect(database.prepare("SELECT COUNT(*) AS n FROM account_directory_settings").get()).toEqual({ n: 0 });
+    expect(database.prepare("SELECT COUNT(*) AS n FROM account_access").get()).toEqual({ n: 1 });
+    expect(() => database.exec("INSERT INTO account_directory_settings VALUES (2, 1, 1)")).toThrow();
+    expect(() => database.exec("INSERT INTO account_directory_settings VALUES (1, 2, 1)")).toThrow();
+  });
+
   it("accepts only allowed and refused, and goes away with the account", () => {
     const database = oldDatabase();
     apply(database, "0004_account_access.sql");

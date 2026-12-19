@@ -7,6 +7,7 @@ import {
   decodePeopleAccess,
   decodePeopleDirectory,
   decodeSentChatInvitations,
+  parseAllowNewPeople,
   parseChannelInvitations,
   parseChatInvitationDecline,
   parseChatInvitationSeen,
@@ -321,6 +322,16 @@ describe("people access", () => {
       truncated: false,
       people: [],
     });
+  });
+
+  it("reads the switch for new people, and leaves it out for an old service", () => {
+    expect(decodePeopleAccess({ people: [], allowNew: true }).allowNew).toBe(true);
+    expect(decodePeopleAccess({ people: [], allowNew: false }).allowNew).toBe(false);
+    for (const answer of [{ people: [] }, { people: [], allowNew: 1 }]) {
+      expect("allowNew" in decodePeopleAccess(answer)).toBe(false);
+    }
+    expect(parseAllowNewPeople({ allowNew: true })).toEqual({ allowNew: true });
+    for (const bad of [{ allowNew: 1 }, {}, null]) expect(() => parseAllowNewPeople(bad)).toThrow();
   });
 
   it("accepts only the three states for a change", () => {

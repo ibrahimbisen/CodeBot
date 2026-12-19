@@ -1,5 +1,5 @@
 import { PERSON_ACCESS_STATES } from "@codebot/contracts/chat-invitations";
-import { isOneOf } from "@codebot/contracts/runtime-values";
+import { isBoolean, isOneOf } from "@codebot/contracts/runtime-values";
 import { Effect } from "effect";
 import { readJsonObject } from "../../server/json-body";
 import { json } from "../http/responses";
@@ -21,6 +21,18 @@ export function registerPeopleRoutes(router: Router, services: AccountServices):
     "/v2/people/access",
     signedIn(services, PEOPLE_READS, (user) =>
       services.invitations.peopleAccess(user.id).pipe(Effect.map((list) => json(list))),
+    ),
+  );
+
+  router.put(
+    "/v2/people/access",
+    signedIn(services, ACCESS_CHANGES, (user, { request }) =>
+      Effect.gen(function* () {
+        const { allowNew } = yield* readJsonObject(request);
+        if (!isBoolean(allowNew)) return invalidRequest();
+        yield* services.invitations.setAllowNew(user.id, allowNew);
+        return noContent();
+      }),
     ),
   );
 

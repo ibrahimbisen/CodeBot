@@ -773,6 +773,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "people:access", kind: Request, scope: None },
     Endpoint { channel: "people:directory", kind: Request, scope: None },
     Endpoint { channel: "people:set-access", kind: Request, scope: None },
+    Endpoint { channel: "people:set-allow-new", kind: Request, scope: None },
     Endpoint { channel: "plugins:open-listing", kind: Event, scope: None },
     Endpoint { channel: "plugins:take-pending-listing", kind: Request, scope: None },
     Endpoint { channel: "project-scripts:get", kind: Request, scope: None },

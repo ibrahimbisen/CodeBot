@@ -162,9 +162,12 @@ async fn the_owner_reads_and_changes_the_access_and_the_others_get_an_empty_list
     assert_eq!(inbox.set_access("bob", "allowed").await.unwrap(), Value::Null);
     assert!(account.calls.lock().unwrap().contains(&r#"PUT /v2/people/bob/access {"state":"allowed"}"#.to_string()), "{:?}", account.calls.lock().unwrap());
     assert_eq!(changes.load(Ordering::SeqCst), 1);
+    assert_eq!(inbox.set_allow_new(true).await.unwrap(), Value::Null);
+    assert!(account.calls.lock().unwrap().contains(&r#"PUT /v2/people/access {"allowNew":true}"#.to_string()), "{:?}", account.calls.lock().unwrap());
     account.forbidden.store(true, Ordering::SeqCst);
     assert_eq!(inbox.access().await.unwrap(), json!({ "supported": false, "people": [], "truncated": false }));
     assert!(inbox.set_access("bob", "allowed").await.is_err());
+    assert!(inbox.set_allow_new(true).await.is_err());
     account.forbidden.store(false, Ordering::SeqCst);
     account.old.store(true, Ordering::SeqCst);
     assert_eq!(inbox.access().await.unwrap()["supported"], false);

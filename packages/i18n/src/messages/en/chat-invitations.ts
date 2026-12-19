@@ -80,6 +80,9 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.access.title": "People on your CodeBot",
   "chat-invitations.access.description":
     "Allowed people see each other and can invite each other to chats. Everyone else sees nobody.",
+  "chat-invitations.access.allowNew": "Allow new people automatically",
+  "chat-invitations.access.allowNewDescription":
+    "Anyone who makes an account is allowed at once and sees the names and emails of allowed people.",
   "chat-invitations.access.waiting": "Waiting ({count})",
   "chat-invitations.access.allowed": "Allowed ({count})",
   "chat-invitations.access.refused": "Refused ({count})",

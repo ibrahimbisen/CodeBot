@@ -106,6 +106,7 @@ async function main(): Promise<void> {
     for (const [path, method, body] of [
       ["/v2/people", "GET"],
       ["/v2/people/access", "GET"],
+      ["/v2/people/access", "PUT", { allowNew: true }],
       [`/v2/people/${bob.id}/access`, "PUT", { state: "allowed" }],
     ] as const) {
       checks.add(
@@ -313,6 +314,57 @@ async function main(): Promise<void> {
       "owner: allows the person again",
       is(await allow(ada, bob, "allowed"), 204) && ids(await people(bob)).includes(cy.id),
     );
+  });
+
+  await checks.scenario("allow new people automatically", async () => {
+    const choose = (who: Person | null, allowNew: unknown) => as(who, "/v2/people/access", { allowNew }, "PUT");
+    const chosen = async () => {
+      const answer = await as(ada, "/v2/people/access");
+      return isDynamicRecord(answer.body) ? answer.body.allowNew : undefined;
+    };
+    const stateOf = async (who: Person) =>
+      list(await as(ada, "/v2/people/access")).find((entry) => entry.userId === who.id)?.access;
+    checks.add("switch: it is off at the start", (await chosen()) === false);
+    checks.add("switch: a stranger gets 401", is(await choose(null, true), 401));
+    checks.add("switch: a waiting person gets 403", is(await choose(eve, true), 403));
+    checks.add("switch: an allowed person gets 403", is(await choose(cy, true), 403));
+    checks.add("switch: a refused person gets 403", is(await choose(dee, true), 403));
+    for (const bad of [1, "true", null]) {
+      checks.add(`switch: the value ${JSON.stringify(bad)} is 400`, is(await choose(ada, bad), 400));
+    }
+    checks.add("switch: it is still off after the refused changes", (await chosen()) === false);
+    const before = await person(origin, "Fay");
+    checks.add("switch off: a new account waits and sees nobody", scope(await people(before)) === "none");
+    checks.add("switch: the owner turns it on", is(await choose(ada, true), 204) && (await chosen()) === true);
+    const gus = await person(origin, "Gus");
+    const seen = await people(gus);
+    checks.add(
+      "switch on: a new account is allowed at once and sees only allowed people and the owner",
+      scope(seen) === "all" && ids(seen).sort().join() === [ada.id, bob.id, cy.id].sort().join(),
+      seen.body,
+    );
+    checks.add("switch on: the others see the new account", ids(await people(cy)).includes(gus.id));
+    checks.add("switch on: the new account gets no right of the owner", is(await choose(gus, false), 403));
+    checks.add(
+      "switch on: accounts that exist keep their state",
+      (await stateOf(before)) === "waiting" && (await stateOf(eve)) === "waiting" && (await stateOf(dee)) === "refused",
+    );
+    checks.add(
+      "switch on: the owner can still take the permission back",
+      is(await allow(ada, gus, "waiting"), 204) && scope(await people(gus)) === "none",
+    );
+    await service.stop();
+    service = await start(ada.id, service);
+    const kept = await api(service.origin, "/v2/people/access", { token: ada.token });
+    checks.add("switch: a restart keeps it", isDynamicRecord(kept.body) && kept.body.allowNew === true);
+    const off = await api(service.origin, "/v2/people/access", {
+      token: ada.token,
+      body: { allowNew: false },
+      method: "PUT",
+    });
+    const hal = await person(service.origin, "Hal");
+    const halSees = await api(service.origin, "/v2/people", { token: hal.token });
+    checks.add("switch: off again, a new account waits", is(off, 204) && scope(halSees) === "none");
   });
 
   await checks.scenario("a restart keeps the answers", async () => {

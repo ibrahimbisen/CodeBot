@@ -2014,6 +2014,7 @@ const codebotApi: CodeBotDesktopApi = {
     directory: decodePeopleDirectory,
     access: decodePeopleAccess,
     setAccess: decodeVoid,
+    setAllowNew: decodeVoid,
     list: decodeChatInvitationList,
     seen: decodeVoid,
     accept: decodeChatInvitationAccepted,

@@ -76,6 +76,33 @@ describe("the people access store", () => {
     dispose();
   });
 
+  it("has no switch with an old service, and saves the switch with a new one", async () => {
+    const old = open({ access: async () => ({ supported: true, truncated: false, people: [] }) });
+    flush();
+    await settle();
+    expect(old.store.status()).toBe("ready");
+    expect(old.store.allowNew()).toBeNull();
+    old.dispose();
+
+    const setAllowNew = vi.fn(async () => undefined);
+    const { store, dispose } = open({
+      access: async () => ({ supported: true, truncated: false, people: [], allowNew: false }),
+      setAllowNew,
+    });
+    flush();
+    await settle();
+    expect(store.allowNew()).toBe(false);
+    await store.setAllowNew(true);
+    expect(setAllowNew).toHaveBeenCalledWith({ allowNew: true });
+    expect(store.allowNew()).toBe(true);
+    setAllowNew.mockRejectedValueOnce(new Error("offline"));
+    await store.setAllowNew(false);
+    expect(store.allowNew()).toBe(true);
+    expect(store.saveFailed()).toBe(true);
+    expect(store.savingAllowNew()).toBe(false);
+    dispose();
+  });
+
   it("shows a failure when the list does not load", async () => {
     const { store, dispose } = open({
       access: async () => {

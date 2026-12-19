@@ -2,6 +2,7 @@ import {
   EMPTY_PEOPLE_ACCESS,
   EMPTY_PEOPLE_DIRECTORY,
   emptyChatInvitationList,
+  parseAllowNewPeople,
   parseChatInvitationAccept,
   parseChatInvitationDecline,
   parseChatInvitationSeen,
@@ -17,6 +18,9 @@ export function chatInvitationIpcHandlers(): Pick<IpcGroupHandlers, "chatInvitat
       directory: handler(async () => ({ ...EMPTY_PEOPLE_DIRECTORY })),
       access: handler(async () => ({ ...EMPTY_PEOPLE_ACCESS })),
       setAccess: payloadHandler(parsePersonAccess, () =>
+        Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+      ),
+      setAllowNew: payloadHandler(parseAllowNewPeople, () =>
         Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
       ),
       list: handler(async () => emptyChatInvitationList()),

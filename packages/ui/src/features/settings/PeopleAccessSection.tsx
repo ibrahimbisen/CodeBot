@@ -8,6 +8,7 @@ import {
   ItemGroup,
   ItemTitle,
   SettingsSection,
+  SwitchField,
   Text,
 } from "@codebot/ui";
 import type { JSX } from "@solidjs/web";
@@ -31,6 +32,10 @@ export interface PeopleAccessModel {
   /** The ID of the person whose change is being saved. */
   saving: string | null;
   onSet: (userId: string, access: PersonAccess) => void;
+  /** `null`: the service is too old for this switch, so the window does not show it. */
+  allowNew: boolean | null;
+  savingAllowNew: boolean;
+  onAllowNew: (allowNew: boolean) => void;
   onRetry: () => void;
 }
 
@@ -112,6 +117,16 @@ export function PeopleAccessSection(props: { model: PeopleAccessModel }) {
         </Text>
       </Show>
       <Show when={!props.model.failed && !props.model.loading}>
+        <Show when={props.model.allowNew !== null}>
+          <SwitchField
+            data-settings-row="chat-invitations.access.allowNew"
+            checked={props.model.allowNew === true}
+            disabled={props.model.savingAllowNew}
+            onChange={props.model.onAllowNew}
+            label={t("chat-invitations.access.allowNew")}
+            description={t("chat-invitations.access.allowNewDescription")}
+          />
+        </Show>
         {group(
           "waiting",
           t("chat-invitations.access.waiting", { count: inState("waiting").length }),
