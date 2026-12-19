@@ -2209,7 +2209,7 @@
   "{provider} does not offer {model} now. Choose another model for this agent, then try again.",
   "{provider} does not read {folder}. Copy this folder to {target}.",
   "{provider} does not take launch arguments.",
-  "{provider} ended the turn with no answer. In the channel, click Continue to run the task again, or Reassign to give it to another member.",
+  "{provider} ended the turn with no answer. In the channel, click Try again to run the task again, or Reassign to give it to another member.",
   "{provider} ended the turn with no answer. Send the message again, or start a new chat.",
   "{provider} has no model available, and no other signed-in provider has one. Sign in to a provider, or change the default provider in Providers & permissions.",
   "{provider} has no model available, and no other signed-in provider has one. Sign in to a provider, or change the default provider in Server settings → Providers.",

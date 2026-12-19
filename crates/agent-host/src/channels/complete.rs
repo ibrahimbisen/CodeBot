@@ -24,6 +24,8 @@ pub fn complete(host: &Arc<AgentHost>, channel_id: &str, turn_id: &str, status: 
     if !active_assignment(&assignment) {
         return wake(host, None);
     }
+    let agent_id = assignment["agentId"].as_str().unwrap_or_default().to_string();
+    let written = super::capture::capture_turn(host, channel_id, &agent_id, turn_id)?;
     if !assignment["pendingRevision"].is_null() {
         assignment["pendingOutcome"] = json!(status);
         channels.update(&channels.channel(channel_id)?, ChannelChange { assignments: vec![assignment], ..ChannelChange::default() }, None)?;
@@ -38,7 +40,14 @@ pub fn complete(host: &Arc<AgentHost>, channel_id: &str, turn_id: &str, status: 
     let result_after_failure = status != "completed"
         && status != "interrupted"
         && channels.message(channel_id, &channel_result_id(&assignment))?.is_some();
-    let state = if status == "completed" || result_after_failure {
+    let silent = status == "completed"
+        && !new_children
+        && task["state"] == "running"
+        && task["revision"] == assignment["taskRevision"]
+        && !super::capture::gave_answer(host, &assignment, turn_id, &written)?;
+    let state = if silent {
+        "failed"
+    } else if status == "completed" || result_after_failure {
         "completed"
     } else if status == "interrupted" {
         "interrupted"
@@ -62,7 +71,8 @@ pub fn complete(host: &Arc<AgentHost>, channel_id: &str, turn_id: &str, status: 
             _ => "failed",
         };
         let error = match state {
-            "failed" => delivery_error.unwrap_or_else(|| json!("The agent could not complete this task.")),
+            "failed" if silent => json!(crate::texts::text("error.backend.channelNoAnswer")),
+            "failed" => delivery_error.unwrap_or_else(|| json!(crate::texts::text("error.backend.channelTaskFailed"))),
             "interrupted" => json!(crate::texts::text("error.backend.channelTaskStopped")),
             _ => delivery_error.unwrap_or_else(|| task["error"].clone()),
         };
@@ -94,5 +104,5 @@ pub fn complete(host: &Arc<AgentHost>, channel_id: &str, turn_id: &str, status: 
     channels.update(&channels.channel(channel_id)?, ChannelChange { assignments: vec![finished], tasks: updated, ..ChannelChange::default() }, None)?;
     host.channels().dispatch.resolve_assignment_terminal(assignment["id"].as_str().unwrap_or_default());
     publish(host, channel_id)?;
-    release_held_agents(host, &[assignment["agentId"].as_str().unwrap_or_default().to_string()])
+    release_held_agents(host, &[agent_id])
 }

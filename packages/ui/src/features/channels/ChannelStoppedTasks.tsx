@@ -5,7 +5,7 @@ import { For, Show } from "solid-js";
 import { useText } from "../../text";
 
 type StoppedTask = Pick<ChannelTask, "id" | "ownerAgentId" | "error"> &
-  Partial<Pick<ChannelTask, "instruction">> & {
+  Partial<Pick<ChannelTask, "instruction" | "state">> & {
     runAgentIds?: readonly string[];
   };
 
@@ -46,7 +46,7 @@ export function ChannelStoppedTasks(props: {
               <div class="channel-paused-task-actions">
                 <Show when={!task.ownerAgentId || props.members.some((member) => member.agentId === task.ownerAgentId)}>
                   <Button size="xs" onClick={() => void props.onResume(task.id, null)}>
-                    {t("common.continue")}
+                    {t(task.state === "failed" ? "common.tryAgain" : "common.continue")}
                   </Button>
                 </Show>
                 <DropdownMenu.Root placement="top-start">

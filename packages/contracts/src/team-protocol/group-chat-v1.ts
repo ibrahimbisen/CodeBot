@@ -1,4 +1,11 @@
-import { CHANNEL_MENTION_LIMIT, CHANNEL_PEOPLE_LIMIT, CHANNEL_TALK_MODES } from "../ipc-chat-channels";
+import {
+  CHANNEL_AGENT_STATE_LIMIT,
+  CHANNEL_AGENT_STATE_REASON_LIMIT,
+  CHANNEL_AGENT_STATES,
+  CHANNEL_MENTION_LIMIT,
+  CHANNEL_PEOPLE_LIMIT,
+  CHANNEL_TALK_MODES,
+} from "../ipc-chat-channels";
 import { isDynamicRecord, isString } from "../runtime-values";
 import {
   type AdminDecoder,
@@ -48,6 +55,13 @@ const mentions: AdminDecoder = (value) => {
   if (!Array.isArray(decoded) || new Set(decoded).size !== decoded.length) throw new Error("Duplicate mention.");
   return decoded;
 };
+const agentStates = list(
+  fields(
+    { taskId: identifier, agentId: identifier, name: string(200), state: oneOf(...CHANNEL_AGENT_STATES) },
+    { reason: nullable(string(CHANNEL_AGENT_STATE_REASON_LIMIT)), retry: boolean },
+  ),
+  CHANNEL_AGENT_STATE_LIMIT,
+);
 export const GROUP_CHAT_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   [
     GROUP_CHAT_ROUTES.setPeople,
@@ -127,7 +141,11 @@ export function withChannelGroupChat(path: string, projected: TeamProtocolV2Json
   if (route === CHANNEL_ROUTES.command) return withChannel(projected, source);
   if (route === CHANNEL_ROUTES.read) {
     if (!isDynamicRecord(projected) || !isDynamicRecord(source)) return projected;
-    return { ...projected, channel: withChannel(projected.channel ?? null, source.channel) };
+    return {
+      ...projected,
+      channel: withChannel(projected.channel ?? null, source.channel),
+      ...(source.agentStates === undefined ? {} : { agentStates: agentStates(source.agentStates) }),
+    };
   }
   if (route !== CHANNEL_ROUTES.list || !Array.isArray(projected) || !Array.isArray(source)) return projected;
   return projected.map((summary, index) => withChannel(summary, source[index]));

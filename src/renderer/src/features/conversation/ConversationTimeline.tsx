@@ -1442,7 +1442,8 @@ export function ConversationTimeline() {
                 };
                 const stepsInRow = () =>
                   author().kind === "agent" && !message()?.questionPrompt && (Boolean(channel) || !showAgentSteps());
-                const actionsBeside = () => stepsInRow() || author().kind === "you";
+                const actionsBeside = () =>
+                  stepsInRow() || author().kind === "you" || (Boolean(channel) && author().kind === "member");
                 const stepsDisclosure = () => (
                   <Show when={turnSteps.stepsAbove(message()?.id)}>
                     {(steps) => (

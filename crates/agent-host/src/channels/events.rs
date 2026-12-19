@@ -2,9 +2,10 @@
 //! the end of a turn of a channel thread completes its assignment (`complete`), a turn that is not a channel's wakes the
 //! pumps, and a changed queue wakes the channels that wait for an agent.
 //!
-//! Differences from TypeScript: the capture of conversation snapshots (`conversation`, `conversation-delta`,
-//! `turn-progress`), the acceptance of a started turn (`turn-started`: `#accepted`), the late provider turns and the
-//! channel summaries (`#summarizeAhead`) are other parts of the service and are not here yet: those events pass on.
+//! Differences from TypeScript: a message that still streams is not copied into the channel (only its finished text),
+//! and the channel summaries (`#summarizeAhead`) are not made.
+use super::agent_states::{answered, asked};
+use super::capture::{capture, capture_event, capture_late};
 use super::complete::complete;
 use super::dispatch::wake;
 use super::store::store;
@@ -20,6 +21,27 @@ pub fn install(host: &Arc<AgentHost>) {
 /// `event(event)`: whether the channels took the event as their own.
 pub fn event(host: &Arc<AgentHost>, event: &Value) -> bool {
     match event.get("type").and_then(Value::as_str) {
+        Some("approval" | "prompt" | "browser-takeover-requested") => {
+            let thread = ["/threadId", "/approval/threadId", "/request/threadId"].iter().find_map(|path| event.pointer(path)?.as_str());
+            if let Some(thread) = thread.map(str::to_string) {
+                spawn(host, move |host| asked(&host, &thread));
+            }
+            false
+        }
+        Some("conversation") => {
+            let thread = event["snapshot"]["threadId"].as_str().unwrap_or_default().to_string();
+            if host.channels().asking.has(&thread) {
+                spawn(host, move |host| answered(&host, &thread));
+            }
+            match capture_event(host, &event["snapshot"]) {
+                Ok(Some((channel_id, agent_id, turn_id, messages))) => {
+                    spawn(host, move |host| capture(&host, &channel_id, &agent_id, &turn_id, &messages));
+                }
+                Ok(None) => {}
+                Err(error) => report(host, &error.message),
+            }
+            false
+        }
         Some("turn-completed") => {
             let thread_id = event.get("threadId").and_then(Value::as_str).unwrap_or_default();
             let channel_id = match store(host).channel_for_thread(thread_id) {
@@ -33,9 +55,19 @@ pub fn event(host: &Arc<AgentHost>, event: &Value) -> bool {
                 spawn(host, move |host| wake(&host, None));
                 return false;
             };
+            let thread_id = thread_id.to_string();
             let turn_id = event.get("turnId").and_then(Value::as_str).unwrap_or_default().to_string();
             let status = event.get("status").and_then(Value::as_str).unwrap_or_default().to_string();
-            spawn(host, move |host| complete(&host, &channel_id, &turn_id, &status));
+            let agent_id = event.get("agentId").and_then(Value::as_str).unwrap_or_default().to_string();
+            let late = event.get("origin").and_then(Value::as_str) == Some("unknown") && status == "completed";
+            spawn(host, move |host| {
+                let known = store(&host).assignments(&channel_id)?.iter().any(|item| item["turnId"] == turn_id.as_str());
+                if late && !known {
+                    capture_late(&host, &channel_id, &agent_id, &turn_id)?;
+                }
+                complete(&host, &channel_id, &turn_id, &status)?;
+                answered(&host, &thread_id)
+            });
             true
         }
         Some("queue-changed") => {

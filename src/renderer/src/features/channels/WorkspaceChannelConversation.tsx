@@ -34,7 +34,7 @@ import { useWindowPage } from "../window/window-page-context";
 import { ChannelErrorNotice, ChannelRemovedNotice } from "./ChannelConversationParts";
 import { createChannelConversation } from "./channel-conversation";
 import { useChannels } from "./channels-context";
-import { GuestOfflineNotice, guestAgentProfile, guestChannelSource } from "./GuestChatParts";
+import { GuestOfflineNotice, guestAgentProfile, guestAgents, guestChannelSource } from "./GuestChatParts";
 import type { GuestChatScope } from "./guest-chats-context";
 
 export function WorkspaceChannelConversation(props: { account: () => CentralAuthUser }) {
@@ -130,14 +130,22 @@ export function DesktopChannelConversation(props: {
     prompts: guest ? () => [] : prompts,
     pausedAgentIds: userPausedAgentIds,
   });
-  const guestAgents = createMemo(() => guest?.view().agents.map(guestAgentProfile) ?? []);
-  const guestMentionAgents = () => [...(guest?.view().mayAskAgents ? guestAgents() : []), ...view.mentionAgents()];
+  const guestPage = () => {
+    const page = channels.state.page;
+    return page?.channel.id === props.channelId ? page : null;
+  };
+  const shownGuestAgents = createMemo(() => (guest ? guestAgents(guest.view(), guestPage()) : []));
+  const guestMentionAgents = () => [
+    ...(guest?.view().mayAskAgents ? guest.view().agents.map(guestAgentProfile) : []),
+    ...view.mentionAgents(),
+  ];
   const hostOffline = () =>
     guest?.scope.hostOffline() ?? (activeServer()?.state === "offline" || activeServer()?.state === "error");
   const channelSource = createMemo(() => {
     if (!guest) return view.source;
     return guestChannelSource(view.source, {
       view: guest.view,
+      page: guestPage,
       group: view.group,
       hostName: () => guest.scope.hostName() ?? t("guest-chat.hostFallback"),
       host: guest.scope.host,
@@ -188,7 +196,7 @@ export function DesktopChannelConversation(props: {
       )}
       agentStatus={shownAgentStatus()}
       agent={undefined}
-      agents={guest ? guestAgents() : agentList()}
+      agents={guest ? shownGuestAgents() : agentList()}
       mentionAgents={guest ? guestMentionAgents() : view.mentionAgents()}
       modelOptions={[]}
       messages={view.messages()}

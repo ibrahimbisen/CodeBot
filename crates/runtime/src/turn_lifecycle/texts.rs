@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ("error.agent.answerCutOff", "The agent stopped before it finished its answer, so the answer is not complete. Send the message again."),
     ("error.provider.acpNoAnswer", "{provider} ended the turn with no answer. Send the message again, or start a new chat."),
-    ("error.provider.channelNoAnswer", "{provider} ended the turn with no answer. In the channel, click Continue to run the task again, or Reassign to give it to another member."),
+    ("error.provider.channelNoAnswer", "{provider} ended the turn with no answer. In the channel, click Try again to run the task again, or Reassign to give it to another member."),
     ("error.provider.teammateResultsNoAnswer", "{provider} received the results from its teammates, then ended the turn with no answer. Ask the agent to continue."),
     ("error.provider.noAnswerAfterSteps", "{provider} did some steps, then ended the turn with no answer. Ask the agent what it did before you send the same request again."),
     ("error.agent.compactionConnectionLost", "The connection stopped while the agent compacted its context, so the task stopped. Check your internet connection, then send a message to continue."),

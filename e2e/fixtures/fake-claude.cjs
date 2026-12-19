@@ -340,8 +340,11 @@ function answerTurn(message) {
     .filter(Boolean)
     .slice(-4)
     .join(" ");
-  const reply = `E2E claude reply: ${withTool ? "tool done, " : ""}${words} [done s=${sessionId.slice(0, 8)} n=${turns}]`;
-  streamText(apiMessage([{ type: "text", text: reply }], "end_turn"), reply);
+  const silent = text.includes("[claude silent]");
+  const reply = silent
+    ? ""
+    : `E2E claude reply: ${withTool ? "tool done, " : ""}${words} [done s=${sessionId.slice(0, 8)} n=${turns}]`;
+  if (!silent) streamText(apiMessage([{ type: "text", text: reply }], "end_turn"), reply);
   write(
     frame({
       type: "result",

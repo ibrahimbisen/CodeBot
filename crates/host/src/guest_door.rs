@@ -420,6 +420,20 @@ impl GuestGate {
                 }
                 input["noAgents"] = json!(!may_ask);
             }
+            "resume" => {
+                if !may_ask {
+                    return Err(HttpError::new(403, text("error.chat.guestNoAgents")));
+                }
+                let page = self.chats.channels("read", json!({ "channelId": self.channel_id }), caller).await.map_err(http)?;
+                let own = page.get("agentStates").and_then(Value::as_array).into_iter().flatten().any(|state| {
+                    state["state"] == "failed" && state["taskId"] == field("taskId") && state["requestedBy"].as_str() == Some(caller.id.as_str())
+                });
+                if !own {
+                    return Err(HttpError::new(403, text("error.chat.guestClosed")));
+                }
+                input["taskId"] = field("taskId");
+                input["recipientAgentId"] = Value::Null;
+            }
             _ => return Err(HttpError::new(403, text("error.chat.guestClosed"))),
         }
         let changed = self.chats.channels("command", input, caller).await.map_err(http)?;
@@ -604,6 +618,9 @@ fn guest_message(item: &Value) -> Value {
     shown.insert("author".into(), Value::Object(copied(item.get("author").unwrap_or(&Value::Null), &["kind", "id", "name"])));
     let message = item.get("message").unwrap_or(&Value::Null);
     let mut body = copied(message, &["id", "author", "text", "createdAt", "status", "source", "senderAgentId", "replyToMessageId"]);
+    if let Some(event) = message.get("itemType").filter(|kind| kind.as_str().is_some_and(|kind| kind.starts_with("channel-routing-event:"))) {
+        body.insert("itemType".into(), event.clone());
+    }
     if let Some(sender) = message.get("senderMember").filter(|sender| sender.is_object()) {
         body.insert("senderMember".into(), Value::Object(copied(sender, &["id", "name"])));
     }
@@ -615,10 +632,34 @@ fn guest_message(item: &Value) -> Value {
     Value::Object(shown)
 }
 
+fn work_note(item: &Value) -> bool {
+    item.pointer("/message/itemType")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kind == "commentary" || kind.starts_with("mcp-sign-in:") || kind.starts_with("setting-link:"))
+}
+
+fn guest_agent_state(state: &Value, member_id: &str, may_ask: bool) -> Value {
+    let mut shown = copied(state, &["taskId", "agentId", "name", "state", "reason"]);
+    if may_ask && state["state"] == "failed" && state["requestedBy"].as_str() == Some(member_id) {
+        shown.insert("retry".into(), json!(true));
+    }
+    if let Some(name) = shown.get("name").and_then(Value::as_str).map(|name| js_slice(name, 200)) {
+        shown.insert("name".into(), json!(name));
+    }
+    if let Some(reason) = shown.get("reason").and_then(Value::as_str).map(|reason| js_slice(reason, 500)) {
+        shown.insert("reason".into(), json!(reason));
+    }
+    Value::Object(shown)
+}
+
 fn guest_page(page: &Value, member_id: &str, may_ask: bool) -> Value {
     let mut shown = copied(page, &["olderCursor", "throughSequence", "olderCount", "oldestAt"]);
     shown.insert("channel".into(), guest_channel(page.get("channel").unwrap_or(&Value::Null), member_id, may_ask));
-    let messages = page.get("messages").and_then(Value::as_array).into_iter().flatten().map(guest_message).collect();
+    let messages = page.get("messages").and_then(Value::as_array).into_iter().flatten().filter(|item| !work_note(item)).map(guest_message).collect();
+    let states: Vec<Value> = page.get("agentStates").and_then(Value::as_array).into_iter().flatten().take(200).map(|state| guest_agent_state(state, member_id, may_ask)).collect();
+    if !states.is_empty() {
+        shown.insert("agentStates".into(), Value::Array(states));
+    }
     shown.insert("messages".into(), Value::Array(messages));
     shown.insert("tasks".into(), json!([]));
     Value::Object(shown)
@@ -679,6 +720,22 @@ mod tests {
         for text in ["/Users/owner", "task-1", "turn-1", "plan", "uiBlock", "trace"] {
             assert!(!shown.contains(text), "{text}");
         }
+        let mut event = item.clone();
+        event["message"]["itemType"] = json!("channel-routing-event:assigned:max");
+        assert_eq!(guest_message(&event)["message"]["itemType"], "channel-routing-event:assigned:max");
+        let mut note = item.clone();
+        note["message"]["itemType"] = json!("commentary");
+        let page = json!({ "channel": channel, "messages": [item, event, note], "tasks": [{ "id": "task-1" }], "agentStates": [
+            { "taskId": "t", "agentId": "max", "name": "Max", "state": "failed", "reason": null, "requestedBy": "g" },
+            { "taskId": "u", "agentId": "max", "name": "Max", "state": "failed", "reason": null, "requestedBy": "o" },
+        ] });
+        let shown = guest_page(&page, "g", true);
+        assert_eq!((shown["messages"].as_array().unwrap().len(), &shown["tasks"]), (2, &json!([])));
+        assert_eq!(shown["agentStates"], json!([
+            { "taskId": "t", "agentId": "max", "name": "Max", "state": "failed", "reason": null, "retry": true },
+            { "taskId": "u", "agentId": "max", "name": "Max", "state": "failed", "reason": null },
+        ]));
+        assert!(guest_page(&page, "g", false)["agentStates"][0].get("retry").is_none());
     }
 
     #[test]

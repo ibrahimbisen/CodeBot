@@ -1229,7 +1229,41 @@ fn group_chat_channel(projected: &Value, source: &Value) -> Res {
 }
 
 pub fn with_channel_group_chat(path: &str, projected: &Value, source: &Value) -> Res {
-    with_channel_fields(&pathname(path), projected, source, false, &group_chat_channel)
+    let name = pathname(path);
+    let shown = with_channel_fields(&name, projected, source, false, &group_chat_channel)?;
+    match source.get("agentStates").filter(|_| name == CHANNEL_READ && shown.is_object()) {
+        Some(states) => Ok(with_key(&shown, "agentStates", group_chat_agent_states(states)?)),
+        None => Ok(shown),
+    }
+}
+
+const AGENT_STATE_LIMIT: usize = 200;
+const AGENT_STATE_REASON_LIMIT: usize = 500;
+
+fn group_chat_agent_states(value: &Value) -> Res {
+    let invalid = || err("Invalid chat agent states.");
+    let Some(states) = value.as_array().filter(|states| states.len() <= AGENT_STATE_LIMIT) else { return invalid() };
+    let mut out = Vec::new();
+    for state in states {
+        let name_ok = state.get("name").and_then(Value::as_str).is_some_and(|name| !name.is_empty() && utf16_len(name) <= 200);
+        let kind_ok = state.get("state").and_then(Value::as_str).is_some_and(|kind| matches!(kind, "working" | "approval" | "failed"));
+        let reason_ok = match state.get("reason") {
+            None | Some(Value::Null) => true,
+            Some(reason) => reason.as_str().is_some_and(|reason| utf16_len(reason) <= AGENT_STATE_REASON_LIMIT),
+        };
+        let retry_ok = state.get("retry").is_none_or(Value::is_boolean);
+        if !ident(state.get("taskId")) || !ident(state.get("agentId")) || !name_ok || !kind_ok || !reason_ok || !retry_ok {
+            return invalid();
+        }
+        let mut shown = Obj::new();
+        for key in ["taskId", "agentId", "name", "state", "reason", "retry"] {
+            if let Some(field) = state.get(key) {
+                shown.insert(key.to_string(), field.clone());
+            }
+        }
+        out.push(Value::Object(shown));
+    }
+    Ok(Value::Array(out))
 }
 
 pub fn with_channel_draft_group_chat(path: &str, projected: &Value, source: &Value) -> Res {
