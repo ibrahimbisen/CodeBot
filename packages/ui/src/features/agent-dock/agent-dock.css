@@ -95,6 +95,11 @@
   fill: var(--agent-dock-fill);
 }
 
+.agent-dock-panel-edge rect {
+  stroke: var(--agent-dock-fill);
+  stroke-width: 1px;
+}
+
 .agent-dock-panel-body {
   margin-left: 40px;
   margin-top: 40px;

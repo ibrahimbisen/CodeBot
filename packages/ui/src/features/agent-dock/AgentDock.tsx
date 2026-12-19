@@ -361,6 +361,7 @@ export function AgentDock(props: AgentDockProps) {
   let dockBody!: SVGPathElement;
   let dockEdge!: SVGPathElement;
   let panelEdge!: SVGRectElement;
+  let panelEdgeLayer!: SVGSVGElement;
   let panelBody!: HTMLDivElement;
   let neck!: SVGPathElement;
   let drop!: HTMLDivElement;
@@ -587,11 +588,15 @@ export function AgentDock(props: AgentDockProps) {
     panelBody.style.height = `${panelHeight}px`;
     panelBody.style.borderRadius = `${radius}px`;
     panelBody.style.opacity = px > 0.001 || py > 0.001 ? "1" : "0";
-    panelEdge.setAttribute("x", `${LIQUID_PAD + rightEdge - width}`);
-    panelEdge.setAttribute("y", `${LIQUID_PAD + top}`);
-    panelEdge.setAttribute("width", `${Math.max(0, width)}`);
-    panelEdge.setAttribute("height", `${Math.max(0, panelHeight)}`);
-    panelEdge.setAttribute("rx", `${radius}`);
+    // The 1 px stroke (see the CSS) makes WebKit repaint the soft edge pixels of the old rectangle too. The rectangle is
+    // 0.5 px smaller on each side, so it looks the same. Without it, a thin line stayed on the screen for each size.
+    panelEdge.setAttribute("x", `${LIQUID_PAD + rightEdge - width + 0.5}`);
+    panelEdge.setAttribute("y", `${LIQUID_PAD + top + 0.5}`);
+    panelEdge.setAttribute("width", `${Math.max(0, width - 1)}`);
+    panelEdge.setAttribute("height", `${Math.max(0, panelHeight - 1)}`);
+    panelEdge.setAttribute("rx", `${Math.max(0, radius - 0.5)}`);
+    // Closed: hide the whole layer. WebKit then paints all of its area again, so no old pixel stays in the window.
+    panelEdgeLayer.style.visibility = px > 0.001 || py > 0.001 ? "visible" : "hidden";
     panelEdge.style.opacity = `${Math.min(1, Math.max(0, (Math.min(px, py) - 0.5) / 0.3))}`;
 
     const reveal = Math.min(1, Math.max(0, (Math.min(px, py) - 0.86) / 0.14));
@@ -1337,6 +1342,14 @@ export function AgentDock(props: AgentDockProps) {
         </div>
         <svg class="agent-dock-edge" width={LIQUID_WIDTH} height={LIQUID_HEIGHT} aria-hidden="true">
           <path ref={(element) => (dockEdge = element)} />
+        </svg>
+        <svg
+          class="agent-dock-edge agent-dock-panel-edge"
+          width={LIQUID_WIDTH}
+          height={LIQUID_HEIGHT}
+          aria-hidden="true"
+          ref={(element) => (panelEdgeLayer = element)}
+        >
           <rect ref={(element) => (panelEdge = element)} />
         </svg>
 
