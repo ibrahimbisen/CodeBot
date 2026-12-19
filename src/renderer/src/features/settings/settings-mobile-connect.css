@@ -611,3 +611,18 @@
   color: var(--codebot-text-muted);
   font-size: var(--codebot-text-sm);
 }
+
+.settings-mobile-battery-hint {
+  display: grid;
+  gap: var(--codebot-space-2);
+  margin-bottom: var(--codebot-space-3);
+  padding: var(--codebot-space-4);
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-lg);
+  background: var(--codebot-bg-surface);
+}
+
+.settings-mobile-battery-hint-actions {
+  display: flex;
+  gap: var(--codebot-space-2);
+}

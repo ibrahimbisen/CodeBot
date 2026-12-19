@@ -1064,6 +1064,8 @@ function replaceSignal(state: PeerState): void {
   if (state.reconnectTimer !== null) clearTimeout(state.reconnectTimer);
   state.reconnectTimer = null;
   state.restartIceOnReady = true;
+  // A new network or a wake starts the retries from the short delay, not from the long delay of the old outage.
+  state.reconnectAttempt = 0;
   clearSignalLiveness(state);
   const socket = state.socket;
   state.socket = null;

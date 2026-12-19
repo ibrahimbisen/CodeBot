@@ -67,6 +67,16 @@ const SettingsMemoryTab = lazy(() =>
   import("./SettingsMemoryTab").then((module) => ({ default: module.SettingsMemoryTab })),
 );
 
+const BATTERY_HINT_KEY = "codebot.batteryHintDismissed";
+
+function readBatteryHintDismissed(): boolean {
+  try {
+    return localStorage.getItem(BATTERY_HINT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export interface SettingsModalProps {
   open: boolean;
   value: GeneralSettingsValue;
@@ -233,6 +243,27 @@ export function SettingsModal(props: SettingsModalProps) {
 
   function updateSettings(patch: Partial<GeneralSettingsValue>): void {
     props.onValueChange({ ...props.value, ...patch });
+  }
+
+  // The offer to stay awake on battery shows once on the phone page; "Not now" and "Keep awake on battery" end it.
+  const [batteryHintDismissed, setBatteryHintDismissed] = createSignal(readBatteryHintDismissed());
+  const batteryHint = () =>
+    props.value.keepAwakeOnBattery === false && !batteryHintDismissed()
+      ? {
+          onTurnOn: () => {
+            updateSettings({ keepAwake: true, keepAwakeOnBattery: true });
+            dismissBatteryHint();
+          },
+          onDismiss: dismissBatteryHint,
+        }
+      : undefined;
+  function dismissBatteryHint(): void {
+    setBatteryHintDismissed(true);
+    try {
+      localStorage.setItem(BATTERY_HINT_KEY, "1");
+    } catch {
+      // Storage is not available: the offer shows again at the next start.
+    }
   }
 
   return (
@@ -425,6 +456,7 @@ export function SettingsModal(props: SettingsModalProps) {
             canSetRoute={Boolean(props.onSetRemoteNetworkRoute)}
             installRequest={props.open ? props.mobileInstallRequest : null}
             onInstallRequestHandled={props.onMobileInstallRequestHandled}
+            batteryHint={batteryHint()}
           />
         </Tabs.Content>
 

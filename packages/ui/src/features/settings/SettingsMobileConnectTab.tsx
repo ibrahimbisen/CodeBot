@@ -40,6 +40,8 @@ interface SettingsMobileConnectTabProps {
   canSetRoute: boolean;
   installRequest?: MobileInstallRequest | null | undefined;
   onInstallRequestHandled?: (() => void) | undefined;
+  /** Set while the offer to stay awake on battery shows: a phone is signed in, and the computer sleeps on battery. */
+  batteryHint?: { onTurnOn: () => void; onDismiss: () => void } | undefined;
 }
 
 const IOS_PLATFORM_LABEL = "iOS";
@@ -93,6 +95,24 @@ export function SettingsMobileConnectTab(props: SettingsMobileConnectTabProps) {
           <Text class="settings-modal-error" variant="caption" role="alert">
             {error()}
           </Text>
+        )}
+      </Show>
+      <Show when={devices().length > 0 ? props.batteryHint : undefined}>
+        {(hint) => (
+          <div class="settings-mobile-battery-hint" role="note">
+            <Text variant="body">{t("settings.mobileConnect.battery.title")}</Text>
+            <Text variant="caption" tone="muted">
+              {t("settings.mobileConnect.battery.description")}
+            </Text>
+            <div class="settings-mobile-battery-hint-actions">
+              <Button type="button" size="xs" variant="outline" onClick={() => hint().onTurnOn()}>
+                {t("settings.mobileConnect.battery.turnOn")}
+              </Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => hint().onDismiss()}>
+                {t("settings.mobileConnect.battery.dismiss")}
+              </Button>
+            </div>
+          </div>
         )}
       </Show>
       <div class="settings-mobile-phones" data-settings-row="settings.mobileConnect.phones.title">
