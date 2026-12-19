@@ -86,6 +86,7 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     descriptionKey: "settings.tab.appearance.description",
     icon: Palette,
     rows: [
+      { titleKey: "sidebar.rowSize.title", descriptionKey: "settings.agentRowSize.description" },
       { titleKey: "settings.appearance.theme.title", descriptionKey: "settings.appearance.theme.description" },
       {
         titleKey: "settings.appearance.transparentWindow.title",
@@ -98,7 +99,6 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
       { titleKey: "settings.chatBackground.title", descriptionKey: "settings.chatBackground.description" },
       { titleKey: "settings.chatBackdrop.title", descriptionKey: "settings.chatBackdrop.description" },
       { titleKey: "settings.interfaceSize.title", descriptionKey: "settings.interfaceSize.description" },
-      { titleKey: "sidebar.rowSize.title", descriptionKey: "settings.agentRowSize.description" },
       { titleKey: "settings.interfaceFont.title", descriptionKey: "settings.interfaceFont.description" },
       { titleKey: "settings.codeFont.title", descriptionKey: "settings.codeFont.description" },
       { titleKey: "settings.backgroundBlur.title", descriptionKey: "settings.backgroundBlur.description" },

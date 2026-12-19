@@ -112,7 +112,9 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
           <span class="agent-row-heading">
             <span class="agent-row-title">
               <span class="agent-row-name">
-                <strong dir="auto">{rowProps.agent.name}</strong>
+                <strong dir="auto" title={rowProps.agent.name}>
+                  {rowProps.agent.name}
+                </strong>
                 <Show when={archivedPeek()}>
                   <span class="agent-row-access" title={t("sidebar.archived.badge")}>
                     <Archive aria-hidden="true" />

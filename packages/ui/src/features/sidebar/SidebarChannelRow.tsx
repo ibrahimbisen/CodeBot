@@ -107,7 +107,9 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
         <span class="agent-row-copy">
           <span class="agent-row-heading">
             <span class={["agent-row-title", { "sidebar-guest-chat-title": guest() !== undefined }]}>
-              <strong dir="auto">{rowProps.channel.name}</strong>
+              <strong dir="auto" title={rowProps.channel.name}>
+                {rowProps.channel.name}
+              </strong>
               <Show when={guest()}>
                 <span class="sidebar-guest-chat-host" dir="auto" title={hostName()}>
                   · {hostFirstName()}
@@ -126,7 +128,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
               fallback={
                 <span class={["agent-row-time", { "sidebar-guest-chat-state": guest() !== undefined }]}>
                   <Show when={guest()}>{(chat) => <SidebarGuestChatMarks chat={chat()} />}</Show>
-                  {time()}
+                  <span class="agent-row-time-text">{time()}</span>
                 </span>
               }
             >

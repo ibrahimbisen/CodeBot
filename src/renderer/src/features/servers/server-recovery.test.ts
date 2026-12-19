@@ -57,9 +57,9 @@ describe("a server that this app refuses", () => {
     const recovery = createRemoteConnectionRecovery(connect, () => {});
     recovery.setActive(true);
     await vi.advanceTimersByTimeAsync(60_000);
-    // 2 s, 4 s, 8 s, 16 s, 32 s (with up to 20 % jitter): at most 5 attempts in the first minute, never a tight loop.
+    // 2 s, 4 s, 8 s, 16 s, then one attempt every 10 s (with up to 20 % jitter): at most 10 in the first minute.
     expect(connect.mock.calls.length).toBeGreaterThanOrEqual(4);
-    expect(connect.mock.calls.length).toBeLessThanOrEqual(6);
+    expect(connect.mock.calls.length).toBeLessThanOrEqual(10);
     recovery.dispose();
   });
 });
