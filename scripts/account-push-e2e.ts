@@ -257,6 +257,73 @@ async function phoneInvitations(service: AccountService, apple: Awaited<ReturnTy
   );
 }
 
+async function serverInvitationPushes(service: AccountService, apple: Awaited<ReturnType<typeof startAppleMock>>) {
+  const signUp = async (name: string, device: DynamicRecord = {}) => {
+    const email = `${name}@example.com`;
+    const answer = await api(service.origin, "/v1/auth/password/sign-up", {
+      body: { email, password: "e2e-own-password-7c1d", ...device },
+    });
+    const database = new Database(join(service.dataDir, "account.sqlite"));
+    database.query("INSERT INTO account_confirmed_emails SELECT id, email, 1 FROM users WHERE email = ?").run(email);
+    database.close();
+    return { email, token: textField(answer.body, "sessionToken") };
+  };
+  const phone = { deviceId: crypto.randomUUID(), deviceName: "Phone", platform: "ios" };
+  const inviter = await signUp("server-inviter");
+  const host = await registerHost(service.origin, inviter.token, "Secret server name");
+  const guest = await signUp("server-guest", phone);
+  const device = (body: DynamicRecord) =>
+    api(service.origin, "/v2/me/push-device", { token: guest.token, method: "PUT", body });
+  const invite = async (kind: "chat" | "server") => {
+    const before = apple.pushes.length;
+    const answer = await api(service.origin, `/v2/remote/hosts/${host.hostId}/${kind}-invitations`, {
+      token: inviter.token,
+      body: { email: guest.email, ...(kind === "server" ? { role: "member" } : { chatKey: "chat", chatName: "Chat" }) },
+    });
+    await new Promise((done) => setTimeout(done, 400));
+    return { answer, pushes: apple.pushes.slice(before) };
+  };
+  const old = { token: "9a".repeat(32), environment: "production" };
+  const badKinds = [
+    await device({ ...old, kinds: "server" }),
+    await device({ ...old, kinds: [1] }),
+    await device({ ...old, kinds: Array.from({ length: 11 }, () => "chat") }),
+  ];
+  checks.add(
+    "push device: bad kinds are 400",
+    badKinds.every((answer) => answer.status === 400),
+    badKinds,
+  );
+  await device(old);
+  const toOld = await invite("server");
+  checks.add(
+    "server invitation push: a phone that does not say it supports servers gets none",
+    toOld.answer.status === 201 && toOld.pushes.length === 0,
+    toOld,
+  );
+  checks.add("server invitation push: the old phone still gets chats", (await invite("chat")).pushes.length === 1);
+  await device({ ...old, kinds: ["chat", "server", "later"] });
+  const { answer, pushes } = await invite("server");
+  const data = { kind: "server-invitation", inviteId: textField(answer.body, "inviteId") };
+  checks.add(
+    "server invitation push: a new phone gets one, with no name in the text",
+    pushes.length === 1 &&
+      JSON.stringify(pushes[0]?.body) ===
+        JSON.stringify({
+          aps: { alert: { title: "CodeBot", body: "You have an invitation to a server" } },
+          data,
+          body: data,
+        }),
+    pushes,
+  );
+  checks.add("server invitation push: the new phone also gets chats", (await invite("chat")).pushes.length === 1);
+  await device(old);
+  checks.add(
+    "server invitation push: none after the phone goes back to an old app",
+    (await invite("server")).pushes.length === 0,
+  );
+}
+
 async function run(): Promise<void> {
   const keys = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const pem = String(keys.privateKey.export({ type: "pkcs8", format: "pem" })).trim();
@@ -330,6 +397,7 @@ async function run(): Promise<void> {
     );
 
     await phoneInvitations(service, apple);
+    await serverInvitationPushes(service, apple);
 
     const logs = service.logs.join("\n");
     checks.add("log: the reason of Apple is there", logs.includes("InvalidProviderToken"));

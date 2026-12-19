@@ -373,6 +373,7 @@ impl RemoteServerManager {
             return Err(failure);
         }
         inner.emit_changed();
+        inner.resume_after_bad_data(server_id);
         self.start_event_connections().await;
         inner.retry_now(server_id);
         Ok(inner.list())

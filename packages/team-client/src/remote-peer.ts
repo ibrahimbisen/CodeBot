@@ -276,6 +276,9 @@ export interface RemoteTeamDiagnostic {
     | "path-check"
     | "event-reset"
     | "event-gap"
+    | "event-skipped"
+    | "answer-unreadable"
+    | "network-moved"
     | "resume"
     | "offer-sent"
     | "answer"
@@ -379,6 +382,7 @@ interface PeerState {
   connectedTimer: ReturnType<typeof setTimeout> | null;
   disconnectedTimer: ReturnType<typeof setTimeout> | null;
   iceRecoveryTimer: ReturnType<typeof setTimeout> | null;
+  movedPathTimer: ReturnType<typeof setTimeout> | null;
   waitingForHost: boolean;
   hostWaitTimer: ReturnType<typeof setTimeout> | null;
   failedOpens: number;
@@ -415,6 +419,7 @@ const DISCONNECT_GRACE_MS = 15_000;
 const CHANNEL_DRAIN_IDLE_MS = 60_000;
 const ICE_RESTART_DELAY_MS = 2_000;
 const ICE_RESTART_PROBE_MS = 6_000;
+const MOVED_PATH_LIMIT_MS = 6_000;
 const TYPING_REFRESH_MILLISECONDS = 2_000;
 const SIGNAL_RENEW_DELAY_MS = 8_000;
 const HOST_WAIT_RENEW_MS = 60_000;
@@ -614,6 +619,8 @@ export function createRemoteTeamPeer(
         if (state.turnRefreshTimer !== null) clearTimeout(state.turnRefreshTimer);
         if (state.disconnectedTimer !== null) clearTimeout(state.disconnectedTimer);
         if (state.iceRecoveryTimer !== null) clearTimeout(state.iceRecoveryTimer);
+        if (state.movedPathTimer !== null) clearTimeout(state.movedPathTimer);
+        state.movedPathTimer = null;
         if (state.hostWaitTimer !== null) clearTimeout(state.hostWaitTimer);
         if (state.hostWaitTicketTimer !== null) clearTimeout(state.hostWaitTicketTimer);
         state.hostWaitTimer = null;
@@ -661,13 +668,17 @@ export function createRemoteTeamPeer(
     },
     eventsFailed() {
       const state = peer;
-      if (state && !state.closed)
-        failPeer(state, referenced(sourceText("error.remote.connectionDropped"), "events/failed"), actions);
+      if (!state || state.closed) return;
+      diagnose(state, "event-skipped", "not applied");
+      state.needsResync = true;
+      resyncIfNeeded(state, actions);
     },
     networkMoved() {
       const state = peer;
-      if (active && state && !state.closed)
-        failPeer(state, referenced(sourceText("error.remote.connectionDropped"), "network/moved"), actions);
+      if (active && state && !state.closed) {
+        if (isPeerOnline(state) || canRecoverPeer(state)) movePath(state, actions);
+        else failPeer(state, referenced(sourceText("error.remote.connectionDropped"), "network/moved"), actions);
+      }
       void runPeerEffect(peerCall(() => actions.current.onNetworkRestored?.())).catch(() => undefined);
     },
   };
@@ -777,6 +788,18 @@ export function createRemoteTeamPeer(
     state.socket = null;
     socket?.close();
     reopenSignal(state, actions);
+  }
+
+  function movePath(state: PeerState, actions: ActionsRef): void {
+    diagnose(state, "network-moved", connectionSnapshot(state));
+    renewSignal(state, actions);
+    if (state.movedPathTimer !== null) clearTimeout(state.movedPathTimer);
+    state.movedPathTimer = setTimeout(() => {
+      state.movedPathTimer = null;
+      if (!active || state.closed || peer !== state) return;
+      if (isPeerOnline(state)) probePath(state, "network moved");
+      else failPeer(state, referenced(sourceText("error.remote.connectionDropped"), "network/moved"), actions);
+    }, MOVED_PATH_LIMIT_MS);
   }
 
   function reopenSignal(state: PeerState, actions: ActionsRef): void {
@@ -1032,6 +1055,7 @@ export function createRemoteTeamPeer(
         connectedTimer: null,
         disconnectedTimer: null,
         iceRecoveryTimer: null,
+        movedPathTimer: null,
         waitingForHost: false,
         hostWaitTimer: null,
         failedOpens: 0,
@@ -1249,6 +1273,10 @@ export function createRemoteTeamPeer(
               ),
             );
           }
+          return;
+        }
+        if (message.code === "host_unavailable" && (isPeerOnline(state) || canRecoverPeer(state))) {
+          state.restartIceOnReady ||= !isPeerOnline(state);
           return;
         }
         if (message.code === "session_revoked")
@@ -1611,6 +1639,52 @@ export function createRemoteTeamPeer(
     })();
   }
 
+  function readAnswer(state: PeerState, pending: PendingRequest, status: number, body: TeamProtocolV2Json) {
+    return Effect.fn("RemotePeer.readAnswer")(function* () {
+      const sideRoute = teamSideRouteCodec(pending.path);
+      if (pending.method === "GET" && pending.path === TEAM_API_ROUTES.compatibility && status === 200) {
+        const host = (yield* peerDecode(() => decodeTeamProtocolSupportExpanded(body))).protocol;
+        state.hostProtocol = teamWebRtcClientProtocol(host, clientProtocol).protocol ?? host.maximum;
+        hostProtocols.set(state.hostId, state.hostProtocol);
+      }
+      return sideRoute
+        ? yield* peerDecode(() =>
+            sideRoute.response(pending.path, status, body, {
+              historyExtent: true,
+              channelAttention: true,
+              agentTaskUiBlocks: true,
+              channelIsolation: true,
+              channelPicture: true,
+              channelBrowser: true,
+              channelSeenSubtasks: true,
+              channelTaskWaits: true,
+              mcpManyServers: true,
+              providerManyAccounts: true,
+              providerAccountUsageDetails: true,
+              routineResultsWhatsApp: true,
+              storageWorkflowFiles: true,
+            }),
+          )
+        : yield* peerDecode(() =>
+            withWireBlockExtensions(
+              state,
+              decodeTeamProtocolV10WebRtcHttpResponse(pending.method, pending.path, status, body),
+              body,
+            ),
+          );
+    })();
+  }
+
+  function readEvent(frame: Extract<ReturnType<typeof decodeTeamProtocolV2EventFrame>, { type: "event" }>) {
+    return Effect.fn("RemotePeer.readEvent")(function* () {
+      const project = remoteProjectEvent(frame.payload);
+      if (project) return { status: "known" as const, event: project };
+      const optional = yield* peerDecode(() => optionalTeamEvent(frame.payload, { agentTaskUiBlocks: true }));
+      if (optional) return { status: "known" as const, event: optionalTeamEventToCurrent(optional) };
+      return yield* peerDecode(() => decodeTeamProtocolV8CurrentEvent(frame));
+    })();
+  }
+
   function handleChannelData(state: PeerState, kind: ChannelKind, data: string | ArrayBuffer, actions: ActionsRef) {
     return Effect.fn("RemotePeer.handleChannelData")(function* () {
       if (state.closed || peer !== state) return;
@@ -1654,42 +1728,13 @@ export function createRemoteTeamPeer(
             (error: unknown) => pending.reject(error instanceof Error ? error : peerError(error)),
           );
         } else {
-          const sideRoute = teamSideRouteCodec(pending.path);
           const status = frame.result.status;
-          const body = frame.result.body;
-          if (pending.method === "GET" && pending.path === TEAM_API_ROUTES.compatibility && status === 200) {
-            const host = (yield* peerDecode(() => decodeTeamProtocolSupportExpanded(body))).protocol;
-            state.hostProtocol = teamWebRtcClientProtocol(host, clientProtocol).protocol ?? host.maximum;
-            hostProtocols.set(state.hostId, state.hostProtocol);
+          const decoded = yield* readAnswer(state, pending, status, frame.result.body).pipe(Effect.result);
+          if (Result.isSuccess(decoded)) pending.resolve({ status, body: decoded.success });
+          else {
+            diagnose(state, "answer-unreadable", `${pending.method} ${routeName(pending.path)} ${status}`);
+            pending.reject(referenced(decoded.failure.message, referenceFrom("host", status, "unreadable")));
           }
-          pending.resolve({
-            status: frame.result.status,
-            body: sideRoute
-              ? yield* peerDecode(() =>
-                  sideRoute.response(pending.path, status, body, {
-                    historyExtent: true,
-                    channelAttention: true,
-                    agentTaskUiBlocks: true,
-                    channelIsolation: true,
-                    channelPicture: true,
-                    channelBrowser: true,
-                    channelSeenSubtasks: true,
-                    channelTaskWaits: true,
-                    mcpManyServers: true,
-                    providerManyAccounts: true,
-                    providerAccountUsageDetails: true,
-                    routineResultsWhatsApp: true,
-                    storageWorkflowFiles: true,
-                  }),
-                )
-              : yield* peerDecode(() =>
-                  withWireBlockExtensions(
-                    state,
-                    decodeTeamProtocolV10WebRtcHttpResponse(pending.method, pending.path, status, body),
-                    body,
-                  ),
-                ),
-          });
         }
         clearTimeout(pending.timer);
         pendingRequests.delete(frame.requestId);
@@ -1721,24 +1766,16 @@ export function createRemoteTeamPeer(
         diagnose(state, "event-gap", `expected ${state.lastEventSequence + 1}, got ${frame.sequence}`);
         return yield* new RemotePeerError({ message: sourceText("error.remote.eventStreamGap") });
       }
-      const project = remoteProjectEvent(frame.payload);
-      const channel = project
-        ? null
-        : yield* peerDecode(() => optionalTeamEvent(frame.payload, { agentTaskUiBlocks: true }));
-      const decoded = project
-        ? { status: "known" as const, event: project }
-        : channel
-          ? { status: "known" as const, event: optionalTeamEventToCurrent(channel) }
-          : yield* peerDecode(() => decodeTeamProtocolV8CurrentEvent(frame));
-      if (decoded.status === "invalid")
-        return yield* new RemotePeerError({ message: sourceText("error.remote.malformedEvent") });
+      const read = yield* readEvent(frame).pipe(Effect.result);
+      if (Result.isFailure(read) || read.success.status === "invalid") {
+        diagnose(state, "event-skipped", eventName(frame.payload));
+        state.lastEventSequence = frame.sequence;
+        scheduleEventAck(state);
+        return;
+      }
+      const decoded = read.success;
       state.lastEventSequence = frame.sequence;
-      const event =
-        decoded.status === "known" &&
-        decoded.event.type !== "channel-typing" &&
-        decoded.event.type !== "channel-people-changed"
-          ? decoded.event
-          : null;
+      const event = decoded.status === "known" ? decoded.event : null;
       if (event) {
         if (sendsBlockExtensions(state)) {
           addUiBlockAutoAnswers(event, frame.payload);
@@ -1913,7 +1950,7 @@ export function createRemoteTeamPeer(
               const error = new Error(sourceText("error.remote.desktopRequestTimeout"));
               reject(error);
               if (checksConnection) failPeer(state, error, actions);
-              else probePathAfterTimeout(state);
+              else probePath(state, "request timeout");
             };
             const samples: ProbeSample[] = [];
             const checkPath = () => {
@@ -2003,10 +2040,10 @@ export function createRemoteTeamPeer(
     })();
   }
 
-  function probePathAfterTimeout(state: PeerState): void {
+  function probePath(state: PeerState, reason: string): void {
     if (state.probingPath || state.closed || peer !== state || !isPeerOnline(state)) return;
     state.probingPath = true;
-    diagnose(state, "path-check", "request timeout");
+    diagnose(state, "path-check", reason);
     void runPeerEffect(requestEffect("GET", TEAM_API_ROUTES.compatibility, null))
       .catch(() => undefined)
       .finally(() => {
@@ -2356,6 +2393,7 @@ export function createRemoteTeamPeer(
       if (state.connectedTimer !== null) clearTimeout(state.connectedTimer);
       if (state.disconnectedTimer !== null) clearTimeout(state.disconnectedTimer);
       if (state.iceRecoveryTimer !== null) clearTimeout(state.iceRecoveryTimer);
+      if (state.movedPathTimer !== null) clearTimeout(state.movedPathTimer);
       if (state.hostWaitTimer !== null) clearTimeout(state.hostWaitTimer);
       if (state.hostWaitTicketTimer !== null) clearTimeout(state.hostWaitTicketTimer);
       if (state.eventAckTimer !== null) clearTimeout(state.eventAckTimer);
@@ -2488,6 +2526,18 @@ function candidateCounts(candidates: Set<string>): string {
     counts.set(type, (counts.get(type) ?? 0) + 1);
   }
   return counts.size === 0 ? "none" : [...counts].map(([type, count]) => `${type}:${count}`).join(" ");
+}
+
+function routeName(path: string): string {
+  return (path.split(/[?#]/u)[0] ?? "")
+    .split("/")
+    .map((part) => (/^v\d$/u.test(part) || /^[a-z-]{0,32}$/u.test(part) ? part : ":id"))
+    .join("/");
+}
+
+function eventName(payload: unknown): string {
+  const type = isDynamicRecord(payload) ? payload.type : undefined;
+  return isString(type) && /^[a-z-]{1,64}$/u.test(type) ? type : "unknown";
 }
 
 function signalErrorCode(data: string): string | null {

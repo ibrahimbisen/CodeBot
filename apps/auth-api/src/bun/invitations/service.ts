@@ -201,8 +201,7 @@ export class ChatInvitationService {
     const invitation = yield* storeCall(() => this.#store.sentOne(user.id, inviteId, createdAt));
     if (!invitation) return yield* new ChatInvitationStoreError({});
     this.#flushAuthEvents();
-    // An iPhone app that is older than this feature shows no card for a server invitation, so it gets no push for one.
-    if (toUserId && kind === "chat") this.#invited(inviteId);
+    if (toUserId) this.#invited(inviteId);
     return { inviteId, token, email: invitee.email, expiresAt, invitation };
   });
 
@@ -276,7 +275,7 @@ export class ChatInvitationService {
   readonly savePushDevice = Effect.fn("ChatInvitationService.savePushDevice")(function* (
     this: ChatInvitationService,
     sessionToken: string,
-    device: { token: string; environment: "production" | "development" },
+    device: { token: string; environment: "production" | "development"; serverInvitations: boolean },
   ): Effect.fn.Return<boolean, ChatInvitationFailure> {
     const tokenHash = yield* sha256(sessionToken).pipe(Effect.mapError(() => new ChatInvitationStoreError({})));
     return yield* storeCall(() => this.#store.savePushDevice(tokenHash, device, this.#now()));
