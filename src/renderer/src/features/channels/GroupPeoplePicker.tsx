@@ -12,6 +12,7 @@ import {
   sortRowsByOrder,
 } from "../people/invitable-people";
 import { useContacts } from "../people/local-people";
+import { createShareLink, ShareLinkChoices, ShareLinkToggle } from "../people/ShareLinkButtons";
 
 export interface RowState {
   phase: "idle" | "sending" | "invited" | "added";
@@ -21,6 +22,7 @@ export interface RowState {
 }
 
 export interface PickerInvite {
+  chatName: () => string;
   stateOf: (row: InviteRow) => RowState;
   onInvite: (row: InviteRow) => void;
   onUndo: (row: InviteRow) => void;
@@ -139,7 +141,7 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
     if (state.note) return state.note;
     if (row.kind === "typed") return undefined;
     const email = row.email && row.email !== row.name ? row.email : undefined;
-    if (row.unconfirmed) return [email, t("chat-invitations.add.unconfirmed")].filter(Boolean).join("\n");
+    if (row.unconfirmed) return [email, t("chat-invitations.add.unconfirmed")].filter(Boolean).join(" · ");
     return email;
   };
   const person = (row: InviteRow): GroupPerson => ({
@@ -173,6 +175,11 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
         {(invite) => {
           const state = () => stateOf(row);
           const name = () => row.name;
+          const share = createShareLink({
+            link: () => state().link ?? "",
+            chatName: invite().chatName,
+            email: () => row.email,
+          });
           return (
             <li class="invite-row" data-phase={state().phase} data-failed={state().error ? "" : undefined}>
               <GroupPersonRow
@@ -194,14 +201,17 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
                           }
                         >
                           {(link) => (
-                            <CopyButton
-                              size="sm"
-                              variant="secondary"
-                              value={link()}
-                              label={t("chat-invitations.people.copyLink")}
-                              aria-label={t("chat-invitations.add.copyLinkName", { name: name() })}
-                              onCopyError={invite().onCopyError}
-                            />
+                            <>
+                              <CopyButton
+                                size="sm"
+                                variant="secondary"
+                                value={link()}
+                                label={t("chat-invitations.people.copyLink")}
+                                aria-label={t("chat-invitations.add.copyLinkName", { name: name() })}
+                                onCopyError={invite().onCopyError}
+                              />
+                              <ShareLinkToggle share={share} />
+                            </>
                           )}
                         </Show>
                         <Show when={state().phase === "invited"}>
@@ -238,6 +248,7 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
                   </span>
                 }
               />
+              <ShareLinkChoices share={share} />
             </li>
           );
         }}

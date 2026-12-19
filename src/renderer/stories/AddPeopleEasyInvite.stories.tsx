@@ -90,7 +90,7 @@ export const SlowSend: Story = { render: () => <Playground scenario={{ sendMs: 6
 export const SendFails: Story = {
   render: () => <Playground scenario={{ failWith: "Could not send. Try again." }} />,
 };
-export const MailOff: Story = { render: () => <Playground scenario={{ delivery: "link" }} /> };
+export const MailOn: Story = { render: () => <Playground scenario={{ delivery: "email" }} /> };
 export const OldService: Story = {
   render: () => <Playground scenario={{ directory: "old", delivery: "link" }} />,
 };

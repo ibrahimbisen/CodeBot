@@ -14,7 +14,7 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.add.newEmail.email": "Gets an email.",
   "chat-invitations.add.newEmail.link": "Gets a link.",
   "chat-invitations.add.newEmail.owner": "Not on CodeBot yet. Gets an email.",
-  "chat-invitations.add.unconfirmed": "New account. Email not confirmed.",
+  "chat-invitations.add.unconfirmed": "Email not confirmed.",
   "chat-invitations.add.nobody": "Nobody found. Type the full email.",
   "chat-invitations.add.empty": "Type an email to invite someone.",
   "chat-invitations.add.earlier": "They can read earlier messages",

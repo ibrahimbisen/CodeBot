@@ -162,7 +162,7 @@ export const DEFAULT_SCENARIO: Scenario = {
   invitations: [],
   sendMs: 150,
   failWith: null,
-  delivery: "email",
+  delivery: "link",
   host: "new",
 };
 
@@ -195,9 +195,6 @@ export function scenarioMock(scenario: Scenario) {
         delivery: seed.delivery,
         ...(seed.userId ? { userId: seed.userId } : {}),
         ...(seed.name ? { name: seed.name } : {}),
-        ...(seed.state === "sent" || seed.state === "delivered" || seed.state === "seen"
-          ? { inviteUrl: `https://account.example.test/join#invite=${inviteId}` }
-          : {}),
       };
     });
     entries.set(channelId, made);

@@ -680,8 +680,11 @@
   font-weight: var(--codebot-weight-medium);
   line-height: var(--codebot-leading-sm);
 }
-.invite-group:first-child {
+.invite-run:first-child .invite-group {
   padding-top: var(--codebot-space-1);
+}
+.group-invites .ui-item-description {
+  white-space: normal;
 }
 .invite-row {
   padding: var(--codebot-space-2) var(--channel-dialog-inset);

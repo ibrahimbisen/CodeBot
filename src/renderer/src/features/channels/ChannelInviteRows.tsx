@@ -96,6 +96,18 @@ export function ChannelInviteRows(props: { channelId: string }) {
                             </>
                           )}
                         </Show>
+                        <Show when={view().link && !link()}>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            loading={state.pending === entry().inviteId}
+                            disabled={state.pending !== null}
+                            onClick={() => void renew(entry())}
+                          >
+                            {t("channel.group.invite.newLink")}
+                          </Button>
+                        </Show>
                         <Show when={view().again}>
                           <Button
                             type="button"

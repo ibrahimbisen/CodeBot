@@ -119,7 +119,7 @@ export function ChannelPeopleDialog(props: {
         row.userId !== null
           ? null
           : wantsLink
-            ? t("chat-invitations.add.newEmail.link")
+            ? t("chat-invitations.people.sendLink")
             : entry.delivery === "email"
               ? t("chat-invitations.add.newEmail.email")
               : null,
@@ -284,6 +284,7 @@ export function ChannelPeopleDialog(props: {
                       people={canInvite() ? invitable() : undefined}
                       taken={takenEmails()}
                       invite={{
+                        chatName: () => page()?.channel.name ?? t("channel.group.invite.thisChat"),
                         stateOf: rowState,
                         onInvite: (row) => void inviteRow(row),
                         onUndo: (row) => void undoRow(row),
