@@ -2,6 +2,7 @@
 //
 //   bun run --cwd apps/auth-api admin set-password --email <address>     (reads the new password from stdin)
 //   bun run --cwd apps/auth-api admin delete-account --email <address>
+//   bun run --cwd apps/auth-api admin directory-owner --email <address> (prints the account ID for ACCOUNT_DIRECTORY_OWNER_ID)
 //
 // ACCOUNT_DATA_DIR selects the folder of account.sqlite. The command never prints a password.
 import { Database } from "bun:sqlite";
@@ -16,8 +17,9 @@ function fail(message: string): never {
 }
 
 const [command, flag, value] = process.argv.slice(2);
-if ((command !== "set-password" && command !== "delete-account") || flag !== "--email" || !value) {
-  fail("Usage: admin set-password --email <address> | admin delete-account --email <address>");
+const COMMANDS = ["set-password", "delete-account", "directory-owner"];
+if (!command || !COMMANDS.includes(command) || flag !== "--email" || !value) {
+  fail(`Usage: ${COMMANDS.map((name) => `admin ${name} --email <address>`).join(" | ")}`);
 }
 const email = normalizeEmailAddress(value);
 if (!email) fail("The email address is not valid.");
@@ -36,11 +38,19 @@ const account = database
   .get(OWN_ACCOUNT_ISSUER, email);
 if (!account) fail("No own account has this email address.");
 
-if (command === "delete-account") {
+if (command === "directory-owner") {
+  process.stdout.write(`${account.id}\n`);
+} else if (command === "delete-account") {
   database.transaction(() => {
     const now = Date.now();
     database
       .query("UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+      .run(now, account.id);
+    database
+      .query(
+        `UPDATE remote_invites SET revoked_at = ?
+          WHERE revoked_at IS NULL AND invite_id IN (SELECT invite_id FROM chat_invitations WHERE to_user_id = ?)`,
+      )
       .run(now, account.id);
     database.query("DELETE FROM users WHERE id = ?").run(account.id);
   })();

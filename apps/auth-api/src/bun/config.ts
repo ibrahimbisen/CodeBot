@@ -53,6 +53,7 @@ export interface AccountConfig {
     ticketFreshnessSeconds: number;
   };
   minimumVersions: { desktop: string | null; host: string | null; ios: string | null; android: string | null };
+  directoryOwnerId: string | null;
   messaging: {
     slackRoutePrivateJwk: string | null;
     slackRouteKeyId: string | null;
@@ -87,6 +88,7 @@ const SECRET_NAMES = [
 const VERSION_PATTERN = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$/u;
 const KEY_ID_PATTERN = /^[A-Za-z0-9:_-]{1,128}$/u;
 const APPLE_ID_PATTERN = /^[A-Z0-9]{10}$/u;
+const ACCOUNT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const APNS_TOPIC = "run.codebot.mobile";
 const SCOPE_PATTERN = /^[\x21\x23-\x5B\x5D-\x7E]+(?: [\x21\x23-\x5B\x5D-\x7E]+)*$/u;
 
@@ -239,6 +241,11 @@ export function readAccountConfig(environment: AccountEnvironment): AccountConfi
     problems.push("ACCOUNT_SIGN_UP must be true or false.");
   }
 
+  const directoryOwnerId = read("ACCOUNT_DIRECTORY_OWNER_ID")?.toLowerCase() ?? null;
+  if (directoryOwnerId !== null && !ACCOUNT_ID_PATTERN.test(directoryOwnerId)) {
+    problems.push("ACCOUNT_DIRECTORY_OWNER_ID must be an account ID. The admin command directory-owner prints it.");
+  }
+
   const config: AccountConfig = {
     publicUrl,
     listenHost: read("ACCOUNT_LISTEN_HOST") ?? "127.0.0.1",
@@ -267,6 +274,7 @@ export function readAccountConfig(environment: AccountEnvironment): AccountConfi
       ios: version("ACCOUNT_MINIMUM_VERSION_IOS"),
       android: version("ACCOUNT_MINIMUM_VERSION_ANDROID"),
     },
+    directoryOwnerId,
     messaging: {
       slackRoutePrivateJwk: read("SLACK_ROUTE_PRIVATE_JWK"),
       slackRouteKeyId: read("SLACK_ROUTE_KEY_ID"),

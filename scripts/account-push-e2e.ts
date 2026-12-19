@@ -2,7 +2,7 @@
 // service: the headers, the two Apple addresses, the answers, the settings that are missing or wrong.
 import { generateKeyPairSync } from "node:crypto";
 import { createServer, type Http2Server, type IncomingHttpHeaders, type ServerHttp2Session } from "node:http2";
-import { isDynamicRecord } from "@codebot/contracts/runtime-values";
+import { type DynamicRecord, isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { jwtVerify } from "jose";
 import {
   type AccountService,
@@ -107,6 +107,128 @@ function activity(token: string, environment: "development" | "production" = "de
   };
 }
 
+async function phoneInvitations(service: AccountService, apple: Awaited<ReturnType<typeof startAppleMock>>) {
+  const account = async (name: string, device: DynamicRecord = {}) => {
+    const email = `${name}@example.com`;
+    const body = { email, password: "e2e-own-password-7c1d", ...device };
+    const answer = await api(service.origin, "/v1/auth/password/sign-up", { body });
+    return { email, body, token: textField(answer.body, "sessionToken") };
+  };
+  const phone = () => ({ deviceId: crypto.randomUUID(), deviceName: "Phone", platform: "ios" });
+  const inviter = await account("inviter");
+  const host = await registerHost(service.origin, inviter.token, "Studio");
+  const guest = await account("guest", phone());
+  const device = (token: string, body: DynamicRecord | null) =>
+    api(service.origin, "/v2/me/push-device", { token, ...(body ? { method: "PUT", body } : { method: "DELETE" }) });
+  const invite = async (email: string, chatKey = "chat") => {
+    const before = apple.pushes.length;
+    const answer = await api(service.origin, `/v2/remote/hosts/${host.hostId}/chat-invitations`, {
+      token: inviter.token,
+      body: { chatKey, chatName: "Secret chat name", email },
+    });
+    await new Promise((done) => setTimeout(done, 400));
+    return { answer, pushes: apple.pushes.slice(before) };
+  };
+
+  const none = await invite(guest.email);
+  checks.add("invitation push: no phone, no push", none.answer.status === 201 && none.pushes.length === 0, none);
+  const good = { token: TOKEN, environment: "production" };
+  const desktop = await device(inviter.token, good);
+  checks.add("push device: only a phone session", desktop.status === 403, desktop);
+  const bad = [
+    await device(guest.token, { token: "not-hex", environment: "production" }),
+    await device(guest.token, { token: TOKEN, environment: "other" }),
+    await device(guest.token, { token: `${TOKEN}/../x`, environment: "production" }),
+  ];
+  checks.add(
+    "push device: a bad body is 400",
+    bad.every((answer) => answer.status === 400),
+    bad,
+  );
+  checks.add("push device: no sign-in is 401", (await device("wrong", good)).status === 401);
+  const saved = [await device(guest.token, good), await device(guest.token, good)];
+  checks.add(
+    "push device: saved, also the second time",
+    saved.every((answer) => answer.status === 204),
+    saved,
+  );
+
+  const { answer, pushes } = await invite(guest.email);
+  const [push] = pushes;
+  const inviteId = textField(answer.body, "inviteId");
+  checks.add(
+    "invitation push: one push to the app, on the production address",
+    pushes.length === 1 &&
+      push?.path === `/production/3/device/${TOKEN}` &&
+      push.headers["apns-topic"] === "run.codebot.mobile" &&
+      push.headers["apns-push-type"] === "alert",
+    pushes,
+  );
+  const data = { kind: "chat-invitation", inviteId };
+  checks.add(
+    "invitation push: the text has no name, email or chat, and the data has the ID",
+    JSON.stringify(push?.body) ===
+      JSON.stringify({
+        aps: { alert: { title: "CodeBot", body: "You have an invitation to a chat" } },
+        data,
+        body: data,
+      }),
+    push?.body,
+  );
+  const unknown = await invite("nobody@example.com");
+  checks.add("invitation push: an email with no account sends nothing", unknown.pushes.length === 0);
+
+  const again = await api(service.origin, "/v1/auth/password/sign-in", { body: { ...guest.body, ...phone() } });
+  const secondToken = textField(again.body, "sessionToken");
+  await device(secondToken, good);
+  checks.add("push device: one phone has one row", (await invite(guest.email)).pushes.length === 1);
+  await device(guest.token, { token: GONE_TOKEN, environment: "production" });
+  const twoPhones = await invite(guest.email);
+  const afterGone = await invite(guest.email);
+  checks.add(
+    "invitation push: each phone gets it, and an ended phone is forgotten",
+    twoPhones.pushes.length === 2 && afterGone.pushes.length === 1,
+    { two: twoPhones.pushes.length, after: afterGone.pushes.length },
+  );
+  await device(guest.token, { token: REFUSED_TOKEN, environment: "production" });
+  const refused = await invite(guest.email);
+  checks.add(
+    "invitation push: an error of Apple changes nothing for the inviter",
+    refused.answer.status === 201 && refused.pushes.length === 2,
+    refused,
+  );
+  const sixth = await invite(guest.email);
+  const seventh = await invite(guest.email);
+  checks.add(
+    "invitation push: at most 6 in 15 minutes for a person",
+    sixth.pushes.length === 2 && seventh.answer.status === 201 && seventh.pushes.length === 0,
+    { sixth: sixth.pushes.length, seventh: seventh.pushes.length },
+  );
+
+  const other = await account("other", phone());
+  await device(other.token, good);
+  await device(other.token, null);
+  checks.add("push device: after DELETE no push", (await invite(other.email)).pushes.length === 0);
+  await device(other.token, good);
+  await api(service.origin, "/v1/mobile-auth/session", { token: other.token, method: "DELETE" });
+  checks.add("push device: after sign-out no push", (await invite(other.email)).pushes.length === 0);
+
+  const blocker = await account("blocker", phone());
+  await device(blocker.token, good);
+  const first = await invite(blocker.email);
+  const declined = await api(
+    service.origin,
+    `/v2/chat-invitations/${textField(first.answer.body, "inviteId")}/decline`,
+    { token: blocker.token, body: { block: true } },
+  );
+  const blocked = await invite(blocker.email, "other-chat");
+  checks.add(
+    "invitation push: none from a blocked person",
+    first.pushes.length === 1 && declined.status === 204 && blocked.pushes.length === 0,
+    { first: first.pushes.length, declined, blocked: blocked.pushes.length },
+  );
+}
+
 async function run(): Promise<void> {
   const keys = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const pem = String(keys.privateKey.export({ type: "pkcs8", format: "pem" })).trim();
@@ -178,6 +300,8 @@ async function run(): Promise<void> {
       notification.status === 204 && apple.pushes.at(-1)?.headers["apns-topic"] === "run.codebot.mobile",
       notification,
     );
+
+    await phoneInvitations(service, apple);
 
     const logs = service.logs.join("\n");
     checks.add("log: the reason of Apple is there", logs.includes("InvalidProviderToken"));

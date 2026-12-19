@@ -524,6 +524,8 @@
     "test:account-marketplace": "bun scripts/account-marketplace-e2e.ts",
     "test:account-user-disabled": "bun scripts/account-user-disabled-e2e.ts",
     "test:account-remote-access": "bun scripts/account-remote-access-e2e.ts",
+    "test:account-chat-invitations": "bun apps/auth-api/scripts/chat-invitation-races-e2e.ts && bun scripts/account-chat-invitations-e2e.ts",
+    "test:account-join-page": "bun scripts/account-join-page-e2e.ts",
     "test:account-push": "bun scripts/account-push-e2e.ts",
     "test:account-signal": "bun scripts/account-signal-e2e.ts",
     "test:turn-self-hosted": "bun scripts/turn-self-hosted-e2e.ts",
