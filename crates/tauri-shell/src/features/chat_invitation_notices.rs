@@ -98,7 +98,12 @@ async fn announce(app: &AppHandle, path: PathBuf, list: Vec<Value>) {
     }
     let Some(routes) = app.try_state::<Arc<crate::routes::Routes>>() else { return };
     let preference = routes.notification_preference().await;
-    for shown in new.iter().take(AT_ONCE).filter_map(|invitation| notification(invitation, preference)) {
+    let shown: Vec<Shown> = new.iter().take(AT_ONCE).filter_map(|invitation| notification(invitation, preference)).collect();
+    if crate::shell::test_mode() {
+        tracing::info!(count = shown.len(), "chat invitation notifications in the test mode");
+        return;
+    }
+    for shown in shown {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let request = codebot_os::notify::NotificationRequest { title: shown.title, body: shown.body, silent: false };
