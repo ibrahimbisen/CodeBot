@@ -472,7 +472,7 @@ impl Inner {
         if let Err(failure) = &result
             && affects_connection
         {
-            self.report_error(server.id(), failure, None);
+            self.report_request_error(server, &pathname(url), failure);
         }
         result
     }

@@ -1409,7 +1409,7 @@ impl TInner {
                     return;
                 }
                 if sequence != last + 1 {
-                    return self.fail_protocol(host_id, &text("error.remote.eventGap"));
+                    return self.connect_again(host_id, &text("error.remote.eventGap"));
                 }
                 let decoded = match codebot_team::events::optional_team_event(&payload, true) {
                     Ok(Some(optional)) => Some(codebot_team::events::optional_team_event_to_current(&optional)),
@@ -1418,7 +1418,10 @@ impl TInner {
                         match codebot_team::event_adapter::decode_current_event(codebot_team::event_adapter::Version::V8, &payload) {
                             Ok(EventDecode::Known(event)) => Some(event),
                             Ok(EventDecode::Invalid(_)) | Err(_) if payload.get("type").is_some_and(Value::is_string) => {
-                                return self.fail_protocol(host_id, &text("error.remote.malformedKnownEvent"));
+                                let kind = payload.get("type").and_then(Value::as_str).unwrap_or_default();
+                                let kind: String = kind.chars().take(64).collect();
+                                tracing::warn!(server_id = host_id, kind, "An event of another computer is not valid. It is left out.");
+                                None
                             }
                             _ => crate::events::projects_wire_event(&payload),
                         }
@@ -1477,6 +1480,17 @@ impl TInner {
         let host = host_id.to_string();
         self.spawn(async move {
             let _ = this.close(&host, true).await;
+        });
+    }
+
+    fn connect_again(self: &Arc<Self>, host_id: &str, message: &str) {
+        self.set_peer_authenticated(host_id, false);
+        self.state().reject_pending(host_id, &disconnected_error());
+        self.emit_error(host_id, "connection_reset", message);
+        let this = Arc::clone(self);
+        let host = host_id.to_string();
+        self.spawn(async move {
+            let _ = this.close(&host, false).await;
         });
     }
 
@@ -1737,6 +1751,31 @@ mod tests {
         }
         let expected: Vec<Value> = sent.iter().map(|event| json!(["host-1", event])).collect();
         assert_eq!(*lock(&seen), expected);
+    }
+
+    #[tokio::test]
+    async fn a_bad_event_is_left_out_and_the_next_one_arrives() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(Cipher), AppServices::default());
+        let manager = RemoteServerManager::new(config);
+        let transport = &manager.0.webrtc.0;
+        let bad = json!({ "version": 2, "type": "event", "sequence": 1, "payload": { "type": "team-presence", "snapshot": 7 } });
+        transport.handle_event("host-1", &bad.to_string());
+        assert_eq!(transport.state().last_event_sequence.get("host-1"), Some(&1));
+        let failed = lock(&manager.0.connections).status_for("host-1");
+        assert!(failed.issue.is_none(), "{:?}", failed.issue);
+    }
+
+    #[tokio::test]
+    async fn a_gap_in_the_events_connects_again_instead_of_stopping() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(Cipher), AppServices::default());
+        let manager = RemoteServerManager::new(config);
+        let frame = json!({ "version": 2, "type": "event", "sequence": 5, "payload": { "type": "team-presence", "snapshot": 7 } });
+        manager.0.webrtc.0.handle_event("host-1", &frame.to_string());
+        let status = lock(&manager.0.connections).status_for("host-1");
+        assert_eq!(status.issue.unwrap().code, "network_unavailable");
+        assert!(!manager.0.is_reconnect_suspended("host-1"));
     }
 
     #[test]
