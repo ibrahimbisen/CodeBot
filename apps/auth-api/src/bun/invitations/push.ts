@@ -13,7 +13,7 @@ export function sendInvitationPush(input: {
   return Effect.gen(function* () {
     const found = yield* Effect.tryPromise(() => store.devicesFor(inviteId, Date.now()));
     if (!found) return;
-    const limit = yield* Effect.promise(() => allowed.limit({ key: found.userId }));
+    const limit = yield* Effect.promise(() => allowed.limit({ key: `user:${found.userId}` }));
     if (!limit.success) return;
     const text = translateFor("en");
     const title = text("chat-invitations.notice.hiddenTitle");
@@ -22,6 +22,9 @@ export function sendInvitationPush(input: {
       found.devices,
       (device) =>
         Effect.gen(function* () {
+          // Several accounts can name the same phone, one after the other, so the phone has its own limit.
+          const phone = yield* Effect.promise(() => allowed.limit({ key: `phone:${device.token}` }));
+          if (!phone.success) return;
           const result = yield* sender.sendInvitation({
             token: device.token,
             environment: device.environment,

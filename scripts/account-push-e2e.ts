@@ -25,6 +25,8 @@ const TOKEN = "ab".repeat(32);
 const GONE_TOKEN = "cd".repeat(32);
 const REFUSED_TOKEN = "ef".repeat(32);
 const BUSY_TOKEN = "12".repeat(32);
+const OTHER_TOKEN = "34".repeat(32);
+const BLOCKER_TOKEN = "56".repeat(32);
 
 const checks = new Checks();
 const services: AccountService[] = [];
@@ -210,16 +212,25 @@ async function phoneInvitations(service: AccountService, apple: Awaited<ReturnTy
     { sixth: sixth.pushes.length, seventh: seventh.pushes.length },
   );
 
+  const taker = await account("taker", phone());
+  await device(taker.token, good);
+  checks.add(
+    "invitation push: another account with the same phone gets no new limit",
+    (await invite(taker.email)).pushes.length === 0,
+  );
+
+  const otherPhone = { ...good, token: OTHER_TOKEN };
   const other = await account("other", phone());
-  await device(other.token, good);
+  await device(other.token, otherPhone);
+  checks.add("push device: a saved phone gets a push", (await invite(other.email)).pushes.length === 1);
   await device(other.token, null);
   checks.add("push device: after DELETE no push", (await invite(other.email)).pushes.length === 0);
-  await device(other.token, good);
+  await device(other.token, otherPhone);
   await api(service.origin, "/v1/mobile-auth/session", { token: other.token, method: "DELETE" });
   checks.add("push device: after sign-out no push", (await invite(other.email)).pushes.length === 0);
 
   const blocker = await account("blocker", phone());
-  await device(blocker.token, good);
+  await device(blocker.token, { ...good, token: BLOCKER_TOKEN });
   const first = await invite(blocker.email);
   const declined = await api(
     service.origin,
