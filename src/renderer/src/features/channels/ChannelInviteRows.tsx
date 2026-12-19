@@ -1,8 +1,10 @@
 import { Alert, AlertDescription, Button, CopyButton, Dialog, IconButton, X } from "@codebot/ui";
 import { GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
-import { createStore, For, onSettled, Show } from "solid-js";
+import { createSignal, createStore, For, onSettled, Show } from "solid-js";
+import { inviteStateView } from "../people/invite-time";
 import { createShareLink, ShareLinkChoices, ShareLinkToggle } from "../people/ShareLinkButtons";
+import type { InviteEntry } from "./channel-invites";
 import { useChannels } from "./channels-context";
 
 export function ChannelInviteRows(props: { channelId: string }) {
@@ -16,8 +18,11 @@ export function ChannelInviteRows(props: { channelId: string }) {
     pending: null,
     error: null,
   });
+  const [now, setNow] = createSignal(Date.now());
   onSettled(() => {
     void invites.load(props.channelId);
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
   });
   async function run(inviteId: string, work: () => Promise<string | null>): Promise<void> {
     setState((draft) => {
@@ -28,17 +33,25 @@ export function ChannelInviteRows(props: { channelId: string }) {
       Object.assign(draft, { pending: null, error });
     });
   }
-  const renew = (inviteId: string, email: string, showEarlier: boolean) =>
-    run(inviteId, async () => (await invites.add(props.channelId, [email], showEarlier))[0]?.message ?? null);
+  const renew = (entry: InviteEntry) =>
+    run(entry.inviteId, async () => {
+      const result = await invites.invite(
+        props.channelId,
+        entry.userId ? { userId: entry.userId, email: entry.email } : { userId: null, email: entry.email },
+        entry.showEarlier,
+      );
+      return result.ok ? null : result.message;
+    });
   const cancel = (inviteId: string) =>
     run(inviteId, async () => {
       const result = await invites.cancel(props.channelId, inviteId);
       return result.ok ? null : result.message;
     });
+  const entries = () => invites.list(props.channelId).filter((entry) => entry.state !== "joined");
   return (
-    <Show when={invites.list(props.channelId).length > 0 || state.error}>
-      <section class="channel-picker group-invites" aria-label={t("channel.group.invite.title")}>
-        <h3 class="group-section-title">{t("channel.group.invite.title")}</h3>
+    <Show when={entries().length > 0 || state.error}>
+      <section class="channel-picker group-invites" aria-label={t("chat-invitations.people.invited")}>
+        <h3 class="group-section-title">{t("chat-invitations.people.invited")}</h3>
         <Show when={state.error}>
           {(message) => (
             <Alert tone="danger" role="alert" class="group-people-alert">
@@ -47,54 +60,32 @@ export function ChannelInviteRows(props: { channelId: string }) {
           )}
         </Show>
         <div class="group-people-list">
-          <For each={invites.list(props.channelId)} keyed={(invite) => invite.inviteId}>
-            {(invite) => {
+          <For each={entries()} keyed={(entry) => entry.inviteId}>
+            {(entry) => {
+              const view = () => inviteStateView(entry(), now(), invites.mode(props.channelId) === "old", t, format);
+              const label = () => entry().name ?? entry().email;
+              const link = () => (view().link ? invites.link(entry().inviteId) : null);
               const share = createShareLink({
-                link: () => invites.link(invite().inviteId) ?? "",
+                link: () => link() ?? "",
                 chatName,
-                email: () => invite().email,
+                email: () => entry().email,
               });
               return (
                 <div class="group-person-entry">
                   <GroupPersonRow
-                    person={{ memberId: invite().email, name: invite().email }}
-                    description={
-                      invite().expired
-                        ? t("channel.group.invite.expired")
-                        : t("channel.group.invite.until", {
-                            time: format.date(new Date(invite().expiresAt), {
-                              month: "short",
-                              day: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            }),
-                          })
-                    }
+                    person={{ memberId: entry().userId ?? entry().email, name: label() }}
+                    description={view().text}
                     actions={
                       <span class="group-person-confirm">
-                        <Show
-                          when={invite().expired ? null : invites.link(invite().inviteId)}
-                          fallback={
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              loading={state.pending === invite().inviteId}
-                              disabled={state.pending !== null}
-                              onClick={() => void renew(invite().inviteId, invite().email, invite().showEarlier)}
-                            >
-                              {t("channel.group.invite.newLink")}
-                            </Button>
-                          }
-                        >
-                          {(link) => (
+                        <Show when={link()}>
+                          {(address) => (
                             <>
                               <CopyButton
                                 size="sm"
                                 variant="secondary"
-                                value={link()}
-                                label={t("server.invite.copyLink")}
-                                aria-label={t("channel.group.invite.copyFor", { email: invite().email })}
+                                value={address()}
+                                label={t("chat-invitations.people.copyLink")}
+                                aria-label={t("chat-invitations.add.copyLinkName", { name: label() })}
                                 onCopyError={() =>
                                   setState((draft) => {
                                     draft.error = t("server.settings.copyFailed");
@@ -105,12 +96,24 @@ export function ChannelInviteRows(props: { channelId: string }) {
                             </>
                           )}
                         </Show>
+                        <Show when={view().again}>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            loading={state.pending === entry().inviteId}
+                            disabled={state.pending !== null}
+                            onClick={() => void renew(entry())}
+                          >
+                            {t("chat-invitations.people.inviteAgain")}
+                          </Button>
+                        </Show>
                         <IconButton
-                          label={t("channel.group.invite.cancel", { email: invite().email })}
+                          label={t("chat-invitations.people.cancel", { name: label() })}
                           variant="ghost"
                           class="group-person-remove"
                           disabled={state.pending !== null}
-                          onClick={() => void cancel(invite().inviteId)}
+                          onClick={() => void cancel(entry().inviteId)}
                         >
                           <X />
                         </IconButton>
@@ -123,9 +126,6 @@ export function ChannelInviteRows(props: { channelId: string }) {
             }}
           </For>
         </div>
-        <Show when={invites.list(props.channelId).length > 0}>
-          <p class="group-chat-hint">{t("channel.group.invite.note")}</p>
-        </Show>
       </section>
     </Show>
   );
