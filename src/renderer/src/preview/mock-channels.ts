@@ -45,6 +45,7 @@ import {
   withBrowserMember,
 } from "@codebot/contracts/ipc";
 import { markdownPreviewText } from "@codebot/contracts/markdown-preview-text";
+import { NO_VISITING_AGENTS, type VisitingAgents, type VisitingAgentsInput } from "@codebot/contracts/visiting-agents";
 import { sourceText } from "@codebot/i18n/source";
 import { avatarImageDataUrl } from "@codebot/ui/avatar-image";
 
@@ -94,6 +95,7 @@ export interface MockChannelSeed {
   guests?: ChatGuest[];
   invites?: ChannelInvite[];
   mayAskAgents?: boolean;
+  visiting?: VisitingAgents;
 }
 
 export function createMockChannels(
@@ -120,6 +122,9 @@ export function createMockChannels(
     seeds.flatMap((seed) => (seed.guests ? [[seed.channel.id, structuredClone(seed.guests)] as const] : [])),
   );
   const askAgents = new Set<string>(seeds.flatMap((seed) => (seed.mayAskAgents ? [seed.channel.id] : [])));
+  const visiting = new Map<string, VisitingAgents>(
+    seeds.flatMap((seed) => (seed.visiting ? [[seed.channel.id, structuredClone(seed.visiting)] as const] : [])),
+  );
   const promoted = new Set<string>();
   const changed = (channelId: string, revision: number) => emit({ type: "channels-changed", channelId, revision });
   const requireChannel = (id: string) => {
@@ -393,6 +398,37 @@ export function createMockChannels(
         canSetAgents: true,
         ...(memberInviteUrl ? { memberInviteUrl } : {}),
       };
+    },
+    channelVisitingAgents: async (input: VisitingAgentsInput): Promise<VisitingAgents> => {
+      const { channelId } = input;
+      const chat = visiting.get(channelId) ?? structuredClone(NO_VISITING_AGENTS);
+      if (input.action === "trust") {
+        chat.trusted = chat.trusted.filter((memberId) => memberId !== input.memberId);
+        if (input.mayBring) chat.trusted.push(input.memberId);
+      } else if (input.action === "remove") {
+        chat.agents = chat.agents.filter((agent) => agent.agentId !== input.agentId);
+      } else if (input.action === "bring") {
+        const { localAgentId, brief, dailyLimit } = input;
+        chat.agents.push({
+          agentId: `visiting:${crypto.randomUUID()}`,
+          name: agentName(localAgentId),
+          ownerMemberId: group?.self.id ?? "",
+          ownerName: group?.self.name ?? "",
+          state: "ready",
+          waiting: 0,
+          mine: { localAgentId, brief, dailyLimit, usedToday: 0, paused: false },
+        });
+      } else if (input.action === "set") {
+        for (const agent of chat.agents) {
+          if (agent.agentId !== input.agentId || !agent.mine) continue;
+          agent.mine.brief = input.brief ?? agent.mine.brief;
+          agent.mine.dailyLimit = input.dailyLimit ?? agent.mine.dailyLimit;
+          agent.mine.paused = input.paused ?? agent.mine.paused;
+          agent.state = agent.mine.paused ? "paused" : "ready";
+        }
+      }
+      visiting.set(channelId, chat);
+      return structuredClone(chat);
     },
     channelInvitations: async (input: ChannelInvitationsInput): Promise<ChannelInvitations> => {
       const { channelId } = input;

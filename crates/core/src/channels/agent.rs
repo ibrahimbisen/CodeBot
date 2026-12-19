@@ -63,6 +63,7 @@ pub const GROUP: Group = Group {
         "agent:channels:invitations",
         "agent:channels:server-guests",
         "agent:channels:guest-view",
+        "agent:channels:visiting",
         // analytics (RT-WIRE3-B)
         "agent:get-analytics", // RT-WIRE3-B
         "agent:get-usage", // BOOT

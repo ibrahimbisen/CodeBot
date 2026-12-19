@@ -10,6 +10,7 @@ import type { ConversationChannelSource } from "../conversation/conversation-typ
 import { ChannelEmptyState } from "./ChannelConversationParts";
 import { useChannels } from "./channels-context";
 import type { GroupChatView } from "./group-chat-view";
+import { VisitingAgentLines, VisitingAgentsBlock } from "./VisitingAgents";
 
 export function guestAgentProfile(agent: ChatGuestView["agents"][number]): AgentProfile {
   return {
@@ -30,7 +31,7 @@ export function guestAgentProfile(agent: ChatGuestView["agents"][number]): Agent
   };
 }
 
-function GuestPeopleDialog(props: { group: GroupChatView; onClose: () => void }) {
+function GuestPeopleDialog(props: { channelId: string; group: GroupChatView; onClose: () => void }) {
   const { t } = useText();
   return (
     <Dialog.Root open onOpenChange={(open) => !open && props.onClose()}>
@@ -54,6 +55,7 @@ function GuestPeopleDialog(props: { group: GroupChatView; onClose: () => void })
                     )}
                   </For>
                 </div>
+                <VisitingAgentsBlock channelId={props.channelId} />
               </section>
             </div>
           </Dialog.Content>
@@ -136,7 +138,7 @@ function GuestChatHeader(props: {
             <span>{current().channel.people?.length ?? 0}</span>
           </Button>
           <Show when={peopleOpen()}>
-            <GuestPeopleDialog group={props.group} onClose={() => setPeopleOpen(false)} />
+            <GuestPeopleDialog channelId={props.channelId} group={props.group} onClose={() => setPeopleOpen(false)} />
           </Show>
         </>
       )}
@@ -144,10 +146,11 @@ function GuestChatHeader(props: {
   );
 }
 
-function GuestAboveComposer(props: { mayAskAgents: boolean; group: GroupChatView }) {
+function GuestAboveComposer(props: { channelId: string; mayAskAgents: boolean; group: GroupChatView }) {
   const { t } = useText();
   return (
     <>
+      <VisitingAgentLines channelId={props.channelId} />
       <GroupTypingLine names={props.group.typingNames()} />
       <Show when={props.mayAskAgents}>
         <div class="group-ask-agents">
@@ -201,7 +204,7 @@ export function guestChannelSource(
       />
     ),
     SettingsPane: () => null,
-    AboveComposer: () => <GuestAboveComposer mayAskAgents={mayAsk()} group={guest.group} />,
+    AboveComposer: () => <GuestAboveComposer channelId={base.id} mayAskAgents={mayAsk()} group={guest.group} />,
     EmptyState: () => <ChannelEmptyState channelId={base.id} group={group} />,
   };
 }

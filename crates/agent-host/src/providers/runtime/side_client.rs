@@ -31,4 +31,12 @@ impl ProviderRuntime {
         self.describe(&client);
         Ok(client)
     }
+
+    pub fn side_codex_home(&self, account_id: Option<&str>) -> Result<std::path::PathBuf, ProviderError> {
+        let context = self.client_context("codex", account_id)?;
+        let mut environment = context.agent_environment();
+        environment.extend(context.provider_environment("codex"));
+        environment.extend(context.account_environment());
+        Ok(crate::codex_commands::codex_home(&environment))
+    }
 }

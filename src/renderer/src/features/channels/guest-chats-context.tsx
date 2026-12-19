@@ -6,6 +6,7 @@ import {
   type TeamPresenceSnapshot,
 } from "@codebot/contracts/ipc";
 import { GROUP_CHAT_CAPABILITY } from "@codebot/contracts/team-protocol/group-chat-v1";
+import { VISITING_AGENTS_CAPABILITY } from "@codebot/contracts/team-protocol/visiting-agents-v1";
 import type { SidebarGuestChat } from "@codebot/ui/features/sidebar/SidebarGuestChat";
 import { createEffect, createMemo, createSignal, flush, mapArray, onSettled, untrack } from "solid-js";
 import { EMPTY_TEAM_PRESENCE } from "../../app-defaults";
@@ -74,6 +75,7 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
     foldersMode: () => null,
     groupChatSupported: () => serverSupportsCapability(env.server(), GROUP_CHAT_CAPABILITY),
     guestsReady: () => false,
+    visitingReady: () => serverSupportsCapability(env.server(), VISITING_AGENTS_CAPABILITY),
     hostName: () => hostName() ?? "",
     selfMemberId: () => load.state.view?.memberId ?? null,
     canManagePeople: () => false,

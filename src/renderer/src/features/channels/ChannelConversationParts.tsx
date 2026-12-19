@@ -25,6 +25,7 @@ import { stoppedChannelTasks } from "./channel-conversation-rows";
 import { localChannelFolderCalls, remoteChannelFolderCalls } from "./channel-folders-port";
 import { useChannels } from "./channels-context";
 import type { GroupChatView } from "./group-chat-view";
+import { VisitingAgentLines } from "./VisitingAgents";
 
 export interface ChannelRoutineHost {
   localHost: () => boolean;
@@ -259,6 +260,7 @@ export function ChannelAboveComposer(props: { channelId: string; group?: GroupCh
                     </span>
                   </div>
                 </Show>
+                <VisitingAgentLines channelId={props.channelId} />
                 <GroupTypingLine names={shown().typingNames()} />
                 <Show when={shown().hasAgents() && !current().channel.archived}>
                   <div class="group-ask-agents">

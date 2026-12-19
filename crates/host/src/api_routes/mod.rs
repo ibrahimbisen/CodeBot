@@ -472,6 +472,7 @@ impl RouteServices {
             served.extend(channel_people::CAPABILITIES.iter().map(|name| (*name).to_string()));
             if self.chat_invites.get().is_some() {
                 served.insert(channel_people::INVITES_CAPABILITY.to_string());
+                served.insert(channel_people::VISITING_CAPABILITY.to_string());
             }
             if self.chat_invitations.get().is_some() {
                 served.insert(channel_people::INVITATIONS_CAPABILITY.to_string());

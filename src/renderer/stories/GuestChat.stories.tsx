@@ -1,4 +1,5 @@
 import type { ChannelMessage, ChatGuestView, ServerSummary } from "@codebot/contracts/ipc";
+import type { VisitingAgents } from "@codebot/contracts/visiting-agents";
 import { sourceText } from "@codebot/i18n/source";
 import { JoinServerDialog } from "@codebot/ui/features/servers/JoinServerDialog";
 import { fn } from "storybook/test";
@@ -31,9 +32,14 @@ const PICTURE =
 const SELF = { kind: "member", id: "member-self", name: "Norbert" } as const;
 const ADA = { kind: "member", id: "member-alice", name: "Alice Chen" } as const;
 const MAYA = { kind: "member", id: "member-maya", name: "Maya Singh" } as const;
+const NOVA = { kind: "agent", id: "visiting:nova", name: "Nova, Maya Singh’s agent" } as const;
 const RESEARCH = { kind: "agent", id: "research", name: "Research" } as const;
 
-type Line = [author: typeof SELF | typeof ADA | typeof MAYA | typeof RESEARCH, text: string, minutesAgo: number];
+type Line = [
+  author: typeof SELF | typeof ADA | typeof MAYA | typeof RESEARCH | typeof NOVA,
+  text: string,
+  minutesAgo: number,
+];
 
 function messagesOf(lines: Line[], withPicture: boolean): ChannelMessage[] {
   const now = Date.now();
@@ -74,7 +80,38 @@ function messagesOf(lines: Line[], withPicture: boolean): ChannelMessage[] {
   });
 }
 
-function seed(withAgent: boolean): MockChannelSeed[] {
+const VISITING: VisitingAgents = {
+  mayBring: true,
+  canTrust: false,
+  trusted: [],
+  agents: [
+    {
+      agentId: "visiting:nova",
+      name: "Nova",
+      ownerMemberId: "member-maya",
+      ownerName: "Maya Singh",
+      state: "offline",
+      waiting: 1,
+    },
+    {
+      agentId: "visiting:milo",
+      name: "Milo",
+      ownerMemberId: "member-self",
+      ownerName: "Norbert",
+      state: "ready",
+      waiting: 0,
+      mine: { localAgentId: "chief", brief: "", dailyLimit: 40, usedToday: 12, paused: false },
+    },
+  ],
+};
+
+const VISITING_LINES: Line[] = [
+  [SELF, "@Nova what time can Maya be at the station?", 2],
+  [NOVA, "Maya is free on Saturday from 07:00. I do not know more. Please ask Maya.", 1],
+  [SELF, "@Nova and on Sunday?", 0],
+];
+
+function seed(withAgent: boolean, visiting?: VisitingAgents): MockChannelSeed[] {
   const at = new Date(Date.now() - 3 * 24 * 3_600_000).toISOString();
   const lines: Line[] = [
     [ADA, "Welcome to the trip chat. Did you see the forecast for Saturday?", 46],
@@ -83,6 +120,7 @@ function seed(withAgent: boolean): MockChannelSeed[] {
     [ADA, "Here is the view from the top, taken last spring.", 18],
     ...(withAgent ? ([[RESEARCH, "The 07:40 train is the cheapest: 18 euro each.", 12]] satisfies Line[]) : []),
     [MAYA, "Wow, that looks great.", 3],
+    ...(visiting ? VISITING_LINES : []),
   ];
   return [
     {
@@ -106,6 +144,7 @@ function seed(withAgent: boolean): MockChannelSeed[] {
         ],
       },
       messages: messagesOf(lines, true),
+      ...(visiting ? { visiting } : {}),
     },
   ];
 }
@@ -120,6 +159,7 @@ const GUEST_CAPABILITIES = [
   "any-file-attachments",
   "media-attachments",
   "chat-guest-view-v1",
+  "visiting-agents-v1",
 ];
 
 function guestServer(change: Partial<ServerSummary> = {}): ServerSummary {
@@ -188,6 +228,8 @@ function twoHosts(
       channelCommand: (command, serverId) =>
         guest(serverId) ? host.api.agent.channelCommand(command) : agent.channelCommand(command, serverId),
       channelTyping: (input, serverId) => (guest(serverId) ? Promise.resolve() : agent.channelTyping(input, serverId)),
+      channelVisitingAgents: (input, serverId) =>
+        guest(serverId) ? host.api.agent.channelVisitingAgents(input) : agent.channelVisitingAgents(input, serverId),
       chatGuestView: async () => {
         if (view === "removed") throw new Error(sourceText("error.chat.guestNotFound"));
         return viewOf(view);
@@ -213,6 +255,7 @@ function GuestChatPlayground(props: {
   server?: Partial<ServerSummary>;
   view?: Partial<ChatGuestView> | "removed";
   withAgent?: boolean;
+  visiting?: VisitingAgents;
   options?: MockCodeBotOptions;
 }) {
   return (
@@ -223,7 +266,7 @@ function GuestChatPlayground(props: {
       }}
       dependencies={{
         createMock: (options) =>
-          twoHosts(options, { channels: seed(props.withAgent === true), agents: [] }, props.view ?? {}),
+          twoHosts(options, { channels: seed(props.withAgent === true, props.visiting), agents: [] }, props.view ?? {}),
         renderApp: () => <App />,
       }}
     />
@@ -238,6 +281,10 @@ export const ChatWithAgents: Story = {
   render: () => (
     <GuestChatPlayground withAgent view={{ mayAskAgents: true, agents: [{ id: "research", name: "Research" }] }} />
   ),
+};
+
+export const ChatWithVisitingAgents: Story = {
+  render: () => <GuestChatPlayground visiting={VISITING} />,
 };
 
 export const HostOffline: Story = {

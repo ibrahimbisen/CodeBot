@@ -7,10 +7,29 @@ import type {
   SetChannelPeopleInput,
   TeamPerson,
 } from "@codebot/contracts/ipc";
+import {
+  VISITING_AGENT_PROVIDERS,
+  type VisitingAgents,
+  type VisitingAgentsInput,
+} from "@codebot/contracts/visiting-agents";
 
 export type GroupChatEvent =
   | { type: "typing"; channelId: string; memberId: string; typing: boolean }
   | { type: "people-changed"; channelId: string };
+
+export interface OwnAgent {
+  id: string;
+  name: string;
+}
+
+export async function ownAgentsForChats(api: CodeBotDesktopApi): Promise<OwnAgent[]> {
+  const agents = await api.agent.listAgents("local");
+  return agents.flatMap((agent) =>
+    VISITING_AGENT_PROVIDERS.some((provider) => provider === agent.provider)
+      ? [{ id: agent.id, name: agent.name }]
+      : [],
+  );
+}
 
 export interface GroupChatApi {
   listPeople: () => Promise<TeamPerson[]>;
@@ -18,6 +37,8 @@ export interface GroupChatApi {
   setTyping: (input: ChannelTypingInput) => Promise<void>;
   guests: (input: ChannelGuestsInput) => Promise<ChannelGuests>;
   invitations?: ((input: ChannelInvitationsInput) => Promise<ChannelInvitations>) | undefined;
+  visiting?: ((input: VisitingAgentsInput) => Promise<VisitingAgents>) | undefined;
+  ownAgents?: (() => Promise<OwnAgent[]>) | undefined;
   subscribe: (listener: (event: GroupChatEvent) => void) => () => void;
 }
 
@@ -28,6 +49,8 @@ export function desktopGroupChat(api: CodeBotDesktopApi, serverId: () => string)
     setTyping: (input) => api.agent.channelTyping(input),
     guests: (input) => api.agent.channelGuests(input, serverId()),
     invitations: (input) => api.agent.channelInvitations(input, serverId()),
+    visiting: (input) => api.agent.channelVisitingAgents(input, serverId()),
+    ownAgents: () => ownAgentsForChats(api),
     subscribe: (listener) =>
       api.agent.onScopedEvent(({ serverId: source, event }) => {
         if (source !== serverId()) return;

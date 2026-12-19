@@ -217,7 +217,7 @@ async fn is_owner(host: &Arc<AgentHost>, actor_id: &str) -> bool {
 pub(super) struct Viewer {
     pub id: String,
     pub admin: bool,
-    owner: bool,
+    pub owner: bool,
 }
 
 pub(super) async fn viewer(host: &Arc<AgentHost>, actor: &Value) -> Viewer {

@@ -213,6 +213,7 @@ import {
 import { SKILL_LEARNING_CAPABILITY, SKILL_LEARNING_ROUTES } from "@codebot/contracts/team-protocol/skill-learning-v1";
 import { USAGE_CREDITS_CAPABILITY, USAGE_CREDITS_ROUTES } from "@codebot/contracts/team-protocol/usage-credits-v1";
 import { WORKSPACE_ONLY_PROCESS_LIMIT_CAPABILITY } from "@codebot/contracts/team-protocol/workspace-only-process-limit-v1";
+import { parseVisitingAgents } from "@codebot/contracts/visiting-agents";
 import { sourceText } from "@codebot/i18n/source";
 import { createCodeBotLogger } from "@codebot/logging";
 import { retryOperationIds } from "@codebot/team-client/retry-operation-id";
@@ -771,6 +772,10 @@ export function agentIpcHandlers({
         remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
       }),
       channelInvitations: scopedHandler(parseChannelInvitations, {
+        local: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+        remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+      }),
+      channelVisitingAgents: scopedHandler(parseVisitingAgents, {
         local: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
         remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
       }),

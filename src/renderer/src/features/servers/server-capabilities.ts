@@ -30,6 +30,7 @@ export function serverSupportsCapability(
       capability === "chat-guests-v1" ||
       capability === "chat-guest-view-v1" ||
       capability === "chat-invitations-v1" ||
+      capability === "visiting-agents-v1" ||
       capability === "channel-delete-v1" ||
       capability === "channel-attention-v1" ||
       capability === "channel-isolation-v1" ||

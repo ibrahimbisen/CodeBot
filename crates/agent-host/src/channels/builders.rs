@@ -127,9 +127,8 @@ pub fn leading_address(value: &str) -> (Vec<ChatTagReference>, bool, usize) {
     (mentions, everyone, end)
 }
 
-/// `#typedAddress(eligible, text)`: the members that the text names with `@name`, in order.
-pub fn typed_address(host: &AgentHost, eligible: &[String], text: &str) -> Vec<String> {
-    let members: Vec<(String, String)> = super::hooks(host)
+pub fn member_names(host: &AgentHost, eligible: &[String]) -> Vec<(String, String)> {
+    super::hooks(host)
         .agents()
         .iter()
         .filter_map(|agent| {
@@ -137,7 +136,15 @@ pub fn typed_address(host: &AgentHost, eligible: &[String], text: &str) -> Vec<S
             let name = codebot_runtime::js_text::js_trim(agent["name"].as_str().unwrap_or_default()).to_string();
             (eligible.iter().any(|item| item == id) && !name.is_empty()).then(|| (id.to_string(), name))
         })
-        .collect();
+        .collect()
+}
+
+/// `#typedAddress(eligible, text)`: the members that the text names with `@name`, in order.
+pub fn typed_address(host: &AgentHost, eligible: &[String], text: &str) -> Vec<String> {
+    typed_names(&member_names(host, eligible), text)
+}
+
+pub fn typed_names(members: &[(String, String)], text: &str) -> Vec<String> {
     static AFTER: OnceLock<fancy_regex::Regex> = OnceLock::new();
     static LEAD: OnceLock<fancy_regex::Regex> = OnceLock::new();
     let after_name = AFTER.get_or_init(|| js_regex(r"^[\p{L}\p{N}_'’-]", true, false));

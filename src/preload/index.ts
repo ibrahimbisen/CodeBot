@@ -138,6 +138,7 @@ import {
 } from "@codebot/contracts/ipc-events";
 import { decodeAcceptedOwnerTransfer, decodeOwnerTransfer } from "@codebot/contracts/owner-transfer";
 import { decodeChannelCompactAvailability } from "@codebot/contracts/team-protocol/channel-compact-availability-v1";
+import { decodeVisitingAgents } from "@codebot/contracts/visiting-agents";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   decodeAccountUsageFromMain,
@@ -779,6 +780,7 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   channelInvites: decodeChannelInvites,
   channelGuests: decodeChannelGuests,
   channelInvitations: decodeChannelInvitations,
+  channelVisitingAgents: decodeVisitingAgents,
   serverGuests: decodeServerGuests,
   chatGuestView: decodeChatGuestView,
   clearChannelContext: decodeVoid,
