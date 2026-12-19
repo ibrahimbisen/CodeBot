@@ -1158,6 +1158,35 @@ export const InvitationCard: Story = {
   decorators: [(Story) => <div style={{ width: "300px", height: "100vh" }}>{Story()}</div>],
 };
 
+/** An invitation to a whole server says so, with the role that the owner chose. */
+export const InvitationCardServer: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitations: [
+      {
+        ...invitation,
+        kind: "server",
+        role: "admin",
+        inviteId: "invite-studio",
+        chatName: "Studio",
+        hostName: "Mehmet",
+      },
+      {
+        ...invitation,
+        kind: "server",
+        role: "member",
+        inviteId: "invite-lab",
+        chatName: "Research lab",
+        hostName: "Aylin Demir",
+      },
+      invitation,
+    ],
+    onAcceptInvitation: fn(),
+    onDeclineInvitation: fn(),
+  },
+  decorators: [(Story) => <div style={{ width: "300px", height: "100vh" }}>{Story()}</div>],
+};
+
 export const InvitationCardBusy: Story = {
   args: {
     ...guestFolderArgs,
