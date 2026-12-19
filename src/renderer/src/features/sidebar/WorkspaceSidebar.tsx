@@ -41,6 +41,7 @@ import { guestChatId, guestChatServerId } from "../channels/guest-chat-state";
 import { useGuestChats } from "../channels/guest-chats-context";
 import { useConversation } from "../conversation/conversation-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
+import { useSidebarInvitations } from "../invitations/InvitationCards";
 import { useProjects } from "../projects/projects-context";
 import { useServerActions } from "../servers/server-actions";
 import { serverRoleCanAdminister } from "../servers/server-capabilities";
@@ -95,6 +96,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const serverScope = useServerScope();
   const { activeServer, activeServerId, activeServerSupportsCapability } = useServers();
   const guestChats = useGuestChats();
+  const invitationProps = useSidebarInvitations(() => layout.leftPanelCompact());
   const [chatWindows, setChatWindows] = createSignal<ChatWindowTarget[]>([]);
   onSettled(() => {
     const unsubscribe = appPort().onChatWindows(setChatWindows);
@@ -776,6 +778,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
             : (agentId) => void appPort().openChatWindow({ serverId: activeServerId(), agentId })
         }
         windowAgentIds={windowAgentIds()}
+        {...invitationProps()}
         compact={layout.leftPanelCompact()}
         onExpand={layout.expandSidebar}
         onCollapse={() => layout.setSidebarClosed(true)}

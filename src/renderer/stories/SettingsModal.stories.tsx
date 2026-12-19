@@ -167,6 +167,12 @@ const storyAgentDock = {
   hiddenAgentIds: new Set<string>(),
 };
 
+const storyBlockedPeople = [
+  { userId: "blocked-1", name: "Ada Novak" },
+  { userId: "blocked-2", name: null },
+  { userId: "blocked-3", name: "Alexandra Montgomery-Whitfield the Third of Somewhere Far Away" },
+];
+
 function SettingsModalStory(props: {
   initialOpen: boolean;
   initialTab?: SettingsTab;
@@ -178,9 +184,21 @@ function SettingsModalStory(props: {
   codexLiveAccess?: CodexLiveAccess;
   agentDock?: boolean;
   accountService?: AccountServiceStoryState;
+  blocked?: "some" | "none" | "failed";
 }) {
   const previousApi = window.codebot;
   const mock = createMockCodeBot(props.voice);
+  if (props.blocked) {
+    let people = props.blocked === "some" ? storyBlockedPeople : [];
+    mock.api.chatInvitations.blocks = async () => {
+      if (props.blocked === "failed") throw new Error("offline");
+      return { people };
+    };
+    mock.api.chatInvitations.unblock = async ({ userId }) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      people = people.filter((person) => person.userId !== userId);
+    };
+  }
   window.codebot = mock.api;
   onCleanup(() => {
     mock.dispose();
@@ -394,6 +412,18 @@ export const Narrow: Story = {
 
 export const Profile: Story = {
   render: () => <SettingsModalStory initialOpen initialTab="profile" />,
+};
+
+export const BlockedPeople: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" blocked="some" />,
+};
+
+export const BlockedPeopleNone: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" blocked="none" />,
+};
+
+export const BlockedPeopleFailed: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" blocked="failed" />,
 };
 
 export const AccountServiceDefault: Story = {

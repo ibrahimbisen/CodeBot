@@ -48,6 +48,7 @@ import type { CodexLiveAccess } from "../speech/codex-live-access";
 import { UpdateServerSetting } from "../updates/UpdateServerSetting";
 import { SettingsVelmTab } from "../velm/SettingsVelmTab";
 import { useVelmActions, velmAvailableOn } from "../velm/velm-actions";
+import { BlockedPeople } from "./BlockedPeople";
 import type { LiveVoiceAccountChoice } from "./LiveVoiceAccountRow";
 import { createNotificationLevelsStore } from "./notification-levels-store";
 import { createProfileActivityStore } from "./profile-activity-store";
@@ -408,6 +409,7 @@ export function SettingsModal(props: SettingsModalProps) {
             canRevokeSession={Boolean(props.onRevokeAccountSession)}
             onSignOut={props.onSignOut}
             service={props.accountService}
+            blockedPeople={<BlockedPeople />}
           />
         </Tabs.Content>
 
