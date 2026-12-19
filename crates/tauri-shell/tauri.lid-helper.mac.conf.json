@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "macOS": {
+      "files": {
+        "Library/LaunchServices/app.codebot.desktop.lid": "../../.codebot-build/tauri-resources/lid-helper/app.codebot.desktop.lid"
+      }
+    }
+  }
+}
