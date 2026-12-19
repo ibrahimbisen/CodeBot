@@ -417,7 +417,46 @@ impl Power {
     fn resume(&self, app: &AppHandle) {
         super::run_marker::resume();
         self.wake.resume(Arc::new(CoreRoutines(app.clone())));
+        renew_signal_after_wake(app);
     }
+}
+
+/// How often the wake waits for a route to the internet, and for how long at most.
+const WAKE_ONLINE_POLL: Duration = Duration::from_secs(1);
+const WAKE_ONLINE_MAX: Duration = Duration::from_secs(90);
+
+/// Waits until `online` answers `true`; answers `false` after `max`.
+pub fn wait_until_online(poll: Duration, max: Duration, online: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + max;
+    loop {
+        if online() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(poll);
+    }
+}
+
+/// After a wake: the Signal socket of the host is dead (the network went away in the sleep), but the page learns it
+/// only at its next probe, up to 4.5 minutes later, and the phone cannot connect until then. When a route to the
+/// internet is back, the host opens a new Signal socket at once.
+fn renew_signal_after_wake(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("codebot-wake-signal".into())
+        .spawn(move || {
+            let online = wait_until_online(WAKE_ONLINE_POLL, WAKE_ONLINE_MAX, || CoreRoutines(app.clone()).online());
+            let Some(bridge) = crate::team_webrtc::bridge(&app) else { return };
+            tracing::info!(online, "The computer woke: the host opens its Signal socket again.");
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = bridge.renew_host_signal().await {
+                    tracing::debug!(%error, "the Signal socket was not renewed after the wake");
+                }
+            });
+        })
+        .ok();
 }
 
 /// How long a relaunched app stays out of App Nap and keeps the computer from idle sleep while it starts.
@@ -627,6 +666,15 @@ mod tests {
         assert!(serve.sync(None).is_some());
         assert_eq!(serve.holding(), None);
         assert_eq!(serve.sync(None), None);
+    }
+
+    #[test]
+    fn the_wake_waits_for_a_route_and_gives_up_at_the_limit() {
+        let reads = AtomicUsize::new(0);
+        let online = wait_until_online(Duration::from_millis(5), Duration::from_secs(5), || reads.fetch_add(1, Ordering::SeqCst) >= 3);
+        assert!(online);
+        assert_eq!(reads.load(Ordering::SeqCst), 4, "three offline reads, then the online one");
+        assert!(!wait_until_online(Duration::from_millis(5), Duration::from_millis(30), || false), "no route: it still ends");
     }
 
     #[derive(Default)]

@@ -357,6 +357,11 @@ export const messages = defineMessages("settings", {
   "settings.mobileConnect.phones.title": "Your phones",
   "settings.mobileConnect.phones.description": "Phones that use CodeBot with this account.",
   "settings.mobileConnect.phones.add": "Add phone",
+  "settings.mobileConnect.battery.title": "Keep your phone connected on battery",
+  "settings.mobileConnect.battery.description":
+    "On battery, this computer can go to sleep when you leave it, and your phone loses the connection. Turn this on to keep it awake on battery too. The battery runs down faster. A closed lid still puts it to sleep.",
+  "settings.mobileConnect.battery.turnOn": "Keep awake on battery",
+  "settings.mobileConnect.battery.dismiss": "Not now",
   "settings.mobileConnect.phones.empty.title": "No phones yet",
   "settings.mobileConnect.phones.empty.description": "Chat with your agents and follow their work from your phone.",
   "settings.mobileConnect.devices.lastActive": "Last active: {time}",
