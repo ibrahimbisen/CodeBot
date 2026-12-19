@@ -221,7 +221,7 @@ export function ChannelPeopleDialog(props: {
                         </div>
                       }
                     />
-                    <Show when={canInvite()}>
+                    <Show when={canInvite() && state.emails.length > 0}>
                       <p class="group-chat-hint group-section-note">{t("channel.group.guest.onlyThisChat")}</p>
                     </Show>
                     <Show when={members().length === 0 && (candidates().length > 0 || canInvite())}>
@@ -423,9 +423,7 @@ export function ChannelPeopleDialog(props: {
                 >
                   {t("channel.group.add.back")}
                 </Button>
-                <span class="group-chat-hint" role="status">
-                  {state.picked.length + state.emails.length === 0 ? t("channel.group.add.pickOne") : ""}
-                </span>
+                <span />
                 <Button
                   type="button"
                   loading={state.pending}

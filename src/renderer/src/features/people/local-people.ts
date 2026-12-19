@@ -95,7 +95,8 @@ export function useContacts(query: () => string): {
     ask: async () => {
       if (!api) return;
       try {
-        setAccess(await api.askContacts());
+        const answer = await api.askContacts();
+        setAccess(answer === "unknown" ? "denied" : answer);
       } catch {
         setAccess("denied");
       }

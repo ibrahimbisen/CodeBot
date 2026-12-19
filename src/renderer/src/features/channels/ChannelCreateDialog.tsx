@@ -196,7 +196,7 @@ export function ChannelCreateDialog() {
                         </Show>
                       }
                     />
-                    <Show when={channels.invites.supported()}>
+                    <Show when={channels.invites.supported() && picked.emails.length > 0}>
                       <p class="group-chat-hint group-section-note">{t("channel.group.guest.onlyThisChat")}</p>
                     </Show>
                   </fieldset>
