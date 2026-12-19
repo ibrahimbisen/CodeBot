@@ -356,6 +356,11 @@ fn a_channel_reply_says_its_text_or_a_catalog_text() {
     let own = Levels::from([("a1".to_owned(), "needs-me".to_owned())]);
     assert!(say(&next, "all", &agent(true), None, &own).is_empty(), "the agent's own level");
     assert!(say(&next, "all", &[], None, &levels).is_empty(), "unknown agent");
+    // The member muted the chat: no reply of its agents is shown. Another chat is not muted.
+    let muted = Levels::from([("c1".to_owned(), "nothing".to_owned())]);
+    assert!(say(&next, "all", &agent(true), None, &muted).is_empty(), "the muted chat");
+    let elsewhere = Levels::from([("c2".to_owned(), "nothing".to_owned())]);
+    assert_eq!(say(&next, "all", &agent(true), None, &elsewhere).len(), 1, "another chat is muted");
     let threads = [channel("c1", "a1", 2, "completed"), channel("c2", "a1", 2, "completed")];
     assert_eq!(channel_replies::channel_for_thread(&threads, "ct").map(|c| c.id), Some("c1"[..].to_owned()));
     assert_eq!(channel_replies::channel_for_thread(&threads, "zz"), None);
