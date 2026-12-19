@@ -162,7 +162,6 @@ export const messages = defineMessages("channel", {
   "channel.group.settings.empty": "Only agents are in this chat. Add a person to make it a group chat.",
   "channel.group.add.submit": "Add",
   "channel.group.add.back": "Back",
-  "channel.group.add.pickOne": "Pick someone, or type a full email.",
   "channel.group.add.none": "Everyone on this server is already in this chat.",
   "channel.group.add.failed": "Could not change the people in this chat.",
   "channel.group.remove.ask": "Remove {name} from this chat?",

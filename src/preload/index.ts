@@ -1022,6 +1022,7 @@ const codebotApi: CodeBotDesktopApi = {
     setExtent: decodeVoid,
     setXWayland: decodeVoid,
     closeChat: decodeVoid,
+    chatChanged: decodeVoid,
     listDisplays: decodeAgentDockDisplays,
     drag: decodeVoid,
     moved: decodeAgentDockOffset,

@@ -2398,4 +2398,10 @@ new route of the server cannot open there. `codebot-chat-guests-v1.json` keeps t
 The address needs the sign-in of the owner, not "Publish this server". It is hidden in the owner's list of servers. It stops
 at sign-out and opens again at sign-in. Add a route for guests only with a check in `guest_door.rs`, a decision in
 `crates/host/tests/fixtures/guest-decisions.json` and a case in `crates/core/tests/chat_guests_two_computers.rs`.
+A joined guest chat also shows as a row in the sidebar list of this computer, in the group "Invited chats"
+(`SidebarGuestChatRow`, `SidebarGuestChatGroup` in `packages/ui/src/features/sidebar/`). The row is the chat logo
+(`ChannelAvatar` with its `host` face on the corner) and "· host name", which shrinks before the chat name. A click
+selects the guest server, so the chat still opens in its own window, and the server rail keeps its entry. The row has
+no unread count, last message or folder place yet: the list is not a second scope of the guest server. The card for an
+open invitation (`SidebarInvitationCard`) is a view only; nothing passes it data.
 See [plan 020](../../plans/020-group-chat.md), section 9.

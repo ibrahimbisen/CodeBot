@@ -225,15 +225,12 @@
   color: var(--codebot-text-muted);
   font-size: var(--codebot-text-sm);
 }
-.person-contacts-prompt {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--codebot-space-2);
-  padding: var(--codebot-space-1) 0;
+.person-suggestions .person-suggestion-note {
+  padding-inline: 0;
 }
-.person-contacts-prompt .person-suggestion-note {
-  padding: 0;
+.person-contacts-row.ui-button {
+  align-self: flex-start;
+  margin-inline-start: calc(var(--codebot-space-3) * -1);
 }
 
 .server-settings-role-select {

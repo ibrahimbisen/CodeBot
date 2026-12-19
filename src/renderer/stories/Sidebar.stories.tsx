@@ -3,6 +3,7 @@ import { Button } from "@codebot/ui";
 import type { AvatarMood } from "@codebot/ui/bloub-avatar";
 import type { ThreadItem } from "@codebot/ui/features/conversation/threads/thread-types";
 import { Sidebar } from "@codebot/ui/features/sidebar/Sidebar";
+import type { SidebarInvitation } from "@codebot/ui/features/sidebar/SidebarInvitationCard";
 import { SidebarMachineCard } from "@codebot/ui/features/sidebar/SidebarMachineCard";
 import { SidebarStorageCard } from "@codebot/ui/features/sidebar/SidebarStorageCard";
 import { normalizeSidebarPinnedItems, type SidebarPinnedItem } from "@codebot/ui/features/sidebar/sidebar-pins";
@@ -1034,4 +1035,80 @@ function FeltBadgeTransitions(props: Parameters<typeof Sidebar>[0]) {
 export const FeltBadgeMotion: Story = {
   args: { pinnedItems: [{ kind: "agent", id: "chief" }], activeAgentId: "research" },
   render: (storyArgs) => <SettledArgs>{() => <FeltBadgeTransitions {...storyArgs} />}</SettledArgs>,
+};
+
+const [storyLocalServer] = STORY_SERVERS;
+if (!storyLocalServer) throw new Error("Story server fixtures need a local server.");
+
+function guestServer(id: string, name: string, patch: Partial<typeof storyLocalServer> = {}): typeof storyLocalServer {
+  return {
+    ...storyLocalServer,
+    id,
+    name: `Chat: ${name}`,
+    kind: "remote",
+    role: "member",
+    active: false,
+    thisComputer: undefined,
+    compatibility: null,
+    ...patch,
+  };
+}
+
+const guestChats = [
+  { server: guestServer("guest-sprint", "Sprint Planning"), name: "Sprint Planning", hostName: "Mehmet" },
+  {
+    server: guestServer("guest-long", "Quarterly budget review with the whole finance group"),
+    name: "Quarterly budget review with the whole finance group",
+    hostName: "Mehmet Yildirim-Schneider",
+  },
+  {
+    server: guestServer("guest-garage", "Garage Band", { notificationsMuted: true }),
+    name: "Garage Band",
+    hostName: "Aylin",
+  },
+  {
+    server: guestServer("guest-book", "Book Club", { state: "offline" }),
+    name: "Book Club",
+    hostName: "Deniz",
+  },
+];
+
+const invitation: SidebarInvitation = {
+  inviteId: "invite-design-review",
+  chatName: "Design Review",
+  hostName: "Mehmet",
+  hostAvatarUrl: null,
+  pending: null,
+  error: null,
+};
+
+export const InvitedChats: Story = {
+  args: { guestChats },
+  decorators: [(Story) => <div style={{ width: "300px", height: "100vh" }}>{Story()}</div>],
+};
+
+export const InvitedChatsNarrow: Story = {
+  args: { guestChats, compact: true },
+  decorators: [(Story) => <div style={{ width: "72px", height: "100vh" }}>{Story()}</div>],
+};
+
+export const InvitationCard: Story = {
+  args: { guestChats, invitations: [invitation], onAcceptInvitation: fn(), onDeclineInvitation: fn() },
+  decorators: [(Story) => <div style={{ width: "300px", height: "100vh" }}>{Story()}</div>],
+};
+
+export const InvitationCardBusy: Story = {
+  args: {
+    guestChats,
+    invitations: [
+      { ...invitation, pending: "accept" },
+      {
+        ...invitation,
+        inviteId: "invite-failed",
+        chatName: "Pitch Deck Crew",
+        error: "The invitation could not be accepted. Try again.",
+      },
+    ],
+  },
+  decorators: [(Story) => <div style={{ width: "300px", height: "100vh" }}>{Story()}</div>],
 };

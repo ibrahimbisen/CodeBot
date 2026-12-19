@@ -1,7 +1,7 @@
 import type { AvatarHue } from "@codebot/contracts/ipc";
 import { avatarHueSwatch } from "@codebot/ui/bloub-avatar";
 import type { JSX } from "@solidjs/web";
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 
 const MAX_FACES = 4;
 
@@ -42,6 +42,7 @@ interface ChannelLogoProps<T extends { key: string }> {
   faces: readonly T[];
   layout?: "row" | "cluster" | undefined;
   renderFace: (face: T) => JSX.Element;
+  corner?: JSX.Element | undefined;
 }
 
 /** The chat logo: a round icon in front, and a ring of the members' faces around it. */
@@ -82,6 +83,7 @@ export function ChannelLogoFaces<T extends { key: string }>(props: ChannelLogoPr
         }}
       </For>
       <span class="channel-logo-tile">{props.tile}</span>
+      <Show when={props.corner}>{(corner) => <span class="channel-logo-host">{corner()}</span>}</Show>
     </span>
   );
 }

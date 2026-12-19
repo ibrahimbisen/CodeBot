@@ -3,7 +3,7 @@ import {
   removeAttachmentReferences,
   serializeAttachmentReference,
 } from "@codebot/contracts/attachment-references";
-import type { ChannelIcon, ChannelMember, DraftAttachment } from "@codebot/contracts/ipc";
+import { AGENT_DOCK_LIMITS, type ChannelIcon, type ChannelMember, type DraftAttachment } from "@codebot/contracts/ipc";
 import {
   createEffect,
   createMemo,
@@ -21,6 +21,7 @@ import {
 } from "solid-js";
 import { AmbientMotion, useAmbientMotion } from "../../ambient-motion";
 import type { AvatarMood } from "../../bloub-avatar";
+import { Button } from "../../button";
 import { ContextMenu, DropdownMenu } from "../../complex";
 import { createMenuSearch } from "../../components/createMenuSearch";
 import { createScrollFades } from "../../components/createScrollFades";
@@ -189,6 +190,11 @@ export interface AgentDockVoice {
   onSend: () => void;
 }
 
+export interface AgentDockNotice {
+  id: number;
+  text: string;
+}
+
 export type AgentDockDragPhase = "start" | "move" | "end";
 
 export interface AgentDockShapeRect {
@@ -220,6 +226,8 @@ export interface AgentDockProps {
   onOpenSettings?: (() => void) | undefined;
   onHide?: (() => void) | undefined;
   onMove?: ((seat: AgentDockSeatRef, before: AgentDockSeatRef | null) => Promise<void> | void) | undefined;
+  notice?: AgentDockNotice | null | undefined;
+  onNoticeClose?: (() => void) | undefined;
   closeRequest?: number | undefined;
   blurRequest?: number | undefined;
   side?: "left" | "right" | undefined;
@@ -297,6 +305,7 @@ function spreadShelf(wants: readonly number[], heights: readonly number[]): numb
   return centers;
 }
 
+const NOTICE_MS = 8_000;
 const SEAT_LAG = 0.3;
 const SHELF_GAP = 12;
 const SHELF_ITEM_GAP = 8;
@@ -361,6 +370,7 @@ export function AgentDock(props: AgentDockProps) {
   let handleArc!: SVGPathElement;
   let handleHit!: SVGPathElement;
   let shelf: HTMLUListElement | undefined;
+  let noticeCard: HTMLElement | undefined;
   let shelfShown = false;
   let shelfCards: ShelfCard[] = [];
   let shelfSeats: readonly string[] = initialSeats;
@@ -601,6 +611,7 @@ export function AgentDock(props: AgentDockProps) {
     if (moving) return report(null);
     const parts: Element[] = [dockEdge, ...(props.onDrag ? [handleHit] : [])];
     if (panelOpen.value > 0.001) parts.push(panelEdge);
+    if (noticeCard) parts.push(noticeCard);
     if (shelf && !shelf.hidden) parts.push(...shelfCards.map((card) => card.element));
     report(
       parts
@@ -618,24 +629,38 @@ export function AgentDock(props: AgentDockProps) {
   const menuPlacement = (): "right-end" | "left-end" => (props.side === "left" ? "right-end" : "left-end");
 
   const [addQuery, setAddQuery] = createSignal("");
-  const addSearch = () => props.available.length + props.availableChannels.length >= ADD_SEARCH_MIN;
+  const dockFull = () => props.seats.filter((seat) => !seat.temporary).length >= AGENT_DOCK_LIMITS.seats;
+  const addSearch = () => !dockFull() && props.available.length + props.availableChannels.length >= ADD_SEARCH_MIN;
   const addMenuClass = () => (addSearch() ? "agent-dock-add-menu agent-dock-add-menu-search" : "agent-dock-add-menu");
   const addText = () => (addSearch() ? addQuery().trim().toLocaleLowerCase() : "");
   const addMatches = createMemo(() => {
+    if (dockFull()) return [];
     const text = addText();
     return text ? props.available.filter((agent) => agent.name.toLocaleLowerCase().includes(text)) : props.available;
   });
   const addChannelMatches = createMemo(() => {
+    if (dockFull()) return [];
     const text = addText();
     return text
       ? props.availableChannels.filter((channel) => channel.name.toLocaleLowerCase().includes(text))
       : props.availableChannels;
   });
+  const noticeOutside = () => (state.open ? null : (props.notice ?? null));
+  createEffect(
+    () => props.notice?.id,
+    (id) => {
+      if (id === undefined) return undefined;
+      const timer = window.setTimeout(() => props.onNoticeClose?.(), NOTICE_MS);
+      return () => window.clearTimeout(timer);
+    },
+  );
   const addEmpty = () => addMatches().length === 0 && addChannelMatches().length === 0;
   const addEmptyText = () =>
-    props.available.length === 0 && props.availableChannels.length === 0
-      ? t("agent.dock.allAdded")
-      : t("agent.dock.noMatch", { query: addQuery().trim() });
+    dockFull()
+      ? t("agent.dock.full", { count: AGENT_DOCK_LIMITS.seats })
+      : props.available.length === 0 && props.availableChannels.length === 0
+        ? t("agent.dock.allAdded")
+        : t("agent.dock.noMatch", { query: addQuery().trim() });
   const addFades = createScrollFades();
   onCleanup(() => addFades.stop());
   const addMenu = createMenuSearch({
@@ -1586,6 +1611,29 @@ export function AgentDock(props: AgentDockProps) {
           }}
         />
 
+        <Show when={noticeOutside()}>
+          {(notice) => (
+            <Button
+              type="button"
+              variant="ghost"
+              class="agent-dock-notice"
+              aria-live="assertive"
+              ref={(element) => {
+                noticeCard = element;
+                queueMicrotask(reportShape);
+                onCleanup(() => {
+                  noticeCard = undefined;
+                  queueMicrotask(reportShape);
+                });
+              }}
+              style={{ right: `${STAGE_WIDTH - DOCK_LEFT + SHELF_GAP}px` }}
+              onClick={() => props.onNoticeClose?.()}
+            >
+              {notice().text}
+            </Button>
+          )}
+        </Show>
+
         <section
           class="agent-dock-panel"
           ref={(element) => (panelContent = element)}
@@ -1610,6 +1658,7 @@ export function AgentDock(props: AgentDockProps) {
                     <AgentDockChat
                       seat={seat()}
                       chat={props.chat(refOfKey(id))}
+                      notice={props.notice?.text}
                       draft={state.drafts[id] ?? ""}
                       pending={state.pending[id] ?? []}
                       files={state.files[id] ?? []}

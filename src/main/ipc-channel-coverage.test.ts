@@ -78,6 +78,7 @@ const mainCalls = collectCalls(mainSources, PRELOAD_ONLY_CALLEES);
 const preloadCalls = collectCalls(preloadSources, []);
 
 const RUST_SHELL_EVENTS: ReadonlyMap<string, string> = new Map([
+  ["agentDock.chatChanged", "crates/tauri-shell/src/overlays/dock.rs"],
   ["devServers.changed", "crates/core/src/channels/dev_servers.rs"],
   ["devServers.output", "crates/core/src/channels/dev_servers.rs"],
   ["terminal.data", "crates/tauri-shell/src/terminal.rs"],
