@@ -220,8 +220,8 @@ describe("channel invitations", () => {
 describe("the Team API route", () => {
   const codec = optionalRouteCodec(CHAT_INVITATIONS_ROUTES.channel);
 
-  it("is registered last and is a new capability", () => {
-    expect(TEAM_CURRENT_CAPABILITIES.at(-1)).toBe(CHAT_INVITATIONS_CAPABILITY);
+  it("is registered right before the visiting agents and is a new capability", () => {
+    expect(TEAM_CURRENT_CAPABILITIES.at(-2)).toBe(CHAT_INVITATIONS_CAPABILITY);
   });
 
   it("keeps the fields of the request and drops the others", () => {
