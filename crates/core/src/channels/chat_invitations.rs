@@ -19,11 +19,14 @@ const SEEN_LIMIT: usize = 50;
 const ID_LIMIT: usize = 128;
 const NAME_LIMIT: usize = 120;
 const URL_LIMIT: usize = 2_048;
+const ACCESS_STATES: [&str; 3] = ["allowed", "waiting", "refused"];
 
 pub const GROUP: Group = Group {
     name: "chatInvitations",
     requests: &[
         "people:directory",
+        "people:access",
+        "people:set-access",
         "chat-invitations:list",
         "chat-invitations:seen",
         "chat-invitations:accept",
@@ -325,6 +328,27 @@ impl Inbox {
     }
 }
 
+impl Inbox {
+    async fn access(&self) -> Result<Value, RpcError> {
+        let Some(mut access) = chat_invitations::people_access(self.services.account().as_ref()).await.map_err(rpc)? else {
+            return Ok(json!({ "supported": false, "people": [], "truncated": false }));
+        };
+        for person in access.get_mut("people").and_then(Value::as_array_mut).into_iter().flatten() {
+            let picture = self.picture(&person["avatarUrl"]).await;
+            if let Some(person) = person.as_object_mut() {
+                person.insert("avatarUrl".into(), picture);
+            }
+        }
+        Ok(access)
+    }
+
+    async fn set_access(&self, user_id: &str, state: &str) -> Result<Value, RpcError> {
+        chat_invitations::set_person_access(self.services.account().as_ref(), user_id, state).await.map_err(rpc)?;
+        (self.changed)();
+        Ok(Value::Null)
+    }
+}
+
 pub fn inbox(context: &Context) -> Arc<Inbox> {
     struct Shared(Arc<Inbox>);
     let shared = context.shared(|context| {
@@ -397,6 +421,21 @@ fn register(registry: &mut Registry, context: &Context) {
     registry.register("people:directory", move |_call| {
         let this = Arc::clone(&this);
         async move { this.directory().await }
+    });
+    let this = Arc::clone(&shared);
+    registry.register("people:access", move |_call| {
+        let this = Arc::clone(&this);
+        async move { this.access().await }
+    });
+    let this = Arc::clone(&shared);
+    registry.register("people:set-access", move |call| {
+        let this = Arc::clone(&this);
+        async move {
+            let value = input(&call);
+            let user_id = identifier(value.get("userId")).ok_or_else(|| invalid("Provide a valid person."))?;
+            let state = value["access"].as_str().filter(|state| ACCESS_STATES.contains(state)).ok_or_else(|| invalid("Provide a valid state."))?;
+            this.set_access(&user_id, state).await
+        }
     });
     let this = Arc::clone(&shared);
     registry.register("chat-invitations:list", move |_call| {

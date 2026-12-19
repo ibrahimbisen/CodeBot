@@ -12,6 +12,8 @@ export interface InvitablePerson {
   userId: string | null;
   group: InvitableGroup;
   unconfirmed: boolean;
+  /** Only the owner of the service sees this: the account waits for the owner's decision. */
+  notAllowed?: true;
 }
 
 export interface InviteSources {
@@ -50,6 +52,7 @@ export function mergeInvitablePeople(sources: InviteSources): InvitablePerson[] 
     held.avatarUrl = held.avatarUrl ?? person.avatarUrl;
     held.userId = held.userId ?? person.userId;
     held.unconfirmed = held.unconfirmed || person.unconfirmed;
+    if (person.notAllowed) held.notAllowed = true;
     if (person.group === "known") held.group = "known";
     if (held.userId) byUser.set(held.userId, held);
   };
@@ -62,6 +65,7 @@ export function mergeInvitablePeople(sources: InviteSources): InvitablePerson[] 
       userId: person.userId,
       group: person.known ? "known" : "codebot",
       unconfirmed: person.unconfirmed,
+      ...(person.access === "waiting" || person.access === "refused" ? { notAllowed: true as const } : {}),
     });
   }
   for (const person of [...sources.known, ...sources.earlier]) {
@@ -92,6 +96,7 @@ export interface InviteRow {
   avatarUrl: string | null;
   group: InvitableGroup | "typed";
   unconfirmed: boolean;
+  notAllowed?: true;
 }
 
 export interface TeamMemberCandidate {
@@ -137,6 +142,7 @@ export function buildInviteRows(input: {
       avatarUrl: person.avatarUrl,
       group: person.group,
       unconfirmed: person.unconfirmed,
+      ...(person.notAllowed ? { notAllowed: true as const } : {}),
     }));
   const typed = input.search.trim();
   if (!typed) return { rows: orderRows([...memberRows, ...personRows]), typedEmail: null, alreadyIn: false };

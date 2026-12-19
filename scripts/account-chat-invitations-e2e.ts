@@ -327,12 +327,25 @@ async function theService(): Promise<void> {
       is(await c.invite(at, { userId: bob.id }), 409, "already_joined"),
     );
     checks.add("create: oneself is 400", is(await c.invite(at, { userId: ada.id }), 400, "invite_self"));
+    const waitingBob = await c.people(bob);
+    checks.add(
+      "people: a waiting person sees nobody, also after joining a chat of the owner",
+      textField(waitingBob.body, "scope") === "none" && listOf(waitingBob.body, "people").length === 0,
+      waitingBob.body,
+    );
+    change(
+      service,
+      "INSERT INTO account_access(user_id, state, decided_at) VALUES (?, 'allowed', ?)",
+      bob.id,
+      Date.now(),
+    );
     const knownByBob = listOf((await c.people(bob)).body, "people");
     checks.add(
-      "people: after joining, the person sees the people of that address only",
+      "people: an allowed person sees the owner, who shares the address, and no waiting person",
       knownByBob.length === 1 && knownByBob[0]?.userId === ada.id && knownByBob[0]?.known === true,
       knownByBob,
     );
+    change(service, "DELETE FROM account_access WHERE user_id = ?", bob.id);
     await c.removeMember(at, bob);
     checks.add(
       "attack: a removed person cannot use the old invitation",

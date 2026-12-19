@@ -85,6 +85,10 @@ export const THREE_PEOPLE: DirectoryPerson[] = [
   { userId: "p-lee", email: "lee@example.com", name: "Lee Park", avatarUrl: null, known: false, unconfirmed: true },
 ];
 
+export const OWNER_PEOPLE: DirectoryPerson[] = THREE_PEOPLE.map((person) =>
+  person.userId === "p-jordan" ? { ...person, access: "waiting" } : person,
+);
+
 export const LONG_PEOPLE: DirectoryPerson[] = [
   {
     userId: "p-long-1",

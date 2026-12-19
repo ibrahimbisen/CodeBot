@@ -186,6 +186,7 @@ function SettingsModalStory(props: {
   agentDock?: boolean;
   accountService?: AccountServiceStoryState;
   blocked?: "some" | "none" | "failed";
+  access?: "owner" | "other" | "failed";
 }) {
   const previousApi = window.codebot;
   const mock = createMockCodeBot(props.voice);
@@ -198,6 +199,13 @@ function SettingsModalStory(props: {
     mock.api.chatInvitations.unblock = async ({ userId }) => {
       await new Promise((resolve) => setTimeout(resolve, 600));
       people = people.filter((person) => person.userId !== userId);
+    };
+  }
+  if (props.access === "other") {
+    mock.api.chatInvitations.access = async () => ({ supported: false, truncated: false, people: [] });
+  } else if (props.access === "failed") {
+    mock.api.chatInvitations.access = async () => {
+      throw new Error("offline");
     };
   }
   window.codebot = mock.api;
@@ -413,6 +421,18 @@ export const Narrow: Story = {
 
 export const Profile: Story = {
   render: () => <SettingsModalStory initialOpen initialTab="profile" />,
+};
+
+export const PeopleAccessOwner: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" access="owner" />,
+};
+
+export const PeopleAccessOtherAccount: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" access="other" />,
+};
+
+export const PeopleAccessFailed: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="profile" access="failed" />,
 };
 
 export const BlockedPeople: Story = {

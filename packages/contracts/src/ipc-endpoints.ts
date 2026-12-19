@@ -13,7 +13,9 @@ import type {
   ChatInvitationList,
   ChatInvitationSeenInput,
   ChatInvitationUnblockInput,
+  PeopleAccess,
   PeopleDirectory,
+  PersonAccessInput,
 } from "./chat-invitations";
 import type { ServerClaim } from "./hosted-servers";
 import type {
@@ -2466,6 +2468,8 @@ export const IPC_ENDPOINTS = {
   },
   chatInvitations: {
     directory: request<undefined, PeopleDirectory>()("people:directory"),
+    access: request<undefined, PeopleAccess>()("people:access"),
+    setAccess: request<PersonAccessInput, void>()("people:set-access"),
     list: request<undefined, ChatInvitationList>()("chat-invitations:list"),
     seen: request<ChatInvitationSeenInput, void>()("chat-invitations:seen"),
     accept: request<ChatInvitationAcceptInput, ChatInvitationAccepted>()("chat-invitations:accept"),

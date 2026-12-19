@@ -141,8 +141,12 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
     if (state.note) return state.note;
     if (row.kind === "typed") return undefined;
     const email = row.email && row.email !== row.name ? row.email : undefined;
-    if (row.unconfirmed) return [email, t("chat-invitations.add.unconfirmed")].filter(Boolean).join(" · ");
-    return email;
+    const marks = [
+      email,
+      row.unconfirmed ? t("chat-invitations.add.unconfirmed") : undefined,
+      row.notAllowed ? t("chat-invitations.add.notAllowed") : undefined,
+    ].filter(Boolean);
+    return marks.length > 0 ? marks.join(" · ") : undefined;
   };
   const person = (row: InviteRow): GroupPerson => ({
     memberId: row.memberId ?? row.userId ?? row.email ?? row.key,
