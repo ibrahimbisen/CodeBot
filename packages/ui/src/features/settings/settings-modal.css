@@ -1147,3 +1147,18 @@
     transition: none;
   }
 }
+
+/* A small number on a section of the settings, for example people who wait for a decision. */
+.settings-modal-nav-count {
+  min-width: 1.25rem;
+  height: 1.25rem;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--codebot-radius-pill);
+  background: var(--codebot-accent);
+  padding: 0 var(--codebot-space-1);
+  color: var(--codebot-text-on-accent);
+  font-size: var(--codebot-text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}

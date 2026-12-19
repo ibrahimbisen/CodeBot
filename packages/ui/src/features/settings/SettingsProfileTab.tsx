@@ -43,6 +43,7 @@ interface SettingsProfileTabProps {
   onSignOut?: (() => Promise<void>) | undefined;
   activity?: ProfileActivityState | undefined;
   service?: AccountServiceModel | undefined;
+  peopleAccess?: JSX.Element | undefined;
   blockedPeople?: JSX.Element | undefined;
 }
 
@@ -253,6 +254,7 @@ export function SettingsProfileTab(props: SettingsProfileTabProps) {
             />
           </SettingsSection>
         </Show>
+        {props.peopleAccess}
         {props.blockedPeople}
       </Show>
     </>

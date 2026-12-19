@@ -225,7 +225,7 @@ function decodePersonAccessEntry(value: unknown): PersonAccessEntry | null {
 export function decodePeopleAccess(value: unknown): PeopleAccess {
   const record = decodeRecord(value, "people access");
   return {
-    supported: true,
+    supported: record.supported !== false,
     truncated: record.truncated === true,
     people: decodeItems(record.people, PEOPLE_DIRECTORY_LIMIT, decodePersonAccessEntry),
   };

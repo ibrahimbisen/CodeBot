@@ -1,4 +1,9 @@
-import type { ChatInvitationBlock, IncomingChatInvitation, PeopleDirectory } from "@codebot/contracts/chat-invitations";
+import type {
+  ChatInvitationBlock,
+  IncomingChatInvitation,
+  PeopleDirectory,
+  PersonAccessEntry,
+} from "@codebot/contracts/chat-invitations";
 import type { CodeBotDesktopApi } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 
@@ -31,9 +36,52 @@ const PREVIEW_DIRECTORY: PeopleDirectory = {
       avatarUrl: null,
       known: false,
       unconfirmed: true,
+      access: "waiting",
     },
   ],
+  manage: true,
 };
+
+function previewAccess(now: number): PersonAccessEntry[] {
+  return [
+    {
+      userId: "preview-person-cy",
+      email: "cy@example.test",
+      name: null,
+      avatarUrl: null,
+      access: "waiting",
+      unconfirmed: true,
+      createdAt: now - 2 * DAY,
+    },
+    {
+      userId: "preview-person-dot",
+      email: "dot@example.test",
+      name: "Dot Example",
+      avatarUrl: null,
+      access: "waiting",
+      unconfirmed: false,
+      createdAt: now - 3_600_000,
+    },
+    {
+      userId: "preview-person-ada",
+      email: "ada@example.test",
+      name: "Ada Example",
+      avatarUrl: null,
+      access: "allowed",
+      unconfirmed: false,
+      createdAt: now - 40 * DAY,
+    },
+    {
+      userId: "preview-person-ben",
+      email: "ben@example.test",
+      name: "Ben Example",
+      avatarUrl: null,
+      access: "allowed",
+      unconfirmed: false,
+      createdAt: now - 12 * DAY,
+    },
+  ];
+}
 
 function previewInvitations(now: number): IncomingChatInvitation[] {
   return [
@@ -51,6 +99,7 @@ function previewInvitations(now: number): IncomingChatInvitation[] {
 export function createMockChatInvitations(): Pick<CodeBotDesktopApi, "chatInvitations"> {
   let invitations = previewInvitations(Date.now());
   let blocks: ChatInvitationBlock[] = [];
+  let access = previewAccess(Date.now());
   const listeners = new Set<() => void>();
   const changed = () => {
     for (const listener of listeners) listener();
@@ -58,6 +107,11 @@ export function createMockChatInvitations(): Pick<CodeBotDesktopApi, "chatInvita
   return {
     chatInvitations: {
       directory: async () => structuredClone(PREVIEW_DIRECTORY),
+      access: async () => ({ supported: true, truncated: false, people: structuredClone(access) }),
+      setAccess: async ({ userId, access: state }) => {
+        access = access.map((person) => (person.userId === userId ? { ...person, access: state } : person));
+        changed();
+      },
       list: async () => ({ supported: true, invitations: structuredClone(invitations) }),
       seen: async () => undefined,
       accept: async ({ inviteId }) => {

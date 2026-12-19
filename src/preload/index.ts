@@ -3,6 +3,7 @@ import {
   decodeChatInvitationAccepted,
   decodeChatInvitationBlocks,
   decodeChatInvitationList,
+  decodePeopleAccess,
   decodePeopleDirectory,
 } from "@codebot/contracts/chat-invitations";
 import { ATTACHMENT_LIMITS, INPUT_LIMITS } from "@codebot/contracts/input-limits";
@@ -2009,6 +2010,8 @@ const codebotApi: CodeBotDesktopApi = {
   }),
   chatInvitations: bridgeGroup(IPC_ENDPOINTS.chatInvitations, {
     directory: decodePeopleDirectory,
+    access: decodePeopleAccess,
+    setAccess: decodeVoid,
     list: decodeChatInvitationList,
     seen: decodeVoid,
     accept: decodeChatInvitationAccepted,
