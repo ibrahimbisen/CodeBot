@@ -328,8 +328,10 @@ Rules that keep strangers out:
   email that somebody typed. That person must open the link.
 - Only the invited account can accept by ID. All other calls get the same 404. The check runs again in the write.
 - Limits: 30 invitations each day for an account, 50 open for a chat and for a computer. After a decline, the same inviter
-  waits 24 hours; after 3 declines for a chat it ends. A phone gets at most 6 pushes in 15 minutes, with no name in the
-  text.
+  waits 24 hours; after 3 declines for a chat it ends. A person and a phone get at most 6 pushes in 15 minutes, with no
+  name in the text.
+- An account gets at most 30 cards each day from typed emails, 10 of them from one inviter, and no more while 100 are
+  open. After that, only the link works. The inviter sees no difference. The directory owner has no such limit.
 - Ended invitations are deleted after 90 days.
 
 Way back: an older release runs on the new database. It writes one warning about the migration that it does not know.

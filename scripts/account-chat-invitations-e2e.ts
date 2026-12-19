@@ -760,6 +760,61 @@ async function theService(): Promise<void> {
     );
   });
 
+  await checks.scenario("many strangers invite one person", async () => {
+    const gus = await person(origin, "Gus");
+    change(service, "UPDATE users SET created_at = 1 WHERE id = ?", gus.id);
+    const strangers = await Promise.all(
+      Array.from({ length: 5 }, async (_, index) => host(origin, await person(origin, `Stranger${index}`))),
+    );
+    const answers: JsonAnswer[] = [];
+    for (const at of strangers)
+      for (let index = 0; index < 12; index += 1)
+        answers.push(await c.invite(at, { email: gus.email }, `chat-${index}`, "Noise"));
+    const cards = await c.inbox(gus);
+    const perHost = strangers.map((at) => cards.filter((card) => card.hostId === at.hostId).length);
+    checks.add(
+      "limit: one person gets at most 10 cards from a stranger and 30 from all strangers in a day",
+      perHost.join() === "10,10,10,0,0",
+      perHost,
+    );
+    checks.add(
+      "limit: the inviter sees no difference between a card and no card",
+      new Set(answers.map((answer) => withoutChangingValues(answer, gus.email))).size === 1,
+    );
+    const last = answers.at(-1);
+    checks.add(
+      "limit: the link works also without a card",
+      last !== undefined && (await c.acceptToken(gus, textField(last.body, "token"))).status === 200,
+    );
+    const fromOwner = await c.invite(await host(origin, ada), { email: gus.email }, "chat-real", "Real");
+    checks.add(
+      "limit: strangers do not stop the card of the owner of the service",
+      (await c.inbox(gus))[0]?.inviteId === inviteId(fromOwner),
+    );
+    change(service, "UPDATE chat_invitations SET created_at = created_at - ? WHERE to_user_id = ?", 25 * HOUR, gus.id);
+    change(
+      service,
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 70)
+       INSERT INTO chat_invitations(
+         invite_id, host_id, chat_key, chat_name, from_user_id, to_user_id, to_email, by_email, created_at, expires_at
+       ) SELECT 'filler-' || i, 'host', 'key', 'Noise', ?, ?, ?, 1, 1, ? FROM n`,
+      strangers[0]?.owner.id ?? "",
+      gus.id,
+      gus.email,
+      Date.now() + DAY,
+    );
+    const late = strangers[3];
+    if (!late) throw new Error("Missing host.");
+    const full = inviteId(await c.invite(late, { email: gus.email }, "chat-late"));
+    const noCard = !(await c.inbox(gus)).some((card) => card.inviteId === full);
+    await c.block(gus, strangers[0]?.owner.id ?? "", true);
+    const free = inviteId(await c.invite(late, { email: gus.email }, "chat-later"));
+    checks.add(
+      "limit: no new card while 100 are open, and a block makes room",
+      noCard && (await c.inbox(gus)).some((card) => card.inviteId === free),
+    );
+  });
+
   await checks.scenario("account deleted", async () => {
     const fay = await person(origin, "Fay");
     const at = await host(origin, ada);

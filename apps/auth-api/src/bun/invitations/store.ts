@@ -20,11 +20,28 @@ const SENT_LIMIT = 200;
 const BLOCK_LIMIT = 1_000;
 const INVITATIONS_PER_DAY = 30;
 const OPEN_PER_CHAT = 50;
+const EMAIL_CARDS_PER_INVITER_AND_DAY = 10;
+const EMAIL_CARDS_PER_DAY = 30;
+const EMAIL_CARDS_OPEN = 100;
 const KEEP_ENDED_MS = 90 * DAY_MS;
 const RATE_WINDOW_KEPT_MS = DAY_MS;
 
 const STILL_OPEN_SQL = `remote_invites.used_at IS NULL AND remote_invites.revoked_at IS NULL
   AND remote_invites.expires_at > ? AND ${INVITE_STILL_GRANTED_SQL}`;
+
+// Anybody can create accounts and type an email, so one person gets only so many cards this way. Over a limit the
+// invitation has no account: only its link works, and the answer to the inviter is the same.
+const EMAIL_CARD_ALLOWED_SQL = `(
+  SELECT COUNT(*) FILTER (WHERE cards.created_at > ? AND cards.from_user_id = ?) < ${EMAIL_CARDS_PER_INVITER_AND_DAY}
+     AND COUNT(*) FILTER (WHERE cards.created_at > ?) < ${EMAIL_CARDS_PER_DAY}
+     AND COUNT(*) FILTER (WHERE cards.expires_at > ? AND cards.joined_at IS NULL AND cards.declined_at IS NULL
+           AND cards.cancelled_at IS NULL
+           AND NOT EXISTS(SELECT 1 FROM chat_invite_blocks
+                           WHERE chat_invite_blocks.user_id = cards.to_user_id
+                             AND chat_invite_blocks.blocked_user_id = cards.from_user_id)) < ${EMAIL_CARDS_OPEN}
+    FROM chat_invitations cards
+   WHERE cards.to_user_id = ? AND cards.by_email = 1 AND cards.from_user_id IS NOT ?
+)`;
 
 export interface NewChatInvitation {
   inviteId: string;
@@ -236,7 +253,7 @@ export class ChatInvitationStore {
         .prepare(
           `INSERT INTO chat_invitations(
              invite_id, host_id, chat_key, chat_name, from_user_id, to_user_id, to_email, by_email, created_at, expires_at
-           ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${made}`,
+           ) SELECT ?, ?, ?, ?, ?, CASE WHEN ? OR ${EMAIL_CARD_ALLOWED_SQL} THEN ? END, ?, ?, ?, ? WHERE ${made}`,
         )
         .bind(
           inviteId,
@@ -244,6 +261,13 @@ export class ChatInvitationStore {
           chatKey,
           invitation.chatName,
           fromUserId,
+          !invitation.byEmail || fromUserId === this.#directoryOwnerId,
+          createdAt - DAY_MS,
+          fromUserId,
+          createdAt - DAY_MS,
+          createdAt,
+          invitation.toUserId,
+          this.#directoryOwnerId,
           invitation.toUserId,
           toEmail,
           invitation.byEmail,
