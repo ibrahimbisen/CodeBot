@@ -270,8 +270,12 @@
   flex: 1 1 9rem;
 }
 
-.group-settings .group-invites .group-person-row .ui-item-actions {
+.group-settings .group-invites .group-person-confirm {
   margin-inline-start: auto;
+}
+
+.group-settings .group-invites .group-person-confirm button {
+  font-size: var(--codebot-text-sm);
 }
 
 .gs-switch {

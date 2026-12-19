@@ -565,7 +565,7 @@ async function main(): Promise<void> {
     "Accept works while the Mac of Ada is off",
     !(await guest.text(".sidebar-invitation-card")).includes("could not"),
   );
-  await guest.call(`async () => window.codebot.auth.signOut()`);
+  await guest.call(`async () => window.codebot.auth.logout()`);
   await until(
     "no card without an account",
     () => card(guest),
