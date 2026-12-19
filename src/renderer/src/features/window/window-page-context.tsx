@@ -38,6 +38,12 @@ interface PricingPagePlacement {
   close: () => void;
 }
 
+/** Steps inside a local page (for example a folder in Live Pages) that back and forward walk through. */
+export interface LocalPageNav {
+  back: SettingsPageBack | null;
+  forward: SettingsPageBack | null;
+}
+
 export type SettingsKind = "personal" | "server";
 
 const context = createSimpleContext({
@@ -165,9 +171,20 @@ const context = createSimpleContext({
       return placements[kind]();
     }
 
+    const [localNav, setLocalNav] = createSignal<LocalPageNav | null>(null);
+    const localNavPage = () => {
+      const current = page();
+      return current === "livePages" || current === "browsers" || current === "computers" || current === "velm";
+    };
+
     function pageBack(): SettingsPageBack | null {
       if (page() === "settings") return personalBack();
-      return page() === "server-settings" ? serverBack() : null;
+      if (page() === "server-settings") return serverBack();
+      return localNavPage() ? (localNav()?.back ?? null) : null;
+    }
+
+    function pageForward(): SettingsPageBack | null {
+      return localNavPage() ? (localNav()?.forward ?? null) : null;
     }
 
     return {
@@ -180,6 +197,8 @@ const context = createSimpleContext({
       openFirstServerSectionRequest,
       openFirstServerSection: () => setOpenFirstServerSectionRequest((request) => request + 1),
       pageBack,
+      pageForward,
+      setLocalNav: (nav: LocalPageNav | null) => setLocalNav(nav),
       pricing,
       setPricingMount: (element: HTMLElement | undefined) => setPricingMount(element),
       leavePricing,
