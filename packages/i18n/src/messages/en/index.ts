@@ -70,6 +70,7 @@ import { messages as update } from "./update";
 import { messages as usage } from "./usage";
 import { messages as vault } from "./vault";
 import { messages as velm } from "./velm";
+import { messages as visitingAgents } from "./visiting-agents";
 import { messages as webClient } from "./webClient";
 import { messages as window } from "./window";
 import { messages as workflow } from "./workflow";
@@ -119,6 +120,7 @@ export const en = {
   ...channel,
   ...guestChat,
   ...chatInvitations,
+  ...visitingAgents,
   ...workflow,
   ...agent,
   ...agentTemplate,

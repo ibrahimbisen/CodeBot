@@ -497,6 +497,7 @@
     "/v1/channels/routines/test": "closed",
     "/v1/channels/routines/update": "closed",
     "/v1/channels/typing": "open",
+    "/v1/channels/visiting": "open",
     "/v1/chat-colors": "closed",
     "/v1/chat-colors/set": "closed",
     "/v1/client-browser/presence": "closed",

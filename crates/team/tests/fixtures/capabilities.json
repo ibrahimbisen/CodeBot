@@ -1709,6 +1709,11 @@
    "name": "chat-invitations-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "visiting-agents-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3417,7 +3422,8 @@
     "chat-email-invites-v1",
     "chat-guests-v1",
     "chat-guest-view-v1",
-    "chat-invitations-v1"
+    "chat-invitations-v1",
+    "visiting-agents-v1"
    ]
   },
   {
@@ -3765,7 +3771,8 @@
     "chat-email-invites-v1",
     "chat-guests-v1",
     "chat-guest-view-v1",
-    "chat-invitations-v1"
+    "chat-invitations-v1",
+    "visiting-agents-v1"
    ]
   },
   {
@@ -4113,7 +4120,8 @@
     "chat-email-invites-v1",
     "chat-guests-v1",
     "chat-guest-view-v1",
-    "chat-invitations-v1"
+    "chat-invitations-v1",
+    "visiting-agents-v1"
    ]
   },
   {
@@ -4461,7 +4469,8 @@
     "chat-email-invites-v1",
     "chat-guests-v1",
     "chat-guest-view-v1",
-    "chat-invitations-v1"
+    "chat-invitations-v1",
+    "visiting-agents-v1"
    ]
   }
  ],
@@ -4583,6 +4592,7 @@
     "sidebar-archive-v1",
     "provider-account-usage-details-v1",
     "chat-guests-v1",
+    "visiting-agents-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4752,6 +4762,7 @@
     "sidebar-archive-v1",
     "provider-account-usage-details-v1",
     "chat-guests-v1",
+    "visiting-agents-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4921,6 +4932,7 @@
     "sidebar-archive-v1",
     "provider-account-usage-details-v1",
     "chat-guests-v1",
+    "visiting-agents-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5132,6 +5144,7 @@
     "sidebar-archive-v1",
     "provider-account-usage-details-v1",
     "chat-guests-v1",
+    "visiting-agents-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5250,6 +5263,7 @@
     "sidebar-archive-v1",
     "provider-account-usage-details-v1",
     "chat-guests-v1",
+    "visiting-agents-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]
@@ -5371,6 +5385,7 @@
     "sidebar-archive-v1",
     "provider-account-usage-details-v1",
     "chat-guests-v1",
+    "visiting-agents-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5489,6 +5504,7 @@
     "sidebar-archive-v1",
     "provider-account-usage-details-v1",
     "chat-guests-v1",
+    "visiting-agents-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]

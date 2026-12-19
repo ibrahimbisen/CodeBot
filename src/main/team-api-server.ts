@@ -357,6 +357,7 @@ import { encodeTeamProtocolV7BaseCurrentEvent } from "@codebot/contracts/team-pr
 import { TEAM_OPEN_PROVIDERS_CAPABILITY } from "@codebot/contracts/team-protocol/v8";
 import { encodeTeamProtocolV8BaseCurrentEvent } from "@codebot/contracts/team-protocol/v8-base-adapter";
 import { TEAM_PROTOCOL_V10, type TeamProtocolSupportV10 } from "@codebot/contracts/team-protocol/v10";
+import { VISITING_AGENTS_CAPABILITY } from "@codebot/contracts/team-protocol/visiting-agents-v1";
 import { VOICE_TRANSCRIPTION_CAPABILITY } from "@codebot/contracts/team-protocol/voice-transcription-v1";
 import { WHATSAPP_READ_ONLY_CAPABILITY } from "@codebot/contracts/team-protocol/whatsapp-read-only-v1";
 import { WORKING_STYLE_CAPABILITY } from "@codebot/contracts/team-protocol/working-style-v1";
@@ -3211,7 +3212,8 @@ export class TeamApiServer {
           capability === CHAT_EMAIL_INVITES_CAPABILITY ||
           capability === CHAT_GUESTS_CAPABILITY ||
           capability === CHAT_GUEST_VIEW_CAPABILITY ||
-          capability === CHAT_INVITATIONS_CAPABILITY
+          capability === CHAT_INVITATIONS_CAPABILITY ||
+          capability === VISITING_AGENTS_CAPABILITY
         )
           return false;
         if (capability === SLASH_COMMANDS_CAPABILITY) return this.#options.slashCommands !== undefined;

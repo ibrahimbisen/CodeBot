@@ -26,11 +26,13 @@ pub const INVITATIONS: &str = "agent:channels:invitations";
 pub const SERVER_GUESTS: &str = "agent:channels:server-guests";
 pub const GUEST_VIEW: &str = "agent:channels:guest-view";
 
+pub const VISITING: &str = "agent:channels:visiting";
+
 pub const DELETE: &str = "agent:channels:delete";
 pub const LIST: &str = "agent:channels:list";
 pub const COMMAND: &str = "agent:channels:command";
 
-pub const METHODS: &[&str] = &[READ, LIST, COMMAND, DELETE, DELETE_MESSAGE, SET_IMAGE, CLEAR_CONTEXT, DELETE_HISTORY, SET_PEOPLE, TYPING, INVITES, GUESTS, INVITATIONS, SERVER_GUESTS, GUEST_VIEW];
+pub const METHODS: &[&str] = &[READ, LIST, COMMAND, DELETE, DELETE_MESSAGE, SET_IMAGE, CLEAR_CONTEXT, DELETE_HISTORY, SET_PEOPLE, TYPING, INVITES, GUESTS, INVITATIONS, SERVER_GUESTS, GUEST_VIEW, VISITING];
 
 /// `INPUT_LIMITS.identifier`.
 const IDENTIFIER_LIMIT: usize = 128;
@@ -183,6 +185,18 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
             let (channel_id, action) = super::invitations::parse(&scoped_payload(&call.params)?)?;
             let person = crate::identity::chat_actor(&host, Some(&channel_id), true).await?;
             Ok(super::invitations::act(&host, person, &channel_id, action).await?)
+        }
+    });
+    let visiting_host = Arc::clone(host);
+    registry.register(VISITING, move |call| {
+        let host = Arc::clone(&visiting_host);
+        async move {
+            let server_id = call.params.get("serverId").and_then(Value::as_str).unwrap_or(crate::host::LOCAL_SERVER_ID).to_string();
+            if server_id == crate::host::LOCAL_SERVER_ID {
+                host.remember(&call);
+            }
+            let (channel_id, wish) = super::visiting_home::parse(&scoped_payload(&call.params)?)?;
+            Ok(super::visiting_home::act(&host, &server_id, &channel_id, wish).await?)
         }
     });
     registry.register(GUEST_VIEW, move |_| async move { Err(AgentError::text("error.chat.guestNotFound").into()) });

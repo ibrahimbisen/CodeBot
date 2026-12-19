@@ -5,6 +5,7 @@ import {
   type BrowserTakeoverRequest,
   channelBrowserAgent,
 } from "@codebot/contracts/ipc";
+import { isVisitingAgentId } from "@codebot/contracts/visiting-agents";
 import type { AgentMessage } from "@codebot/ui/data";
 import { unloadedHistory } from "@codebot/ui/features/conversation/ChatScrollRail";
 import { useText } from "@codebot/ui/text";
@@ -40,6 +41,7 @@ import {
   waitingChannelPrompt,
 } from "./channel-conversation-rows";
 import { useChannels } from "./channels-context";
+import { guestAgentProfile } from "./GuestChatParts";
 import { mentionedMemberIds } from "./group-chat";
 import { createGroupChatView } from "./group-chat-view";
 
@@ -302,7 +304,9 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
       mentionPeople: () => (group.isGroup() ? group.others() : []),
       callsAgents: (text) => {
         const address = leadingAddress(text);
-        return group.askAgents() || address.mentions.length > 0 || address.everyone;
+        return (
+          group.askAgents() || address.mentions.some((mention) => !isVisitingAgentId(mention.id)) || address.everyone
+        );
       },
     },
     HeaderTitle: (props) => (
@@ -338,7 +342,12 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     unloadedHistory: () => unloadedHistory(page()),
     mentionAgents: () => {
       const members = memberAgentIds();
-      return channels.agents().filter((agent) => members.has(agent.id));
+      return [
+        ...channels.agents().filter((agent) => members.has(agent.id)),
+        ...channels.visiting
+          .of(channelId)
+          .agents.map((agent) => guestAgentProfile({ id: agent.agentId, name: agent.name })),
+      ];
     },
     activeTurnId: () => activeRuns()[0] ?? null,
     prompt,

@@ -124,6 +124,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "agent:channels:set-image", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:channels:set-people", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:channels:typing", kind: Request, scope: Some(Payload) },
+    Endpoint { channel: "agent:channels:visiting", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:choose-attachments", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:clear-context", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:clear-memories", kind: Request, scope: Some(Payload) },

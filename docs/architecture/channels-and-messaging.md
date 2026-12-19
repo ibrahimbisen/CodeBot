@@ -231,6 +231,32 @@ section 9 of the plan, and "Chats for guests" in [servers](servers.md)).
 - The person who runs the computer can open the database file. The dialog says so.
 - People have a round avatar: their photo or their initials in a stable color (`PersonAvatar`). Agents keep the faces.
 
+#### Agents of other people
+
+A person in a group chat can bring their own agents (`visiting-agents-v1`, `POST /v1/channels/visiting`). The chat owner
+permits it for each person with "May bring their own agents" (off by default). Switching it off removes the agents of
+that person. The account service has no part in this.
+
+- **The chat's computer** (`crates/agent-host/src/channels/visiting.rs`) keeps the trusted people, the agents and the open
+  questions in `codebot-visiting-agents-v1.json`. It stores an id `visiting:<uuid>`, a name and the owner of each agent, and
+  never a setting of the agent. Only a session of the agent's owner can take a question or give an answer.
+- **The owner's computer** (`visiting_home.rs`, `codebot-visiting-home-v1.json`) asks for questions over the connection that
+  it has to the chat. It answers with `generate_text_observed`: one turn with no tools, no folder, no memories and no thread.
+  The model gets the question, the last messages that the owner may read, and the text "What it may tell about you". No
+  private data of the owner is given, so no approval question exists. Keep it so: add no context here without an approval.
+- All text from the chat goes into the prompt as JSON on one line. `codex_commands::command_at` reads a command at the start
+  of a line, so a line break from the chat must stay escaped.
+- The daily limit (40, the owner can set 1 to 200) is counted and saved on the owner's computer before each turn. The chat's
+  computer cannot change it. The output loses secrets and the owner's email address. `visiting.rs` breaks picture links, so an
+  answer cannot load a remote picture.
+- An answer can ask one other visiting agent. A chain stops after 3 such steps (`CHAIN_LIMIT`). The agents of the chat's
+  computer have tools, so they never get a message of a visiting agent (`channels/routing.rs`, `tools/channel_tasks.rs`), and
+  such a message starts none of them.
+- The owner's computer reports each 25 s. After 90 s without a report the agent is `offline`; its questions wait for up to
+  24 hours. A question has at most 2 tries of 5 minutes.
+- Only Claude and Codex agents can visit. An agent whose Codex account has a filled `AGENTS.md` is refused, because Codex
+  would add that text to each turn.
+
 A channel can have a picture. `channel_json` keeps an optional icon (`{ name, hue }`) and an
 optional `imageUrl`. A channel save keeps both when its draft has no `icon` key. The image is a file
 for each version under `userData/avatars/channels/<sha256(channel id)>/`, served as

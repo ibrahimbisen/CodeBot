@@ -178,6 +178,7 @@ export const messages = defineMessages("status.agent", {
   "status.agent.importedChatTitle": "Imported chat",
   "status.agent.takeoverLateCompleted":
     "I finished the browser takeover in tab {tabId}. Take a fresh snapshot and continue.",
+  "status.agent.visitingByline": "{agent}, {owner}’s agent",
   "status.agent.takeoverLateCancelled":
     "I cancelled the browser takeover in tab {tabId}. Do not try it again until I ask.",
 });

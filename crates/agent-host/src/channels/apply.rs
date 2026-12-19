@@ -383,6 +383,7 @@ pub(crate) async fn people_changed(host: &Arc<AgentHost>, channel: &Value, added
     }
     host.emit(event);
     super::guests::people_left(host, &channel_id, removed);
+    super::visiting::people_left(host, &channel_id, removed);
     // The app adds the member names from the team store when it writes the audit entry.
     let name = |id: &String| json!({ "id": id });
     let changes: Vec<Value> = added
@@ -626,6 +627,19 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
 
 async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &Value, operation_id: &str) -> AgentResult<Value> {
     let channels = store(host);
+    let asks_visiting = people::is_people_chat(channel) && !people::is_internal_actor(s(actor, "id"));
+    let visiting = if asks_visiting { super::visiting::named(host, channel, s(command, "text"), command["recipientAgentId"].as_str()) } else { Vec::new() };
+    let mut command = command.clone();
+    if command["recipientAgentId"].as_str().is_some_and(super::visiting::is_visiting) {
+        command["recipientAgentId"] = Value::Null;
+    }
+    if !visiting.is_empty()
+        && command["askAgents"] != true
+        && recipients(host, &eligible_members(host, channel), s(&command, "text"), command["recipientAgentId"].as_str()).is_empty()
+    {
+        command["noAgents"] = json!(true);
+    }
+    let command = &command;
     if let Some(recipient) = command["recipientAgentId"].as_str() {
         require_member(host, channel, recipient)?;
     }
@@ -679,6 +693,7 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     if people_chat && !people::is_internal_actor(sender) {
         people::typing_ends(host, &current_id, sender);
         people::publish_message_push(host, &current, actor, &id, s(command, "text"), &mentions);
+        super::visiting::asked(host, &current_id, visiting, &id, s(actor, "name"));
     }
     let queued_for: HashSet<String> = tasks
         .iter()

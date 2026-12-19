@@ -97,6 +97,8 @@ pub fn install(context: &Context, routes: &RouteServices, store: codebot_team::s
     if context.local_server_child.is_none() {
         codebot_agent_host::channels::invites::watch(&crate::channels::agent::host(context));
         codebot_agent_host::channels::guests::watch(&crate::channels::agent::host(context));
+        codebot_agent_host::channels::visiting::watch(&crate::channels::agent::host(context));
+        codebot_agent_host::channels::visiting_home::watch(&crate::channels::agent::host(context));
         routes.set_chat_invites();
     }
     let push = push_notifications(context);
@@ -1087,6 +1089,10 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 "invitations" => {
                     let (channel_id, action) = codebot_agent_host::channels::invitations::parse(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
                     Ok(codebot_agent_host::channels::invitations::act(&self.host, person, &channel_id, action).await)
+                }
+                "visiting" => {
+                    let (channel_id, action) = codebot_agent_host::channels::visiting::parse(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
+                    Ok(codebot_agent_host::channels::visiting::act(&self.host, person, &channel_id, action).await)
                 }
                 "server-guests" => Ok(codebot_agent_host::channels::guests::server_guests(&self.host, &[member_id]).await),
                 "guest-ids" => {

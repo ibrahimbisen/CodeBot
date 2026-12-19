@@ -600,6 +600,13 @@ this Mac while you type, shows matches in the window, and keeps no copy, writes 
 network. No agent tool, other member, remote client or web client can read them. Only the email address that you pick
 goes into the invitation.
 
+You can bring your own agent into a group chat on another person's computer when that person permits it. The agent
+answers on your computer with your AI account. Your AI provider gets the question, the recent messages of that chat
+that you may read, your name, and the text that you wrote under "What it may tell about you". The agent has no
+tools, and it gets no files, memories or other chats of yours. The other computer gets the name of the agent, your
+name, its status (for example offline or daily limit reached) and the text of its answers. The answers are stored in
+that chat.
+
 Mobile dictation and voice conversations listen only after you press the microphone. They use the
 recognizer chosen under **Speech recognition** in **Settings → Voice**:
 

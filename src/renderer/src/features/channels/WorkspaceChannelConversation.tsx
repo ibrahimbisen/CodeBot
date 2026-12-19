@@ -131,7 +131,7 @@ export function DesktopChannelConversation(props: {
     pausedAgentIds: userPausedAgentIds,
   });
   const guestAgents = createMemo(() => guest?.view().agents.map(guestAgentProfile) ?? []);
-  const guestMentionAgents = () => (guest?.view().mayAskAgents ? guestAgents() : []);
+  const guestMentionAgents = () => [...(guest?.view().mayAskAgents ? guestAgents() : []), ...view.mentionAgents()];
   const hostOffline = () => activeServer()?.state === "offline" || activeServer()?.state === "error";
   const channelSource = createMemo(() => {
     if (!guest) return view.source;

@@ -53,6 +53,8 @@ pub mod routing;
 pub mod service;
 pub mod steer;
 pub mod store;
+pub mod visiting;
+pub mod visiting_home;
 pub mod withdraw;
 pub mod writes;
 
@@ -94,6 +96,8 @@ pub struct Channels {
     pub typing: people::TypingState,
     pub invites: invites::InviteState,
     pub guests: guests::GuestState,
+    pub visiting: visiting::VisitingState,
+    pub visiting_home: visiting_home::HomeState,
     /// The hooks a test installed ([`set_hooks`]); none: [`hooks::ServiceHooks`].
     hooks: Mutex<Option<Arc<dyn hooks::ChannelHooks>>>,
 }

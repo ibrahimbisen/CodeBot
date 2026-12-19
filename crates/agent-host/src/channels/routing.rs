@@ -210,7 +210,7 @@ async fn decide(host: &Arc<AgentHost>, dispatch: &Arc<dyn DispatchHooks>, mut ch
         let listed = channels.messages(&channel_id, None, Some(ROUTING_RECENT_MESSAGES as i64 + 1))?;
         let kept: Vec<Value> = listed
             .into_iter()
-            .filter(|item| item["id"] != task_request && item["sequence"].as_i64().unwrap_or(0) > summary.through_sequence.max(reset) && !is_member_thinking(item))
+            .filter(|item| item["id"] != task_request && item["sequence"].as_i64().unwrap_or(0) > summary.through_sequence.max(reset) && !is_member_thinking(item) && !super::visiting::written_by_visiting(item))
             .collect();
         kept[kept.len().saturating_sub(ROUTING_RECENT_MESSAGES)..]
             .iter()

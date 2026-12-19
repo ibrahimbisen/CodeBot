@@ -1,4 +1,10 @@
 import type { ChannelDraft } from "@codebot/contracts/ipc";
+import {
+  NO_VISITING_AGENTS,
+  type VisitingAgent,
+  type VisitingAgents,
+  type VisitingAgentsInput,
+} from "@codebot/contracts/visiting-agents";
 import { SettingsPanel, SettingsPanelContent, SettingsPanelHeader } from "@codebot/ui/components/SettingsPanel";
 import type { AgentProfile } from "@codebot/ui/data";
 import { createStore } from "solid-js";
@@ -19,6 +25,7 @@ interface Scenario {
   invites: SeedInvitation[];
   owner: boolean;
   mayAskAgents?: boolean;
+  visiting?: VisitingAgents;
   width: number;
 }
 
@@ -65,6 +72,7 @@ function fakeController(scenario: Scenario): ChannelsController {
       },
     },
   });
+  const [visiting, setVisiting] = createStore({ chat: scenario.visiting ?? structuredClone(NO_VISITING_AGENTS) });
   const people = [
     { memberId: self, name: "You" },
     ...scenario.people.map((person) => ({ memberId: person.id, name: person.name })),
@@ -101,6 +109,24 @@ function fakeController(scenario: Scenario): ChannelsController {
         });
       }
       return true;
+    },
+    visiting: {
+      supported: () => scenario.visiting !== undefined,
+      of: () => visiting.chat,
+      load: async () => {},
+      ownAgents: async () => [
+        { id: "nova", name: "Nova" },
+        { id: "milo", name: "Milo" },
+      ],
+      act: async (input: VisitingAgentsInput) => {
+        if (input.action === "trust")
+          setVisiting((draft) => {
+            draft.chat.trusted = input.mayBring
+              ? [...draft.chat.trusted, input.memberId]
+              : draft.chat.trusted.filter((memberId) => memberId !== input.memberId);
+          });
+        return { ok: true };
+      },
     },
     invites: {
       supported: () => scenario.owner,
@@ -190,6 +216,47 @@ const team: Scenario = {
   owner: true,
   width: 340,
 };
+const NOVA: VisitingAgent = {
+  agentId: "visiting:nova",
+  name: "Nova",
+  ownerMemberId: "p1",
+  ownerName: "Daniel Okafor",
+  state: "offline",
+  waiting: 1,
+};
+const trusting: Scenario = {
+  ...team,
+  invites: [],
+  visiting: { mayBring: false, canTrust: true, trusted: ["p1"], agents: [NOVA] },
+};
+const bringing: Scenario = {
+  ...team,
+  invites: [],
+  owner: false,
+  visiting: {
+    mayBring: true,
+    canTrust: false,
+    trusted: [],
+    agents: [
+      NOVA,
+      {
+        ...NOVA,
+        agentId: "visiting:milo",
+        name: "Milo",
+        ownerMemberId: "member-self",
+        state: "ready",
+        waiting: 0,
+        mine: {
+          localAgentId: "milo",
+          brief: "I am free on Saturday after 14:00.",
+          dailyLimit: 40,
+          usedToday: 12,
+          paused: false,
+        },
+      },
+    ],
+  },
+};
 const twelve: Scenario = {
   name: "Customer Success Operations Quarterly Planning — Europe & Middle East",
   title: "Quarterly planning for all regions, with the finance and legal review steps",
@@ -244,3 +311,6 @@ export const EveryInvitation: Story = { render: () => <Page scenario={{ ...team,
 export const EveryInvitationWide: Story = {
   render: () => <Page scenario={{ ...team, invites: EVERY_STATE, width: 560 }} />,
 };
+export const PeopleWithAgents: Story = { render: () => <Page scenario={trusting} /> };
+export const PeopleWithAgentsWide: Story = { render: () => <Page scenario={{ ...trusting, width: 560 }} /> };
+export const BringMyAgent: Story = { render: () => <Page scenario={{ ...bringing, width: 420 }} /> };
