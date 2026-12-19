@@ -7,7 +7,7 @@ import { useText } from "../../text";
 import { ChannelAvatar } from "../channels/ChannelAvatar";
 import { SidebarAgentIndicator, SidebarWaitChip, SidebarWaitTooltip } from "./SidebarAgentIndicator";
 import { SidebarChannelContextMenu, SidebarDeletedChannelContextMenu } from "./SidebarChannelContextMenu";
-import { guestChatHostOffline, SidebarGuestChatContextMenu, SidebarGuestChatMarks } from "./SidebarGuestChat";
+import { SidebarGuestChatContextMenu, SidebarGuestChatMarks } from "./SidebarGuestChat";
 import { SidebarNameTooltip } from "./SidebarNameTooltip";
 import { sidebarUnreadBadge } from "./sidebar-agent-states";
 import { sidebarAgentStateLabel, sidebarMessageTime } from "./sidebar-filtering";
@@ -40,10 +40,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
   const guest = () => props.guestChats?.get(rowProps.channel.id);
   const hostName = () => guest()?.host.name?.trim() || t("guest-chat.hostFallback");
   const hostFirstName = () => hostName().split(/\s+/)[0] ?? hostName();
-  const hostOffline = () => {
-    const chat = guest();
-    return chat !== undefined && guestChatHostOffline(chat.server);
-  };
+  const hostOffline = () => guest()?.offline === true;
   const shownName = () =>
     guest() ? t("guest-chat.row.label", { name: rowProps.channel.name, host: hostName() }) : rowProps.channel.name;
   const guestLabel = () => {

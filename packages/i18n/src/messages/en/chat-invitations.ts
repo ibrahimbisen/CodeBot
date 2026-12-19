@@ -39,6 +39,7 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.people.notDelivered": "Not delivered. Their CodeBot is closed or old.",
   "chat-invitations.people.declined": "Declined {time}",
   "chat-invitations.people.expired": "Expired",
+  "chat-invitations.people.comesIn": "Accepted. Comes in when the agents in this chat stop.",
   "chat-invitations.people.emailSent": "Email sent {time}",
   "chat-invitations.people.sendLink": "Send them the link.",
   "chat-invitations.people.inviteAgain": "Invite again",

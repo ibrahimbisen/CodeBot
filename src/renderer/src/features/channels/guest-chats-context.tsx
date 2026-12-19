@@ -19,7 +19,7 @@ import { useServers } from "../servers/servers-context";
 import { useWindowPage } from "../window/window-page-context";
 import { createChannelsController } from "./channels-controller";
 import { type GuestChatCalls, guestChatCalls } from "./guest-chat-calls";
-import { createGuestChatLoad } from "./guest-chat-load";
+import { createGuestChatLoad, GUEST_STALL_MS } from "./guest-chat-load";
 import {
   forgetGuestHostName,
   type GuestChatPhase,
@@ -39,6 +39,7 @@ export interface GuestChatScopeEnvironment {
   account: () => string;
   isOpen: () => boolean;
   readable: () => boolean;
+  reconnect: () => Promise<void>;
   onChannelsChanged: (listener: (channelId: string) => void) => () => void;
   presence: {
     read: () => Promise<TeamPresenceSnapshot>;
@@ -54,7 +55,10 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
     read: env.calls.readView,
     key: connection,
     focused: env.isOpen,
-    onView: (view) => rememberGuestHostName(serverId, view.hostName),
+    onView: (view, late) => {
+      rememberGuestHostName(serverId, view.hostName);
+      if (late) void controller.resync();
+    },
   });
   const controller = createChannelsController({
     port: () => env.calls.port,
@@ -89,15 +93,32 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
   const deleted = () =>
     controller.state.removed !== null ||
     (load.state.view !== null && controller.state.listed && controller.state.channels.length === 0);
+  const [unreachable, setUnreachable] = createSignal(false);
+  createEffect(
+    () => env.server().state,
+    (state) => {
+      if (state === "online") {
+        setUnreachable(false);
+        return;
+      }
+      if (state !== "connecting") {
+        setUnreachable(true);
+        return;
+      }
+      const timer = setTimeout(() => setUnreachable(true), GUEST_STALL_MS);
+      return () => clearTimeout(timer);
+    },
+  );
   const phase = createMemo(
     (): GuestChatPhase =>
       guestChatPhase({
         state: env.server().state,
         issue: env.server().issue?.code ?? null,
-        workspaceLoaded: controller.state.listed || load.state.view !== null,
         view: load.state.view,
         viewFailure: load.state.failure,
         removedFromList: deleted(),
+        unreachable: unreachable(),
+        stalled: load.state.stalled,
       }),
   );
   const host = createMemo((): TeamPerson => {
@@ -138,6 +159,7 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
       people: otherPeople(),
       profiles: controller.people(),
       listed: channel() !== undefined,
+      offline: phase() === "offline" || phase() === "silent",
     }),
   );
   const [presence, setPresence] = createSignal<TeamPresenceSnapshot>(EMPTY_TEAM_PRESENCE);
@@ -187,7 +209,17 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
       };
     },
   );
-  onSettled(() => env.onChannelsChanged((channelId) => void controller.changed(channelId)));
+  onSettled(() =>
+    env.onChannelsChanged((channelId) => {
+      if (load.state.view === null && online()) void load.reload();
+      void controller.changed(channelId);
+    }),
+  );
+
+  async function retry(): Promise<void> {
+    if (online()) await load.reload();
+    else await env.reconnect();
+  }
 
   return {
     serverId,
@@ -196,7 +228,7 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
     calls: env.calls,
     controller,
     view: () => load.state.view,
-    reloadView: load.reload,
+    retry,
     channel,
     phase,
     hostName,
@@ -245,9 +277,14 @@ const GuestChats = createSimpleContext({
             account,
             isOpen: () => wantedServerId() === serverId,
             readable: () => document.hasFocus() && !windowPage.conversationCovered(),
+            reconnect: async () => {
+              await api.servers.retryConnection(serverId);
+            },
             onChannelsChanged: (listener) =>
               api.agent.onScopedEvent(({ serverId: source, event }) => {
-                if (source === serverId && event.type === "channels-changed") listener(event.channelId);
+                if (source !== serverId) return;
+                if (event.type === "channels-changed" || event.type === "channel-people-changed")
+                  listener(event.channelId);
               }),
             presence: {
               read: () => api.servers.getPresenceFor(serverId),

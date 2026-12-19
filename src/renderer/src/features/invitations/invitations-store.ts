@@ -34,7 +34,7 @@ export interface InvitationsSnapshot {
 
 export interface InvitationsStoreEnv {
   port: Pick<InvitationsPort, "list" | "seen" | "accept" | "decline">;
-  openChat: (serverId: string) => void;
+  openChat: (serverId: string, hostName: string | null) => void;
   errorText: (error: unknown, kind: "accept" | "decline" | "block", name: string | null) => string;
   setTimer?: (run: () => void, ms: number) => TimerHandle;
   clearTimer?: (handle: TimerHandle) => void;
@@ -160,7 +160,7 @@ export function createInvitationsStore(env: InvitationsStoreEnv) {
         pending: without(state.pending, inviteId),
       });
       stopSeen(inviteId);
-      env.openChat(serverId);
+      env.openChat(serverId, item.from.name?.trim() || null);
     } catch (error) {
       if (mine !== generation) return;
       acceptedHere.delete(inviteId);

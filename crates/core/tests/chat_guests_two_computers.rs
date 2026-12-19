@@ -592,6 +592,19 @@ impl World {
         self.local("agent:channels:command", command).await.expect("the owner writes");
     }
 
+    async fn ask_max(&self, channel: &str, operation: &str) {
+        let command = json!({ "type": "send", "operationId": operation, "channelId": channel, "text": "work on it", "recipientAgentId": "max", "replyToMessageId": null, "attachmentDraftIds": [] });
+        self.local("agent:channels:command", command).await.expect("the agent has work");
+        let page = self.local("agent:channels:read", json!({ "channelId": channel })).await.unwrap();
+        assert_eq!(page["tasks"].as_array().map(Vec::len), Some(1), "{page}");
+    }
+
+    async fn stop_max(&self, channel: &str) {
+        let page = self.local("agent:channels:read", json!({ "channelId": channel })).await.unwrap();
+        let command = json!({ "type": "stop", "operationId": "stop-max", "channelId": channel, "taskId": page["tasks"][0]["id"], "recipientAgentId": null });
+        self.local("agent:channels:command", command).await.expect("the agent stops");
+    }
+
     async fn invite(&self, channel: &str, email: &str, earlier: bool) -> (String, String) {
         let made = self.guests(json!({ "channelId": channel, "action": "invite", "email": email, "showEarlier": earlier })).await.expect("the invitation");
         let invite = made["invites"].as_array().unwrap().iter().find(|invite| invite["email"] == email).unwrap();
@@ -1088,6 +1101,32 @@ async fn a_person_who_accepts_stays_in_the_chat() {
     let (status, page) = w.page(&ann, "trip").await;
     assert_eq!((status, texts(&page)), (200, vec!["before".to_string()]));
     assert_eq!(w.send(&ann, "trip", "g1", "hello", json!({})).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_who_accepted_comes_in_when_the_agent_of_the_chat_stops() {
+    let w = world().await;
+    w.account.cards_on.store(true, Ordering::SeqCst);
+    w.account.knows(ANN_ID, ANN);
+    w.chat("trip", "Trip", json!([{ "agentId": "max" }]), json!([{ "memberId": w.ids["brother"] }])).await;
+    w.ask_max("trip", "t1").await;
+    w.invite_person("trip", ANN_ID, false).await;
+    let (_, id) = w.account.accept_card(ANN_ID).expect("the invitation is accepted");
+    w.listed("trip").await;
+    w.host_event();
+    tokio::time::sleep(SETTLE).await;
+    let ann = w.session("trip", &id);
+    let (status, refused) = w.call(&ann, "POST", "/v1/channels/guest-view", json!({})).await;
+    assert_eq!((status, refused["error"].as_str().or(refused["message"].as_str())), (404, Some("Channel not found.")), "{refused}");
+    assert_eq!(w.call(&ann, "GET", "/v1/channels", Value::Null).await.0, 404);
+    assert_eq!(states(&w.listed("trip").await), ["joined"], "the owner sees who waits");
+    w.stop_max("trip").await;
+    w.host_event();
+    tokio::time::sleep(SETTLE).await;
+    assert!(states(&w.listed("trip").await).is_empty());
+    assert_eq!(w.call(&ann, "POST", "/v1/channels/guest-view", json!({})).await.0, 200);
+    let (status, page) = w.page(&ann, "trip").await;
+    assert_eq!((status, texts(&page)), (200, vec![]), "the person is in the chat and reads nothing from before");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

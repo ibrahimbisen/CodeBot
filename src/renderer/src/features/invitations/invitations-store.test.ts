@@ -66,7 +66,7 @@ describe("invitations store", () => {
     expect(store.snapshot().pending.a).toBe("accept");
     await done;
     expect(port.accept).toHaveBeenCalledWith({ inviteId: "a" });
-    expect(openChat).toHaveBeenCalledWith("server-a");
+    expect(openChat).toHaveBeenCalledWith("server-a", expect.anything());
     expect(store.snapshot().invitations.map((item) => item.inviteId)).toEqual(["b"]);
     expect(store.snapshot().pending.a).toBeUndefined();
   });

@@ -1093,6 +1093,7 @@ const guestChats = new Map(
       people: guestPeople,
       profiles: guestProfiles,
       listed: true,
+      offline: patch?.state === "offline",
     },
   ]),
 );
