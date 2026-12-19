@@ -18,6 +18,7 @@ const LIST_LIMIT: usize = 200;
 const SEEN_LIMIT: usize = 50;
 const ID_LIMIT: usize = 128;
 const NAME_LIMIT: usize = 120;
+const EMAIL_LIMIT: usize = 254;
 const URL_LIMIT: usize = 2_048;
 const ACCESS_STATES: [&str; 3] = ["allowed", "waiting", "refused"];
 
@@ -34,6 +35,7 @@ pub const GROUP: Group = Group {
         "chat-invitations:decline",
         "chat-invitations:blocks",
         "chat-invitations:unblock",
+        "chat-invitations:server",
     ],
     remote: &[],
     events: &[CHANGED],
@@ -171,10 +173,12 @@ impl Inbox {
                 continue;
             }
             let name = chat_invitations::plain_text(from["name"].as_str().unwrap_or_default(), NAME_LIMIT);
+            let server = invitation["kind"] == "server";
+            let role = if invitation["role"] == "admin" { "admin" } else { "member" };
             kept.push(json!({
                 "inviteId": invite_id,
                 "hostId": host_id,
-                "chatName": chat_invitations::chat_name(invitation["chatName"].as_str().unwrap_or_default()),
+                "chatName": if server { chat_invitations::server_name(invitation["chatName"].as_str().unwrap_or_default()) } else { chat_invitations::chat_name(invitation["chatName"].as_str().unwrap_or_default()) },
                 "from": {
                     "userId": user_id,
                     "name": if name.is_empty() { Value::Null } else { json!(name) },
@@ -183,6 +187,10 @@ impl Inbox {
                 "createdAt": created_at as i64,
                 "expiresAt": expires_at as i64,
             }));
+            if server && let Some(card) = kept.last_mut().and_then(Value::as_object_mut) {
+                card.insert("kind".into(), json!("server"));
+                card.insert("role".into(), json!(role));
+            }
         }
         kept
     }
@@ -485,6 +493,28 @@ fn register(registry: &mut Registry, context: &Context) {
             let invite_id = identifier(value.get("inviteId")).ok_or_else(|| invalid("Provide a valid invitation."))?;
             let block = value["block"].as_bool().ok_or_else(|| invalid("Provide a valid invitation."))?;
             this.decline(&invite_id, block).await
+        }
+    });
+    let this = Arc::clone(&shared);
+    let servers = super::servers::app_servers(context);
+    registry.register("chat-invitations:server", move |call| {
+        let (this, servers) = (Arc::clone(&this), Arc::clone(&servers));
+        async move {
+            let value = input(&call);
+            let server_id = identifier(value.get("serverId")).ok_or_else(|| invalid("Provide a valid server."))?;
+            let action = value["action"].as_str().filter(|action| ["list", "invite"].contains(action)).ok_or_else(|| invalid("Provide a valid request."))?;
+            if action == "invite" {
+                let role = value["role"].as_str().filter(|role| ["member", "admin"].contains(role));
+                let user = identifier(value.get("userId")).is_some() && value.get("email").is_none();
+                let email = value["email"].as_str().is_some_and(|email| !email.trim().is_empty() && email.encode_utf16().count() <= EMAIL_LIMIT) && value.get("userId").is_none();
+                if role.is_none() || !(user || email) {
+                    return Err(invalid("Provide a valid person and role."));
+                }
+            }
+            let manager = servers.ready().await;
+            let answer = manager.server_invitations(&server_id, &value).await.map_err(|failure| rpc(codebot_servers::service::service_error(failure)))?;
+            this.refresh_soon();
+            Ok(answer)
         }
     });
     let this = Arc::clone(&shared);

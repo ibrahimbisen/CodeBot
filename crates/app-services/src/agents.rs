@@ -1018,6 +1018,14 @@ pub trait AgentService: Send + Sync {
         Ok(0)
     }
 
+    async fn stop_member_turns(&self) -> Result<u32, ServiceError> {
+        Ok(0)
+    }
+
+    async fn stop_person_work(&self, person_id: &str, agent_ids: Vec<String>) -> Result<(), ServiceError> {
+        Err(ServiceError::not_ready())
+    }
+
     /// `personAccountRows()`: the provider account rows of the person (`{ provider, id, label, state, ... }[]`).
     /// Not ready: none.
     async fn person_account_rows(&self) -> Result<Vec<Value>, ServiceError> {

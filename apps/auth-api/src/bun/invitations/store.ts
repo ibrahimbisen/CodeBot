@@ -43,7 +43,13 @@ const EMAIL_CARD_ALLOWED_SQL = `(
    WHERE cards.to_user_id = ? AND cards.by_email = 1 AND cards.from_user_id IS NOT ?
 )`;
 
+export type InvitationKind = "chat" | "server";
+export type InvitationRole = "member" | "admin";
+
 export interface NewChatInvitation {
+  /** `server`: the invitation is for the whole server, and `role` is the role that the owner chose. */
+  kind: InvitationKind;
+  role: InvitationRole;
   inviteId: string;
   tokenHash: string;
   hostId: string;
@@ -58,6 +64,8 @@ export interface NewChatInvitation {
 }
 
 interface IncomingRow {
+  kind: InvitationKind;
+  role: InvitationRole;
   invite_id: string;
   host_id: string;
   chat_name: string;
@@ -69,6 +77,8 @@ interface IncomingRow {
 }
 
 interface SentRow {
+  kind: InvitationKind;
+  role: InvitationRole | null;
   invite_id: string;
   to_email: string;
   to_user_id: string | null;
@@ -98,6 +108,7 @@ function placeholders(values: readonly string[]): string {
 
 function incomingInvitation(row: IncomingRow): IncomingChatInvitation {
   return {
+    ...(row.kind === "server" ? { kind: "server" as const, role: row.role } : {}),
     inviteId: row.invite_id,
     hostId: row.host_id,
     chatName: row.chat_name,
@@ -126,6 +137,7 @@ function sentInvitation(row: SentRow, seesAll: boolean, now: number): SentChatIn
   if (!state) return null;
   const shown = !hidden || state[0] === "joined";
   return {
+    ...(row.kind === "server" ? { kind: "server" as const, role: row.role ?? "member" } : {}),
     inviteId: row.invite_id,
     email: row.to_email,
     userId: shown ? row.to_user_id : null,
@@ -210,7 +222,7 @@ export class ChatInvitationStore {
           `INSERT INTO remote_invites(
              invite_id, host_id, token_hash, email, role, created_by_user_id, expires_at, created_at, max_uses, use_count
            )
-           SELECT ?, ?, ?, ?, 'member', ?, ?, ?, 1, 0
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, 0
             WHERE EXISTS(SELECT 1 FROM remote_memberships
                           WHERE host_id = ? AND user_id = ? AND status = 'active' AND role IN ('owner', 'admin'))
               AND (SELECT COUNT(*) FROM chat_invitations WHERE from_user_id = ? AND created_at > ?) < ?
@@ -228,6 +240,7 @@ export class ChatInvitationStore {
           hostId,
           invitation.tokenHash,
           toEmail,
+          invitation.role,
           fromUserId,
           invitation.expiresAt,
           createdAt,
@@ -249,8 +262,8 @@ export class ChatInvitationStore {
       this.#database
         .prepare(
           `INSERT INTO chat_invitations(
-             invite_id, host_id, chat_key, chat_name, from_user_id, to_user_id, to_email, by_email, created_at, expires_at
-           ) SELECT ?, ?, ?, ?, ?, CASE WHEN ? OR ${EMAIL_CARD_ALLOWED_SQL} THEN ? END, ?, ?, ?, ? WHERE ${made}`,
+             invite_id, host_id, chat_key, chat_name, from_user_id, to_user_id, to_email, by_email, created_at, expires_at, kind
+           ) SELECT ?, ?, ?, ?, ?, CASE WHEN ? OR ${EMAIL_CARD_ALLOWED_SQL} THEN ? END, ?, ?, ?, ?, ? WHERE ${made}`,
         )
         .bind(
           inviteId,
@@ -270,6 +283,7 @@ export class ChatInvitationStore {
           invitation.byEmail,
           createdAt,
           invitation.expiresAt,
+          invitation.kind,
           inviteId,
         ),
       this.#database
@@ -288,15 +302,33 @@ export class ChatInvitationStore {
   }
 
   async sent(fromUserId: string, chatKey: string, now: number): Promise<SentChatInvitation[]> {
-    const rows = await this.#sentRows(
+    return this.#sentList(
       { sql: "c.from_user_id = ? AND c.chat_key = ?", binds: [fromUserId, chatKey] },
-      SENT_READ_LIMIT,
+      fromUserId,
+      now,
     );
+  }
+
+  /** The invitations to a whole server, from all owners and admins of it. The caller must be one of them. */
+  async sentForServer(hostId: string, viewerId: string, now: number): Promise<SentChatInvitation[]> {
+    return this.#sentList({ sql: "c.host_id = ? AND c.kind = 'server'", binds: [hostId] }, viewerId, now);
+  }
+
+  async hostName(hostId: string): Promise<string | null> {
+    const row = await this.#database
+      .prepare("SELECT name FROM remote_hosts WHERE host_id = ?")
+      .bind(hostId)
+      .first<{ name: string }>();
+    return row?.name ?? null;
+  }
+
+  async #sentList(condition: SqlCondition, viewerId: string, now: number): Promise<SentChatInvitation[]> {
+    const rows = await this.#sentRows(condition, SENT_READ_LIMIT);
     const people = new Set<string>();
     const open: SentChatInvitation[] = [];
     const ended: SentChatInvitation[] = [];
     for (const row of rows) {
-      const invitation = sentInvitation(row, fromUserId === this.#directoryOwnerId, now);
+      const invitation = sentInvitation(row, viewerId === this.#directoryOwnerId, now);
       if (!invitation || people.has(invitation.email)) continue;
       people.add(invitation.email);
       const isOpen = invitation.state === "sent" || invitation.state === "delivered" || invitation.state === "seen";
@@ -313,19 +345,25 @@ export class ChatInvitationStore {
     return row ? sentInvitation(row, fromUserId === this.#directoryOwnerId, now) : null;
   }
 
-  async inbox(userId: string, now: number, only: string | null = null): Promise<IncomingChatInvitation[]> {
+  /** `servers`: false for an app that does not know invitations to a whole server. It sees only chats. */
+  async inbox(
+    userId: string,
+    now: number,
+    only: string | null = null,
+    servers = false,
+  ): Promise<IncomingChatInvitation[]> {
     const { results } = await this.#database
       .prepare(
-        `SELECT c.invite_id, c.host_id, c.chat_name, c.from_user_id, c.created_at, c.expires_at,
+        `SELECT c.kind, remote_invites.role, c.invite_id, c.host_id, c.chat_name, c.from_user_id, c.created_at, c.expires_at,
                 u.name AS from_name, u.avatar_url AS from_avatar_url
            FROM chat_invitations c
            JOIN remote_invites ON remote_invites.invite_id = c.invite_id
            JOIN users u ON u.id = c.from_user_id
-          WHERE c.to_user_id = ? AND (? IS NULL OR c.invite_id = ?)
+          WHERE c.to_user_id = ? AND (? IS NULL OR c.invite_id = ?) AND (c.kind = 'chat' OR ?)
             AND ${STILL_OPEN_SQL} AND ${CHAT_INVITATION_SHOWN_SQL}
           ORDER BY c.created_at DESC, c.rowid DESC LIMIT ?`,
       )
-      .bind(userId, only, only, now, userId, userId, INBOX_LIMIT)
+      .bind(userId, only, only, servers ? 1 : 0, now, userId, userId, INBOX_LIMIT)
       .all<IncomingRow>();
     const ids = results.map((row) => row.invite_id);
     if (ids.length > 0) {
@@ -408,7 +446,7 @@ export class ChatInvitationStore {
         `SELECT c.invite_id, c.to_email, c.to_user_id, c.expires_at FROM remote_invites i
            JOIN chat_invitations c ON c.invite_id = i.invite_id
           WHERE i.token_hash = ? AND i.used_at IS NULL AND i.revoked_at IS NULL
-            AND c.joined_at IS NULL AND c.cancelled_at IS NULL`,
+            AND c.kind = 'chat' AND c.joined_at IS NULL AND c.cancelled_at IS NULL`,
       )
       .bind(tokenHash)
       .first<{ invite_id: string; to_email: string; to_user_id: string | null; expires_at: number }>();
@@ -476,7 +514,7 @@ export class ChatInvitationStore {
 
   async savePushDevice(
     tokenHash: string,
-    device: { token: string; environment: "production" | "development" },
+    device: { token: string; environment: "production" | "development"; serverInvitations: boolean },
     now: number,
   ): Promise<boolean> {
     const session = `FROM auth_sessions s JOIN mobile_auth_sessions m ON m.session_id = s.id
@@ -487,12 +525,13 @@ export class ChatInvitationStore {
         .bind(device.token, tokenHash, now),
       this.#database
         .prepare(
-          `INSERT INTO account_push_devices(session_id, user_id, token, environment, updated_at)
-           SELECT s.id, s.user_id, ?, ?, ? ${session}
+          `INSERT INTO account_push_devices(session_id, user_id, token, environment, server_invitations, updated_at)
+           SELECT s.id, s.user_id, ?, ?, ?, ? ${session}
            ON CONFLICT(session_id) DO UPDATE SET
-             token = excluded.token, environment = excluded.environment, updated_at = excluded.updated_at`,
+             token = excluded.token, environment = excluded.environment,
+             server_invitations = excluded.server_invitations, updated_at = excluded.updated_at`,
         )
-        .bind(device.token, device.environment, now, tokenHash, now),
+        .bind(device.token, device.environment, device.serverInvitations ? 1 : 0, now, tokenHash, now),
     ]);
     return (saved?.meta.changes ?? 0) === 1;
   }
@@ -506,24 +545,28 @@ export class ChatInvitationStore {
       .run();
   }
 
-  async devicesFor(inviteId: string, now: number): Promise<{ userId: string; devices: DeviceRow[] } | null> {
+  async devicesFor(
+    inviteId: string,
+    now: number,
+  ): Promise<{ userId: string; kind: InvitationKind; devices: DeviceRow[] } | null> {
     const { results } = await this.#database
       .prepare(
-        `SELECT d.session_id, d.token, d.environment, d.user_id FROM remote_invites
+        `SELECT d.session_id, d.token, d.environment, d.user_id, c.kind FROM remote_invites
            JOIN chat_invitations c ON c.invite_id = remote_invites.invite_id
            JOIN account_push_devices d ON d.user_id = c.to_user_id
            JOIN auth_sessions s ON s.id = d.session_id AND s.revoked_at IS NULL AND s.expires_at > ?
           WHERE remote_invites.invite_id = ?
             AND remote_invites.used_at IS NULL AND remote_invites.revoked_at IS NULL
             AND c.joined_at IS NULL AND c.declined_at IS NULL AND c.cancelled_at IS NULL
+            AND (c.kind = 'chat' OR d.server_invitations = 1)
             AND NOT EXISTS(SELECT 1 FROM chat_invite_blocks b
                             WHERE b.user_id = c.to_user_id AND b.blocked_user_id = c.from_user_id)
           ORDER BY d.updated_at DESC LIMIT 20`,
       )
       .bind(now, inviteId)
-      .all<DeviceRow & { user_id: string }>();
+      .all<DeviceRow & { user_id: string; kind: InvitationKind }>();
     const [first] = results;
-    return first ? { userId: first.user_id, devices: results } : null;
+    return first ? { userId: first.user_id, kind: first.kind, devices: results } : null;
   }
 
   async forgetDevice(device: DeviceRow): Promise<void> {
@@ -555,7 +598,7 @@ export class ChatInvitationStore {
   async #sentRows(condition: SqlCondition, limit: number): Promise<SentRow[]> {
     const { results } = await this.#database
       .prepare(
-        `SELECT c.invite_id, c.to_email, c.to_user_id, u.name AS to_name, c.by_email, c.email_sent_at, c.created_at,
+        `SELECT c.kind, i.role AS role, c.invite_id, c.to_email, c.to_user_id, u.name AS to_name, c.by_email, c.email_sent_at, c.created_at,
                 c.expires_at, c.delivered_at, c.seen_at, c.joined_at, c.declined_at,
                 i.invite_id IS NOT NULL AS link_exists, i.used_at AS link_used_at, i.revoked_at AS link_revoked_at
            FROM chat_invitations c

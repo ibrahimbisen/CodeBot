@@ -1733,12 +1733,7 @@ export function createRemoteTeamPeer(
       if (decoded.status === "invalid")
         return yield* new RemotePeerError({ message: sourceText("error.remote.malformedEvent") });
       state.lastEventSequence = frame.sequence;
-      const event =
-        decoded.status === "known" &&
-        decoded.event.type !== "channel-typing" &&
-        decoded.event.type !== "channel-people-changed"
-          ? decoded.event
-          : null;
+      const event = decoded.status === "known" ? decoded.event : null;
       if (event) {
         if (sendsBlockExtensions(state)) {
           addUiBlockAutoAnswers(event, frame.payload);

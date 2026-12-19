@@ -1,4 +1,6 @@
 import type { MessageCatalog } from "../../message";
+import { messages as chatInvitations } from "./chat-invitations";
+import { messages as guestChat } from "./guest-chat";
 import { messages as mobileAgent } from "./mobile/agent";
 import { messages as mobileApp } from "./mobile/app";
 import { messages as mobileAppLock } from "./mobile/appLock";
@@ -25,6 +27,8 @@ import { source } from "./source";
 export const enMobile = {
   ...shared,
   ...source,
+  ...chatInvitations,
+  ...guestChat,
   ...mobileApp,
   ...mobileAppLock,
   ...mobileChat,

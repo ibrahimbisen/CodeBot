@@ -44,6 +44,16 @@ impl McpServerOwnersStore {
         owners.get(mcp_server_id).and_then(Value::as_str) == Some(member_id)
     }
 
+    pub fn owner(&self, mcp_server_id: &str) -> Option<String> {
+        let owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
+        owners.get(mcp_server_id).and_then(Value::as_str).map(str::to_owned)
+    }
+
+    pub fn owned_by(&self, member_id: &str) -> Vec<String> {
+        let owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
+        owners.iter().filter(|(_, owner)| owner.as_str() == Some(member_id)).map(|(id, _)| id.clone()).collect()
+    }
+
     /// `add(mcpServerId, memberId)`.
     pub fn add(&self, mcp_server_id: &str, member_id: &str) -> Result<(), FileFailure> {
         self.change(|owners| {

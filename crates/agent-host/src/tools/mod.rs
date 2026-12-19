@@ -44,6 +44,7 @@ mod mcp_servers;
 mod skills;
 pub mod feedback;
 mod html_preview;
+pub mod member_tools;
 mod read_image;
 mod read_video;
 mod screen_capture;

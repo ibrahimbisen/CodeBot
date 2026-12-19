@@ -4,6 +4,10 @@ import { useText } from "../../text";
 import { ChannelAvatar } from "../channels/ChannelAvatar";
 
 export interface SidebarInvitation {
+  /** `server`: the invitation is for the whole server. `chatName` is then the name of the server. */
+  kind?: "server";
+  /** The role that the owner chose. Only with `kind: "server"`. */
+  role?: "member" | "admin";
   inviteId: string;
   chatName: string;
   hostName: string;
@@ -22,7 +26,11 @@ export function SidebarInvitationCard(props: {
   return (
     <section
       class="sidebar-invitation-card"
-      aria-label={t("guest-chat.invite.label", { name: props.invitation.chatName })}
+      aria-label={
+        props.invitation.kind === "server"
+          ? t("chat-invitations.server.card.label", { name: props.invitation.chatName })
+          : t("guest-chat.invite.label", { name: props.invitation.chatName })
+      }
     >
       <span class="sidebar-invitation-logo">
         <ChannelAvatar
@@ -41,6 +49,13 @@ export function SidebarInvitationCard(props: {
       <span class="sidebar-invitation-copy">
         <strong dir="auto">{props.invitation.chatName}</strong>
         <span dir="auto">{t("guest-chat.invite.from", { host: props.invitation.hostName })}</span>
+        <Show when={props.invitation.kind === "server"}>
+          <span class="sidebar-invitation-scope" dir="auto">
+            {t("chat-invitations.server.card.scope", {
+              role: t(props.invitation.role === "admin" ? "server.role.admin" : "server.role.member"),
+            })}
+          </span>
+        </Show>
       </span>
       <Show when={props.invitation.error}>
         {(error) => (

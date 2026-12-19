@@ -3451,7 +3451,7 @@ export class RemoteControlPlane {
       dependencies.database
         .prepare(
           `SELECT c.chat_name, u.name FROM chat_invitations c JOIN users u ON u.id = c.from_user_id
-         WHERE c.invite_id = ? LIMIT 1`,
+         WHERE c.invite_id = ? AND c.kind = 'chat' LIMIT 1`,
         )
         .bind(inviteId)
         .first<{ chat_name: string; name: string | null }>(),

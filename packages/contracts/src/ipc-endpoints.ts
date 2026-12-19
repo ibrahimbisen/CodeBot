@@ -17,6 +17,8 @@ import type {
   PeopleAccess,
   PeopleDirectory,
   PersonAccessInput,
+  ServerInvitationInput,
+  ServerInvitations,
 } from "./chat-invitations";
 import type { ServerClaim } from "./hosted-servers";
 import type {
@@ -2478,6 +2480,7 @@ export const IPC_ENDPOINTS = {
     decline: request<ChatInvitationDeclineInput, void>()("chat-invitations:decline"),
     blocks: request<undefined, ChatInvitationBlocks>()("chat-invitations:blocks"),
     unblock: request<ChatInvitationUnblockInput, void>()("chat-invitations:unblock"),
+    server: request<ServerInvitationInput, ServerInvitations>()("chat-invitations:server"),
     changed: event<undefined>()("chat-invitations:changed"),
   },
   memoryUsage: {

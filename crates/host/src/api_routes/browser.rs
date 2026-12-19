@@ -169,7 +169,7 @@ pub fn hidden_tabs(tabs: &Value, view: &AgentView) -> Vec<String> {
     }
     owners(tabs)
         .into_iter()
-        .filter(|(_, owner)| owner.as_ref().is_some_and(|owner| view.hidden.contains(owner)))
+        .filter(|(_, owner)| owner.as_ref().is_none_or(|owner| view.hidden.contains(owner) || !view.made(owner)))
         .map(|(id, _)| id)
         .collect()
 }
@@ -321,6 +321,9 @@ pub async fn route_browser(
             let owner_agent_id = nullable_string(&body, "ownerAgentId", IDENTIFIER_LIMIT)?;
             if owner_agent_id.as_ref().is_some_and(|owner| view.hidden.contains(owner)) {
                 return Err(HttpError::new(404, text("error.team.agentNotFound")));
+            }
+            if !view.admin && !owner_agent_id.as_ref().is_some_and(|owner| view.made(owner)) {
+                return Err(HttpError::new(403, text("error.team.browserOwnAgentOnly")));
             }
             let url = string_field(&body, "url", false, URL_LIMIT)?;
             let thread = nullable_string(&body, "ownerThreadId", IDENTIFIER_LIMIT)?;

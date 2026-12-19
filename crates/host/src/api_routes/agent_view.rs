@@ -41,6 +41,9 @@ pub trait TeamAgents: Send + Sync {
     fn level(&self, member_id: &str, role: &str, agent_id: &str) -> String;
     /// `agentAccess.claimAgents(serverId, agentIds, memberId)`: a failure is logged, as in TS.
     fn claim(&self, _member_id: &str, _agent_ids: &[String]) {}
+    fn made(&self, member_id: &str, agent_id: &str) -> bool {
+        !self.has_access() || self.level(member_id, "member", agent_id) == "manage"
+    }
 }
 
 /// `FROZEN_PROVIDERS` of `provider-visibility.ts`: the providers a peer of an older protocol knows.
@@ -161,6 +164,10 @@ impl AgentView {
             Some(port) if port.has_access() => port.level(&self.member_id, &self.role, agent_id),
             _ => "manage".to_string(),
         }
+    }
+
+    pub fn made(&self, agent_id: &str) -> bool {
+        self.admin || self.port.as_ref().is_none_or(|port| port.made(&self.member_id, agent_id))
     }
 
     /// `requireAgentLevel(context, agentId, required)`.

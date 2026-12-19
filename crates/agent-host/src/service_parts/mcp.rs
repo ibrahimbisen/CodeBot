@@ -219,9 +219,48 @@ fn servers_for(
     agent_id: Option<&str>,
 ) -> AgentResult<Vec<McpServerConfig>> {
     let access = host.parts().mcp.agent_access.read().unwrap_or_else(PoisonError::into_inner).clone();
-    let Some(agent_id) = agent_id else { return Ok(configs) };
-    let saved: Vec<String> = gateway(host).list().map_err(failed)?.into_iter().map(|server| server.id).collect();
-    Ok(filter_for_agent(configs, &saved, agent_id, access.as_ref()))
+    let saved = gateway(host).list().map_err(failed)?;
+    let saved_ids: Vec<String> = saved.iter().map(|server| server.id.clone()).collect();
+    let configs = match agent_id {
+        Some(agent_id) => filter_for_agent(configs, &saved_ids, agent_id, access.as_ref()),
+        None => configs,
+    };
+    Ok(configs.into_iter().filter(|config| member_rules_allow(host, config, &saved, agent_id)).collect())
+}
+
+fn member_rules_allow(host: &AgentHost, config: &McpServerConfig, saved: &[McpServerConfig], agent_id: Option<&str>) -> bool {
+    let Some(rules) = host.member_rules() else { return true };
+    let agent_member = agent_id.and_then(|agent_id| rules.member_of_agent(agent_id));
+    if !saved.iter().any(|server| server.id == config.id) {
+        return agent_member.is_none();
+    }
+    let listed = agent_id.is_some_and(|agent_id| rules.mcp_server_lists_agent(&config.id, agent_id));
+    let Some(adder) = rules.member_of_mcp_server(&config.id) else { return agent_member.is_none() || listed };
+    config.transport == "http"
+        && (listed || agent_member.as_deref() == Some(adder.as_str()))
+        && !shares_sign_in(rules.as_ref(), config, saved, &adder)
+}
+
+fn shares_sign_in(
+    rules: &dyn crate::member_rules::MemberRules,
+    config: &McpServerConfig,
+    saved: &[McpServerConfig],
+    adder: &str,
+) -> bool {
+    let own_key = config
+        .headers
+        .iter()
+        .any(|header| header.key.trim().eq_ignore_ascii_case("authorization") && !header.value.trim().is_empty());
+    if own_key {
+        return false;
+    }
+    let Some(key) = codebot_mcp::probe::mcp_oauth_account_key(&config.url) else { return false };
+    saved.iter().any(|server| {
+        server.id != config.id
+            && server.transport == "http"
+            && codebot_mcp::probe::mcp_oauth_account_key(&server.url).as_ref() == Some(&key)
+            && rules.member_of_mcp_server(&server.id).as_deref() != Some(adder)
+    })
 }
 
 fn filter_for_agent(
@@ -239,7 +278,15 @@ fn filter_for_agent(
 /// `mcpAgentAccess?.(mcpServerId, agentId) ?? true`: the `allowsAgent` of the tool router's MCP servers.
 pub fn allows_agent(host: &AgentHost, mcp_server_id: &str, agent_id: &str) -> bool {
     let access = host.parts().mcp.agent_access.read().unwrap_or_else(PoisonError::into_inner).clone();
-    access.is_none_or(|allows| allows(mcp_server_id, agent_id))
+    if !access.is_none_or(|allows| allows(mcp_server_id, agent_id)) {
+        return false;
+    }
+    if host.member_rules().is_none() {
+        return true;
+    }
+    let Ok(saved) = gateway(host).list() else { return false };
+    let config = saved.iter().find(|server| server.id == mcp_server_id);
+    config.is_some_and(|config| member_rules_allow(host, config, &saved, Some(agent_id)))
 }
 
 // ---------------------------------------------------------------- the AgentService methods

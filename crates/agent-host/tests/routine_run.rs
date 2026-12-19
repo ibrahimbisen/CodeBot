@@ -9,6 +9,7 @@ use codebot_agent_host::ports::Answer;
 use codebot_agent_host::providers::runtime::{CliLookup, provider_for_agent};
 use codebot_agent_host::providers::{BoxFuture, ClientFactory, ProviderContext};
 use codebot_agent_host::host::HostHooks;
+use codebot_agent_host::member_rules::MemberRules;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_app_services::AppServices;
 use codebot_db::endpoints::MainDb;
@@ -54,6 +55,7 @@ struct FakeCodex {
     receiver: Mutex<Option<mpsc::UnboundedReceiver<RuntimeEvent>>>,
     running: AtomicBool,
     turns: AtomicU64,
+    threads: AtomicU64,
     requests: Arc<Mutex<Vec<String>>>,
     /// Turns whose `turn/started` was sent: a process never ends a turn before it announced it.
     started: Arc<Mutex<Vec<String>>>,
@@ -113,7 +115,7 @@ impl RuntimeClient for FakeCodex {
                 "data": [{ "id": "gpt-5.5", "model": "gpt-5.5", "displayName": "GPT-5.5" }],
                 "nextCursor": null,
             }),
-            "thread/start" => json!({ "thread": { "id": "thr_1" } }),
+            "thread/start" => json!({ "thread": { "id": format!("thr_{}", self.threads.fetch_add(1, Ordering::SeqCst) + 1) } }),
             "thread/resume" => json!({ "thread": { "id": params["threadId"] } }),
             "turn/start" => {
                 let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
@@ -170,6 +172,7 @@ impl ClientFactory for FakeFactory {
             receiver: Mutex::new(Some(receiver)),
             running: AtomicBool::new(false),
             turns: AtomicU64::new(0),
+            threads: AtomicU64::new(0),
             requests: Arc::clone(&self.requests),
             started: Arc::default(),
         }))
@@ -545,4 +548,107 @@ async fn a_running_turn_makes_the_agent_working_holds_a_restart_and_stop_all_end
         assert!(Instant::now() < deadline, "stop all agents did not end the turn");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+struct Left {
+    agent_id: String,
+}
+
+impl MemberRules for Left {
+    fn member_of_agent(&self, agent_id: &str) -> Option<String> {
+        (agent_id == self.agent_id).then(|| "person-1".to_string())
+    }
+    fn member_of_mcp_server(&self, _mcp_server_id: &str) -> Option<String> {
+        None
+    }
+    fn is_member(&self, person_id: &str) -> bool {
+        person_id == "person-1"
+    }
+    fn mcp_server_lists_agent(&self, _mcp_server_id: &str, _agent_id: &str) -> bool {
+        false
+    }
+    fn claim_agent(&self, _agent_id: &str, _member_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct Work {
+    _folder: tempfile::TempDir,
+    host: Arc<AgentHost>,
+    own: String,
+    asked: String,
+    others: String,
+}
+
+impl Work {
+    async fn new() -> Self {
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let (host, _) = open(folder.path());
+        host.services().install_agents(host.clone());
+        let agents = host.services().agents();
+        let mut ids = Vec::new();
+        for name in ["Ada", "Ben", "Cleo"] {
+            let input = json!({ "projectId": "project-1", "name": name, "role": "Reviewer", "avatarSeed": "seed-1" });
+            ids.push(agents.create_project_agent(input).await.expect("an agent")["id"].as_str().unwrap().to_owned());
+        }
+        host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.unwrap().expect("the service starts");
+        let [own, asked, others] = <[String; 3]>::try_from(ids).unwrap();
+        let work = Self { _folder: folder, host, own, asked, others };
+        let person = json!({ "id": "person-1", "name": "Person", "username": "person", "avatarUrl": null });
+        let owner = json!({ "id": "owner-1", "name": "Owner", "username": "owner", "avatarUrl": null });
+        for (agent_id, sender) in [(&work.own, &owner), (&work.asked, &person), (&work.others, &owner)] {
+            let task = json!({ "agentId": agent_id, "text": "please hang", "title": "Long work" });
+            agents.start_task(task, sender.clone(), None).await.expect("the work starts");
+        }
+        let all = [work.own.clone(), work.asked.clone(), work.others.clone()];
+        work.wait(&all).await;
+        work.host.set_member_rules(Arc::new(Left { agent_id: work.own.clone() }));
+        work
+    }
+
+    async fn running(&self) -> Vec<String> {
+        self.host.services().agents().working_agent_ids().await.unwrap()
+    }
+
+    async fn wait(&self, wanted: &[String]) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let mut running = self.running().await;
+            let mut wanted = wanted.to_vec();
+            running.sort();
+            wanted.sort();
+            if running == wanted {
+                return;
+            }
+            assert!(Instant::now() < deadline, "running: {running:?}, wanted: {wanted:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_work_of_a_person_who_left_stops_and_nothing_is_deleted() {
+    let work = Work::new().await;
+    let agents = work.host.services().agents();
+    let routine = json!({
+        "agentId": work.own, "name": "Daily check", "instruction": "Check", "active": true, "timezone": "America/Chicago",
+        "schedule": { "kind": "daily", "time": "09:00" }
+    });
+    agents.create_routine(routine.clone(), Value::Null).await.expect("a routine");
+    let mut kept = routine;
+    kept["agentId"] = json!(work.others);
+    agents.create_routine(kept, Value::Null).await.expect("a routine");
+    agents.stop_person_work("person-1", vec![work.own.clone()]).await.expect("the work stops");
+    work.wait(std::slice::from_ref(&work.others)).await;
+    let routines = agents.list_routines(&work.own).await.unwrap();
+    assert_eq!((routines.len(), routines[0]["active"].clone()), (1, json!(false)));
+    assert_eq!(agents.list_routines(&work.others).await.unwrap()[0]["active"], json!(true));
+    assert_eq!(agents.list_agents().await.unwrap().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_all_work_of_members_also_stops_their_turns_on_the_agents_of_the_owner() {
+    let work = Work::new().await;
+    assert_eq!(work.host.services().agents().stop_member_turns().await.unwrap(), 2);
+    work.wait(std::slice::from_ref(&work.others)).await;
 }

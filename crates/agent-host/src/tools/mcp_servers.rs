@@ -61,6 +61,7 @@ pub(super) struct HostMcp {
     request: Value,
     /// `request.signal`.
     signal: CancellationToken,
+    member: Option<String>,
 }
 
 impl HostMcp {
@@ -69,7 +70,49 @@ impl HostMcp {
             env: HostEnv { host: Arc::clone(&env.host), client: env.client.clone() },
             request: request.to_json(),
             signal: request.signal.clone(),
+            member: None,
         }
+    }
+
+    pub(super) fn behind_turn(env: &HostEnv, request: &ToolRequest, agent_id: &str, turn_id: &str) -> Res<Self> {
+        let member = crate::member_rules::member_behind_turn(&env.host, env, agent_id, turn_id)?;
+        Ok(Self::new(env, request).for_member(member))
+    }
+
+    pub(super) fn member(&self) -> Option<&str> {
+        self.member.as_deref()
+    }
+
+    fn for_member(mut self, member: Option<String>) -> Self {
+        self.member = member;
+        self
+    }
+
+    fn owned_by_member(&self, mcp_server_id: &str) -> bool {
+        match &self.member {
+            Some(member) => self.host().member_of_mcp_server(mcp_server_id).as_ref() == Some(member),
+            None => true,
+        }
+    }
+
+    fn require_member_may(&self, config: &McpServerConfig) -> Result<(), ToolError> {
+        if self.member.is_none() {
+            return Ok(());
+        }
+        if config.transport != "http" {
+            return Err(ToolError::Failed(crate::texts::text("error.team.mcpLocalNotForMembers")));
+        }
+        if !config.id.is_empty() && self.configs().iter().any(|saved| saved.id == config.id) && !self.owned_by_member(&config.id) {
+            return Err(ToolError::Failed(crate::texts::text("error.team.mcpServerNotYours")));
+        }
+        Ok(())
+    }
+
+    fn require_member_owns(&self, mcp_server_id: &str) -> Result<(), ToolError> {
+        if self.owned_by_member(mcp_server_id) {
+            return Ok(());
+        }
+        Err(ToolError::Failed(crate::texts::text("error.team.mcpServerNotYours")))
     }
 
     /// Without a provider request: the parts that need no approval (`#searchSignIns`).
@@ -78,6 +121,7 @@ impl HostMcp {
             env: HostEnv { host: Arc::clone(&env.host), client: env.client.clone() },
             request: Value::Null,
             signal: CancellationToken::new(),
+            member: None,
         }
     }
 
@@ -137,10 +181,13 @@ impl McpHost for HostMcp {
     }
 
     fn list(&self) -> Vec<McpServerConfig> {
-        self.configs()
+        self.configs().into_iter().filter(|config| self.owned_by_member(&config.id)).collect()
     }
 
     fn built_in(&self) -> Vec<McpServerConfig> {
+        if self.member.is_some() {
+            return Vec::new();
+        }
         crate::service_parts::mcp::gateway(self.host()).built_in().unwrap_or_default()
     }
 
@@ -164,22 +211,35 @@ impl McpHost for HostMcp {
 
     fn save<'a>(&'a self, config: &'a McpServerConfig) -> BoxFuture<'a, Result<(), ToolError>> {
         let gateway = crate::service_parts::mcp::gateway(self.host());
-        Box::pin(async move { gateway.save(config).await.map(|_| ()).map_err(failure) })
+        Box::pin(async move {
+            self.require_member_may(config)?;
+            gateway.save(config).await.map(|_| ()).map_err(failure)
+        })
     }
 
     fn set_enabled<'a>(&'a self, mcp_server_id: &'a str, enabled: bool) -> BoxFuture<'a, Result<(), ToolError>> {
         let gateway = crate::service_parts::mcp::gateway(self.host());
-        Box::pin(async move { gateway.set_enabled(mcp_server_id, enabled).await.map(|_| ()).map_err(failure) })
+        Box::pin(async move {
+            self.require_member_owns(mcp_server_id)?;
+            if enabled && let Some(config) = self.configs().iter().find(|config| config.id == mcp_server_id) {
+                self.require_member_may(config)?;
+            }
+            gateway.set_enabled(mcp_server_id, enabled).await.map(|_| ()).map_err(failure)
+        })
     }
 
     fn remove<'a>(&'a self, mcp_server_id: &'a str) -> BoxFuture<'a, Result<(), ToolError>> {
         let gateway = crate::service_parts::mcp::gateway(self.host());
-        Box::pin(async move { gateway.remove(mcp_server_id).await.map(|_| ()).map_err(failure) })
+        Box::pin(async move {
+            self.require_member_owns(mcp_server_id)?;
+            gateway.remove(mcp_server_id).await.map(|_| ()).map_err(failure)
+        })
     }
 
     fn inspect<'a>(&'a self, config: &'a McpServerConfig, tested: bool) -> BoxFuture<'a, Result<McpProbeOutcome, ToolError>> {
         let gateway = crate::service_parts::mcp::gateway(self.host());
         Box::pin(async move {
+            self.require_member_may(config)?;
             let outcome = gateway.inspect(config, tested).await.map_err(failure)?;
             McpProbeOutcome::from_json(&outcome.to_json())
                 .ok_or_else(|| ToolError::Failed("The MCP server test gave no answer.".to_string()))
@@ -301,6 +361,11 @@ impl McpHost for HostMcp {
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let Some(owners) = self.host().mcp_server_owners() else { return };
+            if let Some(member) = self.member.clone() {
+                let id = config.id.clone();
+                keep_owners(tokio::task::spawn_blocking(move || owners.add(&id, &member)).await);
+                return;
+            }
             let person_id = match super::turn::turn_requesters_in(&self.env, agent_id, turn_id) {
                 Ok(requesters) if requesters.len() == 1 => requesters[0].clone(),
                 Ok(_) => return,
@@ -410,7 +475,11 @@ fn tool_call(params: &Value) -> ToolCall {
 pub(super) async fn mcp_server_tool(env: &HostEnv, request: &ToolRequest, params: &Value) -> Res<Value> {
     let call = tool_call(params);
     let agent_id = env.agent_for_thread(&call.thread_id)?;
-    let tools = McpTools::new(Arc::new(HostMcp::new(env, request)));
+    let host = match agent_id.as_deref() {
+        Some(agent_id) => HostMcp::behind_turn(env, request, agent_id, &call.turn_id)?,
+        None => HostMcp::new(env, request),
+    };
+    let tools = McpTools::new(Arc::new(host));
     let ctx = NetCtx { call: &call, sender: agent_id.as_deref(), cancel: &request.signal };
     let answer = tools.handle(ctx).await?;
     Ok(answer.unwrap_or_else(|| {

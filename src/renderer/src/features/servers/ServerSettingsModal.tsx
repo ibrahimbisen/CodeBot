@@ -109,6 +109,7 @@ import { type ServerUpdateOptions, ServerUpdatePanel } from "./ServerUpdatePanel
 import type { ServerVoiceModelOptions } from "./ServerVoiceModelSetting";
 import { PROVIDER_SEARCH_NAMES, serverCanAdminister, serverSupportsCapability } from "./server-capabilities";
 import type { ServerSettingsSectionHost } from "./server-settings-section";
+import type { ServerAppInviteOptions } from "./use-server-app-invites";
 
 export interface ServerSettingsModalProps {
   open: boolean;
@@ -128,6 +129,8 @@ export interface ServerSettingsModalProps {
   onRotateHostKey?: (() => Promise<void>) | undefined;
   onCreateInvite: (input: { role: "admin" | "member"; email?: string; permanent?: boolean }) => Promise<InviteSummary>;
   knownPeople?: (() => readonly KnownPerson[]) | undefined;
+  /** Invitations to a person's app. Absent, or `supported() === false`: the link and the QR code only. */
+  appInvites?: ServerAppInviteOptions | undefined;
   companySignIn?: CompanySignInCalls | undefined;
   ownerTransfer?: OwnerTransferCalls | undefined;
   onDownloadDesktopApp?: (() => void) | undefined;

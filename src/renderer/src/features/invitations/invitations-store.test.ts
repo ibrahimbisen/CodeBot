@@ -1,5 +1,6 @@
 import type { IncomingChatInvitation } from "@codebot/contracts/chat-invitations";
 import { describe, expect, it, vi } from "vitest";
+import { toSidebarInvitations } from "./InvitationCards";
 import { createInvitationsStore, INVITATION_SEEN_DELAY_MS } from "./invitations-store";
 
 function invitation(id: string, createdAt: number, name: string | null = "Host One"): IncomingChatInvitation {
@@ -184,5 +185,42 @@ describe("invitations store", () => {
     await first;
     await Promise.resolve();
     expect(port.list.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("opens the server, not a chat, after the person accepts an invitation to a whole server", async () => {
+    const server: IncomingChatInvitation = { ...invitation("s", 1), kind: "server", role: "admin" };
+    const openChat = vi.fn();
+    const openServer = vi.fn();
+    const store = createInvitationsStore({
+      port: {
+        list: async () => ({ supported: true, invitations: [server, invitation("c", 2)] }),
+        seen: async () => undefined,
+        accept: async ({ inviteId }) => ({ serverId: `server-${inviteId}` }),
+        decline: async () => undefined,
+      },
+      openChat,
+      openServer,
+      errorText: () => "failed",
+    });
+    await store.refresh();
+    await store.accept("s");
+    expect(openServer).toHaveBeenCalledWith("server-s");
+    expect(openChat).not.toHaveBeenCalled();
+    await store.accept("c");
+    expect(openChat).toHaveBeenCalledWith("server-c", "Host One");
+    expect(openServer).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a card for a whole server with its kind and role, and a chat card without them", () => {
+    const snapshot = {
+      supported: true,
+      invitations: [{ ...invitation("s", 2), kind: "server" as const, role: "admin" as const }, invitation("c", 1)],
+      pending: {},
+      errors: {},
+      notice: null,
+    };
+    const [serverCard, chatCard] = toSidebarInvitations(snapshot, "Somebody", 2);
+    expect(serverCard).toMatchObject({ kind: "server", role: "admin", chatName: "Chat s" });
+    expect(chatCard && "kind" in chatCard).toBe(false);
   });
 });

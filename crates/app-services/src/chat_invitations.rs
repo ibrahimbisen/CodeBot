@@ -7,6 +7,7 @@ pub const INVITE_INVALID: &str = "http/404/invite_invalid";
 const CHAT_KEY_LENGTH: usize = 32;
 const CHAT_NAME_LIMIT: usize = 120;
 const CHAT_NAME_FALLBACK: &str = "Group chat";
+const SERVER_NAME_FALLBACK: &str = "Server";
 
 pub fn status(error: &ServiceError) -> Option<u16> {
     let mut parts = error.reference.as_deref()?.split('/');
@@ -69,9 +70,36 @@ pub fn chat_name(name: &str) -> String {
     if shown.is_empty() { CHAT_NAME_FALLBACK.to_owned() } else { shown }
 }
 
+/// The name of a whole server on a card: the same cleaning as a chat name, with its own fallback.
+pub fn server_name(name: &str) -> String {
+    let shown = plain_text(name, CHAT_NAME_LIMIT);
+    if shown.is_empty() { SERVER_NAME_FALLBACK.to_owned() } else { shown }
+}
+
 pub async fn supported(account: &dyn CentralAuth) -> Result<bool, ServiceError> {
     let config = optional(account.request_authorized(&format!("{INVITATIONS}/config"), AuthRequest::get(), None).await)?;
     Ok(config.is_some_and(|config| config.get("version").and_then(Value::as_u64).is_some_and(|version| version >= 1)))
+}
+
+/// The service can invite a person to a whole server: its answer to `/config` says so.
+pub async fn supports_servers(account: &dyn CentralAuth) -> Result<bool, ServiceError> {
+    let config = optional(account.request_authorized(&format!("{INVITATIONS}/config"), AuthRequest::get(), None).await)?;
+    Ok(config.is_some_and(|config| config.get("serverInvitations").and_then(Value::as_bool) == Some(true)))
+}
+
+/// An invitation to the whole server. The owner (or an admin) chooses the role. The service takes the name of the server from its own record.
+pub async fn create_server(account: &dyn CentralAuth, host_id: &str, invitation: &Value) -> Result<Value, ServiceError> {
+    let path = format!("/v2/remote/hosts/{}/server-invitations", segment(host_id)?);
+    account.request_authorized(&path, AuthRequest::json("POST", invitation), None).await
+}
+
+/// The invitations to the whole server, from all owners and admins. `None`: the service is too old, or the caller may not read them.
+pub async fn sent_server(account: &dyn CentralAuth, host_id: &str) -> Result<Option<Vec<Value>>, ServiceError> {
+    let path = format!("/v2/remote/hosts/{}/server-invitations", segment(host_id)?);
+    match account.request_authorized(&path, AuthRequest::get(), None).await {
+        Err(error) if status(&error) == Some(403) => Ok(None),
+        answer => Ok(optional(answer)?.map(|answer| list(&answer, "invitations"))),
+    }
 }
 
 pub async fn directory(account: &dyn CentralAuth) -> Result<Option<Value>, ServiceError> {
@@ -107,7 +135,9 @@ pub async fn sent(account: &dyn CentralAuth, chat_key: &str) -> Result<Option<Ve
 }
 
 pub async fn inbox(account: &dyn CentralAuth) -> Result<Option<Vec<Value>>, ServiceError> {
-    Ok(optional(account.request_authorized(INVITATIONS, AuthRequest::get(), None).await)?.map(|answer| list(&answer, "invitations")))
+    // `kinds=server`: an older service ignores it and sends chats only. An older app sends no `kinds` and gets chats only.
+    let path = format!("{INVITATIONS}?kinds=chat,server");
+    Ok(optional(account.request_authorized(&path, AuthRequest::get(), None).await)?.map(|answer| list(&answer, "invitations")))
 }
 
 pub async fn seen(account: &dyn CentralAuth, invite_ids: &[String]) -> Result<(), ServiceError> {

@@ -399,7 +399,8 @@ impl Inner {
             .map(|tabs| {
                 tabs.iter()
                     .filter_map(|tab| {
-                        Some((tab.get("id")?.as_str()?.to_string(), tab.get("ownerAgentId")?.as_str()?.to_string()))
+                        let owner = tab.get("ownerAgentId").and_then(Value::as_str).unwrap_or_default();
+                        Some((tab.get("id")?.as_str()?.to_string(), owner.to_string()))
                     })
                     .collect()
             })
@@ -458,8 +459,8 @@ impl Inner {
                 return HashSet::new();
             }
             let mut hidden = private.clone();
-            if let Some(blocked) = self.routes.blocked_for(member) {
-                hidden.extend(owners.iter().filter(|(_, owner)| blocked(owner)).map(|(tab, _)| tab.clone()));
+            if let Some(refused) = self.routes.tab_owner_refused_for(member) {
+                hidden.extend(owners.iter().filter(|(_, owner)| refused(owner)).map(|(tab, _)| tab.clone()));
             }
             hidden
         }

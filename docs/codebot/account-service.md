@@ -315,7 +315,7 @@ An invitation to a chat is a normal member invitation of the computer (`remote_i
 | `POST /v2/chat-invitations/:inviteId/accept`, `.../decline` | Answer, only for the invited account |
 | `POST /v2/chat-invitations/claim` | Connect the invitation of a link to the caller |
 | `GET`, `PUT`, `DELETE /v2/chat-invitations/blocks` | People who cannot invite the caller |
-| `PUT`, `DELETE /v2/me/push-device` | The push address of a phone (phone session only) |
+| `PUT`, `DELETE /v2/me/push-device` | The push address of a phone (phone session only). Body: `token`, `environment`, optional `kinds` |
 | `GET /join` | The web page of an invitation link. The secret is after `#` and does not reach the service |
 
 An invitation is cancelled with `DELETE /v2/remote/invites/:inviteId`. A change sends `account-servers-changed` to the
@@ -371,7 +371,10 @@ them when it has a push key of the Apple team that signs the phone app. Without 
 
 An app from Xcode uses the sandbox address, and an app from TestFlight or the App Store uses the production address.
 The phone names its address, and the same key works for both. The service does not log or store a push.
-For chat invitations it stores the push address of each signed-in phone (`account_push_devices`).
+For invitations it stores the push address of each signed-in phone (`account_push_devices`). A phone app that shows
+server invitations sends `kinds: ["chat", "server"]` with its address (column `server_invitations`, migration
+`0007_push_device_server_invitations.sql`). A phone that does not send `server` gets pushes for chats only, because its
+app shows no card for a server. The push has only `kind` (`chat-invitation` or `server-invitation`) and the invitation ID.
 
 ## Marketplace (Skills and Agents)
 
@@ -431,3 +434,22 @@ Mobile Connect uses `/v1/mobile-auth/ticket` and `/v1/mobile-auth/link`, and the
 `/v2/remote/hosts/register`. The service needs no change for the Mac app. What the Mac serves as a host
 and what it cannot join yet is in [server-mode.md](server-mode.md#the-mac-app-rusttauri).
 - Transfer of host ownership works by email and is not served.
+
+### Invitations to a whole server
+
+A server invitation is the same row as a chat invitation (`chat_invitations.kind = 'server'`, migration
+`0006_server_invitations.sql`) on top of a normal `remote_invites` row. The owner or an admin chooses the role
+(`member` or `admin`) in `remote_invites.role`; the invited person cannot change it. The name on the card is the
+name of the server from `remote_hosts`, never text from the caller. The chat key is `server:<hostId>`.
+
+| Route | What it does |
+| --- | --- |
+| `POST /v2/remote/hosts/:hostId/server-invitations` | Owner or admin. Body: `role` and `userId` or `email`. Same answer for an email with and without an account |
+| `GET /v2/remote/hosts/:hostId/server-invitations` | Owner or admin. All server invitations of the host with their state |
+| `GET /v2/chat-invitations?kinds=chat,server` | Without `kinds=server` an older app sees chats only |
+| `GET /v2/chat-invitations/config` | Has `serverInvitations: true` |
+
+Accept, decline, block, seen and cancel are the routes of chat invitations. The link route `claim` is for
+chats only. All rules of chat invitations stay: only the invited account accepts, the same 404
+for others, confirmed emails, daily limits, blocks and the list of allowed people.
+

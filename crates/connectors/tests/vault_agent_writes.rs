@@ -70,3 +70,23 @@ async fn an_agent_key_is_saved_for_the_agent_only() {
     // An agent key cannot be deleted through `delete_vault_item`.
     assert!(vault.agent_delete(saved["id"].as_str().unwrap().into(), "a1".into()).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn the_agent_of_a_member_uses_only_the_items_that_name_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let vault = open(folder.path());
+    let login = |password: &str| json!({ "origin": "https://example.com", "username": "ada", "password": password });
+    let shared = vault.agent_save_login(login("owner"), "a1".into(), None).await.unwrap()["id"].as_str().unwrap().to_string();
+    vault.set_own_items_only(Arc::new(|agent| agent == "m1"));
+    assert!(vault.agent_delete(shared.clone(), "m1".into()).await.unwrap().is_none());
+    assert!(vault.agent_save(json!({ "kind": "login", "id": shared, "password": "changed" }), "m1".into(), None).await.is_err());
+    let own = vault.agent_save_login(login("member"), "m1".into(), None).await.unwrap();
+    assert_eq!(own["created"], true);
+    let key = json!({ "name": "TOKEN", "key": "secret-value" });
+    vault.agent_save_api_key(key, "m1".into(), None, false).await.unwrap();
+    let record = vault.record();
+    let agents: Vec<_> = record.logins.iter().map(|login| (login.password.as_str(), login.agents.clone())).collect();
+    assert_eq!(agents, [("owner", None), ("member", Some(vec!["m1".to_string()]))]);
+    assert_eq!(record.api_keys[0].agents, Some(vec!["m1".to_string()]));
+    assert!(vault.agent_delete(own["id"].as_str().unwrap().into(), "m1".into()).await.unwrap().is_some());
+}

@@ -237,7 +237,7 @@ async function theService(): Promise<void> {
     const config = await c.call("/v2/chat-invitations/config", null);
     checks.add(
       "config: answers with no sign-in",
-      config.status === 200 && JSON.stringify(config.body) === '{"version":1,"email":false}',
+      config.status === 200 && JSON.stringify(config.body) === '{"version":1,"email":false,"serverInvitations":true}',
       config.body,
     );
   });
