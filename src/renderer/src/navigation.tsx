@@ -11,6 +11,8 @@ import { useAgentTasks } from "./features/agent-tasks/agent-tasks-context";
 import { useAgentThreads } from "./features/agent-threads/agent-threads-context";
 import { useAgents } from "./features/agents/agents-context";
 import { useChannels } from "./features/channels/channels-context";
+import { guestChatServerId } from "./features/channels/guest-chat-state";
+import { useGuestChats } from "./features/channels/guest-chats-context";
 import { useConversation } from "./features/conversation/conversation-context";
 import { useDirectMessages } from "./features/conversation/direct-messages-context";
 import { useServers } from "./features/servers/servers-context";
@@ -42,6 +44,7 @@ const Navigation = createSimpleContext({
     } = useAgents();
     const { activeDirectMember, setDirectTyping, clearDirectSelection, openDirectConversation } = useDirectMessages();
     const channels = useChannels();
+    const guestChats = useGuestChats();
     const agentTasks = useAgentTasks();
     const agentThreads = useAgentThreads();
     const windowPage = useWindowPage();
@@ -205,6 +208,8 @@ const Navigation = createSimpleContext({
         return agentList().some((agent) => agent.id === entry.id) && threadShown(entry.id, entry.thread);
       }
       if (entry.kind === "channel") {
+        if (guestChatServerId(entry.id) !== null)
+          return guestChats.listedScopes().some((scope) => scope.chatId === entry.id);
         return (
           channels.supported() &&
           channels.state.channels.some((channel) => channel.id === entry.id && !channel.archived)
@@ -215,8 +220,8 @@ const Navigation = createSimpleContext({
     let historyTarget: number | null = null;
 
     const currentChat = (): ChatHistoryEntry | null => {
-      if (agentSetupOpen()) return null;
-      const channelId = channels.state.selectedId;
+      if (agentSetupOpen() && !guestChats.openScope()) return null;
+      const channelId = channels.openChatId();
       if (channelId) return { kind: "channel", id: channelId };
       const member = activeDirectMember();
       if (member) return { kind: "person", id: member.id };

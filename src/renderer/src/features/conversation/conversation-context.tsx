@@ -413,7 +413,7 @@ const Conversation = createSimpleContext({
       return (
         !agentSetupOpen() &&
         !activeDirectMemberId() &&
-        !channels.state.selectedId &&
+        !channels.openChatId() &&
         !windowPage.conversationCovered() &&
         activeAgent()?.id === agentId
       );

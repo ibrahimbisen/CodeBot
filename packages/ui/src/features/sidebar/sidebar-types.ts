@@ -17,7 +17,7 @@ import type { PersonProfile } from "../channels/PersonAvatar";
 import type { ThreadItem } from "../conversation/threads/thread-types";
 import type { ServerActionCallbacks } from "../servers/ServerActionItems";
 import type { ServerMenuProps } from "../servers/ServerMenu";
-import type { SidebarGuestChat } from "./SidebarGuestChatRow";
+import type { SidebarGuestChat } from "./SidebarGuestChat";
 import type { SidebarInvitation } from "./SidebarInvitationCard";
 import type { SidebarPinnedItem } from "./sidebar-pins";
 
@@ -72,8 +72,8 @@ export interface SidebarProps {
   invitations?: readonly SidebarInvitation[] | undefined;
   onAcceptInvitation?: ((inviteId: string) => void) | undefined;
   onDeclineInvitation?: ((inviteId: string) => void) | undefined;
-  guestChats?: readonly SidebarGuestChat[] | undefined;
-  onSelectGuestChat?: ((serverId: string) => void) | undefined;
+  guestChats?: ReadonlyMap<string, SidebarGuestChat> | undefined;
+  topChatIds?: ReadonlySet<string> | undefined;
   guestChatActions?: Pick<ServerActionCallbacks, "onSetMuted" | "onLeave"> | undefined;
   channelPeople?: readonly PersonProfile[] | undefined;
   onMarkAllRead?: (() => void) | undefined;

@@ -26,7 +26,7 @@ import { createSimpleContext } from "../../simple-context";
 import { useUiErrors } from "../../ui-errors";
 import type { AgentSettingsRequest } from "../conversation/conversation-types";
 import { useDirectMessages } from "../conversation/direct-messages-context";
-import { isGuestChatServer, remoteAdminServer } from "../servers/server-capabilities";
+import { remoteAdminServer } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { useWindowPage } from "../window/window-page-context";
 import { AGENT_SELECTION_STORAGE_KEY, readAgentSelection, writeAgentSelection } from "./agent-selection";
@@ -187,7 +187,7 @@ const Agents = createSimpleContext({
         const hidden = untrack(userHiddenAgentIds);
         return (profiles.find((agent) => !hidden.has(agent.id)) ?? profiles[0])?.id ?? "";
       });
-      if (profiles.length === 0 && !agentSetupOpen() && !isGuestChatServer(untrack(activeServer))) {
+      if (profiles.length === 0 && !agentSetupOpen()) {
         resetAgentSetupDraft();
         setAgentSetupError(null);
         setAgentSetupOpen(true);

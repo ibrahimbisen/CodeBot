@@ -334,6 +334,12 @@
 .channel-title .channel-avatar-picture {
   --channel-avatar-size: 20px;
 }
+.channel-title .channel-logo {
+  --channel-avatar-size: 24px;
+
+  min-width: 24px;
+  height: 24px;
+}
 .channel-title .agent-avatar {
   --agent-avatar-optical-offset: -2px;
 
@@ -504,6 +510,25 @@
   display: block;
   color: var(--codebot-text-primary);
   font-weight: var(--codebot-weight-medium);
+}
+.group-offline.guest-chat-offline {
+  align-items: center;
+  margin: 0;
+  padding: var(--codebot-space-2) var(--codebot-space-4);
+  border-width: 0 0 1px;
+  border-radius: 0;
+  background: var(--codebot-bg-surface);
+}
+.guest-chat-offline > svg {
+  margin-top: 0;
+  color: var(--codebot-text-muted);
+}
+.guest-chat-title-offline h1 {
+  color: var(--codebot-text-muted);
+}
+.guest-chat-title-offline .channel-logo {
+  filter: grayscale(1);
+  opacity: 0.7;
 }
 .group-removed > svg {
   width: var(--codebot-space-8);

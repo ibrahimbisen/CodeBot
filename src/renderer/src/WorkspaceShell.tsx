@@ -15,7 +15,8 @@ import { useAgentThreads } from "./features/agent-threads/agent-threads-context"
 import { useAgents } from "./features/agents/agents-context";
 import { WorkspaceAgentSetup } from "./features/agents/WorkspaceAgentSetup";
 import { useChannels } from "./features/channels/channels-context";
-import { GuestChatWorkspace } from "./features/channels/GuestChatWorkspace";
+import { GuestChatPane } from "./features/channels/GuestChatPane";
+import { useGuestChats } from "./features/channels/guest-chats-context";
 import { WorkspaceChannelConversation } from "./features/channels/WorkspaceChannelConversation";
 import { ConnectorsProvider } from "./features/connectors/connectors-context";
 import { useConversation } from "./features/conversation/conversation-context";
@@ -77,6 +78,7 @@ export function WorkspaceShell(props: {
   const scope = useServerScope();
   const settings = useSettings();
   const channels = useChannels();
+  const guestChats = useGuestChats();
   const channelOpen = () => channels.state.selectedId !== null;
   const windowPage = useWindowPage();
   const usage = useUsage();
@@ -94,8 +96,7 @@ export function WorkspaceShell(props: {
   } = useServers();
   const { remoteDesktopWorkspaceVisible } = useRemoteDesktop();
   const agentDockPlacement = useAgentDockPlacement();
-  const guestChat = () => isGuestChatServer(activeServer());
-  const windowAgentDock = () => agentDockPlacement() === "window" && activeServer() !== undefined && !guestChat();
+  const windowAgentDock = () => agentDockPlacement() === "window" && activeServer() !== undefined;
   const { agentSetupOpen, serverOnboardingOpen, activeAgent, agentList, agentListSettled } = useAgents();
   const projects = chatWindow ? undefined : useProjects();
   const agentThreadsForShortcuts = useAgentThreads();
@@ -112,6 +113,7 @@ export function WorkspaceShell(props: {
   const middlePane = createMemo(() => {
     if (chatWindow) return "agent";
     if (windowPage.page() === "tasks") return "tasks";
+    if (guestChats.openScope()) return "guest-chat";
     if (agentSetupOpen()) return "agent-setup";
     if (channelOpen()) return "channel";
     if (activeDirectMember()) return "direct";
@@ -229,7 +231,7 @@ export function WorkspaceShell(props: {
   if (!chatWindow)
     createServerConnectionToast(() => {
       const server = activeServer();
-      return server?.kind === "remote" && !isGuestChatServer(server)
+      return server?.kind === "remote"
         ? {
             id: server.id,
             name: server.name,
@@ -250,7 +252,6 @@ export function WorkspaceShell(props: {
       hasContent: scope.connection.synced,
     });
   const fullWindowLoading = () =>
-    !guestChat() &&
     connectionShown() &&
     !scope.connection.synced &&
     (connectionPhase() === "loading" || connectionPhase() === "connecting") &&
@@ -322,7 +323,7 @@ export function WorkspaceShell(props: {
   createEffect(
     () => {
       const server = activeServer();
-      return server?.kind === "remote" && !isGuestChatServer(server) && agentListSettled()
+      return server?.kind === "remote" && agentListSettled()
         ? { id: server.id, empty: agentList().length === 0 }
         : null;
     },
@@ -351,7 +352,7 @@ export function WorkspaceShell(props: {
   if (!chatWindow) {
     useWorkspaceShortcuts({
       newAgent: () => {
-        if (!activeServer() || platform.landingPreview || guestChat()) return false;
+        if (!activeServer() || platform.landingPreview) return false;
         return startChatForActiveAgent();
       },
       toggleSidebar: () => {
@@ -360,7 +361,7 @@ export function WorkspaceShell(props: {
         return true;
       },
       newChat: () => {
-        if (!activeServer() || platform.landingPreview || guestChat()) return false;
+        if (!activeServer() || platform.landingPreview) return false;
         return startChatForActiveAgent();
       },
       switchProject: () => {
@@ -386,7 +387,7 @@ export function WorkspaceShell(props: {
       },
       toggleTerminal: toggleCurrentTerminal,
       openCommandMenu: () => {
-        if (!activeServer() || platform.landingPreview || guestChat()) return false;
+        if (!activeServer() || platform.landingPreview) return false;
         setGlobalSearchVisibility(!globalSearchOpen());
         return true;
       },
@@ -403,10 +404,7 @@ export function WorkspaceShell(props: {
     <ConnectorsProvider>
       <WindowBackdrop />
       <div class="app-window">
-        <WorkspacePageRail
-          hidden={chatWindow || remoteDesktopWorkspaceVisible() || guestChat()}
-          projects={projectShell}
-        />
+        <WorkspacePageRail hidden={chatWindow || remoteDesktopWorkspaceVisible()} projects={projectShell} />
         <WorkspaceFrame
           class={
             chatWindow
@@ -418,43 +416,38 @@ export function WorkspaceShell(props: {
                   : undefined
           }
           compact={layout.leftPanelCompact()}
-          guestChat={guestChat()}
-          initialLoading={!guestChat() && (!serversLoaded() || !scope.connection.synced)}
+          initialLoading={!serversLoaded() || !scope.connection.synced}
           connection={
-            guestChat() ? undefined : (
-              <>
-                <Show when={connectionShown() && !fullWindowLoading()}>{connectionNotice()}</Show>
-                <Show when={!projectShell && scope.loaded() && agentChatOpen() && !serverOnboardingOpen()}>
-                  <ConversationLoadNotice
-                    name={activeAgent()?.name ?? ""}
-                    loading={!activeConversation()?.loaded && activeConversation()?.loading === true}
-                    error={activeConversation()?.loadError ?? null}
-                    onRetry={retryConversationLoad}
-                  />
-                </Show>
-                <Show when={scope.loaded() && scope.connection.panelsFailed}>
-                  <ServerPanelLoadNotice
-                    busy={scope.connection.panelsLoading}
-                    onRetry={() => {
-                      checkRemoteConnection();
-                      void scope.retryPanels();
-                    }}
-                  />
-                </Show>
-              </>
-            )
+            <>
+              <Show when={connectionShown() && !fullWindowLoading()}>{connectionNotice()}</Show>
+              <Show when={!projectShell && scope.loaded() && agentChatOpen() && !serverOnboardingOpen()}>
+                <ConversationLoadNotice
+                  name={activeAgent()?.name ?? ""}
+                  loading={!activeConversation()?.loaded && activeConversation()?.loading === true}
+                  error={activeConversation()?.loadError ?? null}
+                  onRetry={retryConversationLoad}
+                />
+              </Show>
+              <Show when={scope.loaded() && scope.connection.panelsFailed}>
+                <ServerPanelLoadNotice
+                  busy={scope.connection.panelsLoading}
+                  onRetry={() => {
+                    checkRemoteConnection();
+                    void scope.retryPanels();
+                  }}
+                />
+              </Show>
+            </>
           }
           hidden={remoteDesktopWorkspaceVisible()}
-          blockedServer={guestChat() ? null : blockedRemoteServer()}
+          blockedServer={blockedRemoteServer()}
           onRetryServer={retryBlockedServer}
           windowPage={windowPage.page()}
           left={
             <Show when={!chatWindow}>
-              <WorkspaceServerRail guestChat={guestChat()} />
-              <Show when={!guestChat()}>
-                <Show when={projectShell} fallback={<WorkspaceSidebar peopleEnabled={activePeopleEnabled()} />}>
-                  <ProjectsLeftBar />
-                </Show>
+              <WorkspaceServerRail />
+              <Show when={projectShell} fallback={<WorkspaceSidebar peopleEnabled={activePeopleEnabled()} />}>
+                <ProjectsLeftBar />
               </Show>
             </Show>
           }
@@ -465,56 +458,48 @@ export function WorkspaceShell(props: {
               <WorkspaceOverlays account={props.account} />
               <Show when={!chatWindow}>
                 <ServerUpdateDialogHost hosts={remoteHosts()} />
-                <Show when={!guestChat()}>
-                  <ProjectDialogsHost />
-                  <AgentDockHost />
-                </Show>
+                <ProjectDialogsHost />
+                <AgentDockHost />
               </Show>
             </>
           }
         >
+          <Show when={projectShell && !serverOnboardingOpen() && middlePane() !== "tasks"}>
+            <ProjectsWorkspace />
+          </Show>
+          <Show when={middlePane() === "tasks" && tasksSupported() ? usage.state.serverId : null}>
+            {(serverId) => (
+              <TasksPanel
+                serverId={serverId()}
+                hostName={servers().find((server) => server.id === serverId())?.name ?? t("app.page.serverFallback")}
+                onBack={usage.closeUsage}
+              />
+            )}
+          </Show>
           <Show
-            when={guestChat()}
-            fallback={
-              <>
-                <Show when={projectShell && !serverOnboardingOpen() && middlePane() !== "tasks"}>
-                  <ProjectsWorkspace />
-                </Show>
-                <Show when={middlePane() === "tasks" && tasksSupported() ? usage.state.serverId : null}>
-                  {(serverId) => (
-                    <TasksPanel
-                      serverId={serverId()}
-                      hostName={
-                        servers().find((server) => server.id === serverId())?.name ?? t("app.page.serverFallback")
-                      }
-                      onBack={usage.closeUsage}
-                    />
-                  )}
-                </Show>
-                <Show when={serverOnboardingOpen() && (projectShell || middlePane() !== "tasks")}>
-                  <WorkspaceServerOnboarding />
-                </Show>
-                <Show when={!projectShell && middlePane() === "agent-setup" && !serverOnboardingOpen()}>
-                  <WorkspaceAgentSetup />
-                </Show>
-                <Show
-                  when={!projectShell && activePeopleEnabled() && middlePane() === "direct" && activeDirectMember()?.id}
-                  keyed
-                >
-                  <Show when={activeDirectMember()}>
-                    {(member) => <WorkspaceDirectConversation member={member()} />}
-                  </Show>
-                </Show>
-                <Show when={!projectShell && agentChatOpen() && !chatHeld()}>
-                  <WorkspaceConversation account={props.account} />
-                </Show>
-                <Show when={!projectShell && middlePane() === "channel"}>
-                  <WorkspaceChannelConversation account={props.account} />
-                </Show>
-              </>
+            when={
+              serverOnboardingOpen() && (projectShell || (middlePane() !== "tasks" && middlePane() !== "guest-chat"))
             }
           >
-            <GuestChatWorkspace account={props.account} />
+            <WorkspaceServerOnboarding />
+          </Show>
+          <Show when={!projectShell && middlePane() === "agent-setup" && !serverOnboardingOpen()}>
+            <WorkspaceAgentSetup />
+          </Show>
+          <Show
+            when={!projectShell && activePeopleEnabled() && middlePane() === "direct" && activeDirectMember()?.id}
+            keyed
+          >
+            <Show when={activeDirectMember()}>{(member) => <WorkspaceDirectConversation member={member()} />}</Show>
+          </Show>
+          <Show when={!projectShell && agentChatOpen() && !chatHeld()}>
+            <WorkspaceConversation account={props.account} />
+          </Show>
+          <Show when={!projectShell && middlePane() === "channel"}>
+            <WorkspaceChannelConversation account={props.account} />
+          </Show>
+          <Show when={!projectShell && middlePane() === "guest-chat"}>
+            <GuestChatPane account={props.account} />
           </Show>
         </WorkspaceFrame>
         <Show when={loadingCover()}>{connectionNotice(true)}</Show>

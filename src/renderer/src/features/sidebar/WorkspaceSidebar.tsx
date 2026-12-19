@@ -14,6 +14,7 @@ import { BriefcaseBusiness, MessageCirclePlus, Settings, Trash2 } from "@codebot
 import { MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { Sidebar } from "@codebot/ui/features/sidebar/Sidebar";
 import { sidebarChannelWaits } from "@codebot/ui/features/sidebar/sidebar-agent-states";
+import type { SidebarPinnedItem } from "@codebot/ui/features/sidebar/sidebar-pins";
 import { teamMemberName } from "@codebot/ui/features/team/TeamPersonAvatar";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, onSettled } from "solid-js";
@@ -36,12 +37,13 @@ import { useAgentActions } from "../agents/agent-actions";
 import { createAgentActivity } from "../agents/agent-activity";
 import { useAgents } from "../agents/agents-context";
 import { useChannels } from "../channels/channels-context";
-import { rememberedGuestHostName } from "../channels/guest-chat-state";
+import { guestChatId, guestChatServerId } from "../channels/guest-chat-state";
+import { useGuestChats } from "../channels/guest-chats-context";
 import { useConversation } from "../conversation/conversation-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
 import { useProjects } from "../projects/projects-context";
 import { useServerActions } from "../servers/server-actions";
-import { guestChatName, isGuestChatServer, serverRoleCanAdminister } from "../servers/server-capabilities";
+import { serverRoleCanAdminister } from "../servers/server-capabilities";
 import { useServerScope } from "../servers/server-scope";
 import { useServerSettings } from "../servers/server-settings";
 import { serverUpdateBadge, showServerUpdate } from "../servers/server-update-flow";
@@ -56,6 +58,17 @@ import { archivedAgentIds, replaceArchivedAgents, setAgentArchived } from "./arc
 import { archivedChannelIds, replaceArchivedChannels, setChannelArchived } from "./archived-channels";
 import { chatPlacementKey, mergeChatPlacements, withChatPlacement } from "./chat-project-placement";
 import { DevWorktreeLabel } from "./DevWorktreeLabel";
+import {
+  type GuestChatPlaces,
+  mergeGuestChatLayout,
+  mergeGuestChatPins,
+  planGuestChatLayoutAction,
+  planGuestChatPinOrder,
+  readGuestChatPlaces,
+  withGuestChatPin,
+  withoutGuestChats,
+  writeGuestChatPlaces,
+} from "./guest-chat-places";
 import { onPlacementsChanged } from "./placement-events";
 import { planProjectDrop } from "./project-chat-drop";
 import {
@@ -80,18 +93,8 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const advanced = useAdvancedFeatures();
   const windowPage = useWindowPage();
   const serverScope = useServerScope();
-  const { activeServer, activeServerId, activeServerSupportsCapability, servers } = useServers();
-  const guestChats = createMemo(() =>
-    activeServer()?.kind === "local"
-      ? servers()
-          .filter((server) => isGuestChatServer(server))
-          .map((server) => ({
-            server,
-            name: guestChatName(server.name),
-            hostName: rememberedGuestHostName(server.id),
-          }))
-      : [],
-  );
+  const { activeServer, activeServerId, activeServerSupportsCapability } = useServers();
+  const guestChats = useGuestChats();
   const [chatWindows, setChatWindows] = createSignal<ChatWindowTarget[]>([]);
   onSettled(() => {
     const unsubscribe = appPort().onChatWindows(setChatWindows);
@@ -162,6 +165,14 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     if (!entry) return null;
     if (entry.kind === "agent") return { name: agentList().find((agent) => agent.id === entry.id)?.name ?? "" };
     if (entry.kind === "channel") {
+      if (guestChatServerId(entry.id) !== null)
+        return {
+          name:
+            guestChats
+              .scopes()
+              .find((scope) => scope.chatId === entry.id)
+              ?.name() ?? "",
+        };
       return { name: channels.state.channels.find((channel) => channel.id === entry.id)?.name ?? "" };
     }
     const member = directPeople().find((person) => person.id === entry.id);
@@ -171,6 +182,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     sidebarLayout,
     collapsedSidebarSectionIds,
     mutateSidebarLayout,
+    applySidebarLayoutAction,
     toggleSidebarSection,
     sidebarTabIds,
     setSidebarTabIds,
@@ -324,7 +336,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     if (!current && !place) return;
     savePlacements(withChatPlacement(placements(), chatId, place));
   };
-  const mergedLayout = createMemo((): SidebarLayoutSnapshot => {
+  const ownLayout = createMemo((): SidebarLayoutSnapshot => {
     const base = sidebarLayout();
     const list = projects.visibleProjects();
     if (list.length === 0) return base;
@@ -350,7 +362,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const projectAgentAddSupported = () =>
     serverRoleCanAdminister(activeServer()) &&
     (activeServer()?.kind === "local" || activeServerSupportsCapability(PROJECT_AGENT_PLACEMENT_CAPABILITY));
-  const mutateLayout = (action: SidebarLayoutAction): Promise<void> => {
+  const mutateOwnLayout = (action: SidebarLayoutAction): Promise<void> => {
     const ids = projectSectionIds();
     const drop = planProjectDrop(action, {
       projects: projects.visibleProjects(),
@@ -381,7 +393,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     }
     if (action.type === "nest") {
       if (ids.size === 0) return mutateSidebarLayout(action);
-      const plan = planFolderNest(mergedLayout(), ids, action);
+      const plan = planFolderNest(ownLayout(), ids, action);
       if (!plan.server) {
         placeFolders(plan.placements, plan.removed);
         return Promise.resolve();
@@ -401,6 +413,25 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     }
     if (action.type === "assign" || action.type === "move-agent") placeChat(action.agentId, null);
     return mutateSidebarLayout(action);
+  };
+  const mutateLayout = async (action: SidebarLayoutAction): Promise<void> => {
+    const plan = planGuestChatLayoutAction(action, guestLayout(), guestChatIdSet(), guestPlaces());
+    if (!plan) return mutateOwnLayout(action);
+    const createdFor = plan.createdForChatId;
+    if (createdFor !== null && plan.ownAction) {
+      const known = new Set(sidebarLayout().sections.map((section) => section.id));
+      const created = (await applySidebarLayoutAction(plan.ownAction)).sections.find(
+        (section) => !known.has(section.id),
+      );
+      if (created)
+        saveGuestPlaces({
+          ...guestPlaces(),
+          chats: { ...guestPlaces().chats, [createdFor]: { sectionId: created.id, next: [] } },
+        });
+      return;
+    }
+    if (plan.ownAction) await mutateOwnLayout(plan.ownAction);
+    saveGuestPlaces(plan.places);
   };
   /** An agent of a project stays in its project when it is dragged out: say so, and offer the project settings. */
   const warnProjectAgentMove = (action: SidebarLayoutAction) => {
@@ -470,6 +501,55 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     if (!open && wasOpen) alertCards.refresh();
   });
 
+  const [guestPlaces, setGuestPlaces] = createSignal<GuestChatPlaces>(readGuestChatPlaces(activeServerId()));
+  const saveGuestPlaces = (next: GuestChatPlaces) => {
+    setGuestPlaces(next);
+    writeGuestChatPlaces(activeServerId(), next);
+  };
+  onSettled(() =>
+    guestChats.onLeft((serverIds) =>
+      saveGuestPlaces(withoutGuestChats(guestPlaces(), new Set(serverIds.map(guestChatId)))),
+    ),
+  );
+  const guestChatIds = createMemo(() => guestChats.listedScopes().map((scope) => scope.chatId));
+  const guestChatIdSet = createMemo(() => new Set(guestChatIds()));
+  const guestLayout = createMemo(() =>
+    mergeGuestChatLayout(
+      ownLayout(),
+      [...channels.state.channels.map((channel) => channel.id), ...agentList().map((agent) => agent.id)],
+      guestChatIds(),
+      guestPlaces(),
+    ),
+  );
+  const mergedLayout = () => guestLayout().layout;
+  const pinnedItems = createMemo(() => mergeGuestChatPins(pinnedSidebarItems(), guestChatIds(), guestPlaces()));
+  const pinItem = (item: SidebarPinnedItem, pinned: boolean) => {
+    if (guestChatIdSet().has(item.id)) saveGuestPlaces(withGuestChatPin(guestPlaces(), item.id, pinned));
+    else if (pinned) pinSidebarItem(item);
+    else unpinSidebarItem(item);
+  };
+  const reorderPins = (items: SidebarPinnedItem[]) => {
+    const plan = planGuestChatPinOrder(items, guestChatIdSet(), guestPlaces());
+    const current = pinnedSidebarItems().filter((item) => item.kind !== "person");
+    const changed =
+      plan.own.length !== current.length ||
+      plan.own.some((item, index) => item.id !== current[index]?.id || item.kind !== current[index]?.kind);
+    if (changed) reorderPinnedSidebarItems(plan.own);
+    saveGuestPlaces(plan.places);
+  };
+  const guestChatRows = createMemo(
+    () => new Map(guestChats.listedScopes().map((scope) => [scope.chatId, scope.sidebarChat()])),
+  );
+  const guestChannels = createMemo(() => guestChats.listedScopes().map((scope) => scope.sidebarChannel()));
+  const listedMutedIds = createMemo((): ReadonlySet<string> | undefined => {
+    const guests = guestChats
+      .listedScopes()
+      .filter((scope) => scope.server().notificationsMuted)
+      .map((scope) => scope.chatId);
+    const own = muteSupported() ? mutedAgentIds() : undefined;
+    return guests.length === 0 ? own : new Set([...(own ?? []), ...guests]);
+  });
+
   const channelsListed = () => channels.supported();
   const sidebarChannels = () =>
     !advanced.enabled("channels")
@@ -504,7 +584,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     };
   });
   const channelWaits = createMemo(() => sidebarChannelWaits({ channels: visibleChannels(), ...waits() }));
-  const activeAgentId = () => (activeDirectMember() || channels.state.selectedId ? "" : (activeAgent()?.id ?? ""));
+  const activeAgentId = () => (activeDirectMember() || channels.openChatId() ? "" : (activeAgent()?.id ?? ""));
   const agentChatShown = (agentId: string) => agentId === activeAgentId() && !windowPage.conversationCovered();
   const [archivedPeek, setArchivedPeek] = createSignal<{ agentId: string; shown: boolean } | null>(null);
   createEffect(activeAgentId, (agentId) => {
@@ -557,12 +637,12 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   return (
     <>
       <Sidebar
-        channels={visibleChannels()}
+        channels={[...guestChannels(), ...visibleChannels()]}
         deletedChannels={sidebarChannels().filter((channel) => channel.archived)}
         archivedChannels={archivedChannels()}
         onArchiveChannel={(channelId) => setChannelArchivedHere(channelId, true)}
         onUnarchiveChannel={(channelId) => setChannelArchivedHere(channelId, false)}
-        activeChannelId={channels.state.selectedId}
+        activeChannelId={channels.openChatId()}
         onSelectChannel={(id) => void channels.open(id)}
         onEditChannel={(id) => void channels.editChannel(id)}
         onDeleteChannel={channels.deletionSupported() ? channels.remove : undefined}
@@ -575,8 +655,10 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         onMarkAllRead={() => {
           void markAllAgentMessagesRead();
           void channels.markAllRead();
+          for (const scope of guestChats.listedScopes()) void scope.controller.markAllRead();
         }}
         hasUnread={
+          guestChannels().some((channel) => channel.unreadCount > 0) ||
           listedAgents().some(
             (agent) => !userPausedAgentIds().has(agent.id) && (agentUnreadReplies()[agent.id] ?? 0) > 0,
           ) ||
@@ -614,8 +696,8 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
               }
             : undefined
         }
-        guestChats={guestChats()}
-        onSelectGuestChat={serverActions.select}
+        guestChats={guestChatRows()}
+        topChatIds={guestLayout().topChatIds}
         guestChatActions={serverActions.callbacks}
         agents={listedAgents()}
         archivedAgents={archivedAgents()}
@@ -655,11 +737,11 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         duplicatingSectionIds={duplicatingSectionIds()}
         onDuplicateSection={duplicateSection}
         onToggleSection={toggleSidebarSection}
-        pinnedItems={pinnedSidebarItems()}
+        pinnedItems={pinnedItems()}
         peopleOrder={sidebarPeopleOrder()}
-        onPin={pinSidebarItem}
-        onUnpin={unpinSidebarItem}
-        onReorderPinned={reorderPinnedSidebarItems}
+        onPin={(item) => pinItem(item, true)}
+        onUnpin={(item) => pinItem(item, false)}
+        onReorderPinned={reorderPins}
         onReorderPeople={reorderSidebarPeople}
         onSelectAgent={(agentId) => selectAgent(agentId, agentChatShown(agentId) ? MAIN_THREAD_ID : undefined)}
         onSelectPerson={(memberId) => void selectDirectMember(memberId)}
@@ -682,7 +764,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
             ? (agentId) => void markAgentChatUnread(agentId)
             : undefined
         }
-        mutedAgentIds={muteSupported() ? mutedAgentIds() : undefined}
+        mutedAgentIds={listedMutedIds()}
         onSetAgentMuted={muteSupported() ? (agentId, muted) => void setAgentMuted(agentId, muted) : undefined}
         onHideAgent={hideAllowed() ? (agentId) => void setAgentHiddenByUser(agentId, true) : undefined}
         onRestoreAgent={hideAllowed() ? (agentId) => void setAgentHiddenByUser(agentId, false) : undefined}

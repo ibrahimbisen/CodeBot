@@ -14,6 +14,7 @@ import { AgentsProvider } from "./features/agents/agents-context";
 import { BrowserTabsProvider } from "./features/browser/browser-context";
 import { ServerBrowserWindowBridge } from "./features/browser/ServerBrowserWindowBridge";
 import { ChannelsProvider } from "./features/channels/channels-context";
+import { GuestChatsProvider } from "./features/channels/guest-chats-context";
 import { readStoredComposerDrafts } from "./features/conversation/composer-draft-storage";
 import { ConversationProvider } from "./features/conversation/conversation-context";
 import {
@@ -33,6 +34,8 @@ import { IslandProjectNames } from "./features/dynamic-island/IslandProjectNames
 import { SetupProvider } from "./features/onboarding/onboarding-context";
 import { ProjectsProvider } from "./features/projects/projects-context";
 import { RemoteDesktopProvider } from "./features/remote-desktop/remote-desktop-context";
+import { OwnServerReturn } from "./features/servers/OwnServerReturn";
+import { isGuestChatServer } from "./features/servers/server-capabilities";
 import { ServerScopeProvider } from "./features/servers/server-scope";
 import { ServerSelectionProvider } from "./features/servers/server-selection";
 import { ServerSettingsProvider } from "./features/servers/server-settings";
@@ -139,10 +142,12 @@ function ProjectsScope(props: ParentProps): JSX.Element {
 }
 
 function ServerScopeBoundary(props: ParentProps<ScopedConversationProps>): JSX.Element {
-  const { activeServerId } = useServers();
+  const { activeServer, activeServerId } = useServers();
   return (
-    <Show keyed when={activeServerId()}>
-      <ScopedProviders stableConversation={props.stableConversation}>{props.children}</ScopedProviders>
+    <Show when={!isGuestChatServer(activeServer())} fallback={<OwnServerReturn />}>
+      <Show keyed when={activeServerId()}>
+        <ScopedProviders stableConversation={props.stableConversation}>{props.children}</ScopedProviders>
+      </Show>
     </Show>
   );
 }
@@ -165,37 +170,39 @@ function ScopedProviders(props: ParentProps<ScopedConversationProps>): JSX.Eleme
       <PresenceProvider>
         <DirectMessagesProvider>
           <AgentsProvider>
-            <ChannelsProvider>
-              <ProvidersProvider>
-                <TurnsProvider>
-                  <AgentTasksProvider>
-                    <AgentThreadsProvider>
-                      <ConversationProvider>
-                        <BrowserTabsProvider>
-                          <SidebarProvider>
-                            <NavigationProvider>
-                              <ServerSelectionProvider>
-                                <AgentActionsProvider>
-                                  <ServerScopeProvider>
-                                    <AgentEventBridge />
-                                    <Show when={!platform.chatWindow}>
-                                      <DynamicIslandBridge />
-                                      <HiddenReloadBridge />
-                                      <ServerBrowserWindowBridge />
-                                    </Show>
-                                    <ProjectsScope>{props.children}</ProjectsScope>
-                                  </ServerScopeProvider>
-                                </AgentActionsProvider>
-                              </ServerSelectionProvider>
-                            </NavigationProvider>
-                          </SidebarProvider>
-                        </BrowserTabsProvider>
-                      </ConversationProvider>
-                    </AgentThreadsProvider>
-                  </AgentTasksProvider>
-                </TurnsProvider>
-              </ProvidersProvider>
-            </ChannelsProvider>
+            <GuestChatsProvider>
+              <ChannelsProvider>
+                <ProvidersProvider>
+                  <TurnsProvider>
+                    <AgentTasksProvider>
+                      <AgentThreadsProvider>
+                        <ConversationProvider>
+                          <BrowserTabsProvider>
+                            <SidebarProvider>
+                              <NavigationProvider>
+                                <ServerSelectionProvider>
+                                  <AgentActionsProvider>
+                                    <ServerScopeProvider>
+                                      <AgentEventBridge />
+                                      <Show when={!platform.chatWindow}>
+                                        <DynamicIslandBridge />
+                                        <HiddenReloadBridge />
+                                        <ServerBrowserWindowBridge />
+                                      </Show>
+                                      <ProjectsScope>{props.children}</ProjectsScope>
+                                    </ServerScopeProvider>
+                                  </AgentActionsProvider>
+                                </ServerSelectionProvider>
+                              </NavigationProvider>
+                            </SidebarProvider>
+                          </BrowserTabsProvider>
+                        </ConversationProvider>
+                      </AgentThreadsProvider>
+                    </AgentTasksProvider>
+                  </TurnsProvider>
+                </ProvidersProvider>
+              </ChannelsProvider>
+            </GuestChatsProvider>
           </AgentsProvider>
         </DirectMessagesProvider>
       </PresenceProvider>

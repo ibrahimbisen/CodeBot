@@ -2,15 +2,12 @@ import type { CentralAuthUser } from "@codebot/contracts/ipc";
 import { Button, LoaderCircle, MessageCircle, WifiOff } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createMemo, createSignal, Match, Show, Switch, untrack } from "solid-js";
+import { createSignal, Match, Show, Switch } from "solid-js";
 import { actionToast } from "../../action-toast";
-import { useServerScope } from "../servers/server-scope";
-import { useServers } from "../servers/servers-context";
 import { serversPort } from "../servers/servers-port";
-import { useChannels } from "./channels-context";
-import { guestHostName, guestUpdateText } from "./GuestChatParts";
-import { createGuestChatLoad } from "./guest-chat-load";
-import { guestChatPhase, rememberedGuestHostName } from "./guest-chat-state";
+import { ChannelsControllerProvider } from "./channels-context";
+import { guestUpdateText } from "./GuestChatParts";
+import { type GuestChatScope, useGuestChats } from "./guest-chats-context";
 import { DesktopChannelConversation } from "./WorkspaceChannelConversation";
 
 function GuestChatNotice(props: { icon: JSX.Element; title: string; body?: string | undefined; action?: JSX.Element }) {
@@ -24,48 +21,32 @@ function GuestChatNotice(props: { icon: JSX.Element; title: string; body?: strin
   );
 }
 
-export function GuestChatWorkspace(props: { account: () => CentralAuthUser }) {
+export function GuestChatPane(props: { account: () => CentralAuthUser }) {
+  const { openScope } = useGuestChats();
+  return (
+    <Show when={openScope()} keyed>
+      {(scope) => (
+        <ChannelsControllerProvider controller={scope.controller}>
+          <OpenGuestChat scope={scope} account={props.account} />
+        </ChannelsControllerProvider>
+      )}
+    </Show>
+  );
+}
+
+function OpenGuestChat(props: { scope: GuestChatScope; account: () => CentralAuthUser }) {
   const { t } = useText();
-  const { activeServer } = useServers();
-  const scope = useServerScope();
-  const channels = useChannels();
+  const scope = props.scope;
   const [removing, setRemoving] = createSignal(false);
-  const load = createGuestChatLoad({
-    serverId: () => activeServer()?.id,
-    read: () => window.codebot.agent.chatGuestView(),
-    key: () => {
-      const server = activeServer();
-      return server && server.state === "online" && scope.loaded()
-        ? `${server.id}:${server.connectionSequence ?? 0}`
-        : null;
-    },
-  });
-  createEffect(
-    () => (scope.loaded() ? (load.state.view?.channelId ?? null) : null),
-    (channelId) => {
-      if (channelId && untrack(() => channels.state.selectedId) !== channelId) void channels.open(channelId);
-    },
-  );
-  const phase = createMemo(() =>
-    guestChatPhase({
-      state: activeServer()?.state ?? "connecting",
-      issue: activeServer()?.issue?.code ?? null,
-      workspaceLoaded: scope.loaded(),
-      view: load.state.view,
-      viewFailure: load.state.failure,
-      removedFromList: channels.state.removed !== null,
-    }),
-  );
-  const hostName = () =>
-    guestHostName(load.state.view, rememberedGuestHostName(activeServer()?.id) ?? t("guest-chat.hostFallback"));
+  const phase = scope.phase;
+  const hostName = () => scope.hostName() ?? t("guest-chat.hostFallback");
   const chatShown = () =>
-    load.state.view !== null && (phase() === "ready" || (phase() === "offline" && channels.state.page !== null));
+    scope.view() !== null && (phase() === "ready" || (phase() === "offline" && scope.controller.state.page !== null));
   async function takeOut(): Promise<void> {
-    const server = activeServer();
-    if (!server || removing()) return;
+    if (removing()) return;
     setRemoving(true);
     try {
-      await serversPort().servers.remove(server.id);
+      await serversPort().servers.remove(scope.serverId);
     } catch {
       actionToast.error(t("guest-chat.removed.failed"));
     } finally {
@@ -75,10 +56,12 @@ export function GuestChatWorkspace(props: { account: () => CentralAuthUser }) {
   return (
     <Switch>
       <Match when={chatShown()}>
-        <Show when={load.state.view?.channelId} keyed>
+        <Show when={scope.view()?.channelId} keyed>
           {(channelId) => (
-            <Show when={load.state.view}>
-              {(view) => <DesktopChannelConversation channelId={channelId} account={props.account} guest={{ view }} />}
+            <Show when={scope.view()}>
+              {(view) => (
+                <DesktopChannelConversation channelId={channelId} account={props.account} guest={{ view, scope }} />
+              )}
             </Show>
           )}
         </Show>
@@ -113,7 +96,7 @@ export function GuestChatWorkspace(props: { account: () => CentralAuthUser }) {
           icon={<MessageCircle aria-hidden="true" />}
           title={t("guest-chat.failed.title")}
           action={
-            <Button type="button" variant="secondary" onClick={() => void load.reload()}>
+            <Button type="button" variant="secondary" onClick={() => void scope.reloadView()}>
               {t("common.retry")}
             </Button>
           }

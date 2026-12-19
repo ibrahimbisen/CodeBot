@@ -13,6 +13,7 @@ import { useAdvancedFeatures } from "./features/advanced/advanced-features-conte
 import { useAgents } from "./features/agents/agents-context";
 import { useChannels } from "./features/channels/channels-context";
 import { globalSearchChannels } from "./features/channels/global-search-channels";
+import { useGuestChats } from "./features/channels/guest-chats-context";
 import {
   activeServerHasProviderSettings,
   serverCanAdminister,
@@ -34,6 +35,7 @@ export function useGlobalSearchSources(open: () => boolean) {
   const { t, sourceText } = useText();
   const platform = usePlatform();
   const channels = useChannels();
+  const guestChats = useGuestChats();
   const { agentList, agentSetupOpen, creatingAgent, openAgentSetup, setSettingsRequest } = useAgents();
   const { selectAgent, globalSearchOpener } = useNavigation();
   const { activeServer } = useServers();
@@ -51,7 +53,15 @@ export function useGlobalSearchSources(open: () => boolean) {
   };
 
   const searchChannels = createMemo(
-    () => (channels.supported() ? globalSearchChannels(channels.state.channels, sourceText) : undefined),
+    () => {
+      const invited = guestChats.listedScopes().map((scope) => ({
+        id: scope.chatId,
+        name: scope.name(),
+        detail: t("guest-chat.row.preview", { host: scope.hostName() ?? t("guest-chat.hostFallback") }),
+      }));
+      if (!channels.supported()) return invited.length > 0 ? invited : undefined;
+      return [...globalSearchChannels(channels.state.channels, sourceText), ...invited];
+    },
     { lazy: true },
   );
 
