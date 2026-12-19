@@ -725,6 +725,12 @@
   flex: 1;
 }
 
+.agent-dock-notice-line {
+  margin: var(--codebot-space-2) var(--codebot-space-4) 0;
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+}
+
 .agent-dock-error {
   margin: var(--codebot-space-2) var(--codebot-space-4) 0;
   color: var(--codebot-danger-text);
@@ -793,6 +799,32 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.agent-dock .agent-dock-notice {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  width: max-content;
+  max-width: 280px;
+  height: auto;
+  padding: var(--codebot-space-3) var(--codebot-space-4);
+  border: 0;
+  border-radius: var(--codebot-radius-lg);
+  background: var(--agent-dock-fill);
+  color: var(--codebot-text-primary);
+  font: inherit;
+  font-size: var(--codebot-text-sm);
+  text-align: start;
+  white-space: normal;
+  translate: 0 -50%;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.agent-dock-notice:focus-visible {
+  outline: 1px solid var(--codebot-border-focus);
+  outline-offset: 2px;
 }
 
 .agent-dock-shelf {
@@ -911,6 +943,7 @@
   transform-origin: 50% 50%;
 }
 
+.agent-dock[data-side="left"] .agent-dock-notice,
 .agent-dock[data-side="left"] .agent-dock-shelf :is(.agent-dock-result, .agent-dock-shelf-more) {
   scale: -1 1;
 }

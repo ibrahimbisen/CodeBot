@@ -12,6 +12,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "acp-registry:search", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "acp-registry:status", kind: Request, scope: Some(Empty) },
     Endpoint { channel: "agent-dock:action", kind: Event, scope: None },
+    Endpoint { channel: "agent-dock:chat-changed", kind: Event, scope: None },
     Endpoint { channel: "agent-dock:close-chat", kind: Event, scope: None },
     Endpoint { channel: "agent-dock:drag", kind: Request, scope: None },
     Endpoint { channel: "agent-dock:get-presentation", kind: Request, scope: None },
