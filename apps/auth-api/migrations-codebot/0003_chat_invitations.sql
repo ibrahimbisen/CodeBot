@@ -12,6 +12,7 @@ CREATE TABLE chat_invitations (
   expires_at INTEGER NOT NULL,
   delivered_at INTEGER,
   seen_at INTEGER,
+  claimed_at INTEGER,
   joined_at INTEGER,
   declined_at INTEGER,
   cancelled_at INTEGER

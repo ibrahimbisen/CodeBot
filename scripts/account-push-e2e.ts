@@ -117,7 +117,7 @@ async function phoneInvitations(service: AccountService, apple: Awaited<ReturnTy
     const body = { email, password: "e2e-own-password-7c1d", ...device };
     const answer = await api(service.origin, "/v1/auth/password/sign-up", { body });
     const database = new Database(join(service.dataDir, "account.sqlite"));
-    database.query("UPDATE users SET created_at = 1 WHERE email = ?").run(email);
+    database.query("INSERT INTO account_confirmed_emails SELECT id, email, 1 FROM users WHERE email = ?").run(email);
     database.close();
     return { email, body, token: textField(answer.body, "sessionToken") };
   };
@@ -210,6 +210,18 @@ async function phoneInvitations(service: AccountService, apple: Awaited<ReturnTy
     "invitation push: at most 6 in 15 minutes for a person",
     sixth.pushes.length === 2 && seventh.answer.status === 201 && seventh.pushes.length === 0,
     { sixth: sixth.pushes.length, seventh: seventh.pushes.length },
+  );
+
+  const unconfirmed = await account("unconfirmed", phone());
+  await device(unconfirmed.token, { ...good, token: "78".repeat(32) });
+  const database = new Database(join(service.dataDir, "account.sqlite"));
+  database
+    .query("DELETE FROM account_confirmed_emails WHERE user_id = (SELECT id FROM users WHERE email = ?)")
+    .run(unconfirmed.email);
+  database.close();
+  checks.add(
+    "invitation push: none for a typed email that is not confirmed",
+    (await invite(unconfirmed.email)).pushes.length === 0,
   );
 
   const taker = await account("taker", phone());

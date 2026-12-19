@@ -143,6 +143,10 @@ function change(service: AccountService, sql: string, ...values: (string | numbe
   database.close();
 }
 
+function confirmEmail(service: AccountService, who: Person): void {
+  change(service, "INSERT INTO account_confirmed_emails VALUES (?, ?, ?)", who.id, who.email, Date.now());
+}
+
 function withoutChangingValues(answer: JsonAnswer, email: string): string {
   const record = isDynamicRecord(answer.body) ? answer.body : {};
   const invitation = objectField(record, "invitation") ?? {};
@@ -213,9 +217,14 @@ async function theService(): Promise<void> {
     change(service, "UPDATE account_identities SET status = 'blocked' WHERE user_id = ?", eve.id);
     const later = listOf((await c.people(ada)).body, "people");
     checks.add(
-      "people: an old account is not marked new, and an account that cannot sign in is not listed",
-      later.length === 1 && later[0]?.userId === bob.id && later[0]?.unconfirmed === false,
+      "people: an old account stays marked as not confirmed, and an account that cannot sign in is not listed",
+      later.length === 1 && later[0]?.userId === bob.id && later[0]?.unconfirmed === true,
       later,
+    );
+    confirmEmail(service, bob);
+    checks.add(
+      "people: a confirmed email takes the mark away",
+      listOf((await c.people(ada)).body, "people")[0]?.unconfirmed === false,
     );
     change(service, "UPDATE account_identities SET status = 'active' WHERE user_id = ?", eve.id);
     const stranger = await c.people(eve);
@@ -645,7 +654,7 @@ async function theService(): Promise<void> {
     const toNew = await c.invite(at, { email: squatter.email }, "chat-new", "Secret");
     const entry = objectField(toNew.body, "invitation");
     checks.add(
-      "attack: an account under 7 days with an unconfirmed email gets no card for that email, only the link works",
+      "attack: a new account with an unconfirmed email gets no card for that email, only the link works",
       toNew.status === 201 &&
         entry?.delivery === "link" &&
         entry.userId === null &&
@@ -653,9 +662,9 @@ async function theService(): Promise<void> {
         is(await c.accept(squatter, inviteId(toNew)), 404, "invite_invalid"),
       entry,
     );
-    change(service, "INSERT INTO account_confirmed_emails VALUES (?, ?, ?)", squatter.id, squatter.email, Date.now());
+    confirmEmail(service, squatter);
     await c.invite(at, { email: squatter.email }, "chat-new", "Secret");
-    checks.add("email: a confirmed new account gets the card", (await c.inbox(squatter)).length === 1);
+    checks.add("email: a confirmed account gets the card", (await c.inbox(squatter)).length === 1);
 
     const byAdmin = await c.invite(at, { email: bob.email }, "chat-admin", "By admin", eve);
     checks.add("create: an admin can invite", byAdmin.status === 201 && (await c.inbox(bob)).length === 1);
@@ -760,9 +769,57 @@ async function theService(): Promise<void> {
     );
   });
 
+  await checks.scenario("typed email of an old account that is not confirmed", async () => {
+    const uma = await person(origin, "Uma");
+    change(service, "UPDATE users SET created_at = 1 WHERE id = ?", uma.id);
+    const typist = await person(origin, "Typist");
+    for (const inviter of [ada, typist]) {
+      const at = await host(origin, inviter);
+      const nobody = `nobody-${randomBytes(3).toString("hex")}@example.com`;
+      const made = await c.invite(at, { email: uma.email }, "chat-uma");
+      const none = await c.invite(at, { email: nobody }, "chat-uma");
+      const id = inviteId(made);
+      const who = inviter === ada ? "the owner of the service" : "another account";
+      checks.add(
+        `unconfirmed: an email typed by ${who} makes no card, and the answer is the same as with no account`,
+        made.status === 201 &&
+          withoutChangingValues(made, uma.email) === withoutChangingValues(none, nobody) &&
+          objectField(made.body, "invitation")?.delivery === "link" &&
+          (await c.inbox(uma)).length === 0 &&
+          is(await c.accept(uma, id), 404, "invite_invalid"),
+        made.body,
+      );
+      change(service, "UPDATE chat_invitations SET to_user_id = ? WHERE invite_id = ?", uma.id, id);
+      checks.add(
+        `unconfirmed: an old card for an email typed by ${who} is not shown and gives no access`,
+        (await c.inbox(uma)).length === 0 &&
+          is(await c.accept(uma, id), 404, "invite_invalid") &&
+          !(await c.hosts(uma)).includes(at.hostId),
+      );
+      const token = textField(made.body, "token");
+      const viaLink =
+        inviter === ada
+          ? (await c.claim(uma, token)).status === 200 && (await c.accept(uma, id)).status === 200
+          : (await c.acceptToken(uma, token)).status === 200;
+      checks.add(
+        `unconfirmed: the link of ${who} lets the person in`,
+        viaLink && (await c.hosts(uma)).includes(at.hostId),
+      );
+    }
+    const at = await host(origin, ada);
+    const picked = await c.invite(at, { userId: uma.id }, "chat-picked");
+    checks.add(
+      "unconfirmed: a person picked from the list by account gets the card and can accept",
+      objectField(picked.body, "invitation")?.delivery === "app" &&
+        (await c.inbox(uma)).length === 1 &&
+        (await c.accept(uma, inviteId(picked))).status === 200,
+      picked.body,
+    );
+  });
+
   await checks.scenario("many strangers invite one person", async () => {
     const gus = await person(origin, "Gus");
-    change(service, "UPDATE users SET created_at = 1 WHERE id = ?", gus.id);
+    confirmEmail(service, gus);
     const strangers = await Promise.all(
       Array.from({ length: 5 }, async (_, index) => host(origin, await person(origin, `Stranger${index}`))),
     );

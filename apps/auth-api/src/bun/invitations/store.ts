@@ -11,7 +11,7 @@ import {
   INVITE_STILL_GRANTED_SQL,
   type SqlCondition,
 } from "../../server/remote-control-plane";
-import { CAN_SIGN_IN_SQL, CONFIRMED_SQL, NEW_ACCOUNT_MS } from "../people/directory";
+import { CAN_SIGN_IN_SQL, CONFIRMED_SQL } from "../people/directory";
 
 const DAY_MS = 24 * 60 * 60_000;
 const INBOX_LIMIT = 200;
@@ -158,13 +158,10 @@ export class ChatInvitationStore {
     return row !== null;
   }
 
-  async trustedAccountByEmail(email: string, now: number): Promise<string | null> {
+  async confirmedAccountByEmail(email: string): Promise<string | null> {
     const row = await this.#database
-      .prepare(
-        `SELECT id FROM users
-          WHERE email = ? AND ${CAN_SIGN_IN_SQL} AND (users.created_at <= ? OR ${CONFIRMED_SQL})`,
-      )
-      .bind(email, now - NEW_ACCOUNT_MS)
+      .prepare(`SELECT id FROM users WHERE email = ? AND ${CAN_SIGN_IN_SQL} AND ${CONFIRMED_SQL}`)
+      .bind(email)
       .first<{ id: string }>();
     return row?.id ?? null;
   }
@@ -420,16 +417,23 @@ export class ChatInvitationStore {
       : null;
   }
 
-  async claim(userId: string, inviteId: string, now: number): Promise<void> {
-    const condition: SqlCondition = { sql: "invite_id = ? AND to_user_id IS NULL", binds: [inviteId] };
-    const claimed: SqlCondition = { sql: "invite_id = ? AND to_user_id = ?", binds: [inviteId, userId] };
-    await this.#database.batch([
+  async claim(userId: string, inviteId: string, now: number): Promise<boolean> {
+    const condition: SqlCondition = {
+      sql: "invite_id = ? AND claimed_at IS NULL AND COALESCE(to_user_id, ?) = ?",
+      binds: [inviteId, userId, userId],
+    };
+    const claimed: SqlCondition = {
+      sql: "invite_id = ? AND to_user_id = ? AND claimed_at = ?",
+      binds: [inviteId, userId, now],
+    };
+    const [, update] = await this.#database.batch([
       this.#visibleEvent(now, condition),
       this.#database
-        .prepare(`UPDATE chat_invitations SET to_user_id = ? WHERE ${condition.sql}`)
-        .bind(userId, ...condition.binds),
+        .prepare(`UPDATE chat_invitations SET to_user_id = ?, claimed_at = ? WHERE ${condition.sql}`)
+        .bind(userId, now, ...condition.binds),
       this.#event("to_user_id", now, claimed),
     ]);
+    return (update?.meta.changes ?? 0) === 1;
   }
 
   async blocks(userId: string): Promise<ChatInvitationBlock[]> {

@@ -5,8 +5,6 @@ import {
 } from "@codebot/contracts/chat-invitations";
 import { OWN_ACCOUNT_ISSUER } from "../login/identity-store";
 
-export const NEW_ACCOUNT_MS = 7 * 24 * 60 * 60_000;
-
 export const CAN_SIGN_IN_SQL = `EXISTS(
   SELECT 1 FROM account_identities
    WHERE account_identities.user_id = users.id AND account_identities.status = 'active'
@@ -30,7 +28,6 @@ interface PersonRow {
   email: string;
   name: string | null;
   avatar_url: string | null;
-  created_at: number;
   known: number;
   confirmed: number;
 }
@@ -47,8 +44,8 @@ export function seesAllAccounts(reader: DirectoryReader): boolean {
 function peopleStatement(database: D1Database, reader: DirectoryReader, only: string | null, limit: number) {
   return database
     .prepare(
-      `SELECT id, email, name, avatar_url, created_at, known, confirmed FROM (
-         SELECT users.id, users.email, users.name, users.avatar_url, users.created_at,
+      `SELECT id, email, name, avatar_url, known, confirmed FROM (
+         SELECT users.id, users.email, users.name, users.avatar_url,
                 ${SHARES_ADDRESS_SQL} AS known, ${CONFIRMED_SQL} AS confirmed
            FROM users
           WHERE users.id <> ? AND (? IS NULL OR users.id = ?) AND ${CAN_SIGN_IN_SQL}
@@ -58,7 +55,7 @@ function peopleStatement(database: D1Database, reader: DirectoryReader, only: st
     .bind(reader.userId, reader.userId, only, only, seesAllAccounts(reader) ? 1 : 0, limit);
 }
 
-export async function readPeople(database: D1Database, reader: DirectoryReader, now: number): Promise<PeopleDirectory> {
+export async function readPeople(database: D1Database, reader: DirectoryReader): Promise<PeopleDirectory> {
   const { results } = await peopleStatement(database, reader, null, PEOPLE_DIRECTORY_LIMIT + 1).all<PersonRow>();
   const people = results.slice(0, PEOPLE_DIRECTORY_LIMIT).map(
     (row): DirectoryPerson => ({
@@ -67,7 +64,7 @@ export async function readPeople(database: D1Database, reader: DirectoryReader, 
       name: row.name,
       avatarUrl: row.avatar_url,
       known: row.known === 1,
-      unconfirmed: row.confirmed !== 1 && row.created_at > now - NEW_ACCOUNT_MS,
+      unconfirmed: row.confirmed !== 1,
     }),
   );
   return {

@@ -192,6 +192,11 @@ export const CHAT_INVITATION_SHOWN_SQL = `EXISTS(
    WHERE chat_invitations.invite_id = remote_invites.invite_id AND chat_invitations.to_user_id = ?
      AND chat_invitations.joined_at IS NULL AND chat_invitations.declined_at IS NULL
      AND chat_invitations.cancelled_at IS NULL
+     AND (chat_invitations.by_email = 0 OR chat_invitations.claimed_at IS NOT NULL OR EXISTS(
+       SELECT 1 FROM account_confirmed_emails JOIN users ON users.id = account_confirmed_emails.user_id
+        WHERE users.id = chat_invitations.to_user_id AND users.email = account_confirmed_emails.email
+          AND users.email = chat_invitations.to_email
+     ))
      AND EXISTS(
        SELECT 1 FROM account_identities
         WHERE account_identities.user_id = chat_invitations.from_user_id AND account_identities.status = 'active'

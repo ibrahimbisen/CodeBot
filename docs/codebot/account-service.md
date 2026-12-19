@@ -324,8 +324,10 @@ Rules that keep strangers out:
   `ACCOUNT_DIRECTORY_OWNER_ID` names one account that sees all accounts.
 - An invitation by email gives the same answer with and without an account. The inviter sees `sent` until the person
   joins. "Seen" and "declined" do not show. The directory owner sees all states.
-- The service does not check email addresses. So an account under 7 days, or one that is made later, gets no card for an
-  email that somebody typed. That person must open the link.
+- The service does not check email addresses yet, so no account has a confirmed email. An email that somebody typed makes
+  no card for an account with an unconfirmed email, at any age, also when the directory owner typed it. That person must
+  open the link. The same check runs at accept by ID, so an account gets in only with a confirmed email or the link
+  (`claimed_at`). The people list marks such an account `unconfirmed`. An invitation by account ID works.
 - Only the invited account can accept by ID. All other calls get the same 404. The check runs again in the write.
 - Limits: 30 invitations each day for an account, 50 open for a chat and for a computer. After a decline, the same inviter
   waits 24 hours; after 3 declines for a chat it ends. A person and a phone get at most 6 pushes in 15 minutes, with no

@@ -78,9 +78,7 @@ export class ChatInvitationService {
   }
 
   people(userId: string): Effect.Effect<PeopleDirectory, ChatInvitationFailure> {
-    return storeCall(() =>
-      readPeople(this.#database, { userId, directoryOwnerId: this.#directoryOwnerId }, this.#now()),
-    );
+    return storeCall(() => readPeople(this.#database, { userId, directoryOwnerId: this.#directoryOwnerId }));
   }
 
   readonly create = Effect.fn("ChatInvitationService.create")(function* (
@@ -164,10 +162,7 @@ export class ChatInvitationService {
     if (!found || found.expiresAt <= now) return yield* inviteInvalid();
     const forCaller = found.toUserId ? found.toUserId === user.id : found.toEmail === user.email.trim().toLowerCase();
     if (!forCaller) return yield* refused(403, "invite_email_mismatch", "The invitation is for another account.");
-    if (!found.toUserId) {
-      yield* storeCall(() => this.#store.claim(user.id, found.inviteId, now));
-      this.#flushAuthEvents();
-    }
+    if (yield* storeCall(() => this.#store.claim(user.id, found.inviteId, now))) this.#flushAuthEvents();
     const [invitation] = yield* storeCall(() => this.#store.inbox(user.id, now, found.inviteId));
     return invitation ?? (yield* inviteInvalid());
   });
@@ -225,7 +220,7 @@ export class ChatInvitationService {
     const self = () => refused(400, "invite_self", "You cannot invite yourself.");
     if ("email" in person) {
       if (person.email === user.email.trim().toLowerCase()) return yield* self();
-      const userId = yield* storeCall(() => this.#store.trustedAccountByEmail(person.email, this.#now()));
+      const userId = yield* storeCall(() => this.#store.confirmedAccountByEmail(person.email));
       return { userId, email: person.email, byEmail: true };
     }
     if (person.userId === user.id) return yield* self();
