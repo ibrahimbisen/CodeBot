@@ -10,7 +10,7 @@ const FRAME_TYPE_TEXT = 1;
 const FRAME_TYPE_BINARY = 2;
 const MAXIMUM_ASSEMBLIES = 16;
 const MAXIMUM_BUFFERED_BYTES = 8 * 1024 * 1024;
-const ASSEMBLY_EXPIRY_MILLISECONDS = 30_000;
+const ASSEMBLY_EXPIRY_MILLISECONDS = 15 * 60_000;
 const textEncoder = new TextEncoder();
 
 interface Assembly {
