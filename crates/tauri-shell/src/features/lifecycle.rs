@@ -107,6 +107,10 @@ impl Life {
         true
     }
 
+    fn relaunches(&self) -> bool {
+        self.relaunch.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
     fn take_relaunch(&self) -> Option<Vec<String>> {
         self.relaunch.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
@@ -375,6 +379,8 @@ pub fn on_exit_requested(app: &AppHandle, code: Option<i32>) -> bool {
 pub fn on_exit(app: &AppHandle) {
     super::flush_window_state(app);
     super::power::stop(app);
+    #[cfg(target_os = "macos")]
+    super::lid::on_exit(life(app).is_some_and(|early| early.life.relaunches()));
     // `updater.stop()` and `idleRestart.dispose()`: no more checks; a held routine window is kept for the next start.
     if let Some(native) = app.try_state::<std::sync::Arc<crate::native::Native>>() {
         native.updates().stop();

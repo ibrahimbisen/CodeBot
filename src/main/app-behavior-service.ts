@@ -95,6 +95,7 @@ export class AppBehaviorService {
       keepRunningInBackground: this.#offersBackground ? this.#keepRunningInBackground : null,
       keepAwake: this.#offersKeepAwake ? this.#keepAwake : null,
       keepAwakeOnBattery: this.#offersKeepAwake ? this.#keepAwakeOnBattery : null,
+      keepAwakeLidClosed: null,
       quitGuard: this.#offersQuitGuard ? this.#quitGuard : null,
     };
     return preference;

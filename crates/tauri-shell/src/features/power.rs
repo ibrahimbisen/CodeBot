@@ -30,6 +30,10 @@ pub fn set_serving(app: &AppHandle, on: bool) {
     }
 }
 
+pub fn serving() -> bool {
+    SERVING.load(Ordering::SeqCst)
+}
+
 /// The serve activity's rule: `None` when the host does not serve; else whether idle system sleep stops too.
 pub fn serve_hold(serving: bool, on_battery_too: bool, on_battery: bool) -> Option<bool> {
     serving.then_some(on_battery_too || !on_battery)

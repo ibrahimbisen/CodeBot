@@ -25,6 +25,7 @@ export interface GeneralSettingsValue {
   keepRunningInBackground: boolean | null;
   keepAwake: boolean | null;
   keepAwakeOnBattery: boolean | null;
+  keepAwakeLidClosed: boolean | null;
   restoreLastWorkspace: boolean;
   quitGuard: QuitGuard | null;
   externalLinkTarget: ExternalLinkTarget;
@@ -58,6 +59,7 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettingsValue = {
   keepRunningInBackground: null,
   keepAwake: null,
   keepAwakeOnBattery: null,
+  keepAwakeLidClosed: null,
   restoreLastWorkspace: true,
   quitGuard: null,
   externalLinkTarget: DEFAULT_EXTERNAL_LINK_PREFERENCE.target,
