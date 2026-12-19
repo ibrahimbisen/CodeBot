@@ -10,6 +10,9 @@ import {
 import type { WorkerBindings } from "../server/types";
 import type { AccountConfig } from "./config";
 import { createErrorResponder, type ErrorResponder } from "./http/responses";
+import { sendInvitationPush } from "./invitations/push";
+import { ChatInvitationService } from "./invitations/service";
+import { ChatInvitationStore } from "./invitations/store";
 import type { Logger } from "./logging";
 import { AccountGuard } from "./login/account-guard";
 import { IdentityStore } from "./login/identity-store";
@@ -54,6 +57,7 @@ export interface AccountServices {
   respondToError: ErrorResponder;
   auth: AuthService;
   remote: RemoteControlPlane;
+  invitations: ChatInvitationService;
   provider: IdentityProvider | null;
   identities: IdentityStore;
   login: LoginService;
@@ -71,6 +75,7 @@ export interface PushRelay {
 
 // The limit of `LIVE_ACTIVITY_RATE_LIMITER` (wrangler.jsonc): for each host and each kind of push, in one minute.
 const PUSH_LIMIT = 300;
+const INVITATION_PUSHES = { limit: 6, periodSeconds: 15 * 60 };
 
 export function createPushRelay(config: ApnsConfig, logger: Pick<Logger, "warn">): PushRelay {
   const connection = new ApnsHttp2();
@@ -171,6 +176,20 @@ export function createAccountServices(input: {
     logger,
     accessRevoked: flushAuthEvents,
   });
+  const push = config.apns ? createPushRelay(config.apns, logger) : null;
+  const invitationPushes = new MemoryRateLimit(INVITATION_PUSHES);
+  const { directoryOwnerId } = config;
+  const invitations = new ChatInvitationService({
+    database,
+    directoryOwnerId,
+    emailOn: false,
+    flushAuthEvents,
+    invited: (inviteId) => {
+      if (!push) return;
+      const store = new ChatInvitationStore(database, directoryOwnerId);
+      background.schedule(sendInvitationPush({ store, sender: push.sender, allowed: invitationPushes, inviteId }));
+    },
+  });
   return {
     config,
     logger,
@@ -184,12 +203,16 @@ export function createAccountServices(input: {
       flushSessionRevocations: () => Effect.sync(flushAuthEvents),
       profileChanged: (userId) => notifyAccountProfileChanged(bindings, userId, background.schedule),
     }),
-    remote: new RemoteControlPlane(bindings, { schedule: background.schedule }),
+    remote: new RemoteControlPlane(bindings, {
+      schedule: background.schedule,
+      chatInvitations: { directoryOwnerId },
+    }),
+    invitations,
     provider,
     identities,
     login: new LoginService({ database, provider, identities, config, logger, sessionsRevoked: flushAuthEvents }),
     guard,
-    push: config.apns ? createPushRelay(config.apns, logger) : null,
+    push,
     flushAuthEvents,
   };
 }

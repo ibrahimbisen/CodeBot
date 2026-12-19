@@ -1,0 +1,102 @@
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { makeFolders, writeCodexLauncher, writeProviderFakes } from "../e2e/harness/environment";
+import { REPO } from "../e2e/harness/paths";
+import { SHELL_BINARY } from "../e2e/harness/shell";
+import { StepServer } from "../e2e/harness/step-server";
+
+export const SHELL = process.env.CODEBOT_E2E_SHELL_BIN ?? SHELL_BINARY;
+export const say = (text: string) => process.stdout.write(`${text}\n`);
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function until<T>(
+  label: string,
+  read: () => Promise<T>,
+  ok: (value: T) => boolean,
+  ms = 90_000,
+): Promise<T> {
+  const end = Date.now() + ms;
+  let last = "";
+  let shown = "";
+  while (Date.now() < end) {
+    try {
+      const value = await read();
+      if (ok(value)) return value;
+      last = JSON.stringify(value).slice(0, 500);
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
+    }
+    if (last.replace(/"commandId":"[^"]*"/u, "") !== shown) say(`  ${label}: ${last.slice(0, 300)}`);
+    shown = last.replace(/"commandId":"[^"]*"/u, "");
+    await sleep(500);
+  }
+  throw new Error(`timeout: ${label}; last: ${last}`);
+}
+
+export async function startOwner(
+  root: string,
+  account: string,
+  shell = SHELL,
+  environment: Record<string, string> = {},
+) {
+  const folders = await makeFolders(root);
+  const userData = join(root, "user-data");
+  mkdirSync(join(userData, "provider-runtimes"), { recursive: true });
+  mkdirSync(join(root, "reports"), { recursive: true });
+  writeFileSync(join(userData, "provider-runtimes", ".downloads"), "e2e: no runtime downloads\n");
+  const setup = { version: 2, preferredProvider: "claude", completedAt: new Date().toISOString() };
+  writeFileSync(join(userData, "codebot-setup-v2.json"), `${JSON.stringify(setup)}\n`);
+  const steps = await StepServer.start();
+  const script = join(root, "page.js");
+  writeFileSync(
+    script,
+    readFileSync(join(REPO, "e2e", "fixtures", "shell-steps.js"), "utf8")
+      .replace("__E2E_STEP_ORIGIN__", steps.origin)
+      .replace("__E2E_STEP_TOKEN__", steps.token),
+  );
+  const codex = await writeCodexLauncher(folders);
+  const providers = await writeProviderFakes(folders, {
+    claude: join(root, "claude.jsonl"),
+    acp: join(root, "acp.jsonl"),
+  });
+  const log = join(root, "shell.log");
+  const fd = openSync(log, "w");
+  const child = spawn(shell, [], {
+    cwd: folders.workspace,
+    stdio: ["ignore", fd, fd],
+    detached: true,
+    env: {
+      PATH: `${folders.bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
+      HOME: folders.home,
+      TMPDIR: process.env.TMPDIR,
+      USER: process.env.USER,
+      LOGNAME: process.env.LOGNAME,
+      LANG: "en_US.UTF-8",
+      CODEBOT_SHELL_TEST: "1",
+      CODEBOT_RUST_TEAM_WEBRTC: "1",
+      CODEBOT_SHELL_TEST_DROP_WEB_DATA: "1",
+      CODEBOT_SHELL_TEST_RENDER: "1",
+      CODEBOT_SHELL_LOG: "info",
+      CODEBOT_SAFE_STORAGE_TEST_PASSWORD: "e2e-owner-store",
+      CODEBOT_AUTH_API_URL: account,
+      ...environment,
+      SPIKE_MODE: "app",
+      SPIKE_EVAL_FILE: script,
+      SPIKE_REPORT_DIR: join(root, "reports"),
+      CODEBOT_TAURI_FOLDERS: folders.workspace,
+      CODEBOT_USER_DATA: userData,
+      CODEBOT_CODEX_PATH: codex,
+      CODEX_HOME: folders.codexHome,
+      CODEBOT_CLAUDE_PATH: providers.claude,
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: join(folders.home, ".claude"),
+      CODEBOT_KIMI_PATH: providers.kimi,
+      CODEBOT_CHROME_DOWNLOAD: "0",
+      CODEBOT_BROWSER_SYSTEM: "0",
+      RUST_BACKTRACE: "1",
+    },
+  });
+  closeSync(fd);
+  say(`${root.split("/").at(-1)} app: pid ${child.pid}, log ${log}`);
+  return { child, steps, log };
+}

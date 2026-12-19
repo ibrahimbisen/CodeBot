@@ -270,6 +270,9 @@ pub async fn apply(host: &Arc<AgentHost>, command: Value, actor: Value, notes: V
         let result = channels.update(&archived, ChannelChange { tasks, ..ChannelChange::default() }, Some(&operation_id))?;
         publish(host, &channel_id)?;
         interrupt_tasks(host, &channel_id, &stopped, false).await?;
+        if kind == "archive" {
+            super::guests::chat_archived(host, &channel_id);
+        }
         return Ok(result);
     }
     if channel["archived"] == true {

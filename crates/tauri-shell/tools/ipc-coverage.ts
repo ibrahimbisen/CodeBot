@@ -239,6 +239,7 @@ const GROUPS: Readonly<Record<string, GroupPlan>> = {
   },
   hostBorrow: { owner: "core", rust: "none", note: "`host-borrow-service.ts`" },
   memoryUsage: { owner: "core (`memory_usage`)", rust: "all", note: "memory of the app and its processes on this computer" },
+  chatInvitations: { owner: "core (`chat_invitations`)", rust: "all", note: "people list and invitations to group chats; the answers are those of an old service until package 4" },
 };
 
 /** The worker who owns each group's port (the manager's split of 2026-12-10). */
@@ -320,6 +321,7 @@ const WORKERS: Readonly<Record<string, string>> = {
   claudeSettings: "CLAUDESETTINGS",
   hostBorrow: "SRV1",
   memoryUsage: "MEMORYUSAGE",
+  chatInvitations: "CHATINVITATIONS",
 };
 
 /** Single channels of in-scope groups that are Electron-main OS features (out of scope for this work). */

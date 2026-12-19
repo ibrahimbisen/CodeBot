@@ -39,6 +39,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
   const title = () => rowProps.channel.title.trim();
   const guest = () => props.guestChats?.get(rowProps.channel.id);
   const hostName = () => guest()?.host.name?.trim() || t("guest-chat.hostFallback");
+  const hostFirstName = () => hostName().split(/\s+/)[0] ?? hostName();
   const hostOffline = () => {
     const chat = guest();
     return chat !== undefined && guestChatHostOffline(chat.server);
@@ -110,8 +111,8 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
                 {rowProps.channel.name}
               </strong>
               <Show when={guest()}>
-                <span class="sidebar-guest-chat-host" dir="auto">
-                  · {hostName()}
+                <span class="sidebar-guest-chat-host" dir="auto" title={hostName()}>
+                  · {hostFirstName()}
                 </span>
               </Show>
               <Show when={title()}>

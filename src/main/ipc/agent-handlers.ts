@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { parseChannelInvitations } from "@codebot/contracts/chat-invitations";
 import {
   type AgentTaskInput,
   analyticsQuery,
@@ -766,6 +767,10 @@ export function agentIpcHandlers({
         remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
       }),
       channelGuests: scopedHandler(parseChannelGuests, {
+        local: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+        remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
+      }),
+      channelInvitations: scopedHandler(parseChannelInvitations, {
         local: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
         remote: () => Promise.reject(new Error(sourceText("error.chat.serverTooOld"))),
       }),

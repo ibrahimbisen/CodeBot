@@ -59,6 +59,7 @@ const NOT_A_FEATURE: &[(&str, &str)] = &[
     ("agent-runtime-snapshots", "without it the app reads the same state from the routes"),
     ("chat-guest-view-v1", "the client sends it, the address of the chat reads it"),
     ("chat-guests-v1", "served only when the host has its WebRTC gateway"),
+    ("chat-invitations-v1", "served only when the host has its WebRTC gateway"),
     ("host-voice-model-v1", "only a local server child has its own voice model"),
     ("hosted-site-event-markers", "the client sends it, the host reads it"),
     ("live-voice-account-v1", "served only when live voice is ready on the host"),

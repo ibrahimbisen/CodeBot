@@ -129,6 +129,10 @@ pub trait HostService: Send + Sync {
         not_ready()
     }
 
+    async fn chat_guest_invitation(&self, channel_id: &str, chat_name: &str, person: Value) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
     async fn chat_guest_invites(&self, channel_id: &str) -> Result<Value, ServiceError> {
         not_ready()
     }

@@ -27,6 +27,7 @@
 pub mod account;
 pub mod agents;
 pub mod browser;
+pub mod chat_invitations;
 pub mod error;
 pub mod events;
 pub mod host;

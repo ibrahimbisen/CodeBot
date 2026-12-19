@@ -31,8 +31,8 @@ fn on() -> SideOptions {
 #[test]
 fn the_capabilities_are_registered_last() {
     let placements = &registry().placements;
-    let last: Vec<_> = placements[placements.len() - 4..].iter().map(|item| (item.name.as_str(), item.since, item.bootstrap)).collect();
-    assert_eq!(last, vec![("group-chat-v1", 10, false), ("chat-email-invites-v1", 10, false), ("chat-guests-v1", 10, false), ("chat-guest-view-v1", 10, false)]);
+    let last: Vec<_> = placements[placements.len() - 5..].iter().map(|item| (item.name.as_str(), item.since, item.bootstrap)).collect();
+    assert_eq!(last, vec![("group-chat-v1", 10, false), ("chat-email-invites-v1", 10, false), ("chat-guests-v1", 10, false), ("chat-guest-view-v1", 10, false), ("chat-invitations-v1", 10, false)]);
 }
 
 #[test]

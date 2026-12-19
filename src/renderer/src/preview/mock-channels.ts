@@ -1,3 +1,8 @@
+import type {
+  ChannelInvitation,
+  ChannelInvitations,
+  ChannelInvitationsInput,
+} from "@codebot/contracts/chat-invitations";
 import { leadingAddress } from "@codebot/contracts/chat-tag-references";
 import type {
   AgentEvent,
@@ -110,6 +115,7 @@ export function createMockChannels(
   const invites = new Map<string, ChannelInvite[]>(
     seeds.flatMap((seed) => (seed.invites ? [[seed.channel.id, structuredClone(seed.invites)] as const] : [])),
   );
+  const invitations = new Map<string, ChannelInvitation[]>();
   const guests = new Map<string, ChatGuest[]>(
     seeds.flatMap((seed) => (seed.guests ? [[seed.channel.id, structuredClone(seed.guests)] as const] : [])),
   );
@@ -386,6 +392,43 @@ export function createMockChannels(
         canManage: true,
         canSetAgents: true,
         ...(memberInviteUrl ? { memberInviteUrl } : {}),
+      };
+    },
+    channelInvitations: async (input: ChannelInvitationsInput): Promise<ChannelInvitations> => {
+      const { channelId } = input;
+      const open = invitations.get(channelId) ?? [];
+      let sentInviteId: string | undefined;
+      if (input.action === "cancel") {
+        invitations.set(
+          channelId,
+          open.filter((invite) => invite.inviteId !== input.inviteId),
+        );
+      } else if (input.action === "invite") {
+        const inviteId = crypto.randomUUID();
+        const email = "email" in input ? input.email : "preview@example.test";
+        sentInviteId = inviteId;
+        invitations.set(channelId, [
+          ...open.filter((invite) => invite.email !== email),
+          {
+            inviteId,
+            email,
+            expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1_000).toISOString(),
+            expired: false,
+            showEarlier: input.showEarlier,
+            state: "sent",
+            stateAt: Date.now(),
+            delivery: "app",
+            ...("userId" in input ? { userId: input.userId } : {}),
+          },
+        ]);
+      }
+      return {
+        invites: (invitations.get(channelId) ?? []).map((invite) => ({ ...invite })),
+        guests: structuredClone(guests.get(channelId) ?? []),
+        mayAskAgents: askAgents.has(channelId),
+        canManage: true,
+        canSetAgents: true,
+        ...(sentInviteId ? { sentInviteId } : {}),
       };
     },
     serverGuests: async (): Promise<ServerGuests> => ({

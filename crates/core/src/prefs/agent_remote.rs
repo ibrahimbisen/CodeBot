@@ -125,6 +125,7 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:channels:typing",
     "agent:channels:invites",
     "agent:channels:guests",
+    "agent:channels:invitations",
     "agent:channels:server-guests",
     "agent:channels:guest-view",
 ];

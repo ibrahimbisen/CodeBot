@@ -9,7 +9,7 @@ use codebot_agent_host::channels::hooks::ChannelHooks;
 use codebot_agent_host::channels::{guests, renderer};
 use codebot_agent_host::host::HostHooks;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
-use codebot_app_services::{AppServices, CentralAuth, HostService, ServiceError};
+use codebot_app_services::{AppServices, AuthRequest, CentralAuth, HostService, ServiceError};
 use codebot_bridge::server::{EventSink, Registry};
 use codebot_core::channels::host::team_api_routes::AgentRoutes;
 use codebot_host::api_routes::agents::TeamAgentApi;
@@ -44,6 +44,16 @@ struct Account {
     down: AtomicBool,
     mail_down: AtomicBool,
     signed_in: AtomicBool,
+    cards_on: AtomicBool,
+    sent_down: AtomicBool,
+    answer_lost: AtomicBool,
+    cards: Mutex<Vec<Value>>,
+    directory: Mutex<Vec<Value>>,
+    other_account: AtomicBool,
+}
+
+fn refused(status: u16, code: &str) -> ServiceError {
+    ServiceError::with_reference(code, format!("http/{status}/{code}"))
 }
 
 impl Account {
@@ -56,11 +66,104 @@ impl Account {
         let invite = invites.iter_mut().find(|invite| invite["token"] == token && invite["email"] == email && invite["usedAt"].is_null() && invite["revokedAt"].is_null())?;
         invite["usedAt"] = json!(1_766_000_000_000_i64);
         let host_id = invite["hostId"].as_str().unwrap().to_string();
+        for card in self.cards.lock().unwrap().iter_mut().filter(|card| card["inviteId"] == invite["inviteId"]) {
+            card["state"] = json!("joined");
+        }
         let id = format!("guest-{}", uuid::Uuid::new_v4());
         let mut hosts = self.hosts.lock().unwrap();
         let host = hosts.get_mut(&host_id)?;
+        if let Some(member) = host["members"].as_array_mut().unwrap().iter_mut().find(|member| member["email"] == email) {
+            member["status"] = json!("active");
+            return Some((host_id, member["membershipId"].as_str().unwrap().to_string()));
+        }
         host["members"].as_array_mut().unwrap().push(json!({ "membershipId": id, "email": email, "name": name, "avatarUrl": null, "role": invite["role"], "status": "active", "createdAt": 1_766_000_000_000_i64 }));
         Some((host_id, id))
+    }
+
+    fn knows(&self, user_id: &str, email: &str) {
+        self.directory.lock().unwrap().push(json!({ "userId": user_id, "email": email, "name": "Ann", "avatarUrl": null, "known": false, "unconfirmed": false }));
+    }
+
+    fn new_email(&self, old: &str, new: &str) {
+        for list in [&self.directory, &self.cards, &self.invites] {
+            for entry in list.lock().unwrap().iter_mut().filter(|entry| entry["email"] == old) {
+                entry["email"] = json!(new);
+            }
+        }
+    }
+
+    fn open_card(&self, user_id: &str) -> Option<Value> {
+        self.cards.lock().unwrap().iter().rev().find(|card| card["userId"] == user_id && ["sent", "delivered", "seen"].contains(&card["state"].as_str().unwrap())).cloned()
+    }
+
+    fn accept_card(&self, user_id: &str) -> Option<(String, String)> {
+        let card = self.open_card(user_id)?;
+        let token = self.invites.lock().unwrap().iter().find(|invite| invite["inviteId"] == card["inviteId"])?["token"].as_str()?.to_string();
+        self.accept(&token, card["email"].as_str()?, "Ann")
+    }
+
+    fn decline_card(&self, user_id: &str) {
+        let id = self.open_card(user_id).expect("an open card")["inviteId"].clone();
+        self.end_card(&id, "declined");
+    }
+
+    fn end_card(&self, id: &Value, state: &str) {
+        for card in self.cards.lock().unwrap().iter_mut().filter(|card| card["inviteId"] == *id && card["state"] != "joined") {
+            card["state"] = json!(state);
+        }
+        for invite in self.invites.lock().unwrap().iter_mut().filter(|invite| invite["inviteId"] == *id && invite["usedAt"].is_null()) {
+            invite["revokedAt"] = json!(1_766_000_000_000_i64);
+        }
+    }
+
+    fn card_route(&self, path: &str, init: &AuthRequest) -> Result<Value, ServiceError> {
+        self.up()?;
+        if !self.cards_on.load(Ordering::SeqCst) {
+            return Err(refused(404, "not_found"));
+        }
+        if path == "/v2/chat-invitations/config" {
+            return Ok(json!({ "version": 1, "email": false }));
+        }
+        if path == "/v2/people" {
+            return Ok(json!({ "scope": "all", "truncated": false, "people": *self.directory.lock().unwrap() }));
+        }
+        let shown = |card: &Value| {
+            let mut card = card.clone();
+            for private in ["chatKey", "hostId"] {
+                card.as_object_mut().unwrap().shift_remove(private);
+            }
+            card
+        };
+        if let Some(key) = path.strip_prefix("/v2/chat-invitations/sent?chatKey=") {
+            if self.sent_down.load(Ordering::SeqCst) {
+                return Err(ServiceError::new("The account service does not answer."));
+            }
+            let cards = self.cards.lock().unwrap();
+            let sent: Vec<Value> = cards.iter().rev().filter(|card| card["chatKey"] == key && card["state"] != "cancelled").map(shown).collect();
+            return Ok(json!({ "invitations": sent }));
+        }
+        let host_id = path.strip_prefix("/v2/remote/hosts/").and_then(|rest| rest.strip_suffix("/chat-invitations")).expect("a known route").to_string();
+        assert_eq!(init.method, "POST");
+        let body: Value = serde_json::from_str(init.body.as_deref().unwrap()).unwrap();
+        assert!(body["chatKey"].as_str().unwrap().len() == 32 && !body.to_string().contains("trip"), "{body}");
+        let known = self.directory.lock().unwrap().iter().find(|person| person["userId"] == body["userId"] || (person["email"] == body["email"] && person["unconfirmed"] == false)).cloned();
+        let email = body["email"].as_str().map(str::to_string).or_else(|| known.as_ref().map(|person| person["email"].as_str().unwrap().to_string())).ok_or_else(|| refused(404, "person_not_found"))?;
+        let user_id = known.map_or(Value::Null, |person| person["userId"].clone());
+        let older: Vec<Value> = self.cards.lock().unwrap().iter().filter(|card| card["chatKey"] == body["chatKey"] && card["email"] == email.as_str()).map(|card| card["inviteId"].clone()).collect();
+        for id in older {
+            self.end_card(&id, "cancelled");
+        }
+        let (id, token) = (format!("card-{}", uuid::Uuid::new_v4()), format!("{}{}", uuid::Uuid::new_v4().simple(), &uuid::Uuid::new_v4().simple().to_string()[..11]));
+        let now = codebot_db::schema::now_millis() as i64;
+        let expires = now + 30 * 86_400_000;
+        self.invites.lock().unwrap().push(json!({ "inviteId": id, "token": token, "hostId": host_id, "role": "member", "email": email, "expiresAt": expires, "usedAt": null, "revokedAt": null, "permanent": false, "useCount": 0 }));
+        let delivery = if user_id.is_null() { "link" } else { "app" };
+        let card = json!({ "inviteId": id, "hostId": host_id, "chatKey": body["chatKey"], "email": email, "userId": user_id, "name": if user_id.is_null() { Value::Null } else { json!("Ann") }, "state": "sent", "stateAt": now, "createdAt": now, "expiresAt": expires, "delivery": delivery });
+        self.cards.lock().unwrap().push(card.clone());
+        if self.answer_lost.load(Ordering::SeqCst) {
+            return Err(ServiceError::new("fetch failed"));
+        }
+        Ok(json!({ "inviteId": id, "token": token, "email": email, "expiresAt": expires, "invitation": shown(&card) }))
     }
 
     fn active(&self, host_id: &str) -> Vec<String> {
@@ -74,7 +177,11 @@ impl CentralAuth for Account {
         Ok(json!({ "status": "signed_in", "user": { "id": "acct-1", "email": OWNER_EMAIL, "name": "Ada" } }))
     }
     async fn get_signed_in_user(&self) -> Result<Value, ServiceError> {
-        Ok(json!({ "id": "acct-1", "email": OWNER_EMAIL, "name": "Ada" }))
+        let id = if self.other_account.load(Ordering::SeqCst) { "acct-2" } else { "acct-1" };
+        Ok(json!({ "id": id, "email": OWNER_EMAIL, "name": "Ada" }))
+    }
+    async fn request_authorized(&self, path: &str, init: AuthRequest, _: Option<u64>) -> Result<Value, ServiceError> {
+        self.card_route(path, &init)
     }
     async fn resolve_api_url(&self, path: &str) -> Result<String, ServiceError> {
         Ok(format!("https://api.codebot.example{path}"))
@@ -119,6 +226,7 @@ impl CentralAuth for Account {
         for invite in self.invites.lock().unwrap().iter_mut().filter(|invite| invite["inviteId"] == invite_id) {
             invite["revokedAt"] = json!(1_766_000_000_000_i64);
         }
+        self.end_card(&json!(invite_id), "cancelled");
         Ok(())
     }
     async fn send_team_invite_email(&self, _: Value) -> Result<(), ServiceError> {
@@ -134,6 +242,10 @@ impl CentralAuth for Account {
         self.up()?;
         self.hosts.lock().unwrap().remove(host_id);
         self.removed.lock().unwrap().push(host_id.to_string());
+        let open: Vec<Value> = self.cards.lock().unwrap().iter().filter(|card| card["hostId"] == host_id && ["sent", "delivered", "seen"].contains(&card["state"].as_str().unwrap())).map(|card| card["inviteId"].clone()).collect();
+        for id in open {
+            self.end_card(&id, "cancelled");
+        }
         Ok(())
     }
 }
@@ -208,6 +320,9 @@ impl HostService for Team {
     }
     async fn chat_guest_invite(&self, channel_id: &str, chat_name: &str, email: &str) -> Result<Value, ServiceError> {
         self.chats().invite(channel_id, chat_name, email).await.map_err(service_error)
+    }
+    async fn chat_guest_invitation(&self, channel_id: &str, chat_name: &str, person: Value) -> Result<Value, ServiceError> {
+        self.chats().invitation(channel_id, chat_name, &person).await.map_err(service_error)
     }
     async fn chat_guest_invites(&self, channel_id: &str) -> Result<Value, ServiceError> {
         self.chats().invites(channel_id).await.map_err(service_error)
@@ -403,6 +518,7 @@ async fn world() -> World {
         routes.set_chat_agents(agents);
         routes.set_chat_invites();
         routes.set_chat_guests();
+        routes.set_chat_invitations();
     });
     codebot_agent_host::channels::invites::watch(&host);
     guests::watch(&host);
@@ -482,6 +598,22 @@ impl World {
         let id = invite["inviteId"].as_str().unwrap().to_string();
         let token = self.account.invites.lock().unwrap().iter().find(|stored| stored["inviteId"] == id.as_str()).unwrap()["token"].as_str().unwrap().to_string();
         (id, token)
+    }
+
+    async fn invitations(&self, payload: Value) -> Result<Value, String> {
+        self.local("agent:channels:invitations", payload).await
+    }
+
+    async fn invite_person(&self, channel: &str, user_id: &str, earlier: bool) -> Value {
+        self.invitations(json!({ "channelId": channel, "action": "invite", "userId": user_id, "showEarlier": earlier })).await.expect("the invitation")
+    }
+
+    async fn listed(&self, channel: &str) -> Value {
+        self.invitations(json!({ "channelId": channel, "action": "list" })).await.expect("the invitations")
+    }
+
+    fn host_event(&self) {
+        self.host.services().host_events().publish("chat-guests", &json!(["trip"]));
     }
 
     async fn refresh(&self, channel: &str) -> Value {
@@ -913,4 +1045,224 @@ async fn a_deleted_chat_and_a_sign_out_close_the_door() {
     tokio::time::sleep(SETTLE * 4).await;
     assert!(w.account.removed.lock().unwrap().contains(&door));
     assert!(TcpStream::connect(("127.0.0.1", ann.port)).await.is_err());
+}
+
+const ANN_ID: &str = "0a1b2c3d-0000-4000-8000-000000000001";
+
+async fn world_with_cards() -> World {
+    let w = world().await;
+    w.account.cards_on.store(true, Ordering::SeqCst);
+    w.account.knows(ANN_ID, ANN);
+    w.chat("trip", "Trip", json!([]), json!([{ "memberId": w.ids["brother"] }])).await;
+    w
+}
+
+fn states(answer: &Value) -> Vec<String> {
+    answer["invites"].as_array().unwrap().iter().map(|invite| invite["state"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_who_accepts_stays_in_the_chat() {
+    let w = world_with_cards().await;
+    w.say("trip", "t1", "before").await;
+    let made = w.invite_person("trip", ANN_ID, true).await;
+    assert_eq!(states(&made), ["sent"], "{made}");
+    assert_eq!(made["sentInviteId"], made["invites"][0]["inviteId"]);
+    let (door, id) = w.account.accept_card(ANN_ID).expect("the invitation is accepted");
+    w.account.sent_down.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        w.host_event();
+        tokio::time::sleep(SETTLE).await;
+    }
+    w.account.sent_down.store(false, Ordering::SeqCst);
+    let listed = w.listed("trip").await;
+    assert!(listed["invites"].as_array().unwrap().is_empty(), "{listed}");
+    for _ in 0..3 {
+        w.host_event();
+        w.listed("trip").await;
+        tokio::time::sleep(SETTLE).await;
+    }
+    assert!(w.people_of("trip").await.contains(&id), "the person is in the chat");
+    assert_eq!(w.account.active(&door), vec![ANN.to_string()], "the person is not thrown out");
+    let ann = w.session("trip", &id);
+    let (status, page) = w.page(&ann, "trip").await;
+    assert_eq!((status, texts(&page)), (200, vec!["before".to_string()]));
+    assert_eq!(w.send(&ann, "trip", "g1", "hello", json!({})).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_typed_email_that_is_not_confirmed_gives_only_a_link_although_the_person_is_known() {
+    let w = world_with_cards().await;
+    let sam = "sam@example.test";
+    w.account.directory.lock().unwrap().push(json!({ "userId": "sam-id", "email": sam, "name": "Sam", "avatarUrl": null, "known": true, "unconfirmed": true }));
+    let typed = w.invitations(json!({ "channelId": "trip", "action": "invite", "email": sam, "showEarlier": false })).await.expect("the invitation");
+    assert_eq!((typed["invites"][0]["delivery"].as_str(), typed["invites"][0]["userId"].as_str()), (Some("link"), None), "{typed}");
+    assert!(w.account.open_card("sam-id").is_none(), "no card reaches the account");
+    let clicked = w.invite_person("trip", "sam-id", false).await;
+    assert_eq!((clicked["invites"][0]["delivery"].as_str(), clicked["invites"][0]["userId"].as_str()), (Some("app"), Some("sam-id")), "{clicked}");
+    assert_eq!(clicked["invites"].as_array().unwrap().len(), 1, "the link is replaced");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_whose_email_changed_after_the_invitation_stays_in_the_chat() {
+    let w = world_with_cards().await;
+    w.invite_person("trip", ANN_ID, true).await;
+    w.account.new_email(ANN, "ann.new@example.test");
+    w.account.sent_down.store(true, Ordering::SeqCst);
+    let (door, id) = w.account.accept_card(ANN_ID).expect("the invitation is accepted");
+    w.refresh("trip").await;
+    w.host_event();
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(w.account.active(&door).len(), 1, "nobody is thrown out while the account service does not say who it is");
+    let waiting = w.session("trip", &id);
+    assert_eq!(w.page(&waiting, "trip").await.0, 404, "and nothing is readable before the admission");
+    w.account.sent_down.store(false, Ordering::SeqCst);
+    w.listed("trip").await;
+    assert!(w.people_of("trip").await.contains(&id));
+    assert_eq!(w.page(&waiting, "trip").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_person_keeps_nothing_and_comes_back_only_with_a_new_invitation() {
+    let w = world_with_cards().await;
+    w.chat("other", "Other", json!([]), json!([])).await;
+    w.join("trip", BOB, "Bob", false).await;
+    w.invite_person("trip", ANN_ID, true).await;
+    let (door, id) = w.account.accept_card(ANN_ID).unwrap();
+    w.listed("trip").await;
+    let ann = w.session("trip", &id);
+    assert_eq!(w.page(&ann, "trip").await.0, 200);
+    w.guests(json!({ "channelId": "trip", "action": "remove", "memberId": id })).await.expect("removed");
+    for _ in 0..3 {
+        w.host_event();
+        let listed = w.listed("trip").await;
+        assert!(listed["invites"].as_array().unwrap().is_empty(), "an old answer is not shown again: {listed}");
+        tokio::time::sleep(SETTLE).await;
+    }
+    assert!(!w.people_of("trip").await.contains(&id));
+    assert!(matches!(w.page(&ann, "trip").await.0, 401 | 404));
+    assert!(matches!(w.page(&w.session("trip", &id), "trip").await.0, 401 | 404), "a new connection opens nothing");
+    assert!(!w.account.active(&door).contains(&ANN.to_string()), "the membership ended");
+    assert!(w.account.accept_card(ANN_ID).is_none(), "the old invitation is used");
+
+    w.invite_person("trip", ANN_ID, false).await;
+    w.say("trip", "t5", "after").await;
+    let (_, again) = w.account.accept_card(ANN_ID).unwrap();
+    assert_eq!(again, id, "the account service gives the same membership");
+    w.listed("trip").await;
+    w.host_event();
+    tokio::time::sleep(SETTLE).await;
+    assert!(w.people_of("trip").await.contains(&id), "the new invitation works");
+    assert_eq!(w.page(&w.session("trip", &id), "trip").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_declined_invitation_closes_the_empty_address_and_stays_in_the_list() {
+    let w = world_with_cards().await;
+    w.invite_person("trip", ANN_ID, false).await;
+    let door = w.door_id("trip");
+    w.account.decline_card(ANN_ID);
+    assert_eq!(states(&w.listed("trip").await), ["declined"]);
+    tokio::time::sleep(SETTLE * 2).await;
+    assert!(w.account.removed.lock().unwrap().contains(&door), "no address stays open for nobody");
+    let listed = w.listed("trip").await;
+    assert_eq!(states(&listed), ["declined"], "the answer stays in the list");
+    w.account.hosts.lock().unwrap().clear();
+    let cleared = w.invitations(json!({ "channelId": "trip", "action": "cancel", "inviteId": listed["invites"][0]["inviteId"] })).await.unwrap();
+    assert!(cleared["invites"].as_array().unwrap().is_empty(), "{cleared}");
+    assert!(w.listed("trip").await["invites"].as_array().unwrap().is_empty());
+    assert_eq!(states(&w.invite_person("trip", ANN_ID, false).await), ["sent"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancel_archive_and_delete_end_each_open_invitation() {
+    let w = world_with_cards().await;
+    let made = w.invite_person("trip", ANN_ID, false).await;
+    let left = w.invitations(json!({ "channelId": "trip", "action": "cancel", "inviteId": made["sentInviteId"] })).await.unwrap();
+    assert!(left["invites"].as_array().unwrap().is_empty());
+    assert!(w.account.accept_card(ANN_ID).is_none());
+    tokio::time::sleep(SETTLE).await;
+
+    w.invite_person("trip", ANN_ID, false).await;
+    w.local("agent:channels:command", json!({ "type": "archive", "operationId": "arch", "channelId": "trip", "archived": true })).await.expect("archived");
+    tokio::time::sleep(SETTLE * 2).await;
+    assert!(w.account.accept_card(ANN_ID).is_none(), "an archived chat has no open invitation");
+
+    w.chat("second", "Second", json!([]), json!([])).await;
+    w.invite_person("second", ANN_ID, false).await;
+    w.local("agent:channels:delete", json!("second")).await.expect("deleted");
+    tokio::time::sleep(SETTLE * 2).await;
+    assert!(w.account.accept_card(ANN_ID).is_none(), "a deleted chat has no open invitation");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_invitation_that_this_computer_does_not_know_is_taken_back() {
+    let w = world_with_cards().await;
+    w.join("trip", BOB, "Bob", false).await;
+    w.account.answer_lost.store(true, Ordering::SeqCst);
+    assert!(w.invitations(json!({ "channelId": "trip", "action": "invite", "userId": ANN_ID, "showEarlier": false })).await.is_err());
+    w.account.answer_lost.store(false, Ordering::SeqCst);
+    tokio::time::sleep(SETTLE).await;
+    w.listed("trip").await;
+    assert!(w.account.open_card(ANN_ID).is_none(), "no card stays for an invitation that was not saved");
+    assert_eq!(states(&w.invite_person("trip", ANN_ID, false).await), ["sent"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_account_of_this_computer_does_not_lose_the_invitations() {
+    let w = world_with_cards().await;
+    w.invite_person("trip", ANN_ID, false).await;
+    w.account.other_account.store(true, Ordering::SeqCst);
+    w.chats.apply_account(central_user(&json!({ "id": "acct-2", "email": "eve@example.test", "name": "Eve" }))).await;
+    assert!(w.listed("trip").await["invites"].as_array().unwrap().is_empty(), "the invitations of another account are not shown");
+    w.account.other_account.store(false, Ordering::SeqCst);
+    w.chats.apply_account(central_user(&json!({ "id": "acct-1", "email": OWNER_EMAIL, "name": "Ada" }))).await;
+    let (_, id) = w.account.accept_card(ANN_ID).unwrap();
+    w.listed("trip").await;
+    assert!(w.people_of("trip").await.contains(&id));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn who_may_invite_and_what_an_old_account_service_does() {
+    let w = world_with_cards().await;
+    let ask = json!({ "channelId": "trip", "action": "invite", "userId": ANN_ID, "showEarlier": false });
+    assert_eq!(w.member("brother", "POST", "/v1/channels/invitations", ask.clone()).await.0, 403);
+    assert_eq!(w.member("admin", "POST", "/v1/channels/invitations", ask.clone()).await.0, 404, "an admin outside the chat");
+    let made = w.member("owner", "POST", "/v1/channels/invitations", ask.clone()).await;
+    assert_eq!(made.0, 200, "{}", made.1);
+    let url = made.1["invites"][0]["inviteUrl"].as_str().unwrap().to_string();
+    assert!(url.starts_with("https://api.codebot.example/join#server=") && !url.contains('?'), "{url}");
+    let seen = w.member("brother", "POST", "/v1/channels/invitations", json!({ "channelId": "trip", "action": "list" })).await.1;
+    assert!(!seen.to_string().contains(ANN) && seen["invites"] == json!([]), "a member sees no invitation: {seen}");
+    let stored = std::fs::read_to_string(w.data.join("codebot-chat-guest-invites-v1.json")).unwrap();
+    assert!(!stored.contains("https://"), "{stored}");
+
+    let typed = w.invitations(json!({ "channelId": "trip", "action": "invite", "email": ANN, "showEarlier": false })).await.unwrap();
+    assert_eq!((typed["invites"].as_array().unwrap().len(), typed["invites"][0]["userId"].as_str()), (1, Some(ANN_ID)), "a typed email of a person in the list makes a card: {typed}");
+
+    w.account.knows("brother-account", "brother@example.test");
+    let cards = w.account.cards.lock().unwrap().len();
+    w.chat("second", "Second", json!([]), json!([])).await;
+    let added = w.invite_person("second", "brother-account", false).await;
+    assert_eq!(added["addedMemberId"], w.ids["brother"].as_str(), "a member of the team is added at once");
+    assert_eq!(w.account.cards.lock().unwrap().len(), cards, "and gets no invitation");
+    for (person, part) in [("nobody", "full email"), ("acct-1", "your own")] {
+        let error = w.invitations(json!({ "channelId": "trip", "action": "invite", "userId": person, "showEarlier": false })).await.unwrap_err();
+        assert!(error.contains(part), "{error}");
+    }
+
+    let ann = { let (_, id) = w.account.accept_card(ANN_ID).unwrap(); w.listed("trip").await; w.session("trip", &id) };
+    for action in ["list", "invite", "cancel"] {
+        assert_eq!(w.call(&ann, "POST", "/v1/channels/invitations", json!({ "channelId": "trip", "action": action, "userId": "x", "inviteId": "x", "showEarlier": true })).await.0, 404, "a guest has no invitations");
+    }
+    assert!(w.invitations(ask).await.unwrap_err().contains("already"));
+
+    w.account.cards_on.store(false, Ordering::SeqCst);
+    let old = w.invitations(json!({ "channelId": "trip", "action": "invite", "email": BOB, "showEarlier": true })).await.expect("the way by link");
+    assert_eq!((old["invites"][0]["delivery"].as_str(), old["invites"][0]["state"].as_str()), (Some("link"), Some("sent")));
+    assert!(old["invites"][0]["inviteUrl"].as_str().unwrap().contains("join?"), "{old}");
+    let token = w.account.invites.lock().unwrap().iter().find(|invite| invite["email"] == BOB).unwrap()["token"].as_str().unwrap().to_string();
+    let (_, bob) = w.account.accept(&token, BOB, "Bob").unwrap();
+    w.listed("trip").await;
+    assert!(w.people_of("trip").await.contains(&bob));
 }

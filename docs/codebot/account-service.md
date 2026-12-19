@@ -51,6 +51,8 @@ With no `OIDC_ISSUER_URL` and no `NEXTCLOUD_URL`, the service keeps its own acco
   `"deviceId"` (UUID v4), `"deviceName"` and `"platform"` (`ios`, `android` or `unknown`) gets a mobile session, the
   same kind as `/v1/auth/oidc/exchange` with a device: `/v1/mobile-auth/session` and the computer list accept it, and a
   new sign-in of the same device ends the old session. The browser extension signs in this way.
+- `admin directory-owner --email person@example.com` prints the account ID for `ACCOUNT_DIRECTORY_OWNER_ID` (see
+  "People and chat invitations"). It changes nothing.
 - `bun run test:account-own-login` checks the pages, both flows, the in-app routes and the admin command.
 
 ## With an identity provider (optional)
@@ -65,7 +67,8 @@ With no `OIDC_ISSUER_URL` and no `NEXTCLOUD_URL`, the service keeps its own acco
 
 There is no email-code sign-in, no company sign-in, no SCIM, no invitation by email, no billing and no
 hosted server. A request to one of these paths gets 404. Invitations are links that the owner copies from the
-app. A link made for an email works only for the account with that email. There is no plan limit: a host can have up to 1,000 members.
+app. A link made for an email works only for the account with that email. An invitation to a chat can also show in the
+app of the invited person (see "People and chat invitations"); the service still sends no email. There is no plan limit: a host can have up to 1,000 members.
 
 ## Parts and ports
 
@@ -144,6 +147,7 @@ You need [Bun](https://bun.sh) on the server and a checkout of the CodeBot relea
    | `ACCOUNT_LOGIN_FLOW_SECONDS` | Life of a pending sign-in (default 600) |
    | `ACCOUNT_REPLACE_SECRET_KEY` | `true` once, to accept a new secret key (see "Secret key") |
    | `ACCOUNT_MINIMUM_VERSION_*` | Optional minimum app versions |
+   | `ACCOUNT_DIRECTORY_OWNER_ID` | Optional account ID that sees all accounts (see "People and chat invitations"). Empty: nobody does |
    | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | Optional Apple push key for iPhones (see "Push to iPhones") |
    | `CODEBOT_LOG_LEVEL` | `debug`, `info`, `warn` or `error` |
 
@@ -292,6 +296,49 @@ The Bun router serves the kept routes of the upstream account API unchanged: the
 `/v1/auth/password/sign-up`). The phone and the desktop use the device flow when
 the app cannot open a browser.
 
+## People and chat invitations
+
+An invitation to a chat is a normal member invitation of the computer (`remote_invites`) with more data in
+`chat_invitations` (migration `migrations-codebot/0003_chat_invitations.sql`). The contract is
+`packages/contracts/src/chat-invitations.ts`; the code is in `src/bun/people` and `src/bun/invitations`.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v2/people` | The people that the caller may invite by account |
+| `GET /v2/chat-invitations/config` | The version, and if the service sends email (no sign-in) |
+| `POST /v2/remote/hosts/:hostId/chat-invitations` | Invite an account ID or an email (owner or admin of the computer) |
+| `GET /v2/chat-invitations/sent?chatKey=` | What the caller sent for a chat, one line for each person |
+| `GET /v2/chat-invitations`, `POST .../seen` | The open invitations of the caller |
+| `POST /v2/chat-invitations/:inviteId/accept`, `.../decline` | Answer, only for the invited account |
+| `POST /v2/chat-invitations/claim` | Connect the invitation of a link to the caller |
+| `GET`, `PUT`, `DELETE /v2/chat-invitations/blocks` | People who cannot invite the caller |
+| `PUT`, `DELETE /v2/me/push-device` | The push address of a phone (phone session only) |
+| `GET /join` | The web page of an invitation link. The secret is after `#` and does not reach the service |
+
+An invitation is cancelled with `DELETE /v2/remote/invites/:inviteId`. A change sends `account-servers-changed` to the
+accounts that may know about it.
+
+Rules that keep strangers out:
+
+- Strangers can create an account. A caller sees only people with whom the caller shares a computer.
+  `ACCOUNT_DIRECTORY_OWNER_ID` names one account that sees all accounts.
+- An invitation by email gives the same answer with and without an account. The inviter sees `sent` until the person
+  joins. "Seen" and "declined" do not show. The directory owner sees all states.
+- The service does not check email addresses yet, so no account has a confirmed email. An email that somebody typed makes
+  no card for an account with an unconfirmed email, at any age, also when the directory owner typed it. That person must
+  open the link. The same check runs at accept by ID, so an account gets in only with a confirmed email or the link
+  (`claimed_at`). The people list marks such an account `unconfirmed`. An invitation by account ID works.
+- Only the invited account can accept by ID. All other calls get the same 404. The check runs again in the write.
+- Limits: 30 invitations each day for an account, 50 open for a chat and for a computer. After a decline, the same inviter
+  waits 24 hours; after 3 declines for a chat it ends. A person and a phone get at most 6 pushes in 15 minutes, with no
+  name in the text.
+- An account gets at most 30 cards each day from typed emails, 10 of them from one inviter, and no more while 100 are
+  open. After that, only the link works. The inviter sees no difference. The directory owner has no such limit.
+- Ended invitations are deleted after 90 days.
+
+Way back: an older release runs on the new database. It writes one warning about the migration that it does not know.
+Links that were sent still work.
+
 ## Push to iPhones
 
 Notifications and Live Activities reach a phone with a closed app only through Apple's push service. The service sends
@@ -314,6 +361,7 @@ them when it has a push key of the Apple team that signs the phone app. Without 
 
 An app from Xcode uses the sandbox address, and an app from TestFlight or the App Store uses the production address.
 The phone names its address, and the same key works for both. The service does not log or store a push.
+For chat invitations it stores the push address of each signed-in phone (`account_push_devices`).
 
 ## Marketplace (Skills and Agents)
 
@@ -350,7 +398,9 @@ All tests start the real service and a mock provider. They write `.codebot-build
 | `bun run test:account-user-disabled` | Encrypted token at rest, timer, check before a request, disabled and removed users, Signal events, grace time, secret key |
 | `bun run test:account-remote-access` | Hosts, invitations, members with no plan limit, sessions, tickets, removed routes, isolation between users |
 | `bun run test:account-marketplace` | Catalog seed (start, command, repeat), lists, filters, search, details, downloads, install receipts, skill publishing (checks, owner rules, unpublish), agent publishing off, rate limit |
-| `bun run test:account-push` | The iPhone push relay with a mock of Apple's HTTP/2 service: headers, addresses, answers, missing and wrong keys |
+| `bun run test:account-push` | The iPhone push relay with a mock of Apple's HTTP/2 service: headers, addresses, answers, missing and wrong keys, and the push of an invitation |
+| `bun run test:account-chat-invitations` | People list, chat invitations, limits, blocks, attacks, and changes in the middle of an accept |
+| `bun run test:account-join-page` | The page `/join` in a headless Chrome: states, HTML in names, headers, light and dark, narrow and wide |
 | `bun run test:account-signal` | The real Signal service with the account service: tickets, TURN credentials, access ends when the user is disabled |
 | `bun run --cwd apps/auth-api test` | Migrations, including the CodeBot chain `migrations-codebot/` |
 

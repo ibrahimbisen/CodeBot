@@ -60,6 +60,7 @@ pub const GROUP: Group = Group {
         "agent:channels:typing", // group chats (plan 020)
         "agent:channels:invites",
         "agent:channels:guests",
+        "agent:channels:invitations",
         "agent:channels:server-guests",
         "agent:channels:guest-view",
         // analytics (RT-WIRE3-B)

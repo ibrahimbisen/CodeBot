@@ -2574,18 +2574,94 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   padding-top: 6px;
 }
 
+.sidebar-invitation-more {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 2px 8px 6px;
+  border-radius: var(--codebot-radius-md);
+  padding: 6px 12px;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+  text-align: start;
+}
+
+.sidebar-invitation-more:hover {
+  background: var(--codebot-hover);
+}
+
+.sidebar-invitation-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 6px 8px;
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-lg);
+  padding: 8px 8px 8px 12px;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+}
+
+.sidebar-invitation-notice-text {
+  min-width: 0;
+  flex: 1 1 calc(100% - 40px);
+  overflow-wrap: anywhere;
+}
+
+.sidebar-invitation-notice-close {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  margin-inline-start: auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--codebot-radius-md);
+  color: var(--codebot-text-muted);
+}
+
+.sidebar-invitation-notice-close:hover {
+  background: var(--codebot-hover);
+}
+
+.sidebar-invitation-compact {
+  display: flex;
+  width: 100%;
+  margin: 6px 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--codebot-radius-lg);
+  padding: 4px 0;
+}
+
+.sidebar-invitation-compact .sidebar-invitation-logo {
+  width: 42px;
+  height: 42px;
+  border: 1.5px dashed color-mix(in srgb, var(--codebot-text-primary) 55%, transparent);
+  border-radius: var(--codebot-radius-pill);
+  padding: 3px;
+  box-sizing: content-box;
+}
+
+.sidebar-invitation-compact:hover {
+  background: var(--codebot-hover);
+}
+
 .sidebar-guest-chat-title {
-  gap: 4px;
+  height: 20px;
+  flex-wrap: wrap;
+  gap: 0 4px;
 }
 
 .sidebar-guest-chat-title strong {
-  flex: 0 1 auto;
+  max-width: 100%;
+  flex: 0 0 auto;
   min-width: 3ch;
 }
 
 .sidebar-guest-chat-host {
   min-width: 0;
-  flex: 0 1 auto;
+  max-width: max-content;
+  flex: 1 1 4ch;
   overflow: hidden;
   color: var(--codebot-text-muted);
   font-size: var(--codebot-text-sm);

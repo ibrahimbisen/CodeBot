@@ -546,6 +546,7 @@
   line-height: var(--codebot-leading-sm);
 }
 .group-people-dialog .group-people-body {
+  padding-top: 2px;
   padding-bottom: var(--codebot-space-3);
 }
 .group-people-dialog .group-people-alert {
@@ -586,22 +587,17 @@
 }
 .group-earlier {
   display: flex;
-  align-items: flex-start;
-  gap: var(--codebot-space-3);
-  margin: var(--codebot-space-3) var(--channel-dialog-inset) 0;
-  padding: var(--codebot-space-3);
-  border: 1px solid var(--codebot-border);
-  border-radius: var(--codebot-radius-md);
+  align-items: center;
+  gap: var(--codebot-space-2);
+  min-width: 0;
+  margin: 0;
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
   cursor: pointer;
 }
-.group-earlier > span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.group-earlier strong {
-  font-weight: var(--codebot-weight-medium);
+.group-chat-dialog .ui-checkbox-input:not(:checked) + .ui-checkbox-visual {
+  border-color: var(--codebot-text-muted);
 }
 .group-people-body .group-people-picker .channel-member-search {
   height: var(--codebot-control-lg);
@@ -613,10 +609,8 @@
 .group-people-body .channel-member-search input::-webkit-search-cancel-button {
   display: none;
 }
-.group-person-note {
-  flex-shrink: 0;
-  color: var(--codebot-text-muted);
-  font-size: var(--codebot-text-sm);
+.group-chat-dialog .channel-member-search input {
+  padding-inline: 0;
 }
 .group-chat-dialog .person-publish-notice.ui-alert {
   grid-template-columns: minmax(0, 1fr);
@@ -668,30 +662,102 @@
 .group-people-dialog .channel-picker > .group-chat-hint {
   padding-top: var(--codebot-space-1);
 }
-.group-invites .group-person-row {
-  flex-wrap: wrap;
-}
-.group-invites .group-person-row .ui-item-content {
-  flex: 1 1 8rem;
-  min-width: 0;
-}
-.group-invites .group-person-row .ui-item-actions {
-  flex-basis: 100%;
-  justify-content: flex-start;
-  padding-inline-start: calc(var(--codebot-space-6) + var(--codebot-space-3));
-}
-.group-invites .group-person-row .group-person-confirm {
-  flex-wrap: wrap;
-  align-items: center;
-  width: 100%;
-}
-.group-invites .group-person-row .group-person-remove {
-  margin-inline-start: auto;
-}
 .group-people-dialog .channel-picker-entry {
   display: block;
   min-width: 0;
 }
 .group-chat-body .channel-picker > .group-section-note {
   padding-inline: 0;
+}
+
+.group-people-dialog .channel-editor-footer,
+.group-chat-dialog .channel-editor-footer {
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--codebot-space-3);
+}
+.group-people-picker .invite-list {
+  padding-bottom: var(--codebot-space-2);
+}
+.invite-group {
+  margin: 0;
+  padding: var(--codebot-space-4) var(--channel-dialog-inset) var(--codebot-space-1);
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  font-weight: var(--codebot-weight-medium);
+  line-height: var(--codebot-leading-sm);
+}
+.invite-run:first-child .invite-group {
+  padding-top: var(--codebot-space-1);
+}
+.group-invites .ui-item-description {
+  white-space: normal;
+}
+.invite-row {
+  padding: var(--codebot-space-2) var(--channel-dialog-inset);
+  min-width: 0;
+}
+.invite-row .channel-member:is(.ui-item) {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+}
+.invite-row .ui-item-content {
+  min-width: 0;
+}
+.invite-row .ui-item-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--codebot-weight-regular);
+}
+.invite-row .ui-item-description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre-line;
+}
+.invite-row[data-failed] .ui-item-description {
+  color: var(--codebot-danger-text);
+}
+.invite-row-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--codebot-space-1);
+}
+.invite-row-done {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--codebot-space-1);
+  padding-inline: var(--codebot-space-2);
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+}
+.invite-row-done svg {
+  width: var(--codebot-space-4);
+  height: var(--codebot-space-4);
+}
+@media (hover: hover) and (pointer: fine) {
+  .invite-row:hover {
+    background: var(--codebot-bg-control-hover);
+  }
+}
+.group-invites .group-person-row .ui-item-content {
+  min-width: 0;
+}
+.group-invites .group-person-row .ui-item-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.group-invites .group-person-confirm {
+  align-items: center;
+}
+.invite-ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }

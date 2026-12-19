@@ -25,6 +25,15 @@ export interface ApnsConfig {
 
 export type ApnsRelayResult = "sent" | "gone" | "rejected" | "unavailable";
 
+export interface InvitationPush {
+  token: string;
+  environment: "production" | "development";
+  inviteId: string;
+  title: string;
+  body: string;
+}
+
+const INVITATION_KIND = "chat-invitation";
 const ACTIVITY_NAME = "AgentActivity";
 const NOTIFICATION_TITLE = "CodeBot";
 const ACTIVITY_ALERT = { title: NOTIFICATION_TITLE, body: NOTIFICATION_TITLE };
@@ -80,6 +89,23 @@ export class ApnsRelaySender {
         "apns-expiration": String(push.timestamp + NOTIFICATION_LIFETIME_SECONDS),
       },
       notificationPayload(push),
+    );
+  }).bind(this);
+
+  readonly sendInvitation = Effect.fn("ApnsRelaySender.sendInvitation")(function* (
+    this: ApnsRelaySender,
+    push: InvitationPush,
+  ): Effect.fn.Return<ApnsRelayResult, ApnsProviderError> {
+    const data = { kind: INVITATION_KIND, inviteId: push.inviteId };
+    return yield* this.#deliver(
+      push,
+      {
+        "apns-push-type": "alert",
+        "apns-topic": this.#config.topic,
+        "apns-priority": "10",
+        "apns-expiration": String(Math.floor(this.#now() / 1_000) + NOTIFICATION_LIFETIME_SECONDS),
+      },
+      { aps: { alert: { title: push.title, body: push.body } }, data, body: data },
     );
   }).bind(this);
 

@@ -19,6 +19,7 @@ import type { ServerActionCallbacks } from "../servers/ServerActionItems";
 import type { ServerMenuProps } from "../servers/ServerMenu";
 import type { SidebarGuestChat } from "./SidebarGuestChat";
 import type { SidebarInvitation } from "./SidebarInvitationCard";
+import type { SidebarInvitationMore, SidebarInvitationNotice } from "./SidebarInvitationExtras";
 import type { SidebarPinnedItem } from "./sidebar-pins";
 
 export const SIDEBAR_HIDDEN_GROUP_OPEN_ID = "hidden-agents:open";
@@ -72,6 +73,10 @@ export interface SidebarProps {
   invitations?: readonly SidebarInvitation[] | undefined;
   onAcceptInvitation?: ((inviteId: string) => void) | undefined;
   onDeclineInvitation?: ((inviteId: string) => void) | undefined;
+  invitationMore?: SidebarInvitationMore | undefined;
+  invitationNotice?: SidebarInvitationNotice | undefined;
+  onBlockInvitationSender?: (() => void) | undefined;
+  onDismissInvitationNotice?: (() => void) | undefined;
   guestChats?: ReadonlyMap<string, SidebarGuestChat> | undefined;
   topChatIds?: ReadonlySet<string> | undefined;
   guestChatActions?: Pick<ServerActionCallbacks, "onSetMuted" | "onLeave"> | undefined;

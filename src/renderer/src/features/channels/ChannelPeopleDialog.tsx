@@ -8,7 +8,6 @@ import {
   Dialog,
   IconButton,
   SwitchField,
-  UserPlus,
   UsersRound,
   X,
 } from "@codebot/ui";
@@ -16,24 +15,28 @@ import { ChannelMemberRow } from "@codebot/ui/features/channels/ChannelMemberRow
 import { type GroupPerson, GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
 import { createMemo, createStore, For, Show } from "solid-js";
+import { useAuth } from "../account/account-context";
+import { type InviteRow, mergeInvitablePeople } from "../people/invitable-people";
 import { useKnownPeople } from "../people/use-known-people";
+import { usePeopleDirectory } from "../people/use-people-directory";
 import { usePresence } from "../team/team-context";
 import { useServerPeople } from "./ChannelCreateDialog";
 import { ChannelInviteRows } from "./ChannelInviteRows";
+import { isOpenInvite } from "./channel-invites";
 import { useChannels } from "./channels-context";
-import { GroupPeoplePicker } from "./GroupPeoplePicker";
-import { peopleAfterAdd, peopleAfterRemove, sinceMessageTime } from "./group-chat";
+import { GroupPeoplePicker, type RowState } from "./GroupPeoplePicker";
+import { peopleAfterAdd, peopleAfterRemove } from "./group-chat";
 import type { GroupChatView } from "./group-chat-view";
 
 interface PeopleDialogState {
   mode: "list" | "add";
-  picked: string[];
-  emails: string[];
   earlier: boolean;
   confirming: string | null;
   askingAgents: boolean;
   pending: boolean;
   error: string | null;
+  rows: Record<string, { phase: "sending" | "added" | null; error: string | null }>;
+  announcement: string;
 }
 
 export function ChannelPeopleDialog(props: {
@@ -42,8 +45,9 @@ export function ChannelPeopleDialog(props: {
   onClose: () => void;
   startInAdd?: boolean;
 }) {
+  let content: HTMLElement | undefined;
   const channels = useChannels();
-  const { t, format } = useText();
+  const { t } = useText();
   const serverPeople = useServerPeople();
   const { teamPresence } = usePresence();
   const access = () => channels.invites.access(props.channelId);
@@ -52,13 +56,13 @@ export function ChannelPeopleDialog(props: {
     channels.invites.guests(props.channelId).some((guest) => guest.memberId === memberId);
   const [state, setState] = createStore<PeopleDialogState>({
     mode: props.startInAdd ? "add" : "list",
-    picked: [],
-    emails: [],
     earlier: false,
     confirming: null,
     askingAgents: false,
     pending: false,
     error: null,
+    rows: {},
+    announcement: "",
   });
   const page = () => (channels.state.page?.channel.id === props.channelId ? channels.state.page : null);
   const members = () => page()?.channel.people ?? [];
@@ -67,34 +71,124 @@ export function ChannelPeopleDialog(props: {
     const inChat = new Set(members().map((person) => person.memberId));
     return serverPeople().filter((person) => !inChat.has(person.memberId));
   });
-  const known = useKnownPeople(() => state.mode === "add" && canInvite());
-  const emailsInChat = createMemo(() => {
+  const known = useKnownPeople(() => canInvite());
+  const { directory } = usePeopleDirectory(() => canInvite());
+  const { centralAuth } = useAuth();
+  const takenEmails = createMemo(() => {
     const inChat = new Set(members().map((person) => person.memberId));
-    return new Set(
-      teamPresence().members.flatMap((member) =>
+    return new Set([
+      ...teamPresence().members.flatMap((member) =>
         inChat.has(member.id) && member.email ? [member.email.toLowerCase()] : [],
       ),
-    );
+      ...channels.invites.guests(props.channelId).flatMap((guest) => (guest.email ? [guest.email.toLowerCase()] : [])),
+    ]);
   });
-  const toggle = (key: "picked" | "emails", id: string, checked: boolean) =>
-    setState((draft) => {
-      const others = draft[key].filter((item) => item !== id);
-      draft[key] = checked ? [...others, id] : others;
+  const invitable = createMemo(() => {
+    const auth = centralAuth();
+    return mergeInvitablePeople({
+      directory: directory().people,
+      known: known(),
+      earlier: channels.invites
+        .list(props.channelId)
+        .filter(isOpenInvite)
+        .map((entry) => ({ email: entry.email, name: entry.name, avatarUrl: null })),
+      ownEmail: auth.status === "signed_in" ? auth.user.email : null,
+      taken: takenEmails(),
     });
+  });
+  const entryOf = (row: InviteRow) =>
+    channels.invites
+      .list(props.channelId)
+      .find(
+        (entry) =>
+          isOpenInvite(entry) &&
+          ((row.userId !== null && entry.userId === row.userId) || (row.email !== null && entry.email === row.email)),
+      );
+  const rowState = (row: InviteRow): RowState => {
+    const local = state.rows[row.key];
+    if (local?.phase === "sending") return { phase: "sending", link: null, error: null, note: null };
+    if (local?.phase === "added") return { phase: "added", link: null, error: null, note: null };
+    const entry = entryOf(row);
+    if (!entry) return { phase: "idle", link: null, error: local?.error ?? null, note: null };
+    const wantsLink = entry.delivery === "link" || channels.invites.mode(props.channelId) === "old";
+    return {
+      phase: "invited",
+      link: wantsLink ? channels.invites.link(entry.inviteId) : null,
+      error: null,
+      note:
+        row.userId !== null
+          ? null
+          : wantsLink
+            ? t("chat-invitations.people.sendLink")
+            : entry.delivery === "email"
+              ? t("chat-invitations.add.newEmail.email")
+              : null,
+    };
+  };
+  const setRow = (key: string, row: PeopleDialogState["rows"][string] | null) =>
+    setState((draft) => {
+      if (row) draft.rows[key] = row;
+      else delete draft.rows[key];
+    });
+  const announce = (text: string) =>
+    setState((draft) => {
+      draft.announcement = text;
+    });
+  let addQueue: Promise<unknown> = Promise.resolve();
+  async function addMember(row: InviteRow): Promise<void> {
+    const memberId = row.memberId;
+    if (!memberId) return;
+    const result = await channels.setPeople(props.channelId, peopleAfterAdd(members(), [memberId], state.earlier));
+    if (result.ok) {
+      setRow(row.key, { phase: "added", error: null });
+      announce(t("chat-invitations.add.addedName", { name: row.name }));
+    } else setRow(row.key, { phase: null, error: result.message });
+  }
+  async function inviteRow(row: InviteRow): Promise<void> {
+    const current = state.rows[row.key];
+    if (current?.phase === "sending" || current?.phase === "added" || entryOf(row)) return;
+    setRow(row.key, { phase: "sending", error: null });
+    if (row.kind === "member") {
+      addQueue = addQueue.then(() => addMember(row));
+      await addQueue;
+      return;
+    }
+    const email = row.email;
+    if (!email) return;
+    const result = await channels.invites.invite(
+      props.channelId,
+      { userId: row.userId, email, name: row.name },
+      state.earlier,
+    );
+    if (!result.ok) {
+      setRow(row.key, { phase: null, error: result.message });
+      return;
+    }
+    if (result.addedMemberId) {
+      setRow(row.key, { phase: "added", error: null });
+      announce(t("chat-invitations.add.addedName", { name: row.name }));
+      void channels.refresh(undefined, true);
+      return;
+    }
+    setRow(row.key, null);
+    announce(t("chat-invitations.add.invitedName", { name: row.name }));
+  }
+  async function undoRow(row: InviteRow): Promise<void> {
+    const entry = entryOf(row);
+    if (!entry) return;
+    setRow(row.key, { phase: "sending", error: null });
+    const result = await channels.invites.cancel(props.channelId, entry.inviteId);
+    if (result.ok) {
+      setRow(row.key, null);
+      announce(t("chat-invitations.add.undoneName", { name: row.name }));
+    } else setRow(row.key, { phase: null, error: result.message });
+  }
   const agentRows = () => {
     const agents = channels.agents();
     return (page()?.channel.members ?? []).map((member) => ({
       id: member.agentId,
       agent: agents.find((candidate) => candidate.id === member.agentId),
     }));
-  };
-  const reads = (since: "start" | number | undefined): string => {
-    const at = sinceMessageTime(since, page()?.messages ?? []);
-    if (since === undefined || since === "start") return t("channel.group.readsAll");
-    if (!at) return t("channel.group.readsLater");
-    return t("channel.group.joinedAt", {
-      time: format.date(new Date(at), { dateStyle: "medium", timeStyle: "short" }),
-    });
   };
   async function save(next: ReturnType<typeof peopleAfterAdd>, done: () => void) {
     setState((draft) => {
@@ -107,30 +201,6 @@ export function ChannelPeopleDialog(props: {
       if (!result.ok) draft.error = result.message;
     });
     if (result.ok) done();
-  }
-  async function add(): Promise<void> {
-    const emails = [...state.emails];
-    if (state.picked.length > 0) {
-      let saved = false;
-      await save(peopleAfterAdd(members(), state.picked, state.earlier), () => {
-        saved = true;
-      });
-      if (!saved) return;
-    }
-    setState((draft) => {
-      draft.pending = true;
-      draft.picked = [];
-    });
-    const failed = await channels.invites.add(props.channelId, emails, state.earlier);
-    setState((draft) => {
-      Object.assign(draft, {
-        mode: failed.length > 0 && failed.length === emails.length ? "add" : "list",
-        pending: false,
-        emails: failed.map((entry) => entry.email),
-        error: failed.length > 0 ? failed.map((entry) => `${entry.email}: ${entry.message}`).join(" ") : null,
-      });
-      if (failed.length === 0) draft.earlier = false;
-    });
   }
   async function removeGuest(memberId: string): Promise<void> {
     setState((draft) => {
@@ -173,10 +243,21 @@ export function ChannelPeopleDialog(props: {
     >
       <Dialog.Portal>
         <Dialog.Overlay class="channel-dialog-backdrop">
-          <Dialog.Content class="channel-create-dialog group-chat-dialog group-people-dialog">
+          <Dialog.Content
+            ref={(element: HTMLElement) => {
+              content = element;
+            }}
+            class="channel-create-dialog group-chat-dialog group-people-dialog"
+            onOpenAutoFocus={(event: Event) => {
+              const field = content?.querySelector<HTMLElement>("input[type=search]");
+              if (!field) return;
+              event.preventDefault();
+              field.focus({ preventScroll: true });
+            }}
+          >
             <header class="channel-dialog-header">
               <Dialog.Title>
-                {state.mode === "add" ? t("channel.group.add.title") : t("channel.group.membersLabel")}
+                {state.mode === "add" ? t("chat-invitations.add.title") : t("chat-invitations.people.title")}
               </Dialog.Title>
               <IconButton label={t("channel.group.close")} variant="ghost" onClick={props.onClose}>
                 <X />
@@ -195,21 +276,23 @@ export function ChannelPeopleDialog(props: {
                 fallback={
                   <div class="channel-picker">
                     <GroupPeoplePicker
-                      people={candidates()}
-                      selected={state.picked}
+                      members={candidates()}
+                      selected={[]}
                       idPrefix="group-add"
                       focusSearch
-                      onToggle={(id, checked) => toggle("picked", id, checked)}
-                      emails={
-                        canInvite()
-                          ? {
-                              known: known(),
-                              picked: state.emails,
-                              taken: emailsInChat(),
-                              onToggle: (email, checked) => toggle("emails", email, checked),
-                            }
-                          : undefined
-                      }
+                      onToggle={() => undefined}
+                      people={canInvite() ? invitable() : undefined}
+                      taken={takenEmails()}
+                      invite={{
+                        chatName: () => page()?.channel.name ?? t("channel.group.invite.thisChat"),
+                        stateOf: rowState,
+                        onInvite: (row) => void inviteRow(row),
+                        onUndo: (row) => void undoRow(row),
+                        onCopyError: () =>
+                          setState((draft) => {
+                            draft.error = t("server.settings.copyFailed");
+                          }),
+                      }}
                       empty={
                         <div class="channel-picker-empty group-no-people">
                           <UsersRound aria-hidden="true" />
@@ -221,33 +304,14 @@ export function ChannelPeopleDialog(props: {
                         </div>
                       }
                     />
-                    <Show when={canInvite() && state.emails.length > 0}>
-                      <p class="group-chat-hint group-section-note">{t("channel.group.guest.onlyThisChat")}</p>
-                    </Show>
-                    <Show when={members().length === 0 && (candidates().length > 0 || canInvite())}>
-                      <p class="group-chat-hint group-section-note">{t("channel.group.add.convertNote")}</p>
-                    </Show>
-                    <Show when={candidates().length > 0 || canInvite()}>
-                      <label class="group-earlier" for="group-earlier-tick">
-                        <Checkbox
-                          id="group-earlier-tick"
-                          checked={state.earlier}
-                          onChange={(event) =>
-                            setState((draft) => {
-                              draft.earlier = event.currentTarget.checked;
-                            })
-                          }
-                        />
-                        <span>
-                          <strong>{t("channel.group.showEarlier")}</strong>
-                          <span class="group-chat-hint">{t("channel.group.showEarlierHint")}</span>
-                        </span>
-                      </label>
-                    </Show>
+                    <p class="sr-only" role="status" aria-live="polite">
+                      {state.announcement}
+                    </p>
                   </div>
                 }
               >
-                <section class="channel-picker" aria-label={t("channel.group.people")}>
+                <section class="channel-picker" aria-label={t("chat-invitations.people.inChat")}>
+                  <h3 class="group-section-title">{t("chat-invitations.people.inChat")}</h3>
                   <div class="group-people-list">
                     <For each={members()}>
                       {(person) => {
@@ -261,12 +325,9 @@ export function ChannelPeopleDialog(props: {
                           <div class="group-person-entry">
                             <GroupPersonRow
                               person={profile()}
-                              description={
-                                isGuest(person.memberId) ? t("channel.group.guest.sees") : reads(person.since)
-                              }
                               badge={
                                 <Show when={isGuest(person.memberId)}>
-                                  <Badge variant="secondary">{t("channel.group.guest.badge")}</Badge>
+                                  <Badge variant="secondary">{t("chat-invitations.people.badge")}</Badge>
                                 </Show>
                               }
                               actions={
@@ -296,7 +357,7 @@ export function ChannelPeopleDialog(props: {
                                         disabled={state.pending}
                                         aria-label={
                                           isGuest(person.memberId)
-                                            ? t("channel.group.guest.removeAsk", { name: profile().name })
+                                            ? t("chat-invitations.people.remove", { name: profile().name })
                                             : t("channel.group.remove.ask", { name: profile().name })
                                         }
                                         onClick={() => void remove(person.memberId)}
@@ -345,7 +406,16 @@ export function ChannelPeopleDialog(props: {
                       </For>
                     </div>
                   </Show>
-                  <Show when={agentRows().length > 0 && canManage() && access().canSetAgents}>
+                  <Show
+                    when={
+                      agentRows().length > 0 &&
+                      canManage() &&
+                      access().canSetAgents &&
+                      (channels.invites.guests(props.channelId).length > 0 ||
+                        channels.invites.list(props.channelId).length > 0 ||
+                        access().mayAskAgents)
+                    }
+                  >
                     <SwitchField
                       class="group-guest-agents"
                       size="default"
@@ -360,12 +430,8 @@ export function ChannelPeopleDialog(props: {
                         }
                         void setAgents(false);
                       }}
-                      label={t("channel.group.guest.agents.label")}
-                      description={t("channel.group.guest.agents.hint")}
+                      label={t("chat-invitations.people.askAgents")}
                     />
-                  </Show>
-                  <Show when={agentRows().length > 0 && access().mayAskAgents && !access().canSetAgents}>
-                    <p class="group-chat-hint group-section-note">{t("channel.group.guest.agents.readOnly")}</p>
                   </Show>
                 </section>
                 <ConfirmDialog
@@ -381,7 +447,6 @@ export function ChannelPeopleDialog(props: {
                   }
                   onConfirm={() => setAgents(true)}
                 />
-                <p class="group-chat-hint group-section-note">{t("channel.group.computerNote")}</p>
               </Show>
             </div>
             <footer class="channel-editor-footer">
@@ -393,7 +458,6 @@ export function ChannelPeopleDialog(props: {
                     <Show when={canManage()}>
                       <Button
                         type="button"
-                        variant="secondary"
                         onClick={() =>
                           setState((draft) => {
                             draft.mode = "add";
@@ -401,36 +465,26 @@ export function ChannelPeopleDialog(props: {
                           })
                         }
                       >
-                        <UserPlus aria-hidden="true" />
-                        {t("channel.group.peopleAdd")}
+                        {t("chat-invitations.add.title")}
                       </Button>
                     </Show>
                   </>
                 }
               >
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => {
-                    if (members().length === 0) {
-                      props.onClose();
-                      return;
+                <label class="group-earlier" for="group-earlier-tick">
+                  <Checkbox
+                    id="group-earlier-tick"
+                    checked={state.earlier}
+                    onChange={(event) =>
+                      setState((draft) => {
+                        draft.earlier = event.currentTarget.checked;
+                      })
                     }
-                    setState((draft) => {
-                      Object.assign(draft, { mode: "list", picked: [], emails: [], earlier: false, error: null });
-                    });
-                  }}
-                >
-                  {t("channel.group.add.back")}
-                </Button>
-                <span />
-                <Button
-                  type="button"
-                  loading={state.pending}
-                  disabled={state.pending || state.picked.length + state.emails.length === 0}
-                  onClick={() => void add()}
-                >
-                  {t("channel.group.add.submit")}
+                  />
+                  <span>{t("chat-invitations.add.earlier")}</span>
+                </label>
+                <Button type="button" onClick={props.onClose}>
+                  {t("chat-invitations.add.done")}
                 </Button>
               </Show>
             </footer>

@@ -17,6 +17,7 @@ import {
   Upload,
   UserAvatar,
 } from "@codebot/ui";
+import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { useText } from "../../text";
 import { AccountServiceCard, type AccountServiceModel } from "./AccountServiceCard";
@@ -42,6 +43,7 @@ interface SettingsProfileTabProps {
   onSignOut?: (() => Promise<void>) | undefined;
   activity?: ProfileActivityState | undefined;
   service?: AccountServiceModel | undefined;
+  blockedPeople?: JSX.Element | undefined;
 }
 
 const SESSION_TIME_FORMAT: Intl.DateTimeFormatOptions = {
@@ -251,6 +253,7 @@ export function SettingsProfileTab(props: SettingsProfileTabProps) {
             />
           </SettingsSection>
         </Show>
+        {props.blockedPeople}
       </Show>
     </>
   );

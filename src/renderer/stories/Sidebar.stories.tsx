@@ -12,9 +12,12 @@ import {
   type SidebarAgentState,
   type SidebarAgentThreads,
 } from "@codebot/ui/features/sidebar/sidebar-types";
+import type { JSX } from "@solidjs/web";
 import { createSignal, For, untrack } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { toSidebarInvitations } from "../src/features/invitations/InvitationCards";
+import { createInvitationsStore } from "../src/features/invitations/invitations-store";
 import { defaultSidebarLayout } from "../src/features/sidebar/sidebar-sections";
 import { applySidebarLayoutAction } from "../src/preview/mock-sidebar-layout";
 import { requireFixture, STORY_AGENTS, STORY_DIRECT_THREADS, STORY_PRESENCE, STORY_SERVERS } from "./fixtures";
@@ -1070,6 +1073,8 @@ const storyGuests: StoryGuest[] = [
     name: "Quarterly budget review with the whole finance group",
     host: "Mehmet Yildirim-Schneider",
   },
+  { id: "guest-weekend", name: "Weekend trip", host: "Alice Chen" },
+  { id: "guest-launch", name: "Product launch review", host: "Alexandra Montgomery-Whitfield" },
   { id: "guest-garage", name: "Garage Band", host: "Aylin", patch: { notificationsMuted: true } },
   { id: "guest-book", name: "Book Club", host: "Deniz", patch: { state: "offline" } },
 ];
@@ -1112,7 +1117,7 @@ const guestFolderArgs = {
   ...folderWorkArgs,
   guestChats,
   channels: guestChannels,
-  topChatIds: new Set(["guest-sprint"]),
+  topChatIds: new Set(["guest-sprint", "guest-weekend", "guest-launch"]),
   onSelectChannel: fn(),
   layout: {
     ...folderLayout,
@@ -1121,6 +1126,8 @@ const guestFolderArgs = {
       "guest-lisbon": folderIds.internal,
       "guest-long": folderIds.clients,
       "guest-garage": folderIds.clients,
+      "guest-weekend": folderIds.internal,
+      "guest-launch": folderIds.internal,
       "guest-book": folderIds.internal,
     },
   },
@@ -1164,4 +1171,236 @@ export const InvitationCardBusy: Story = {
     ],
   },
   decorators: [(Story) => <div style={{ width: "300px", height: "100vh" }}>{Story()}</div>],
+};
+
+const invitationNames = [
+  ["Design Review", "Mehmet"],
+  ["Pitch Deck Crew", "Aylin Demir"],
+  ["Weekend trip", "Alice Chen"],
+  ["Lisbon Trip 2027", "Deniz"],
+  ["Book Club", "Kaan"],
+];
+
+function invitationList(count: number): SidebarInvitation[] {
+  return invitationNames.slice(0, count).map(([chatName, hostName], index) => ({
+    inviteId: `invite-${index}`,
+    chatName: chatName ?? "",
+    hostName: hostName ?? "",
+    hostAvatarUrl: null,
+    pending: null,
+    error: null,
+  }));
+}
+
+const invitationWidth = [
+  (Story: () => JSX.Element) => <div style={{ width: "300px", height: "100vh" }}>{Story()}</div>,
+];
+const invitationHandlers = { onAcceptInvitation: fn(), onDeclineInvitation: fn(), onBlockInvitationSender: fn() };
+
+export const InvitationsTwo: Story = {
+  args: { ...guestFolderArgs, invitations: invitationList(2), ...invitationHandlers },
+  decorators: invitationWidth,
+};
+
+export const InvitationsFive: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitations: invitationList(2),
+    invitationMore: { count: 3, expanded: false, onToggle: fn() },
+    ...invitationHandlers,
+  },
+  decorators: invitationWidth,
+};
+
+export const InvitationsFiveOpen: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitations: invitationList(5),
+    invitationMore: { count: 3, expanded: true, onToggle: fn() },
+    ...invitationHandlers,
+  },
+  decorators: invitationWidth,
+};
+
+export const InvitationsThree: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitations: invitationList(2),
+    invitationMore: { count: 1, expanded: false, onToggle: fn() },
+    ...invitationHandlers,
+  },
+  decorators: invitationWidth,
+};
+
+export const InvitationLongNames: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitations: [
+      {
+        ...invitation,
+        chatName: "Quarterly budget review with the whole finance group and the auditors",
+        hostName: "Alexandra Montgomery-Whitfield the Third",
+      },
+      { ...invitation, inviteId: "invite-rtl", chatName: "مراجعة التصميم", hostName: "ليلى" },
+    ],
+    ...invitationHandlers,
+  },
+  decorators: invitationWidth,
+};
+
+export const InvitationNoName: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitations: [{ ...invitation, hostName: "Somebody" }],
+    ...invitationHandlers,
+  },
+  decorators: invitationWidth,
+};
+
+export const InvitationDeclined: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitations: invitationList(1),
+    invitationNotice: { kind: "declined", name: "Ada", pending: false, error: null },
+    ...invitationHandlers,
+  },
+  decorators: invitationWidth,
+};
+
+export const InvitationBlockFailed: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitationNotice: { kind: "declined", name: "Ada", pending: false, error: "Ada could not be blocked. Try again." },
+    ...invitationHandlers,
+  },
+  decorators: invitationWidth,
+};
+
+export const InvitationBlocked: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitationNotice: { kind: "blocked", name: "Ada", pending: false, error: null },
+    ...invitationHandlers,
+  },
+  decorators: invitationWidth,
+};
+
+export const InvitationTakenBack: Story = {
+  args: {
+    ...guestFolderArgs,
+    invitations: invitationList(1),
+    invitationNotice: { kind: "takenBack", name: "Ada", pending: false, error: null },
+    ...invitationHandlers,
+  },
+  decorators: invitationWidth,
+};
+
+export const InvitationCardNarrow: Story = {
+  args: {
+    ...guestFolderArgs,
+    compact: true,
+    invitations: invitationList(2),
+    invitationMore: { count: 3, expanded: false, onToggle: fn() },
+    ...invitationHandlers,
+  },
+  decorators: [(Story) => <div style={{ width: "72px", height: "100vh" }}>{Story()}</div>],
+};
+
+export const InvitedChatsLongHost: Story = {
+  args: { ...guestFolderArgs, activeAgentId: "", activeChannelId: "guest-weekend" },
+  decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
+};
+
+export const InvitedChatsLongHostNarrow: Story = {
+  args: { ...guestFolderArgs, activeAgentId: "", activeChannelId: "guest-weekend" },
+  decorators: [(Story) => <div style={{ width: "210px", height: "100vh" }}>{Story()}</div>],
+};
+
+function incoming(index: number) {
+  const [chatName, name] = invitationNames[index] ?? ["", ""];
+  return {
+    inviteId: `invite-${index}`,
+    hostId: `host-${index}`,
+    chatName: chatName ?? "",
+    from: { userId: `user-${index}`, name: index === 3 ? null : (name ?? null), avatarUrl: null },
+    createdAt: 1_000 - index,
+    expiresAt: 10_000_000,
+  };
+}
+
+function ConnectedInvitations(props: { base: Parameters<typeof Sidebar>[0]; acceptMs: number; failAccept: boolean }) {
+  let list = [0, 1, 2, 3, 4].map(incoming);
+  const store = createInvitationsStore({
+    port: {
+      list: async () => ({ supported: true, invitations: list }),
+      seen: async () => undefined,
+      accept: async ({ inviteId }) => {
+        await new Promise((resolve) => setTimeout(resolve, props.acceptMs));
+        if (props.failAccept) throw new Error("network");
+        list = list.filter((item) => item.inviteId !== inviteId);
+        return { serverId: `server-${inviteId}` };
+      },
+      decline: async ({ inviteId }) => {
+        list = list.filter((item) => item.inviteId !== inviteId);
+      },
+    },
+    openChat: fn(),
+    errorText: (_error, kind) => (kind === "accept" ? "The invitation could not be accepted. Try again." : "Failed."),
+  });
+  const [snapshot, setSnapshot] = createSignal(store.snapshot());
+  const [expanded, setExpanded] = createSignal(false);
+  store.subscribe(() => setSnapshot(store.snapshot()));
+  void store.refresh();
+  return (
+    <div style={{ width: "300px", height: "100vh" }}>
+      <InteractiveSidebar
+        {...props.base}
+        invitations={toSidebarInvitations(snapshot(), "Somebody", expanded() ? 99 : 2)}
+        invitationMore={
+          snapshot().invitations.length > 2
+            ? {
+                count: snapshot().invitations.length - 2,
+                expanded: expanded(),
+                onToggle: () => setExpanded(!expanded()),
+              }
+            : undefined
+        }
+        invitationNotice={
+          snapshot().notice
+            ? {
+                kind: snapshot().notice?.kind ?? "declined",
+                name: snapshot().notice?.name ?? "Somebody",
+                pending: snapshot().notice?.pending ?? false,
+                error: snapshot().notice?.error ?? null,
+              }
+            : undefined
+        }
+        onAcceptInvitation={(id) => void store.accept(id)}
+        onDeclineInvitation={(id) => void store.decline(id)}
+        onBlockInvitationSender={() => void store.block()}
+        onDismissInvitationNotice={() => store.dismissNotice()}
+      />
+    </div>
+  );
+}
+
+export const InvitationsConnected: Story = {
+  args: guestFolderArgs,
+  render: (storyArgs) => (
+    <SettledArgs>{() => <ConnectedInvitations base={storyArgs} acceptMs={400} failAccept={false} />}</SettledArgs>
+  ),
+};
+
+export const InvitationsConnectedSlowAccept: Story = {
+  args: guestFolderArgs,
+  render: (storyArgs) => (
+    <SettledArgs>{() => <ConnectedInvitations base={storyArgs} acceptMs={600_000} failAccept={false} />}</SettledArgs>
+  ),
+};
+
+export const InvitationsConnectedAcceptFails: Story = {
+  args: guestFolderArgs,
+  render: (storyArgs) => (
+    <SettledArgs>{() => <ConnectedInvitations base={storyArgs} acceptMs={300} failAccept={true} />}</SettledArgs>
+  ),
 };

@@ -50,6 +50,7 @@ pub mod browser_input;
 pub mod channel_folders;
 pub mod channel_memories;
 pub mod channel_routines;
+pub mod chat_invitations;
 pub mod cloud_sync;
 pub mod claude_settings;
 pub mod computer_use;
@@ -180,6 +181,7 @@ pub const GROUPS: &[&Group] = &[
     &project_scripts::GROUP,
     &claude_settings::GROUP,
     &host_borrow::GROUP,
+    &chat_invitations::GROUP,
     &memory_usage::GROUP,
 ];
 

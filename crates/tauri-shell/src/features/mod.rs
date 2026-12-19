@@ -10,6 +10,7 @@
 pub mod app_behavior;
 pub mod app_input;
 pub mod app_menu;
+pub mod chat_invitation_notices;
 pub mod clipboard;
 pub mod crash_note;
 pub mod deep_links;
@@ -311,6 +312,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     }
     // `workflows.on("notice", forwardWorkflowNotice)`.
     workflow_notices::start(app);
+    chat_invitation_notices::start(app);
     // `forwardAgentEvent` -> `notifyAgentEvent`: a reply notifies when the app is not focused.
     agent_replies::start(app);
     working::start(app);

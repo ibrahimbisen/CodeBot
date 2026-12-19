@@ -74,7 +74,8 @@ export function GroupPeopleBlock(props: {
       draft.pending = true;
       draft.error = null;
     });
-    const result = isGuest(memberId)
+    const guest = isGuest(memberId);
+    const result = guest
       ? await channels.invites.removeGuest(props.channelId, memberId)
       : await channels.setPeople(props.channelId, peopleAfterRemove(members(), memberId));
     setState((draft) => {
@@ -82,7 +83,7 @@ export function GroupPeopleBlock(props: {
       if (result.ok) draft.confirming = null;
       else draft.error = result.message;
     });
-    if (result.ok && isGuest(memberId)) void channels.refresh(undefined, true);
+    if (result.ok && guest) void channels.refresh(undefined, true);
   }
 
   async function setAgents(mayAskAgents: boolean): Promise<void> {
@@ -115,14 +116,14 @@ export function GroupPeopleBlock(props: {
               <li class="gs-person">
                 <GroupPersonRow
                   person={person}
-                  description={isGuest(person.memberId) ? t("channel.group.guest.sees") : readsFrom(person.memberId)}
+                  description={readsFrom(person.memberId)}
                   badge={
                     <>
                       <Show when={mine() && channels.canManagePeople()}>
                         <Badge variant="secondary">{t("channel.page.owner")}</Badge>
                       </Show>
                       <Show when={isGuest(person.memberId)}>
-                        <Badge variant="secondary">{t("channel.group.guest.badge")}</Badge>
+                        <Badge variant="secondary">{t("chat-invitations.people.badge")}</Badge>
                       </Show>
                     </>
                   }
@@ -153,7 +154,7 @@ export function GroupPeopleBlock(props: {
                             disabled={state.pending}
                             aria-label={
                               isGuest(person.memberId)
-                                ? t("channel.group.guest.removeAsk", { name: person.name })
+                                ? t("chat-invitations.people.remove", { name: person.name })
                                 : t("channel.group.remove.ask", { name: person.name })
                             }
                             onClick={() => void remove(person.memberId)}
@@ -210,8 +211,7 @@ export function GroupPeopleBlock(props: {
             }
             void setAgents(false);
           }}
-          label={t("channel.group.guest.agents.label")}
-          description={t("channel.group.guest.agents.hint")}
+          label={t("chat-invitations.people.askAgents")}
         />
       </Show>
       <Show when={props.agentCount > 0 && access().mayAskAgents && !access().canSetAgents}>
