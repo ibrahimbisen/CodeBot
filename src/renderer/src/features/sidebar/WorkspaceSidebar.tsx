@@ -36,11 +36,12 @@ import { useAgentActions } from "../agents/agent-actions";
 import { createAgentActivity } from "../agents/agent-activity";
 import { useAgents } from "../agents/agents-context";
 import { useChannels } from "../channels/channels-context";
+import { rememberedGuestHostName } from "../channels/guest-chat-state";
 import { useConversation } from "../conversation/conversation-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
 import { useProjects } from "../projects/projects-context";
 import { useServerActions } from "../servers/server-actions";
-import { serverRoleCanAdminister } from "../servers/server-capabilities";
+import { guestChatName, isGuestChatServer, serverRoleCanAdminister } from "../servers/server-capabilities";
 import { useServerScope } from "../servers/server-scope";
 import { useServerSettings } from "../servers/server-settings";
 import { serverUpdateBadge, showServerUpdate } from "../servers/server-update-flow";
@@ -79,7 +80,18 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const advanced = useAdvancedFeatures();
   const windowPage = useWindowPage();
   const serverScope = useServerScope();
-  const { activeServer, activeServerId, activeServerSupportsCapability } = useServers();
+  const { activeServer, activeServerId, activeServerSupportsCapability, servers } = useServers();
+  const guestChats = createMemo(() =>
+    activeServer()?.kind === "local"
+      ? servers()
+          .filter((server) => isGuestChatServer(server))
+          .map((server) => ({
+            server,
+            name: guestChatName(server.name),
+            hostName: rememberedGuestHostName(server.id),
+          }))
+      : [],
+  );
   const [chatWindows, setChatWindows] = createSignal<ChatWindowTarget[]>([]);
   onSettled(() => {
     const unsubscribe = appPort().onChatWindows(setChatWindows);
@@ -140,6 +152,11 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
     const pageBack = chatHistory.pageBack();
     if (pageBack) return { name: pageBack.name };
     return chatName(chatHistory.chatUnderPage() ?? chatHistory.previous());
+  };
+  const forwardTarget = (): { name: string } | null => {
+    const pageForward = chatHistory.pageForward();
+    if (pageForward) return { name: pageForward.name };
+    return chatName(chatHistory.next());
   };
   const chatName = (entry: ChatHistoryEntry | undefined): { name: string } | null => {
     if (!entry) return null;
@@ -572,7 +589,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         }}
         chatHistory={{
           back: backTarget(),
-          forward: chatName(chatHistory.next()),
+          forward: forwardTarget(),
           keys: chatHistoryKeys(t),
           onBack: chatHistory.goBack,
           onForward: chatHistory.goForward,
@@ -597,6 +614,9 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
               }
             : undefined
         }
+        guestChats={guestChats()}
+        onSelectGuestChat={serverActions.select}
+        guestChatActions={serverActions.callbacks}
         agents={listedAgents()}
         archivedAgents={archivedAgents()}
         onArchiveAgent={(agentId) => setArchived(agentId, true)}

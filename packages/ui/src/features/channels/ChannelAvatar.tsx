@@ -27,6 +27,8 @@ interface ChannelAvatarProps {
   /** With an id, a chat that has no icon shows the default icon of its name, with its members behind it. */
   channelId?: string | undefined;
   name?: string | undefined;
+  /** The host of a chat that somebody else hosts: a small round face on the corner of the logo. */
+  host?: PersonProfile | undefined;
 }
 
 export function ChannelAvatar(props: ChannelAvatarProps) {
@@ -46,6 +48,7 @@ export function ChannelAvatar(props: ChannelAvatarProps) {
           tile={<ChannelIconTile {...choice()} />}
           faces={channelFaces(props)}
           layout={props.layout}
+          corner={props.host ? <PersonAvatar person={props.host} /> : undefined}
           renderFace={(face) => <FaceView face={face} {...props} />}
         />
       )}
