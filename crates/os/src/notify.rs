@@ -53,6 +53,19 @@ pub fn windows_app_id() -> Option<&'static str> {
     WINDOWS_APP_ID.get().map(String::as_str)
 }
 
+/// The macOS application that posts the notifications when the shell did not set one (no packaged app bundle).
+#[cfg(target_os = "macos")]
+const MACOS_FALLBACK_APPLICATION: &str = "com.apple.Finder";
+
+/// Gives notify-rust an application before its first notification. Without one, its macOS backend runs the AppleScript
+/// `get id of application "use_default"`. No such app exists, so macOS opens the window "Choose Application: Where is
+/// use_default?". This is the backend's own fallback. An application that is already set stays: only the first call
+/// counts.
+#[cfg(target_os = "macos")]
+fn ensure_macos_application() {
+    let _ = notify_rust::set_application(MACOS_FALLBACK_APPLICATION);
+}
+
 pub fn show(request: &NotificationRequest) -> Result<(), NotifyError> {
     if request.title.trim().is_empty() {
         return Err(NotifyError::EmptyTitle);
@@ -60,8 +73,11 @@ pub fn show(request: &NotificationRequest) -> Result<(), NotifyError> {
     let mut notification = notify_rust::Notification::new();
     notification.summary(&request.title).body(&request.body);
     #[cfg(target_os = "macos")]
-    if !request.silent {
-        notification.sound_name("default");
+    {
+        ensure_macos_application();
+        if !request.silent {
+            notification.sound_name("default");
+        }
     }
     #[cfg(windows)]
     if let Some(app_id) = windows_app_id() {
