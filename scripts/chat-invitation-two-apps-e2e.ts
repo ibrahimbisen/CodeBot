@@ -43,7 +43,7 @@ interface Server {
 }
 
 async function startApp(name: string, account: string, shell: string) {
-  const app = await startOwner(join(runDir, name), account, shell);
+  const app = await startOwner(join(runDir, name), account.replace("127.0.0.1", "localhost"), shell);
   running.apps.push(app.child);
   looks.push(async () => {
     const page = await app.steps.run<string>("async () => document.body.innerText", null, 5_000);
@@ -233,16 +233,17 @@ async function main(): Promise<void> {
     const link = new URL(made.invites[0]?.inviteUrl ?? "https://none.invalid/");
     if (!oldGuest || link.search) return link.href;
     const values = new URLSearchParams(link.hash.slice(1));
-    values.set("api", origin);
+    values.set("api", `${origin.replace("127.0.0.1", "localhost")}/`);
     return `codebot://join?${values}`;
   };
   const joinByLink = async (label: string, channelId: string) => {
     const inviteUrl = await byLink(channelId);
     checks.add(`${label}: the link names no email`, !inviteUrl.includes(ANN) && inviteUrl.includes("invite="));
-    await guest.call(
-      `async (inviteUrl) => { await window.codebot.servers.join({ inviteUrl }); return true; }`,
-      inviteUrl,
-    );
+    const read = await guest.failure(`async (inviteUrl) => window.codebot.servers.join({ inviteUrl })`, inviteUrl);
+    checks.add(`${label}: the app can read the link`, !read.includes("link"), read);
+    const fields = new URLSearchParams(new URL(inviteUrl).hash.slice(1) || new URL(inviteUrl).search);
+    const accepted = await as(ann.token, "/v2/remote/invites/accept", { token: fields.get("invite") });
+    checks.add(`${label}: the account accepts the link`, accepted.status === 200, accepted.status);
     const serverId = await guestChat(`${label}: the chat is online`);
     const page = await talk(label, channelId, serverId);
     checks.add(`${label}: earlier messages stay hidden`, !page.includes("before the guest"));

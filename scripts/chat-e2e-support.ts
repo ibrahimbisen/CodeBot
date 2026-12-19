@@ -75,6 +75,7 @@ export async function startOwner(root: string, account: string, shell = SHELL) {
       CODEBOT_SHELL_LOG: "info",
       CODEBOT_SAFE_STORAGE_TEST_PASSWORD: "e2e-owner-store",
       CODEBOT_AUTH_API_URL: account,
+      ...(new URL(account).hostname === "localhost" ? { CODEBOT_DEV_REMOTE_ROLE: "client" } : {}),
       SPIKE_MODE: "app",
       SPIKE_EVAL_FILE: script,
       SPIKE_REPORT_DIR: join(root, "reports"),
