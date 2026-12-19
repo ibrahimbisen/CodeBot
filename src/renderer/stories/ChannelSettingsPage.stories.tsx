@@ -107,7 +107,7 @@ function fakeController(scenario: Scenario): ChannelsController {
           expiresAt: "2026-12-20T10:00:00Z",
           showEarlier: false,
         })),
-      guests: () => scenario.people.filter((p) => p.guest).map((p) => ({ memberId: p.id })),
+      guests: () => scenario.people.filter((p) => p.guest).map((p) => ({ memberId: p.id, name: p.name })),
       access: () => ({
         mayAskAgents: scenario.mayAskAgents === true,
         canManage: scenario.owner,

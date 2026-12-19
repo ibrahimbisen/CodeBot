@@ -11,7 +11,7 @@
 
   display: flex;
   flex-direction: column;
-  gap: var(--codebot-space-5);
+  gap: var(--codebot-space-6);
   padding-block-end: var(--codebot-space-6);
   background: var(--gs-panel);
 }
@@ -305,4 +305,43 @@
 
 .gs-danger {
   margin-top: var(--codebot-space-4);
+}
+
+.gs-links.settings-link-group {
+  margin: 0;
+}
+
+.gs-links .settings-link {
+  padding-inline: var(--codebot-space-3);
+}
+
+.gs-section > .gs-heading + .gs-card,
+.gs-section > .gs-heading + .gs-list {
+  margin-top: 0;
+}
+
+.gs-section > .gs-heading:not(:first-child) {
+  margin-top: var(--codebot-space-3);
+}
+
+.gs-edit {
+  min-width: 0;
+}
+
+.gs-edit-button.gs-edit-button {
+  height: auto;
+  min-height: 0;
+  white-space: normal;
+}
+
+.gs-person .ui-item-title,
+.group-settings .group-invites .ui-item-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gs-person .ui-item-title > span[dir="auto"] {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
 }

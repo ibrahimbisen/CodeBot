@@ -6,6 +6,9 @@
 
 .channel-delete-row {
   display: flex;
+  height: auto;
+  min-height: 0;
+  white-space: normal;
   width: 100%;
   align-items: center;
   gap: var(--codebot-space-3);

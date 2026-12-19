@@ -35,6 +35,7 @@ export function GroupPeopleBlock(props: {
   const canInvite = () => canManage() && channels.invites.supported();
   const isGuest = (memberId: string) =>
     channels.invites.guests(props.channelId).some((guest) => guest.memberId === memberId);
+  const isAnyGuest = () => channels.invites.guests(props.channelId).length > 0;
   const self = () => channels.selfMemberId() ?? "";
 
   createEffect(
@@ -117,8 +118,8 @@ export function GroupPeopleBlock(props: {
                   description={isGuest(person.memberId) ? t("channel.group.guest.sees") : readsFrom(person.memberId)}
                   badge={
                     <>
-                      <Show when={mine()}>
-                        <Badge variant="secondary">{t("channel.page.you")}</Badge>
+                      <Show when={mine() && channels.canManagePeople()}>
+                        <Badge variant="secondary">{t("channel.page.owner")}</Badge>
                       </Show>
                       <Show when={isGuest(person.memberId)}>
                         <Badge variant="secondary">{t("channel.group.guest.badge")}</Badge>
@@ -187,7 +188,14 @@ export function GroupPeopleBlock(props: {
       <Show when={canInvite()}>
         <ChannelInviteRows channelId={props.channelId} />
       </Show>
-      <Show when={props.agentCount > 0 && canManage() && access().canSetAgents}>
+      <Show
+        when={
+          props.agentCount > 0 &&
+          canManage() &&
+          access().canSetAgents &&
+          (isAnyGuest() || channels.invites.list(props.channelId).length > 0 || access().mayAskAgents)
+        }
+      >
         <SwitchField
           class="gs-card gs-switch"
           size="default"
