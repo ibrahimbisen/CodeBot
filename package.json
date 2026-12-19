@@ -463,6 +463,7 @@
     "test:remote-desktop-sound-monitors": "bun scripts/remote-desktop-sound-monitors-e2e.ts",
     "test:remote-viewer-proxy": "bun scripts/remote-viewer-proxy-e2e.ts",
     "test:server-safe-mode": "bun scripts/server-safe-mode-e2e.ts",
+    "test:phone-connection": "bun scripts/phone-connection-e2e.ts",
     "test:team-session-revoke": "bun scripts/team-session-revoke-e2e.ts",
     "test:server-mute": "bun scripts/server-mute-e2e.ts",
     "test:desktop-notifications": "bun scripts/desktop-notifications-e2e.ts",

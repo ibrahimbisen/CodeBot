@@ -1,3 +1,4 @@
+import { decodeIncomingChatInvitations, type IncomingChatInvitation } from "@codebot/contracts/chat-invitations";
 import { type CustomServerPlan, optionalCustomServerPayment } from "@codebot/contracts/custom-server-plans";
 import { type HostKeyHandover, optionalHostKeyHandovers } from "@codebot/contracts/host-key-handover";
 import {
@@ -421,6 +422,59 @@ export class RemoteTeamDirectoryClient {
         method: "POST",
       });
     });
+  }
+
+  incomingChatInvitations(): Effect.Effect<IncomingChatInvitation[] | null, DirectoryFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<
+      IncomingChatInvitation[] | null,
+      DirectoryFailure
+    > {
+      const value = yield* this.#request("/v2/chat-invitations?kinds=chat,server").pipe(
+        Effect.catch((error) =>
+          error instanceof RemoteDirectoryError && error.status === 404 ? Effect.succeed(null) : Effect.fail(error),
+        ),
+      );
+      if (value === null) return null;
+      return yield* directoryDecode(() => decodeIncomingChatInvitations(value));
+    });
+  }
+
+  seenChatInvitations(inviteIds: readonly string[]): Effect.Effect<void, DirectoryFailure> {
+    return this.#request("/v2/chat-invitations/seen", { method: "POST", body: { inviteIds: [...inviteIds] } }).pipe(
+      Effect.asVoid,
+    );
+  }
+
+  acceptChatInvitation(inviteId: string): Effect.Effect<{ hostId: string }, DirectoryFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<{ hostId: string }, DirectoryFailure> {
+      const value = yield* this.#request(`/v2/chat-invitations/${encodeURIComponent(inviteId)}/accept`, {
+        method: "POST",
+      });
+      if (!isDynamicRecord(value) || !isString(value.hostId) || !value.hostId)
+        return yield* directoryFailure("The answer to the invitation is invalid.");
+      return { hostId: value.hostId };
+    });
+  }
+
+  declineChatInvitation(inviteId: string, block = false): Effect.Effect<void, DirectoryFailure> {
+    return this.#request(`/v2/chat-invitations/${encodeURIComponent(inviteId)}/decline`, {
+      method: "POST",
+      body: { block },
+    }).pipe(Effect.asVoid);
+  }
+
+  setPushDevice(
+    device: { token: string; environment: "production" | "development" } | null,
+  ): Effect.Effect<void, DirectoryFailure> {
+    return this.#request(
+      "/v2/me/push-device",
+      device
+        ? {
+            method: "PUT",
+            body: { token: device.token, environment: device.environment, kinds: ["chat", "server"] },
+          }
+        : { method: "DELETE" },
+    ).pipe(Effect.asVoid);
   }
 
   setHostHidden(hostId: string, hidden: boolean): Effect.Effect<void, DirectoryFailure> {

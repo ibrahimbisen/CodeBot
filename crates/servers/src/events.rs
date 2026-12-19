@@ -7,6 +7,7 @@
 //! its WebRTC transport, whose events come through [`crate::webrtc_manager`].
 use crate::error::{Failure, ProtocolCode, reference_from};
 use crate::manager::{Inner, lock};
+use crate::store::StoredServer;
 use crate::texts::text;
 use crate::{decode, http, js};
 use codebot_team::capabilities::TEAM_PROTOCOL_V1_WEBSOCKET;
@@ -440,6 +441,17 @@ impl Inner {
             stream.offline_hosts.retain(|(id, _)| id != server_id);
         }
         self.ensure(server_id);
+    }
+
+    pub(crate) fn resume_after_bad_data(&self, server_id: &str) {
+        let webrtc = lock(&self.store).find(server_id).is_some_and(StoredServer::is_webrtc);
+        let bad_data = lock(&self.connections).issue_for(server_id).is_some_and(|issue| issue.code == "protocol_error");
+        if !webrtc || !bad_data {
+            return;
+        }
+        self.resume_reconnect(server_id);
+        lock(&self.connections).set_state(server_id, "connecting");
+        self.emit_changed();
     }
 
     /// `retryOfflineHosts()`.

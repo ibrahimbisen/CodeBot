@@ -33,6 +33,31 @@ pub(crate) const ED25519_SPKI_PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 
 /// The issues that block every call until the connection is checked again.
 const BLOCKING_ISSUES: [&str; 4] = ["client_update_required", "host_update_required", "protocol_error", "server_safe_mode"];
 
+fn is_unusable_answer(failure: &Failure) -> bool {
+    match failure {
+        Failure::Protocol { code, .. } => *code == ProtocolCode::ProtocolError,
+        Failure::Request { code, .. } => code.as_deref() == Some("protocol_error"),
+        Failure::Syntax(_) => true,
+        _ => false,
+    }
+}
+
+fn is_failed_answer(failure: &Failure) -> bool {
+    matches!(failure, Failure::Timeout)
+        || matches!(failure, Failure::Request { status, code, .. } if *status >= 500 && code.as_deref() != Some("remote_disconnected"))
+}
+
+fn route_for_log(path: &str) -> String {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    path.split('/')
+        .map(|part| {
+            let named = part.len() <= 32 && !part.chars().any(|letter| letter.is_ascii_digit() || !letter.is_ascii());
+            if named || part == "v1" || part == "v2" { part } else { ":id" }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// What `verifyIdentity` gives.
 #[derive(Debug, Clone)]
 pub struct VerifiedIdentity {
@@ -148,6 +173,25 @@ impl Inner {
         }
     }
 
+    pub(crate) fn report_request_error(self: &Arc<Self>, server: &StoredServer, path: &str, failure: &Failure) {
+        let working = server.is_webrtc()
+            && lock(&self.connections)
+                .compatibility_for(server.id())
+                .is_some_and(|compatibility| compatibility.negotiated_protocol.is_some_and(|protocol| protocol != 0));
+        let only_this_answer = working && is_unusable_answer(failure);
+        if only_this_answer || is_failed_answer(failure) {
+            tracing::warn!(
+                server_id = server.id(),
+                route = route_for_log(path),
+                reference = failure.reference().unwrap_or_default(),
+                "Another computer did not give a usable answer."
+            );
+        }
+        if !only_this_answer {
+            self.report_error(server.id(), failure, None);
+        }
+    }
+
     /// `#suspendServer(serverId)` (the connections' `onReconnectSuspended`).
     pub(crate) fn suspend_server(self: &Arc<Self>, server_id: &str) {
         self.suspend_reconnect(server_id);
@@ -177,7 +221,7 @@ impl Inner {
         let server = lock(&self.store).require(server_id)?;
         let result = self.request_server(&server, path, decoder, init).await;
         if let Err(failure) = &result {
-            self.report_error(server.id(), failure, None);
+            self.report_request_error(&server, path, failure);
         }
         result
     }
@@ -467,7 +511,7 @@ impl Inner {
                 let protocol = matches!(failure, Failure::Protocol { .. })
                     || matches!(&failure, Failure::Request { code: Some(code), .. } if code == "protocol_error");
                 if protocol {
-                    self.report_error(server.id(), &failure, None);
+                    self.report_request_error(server, "/v1/remote-screen/capabilities", &failure);
                 }
                 Err(failure)
             }
@@ -503,5 +547,78 @@ mod tests {
         assert!(verify_ed25519(b"challenge", &pem, signature.as_ref()));
         assert!(!verify_ed25519(b"other", &pem, signature.as_ref()));
         assert!(!verify_ed25519(b"challenge", "not a key", signature.as_ref()));
+    }
+
+    struct Cipher;
+    impl crate::store::TokenCipher for Cipher {
+        fn encrypt(&self, value: &str) -> Outcome<Vec<u8>> {
+            Ok(value.as_bytes().to_vec())
+        }
+        fn decrypt(&self, value: &[u8]) -> Outcome<String> {
+            Ok(String::from_utf8_lossy(value).into_owned())
+        }
+    }
+
+    fn connected_manager(folder: &std::path::Path) -> (crate::manager::RemoteServerManager, StoredServer) {
+        let path = folder.join("servers.json");
+        let config = crate::manager::ManagerConfig::new(path, Arc::new(Cipher), codebot_app_services::AppServices::default());
+        let manager = crate::manager::RemoteServerManager::new(config);
+        let server = StoredServer(json!({ "id": "host-1", "name": "Mac Mini", "transport": "webrtc-v2" }).as_object().unwrap().clone());
+        lock(&manager.0.store).servers.push(server.clone());
+        let host = HostSupport { app_version: "0.80.353".into(), minimum: 1, maximum: LOCAL_PROTOCOL.1, capabilities: vec![] };
+        let mut connections = lock(&manager.0.connections);
+        connections.mark_connected("host-1");
+        connections.set_compatibility("host-1", status::webrtc(Some("0.80.353"), &host));
+        drop(connections);
+        (manager, server)
+    }
+
+    #[tokio::test]
+    async fn one_unusable_answer_does_not_end_the_connection_to_a_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        let (manager, server) = connected_manager(folder.path());
+        let inner = &manager.0;
+        for failure in [
+            Failure::protocol(ProtocolCode::ProtocolError, text("error.remote.unsafeData")),
+            Failure::request(502, "The host returned an invalid response body.", Some("protocol_error".into())),
+            Failure::Syntax("Unexpected token".into()),
+        ] {
+            inner.report_request_error(&server, "/v1/usage", &failure);
+            let status = lock(&inner.connections).status_for("host-1");
+            assert_eq!(status.state, "online", "{failure:?}");
+            assert!(status.issue.is_none());
+            assert!(!inner.is_reconnect_suspended("host-1"));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_old_version_or_an_ended_sign_in_still_stops_the_computer() {
+        for failure in [
+            Failure::protocol(ProtocolCode::HostUpdateRequired, text("error.team.hostUpdateRequired")),
+            Failure::request(401, "Unauthorized.", Some("unauthorized".into())),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let (manager, server) = connected_manager(folder.path());
+            manager.0.report_request_error(&server, "/v1/agents", &failure);
+            assert!(manager.0.is_reconnect_suspended("host-1"), "{failure:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn opening_a_computer_that_stopped_for_bad_data_tries_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let (manager, _) = connected_manager(folder.path());
+        let inner = &manager.0;
+        inner.report_error("host-1", &Failure::protocol(ProtocolCode::ProtocolError, text("error.remote.unsafeData")), None);
+        assert!(inner.is_reconnect_suspended("host-1"));
+        inner.resume_after_bad_data("host-1");
+        assert!(!inner.is_reconnect_suspended("host-1"));
+        assert_eq!(lock(&inner.connections).status_for("host-1").state, "connecting");
+    }
+
+    #[test]
+    fn the_log_names_a_route_without_its_ids() {
+        assert_eq!(route_for_log("/v1/agents/agent-b5c17191-b423-473c/usage?x=secret"), "/v1/agents/:id/usage");
+        assert_eq!(route_for_log("/v1/admin/providers/accounts/list"), "/v1/admin/providers/accounts/list");
     }
 }
