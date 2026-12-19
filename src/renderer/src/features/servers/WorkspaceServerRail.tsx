@@ -4,9 +4,8 @@ import { playActionSound } from "../../action-sounds";
 import { useLayout } from "../../layout";
 import { usePlatform } from "../../platform";
 import { useServerActions } from "./server-actions";
-import { guestChatName, isGuestChatServer } from "./server-capabilities";
 
-export function WorkspaceServerRail(props: { guestChat?: boolean }) {
+export function WorkspaceServerRail() {
   const platform = usePlatform();
   const layout = useLayout();
   const { orderedServers, reorder, select, add, addCreatesServer, hiddenServers, callbacks } = useServerActions();
@@ -40,7 +39,7 @@ export function WorkspaceServerRail(props: { guestChat?: boolean }) {
   });
 
   return (
-    <Show when={layout.serverRailVisible() || props.guestChat === true}>
+    <Show when={layout.serverRailVisible()}>
       <ServerRail
         servers={orderedServers()}
         onSelect={select}
@@ -48,7 +47,6 @@ export function WorkspaceServerRail(props: { guestChat?: boolean }) {
         onAdd={add}
         addCreatesServer={addCreatesServer()}
         hiddenServers={hiddenServers()}
-        guestChatName={(server) => (isGuestChatServer(server) ? guestChatName(server.name) : null)}
         {...callbacks}
       />
     </Show>

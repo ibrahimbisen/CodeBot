@@ -1,12 +1,7 @@
 import type { ChatGuestView } from "@codebot/contracts/ipc";
 import { currentText } from "@codebot/ui/text";
 import { createEffect, createStore, onSettled, untrack } from "solid-js";
-import {
-  type GuestViewFailure,
-  guestViewFailure,
-  rememberGuestHostName,
-  setGuestSelfMemberId,
-} from "./guest-chat-state";
+import { type GuestViewFailure, guestViewFailure } from "./guest-chat-state";
 
 interface GuestChatLoadState {
   view: ChatGuestView | null;
@@ -14,9 +9,10 @@ interface GuestChatLoadState {
 }
 
 export function createGuestChatLoad(env: {
-  serverId: () => string | undefined;
   read: () => Promise<ChatGuestView>;
   key: () => string | null;
+  focused: () => boolean;
+  onView: (view: ChatGuestView) => void;
 }) {
   const [state, setState] = createStore<GuestChatLoadState>({ view: null, failure: "none" });
   let generation = 0;
@@ -29,9 +25,7 @@ export function createGuestChatLoad(env: {
         draft.view = view;
         draft.failure = "none";
       });
-      setGuestSelfMemberId(view.memberId);
-      const serverId = env.serverId();
-      if (serverId) rememberGuestHostName(serverId, view.hostName);
+      env.onView(view);
     } catch (error) {
       if (current !== generation) return;
       const failure = guestViewFailure(
@@ -48,13 +42,12 @@ export function createGuestChatLoad(env: {
   });
   onSettled(() => {
     const focus = () => {
-      if (env.key()) void load();
+      if (env.key() && env.focused()) void load();
     };
     window.addEventListener("focus", focus);
     return () => {
       generation += 1;
       window.removeEventListener("focus", focus);
-      setGuestSelfMemberId(null);
     };
   });
   return { state, reload: load };

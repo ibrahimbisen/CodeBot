@@ -23,6 +23,7 @@ const [localServer] = STORY_SERVERS;
 if (!localServer) throw new Error("Story server fixtures need a local server.");
 
 const CHAT_ID = "guest-weekend";
+const GUEST_SERVER_ID = "guest-chat";
 
 const PICTURE =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 200'%3E%3Crect width='320' height='200' fill='%238fb9c9'/%3E%3Cpath d='M0 200V140l70-55 50 42 60-70 80 70v73z' fill='%23355c4b'/%3E%3Ccircle cx='250' cy='45' r='24' fill='%23fbe3a1'/%3E%3C/svg%3E";
@@ -100,6 +101,8 @@ function seed(withAgent: boolean): MockChannelSeed[] {
           { memberId: "member-self", since: "start" },
           { memberId: "member-alice", since: "start" },
           { memberId: "member-maya", since: 3 },
+          { memberId: "member-yusuf", since: 3 },
+          { memberId: "member-kaan", since: 3 },
         ],
       },
       messages: messagesOf(lines, true),
@@ -121,7 +124,7 @@ const GUEST_CAPABILITIES = [
 
 function guestServer(change: Partial<ServerSummary> = {}): ServerSummary {
   return {
-    id: "guest-chat",
+    id: GUEST_SERVER_ID,
     name: "Chat: Weekend trip",
     logoUrl: null,
     notificationsMuted: false,
@@ -151,11 +154,59 @@ function viewOf(change: Partial<ChatGuestView> = {}): ChatGuestView {
     channelId: CHAT_ID,
     memberId: "member-self",
     chatName: "Weekend trip",
-    hostName: "Ada",
+    hostName: "Alice Chen",
     mayAskAgents: false,
     agents: [],
     ...change,
   };
+}
+
+function twoHosts(
+  options: MockCodeBotOptions = {},
+  hosted: MockCodeBotOptions,
+  view: Partial<ChatGuestView> | "removed",
+) {
+  const own = createMockCodeBot(options);
+  const host = createMockCodeBot({ ...options, ...hosted });
+  const ownApi = own.api;
+  const { agent, servers } = ownApi;
+  const guest = (serverId: string | undefined) => serverId === GUEST_SERVER_ID;
+  const people = [
+    { memberId: "member-self", name: "Norbert" },
+    { memberId: "member-alice", name: "Alice Chen" },
+    { memberId: "member-maya", name: "Maya Singh" },
+    { memberId: "member-yusuf", name: "Yusuf" },
+    { memberId: "member-kaan", name: "Kaan" },
+  ];
+  own.api = {
+    ...ownApi,
+    agent: {
+      ...agent,
+      listChannels: (serverId) => (guest(serverId) ? host.api.agent.listChannels() : agent.listChannels(serverId)),
+      readChannel: (input, serverId) =>
+        guest(serverId) ? host.api.agent.readChannel(input) : agent.readChannel(input, serverId),
+      channelCommand: (command, serverId) =>
+        guest(serverId) ? host.api.agent.channelCommand(command) : agent.channelCommand(command, serverId),
+      channelTyping: (input, serverId) => (guest(serverId) ? Promise.resolve() : agent.channelTyping(input, serverId)),
+      chatGuestView: async () => {
+        if (view === "removed") throw new Error(sourceText("error.chat.guestNotFound"));
+        return viewOf(view);
+      },
+      onScopedEvent: (listener) => {
+        const stopOwn = agent.onScopedEvent(listener);
+        const stopHost = host.api.agent.onScopedEvent(({ event }) => listener({ serverId: GUEST_SERVER_ID, event }));
+        return () => {
+          stopOwn();
+          stopHost();
+        };
+      },
+    },
+    servers: {
+      ...servers,
+      listPeople: (serverId) => (guest(serverId) ? Promise.resolve(people) : servers.listPeople(serverId)),
+    },
+  };
+  return own;
 }
 
 function GuestChatPlayground(props: {
@@ -168,19 +219,11 @@ function GuestChatPlayground(props: {
     <CodeBotPlayground
       options={{
         servers: [{ ...localServer, active: false }, guestServer(props.server)],
-        channels: seed(props.withAgent === true),
-        agents: [],
         ...props.options,
       }}
       dependencies={{
-        createMock: (options) => {
-          const mock = createMockCodeBot(options);
-          mock.api.agent.chatGuestView = async () => {
-            if (props.view === "removed") throw new Error(sourceText("error.chat.guestNotFound"));
-            return viewOf(props.view);
-          };
-          return mock;
-        },
+        createMock: (options) =>
+          twoHosts(options, { channels: seed(props.withAgent === true), agents: [] }, props.view ?? {}),
         renderApp: () => <App />,
       }}
     />
@@ -199,7 +242,7 @@ export const ChatWithAgents: Story = {
 
 export const HostOffline: Story = {
   render: () => {
-    rememberGuestHostName("guest-chat", "Ada");
+    rememberGuestHostName(GUEST_SERVER_ID, "Alice Chen");
     return <GuestChatPlayground server={{ state: "offline" }} />;
   },
 };

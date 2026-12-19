@@ -6,7 +6,7 @@ import { useText } from "@codebot/ui/text";
 import { actionToast } from "../../action-toast";
 import { usePlatform } from "../../platform";
 import { useSettings } from "../settings/settings-context";
-import { serverSupportsCapability } from "./server-capabilities";
+import { isGuestChatServer, serverSupportsCapability } from "./server-capabilities";
 import { useServerSelection } from "./server-selection";
 import { useServerSettings } from "./server-settings";
 import { useServers } from "./servers-context";
@@ -34,7 +34,9 @@ export function useServerActions() {
 
   function isHidden(server: ServerSummary): boolean {
     if (server.hidden === true) return true;
-    return server.kind === "local" && localServerHidden() && remoteServers().length > 0;
+    return (
+      server.kind === "local" && localServerHidden() && remoteServers().some((remote) => !isGuestChatServer(remote))
+    );
   }
 
   function shown(server: ServerSummary): boolean {
@@ -42,7 +44,10 @@ export function useServerActions() {
   }
 
   function allServers(): ServerSummary[] {
-    return [...servers().filter((server) => server.kind === "local"), ...remoteServers()];
+    return [
+      ...servers().filter((server) => server.kind === "local"),
+      ...remoteServers().filter((server) => !isGuestChatServer(server)),
+    ];
   }
 
   function orderedServers(): ServerSummary[] {

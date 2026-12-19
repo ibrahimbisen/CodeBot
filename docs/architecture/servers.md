@@ -2398,12 +2398,23 @@ new route of the server cannot open there. `codebot-chat-guests-v1.json` keeps t
 The address needs the sign-in of the owner, not "Publish this server". It is hidden in the owner's list of servers. It stops
 at sign-out and opens again at sign-in. Add a route for guests only with a check in `guest_door.rs`, a decision in
 `crates/host/tests/fixtures/guest-decisions.json` and a case in `crates/core/tests/chat_guests_two_computers.rs`.
-A joined guest chat also shows as a row in the sidebar list of this computer, in the group "Invited chats"
-(`SidebarGuestChatRow`, `SidebarGuestChatGroup` in `packages/ui/src/features/sidebar/`). The row is the chat logo
-(`ChannelAvatar` with its `host` face on the corner) and "· host name", which shrinks before the chat name. A click
-selects the guest server, so the chat still opens in its own window, and the server rail keeps its entry. The row has
-no unread count, last message or folder place yet: the list is not a second scope of the guest server. The card for an
-open invitation (`SidebarInvitationCard`) is a view only; nothing passes it data.
+A joined guest chat is a row in the sidebar of the user's own server. The active server does not change when the chat
+opens. `GuestChatsProvider` (`src/renderer/src/features/channels/guest-chats-context.tsx`) makes one guest scope for each
+joined guest server: an own `ChannelsController`, the guest view and the presence, all on the event connection that the app
+already has. The chat id in the own window is `guest:<serverId>`. It never goes to a host.
+
+- `guest-chat-calls.ts` is the only way from a guest scope to the other host. It lists each permitted call and gives it the
+  guest `serverId`. All other calls stop with an error before IPC. Add a call there only when `guest_door.rs` permits it.
+- `openInvitedChat(serverId)` from `useGuestChats()` is the one function that opens an invited chat. The sidebar, the search,
+  back and forward, notifications and the join flow use it.
+- The folder place and the pin are in `localStorage` (`codebot.guestChatPlaces.<ownServerId>`). `guest-chat-places.ts` adds them
+  to the layout for the display and removes them before a layout goes to the own host. A chat without a place is at the top.
+- A guest server is not in the server rail, the server menu or the number shortcuts. If a saved state has a guest server as
+  the active server, `OwnServerReturn` selects an own server and opens the chat there.
+- When the host removes the person or deletes the chat, the row goes away. When the server leaves the list, its place, its pin
+  and the saved host name go away too.
+- The card for an open invitation (`SidebarInvitationCard`) is a view only; nothing passes it data.
+
 See [plan 020](../../plans/020-group-chat.md), section 9.
 
 ### Invitations to a chat

@@ -12,6 +12,7 @@ import { desktopAnalytics } from "../../analytics";
 import { usePlatform } from "../../platform";
 import { createSimpleContext } from "../../simple-context";
 import { useAgents } from "../agents/agents-context";
+import { useGuestChats } from "../channels/guest-chats-context";
 import { useConversationController } from "../conversation/conversation-controller-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
 import { useSetup } from "../onboarding/onboarding-context";
@@ -19,6 +20,7 @@ import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { useSettings } from "../settings/settings-context";
 import { useWindowPage } from "../window/window-page-context";
 import { watchAgentWorkflows } from "../workflows/agent-workflow-toast";
+import { isGuestChatServer } from "./server-capabilities";
 import { useServerSwitch } from "./server-switch";
 import { useServers } from "./servers-context";
 import { activeServerId, serversPort } from "./servers-port";
@@ -42,6 +44,7 @@ const ServerSelection = createSimpleContext({
     const { setDirectTyping } = useDirectMessages();
     const { chatWindow } = usePlatform();
     const windowPage = useWindowPage();
+    const guestChats = useGuestChats();
 
     async function selectServer(
       serverId: string,
@@ -50,6 +53,10 @@ const ServerSelection = createSimpleContext({
     ): Promise<boolean> {
       if (agentSetupOpen() && creatingAgent()) return false;
       if (chatWindow) return false;
+      if (isGuestChatServer(servers().find((server) => server.id === serverId))) {
+        guestChats.openInvitedChat(serverId);
+        return true;
+      }
       const selectionIsCurrent = beginServerSelection();
       const analytics = desktopAnalytics.scope();
       const previousServerId = servers().find((server) => server.active)?.id;
@@ -132,6 +139,10 @@ const ServerSelection = createSimpleContext({
     }
 
     async function openNotifiedAgent(event: NotificationOpenedEvent): Promise<void> {
+      if (isGuestChatServer(servers().find((server) => server.id === event.serverId))) {
+        guestChats.openInvitedChat(event.serverId);
+        return;
+      }
       const onServer = servers().find((server) => server.active)?.id === event.serverId;
       if (!onServer && !(await selectServer(event.serverId, false))) throw new Error("notification_switch_refused");
       if (event.channelId) {
@@ -168,13 +179,25 @@ const ServerSelection = createSimpleContext({
         open: (workflow) => void openNotifiedWorkflow(workflow).catch(reportNotificationFailed),
       });
 
+    async function openJoinedServer(ownServerId: string): Promise<void> {
+      const listed = await serversPort().servers.list();
+      const joined = listed.find((server) => server.active);
+      if (!joined || !isGuestChatServer(joined)) {
+        await selectServer(joined?.id ?? (await activeServerId()), false);
+        return;
+      }
+      await selectServer(ownServerId, false);
+      guestChats.openInvitedChat(joined.id);
+    }
+
     async function joinServer(input: { inviteUrl: string }): Promise<void> {
       const analytics = desktopAnalytics.scope();
       const entryPoint = pendingInviteUrl() ? "invite_deep_link" : "in_app";
+      const ownServerId = servers().find((server) => server.active)?.id ?? "local";
       try {
         await serversPort().servers.join(input);
         setPendingInviteUrl("");
-        await selectServer(await activeServerId(), false);
+        await openJoinedServer(ownServerId);
         analytics.track("team_action", { action: "server_joined", result: "succeeded", entry_point: entryPoint });
       } catch (error) {
         analytics.track("team_action", {

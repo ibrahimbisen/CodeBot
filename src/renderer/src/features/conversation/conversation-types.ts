@@ -123,6 +123,7 @@ export interface ConversationProps {
   agentFolderProject?: ConversationFolderProject | undefined;
   contextState?: AgentContextState | undefined;
   runtime?: ConversationRuntime | undefined;
+  hostCalls?: ConversationRuntime | undefined;
   notice?: JSX.Element | undefined;
   onOpenUsage?: ((trigger: HTMLButtonElement) => void) | undefined;
   onOpenMarketplace?: (() => void) | undefined;

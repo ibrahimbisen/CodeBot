@@ -2585,7 +2585,7 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
 
 .sidebar-guest-chat-host {
   min-width: 0;
-  flex: 1000 1000 auto;
+  flex: 0 1 auto;
   overflow: hidden;
   color: var(--codebot-text-muted);
   font-size: var(--codebot-text-sm);
@@ -2828,7 +2828,7 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   margin-inline: 0;
 }
 
-.sidebar:not(.sidebar-compact) .sidebar-waiting-group .agent-row {
+.sidebar:not(.sidebar-compact) :is(.sidebar-waiting-group, .sidebar-top-chats:has(~ .sidebar-section)) .agent-row {
   width: 100%;
   margin-inline: 0;
 }
