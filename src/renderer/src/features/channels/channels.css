@@ -604,6 +604,19 @@
 .group-people-picker .channel-picker-empty {
   margin: 0;
 }
+.group-people-picker p.channel-picker-empty {
+  align-items: flex-start;
+  padding: var(--codebot-space-2) var(--channel-dialog-inset);
+  text-align: start;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+}
+.group-chat-dialog .person-contacts-row.ui-button {
+  align-self: flex-start;
+  margin-inline-start: calc(var(--channel-dialog-inset) - var(--codebot-space-3));
+  color: var(--codebot-text-secondary);
+}
 @media (hover: hover) and (pointer: fine) {
   .group-people-dialog .group-person-entry:hover {
     background: var(--codebot-bg-control-hover);
@@ -611,4 +624,49 @@
 }
 .group-people-dialog .channel-editor-footer {
   padding: var(--channel-dialog-inset);
+}
+.group-people-dialog .channel-picker-entry .ui-item-content {
+  min-width: 0;
+}
+.group-people-dialog .channel-picker-entry .ui-item-title {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.group-chat-dialog .person-contacts-denied {
+  padding: var(--codebot-space-2) var(--channel-dialog-inset);
+}
+.group-people-dialog .group-section-note:not(:first-child),
+.group-people-dialog .channel-picker > .group-chat-hint {
+  padding-top: var(--codebot-space-1);
+}
+.group-invites .group-person-row {
+  flex-wrap: wrap;
+}
+.group-invites .group-person-row .ui-item-content {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.group-invites .group-person-row .ui-item-actions {
+  flex-basis: 100%;
+  justify-content: flex-start;
+  padding-inline-start: calc(var(--codebot-space-6) + var(--codebot-space-3));
+}
+.group-invites .group-person-row .group-person-confirm {
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+}
+.group-invites .group-person-row .group-person-remove {
+  margin-inline-start: auto;
+}
+.group-people-dialog .channel-picker-entry {
+  display: block;
+  min-width: 0;
+}
+.group-chat-body .channel-picker > .group-section-note {
+  padding-inline: 0;
 }

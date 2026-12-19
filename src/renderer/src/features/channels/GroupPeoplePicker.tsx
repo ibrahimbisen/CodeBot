@@ -113,6 +113,8 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
               ref={(element) => (input = element)}
               type="search"
               autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
               spellcheck={false}
               aria-label={searchLabel()}
               placeholder={searchLabel()}
@@ -132,7 +134,7 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
           </label>
         </Show>
         <div class="group-people-list">
-          <Show when={props.emails}>
+          <Show when={props.emails && !(typed() && rows().length === 0)}>
             <ContactsPrompt access={contacts.access()} onAsk={() => void contacts.ask()} />
           </Show>
           <For each={rows()} keyed={(row) => row.key}>
@@ -160,6 +162,9 @@ export function GroupPeoplePicker(props: GroupPeoplePickerProps) {
             <p class="channel-picker-empty" role="status">
               {noMatch()}
             </p>
+            <Show when={props.emails}>
+              <ContactsPrompt access={contacts.access()} onAsk={() => void contacts.ask()} />
+            </Show>
           </Show>
           <Show when={rows().length === 0 && !typed() && props.emails}>
             <p class="channel-picker-empty">{t("people.search.start")}</p>
