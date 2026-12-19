@@ -16,10 +16,7 @@ export interface SidebarGuestChat {
   people: readonly ChannelFace[];
   profiles: readonly PersonProfile[];
   listed: boolean;
-}
-
-export function guestChatHostOffline(server: Pick<ServerSummary, "state" | "issue">): boolean {
-  return server.state === "offline" || server.state === "error" || server.issue?.code === "network_unavailable";
+  offline: boolean;
 }
 
 export function SidebarGuestChatMarks(props: { chat: SidebarGuestChat }) {
@@ -28,7 +25,7 @@ export function SidebarGuestChatMarks(props: { chat: SidebarGuestChat }) {
       <Show when={props.chat.server.notificationsMuted}>
         <BellOff class="size-3.5" />
       </Show>
-      <Show when={guestChatHostOffline(props.chat.server)}>
+      <Show when={props.chat.offline}>
         <CloudOff class="size-3.5" />
       </Show>
     </>

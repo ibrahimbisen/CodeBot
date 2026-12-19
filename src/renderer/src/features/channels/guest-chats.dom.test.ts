@@ -121,7 +121,7 @@ function recordingApi(answers: Answers = {}) {
           };
         return (...args: unknown[]) => {
           calls.push({ name, args });
-          return name.includes(".on") ? () => undefined : Promise.resolve(answers[name]?.());
+          return name.includes(".on") ? () => undefined : Promise.resolve().then(() => answers[name]?.());
         };
       },
     });
@@ -136,6 +136,14 @@ function recordingApi(answers: Answers = {}) {
       for (const listener of listeners) listener(event);
     });
   return { api, calls, emit };
+}
+
+async function pass(ms: number) {
+  flush();
+  await vi.advanceTimersByTimeAsync(ms);
+  flush();
+  await vi.advanceTimersByTimeAsync(0);
+  flush();
 }
 
 async function settle() {
@@ -159,7 +167,9 @@ async function everyCall(group: ChannelsPort["agent"] | GroupChatApi | Conversat
 
 function scopeHarness() {
   let channels = [summary()];
-  let viewAnswer: () => ChatGuestView = () => view;
+  let viewAnswer: () => ChatGuestView | Promise<ChatGuestView> = () => view;
+  let listAnswer: () => ChannelSummary[] = () => channels;
+  const reconnect = vi.fn(async () => undefined);
   const page = (): ChannelPage => ({
     channel: channels[0] ?? summary(),
     messages: [],
@@ -168,7 +178,7 @@ function scopeHarness() {
     throughSequence: 4,
   });
   const recorded = recordingApi({
-    "agent.listChannels": () => channels,
+    "agent.listChannels": () => listAnswer(),
     "agent.readChannel": page,
     "agent.channelCommand": () => channels[0],
     "agent.chatGuestView": () => viewAnswer(),
@@ -188,6 +198,7 @@ function scopeHarness() {
       account: () => "account",
       isOpen: open,
       readable: () => true,
+      reconnect,
       onChannelsChanged: (listener) =>
         recorded.api.agent.onScopedEvent(({ serverId, event }) => {
           if (serverId === HOST && event.type === "channels-changed") listener(event.channelId);
@@ -203,10 +214,20 @@ function scopeHarness() {
     setChannels: (next: ChannelSummary[]) => {
       channels = next;
     },
-    failView: (error: Error) => {
-      viewAnswer = () => {
-        throw error;
+    reconnect,
+    refuse: (message: string) => {
+      const fail = () => {
+        throw new Error(message);
       };
+      viewAnswer = fail;
+      listAnswer = fail;
+    },
+    neverAnswer: () => {
+      viewAnswer = () => new Promise<ChatGuestView>(() => undefined);
+    },
+    answer: () => {
+      viewAnswer = () => view;
+      listAnswer = () => channels;
     },
   };
 }
@@ -216,7 +237,10 @@ const changed = (serverId: string): ScopedAgentEvent => ({
   event: { type: "channels-changed", channelId: "c1", revision: 2 },
 });
 
-afterEach(() => window.localStorage.clear());
+afterEach(() => {
+  vi.useRealTimers();
+  window.localStorage.clear();
+});
 
 describe("calls for a chat on the computer of another person", () => {
   it("sends only the calls that a guest may use, and only to that host", async () => {
@@ -375,5 +399,102 @@ describe("a guest chat scope", () => {
     await settle();
     expect(removed.scope.phase()).toBe("removed");
     removed.dispose();
+  });
+});
+
+describe("a guest chat that does not open", () => {
+  it("says that the host has not let the person in, and opens when it does", async () => {
+    vi.useFakeTimers();
+    const chat = scopeHarness();
+    chat.refuse("Channel not found.");
+    chat.setOpen(true);
+    await pass(0);
+    expect(chat.scope.phase()).toBe("waiting");
+    expect(chat.scope.sidebarChat().offline).toBe(false);
+    chat.answer();
+    await pass(5_000);
+    expect(chat.scope.phase()).toBe("ready");
+    await pass(0);
+    expect(chat.scope.controller.state.listed).toBe(true);
+    expect(chat.scope.controller.state.page?.channel.id).toBe("c1");
+    chat.dispose();
+  });
+
+  it("opens at once when the host reports a change of the people", async () => {
+    vi.useFakeTimers();
+    const chat = scopeHarness();
+    chat.refuse("Channel not found.");
+    await pass(0);
+    chat.answer();
+    chat.emit(changed(HOST));
+    await pass(0);
+    expect(chat.scope.phase()).toBe("ready");
+    chat.dispose();
+  });
+
+  it("says so when the host refuses with another error", async () => {
+    vi.useFakeTimers();
+    const chat = scopeHarness();
+    chat.refuse("boom");
+    await pass(0);
+    expect(chat.scope.phase()).toBe("failed");
+    chat.answer();
+    await chat.scope.retry();
+    await pass(0);
+    expect(chat.scope.phase()).toBe("ready");
+    chat.dispose();
+  });
+
+  it("says after 10 seconds that a host does not answer, and asks again", async () => {
+    vi.useFakeTimers();
+    const chat = scopeHarness();
+    chat.neverAnswer();
+    await pass(9_000);
+    expect(chat.scope.phase()).toBe("connecting");
+    await pass(1_500);
+    expect(chat.scope.phase()).toBe("silent");
+    expect(chat.scope.sidebarChat().offline).toBe(true);
+    chat.answer();
+    await pass(10_000);
+    expect(chat.scope.phase()).toBe("ready");
+    expect(chat.scope.sidebarChat().offline).toBe(false);
+    chat.dispose();
+  });
+
+  it("shows a host that stays away as offline, also between two attempts", async () => {
+    vi.useFakeTimers();
+    const chat = scopeHarness();
+    chat.setServer({ state: "connecting" });
+    await pass(9_000);
+    expect(chat.scope.phase()).toBe("connecting");
+    await pass(1_500);
+    expect(chat.scope.phase()).toBe("offline");
+    chat.setServer({ state: "offline" });
+    chat.setServer({ state: "connecting" });
+    await pass(0);
+    expect(chat.scope.phase()).toBe("offline");
+    expect(chat.scope.sidebarChat().offline).toBe(true);
+    await chat.scope.retry();
+    expect(chat.reconnect).toHaveBeenCalledOnce();
+    chat.setServer({ connectionSequence: 2 });
+    await pass(0);
+    expect(chat.scope.phase()).toBe("ready");
+    chat.dispose();
+  });
+
+  it("asks again every 30 seconds for a host that is away, only while the chat is open", async () => {
+    vi.useFakeTimers();
+    const chat = scopeHarness();
+    chat.setServer({ state: "offline" });
+    await pass(60_000);
+    expect(chat.reconnect).not.toHaveBeenCalled();
+    chat.setOpen(true);
+    await pass(61_000);
+    expect(chat.reconnect).toHaveBeenCalledTimes(2);
+    chat.setServer({ connectionSequence: 2 });
+    await pass(61_000);
+    expect(chat.scope.phase()).toBe("ready");
+    expect(chat.reconnect).toHaveBeenCalledTimes(2);
+    chat.dispose();
   });
 });

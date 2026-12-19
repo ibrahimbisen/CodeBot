@@ -14,10 +14,11 @@ function snapshot(change: Partial<GuestChatSnapshot> = {}): GuestChatSnapshot {
   return {
     state: "online",
     issue: null,
-    workspaceLoaded: true,
     view,
     viewFailure: "none",
     removedFromList: false,
+    unreachable: false,
+    stalled: false,
     ...change,
   };
 }
@@ -29,7 +30,6 @@ describe("guestChatPhase", () => {
 
   it("waits while the host connects or the view is missing", () => {
     expect(guestChatPhase(snapshot({ state: "connecting" }))).toBe("connecting");
-    expect(guestChatPhase(snapshot({ workspaceLoaded: false }))).toBe("connecting");
     expect(guestChatPhase(snapshot({ view: null }))).toBe("connecting");
   });
 
@@ -50,8 +50,15 @@ describe("guestChatPhase", () => {
     expect(guestChatPhase(snapshot({ issue: "client_update_required" }))).toBe("update");
   });
 
-  it("shows failed when only the view failed", () => {
+  it("names the failure of the view, and keeps a chat that is already open", () => {
     expect(guestChatPhase(snapshot({ view: null, viewFailure: "failed" }))).toBe("failed");
+    expect(guestChatPhase(snapshot({ view: null, viewFailure: "waiting" }))).toBe("waiting");
+    expect(guestChatPhase(snapshot({ viewFailure: "failed" }))).toBe("ready");
+  });
+
+  it("does not wait without an end", () => {
+    expect(guestChatPhase(snapshot({ view: null, stalled: true }))).toBe("silent");
+    expect(guestChatPhase(snapshot({ state: "connecting", unreachable: true }))).toBe("offline");
   });
 });
 
@@ -69,6 +76,10 @@ describe("guestViewFailure", () => {
   it("reads a guest that is gone as removed", () => {
     expect(guestViewFailure({ status: 403 }, "")).toBe("removed");
     expect(guestViewFailure(new Error("x"), "This guest is not in the chat any more.")).toBe("removed");
+  });
+
+  it("reads a chat that the host does not show yet as waiting", () => {
+    expect(guestViewFailure(new Error("x"), "Channel not found.")).toBe("waiting");
   });
 
   it("keeps other failures as failed", () => {

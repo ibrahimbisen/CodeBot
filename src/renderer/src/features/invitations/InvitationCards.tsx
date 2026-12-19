@@ -4,6 +4,7 @@ import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import { usePlatform } from "../../platform";
 import { useAuth } from "../account/account-context";
+import { rememberGuestHostName } from "../channels/guest-chat-state";
 import { useGuestChats } from "../channels/guest-chats-context";
 import { invitationsPort } from "./invitations-port";
 import { createInvitationsStore, errorHasCode, type InvitationsSnapshot } from "./invitations-store";
@@ -44,7 +45,10 @@ export function useSidebarInvitations(compact: () => boolean): () => InvitationP
   const mainWindow = !platform.chatWindow;
   const store = createInvitationsStore({
     port: mainWindow ? invitationsPort() : emptyPort,
-    openChat: (serverId) => guestChats.openInvitedChat(serverId),
+    openChat: (serverId, hostName) => {
+      if (hostName !== null) rememberGuestHostName(serverId, hostName);
+      guestChats.openInvitedChat(serverId);
+    },
     errorText: (error, kind, name) =>
       errorHasCode(error, "rate_limited")
         ? t("chat-invitations.card.rateLimited")

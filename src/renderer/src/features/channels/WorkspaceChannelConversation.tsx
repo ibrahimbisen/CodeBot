@@ -116,7 +116,7 @@ export function DesktopChannelConversation(props: {
     channelId: props.channelId,
     isOwnSender,
     connectionReady,
-    hostOffline: () => activeServer()?.state === "offline" || activeServer()?.state === "error",
+    hostOffline: () => hostOffline(),
     routines: {
       localHost: () => activeServer()?.kind === "local",
       onceSchedule: () => serverSupportsCapability(activeServer(), "routines-once-v1"),
@@ -132,7 +132,8 @@ export function DesktopChannelConversation(props: {
   });
   const guestAgents = createMemo(() => guest?.view().agents.map(guestAgentProfile) ?? []);
   const guestMentionAgents = () => [...(guest?.view().mayAskAgents ? guestAgents() : []), ...view.mentionAgents()];
-  const hostOffline = () => activeServer()?.state === "offline" || activeServer()?.state === "error";
+  const hostOffline = () =>
+    guest?.scope.hostOffline() ?? (activeServer()?.state === "offline" || activeServer()?.state === "error");
   const channelSource = createMemo(() => {
     if (!guest) return view.source;
     return guestChannelSource(view.source, {
