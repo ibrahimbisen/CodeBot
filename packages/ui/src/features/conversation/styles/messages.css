@@ -182,7 +182,8 @@
   padding-inline: 0;
 }
 
-.message-entry-user .message-action-row > .message-time {
+.message-entry-user .message-action-row > .message-time,
+.message-entry-timed .message-action-row > .message-time {
   order: -1;
 }
 
@@ -199,7 +200,7 @@
   opacity: 1;
 }
 
-.message-entry-timed.message-entry-user .message-action-row {
+.message-entry-timed .message-action-row {
   position: relative;
 }
 
@@ -208,8 +209,13 @@
   inset-inline-end: 100%;
 }
 
+.message-entry-timed.message-entry-agent .message-action-row > .message-actions {
+  position: absolute;
+  inset-inline-start: 100%;
+}
+
 .message-entry-timed .message-author-name > .message-time,
-.message-entry-timed.message-entry-user .message-action-row > .message-time {
+.message-entry-timed .message-action-row > .message-time {
   opacity: 1;
 }
 

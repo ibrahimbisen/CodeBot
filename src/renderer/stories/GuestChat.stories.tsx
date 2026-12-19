@@ -9,6 +9,7 @@ import { CodeBotPlayground } from "../src/preview/CodeBotPlayground";
 import type { MockChannelSeed } from "../src/preview/mock-channels";
 import { createMockCodeBot, type MockCodeBotOptions } from "../src/preview/mock-codebot";
 import { STORY_SERVERS } from "./fixtures";
+import { ASKED_CHAT_ID, askedChatSeed } from "./group-chat-fixtures";
 
 const meta = {
   title: "Channels/Guest chat",
@@ -213,6 +214,7 @@ function GuestChatPlayground(props: {
   server?: Partial<ServerSummary>;
   view?: Partial<ChatGuestView> | "removed";
   withAgent?: boolean;
+  channels?: MockChannelSeed[];
   options?: MockCodeBotOptions;
 }) {
   return (
@@ -223,7 +225,11 @@ function GuestChatPlayground(props: {
       }}
       dependencies={{
         createMock: (options) =>
-          twoHosts(options, { channels: seed(props.withAgent === true), agents: [] }, props.view ?? {}),
+          twoHosts(
+            options,
+            { channels: props.channels ?? seed(props.withAgent === true), agents: [] },
+            props.view ?? {},
+          ),
         renderApp: () => <App />,
       }}
     />
@@ -237,6 +243,24 @@ export const Chat: Story = {
 export const ChatWithAgents: Story = {
   render: () => (
     <GuestChatPlayground withAgent view={{ mayAskAgents: true, agents: [{ id: "research", name: "Research" }] }} />
+  ),
+};
+
+export const AgentsAsked: Story = {
+  render: () => (
+    <GuestChatPlayground
+      channels={[askedChatSeed("guest")]}
+      view={{
+        channelId: ASKED_CHAT_ID,
+        chatName: "Tender group",
+        mayAskAgents: true,
+        agents: [
+          { id: "research", name: "Research" },
+          { id: "sales", name: "Sales Outbound" },
+          { id: "chief", name: "Chief of Staff" },
+        ],
+      }}
+    />
   ),
 };
 

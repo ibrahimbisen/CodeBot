@@ -250,6 +250,8 @@ export function createChannelsController(env: ChannelsEnvironment) {
           Object.assign(state.page, { channel: page.channel, throughSequence: page.throughSequence });
           if (page.waits === undefined) delete state.page.waits;
           else state.page.waits = page.waits;
+          if (page.agentStates === undefined) delete state.page.agentStates;
+          else state.page.agentStates = page.agentStates;
           if (merged.takeFetchedCursor) takeOlderWindow(state.page, page);
         } else if (withPage || !selectedExists) state.page = page;
         if (withPage || !selectedExists) state.loading = false;

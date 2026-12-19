@@ -1,4 +1,5 @@
-import type { ChannelPerson, ChatGuestView, TeamPerson } from "@codebot/contracts/ipc";
+import type { ChannelAgentState, ChannelPage, ChannelPerson, ChatGuestView, TeamPerson } from "@codebot/contracts/ipc";
+import { channelRoutingConversationEvent } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
 import { Button, CloudOff, Dialog, IconButton, UsersRound, X } from "@codebot/ui";
 import type { AgentProfile } from "@codebot/ui/data";
@@ -28,6 +29,20 @@ export function guestAgentProfile(agent: ChatGuestView["agents"][number]): Agent
     time: "",
     preview: "",
   };
+}
+
+const ROUTING_TEXT = /^(?:Assigned to|Continuing existing work with) (.+)\.$/s;
+
+export function guestAgents(view: ChatGuestView, page: ChannelPage | null): AgentProfile[] {
+  const names = new Map(view.agents.map((agent) => [agent.id, agent.name]));
+  for (const entry of page?.messages ?? []) {
+    const routing = channelRoutingConversationEvent(entry.message);
+    const named = routing ? ROUTING_TEXT.exec(entry.message.text)?.[1] : undefined;
+    if (routing && named && !names.has(routing.agentId)) names.set(routing.agentId, named);
+    else if (!routing && entry.author.kind === "agent" && !names.has(entry.author.id))
+      names.set(entry.author.id, entry.author.name);
+  }
+  return [...names].map(([id, name]) => guestAgentProfile({ id, name }));
 }
 
 function GuestPeopleDialog(props: { group: GroupChatView; onClose: () => void }) {
@@ -144,8 +159,73 @@ function GuestChatHeader(props: {
   );
 }
 
-function GuestAboveComposer(props: { mayAskAgents: boolean; group: GroupChatView }) {
+function GuestAgentStates(props: { channelId: string; hostName: string; states: readonly ChannelAgentState[] }) {
+  const channels = useChannels();
+  const { t, sourceText: localized } = useText();
+  const approvals = () => props.states.filter((state) => state.state === "approval");
+  const failures = () => props.states.filter((state) => state.state === "failed");
+  return (
+    <>
+      <For each={approvals()}>
+        {(state) => (
+          <p class="channel-wait-note" role="status">
+            {t("guest-chat.agent.approval", { name: state.name, host: props.hostName })}
+          </p>
+        )}
+      </For>
+      <Show when={failures().length > 0}>
+        <div class="channel-paused-tasks">
+          <For each={failures()}>
+            {(state) => (
+              <section class="channel-paused-task" aria-label={t("guest-chat.agent.failed", { name: state.name })}>
+                <div class="channel-paused-task-text">
+                  <p class="channel-paused-task-subject">
+                    <strong>{t("guest-chat.agent.failed", { name: state.name })}</strong>
+                  </p>
+                  <p class="channel-paused-task-reason">
+                    {state.reason ? localized(state.reason) : t("guest-chat.agent.askAgain")}
+                  </p>
+                </div>
+                <Show when={state.retry}>
+                  <div class="channel-paused-task-actions">
+                    <Button
+                      size="xs"
+                      onClick={() =>
+                        void channels.command({
+                          type: "resume",
+                          operationId: crypto.randomUUID(),
+                          channelId: props.channelId,
+                          taskId: state.taskId,
+                          recipientAgentId: null,
+                        })
+                      }
+                    >
+                      {t("common.tryAgain")}
+                    </Button>
+                  </div>
+                </Show>
+              </section>
+            )}
+          </For>
+        </div>
+      </Show>
+    </>
+  );
+}
+
+function GuestAboveComposer(props: {
+  channelId: string;
+  hostName: string;
+  hostOffline: boolean;
+  mayAskAgents: boolean;
+  group: GroupChatView;
+}) {
+  const channels = useChannels();
   const { t } = useText();
+  const states = () => {
+    const page = channels.state.page;
+    return page?.channel.id === props.channelId && !props.hostOffline ? (page.agentStates ?? []) : [];
+  };
   return (
     <>
       <GroupTypingLine names={props.group.typingNames()} />
@@ -165,6 +245,7 @@ function GuestAboveComposer(props: { mayAskAgents: boolean; group: GroupChatView
           </Button>
         </div>
       </Show>
+      <GuestAgentStates channelId={props.channelId} hostName={props.hostName} states={states()} />
     </>
   );
 }
@@ -173,6 +254,7 @@ export function guestChannelSource(
   base: ConversationChannelSource,
   guest: {
     view: () => ChatGuestView;
+    page: () => ChannelPage | null;
     group: GroupChatView;
     hostName: () => string;
     host: () => TeamPerson;
@@ -186,6 +268,12 @@ export function guestChannelSource(
     ...base,
     guest: true,
     stopAwaitingReply: undefined,
+    workers: () =>
+      guest.hostOffline()
+        ? []
+        : (guest.page()?.agentStates ?? [])
+            .filter((state) => state.state === "working")
+            .map((state) => ({ id: state.agentId, name: state.name })),
     group: base.group && {
       ...base.group,
       callsAgents: (text) => mayAsk() && base.group?.callsAgents(text) === true,
@@ -201,7 +289,15 @@ export function guestChannelSource(
       />
     ),
     SettingsPane: () => null,
-    AboveComposer: () => <GuestAboveComposer mayAskAgents={mayAsk()} group={guest.group} />,
+    AboveComposer: () => (
+      <GuestAboveComposer
+        channelId={base.id}
+        hostName={guest.hostName()}
+        hostOffline={guest.hostOffline()}
+        mayAskAgents={mayAsk()}
+        group={guest.group}
+      />
+    ),
     EmptyState: () => <ChannelEmptyState channelId={base.id} group={group} />,
   };
 }

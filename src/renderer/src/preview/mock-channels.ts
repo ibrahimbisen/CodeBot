@@ -7,6 +7,7 @@ import { leadingAddress } from "@codebot/contracts/chat-tag-references";
 import type {
   AgentEvent,
   Channel,
+  ChannelAgentState,
   ChannelCommand,
   ChannelGuests,
   ChannelGuestsInput,
@@ -90,6 +91,8 @@ function savedPeople(
 export interface MockChannelSeed {
   channel: Channel;
   messages: ChannelMessage[];
+  tasks?: ChannelTask[];
+  agentStates?: ChannelAgentState[];
   unreadCount?: number;
   guests?: ChatGuest[];
   invites?: ChannelInvite[];
@@ -107,7 +110,10 @@ export function createMockChannels(
   const messages = new Map<string, ChannelMessage[]>(
     seeds.map((seed) => [seed.channel.id, structuredClone(seed.messages)]),
   );
-  const tasks = new Map<string, ChannelTask[]>();
+  const tasks = new Map<string, ChannelTask[]>(
+    seeds.flatMap((seed) => (seed.tasks ? [[seed.channel.id, structuredClone(seed.tasks)] as const] : [])),
+  );
+  const agentStates = new Map(seeds.map((seed) => [seed.channel.id, seed.agentStates]));
   const receipts = new Map<string, Channel>();
   const memories = new Map<string, ChannelMemory[]>();
   const routines = new Map<string, ChannelRoutine[]>();
@@ -150,6 +156,7 @@ export function createMockChannels(
       tasks: structuredClone(tasks.get(channelId) ?? []),
       olderCursor: null,
       throughSequence: messages.get(channelId)?.length ?? 0,
+      ...(agentStates.get(channelId) ? { agentStates: structuredClone(agentStates.get(channelId)) ?? [] } : {}),
     }),
     channelCommand: async (input: ChannelCommand): Promise<Channel> => {
       if (input.type === "read") unread.set(input.channelId, 0);

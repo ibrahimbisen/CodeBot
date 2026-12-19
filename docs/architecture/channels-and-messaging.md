@@ -228,6 +228,10 @@ section 9 of the plan, and "Chats for guests" in [servers](servers.md)).
 - When a person without earlier messages joins, the agents of the chat forget the chat before that point
   (`end_agent_memory`). The host refuses the change while an agent works in the chat.
 - Mute sets the member's notification level for the chat id (`/v1/agent-notification-levels/set`).
+- `channels.read` and `/v1/channels/read` send `agentStates` for these chats: each asked agent that works, waits for an
+  approval, or did not answer, with the reason only when it is a fixed app text. Both sides show it above the message
+  box. Only the person who asked gets Try again in an invited chat.
+- A request that did not start before the app closed, and is older than 10 minutes, stays paused after the restart.
 - The person who runs the computer can open the database file. The dialog says so.
 - People have a round avatar: their photo or their initials in a stable color (`PersonAvatar`). Agents keep the faces.
 
@@ -296,6 +300,11 @@ replies to that task, because a new child task has the request of its parent. A 
 `channelLeadRequired`. A save that sets a new lead queues these requests again, and the lead routes
 them. A lead change does not move a task that already has an owner. The member packet names the lead
 (`leadAgentId`).
+
+In the Rust engine, `crates/agent-host/src/channels/packet.rs` builds the text that a member gets (the request, the
+members, the messages before it), and `capture.rs` copies each finished message of the execution thread into the channel.
+A turn that ends without an answer sets its task to failed (`channelNoAnswer`), never to completed. The engine sends the
+full packet for each turn; it does not send deltas or write summaries yet.
 
 Channel tools retrieve history, assign a child task, transfer ownership, and report results. The
 runtime supplies channel and caller identity. A child keeps its parent owner; a transfer changes it.

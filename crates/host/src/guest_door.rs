@@ -628,6 +628,12 @@ fn guest_agent_state(state: &Value, member_id: &str, may_ask: bool) -> Value {
     if may_ask && state["state"] == "failed" && state["requestedBy"].as_str() == Some(member_id) {
         shown.insert("retry".into(), json!(true));
     }
+    if let Some(name) = shown.get("name").and_then(Value::as_str).map(|name| js_slice(name, 200)) {
+        shown.insert("name".into(), json!(name));
+    }
+    if let Some(reason) = shown.get("reason").and_then(Value::as_str).map(|reason| js_slice(reason, 500)) {
+        shown.insert("reason".into(), json!(reason));
+    }
     Value::Object(shown)
 }
 
@@ -635,7 +641,7 @@ fn guest_page(page: &Value, member_id: &str, may_ask: bool) -> Value {
     let mut shown = copied(page, &["olderCursor", "throughSequence", "olderCount", "oldestAt"]);
     shown.insert("channel".into(), guest_channel(page.get("channel").unwrap_or(&Value::Null), member_id, may_ask));
     let messages = page.get("messages").and_then(Value::as_array).into_iter().flatten().filter(|item| !work_note(item)).map(guest_message).collect();
-    let states: Vec<Value> = page.get("agentStates").and_then(Value::as_array).into_iter().flatten().map(|state| guest_agent_state(state, member_id, may_ask)).collect();
+    let states: Vec<Value> = page.get("agentStates").and_then(Value::as_array).into_iter().flatten().take(200).map(|state| guest_agent_state(state, member_id, may_ask)).collect();
     if !states.is_empty() {
         shown.insert("agentStates".into(), Value::Array(states));
     }

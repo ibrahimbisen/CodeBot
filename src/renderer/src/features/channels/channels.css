@@ -401,7 +401,8 @@
   font-size: var(--codebot-text-sm);
   line-height: var(--codebot-leading-sm);
 }
-.channel-wait-note + .channel-paused-tasks {
+.channel-wait-note + .channel-paused-tasks,
+.group-ask-agents + .channel-paused-tasks {
   margin-top: 0;
 }
 

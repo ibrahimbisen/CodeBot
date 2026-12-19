@@ -3,7 +3,7 @@ import { App } from "../src/App";
 import { CodeBotPlayground } from "../src/preview/CodeBotPlayground";
 import { createMockCodeBot, type MockCodeBotControls, type MockCodeBotOptions } from "../src/preview/mock-codebot";
 import { STORY_HOST_STATUS, STORY_PRESENCE, STORY_SERVERS, STORY_TEAM_MEMBERS } from "./fixtures";
-import { groupChatSeeds } from "./group-chat-fixtures";
+import { askedChatSeed, groupChatSeeds } from "./group-chat-fixtures";
 
 declare global {
   interface Window {
@@ -47,6 +47,10 @@ function GroupChatPlayground(props: { options?: MockCodeBotOptions }) {
 
 export const Playground: Story = {
   render: () => <GroupChatPlayground />,
+};
+
+export const AgentsAsked: Story = {
+  render: () => <GroupChatPlayground options={{ channels: [askedChatSeed("host")] }} />,
 };
 
 export const WithPhoto: Story = {
