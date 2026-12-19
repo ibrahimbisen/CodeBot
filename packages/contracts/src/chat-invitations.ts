@@ -14,10 +14,12 @@ export const CHAT_NAME_LIMIT = 120;
 const CHANNEL_INVITE_ITEMS_LIMIT = 50;
 
 export const DIRECTORY_SCOPES = ["all", "known", "none"] as const;
+export const PERSON_ACCESS_STATES = ["allowed", "waiting", "refused"] as const;
 export const CHAT_INVITATION_STATES = ["sent", "delivered", "seen", "joined", "declined", "expired"] as const;
 export const CHAT_INVITATION_DELIVERIES = ["app", "email", "link"] as const;
 
 export type DirectoryScope = (typeof DIRECTORY_SCOPES)[number];
+export type PersonAccess = (typeof PERSON_ACCESS_STATES)[number];
 export type ChatInvitationState = (typeof CHAT_INVITATION_STATES)[number];
 export type ChatInvitationDelivery = (typeof CHAT_INVITATION_DELIVERIES)[number];
 
@@ -28,12 +30,39 @@ export interface DirectoryPerson {
   avatarUrl: string | null;
   known: boolean;
   unconfirmed: boolean;
+  /** Only the owner of the service gets this field. Absent: the person is allowed. */
+  access?: PersonAccess;
 }
 
 export interface PeopleDirectory {
   scope: DirectoryScope;
   truncated: boolean;
   people: DirectoryPerson[];
+  /** True only for the owner of the service: the owner may allow and refuse people. */
+  manage?: true;
+}
+
+export interface PersonAccessEntry {
+  userId: string;
+  email: string;
+  name: string | null;
+  avatarUrl: string | null;
+  access: PersonAccess;
+  unconfirmed: boolean;
+  /** Sign-up time in milliseconds. */
+  createdAt: number;
+}
+
+export interface PeopleAccess {
+  /** False when the service is too old: it has no list of access. */
+  supported: boolean;
+  people: PersonAccessEntry[];
+  truncated: boolean;
+}
+
+export interface PersonAccessInput {
+  userId: string;
+  access: PersonAccess;
 }
 
 export interface SentChatInvitation {
@@ -136,6 +165,8 @@ export interface ChannelInvitations {
 
 export const EMPTY_PEOPLE_DIRECTORY: PeopleDirectory = { scope: "none", truncated: false, people: [] };
 
+export const EMPTY_PEOPLE_ACCESS: PeopleAccess = { supported: false, people: [], truncated: false };
+
 export function emptyChatInvitationList(): ChatInvitationList {
   return { supported: false, invitations: [] };
 }
@@ -168,15 +199,51 @@ function decodeDirectoryPerson(value: unknown): DirectoryPerson | null {
     avatarUrl: nullableText(value.avatarUrl, INPUT_LIMITS.avatarUrl),
     known: value.known === true,
     unconfirmed: value.unconfirmed === true,
+    ...(value.access === "waiting" || value.access === "refused" ? { access: value.access } : {}),
   };
 }
 
+function decodePersonAccessEntry(value: unknown): PersonAccessEntry | null {
+  if (
+    !isDynamicRecord(value) ||
+    !isIdentifier(value.userId) ||
+    !isBoundedString(value.email, INPUT_LIMITS.email) ||
+    !isOneOf(PERSON_ACCESS_STATES, value.access)
+  )
+    return null;
+  return {
+    userId: value.userId,
+    email: value.email,
+    name: nullableText(value.name, INPUT_LIMITS.accountName),
+    avatarUrl: nullableText(value.avatarUrl, INPUT_LIMITS.avatarUrl),
+    access: value.access,
+    unconfirmed: value.unconfirmed === true,
+    createdAt: finiteTime(value.createdAt) ? value.createdAt : 0,
+  };
+}
+
+export function decodePeopleAccess(value: unknown): PeopleAccess {
+  const record = decodeRecord(value, "people access");
+  return {
+    supported: true,
+    truncated: record.truncated === true,
+    people: decodeItems(record.people, PEOPLE_DIRECTORY_LIMIT, decodePersonAccessEntry),
+  };
+}
+
+export function parsePersonAccess(value: unknown): PersonAccessInput {
+  const record = decodeRecord(value, "person access");
+  if (!isIdentifier(record.userId) || !isOneOf(PERSON_ACCESS_STATES, record.access))
+    throw new Error("Invalid person access.");
+  return { userId: record.userId, access: record.access };
+}
 export function decodePeopleDirectory(value: unknown): PeopleDirectory {
   const record = decodeRecord(value, "people directory");
   return {
     scope: isOneOf(DIRECTORY_SCOPES, record.scope) ? record.scope : "known",
     truncated: record.truncated === true,
     people: decodeItems(record.people, PEOPLE_DIRECTORY_LIMIT, decodeDirectoryPerson),
+    ...(record.manage === true ? { manage: true as const } : {}),
   };
 }
 
