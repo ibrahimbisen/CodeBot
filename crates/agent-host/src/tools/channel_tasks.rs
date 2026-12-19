@@ -33,7 +33,7 @@ const ASSIGNMENT_LIMIT_ERROR: &str = "The automatic assignment limit was reached
 /// `CHANNEL_CHANGE_ITEM_TYPE`.
 const CHANGE_ITEM_TYPE: &str = "channel-change";
 /// `CHANNEL_REPLY_LIMIT`, `CHANNEL_REPLY_CHARACTERS`.
-const REPLY_LIMIT: usize = 2;
+pub(crate) const REPLY_LIMIT: usize = 2;
 const REPLY_CHARACTERS: usize = 2_000;
 /// `INPUT_LIMITS.messageText`, `.agentMemoryText`, `.agentDescription`, `.agents`, `.identifier`.
 const MESSAGE_TEXT: usize = 100_000;
@@ -46,7 +46,7 @@ const HISTORY_MESSAGE_CHARACTERS: usize = 16_000;
 const HISTORY_TASK_CHARACTERS: usize = 2_000;
 const HISTORY_HEAD_SHARE: f64 = 0.75;
 /// `CHANNEL_LANGUAGE_RULE`.
-const LANGUAGE_RULE: &str = "Write each line for the people in this channel in the language of their messages, not in the language of CodeBot notes, tool results or other members. When the channel instructions or your instructions name a language, use that language.";
+pub(crate) const LANGUAGE_RULE: &str = "Write each line for the people in this channel in the language of their messages, not in the language of CodeBot notes, tool results or other members. When the channel instructions or your instructions name a language, use that language.";
 const PERSON_REQUEST_REQUIRED: &str = "Only a person's request in this channel can change its members, instructions or routines. This task started from a routine run or from an agent.";
 const PERSON_CANCEL_REQUIRED: &str = "Only a person's request in this channel can cancel a run. This task started from a routine run or from an agent.";
 const ROUTINE_TOOLS: [&str; 4] = ["channel_list_routines", "channel_create_routine", "channel_update_routine", "channel_delete_routine"];
@@ -124,7 +124,7 @@ fn running_task(host: &AgentHost, channel_id: &str, agent_id: &str, turn_id: &st
 }
 
 /// `isMemberThinking(message)`.
-fn is_member_thinking(entry: &Value) -> bool {
+pub(crate) fn is_member_thinking(entry: &Value) -> bool {
     static REASONING: OnceLock<fancy_regex::Regex> = OnceLock::new();
     let reasoning = REASONING.get_or_init(|| js_regex(r":(?:reasoning|thought(?::\d+)?)$", true, false));
     let body = &entry["message"];
@@ -132,7 +132,7 @@ fn is_member_thinking(entry: &Value) -> bool {
 }
 
 /// `withoutOwnNameLabel(text, name)`: a leading "Name:" label of the agent's own name goes.
-fn without_own_name_label(text: &str, name: &str) -> String {
+pub(crate) fn without_own_name_label(text: &str, name: &str) -> String {
     static LABEL: OnceLock<fancy_regex::Regex> = OnceLock::new();
     let own = name.trim().to_lowercase();
     let label = LABEL.get_or_init(|| js_regex(r"^\s*(?:\*\*|__)?([^\n:*_]{1,80}?)\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*", true, false));

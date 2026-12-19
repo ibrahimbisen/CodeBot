@@ -114,6 +114,12 @@ export const messages = defineMessages("error.backend", {
     "This request exceeds the routing context limit. Select a member or send a shorter request.",
   "error.backend.channelTaskMemberRequired": "Choose a member for this task.",
   "error.backend.channelTaskStopped": "Stopped. Continue or reassign this task.",
+  "error.backend.channelTaskFailed": "The agent could not complete this task.",
+  "error.backend.channelNoAnswer": "The agent ended without an answer. Try again.",
+  "error.backend.channelStartTooLate":
+    "The app closed before the agent started. Try again if you still need an answer.",
+  "error.backend.channelTurnUnconfirmed":
+    "The previous turn has no confirmed result. Check its work before you resume.",
   "error.backend.channelRoutingUnreadable": "The lead could not route this message. Reassign it to a member.",
   "error.backend.channelRoutingFailed": "Routing failed. Choose a member or try again.",
   "error.backend.channelLeadTimedOut": "The channel lead did not answer in time. Choose a member or try again.",

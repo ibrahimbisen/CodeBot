@@ -1,0 +1,368 @@
+use async_trait::async_trait;
+use codebot_agent_host::channels::apply::apply;
+use codebot_agent_host::channels::recover::recover;
+use codebot_agent_host::channels::service::page_as;
+use codebot_agent_host::channels::store::store;
+use codebot_agent_host::channels::writes::ChannelChange;
+use codebot_agent_host::host::HostHooks;
+use codebot_agent_host::lifecycle::create;
+use codebot_agent_host::ports::Answer;
+use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
+use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
+use codebot_agent_host::providers::runtime::{CliLookup, provider_for_agent};
+use codebot_agent_host::providers::{BoxFuture, ClientFactory, ProviderContext};
+use codebot_agent_host::{AgentHost, AgentHostConfig};
+use codebot_app_services::AppServices;
+use codebot_db::endpoints::MainDb;
+use codebot_runtime::agent_client::Capabilities;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct FakeLookup;
+
+impl CliLookup for FakeLookup {
+    fn choose(
+        &self,
+        cli_provider: &str,
+        _bundled: Option<String>,
+        _prefer_installed: bool,
+        _installed_chosen: bool,
+    ) -> BoxFuture<Result<InstalledFirstChoice, CliError>> {
+        let cli = CliInfo {
+            executable: format!("/fake/bin/{cli_provider}"),
+            version: "9.9.9".into(),
+            source: CliSource::System,
+            launch_path: None,
+            incomplete: false,
+        };
+        Box::pin(async move { Ok(InstalledFirstChoice { cli, passed_over: None }) })
+    }
+}
+
+struct FakeCodex {
+    provider: String,
+    sender: mpsc::UnboundedSender<RuntimeEvent>,
+    receiver: Mutex<Option<mpsc::UnboundedReceiver<RuntimeEvent>>>,
+    running: AtomicBool,
+    turns: Arc<AtomicU64>,
+    threads: Arc<AtomicU64>,
+    prompts: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeCodex {
+    fn run_turn(&self, thread: Value, turn: String, prompt: String) {
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            let note = |method: &str, params: Value| {
+                let _ = sender.send(RuntimeEvent::Notification { method: method.into(), params });
+            };
+            let item = |kind: &str, text: &str, name: &str| {
+                let id = format!("msg_{turn}_{name}");
+                note("item/started", json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": id, "text": "", "phase": kind } }));
+                note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": id, "delta": text }));
+                note("item/completed", json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": id, "text": text, "phase": kind } }));
+            };
+            note("turn/started", json!({ "threadId": thread, "turn": { "id": turn } }));
+            if prompt.contains("please break") {
+                note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "failed", "error": { "message": "The model broke." } } }));
+                return;
+            }
+            if prompt.contains("Select the channel members who respond") {
+                item("final_answer", "{\"agentIds\":[\"m1\",\"m2\",\"m3\"]}", "answer");
+            } else if !prompt.contains("please be silent") {
+                let plain = prompt.replace('\\', "");
+                let agent = plain.split("\"agentId\":\"").last().and_then(|rest| rest.split('"').next()).unwrap_or("nobody").to_string();
+                item("commentary", "I look at the question.", "note");
+                item("final_answer", &format!("Hello from {agent}"), "answer");
+            }
+            note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
+        });
+    }
+}
+
+#[async_trait]
+impl RuntimeClient for FakeCodex {
+    fn provider(&self) -> &str {
+        &self.provider
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { provider: self.provider.clone(), ..Capabilities::default() }
+    }
+    fn running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+    fn start(&self) -> Result<(), String> {
+        self.running.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    async fn request(&self, method: &str, params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
+        Ok(match method {
+            "initialize" => json!({ "userAgent": "fake-codex/0" }),
+            "account/read" => json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } }),
+            "model/list" => json!({
+                "data": [{ "id": "gpt-5.5", "model": "gpt-5.5", "displayName": "GPT-5.5" }],
+                "nextCursor": null,
+            }),
+            "thread/start" => json!({ "thread": { "id": format!("thr_{}", self.threads.fetch_add(1, Ordering::SeqCst) + 1) } }),
+            "thread/resume" => json!({ "thread": { "id": params["threadId"] } }),
+            "turn/start" => {
+                let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
+                let prompt = params["input"].to_string();
+                lock(&self.prompts).push(prompt.clone());
+                self.run_turn(params["threadId"].clone(), turn.clone(), prompt);
+                json!({ "turn": { "id": turn, "status": "inProgress" } })
+            }
+            _ => json!({}),
+        })
+    }
+    fn notify(&self, _method: &str, _params: Option<Value>) {}
+    fn respond(&self, _id: &Value, _result: Value) {}
+    fn respond_error(&self, _id: &Value, _code: i64, _message: &str, _data: Option<Value>) {}
+    async fn stop(&self) {
+        self.running.store(false, Ordering::SeqCst);
+    }
+    fn take_events(&self) -> Option<mpsc::UnboundedReceiver<RuntimeEvent>> {
+        lock(&self.receiver).take()
+    }
+}
+
+#[derive(Default)]
+struct FakeFactory {
+    turns: Arc<AtomicU64>,
+    threads: Arc<AtomicU64>,
+    prompts: Arc<Mutex<Vec<String>>>,
+}
+
+impl ClientFactory for FakeFactory {
+    fn create(
+        &self,
+        provider: &str,
+        _cli: &CliInfo,
+        _request_timeout: Duration,
+        _context: &dyn ProviderContext,
+    ) -> Result<Arc<dyn RuntimeClient>, String> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        Ok(Arc::new(FakeCodex {
+            provider: provider.to_string(),
+            sender,
+            receiver: Mutex::new(Some(receiver)),
+            running: AtomicBool::new(false),
+            turns: Arc::clone(&self.turns),
+            threads: Arc::clone(&self.threads),
+            prompts: Arc::clone(&self.prompts),
+        }))
+    }
+}
+
+fn open(folder: &Path) -> (Arc<AgentHost>, Arc<FakeFactory>) {
+    let config = AgentHostConfig {
+        user_data: folder.join("userData"),
+        home: folder.join("home"),
+        app_version: "0.0.0".into(),
+        db: Arc::new(MainDb::new(None)),
+        services: AppServices::not_ready(),
+    };
+    let host = AgentHost::with_hooks(config, HostHooks { start_on_first_call: true, ..HostHooks::default() });
+    stand_in_ports(&host);
+    let factory = Arc::new(FakeFactory::default());
+    host.providers().set_cli_lookup(Arc::new(FakeLookup));
+    host.providers().set_client_factory(factory.clone());
+    (host, factory)
+}
+
+fn stand_in_ports(host: &Arc<AgentHost>) {
+    let ports = host.ports();
+    let gates: [(&'static str, &str, Value); 10] = [
+        ("drain", "duplication.mayDrain", json!(true)),
+        ("drain", "profileSave.mayDrain", json!(true)),
+        ("drain", "routines.mayDrain", json!(true)),
+        ("drain", "routines.linkedRunForDelivery", Value::Null),
+        ("drain", "memory.mayDrain", json!(true)),
+        ("drain", "memory.held", Value::Null),
+        ("drain", "memory.turnLimit", Value::Null),
+        ("drain", "memory.reserveTurn", Value::Null),
+        ("drain", "memory.releaseTurn", Value::Null),
+        ("threads", "mcpShapes.usableMcpServers", json!([])),
+    ];
+    for (scope, name, answer) in gates {
+        if !ports.answered(scope).iter().any(|known| known == name) {
+            ports.answer(scope, name, move |_| Ok(answer.clone()));
+        }
+    }
+    let weak = Arc::downgrade(host);
+    ports.answer_async("drain", "providers.ensureAgentClient", move |request| {
+        let agent = request.arg(0).clone();
+        let Some(host) = weak.upgrade() else { return Answer::Now(Err("stopped".into())) };
+        Answer::Later(Box::pin(async move {
+            let client = host.providers().ensure_agent_client(&agent).await.map_err(|error| error.message())?;
+            let provider = provider_for_agent(&agent);
+            let encoded = host.ports().encode_client(&client, &provider, false);
+            Ok(json!({ "id": encoded, "provider": provider }))
+        }))
+    });
+}
+
+fn person(id: &str) -> Value {
+    json!({ "kind": "member", "id": id, "name": id.to_uppercase() })
+}
+
+struct World {
+    host: Arc<AgentHost>,
+    factory: Arc<FakeFactory>,
+    agents: Vec<(String, String)>,
+    _folder: tempfile::TempDir,
+}
+
+impl World {
+    async fn open() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let (host, factory) = open(folder.path());
+        host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.unwrap().unwrap();
+        let mut agents = Vec::new();
+        for name in ["Ada", "Bob", "Cleo"] {
+            let input = json!({ "name": name, "title": "", "description": "", "avatarSeed": "seed-1", "avatarHue": null });
+            let agent = host.run(move |host| async move { create::create_agent_profile(&host, input.as_object().unwrap()).await }).await.unwrap().unwrap();
+            agents.push((agent["id"].as_str().unwrap().to_string(), name.to_string()));
+        }
+        let members: Vec<Value> = agents.iter().map(|(id, _)| json!({ "agentId": id })).collect();
+        let draft = json!({
+            "name": "gang", "title": "", "instructions": "", "members": members, "leadAgentId": agents[0].0, "talk": "people", "isolated": true,
+            "people": [{ "memberId": "pat", "since": "start" }, { "memberId": "sam", "since": "start" }]
+        });
+        apply(&host, json!({ "type": "save", "operationId": "s", "channelId": "c1", "draft": draft }), person("pat"), vec![]).await.unwrap();
+        Self { host, factory, agents, _folder: folder }
+    }
+
+    async fn send(&self, who: &str, operation: &str, text: &str, ask: bool, to: Option<&str>) {
+        let mut command = json!({ "type": "send", "operationId": operation, "channelId": "c1", "text": text, "recipientAgentId": to, "replyToMessageId": null, "attachmentDraftIds": [] });
+        if ask {
+            command["askAgents"] = json!(true);
+        }
+        apply(&self.host, command, person(who), vec![]).await.unwrap();
+    }
+
+    async fn page(&self) -> Value {
+        self.host.run(|host| async move { page_as(&host, "c1", None, Some("sam")).unwrap() }).await.unwrap()
+    }
+
+    async fn settled(&self) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let page = self.page().await;
+            let tasks = page["tasks"].as_array().unwrap();
+            if !tasks.is_empty() && tasks.iter().all(|task| matches!(task["state"].as_str(), Some("completed" | "failed" | "paused" | "cancelled"))) {
+                return page;
+            }
+            assert!(Instant::now() < deadline, "the tasks did not end: {page}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+fn answers(page: &Value) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["message"]["author"] == "assistant" && entry["message"]["itemType"] != "commentary")
+        .map(|entry| (entry["author"]["name"].as_str().unwrap().to_string(), entry["message"]["text"].as_str().unwrap().to_string()))
+        .collect();
+    found.sort();
+    found
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_asked_agent_answers_in_the_group_chat() {
+    let world = World::open().await;
+    let hello = |index: usize| (world.agents[index].1.clone(), format!("Hello from {}", world.agents[index].0));
+    world.send("sam", "m0", "Introduce yourselves agents", false, None).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(world.page().await["tasks"].as_array().unwrap().is_empty(), "a line between people starts no agent");
+
+    world.send("sam", "m1", "Introduce yourselves", true, None).await;
+    let page = world.settled().await;
+    assert_eq!(answers(&page), [hello(0), hello(1), hello(2)], "{page}");
+
+    world.send("pat", "m2", "@Bob and you?", false, None).await;
+    let page = world.settled().await;
+    assert_eq!(answers(&page), [hello(0), hello(1), hello(1), hello(2)], "{page}");
+    assert!(page["tasks"].as_array().unwrap().iter().all(|task| task["state"] == "completed"), "{page}");
+
+    world.send("pat", "m3", "@everyone one more", false, None).await;
+    let page = world.settled().await;
+    assert_eq!(answers(&page).len(), 7, "{page}");
+
+    let prompts: Vec<String> = lock(&world.factory.prompts).iter().filter(|prompt| !prompt.contains("Select the channel members")).cloned().collect();
+    assert_eq!(prompts.len(), 7);
+    for prompt in &prompts {
+        assert!(prompt.contains("shared CodeBot channel chat") && prompt.contains("This is a group chat"), "{prompt}");
+        assert!(prompt.contains("Introduce yourselves agents"), "the earlier lines of the chat: {prompt}");
+    }
+    assert!(prompts[0].contains("SAM made this request."));
+    assert!(prompts[3].contains("PAT made this request.") && prompts[3].contains("Hello from "), "the answers so far: {}", prompts[3]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_does_not_answer_is_a_failed_task_with_its_reason() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.send("sam", "m1", "please be silent", false, Some(&ada)).await;
+    let page = world.settled().await;
+    assert_eq!(page["tasks"][0]["state"], "failed", "{page}");
+    assert!(page["tasks"][0]["error"].as_str().is_some_and(|error| error.contains("no answer")), "{page}");
+
+    world.send("sam", "m2", "please break", false, Some(&ada)).await;
+    let page = world.settled().await;
+    let last = page["tasks"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["state"], "failed", "{page}");
+    assert!(last["error"].as_str().is_some_and(|error| !error.is_empty()), "{last}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_old_request_does_not_start_by_itself_after_a_restart() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    let page = world
+        .host
+        .run(move |host| async move {
+            let channels = store(&host);
+            let mut tasks = Vec::new();
+            let mut messages = Vec::new();
+            let old = "2026-01-01T00:00:00.000Z";
+            let fresh = page_as(&host, "c1", None, Some("pat")).unwrap()["channel"]["createdAt"].as_str().unwrap().to_string();
+            for (id, created, state) in [("old", old, "queued"), ("lost", &fresh, "running")] {
+                let mut message = codebot_agent_host::channels::commands::message(&host, "c1", Some(id), person("sam"), "hello", Some(format!("m-{id}")), None);
+                message["message"]["createdAt"] = json!(created);
+                messages.push(message);
+                tasks.push(json!({
+                    "id": id, "channelId": "c1", "parentTaskId": null, "rootTaskId": id, "ownerAgentId": ada, "requestMessageId": format!("m-{id}"),
+                    "instruction": "hello", "attachmentDraftIds": [], "expectedResult": "x", "sourceMessageIds": [format!("m-{id}")], "dependencies": [],
+                    "resources": [], "state": state, "revision": 0, "assignmentCount": 0, "error": null
+                }));
+            }
+            let assignment = json!({
+                "id": "as1", "channelId": "c1", "taskId": "lost", "agentId": ada, "taskRevision": 0, "requestMessageId": "m-lost", "resources": [],
+                "pendingRevision": null, "pendingOutcome": null, "awaitedTaskIds": [], "throughSequence": 0, "summaryVersion": 0,
+                "deliveryId": null, "turnId": "turn-x", "state": "running"
+            });
+            channels.update(&channels.channel("c1").unwrap(), ChannelChange { messages, tasks, assignments: vec![assignment], ..ChannelChange::default() }, None).unwrap();
+            recover(&host).unwrap();
+            page_as(&host, "c1", None, Some("sam")).unwrap()
+        })
+        .await
+        .unwrap();
+    let task = |id: &str| page["tasks"].as_array().unwrap().iter().find(|task| task["id"] == id).cloned().unwrap();
+    assert_eq!((&task("old")["state"], &task("lost")["state"]), (&json!("paused"), &json!("paused")), "{page}");
+    assert!(task("old")["error"].as_str().unwrap().starts_with("The app closed before the agent started."));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(lock(&world.factory.prompts).is_empty());
+}

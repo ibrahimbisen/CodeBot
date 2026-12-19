@@ -198,7 +198,10 @@ async fn the_end_of_a_turn_completes_its_assignment() {
             "pendingRevision": null, "pendingOutcome": null, "awaitedTaskIds": [], "throughSequence": 0, "summaryVersion": 0,
             "deliveryId": null, "turnId": "turn-1", "state": "running"
         });
-        channels.update(&channel, ChannelChange { tasks: vec![task], assignments: vec![assignment], ..ChannelChange::default() }, None).unwrap();
+        let mut answer = codebot_agent_host::channels::commands::message(&host, "c1", Some("t1"), json!({ "kind": "agent", "id": "a1", "name": "Ada" }), "done", Some("m2".into()), None);
+        answer["message"]["author"] = json!("assistant");
+        answer["message"]["turnId"] = json!("turn-1");
+        channels.update(&channel, ChannelChange { messages: vec![answer], tasks: vec![task], assignments: vec![assignment], ..ChannelChange::default() }, None).unwrap();
         let thread_id = channels.context("c1", "a1").unwrap().thread_id;
         // A turn of another thread does not touch the assignment; the turn of the channel's thread completes it.
         let other = json!({ "type": "turn-completed", "agentId": "a1", "threadId": "elsewhere", "turnId": "turn-1", "status": "completed" });

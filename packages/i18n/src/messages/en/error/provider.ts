@@ -312,7 +312,7 @@ export const messages = defineMessages("error.provider", {
     "{provider} did some steps, then ended the turn with no answer. Ask the agent what it did before you send the same request again.",
   "error.provider.acpRefusedNoReason": "{provider} stopped without an answer. Send the message again.",
   "error.provider.channelNoAnswer":
-    "{provider} ended the turn with no answer. In the channel, click Continue to run the task again, or Reassign to give it to another member.",
+    "{provider} ended the turn with no answer. In the channel, click Try again to run the task again, or Reassign to give it to another member.",
   "error.provider.acpProcessStopped": "{provider} stopped before it answered. Send the message again.",
   "error.provider.chatgptPageFailed": "CodeBot could not open the ChatGPT connection page.",
   "error.provider.noneReady": "No agent provider is ready.",

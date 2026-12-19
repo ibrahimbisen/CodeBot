@@ -1,10 +1,6 @@
 //! The delivery ports of `ChannelService` that the drain scheduler asks for a channel task (`prepare`, `accepted`,
 //! `deliveryFailed`, `deliveryUncertain`; `src/backend/channel-service.ts`). Without them the scheduler cut off every
 //! channel delivery at its start ("The channel was deleted before starting.").
-//!
-//! Differences from TypeScript: `ChannelHistory.prepare` (the history text and delta) is not ported. `prepare` gives
-//! the thread of the agent in the channel and no text, so the turn gets the delivery text (the assignment text), and
-//! the history cursor of the assignment stays as it was (as in [`super::steer`]).
 use super::builders::require_member;
 use super::commands::publish;
 use super::dispatch::{release_held_agents, released_parent};
@@ -21,7 +17,7 @@ fn task_of(host: &AgentHost, assignment: &Value) -> AgentResult<Option<Value>> {
     Ok(store(host).tasks(channel_id)?.into_iter().find(|task| task["id"] == assignment["taskId"]))
 }
 
-/// `prepare(delivery)`: `null` for a delivery that is not a channel task's; else `{ threadId }`.
+/// `prepare(delivery)`: `null` for a delivery that is not a channel task's; else `{ threadId, text }`.
 pub fn prepare(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Value> {
     let channels = store(host);
     let Some(assignment) = channels.assignment_for_delivery(delivery_id)? else { return Ok(Value::Null) };
@@ -39,11 +35,16 @@ pub fn prepare(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Value> {
     }
     let agent_id = assignment["agentId"].as_str().unwrap_or_default();
     require_member(host, &channel, agent_id)?;
-    if !super::hooks(host).agents().iter().any(|agent| agent["id"].as_str() == Some(agent_id)) {
+    let Some(agent) = super::hooks(host).agents().into_iter().find(|agent| agent["id"].as_str() == Some(agent_id)) else {
         return Err(AgentError::text("error.backend.channelAssigneeUnavailable"));
-    }
+    };
     let context = channels.context(channel_id, agent_id)?;
-    Ok(json!({ "threadId": context.thread_id, "text": Value::Null }))
+    let packet = super::packet::build(host, &channel, &task.unwrap_or_default(), &assignment, &agent)?;
+    let mut prepared = assignment.clone();
+    prepared["throughSequence"] = json!(packet.through_sequence);
+    prepared["summaryVersion"] = json!(packet.summary_version);
+    channels.update(&channel, ChannelChange { assignments: vec![prepared], ..ChannelChange::default() }, None)?;
+    Ok(json!({ "threadId": context.thread_id, "text": packet.text }))
 }
 
 /// `accepted(deliveryId, sessionId, turnId)`: the assignment and its task run.

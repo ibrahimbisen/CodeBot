@@ -1246,7 +1246,7 @@
  "error.provider.bunPackageMismatch": "The Bun package does not match the runtime catalog.",
  "error.provider.bunVersionUnreadable": "Unable to read the Bun runtime version.",
  "error.provider.bunxDamaged": "The Bun package manager runner is missing or damaged.",
- "error.provider.channelNoAnswer": "{provider} ended the turn with no answer. In the channel, click Continue to run the task again, or Reassign to give it to another member.",
+ "error.provider.channelNoAnswer": "{provider} ended the turn with no answer. In the channel, click Try again to run the task again, or Reassign to give it to another member.",
  "error.provider.chatgptPageFailed": "CodeBot could not open the ChatGPT connection page.",
  "error.provider.claudeAccountNoCredit": "Your Claude account's credit balance is too low. Some requests, such as fast mode, use usage credits also when your Claude plan has usage left. Add usage credits in your Claude account, or select a different model in the agent's model menu.",
  "error.provider.claudeApiKeyNoCredit": "The credit balance of the Anthropic API key is too low. A Claude plan does not pay for requests with an API key. Add credit in the Anthropic Console, or sign in to Claude in Settings and select the Claude account in the agent's model menu.",

@@ -52,7 +52,14 @@ pub fn page_as(host: &Arc<AgentHost>, channel_id: &str, before: Option<i64>, vie
             None
         }
     };
-    page_with_viewer(host, channel_id, before, &PageHooks { usage_limited: &usage_limited, channel_turn_limit: &channel_turn_limit }, viewer)
+    let mut page = page_with_viewer(host, channel_id, before, &PageHooks { usage_limited: &usage_limited, channel_turn_limit: &channel_turn_limit }, viewer)?;
+    if before.is_none() {
+        let states = super::agent_states::agent_states(host, &page)?;
+        if !states.is_empty() {
+            page["agentStates"] = Value::Array(states);
+        }
+    }
+    Ok(page)
 }
 
 /// `ChannelService.page(channelId, before)`: the stored page; the newest page also has the seen dependencies of the

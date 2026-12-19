@@ -256,7 +256,7 @@ export function ChatMessageRow(props: ChatMessageRowProps): JSX.Element {
       </Show>
     </Bubble>
   );
-  const beside = () => props.actionsBeside === true && !member();
+  const beside = () => props.actionsBeside === true;
   const actionRow = (): JSX.Element => (
     <div class="message-action-row">
       {props.actions}

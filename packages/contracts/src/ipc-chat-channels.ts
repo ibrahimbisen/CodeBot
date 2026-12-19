@@ -190,6 +190,20 @@ export interface ChannelPage {
   olderCount?: number;
   oldestAt?: string;
   waits?: ChannelTaskWait[];
+  agentStates?: ChannelAgentState[];
+}
+
+export const CHANNEL_AGENT_STATES = ["working", "approval", "failed"] as const;
+export const CHANNEL_AGENT_STATE_LIMIT = 200;
+export const CHANNEL_AGENT_STATE_REASON_LIMIT = 500;
+
+export interface ChannelAgentState {
+  taskId: string;
+  agentId: string;
+  name: string;
+  state: (typeof CHANNEL_AGENT_STATES)[number];
+  reason?: string | null;
+  retry?: boolean;
 }
 
 export type ChannelCommand =
@@ -511,7 +525,20 @@ export function decodeChannelPage(value: unknown): ChannelPage {
     throughSequence: value.throughSequence,
     ...optionalHistoryExtent(value),
     ...(value.waits === undefined ? {} : { waits: value.waits }),
+    ...(Array.isArray(value.agentStates) ? { agentStates: value.agentStates.filter(isChannelAgentState) } : {}),
   };
+}
+
+function isChannelAgentState(value: unknown): value is ChannelAgentState {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.taskId) &&
+    isIdentifier(value.agentId) &&
+    isBoundedString(value.name, INPUT_LIMITS.accountName) &&
+    isOneOf(CHANNEL_AGENT_STATES, value.state) &&
+    (value.reason === undefined || value.reason === null || isString(value.reason)) &&
+    (value.retry === undefined || typeof value.retry === "boolean")
+  );
 }
 
 function isChannelTaskWait(value: unknown): value is ChannelTaskWait {
