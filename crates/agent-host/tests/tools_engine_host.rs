@@ -408,7 +408,7 @@ async fn the_agent_of_a_member_has_no_tool_that_runs_outside_its_lock() {
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!mark.exists());
-    let other = said(call(&world, 30, "create_routine", json!({ "agentId": "agent-alice", "name": "x" })).await);
+    let other = said(call(&world, 30, "read_agent", json!({ "agentId": "agent-alice" })).await);
     assert!(other.contains("cannot change this agent"), "{other}");
 }
 
@@ -446,4 +446,20 @@ fn the_agent_of_a_member_gets_its_own_copy_of_a_file() {
     assert_eq!(member_files::with_own_attachments(&world.host, &context("agent-alice")), context("agent-alice"));
     member_files::remove(&world.host, "a1");
     assert!(!std::path::Path::new(&path).exists() && sent.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_folder_that_became_a_link_is_not_open_to_the_agent_of_a_member() {
+    let world = world();
+    world.host.set_member_rules(Arc::new(OneMember));
+    let base = world.host.user_data().join("Member projects").join("member-1");
+    let (kept, moved, outside) = (base.join("kept"), base.join("moved"), world.host.user_data().join("owner"));
+    for folder in [&kept, &outside] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::os::unix::fs::symlink(&outside, &moved).unwrap();
+    let agent = json!({ "id": "a1", "workspacePath": "/w", "additionalFolders": [kept, moved] });
+    workspace::check_agent_folders(&world.host, &agent).await;
+    assert_eq!(workspace::existing_agent_folders(&world.host, &agent), [json!(kept)]);
 }

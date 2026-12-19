@@ -257,9 +257,13 @@ impl Workspace {
         *self.git_refusal.lock().unwrap() = Some(refuses);
     }
 
-    fn git_command_for(&self, agent_id: &str) -> String {
+    pub fn refuses_git(&self, agent_id: &str) -> bool {
         let refusal = self.git_refusal.lock().unwrap().clone();
-        if refusal.is_some_and(|refuses| refuses(agent_id)) { NO_REPOSITORY_COMMAND.into() } else { self.git_command.clone() }
+        refusal.is_some_and(|refuses| refuses(agent_id))
+    }
+
+    fn git_command_for(&self, agent_id: &str) -> String {
+        if self.refuses_git(agent_id) { NO_REPOSITORY_COMMAND.into() } else { self.git_command.clone() }
     }
 
     fn checkpoints(&self, params: &Value, agent_id: &str) -> crate::checkpoints::Checkpoints {

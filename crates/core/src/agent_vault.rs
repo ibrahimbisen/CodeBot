@@ -44,10 +44,19 @@ pub fn connect(host: &AgentHost, context: &Context) {
         tracing::warn!("The Vault is not given to the agents: no runtime.");
         return;
     };
+    host.attention().set_vault(Some(Arc::new(open(context, runtime))));
+}
+
+fn open(context: &Context, runtime: tokio::runtime::Handle) -> AppVault {
     let connectors = crate::channels::vault::connectors(context);
     let rules = crate::member_rules::member_rules(context);
     connectors.vault().set_own_items_only(Arc::new(move |agent_id| rules.member_of_agent(agent_id).is_some()));
-    host.attention().set_vault(Some(Arc::new(AppVault { connectors, runtime, logins: Arc::default() })));
+    AppVault { connectors, runtime, logins: Arc::default() }
+}
+
+#[cfg(test)]
+pub(crate) fn for_test(context: &Context) -> Arc<dyn AgentVault> {
+    Arc::new(open(context, tokio::runtime::Handle::current()))
 }
 
 struct AppVault {

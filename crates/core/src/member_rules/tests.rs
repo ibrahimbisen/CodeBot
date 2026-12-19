@@ -218,3 +218,134 @@ async fn an_mcp_server_of_a_member_reaches_only_the_agents_of_that_member() {
 fn text(key: &str) -> String {
     codebot_agent_host::texts::text(key)
 }
+
+impl World {
+    async fn agent(&self, name: &str) -> String {
+        let input = json!({ "projectId": "project-1", "name": name, "role": "Reviewer", "avatarSeed": "seed-1" });
+        self.host();
+        self.context.services.agents().create_project_agent(input).await.unwrap()["id"].as_str().unwrap().to_string()
+    }
+
+    async fn routine(&self, agent_id: &str) -> String {
+        let input = json!({ "agentId": agent_id, "name": "Daily", "instruction": "Check", "active": true, "timezone": "America/Chicago",
+            "schedule": { "kind": "daily", "time": "09:00" } });
+        self.context.services.agents().create_routine(input, Value::Null).await.unwrap()["id"].as_str().unwrap().to_string()
+    }
+
+    async fn active(&self, agent_id: &str) -> Vec<bool> {
+        let routines = self.context.services.agents().list_routines(agent_id).await.unwrap();
+        routines.iter().map(|routine| routine["active"] == json!(true)).collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_routines_and_servers_of_a_removed_person_stop_once_and_stay() {
+    let world = World::new().await;
+    let (own, other) = (world.agent("Ada").await, world.agent("Ben").await);
+    world.claim(&own);
+    let routine = world.routine(&own).await;
+    world.routine(&other).await;
+    let added = world.save_as_host(address("", "added", "https://added.example.com/mcp")).await;
+    let owned = world.save_as_host(address("", "owned", "https://owned.example.com/mcp")).await;
+    crate::channels::host::team_api_routes::mcp_server_owners(&world.context).add(&added, &world.member_id).unwrap();
+    assert!(departed::stop_departed(&world.context).await);
+    assert_eq!((world.active(&own).await, ids(&world.host(), Some(&own))), (vec![true], vec![added.clone()]));
+    world.api.store().lock().remove_member(&world.member_id).unwrap();
+    assert!(departed::stop_departed(&world.context).await);
+    assert_eq!((world.active(&own).await, world.active(&other).await), (vec![false], vec![true]));
+    let servers = world.context.services.agents().list_mcp_servers().await.unwrap();
+    let enabled = |id: &str| servers.iter().find(|server| server["id"] == json!(id)).unwrap()["enabled"].clone();
+    assert_eq!((enabled(&added), enabled(&owned)), (json!(false), json!(true)));
+    assert_eq!(world.context.services.agents().list_agents().await.unwrap().len(), 2);
+    let again = json!({ "agentId": own, "routineId": routine, "active": true });
+    world.context.services.agents().update_routine(again, Value::Null).await.unwrap();
+    assert!(departed::stop_departed(&world.context).await);
+    assert_eq!(world.active(&own).await, [true]);
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_who_is_switched_off_also_stops() {
+    let world = World::new().await;
+    let own = world.agent("Ada").await;
+    world.claim(&own);
+    world.routine(&own).await;
+    world.api.store().lock().update_member(&world.member_id, None, Some(true)).unwrap();
+    crate::channels::host_admin::member_stores(&world.context).people_changed();
+    for _ in 0..200 {
+        if world.active(&own).await == [false] {
+            world.stop().await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the routine did not stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agent_of_a_member_gets_no_login_for_every_agent() {
+    let world = World::new().await;
+    world.host();
+    world.claim("agent-of-member");
+    let connectors = crate::channels::vault::connectors(&world.context);
+    connectors.vault().load();
+    let login = |name: &str, password: &str| json!({ "origin": "https://example.com", "username": name, "password": password });
+    connectors.vault().agent_save_login(login("ada", "owner"), "agent-of-owner".into(), None).await.unwrap();
+    let vault = crate::agent_vault::for_test(&world.context);
+    let all = vault.logins_for("https://example.com", Some("agent-of-owner")).unwrap().unwrap();
+    assert_eq!(all.len(), 1);
+    let id = all[0]["id"].as_str().unwrap();
+    assert_eq!(vault.secret_for(id, "https://example.com", "password", Some("agent-of-owner")).unwrap().as_deref(), Some("owner"));
+    assert_eq!(vault.secret_for(id, "https://example.com", "password", Some("agent-of-member")).unwrap(), None);
+    assert_eq!(vault.secret_for("one-password-id", "https://example.com", "password", Some("agent-of-member")).unwrap(), None);
+    assert_eq!(vault.logins_for("https://example.com", Some("agent-of-member")).unwrap(), Some(vec![]));
+    assert_eq!(vault.list_for_agent("agent-of-member").unwrap()["logins"], json!([]));
+    assert_eq!(vault.list_for_agent("agent-of-owner").unwrap()["logins"].as_array().unwrap().len(), 1);
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agent_of_a_member_has_its_own_browser_profile() {
+    let world = World::new().await;
+    world.host();
+    world.claim("agent-of-member");
+    let rules = member_rules(&world.context);
+    assert_eq!(rules.browser_profile("agent-of-member"), json!({ "kind": "agent" }));
+    assert_eq!(rules.browser_profile("agent-of-owner"), json!({ "kind": "shared" }));
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn computer_use_never_reaches_the_agent_of_a_member() {
+    let world = World::new().await;
+    let host = world.host();
+    world.claim("agent-of-member");
+    let server = codebot_runtime::tools::net::mcp::McpServerConfig {
+        id: "computer-use".into(),
+        name: "Computer Use".into(),
+        transport: "stdio".into(),
+        enabled: true,
+        command: "/usr/bin/true".into(),
+        args: Vec::new(),
+        env: Vec::new(),
+        env_passthrough: Vec::new(),
+        working_directory: String::new(),
+        url: String::new(),
+        headers: Vec::new(),
+    };
+    codebot_agent_host::service_parts::mcp::set_computer_use_server(&host, Arc::new(move || Some(server.clone())));
+    assert_eq!(ids(&host, Some("agent-of-owner")), ["computer-use"]);
+    assert!(ids(&host, Some("agent-of-member")).is_empty());
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_host_runs_no_git_in_the_folder_of_the_agent_of_a_member() {
+    let world = World::new().await;
+    world.host();
+    world.claim("agent-of-member");
+    let workspace = &world.context.core.workspace;
+    assert!(workspace.refuses_git("agent-of-member"));
+    assert!(!workspace.refuses_git("agent-of-owner"));
+    world.stop().await;
+}

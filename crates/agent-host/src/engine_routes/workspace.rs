@@ -59,6 +59,7 @@ const PROJECT_ACCESS_LEVELS: [&str; 4] = ["strict", "normal", "edit", "open"];
 
 /// `ATTACHMENT_FOLDER` of `folder-lock.ts`.
 const ATTACHMENT_FOLDER: &str = "Transfers";
+const MEMBER_PROJECTS: &str = "Member projects";
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
@@ -373,7 +374,21 @@ pub async fn check_agent_folders(host: &Arc<AgentHost>, agent: &Value) {
 pub fn existing_agent_folders(host: &AgentHost, agent: &Value) -> Vec<Value> {
     let folders = effective_agent_folders(host, agent);
     let known = host.engine_routes().folders().found.lock().unwrap_or_else(PoisonError::into_inner);
-    folders.into_iter().filter(|folder| known.get(&folder_key(folder)) == Some(&true)).collect()
+    let member = of_member(host, agent);
+    folders
+        .into_iter()
+        .filter(|folder| known.get(&folder_key(folder)) == Some(&true) && !(member && folder.as_str().is_some_and(is_redirected)))
+        .collect()
+}
+
+fn is_redirected(folder: &str) -> bool {
+    let path = std::path::Path::new(folder);
+    let Some(root) = path.ancestors().find(|above| above.file_name().is_some_and(|name| name == MEMBER_PROJECTS)) else { return false };
+    let Ok(below) = path.strip_prefix(root) else { return true };
+    match (std::fs::canonicalize(root), std::fs::canonicalize(path)) {
+        (Ok(root), Ok(real)) => real != root.join(below),
+        _ => true,
+    }
 }
 
 /// The shared folder of the agent (Rust only): the main folder of its project, else `None` (the app's shared folder).
