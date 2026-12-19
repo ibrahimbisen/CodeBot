@@ -1789,6 +1789,9 @@ the roles give. An owner and an admin always have everything.
   of which the person reads only some chats take no request from them in a channel. A limited member does not write,
   delete or test a routine of a channel, also not through an agent, because a routine runs with no person who asks.
   The guests of one chat (`chat-guests-v1`) are not limited members: the switch "let guests ask the agents" of the chat decides for them.
+- **Rules for Members.** A share never makes a member the maker of an agent, so `AgentView::made` is false for a
+  shared agent, also with the level `manage`. The member cannot approve its requests and does not see its browser
+  tabs. `crates/agent-host/src/member_rules.rs` also finds the Member who asked for work in a channel.
 - **End of access.** When a share ends, a level drops below `chat`, a chat is unticked, a member leaves or an agent
   leaves the project, the host stops the running turns that this member started in the affected chats and removes
   their queued messages (`crates/agent-host/src/access_end.rs`).

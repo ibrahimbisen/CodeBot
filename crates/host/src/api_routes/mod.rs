@@ -917,6 +917,20 @@ impl RouteServices {
         Some(move |agent_id: &str| access.level_none(agent_id))
     }
 
+    pub fn tab_owner_refused_for(&self, member: &MemberSummary) -> Option<impl Fn(&str) -> bool + '_> {
+        let port = self.agents.get()?;
+        if !port.has_access() || codebot_team::auth::can_administer_server(Some(member.role)) {
+            return None;
+        }
+        let member_id = member.id.clone();
+        Some(move |agent_id: &str| {
+            agent_id.is_empty()
+                || port.level(&member_id, "member", agent_id) == "none"
+                || port.scope(&member_id, "member", agent_id).is_scoped()
+                || !port.made(&member_id, agent_id)
+        })
+    }
+
     /// The agents of the host, once, so that the scope gate knows the main thread of each (events are filtered at once).
     pub async fn learn_agents(&self) -> Vec<Value> {
         let Some(port) = self.agents.get() else { return Vec::new() };

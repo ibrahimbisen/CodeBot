@@ -13,7 +13,7 @@ use codebot_catalog::password::website_url;
 use codebot_catalog::skills::js_trim;
 use codebot_services::js_len;
 use serde_json::{Map, Value, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 pub const CHANGED: &str = "vault:changed";
 pub const VAULT_CSV_LIMIT: u64 = 4 * 1024 * 1024;
@@ -543,7 +543,10 @@ pub fn register_secrets(record: &VaultRecord) {
     register_secret_values(record.api_keys.iter().map(|item| item.key.as_str()), true);
 }
 
+pub type OwnItemsOnly = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 pub struct VaultService {
+    own_items_only: OnceLock<OwnItemsOnly>,
     store: Arc<VaultStore>,
     cipher: Arc<dyn SecretCipher>,
     status: Mutex<VaultStatus>,
@@ -553,7 +556,15 @@ pub struct VaultService {
 
 impl VaultService {
     pub fn new(store: VaultStore, cipher: Arc<dyn SecretCipher>, events: Arc<Events>) -> Arc<Self> {
-        Arc::new(Self { store: Arc::new(store), cipher, status: Mutex::new(VaultStatus::Ready), loading: tokio::sync::Mutex::new(()), events })
+        Arc::new(Self { own_items_only: OnceLock::new(), store: Arc::new(store), cipher, status: Mutex::new(VaultStatus::Ready), loading: tokio::sync::Mutex::new(()), events })
+    }
+
+    pub fn set_own_items_only(&self, rule: OwnItemsOnly) {
+        let _ = self.own_items_only.set(rule);
+    }
+
+    pub fn own_items_only(&self, agent_id: &str) -> bool {
+        self.own_items_only.get().is_some_and(|rule| rule(agent_id))
     }
 
     pub fn status(&self) -> VaultStatus {
@@ -706,8 +717,12 @@ impl VaultService {
 
 // ---- The writes of an agent (`vaultItems` of `src/main/vault-service.ts`) ----
 
-fn allows_agent(agents: Option<&Vec<String>>, agent_id: &str) -> bool {
-    agents.is_none_or(|list| list.iter().any(|id| id == agent_id))
+pub fn allows_agent(agents: Option<&Vec<String>>, agent_id: &str, own_only: bool) -> bool {
+    agents.map_or(!own_only, |list| list.iter().any(|id| id == agent_id))
+}
+
+fn saved_for(scope: SaveScope, agent_id: &str, own_only: bool, created: bool) -> SaveScope {
+    if own_only && created { SaveScope::Agents(vec![agent_id.to_owned()]) } else { scope }
 }
 
 fn only_for(agents: Option<&Vec<String>>, agent_id: &str) -> bool {
@@ -715,12 +730,12 @@ fn only_for(agents: Option<&Vec<String>>, agent_id: &str) -> bool {
 }
 
 /// `#forAgent(record, agentId)`: the items that the agent may use.
-fn for_agent(record: &VaultRecord, agent_id: &str) -> VaultRecord {
+fn for_agent(record: &VaultRecord, agent_id: &str, own_only: bool) -> VaultRecord {
     VaultRecord {
-        logins: record.logins.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id)).cloned().collect(),
-        cards: record.cards.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id)).cloned().collect(),
-        contacts: record.contacts.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id)).cloned().collect(),
-        api_keys: record.api_keys.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id)).cloned().collect(),
+        logins: record.logins.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id, own_only)).cloned().collect(),
+        cards: record.cards.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id, own_only)).cloned().collect(),
+        contacts: record.contacts.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id, own_only)).cloned().collect(),
+        api_keys: record.api_keys.iter().filter(|item| allows_agent(item.agents.as_ref(), agent_id, own_only)).cloned().collect(),
     }
 }
 
@@ -823,11 +838,13 @@ fn typed_login_website(website: &str) -> String {
 impl VaultService {
     /// `vaultItems.save(change, agent)`: `{ id, kind, name, created }`.
     pub async fn agent_save(&self, change: Value, agent_id: String, agent_name: Option<String>) -> Result<Value, ConnError> {
+        let own_only = self.own_items_only(&agent_id);
         let outcome = Arc::new(Mutex::new(None));
         let seen = Arc::clone(&outcome);
         self.change(move |record| {
-            let input = agent_save_input(&for_agent(record, &agent_id), &change)?;
+            let mut input = agent_save_input(&for_agent(record, &agent_id, own_only), &change)?;
             let created = input.item.id().is_none();
+            input.scope = saved_for(input.scope, &agent_id, own_only, created);
             let (next, id) = put(record, &input, agent_name.as_deref())?;
             let mut named = item_name(&next, &id).ok_or_else(|| refuse("error.vault.itemMissing"))?;
             named["created"] = json!(created);
@@ -841,10 +858,11 @@ impl VaultService {
 
     /// `vaultItems.delete(id, agentId)`: the deleted item, or `None` (no such item, or an API key).
     pub async fn agent_delete(&self, id: String, agent_id: String) -> Result<Option<Value>, ConnError> {
+        let own_only = self.own_items_only(&agent_id);
         let outcome = Arc::new(Mutex::new(None));
         let seen = Arc::clone(&outcome);
         self.change(move |record| {
-            let named = item_name(&for_agent(record, &agent_id), &id).filter(|named| kind_of(named) != "apiKey");
+            let named = item_name(&for_agent(record, &agent_id, own_only), &id).filter(|named| kind_of(named) != "apiKey");
             let Some(named) = named else { return Ok(Change::Same) };
             *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(named);
             Ok(Change::Next(without(record, &id)))
@@ -880,6 +898,7 @@ impl VaultService {
 
     /// `vaultItems.saveLogin(login, agent)`: a typed password `{ origin, username, password }`.
     pub async fn agent_save_login(&self, login: Value, agent_id: String, agent_name: Option<String>) -> Result<Value, ConnError> {
+        let own_only = self.own_items_only(&agent_id);
         let text_of = |name: &str| login.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let (origin, username, password) = (text_of("origin"), text_of("username"), text_of("password"));
         let website = vault_website(&origin).filter(|_| js_len(&username) <= VAULT_TEXT_LIMIT).ok_or_else(|| refuse("error.vault.websiteInvalid"))?;
@@ -891,13 +910,13 @@ impl VaultService {
         let seen = Arc::clone(&outcome);
         self.change(move |record| {
             let matches = |item: &StoredLogin| same_origin_login(item, &website, &username);
-            let usable: Vec<&StoredLogin> = record.logins.iter().filter(|item| allows_agent(item.agents.as_ref(), &agent_id) && matches(item)).collect();
+            let usable: Vec<&StoredLogin> = record.logins.iter().filter(|item| allows_agent(item.agents.as_ref(), &agent_id, own_only) && matches(item)).collect();
             let existing = usable
                 .iter()
                 .find(|item| login_host(&item.website) == login_host(&website))
                 .or_else(|| usable.iter().find(|item| item.password == password))
                 .copied();
-            let hidden = existing.is_none() && record.logins.iter().any(|item| !allows_agent(item.agents.as_ref(), &agent_id) && matches(item));
+            let hidden = existing.is_none() && record.logins.iter().any(|item| !allows_agent(item.agents.as_ref(), &agent_id, own_only) && matches(item));
             let result = |stored: &StoredLogin, created: bool, changed: bool| {
                 json!({ "id": stored.id, "kind": "login", "name": login_title(&stored.website), "created": created, "changed": changed })
             };
@@ -915,7 +934,7 @@ impl VaultService {
                     notes: String::new(),
                     two_step_key: None,
                     added_by: agent_name.clone(),
-                    agents: hidden.then(|| vec![agent_id.clone()]),
+                    agents: (hidden || own_only).then(|| vec![agent_id.clone()]),
                 },
             };
             *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(result(&stored, existing.is_none(), true));
@@ -930,6 +949,8 @@ impl VaultService {
 
     /// `vaultItems.saveApiKey(apiKey, agent, only)`: `{ id, kind, name, created }`.
     pub async fn agent_save_api_key(&self, api_key: Value, agent_id: String, agent_name: Option<String>, only: bool) -> Result<Value, ConnError> {
+        let own_only = self.own_items_only(&agent_id);
+        let only = only || own_only;
         let text_of = move |name: &str| api_key.get(name).and_then(Value::as_str).map(str::to_owned);
         let name = text_of("name").unwrap_or_default();
         let outcome = Arc::new(Mutex::new(None));
@@ -976,12 +997,13 @@ impl VaultService {
 
     /// `vaultItems.addEntered(item, agent)`: an item that the user typed into a form, for every agent.
     pub async fn agent_add_entered(&self, item: Value, agent_id: String, agent_name: Option<String>) -> Result<Value, ConnError> {
+        let own_only = self.own_items_only(&agent_id);
         let mut input = decode_save_input(&item)?;
-        input.scope = SaveScope::Everyone;
+        input.scope = saved_for(SaveScope::Everyone, &agent_id, own_only, true);
         let outcome = Arc::new(Mutex::new(None));
         let seen = Arc::clone(&outcome);
         self.change(move |record| {
-            let (next, id) = put_new(record, &input, &|login| allows_agent(login.agents.as_ref(), &agent_id), agent_name.as_deref())?;
+            let (next, id) = put_new(record, &input, &|login| allows_agent(login.agents.as_ref(), &agent_id, own_only), agent_name.as_deref())?;
             *seen.lock().unwrap_or_else(PoisonError::into_inner) = item_name(&next, &id);
             Ok(Change::Next(next))
         })

@@ -378,6 +378,7 @@ pub trait MemberStores: Send + Sync {
     fn forget_sidebar_pins(&self, _member_id: &str) -> HostResult<()> {
         Ok(())
     }
+    fn people_changed(&self) {}
     /// `serverAudit.record(hostId, actor, changes)`.
     fn record_audit(&self, _host_id: &str, _actor: Option<Value>, _changes: Vec<Value>) -> HostResult<()> {
         Ok(())

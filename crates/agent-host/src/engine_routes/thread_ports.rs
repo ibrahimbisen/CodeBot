@@ -235,7 +235,7 @@ pub fn developer_context(host: &AgentHost, agent: &Value) -> Result<Value, Strin
     let root = store.automation_root().display().to_string();
     let workspace_path = agent.get("workspacePath").and_then(Value::as_str).unwrap_or_default();
     let skill_path = std::path::Path::new(workspace_path).join(".agents").join("skills").join("<name>").join("SKILL.md");
-    Ok(json!({
+    let mut context = json!({
         "platform": platform,
         "browserAllowed": host.tools().gate().browser,
         // The agent's project: its working directory text and the project's rules (`projectWorkingDirectoryText`,
@@ -248,7 +248,11 @@ pub fn developer_context(host: &AgentHost, agent: &Value) -> Result<Value, Strin
         "lockLines": workspace::lock_instructions(host, agent, &folders),
         "automationCommand": automation_run_command(&root, agent_id, "<routineId>", "<what happened>", Some("<waitId>"), platform),
         "workspaceSkillPath": skill_path.display().to_string(),
-    }))
+    });
+    if host.member_of_agent(agent.get("id").and_then(Value::as_str).unwrap_or_default()).is_some() {
+        context["ownSetupOnly"] = json!(true);
+    }
+    Ok(context)
 }
 
 /// `{ workingDirectoryText, instructionLines }` of an agent's project context.

@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use codebot_team::error::HttpError;
 use serde_json::{Map, Value, json};
 
-use super::admin_tools::{TeamMcpOwners, require_mcp_access};
+use super::admin_tools::{TeamMcpOwners, require_mcp_access, require_remote_mcp};
 use super::agent_view::require_admin;
 use super::app_calls::TeamAppCalls;
 use super::browser::TeamBrowser;
@@ -634,6 +634,7 @@ pub async fn route_sign_in_relay(
                 _ => return Err(HttpError::new(400, "Invalid MCP server.".to_owned())),
             };
             if let Some(access) = &access {
+                require_remote_mcp(body.get("config").unwrap_or(&Value::Null))?;
                 let servers = app.call(MCP_LIST_CHANNEL, Value::Null).await.map_err(ServiceFailure::into_http)?;
                 access.require_own_address(servers.as_array().map_or(&[][..], Vec::as_slice), &url)?;
             }

@@ -110,6 +110,10 @@ impl ToolEnv for HostEnv {
         self.host.tools().gate()
     }
 
+    fn member_tool_check(&self, agent_id: &str, params: &Value) -> Res<Value> {
+        super::member_tools::check(self, agent_id, params)
+    }
+
     fn browser_allowed(&self) -> bool {
         self.gate().browser
     }
@@ -1006,7 +1010,9 @@ impl HostEnv {
             }));
         }
 
-        let created = crate::lifecycle::create::create_agent(&self.host, &input, None, None, None, false).await.map_err(failed)?;
+        let member = self.host.member_of_agent(sender);
+        let configure = member.map(|member| crate::lifecycle::create::for_member(Arc::clone(&self.host), member));
+        let created = crate::lifecycle::create::create_agent(&self.host, &input, configure, None, None, false).await.map_err(failed)?;
         let agent_id = crate::store::agent::id(&created).to_string();
         let mut agent = Value::Object(created);
         if let Some(title) = text("title") {

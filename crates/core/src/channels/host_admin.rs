@@ -248,9 +248,13 @@ pub fn install_voice(context: &Context, voice: &Arc<Voice>) {
 /// access roles (`agentAccess.removeMember`) and the server audit log (`serverAudit.record`). The notification levels
 /// and the sidebar pins are stores of other groups (their defaults: nothing kept). The host gets it from
 /// [`member_stores`] (SRV2: `HostPorts.members`).
-struct HostAdminMembers(Arc<HostAdmin>);
+struct HostAdminMembers(Arc<HostAdmin>, Context);
 
 impl MemberStores for HostAdminMembers {
+    fn people_changed(&self) {
+        crate::member_rules::departed::people_changed(&self.1);
+    }
+
     fn forget_member_roles(&self, host_id: &str, member_id: &str) -> HostResult<()> {
         if self.0.project_shares().remove_member(host_id, member_id).is_err() {
             tracing::warn!("The project shares of a removed member did not save.");
@@ -278,7 +282,7 @@ impl MemberStores for HostAdminMembers {
 
 /// The per member stores for the host of the app (`HostPorts.members`), over the one `HostAdmin`.
 pub fn member_stores(context: &Context) -> Arc<dyn MemberStores> {
-    Arc::new(HostAdminMembers(host_admin(context)))
+    Arc::new(HostAdminMembers(host_admin(context), context.clone()))
 }
 
 /// The one `HostAdmin` of the app. The team API of the host gets the same stores with `host_admin(context)`.

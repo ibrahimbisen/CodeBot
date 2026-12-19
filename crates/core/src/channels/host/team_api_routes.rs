@@ -1075,20 +1075,8 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     self.host
                         .run(move |host| async move {
                             codebot_agent_host::startup::ready(&host).await;
-                            let workspace_only = !privileged;
-                            let configured = Arc::clone(&host);
-                            let configure: lifecycle::create::Configure<'_> = Box::new(move |agent| {
-                                lifecycle::create::configure_step(async move {
-                                    if !workspace_only {
-                                        return Ok(agent);
-                                    }
-                                    let mut change = serde_json::Map::new();
-                                    change.insert("agentId".into(), Value::String(codebot_agent_host::store::agent::id(&agent).to_string()));
-                                    change.insert("access".into(), Value::String("workspace".into()));
-                                    lifecycle::service::update(&configured, change, None, false).await
-                                })
-                            });
-                            lifecycle::create::create_agent(&host, &parsed, Some(configure), None, sender, welcome)
+                            let configure = (!privileged).then(|| lifecycle::create::for_member(Arc::clone(&host), member_id));
+                            lifecycle::create::create_agent(&host, &parsed, configure, None, sender, welcome)
                                 .await
                                 .map(Value::Object)
                         })

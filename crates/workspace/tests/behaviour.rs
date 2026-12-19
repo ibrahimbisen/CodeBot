@@ -609,6 +609,36 @@ async fn windows_server_processes_read_control_lines_from_descriptor_3() {
     assert_eq!(h.call_raw(SPAWN, Value::Null, other).await.unwrap_err()["code"], -32602);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn no_git_runs_in_the_folder_of_an_agent_that_the_app_refuses() {
+    if !git_available() {
+        eprintln!("git is not installed: skipping");
+        return;
+    }
+    let mut h = harness().await;
+    let root = h.root.clone();
+    let outside = tempfile::tempdir().unwrap();
+    let mark = outside.path().join("mark");
+    git(&root, &["init", "-q"]);
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "first"]);
+    git(&root, &["config", "filter.own.clean", &format!("touch '{}'; cat", mark.display())]);
+    std::fs::write(root.join(".gitattributes"), "*.txt filter=own\n").unwrap();
+    let mut status = async |text: &str, refused: bool| {
+        h.workspace.set_git_refusal(Arc::new(move |_| refused));
+        std::fs::write(root.join("a.txt"), text).unwrap();
+        let input = json!({ "scope": scope(), "root": h.p(""), "ignored": false });
+        let _ = h.call("explorer:git-status", input.clone()).await;
+        let _ = h.call("explorer:git-diff", json!({ "scope": scope(), "root": h.p(""), "path": h.p("a.txt") })).await;
+    };
+    status("two\n", true).await;
+    assert!(!mark.exists());
+    status("six\n", false).await;
+    assert!(mark.exists());
+}
+
 /// The folder of an agent can be a part of a repository: the history shows only the commits that touched the folder.
 #[tokio::test]
 async fn the_log_of_a_part_of_a_repository_is_cut_to_that_part_when_asked() {

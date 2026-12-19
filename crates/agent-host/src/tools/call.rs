@@ -90,6 +90,17 @@ pub async fn tool_call(cx: &Cx<'_>, request: &ToolRequest) -> Res<()> {
         client.respond(&request.id, tool_failure(text));
         return Ok(());
     }
+    if namespace.as_deref() == Some("codebot")
+        && let Some(agent_id) = cx.env.agent_for_thread(param(&params, "threadId"))?
+    {
+        match cx.env.member_tool_check(&agent_id, &params) {
+            Ok(checked) => params = checked,
+            Err(error) => {
+                client.respond(&request.id, tool_failure(&error.message()));
+                return Ok(());
+            }
+        }
+    }
     if namespace.as_deref() == Some("codebot") && (tool == "history_search" || tool == "history_read") {
         return history::handle(cx, request, &params).await;
     }

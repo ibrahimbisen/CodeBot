@@ -77,6 +77,10 @@ pub trait ToolEnv {
     /// `registerSecretValue(value)`.
     fn register_secret_value(&self, value: &str) {}
 
+    fn member_tool_check(&self, agent_id: &str, params: &Value) -> Res<Value> {
+        Ok(params.clone())
+    }
+
     // ------------------------------------------------------------------ conversation (`ConversationRuntime`)
     fn agent_for_thread(&self, thread_id: &str) -> Res<Option<String>> {
         gap("conversation.agentForThread")

@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use codebot_browser::app::inputs::{self, Bounds, ViewTarget};
 use codebot_browser::app::text::{AppError, AppResult};
+use codebot_browser::app::sessions::TabSessionOptions;
 use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, WindowMetrics};
 use codebot_browser::screencast::Frame;
 use serde_json::{Value, json};
@@ -287,6 +288,22 @@ struct Detached {
     bounds: Option<Rect>,
 }
 
+struct MemberSessions(Arc<codebot_core::member_rules::AppMemberRules>);
+
+impl TabSessionOptions for MemberSessions {
+    fn browser_profile(&self, agent_id: &str) -> Result<Value, String> {
+        Ok(self.0.browser_profile(agent_id))
+    }
+
+    fn profile_exists(&self, _profile_id: &str) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    fn profile_proxy(&self, _profile_id: &str) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+}
+
 /// The browser of the app, kept by Tauri (`Arc<Browser>`).
 pub struct Browser {
     shared: Arc<Shared>,
@@ -301,7 +318,12 @@ impl Browser {
     /// The service, started on first use (the start runs once; other callers wait for it).
     async fn service(&self) -> Arc<BrowserApp> {
         self.service
-            .get_or_init(|| BrowserApp::start(self.config.clone(), Arc::new(Side(self.shared.clone()))))
+            .get_or_init(|| {
+                let sessions = self.shared.app.try_state::<Arc<crate::core::Core>>().and_then(|core| core.context().cloned()).map(|context| {
+                    Arc::new(MemberSessions(codebot_core::member_rules::member_rules(&context))) as Arc<dyn TabSessionOptions>
+                });
+                BrowserApp::start_with(self.config.clone(), Arc::new(Side(self.shared.clone())), sessions)
+            })
             .await
             .clone()
     }

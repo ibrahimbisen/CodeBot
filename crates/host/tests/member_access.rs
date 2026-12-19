@@ -191,8 +191,8 @@ impl TeamBrowser for Browser {
     fn list_tabs(&self) -> BoxFuture<'_, Value> {
         Box::pin(async {
             json!([
-                { "id": "tab-open", "ownerAgentId": OPEN, "ownerThreadId": "task-open" },
-                { "id": "tab-closed", "ownerAgentId": CLOSED, "ownerThreadId": "task-closed" }
+                { "id": "tab-open", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": OPEN, "ownerThreadId": "task-open" },
+                { "id": "tab-closed", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": CLOSED, "ownerThreadId": "task-closed" }
             ])
         })
     }
@@ -418,7 +418,7 @@ async fn the_tab_profiles_leave_out_the_tabs_of_a_hidden_agent() {
         let (status, body) = setup.send(who, "POST", "/v1/browser/tab-profiles", Some(json!({}))).await;
         assert_eq!(status, 200, "{who}: {body}");
         assert!(body.contains("tab-open"), "{who}: {body}");
-        assert_eq!(body.contains("tab-closed"), who != "outsider", "{who}: {body}");
+        assert_eq!(body.contains("tab-closed"), matches!(who, "owner" | "admin"), "{who}: {body}");
     }
 }
 
@@ -430,15 +430,19 @@ async fn a_tab_opens_only_for_a_chat_that_the_member_sees() {
     };
     let (closed, opened) = (format!("thread-{CLOSED}"), format!("thread-{OPEN}"));
     // A tab without a chat, the chat of the agent, another chat of the agent, and the chat of a tab.
-    for (thread, agent) in [(Value::Null, Value::Null), (json!(opened), json!(OPEN)), (json!("task-new"), json!(OPEN)), (json!("task-open"), Value::Null), (json!(opened), Value::Null)] {
+    assert_eq!(open(Value::Null, Value::Null).await, [201, 201, 403, 403, 403], "a tab without an agent");
+    for (thread, agent) in [(json!(opened), json!(OPEN)), (json!("task-new"), json!(OPEN))] {
         assert_eq!(open(thread.clone(), agent.clone()).await, [201; 5], "{thread} {agent}");
     }
     setup.browser.opened.lock().unwrap().clear();
-    for (thread, agent) in [(json!(closed), Value::Null), (json!(closed), json!(OPEN)), (json!("task-closed"), Value::Null), (json!(closed), json!(CLOSED))] {
-        assert_eq!(open(thread.clone(), agent.clone()).await, [201, 201, 201, 201, 404], "{thread} {agent}");
+    for (thread, agent) in [(json!(closed), Value::Null), (json!("task-closed"), Value::Null), (json!(closed), json!(CLOSED))] {
+        let statuses = open(thread.clone(), agent.clone()).await;
+        assert_eq!(statuses[..2], [201, 201], "{thread} {agent}");
+        assert!(statuses[2..].iter().all(|status| matches!(status, 403 | 404)), "{thread} {agent}: {statuses:?}");
     }
-    assert_eq!(setup.browser.opened.lock().unwrap().len(), 16);
-    assert_eq!(open(json!("unknown"), Value::Null).await, [201, 201, 404, 404, 404], "an unknown chat without an agent");
+    assert_eq!(open(json!(closed), json!(OPEN)).await, [201, 201, 201, 201, 404], "the chat of another agent");
+    assert_eq!(setup.browser.opened.lock().unwrap().len(), 10);
+    assert_eq!(open(json!("unknown"), Value::Null).await, [201, 201, 403, 403, 403], "an unknown chat without an agent");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -613,4 +617,27 @@ async fn typing_to_a_hidden_agent_is_ignored_and_a_hidden_agent_is_not_in_the_pr
         }
     }
     setup.api.stop().await.expect("stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_sees_only_the_tabs_of_its_own_agents() {
+    let setup = setup().await;
+    for who in PEOPLE {
+        let (status, body) = setup.send(who, "GET", "/v1/browser/tabs", None).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        assert!(body.contains("tab-open"), "{who}: {body}");
+        assert_eq!(body.contains("tab-closed"), matches!(who, "owner" | "admin"), "{who}: {body}");
+    }
+    let navigate = json!({ "tabId": "tab-closed", "url": "https://example.test/" });
+    let [owner, admin, rest @ ..] = setup.statuses("POST", "/v1/browser/load", Some(navigate)).await;
+    assert!(owner < 300 && admin < 300 && rest.iter().all(|status| *status >= 400), "{owner} {admin} {rest:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_cannot_approve_for_the_agent_of_the_owner() {
+    let setup = setup().await;
+    let answer = |id: i64, decision: &str| setup.statuses("POST", "/v1/approvals/respond", Some(json!({ "requestId": id, "decision": decision })));
+    assert_eq!(answer(2, "accept").await, [204, 204, 403, 403, 404]);
+    assert_eq!(answer(2, "decline").await, [204, 204, 204, 403, 404]);
+    assert_eq!(answer(1, "accept").await, [204; 5]);
 }

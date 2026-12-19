@@ -202,6 +202,12 @@ export const messages = defineMessages("error.team", {
   "error.team.adminRequired": "Administrator access is required.",
   "error.team.mcpAccessStale": "Someone changed the access to this MCP server. Make your change again.",
   "error.team.mcpServerNotYours": "Only the person who added this MCP server, or an admin, can change it.",
+  "error.team.mcpLocalNotForMembers":
+    "Only the owner or an admin can use an MCP server that runs a program on this computer. Use a server with an http or https address.",
+  "error.team.browserOwnAgentOnly": "You can open a browser tab only for an agent that you made.",
+  "error.team.approvalNotForMembers":
+    "Only the owner or an admin can approve a request of an agent that you did not make. You can refuse it.",
+  "error.team.computerUseNotForMembers": "Only the owner or an admin can let an agent use this computer.",
   "error.team.ownerRequired": "Only the owner of this server can do this.",
   "error.team.requestTooLarge": "Request body is too large.",
   "error.team.signInRelayUnsupported": "This server cannot relay sign-ins. Update CodeBot on the host.",

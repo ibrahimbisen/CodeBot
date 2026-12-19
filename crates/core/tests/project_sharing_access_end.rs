@@ -1165,4 +1165,37 @@ mod through_a_channel {
             world.api.stop().await.expect("stop");
         }
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_turn_of_a_member_in_a_channel_is_a_turn_of_a_member_for_the_rules_of_members() {
+        struct Rules(String);
+        impl codebot_agent_host::member_rules::MemberRules for Rules {
+            fn member_of_agent(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn member_of_mcp_server(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn is_member(&self, person_id: &str) -> bool {
+                person_id == self.0
+            }
+            fn mcp_server_lists_agent(&self, _: &str, _: &str) -> bool {
+                true
+            }
+            fn claim_agent(&self, _: &str, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        for (who, stopped) in [("olga", 0), ("ben", 1)] {
+            let world = world_with(true, true).await;
+            world.host.set_member_rules(Arc::new(Rules(world.ids["ben"].clone())));
+            in_channel(&world, true, &[OTHER]).await;
+            let before = lock(&world.factory.turn_ids).len();
+            assert_eq!(ask(&world, who, "m1", json!(OTHER)).await.0, 200);
+            running(&world, before).await;
+            let count = world.host.run(|host| async move { codebot_agent_host::people::stop_member_turns(&host).await }).await.expect("the agent thread runs").expect("the turns stop");
+            assert_eq!(count, stopped, "{who}");
+            world.api.stop().await.expect("stop");
+        }
+    }
 }

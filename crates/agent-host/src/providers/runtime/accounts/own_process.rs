@@ -71,6 +71,11 @@ impl ProviderRuntime {
             strict: lock.as_ref().and_then(|lock| lock.get("level")).and_then(Value::as_str) == Some("strict"),
             readable_folders: lock.as_ref().map(|lock| strings(lock.get("readOnlyFolders"))).unwrap_or_default(),
             container: self.provider_lock(agent).and_then(|lock| lock.container),
+            private_temporary_folder: lock
+                .as_ref()
+                .and_then(|lock| lock.get("privateTemporaryFolder"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
         }
     }
 

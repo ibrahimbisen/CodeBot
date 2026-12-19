@@ -129,6 +129,12 @@ impl TeamAgents for AppAgents {
             tracing::warn!("The owner of the new agent did not save.");
         }
     }
+
+    fn made(&self, member_id: &str, agent_id: &str) -> bool {
+        let Some(server_id) = self.server_id() else { return false };
+        let codebot_host_admin::access::Levels::Open(state) = self.access.levels(&server_id) else { return false };
+        state.owners.as_ref().and_then(|owners| owners.get(agent_id)).and_then(Value::as_str) == Some(member_id)
+    }
 }
 
 #[cfg(test)]
