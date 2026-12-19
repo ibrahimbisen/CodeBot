@@ -126,9 +126,11 @@ export function VisitingAgentsBlock(props: { channelId: string; matches?: (name:
   }>({ confirming: null, pending: false, error: null, dialog: null });
   const shown = () => chat().agents.filter((agent) => props.matches?.(agent.name) !== false);
   const edited = () => chat().agents.find((agent) => agent.agentId === state.dialog && agent.mine);
-  const removable = (agent: VisitingAgent) => agent.mine !== undefined || chat().canTrust;
+  const own = (agent: VisitingAgent) =>
+    agent.mine !== undefined || agent.ownerMemberId === (channels.selfMemberId() ?? "");
+  const removable = (agent: VisitingAgent) => own(agent) || chat().canTrust;
   const byline = (agent: VisitingAgent) =>
-    agent.mine ? t("visiting-agents.byline.mine") : t("visiting-agents.byline", { owner: agent.ownerName });
+    own(agent) ? t("visiting-agents.byline.mine") : t("visiting-agents.byline", { owner: agent.ownerName });
   const status = (agent: VisitingAgent): string => {
     const values = { byline: byline(agent) };
     if (agent.state === "working") return t("visiting-agents.state.working", values);

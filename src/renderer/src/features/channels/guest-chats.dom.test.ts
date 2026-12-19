@@ -58,6 +58,7 @@ const GUEST_CALLS = [
   "agent.readChannel",
   "agent.channelCommand",
   "agent.channelTyping",
+  "agent.channelVisitingAgents",
   "agent.chatGuestView",
   "agent.chooseAttachments",
   "agent.importAttachmentData",
@@ -69,6 +70,7 @@ const GUEST_CALLS = [
 ];
 
 const LOCAL_ONLY = [
+  "agent.listAgents",
   "agent.onAttachmentImport",
   "agent.onAttachmentDownload",
   "agent.retryAttachmentImport",

@@ -1398,7 +1398,7 @@ impl World {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_trusted_guest_brings_an_agent_that_answers_from_the_computer_of_its_owner() {
     let w = world().await;
-    w.chat("trip", "Trip", json!([{ "agentId": "max" }]), json!([{ "memberId": w.ids["brother"] }])).await;
+    w.chat("trip", "Trip", json!([]), json!([{ "memberId": w.ids["brother"] }])).await;
     w.chat("private", "Money", json!([{ "agentId": "eve" }]), Value::Null).await;
     w.say("private", "p1", SECRET).await;
     w.say("trip", "t0", "words-from-before-ann").await;
