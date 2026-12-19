@@ -347,6 +347,34 @@ async function theService(): Promise<void> {
     );
   });
 
+  await checks.scenario("a removed person who accepts a new invitation", async () => {
+    const at = await host(ada);
+    const first = await c.invite(at, { userId: dan.id }, "admin");
+    await c.accept(dan, inviteId(first));
+    const entry = async () => (await c.members(at)).find((member) => member.email === dan.email);
+    checks.add("rejoin: the first invitation made an admin", (await entry())?.role === "admin");
+    await c.call(
+      `/v2/remote/hosts/${at.hostId}/members/${textField(await entry(), "membershipId")}`,
+      ada,
+      undefined,
+      "DELETE",
+    );
+    checks.add("rejoin: the person is out", (await entry())?.status !== "active");
+    const again = await c.invite(at, { userId: dan.id }, "member");
+    checks.add(
+      "rejoin: a new invitation is shown",
+      again.status === 201 && (await c.inbox(dan)).length === 1,
+      again.body,
+    );
+    await c.accept(dan, inviteId(again));
+    const back = await entry();
+    checks.add(
+      "rejoin: no old admin role comes back, only the role of the new invitation",
+      back?.status === "active" && back?.role === "member",
+      back,
+    );
+  });
+
   await checks.scenario("cancel, replace, expire", async () => {
     const at = await host(ada);
     const first = await c.invite(at, { userId: dan.id }, "member");
