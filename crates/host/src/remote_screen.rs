@@ -836,10 +836,11 @@ impl RemoteScreenGateway {
         let acks = Arc::new(Acks::default());
         let keys = Arc::new(tokio::sync::Notify::new());
         let (choose, choices) = tokio::sync::watch::channel(None::<StreamChoice>);
+        let (lane_told, lane) = tokio::sync::watch::channel(video::Lane::default());
         let abilities = port.input_abilities();
         let (pointer_mode, pointer_modes) = tokio::sync::watch::channel(false);
         let mut pointers: Option<tokio::task::JoinHandle<()>> = None;
-        let out = FrameOut { gateway: Arc::clone(&self), id: id.clone(), sender: sender.clone(), acks: Arc::clone(&acks), sequence: 0, path, pointer: pointer_mode };
+        let out = FrameOut { gateway: Arc::clone(&self), id: id.clone(), sender: sender.clone(), acks: Arc::clone(&acks), sequence: 0, path, pointer: pointer_mode, lane };
         let frames = tokio::spawn(stream_loop(Arc::clone(&self), Arc::clone(&port), out, choices, Arc::clone(&keys)));
         let (jobs, queue) = mpsc::unbounded_channel();
         let inputs = tokio::spawn(input_worker(Arc::clone(&self), Arc::clone(&port), id.clone(), queue));
@@ -874,6 +875,9 @@ impl RemoteScreenGateway {
                                 choose.send_modify(|choice| *choice = Some(StreamChoice::jpeg()));
                             }
                             Some("keyframe") => keys.notify_one(),
+                            Some("lane") => {
+                                lane_told.send_replace(video::Lane::from_message(&value));
+                            }
                             Some("ping") => {
                                 if let Some(sent) = value.get("t").and_then(Value::as_f64).filter(|t| t.is_finite()) {
                                     sender.send_text(json!({ "type": "pong", "t": sent }).to_string());
@@ -1015,6 +1019,7 @@ struct FrameOut {
     sequence: u32,
     path: Option<String>,
     pointer: tokio::sync::watch::Sender<bool>,
+    lane: tokio::sync::watch::Receiver<video::Lane>,
 }
 
 impl FrameOut {

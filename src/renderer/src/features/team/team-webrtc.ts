@@ -13,6 +13,14 @@ import { sourceText } from "@codebot/i18n/source";
 import { iceCandidateRoute } from "@codebot/team-client/ice-diagnostics";
 import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "./team-webrtc-framing";
 import { isPrivateNetworkCandidate, privateNetworkSdp } from "./team-webrtc-private-network";
+import {
+  announceRemoteVideoTrack,
+  announcesRemoteVideoTrack,
+  offerSdpForVideoTrack,
+  REMOTE_VIDEO_TRACK_FEEDBACK_LABEL,
+  supportsVideoTrack,
+  VideoTrackLink,
+} from "./team-webrtc-video-track";
 
 type DataChannelKind = "rpc" | "events" | "files" | "desktop" | "input";
 
@@ -109,6 +117,10 @@ interface PeerState {
   payloadDecoders: Partial<Record<DataChannelKind, TeamWebRtcPayloadDecoder>>;
   /** The other peer answered on the input lane, so it reads that lane. */
   inputReady: boolean;
+  videoTrack: VideoTrackLink | null;
+  videoTrackOffered: boolean;
+  otherSideTakesVideoTrack: boolean;
+  desktopBinaries: number;
   egress: RTCDataChannel | null;
   egressChain: Promise<void>;
   reconnectAttempt: number;
@@ -231,6 +243,10 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         channels: {},
         payloadDecoders: {},
         inputReady: false,
+        videoTrack: null,
+        videoTrackOffered: false,
+        otherSideTakesVideoTrack: false,
+        desktopBinaries: 0,
         egress: null,
         egressChain: Promise.resolve(),
         reconnectAttempt: 0,
@@ -272,6 +288,10 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
       const channel = lane ? state.channels[lane] : null;
       if (channel?.readyState !== "open" || command.data === undefined)
         throw new Error(sourceText("error.remote.channelNotOpen"));
+      if (lane === "desktop" && sendOnVideoTrack(state, command.data)) {
+        post({ type: "command-complete", commandId: command.commandId });
+        return;
+      }
       await sendChannelPayload(state, channel, command.data);
     } else if (command.type === "open-egress") {
       const state = requirePeer(command.peerId);
@@ -577,6 +597,9 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         peerConnection: null,
         channels: {},
         payloadDecoders: {},
+        videoTrack: null,
+        videoTrackOffered: false,
+        desktopBinaries: 0,
         reconnectTimer: null,
         turnRefreshTimer: null,
         turnRefreshDueAt: 0,
@@ -639,6 +662,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
     state.connectionId = null;
     state.channels = {};
     state.inputReady = false;
+    closeVideoTrack(state);
     for (const decoder of Object.values(state.payloadDecoders)) decoder?.reset();
     state.payloadDecoders = {};
     postDropped(state.id, "other-side");
@@ -659,19 +683,27 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       dropConnection(state, "ice-restarts");
       return;
     }
+    const offersVideo = supportsVideoTrack() && /^m=video /mu.test(message.sdp);
+    const offered = state.privateNetwork ? privateNetworkSdp(message.sdp) : message.sdp;
     await connection.setRemoteDescription({
       type: "offer",
-      sdp: state.privateNetwork ? privateNetworkSdp(message.sdp) : message.sdp,
+      sdp: offersVideo ? offerSdpForVideoTrack(offered) : offered,
     });
+    const videoTrack = offersVideo ? openVideoTrack(state) : null;
+    await videoTrack?.answer(connection).catch(() => undefined);
     const answer = await connection.createAnswer();
     await connection.setLocalDescription(answer);
+    await videoTrack?.raiseLimit(connection).catch(() => undefined);
     if (state.closed) return;
+    const answerSdp = state.privateNetwork
+      ? privateNetworkSdp(requiredDescriptionSdp(answer))
+      : requiredDescriptionSdp(answer);
     sendSignal(state, {
       type: "answer",
       version: SIGNAL_PROTOCOL_VERSION,
       connectionId: message.connectionId,
       channel: "team",
-      sdp: state.privateNetwork ? privateNetworkSdp(requiredDescriptionSdp(answer)) : requiredDescriptionSdp(answer),
+      sdp: supportsVideoTrack() ? announceRemoteVideoTrack(answerSdp) : answerSdp,
     });
   } else if (message.type === "answer") {
     const previousFingerprint = sdpFingerprint(state.peerConnection?.remoteDescription?.sdp);
@@ -679,6 +711,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       dropConnection(state, "identity-changed");
       return;
     }
+    state.otherSideTakesVideoTrack = announcesRemoteVideoTrack(message.sdp);
     post({ type: "peer-answered", peerId: state.id });
     await state.peerConnection?.setRemoteDescription({ type: "answer", sdp: message.sdp });
   } else if (message.type === "ice-candidate") {
@@ -740,6 +773,10 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
   connection.ondatachannel = (event) => {
     if (event.channel.label === BROWSER_EGRESS_CHANNEL && state.role === "host") {
       bindEgressChannel(state, event.channel);
+      return;
+    }
+    if (event.channel.label === REMOTE_VIDEO_TRACK_FEEDBACK_LABEL) {
+      if (state.role === "host" && supportsVideoTrack()) openVideoTrack(state).bindFeedback(event.channel);
       return;
     }
     const channel = channelKind(event.channel.label);
@@ -819,6 +856,7 @@ function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDa
         state.inputReady = true;
         return;
       }
+      if (kind === "desktop" && data instanceof ArrayBuffer) noteDesktopBinary(state);
       if (data !== undefined) post({ type: "data", peerId: state.id, channel: kind, data });
     } catch {
       failPeer(state);
@@ -844,6 +882,61 @@ function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDa
     if (state.closed || state.channels[kind] !== channel) return;
     dropConnection(state, "channel-closed");
   };
+}
+
+function openVideoTrack(state: PeerState): VideoTrackLink {
+  if (state.videoTrack) return state.videoTrack;
+  const link = new VideoTrackLink(state.role, {
+    desktop: (data) => {
+      if (state.videoTrack === link) post({ type: "data", peerId: state.id, channel: "desktop", data });
+    },
+  });
+  link.startReliable(state.desktopBinaries);
+  state.videoTrack = link;
+  return link;
+}
+
+function closeVideoTrack(state: PeerState): void {
+  state.videoTrack?.close();
+  state.videoTrack = null;
+  state.videoTrackOffered = false;
+  state.otherSideTakesVideoTrack = false;
+  state.desktopBinaries = 0;
+}
+
+function noteDesktopBinary(state: PeerState): void {
+  state.desktopBinaries += 1;
+  state.videoTrack?.startReliable(state.desktopBinaries);
+}
+
+function sendOnVideoTrack(state: PeerState, data: string | ArrayBuffer): boolean {
+  if (state.role === "client") {
+    state.videoTrack?.sendAck(data);
+    void offerVideoTrack(state).catch(() => closeVideoTrack(state));
+    return false;
+  }
+  if (state.videoTrack?.send(data)) return true;
+  if (data instanceof ArrayBuffer) noteDesktopBinary(state);
+  return false;
+}
+
+async function offerVideoTrack(state: PeerState): Promise<void> {
+  const connection = state.peerConnection;
+  if (state.videoTrackOffered || !state.otherSideTakesVideoTrack || !supportsVideoTrack()) return;
+  if (!connection || !state.connectionId || state.socket?.readyState !== WebSocket.OPEN) return;
+  if (connection.connectionState !== "connected" || connection.signalingState !== "stable") return;
+  state.videoTrackOffered = true;
+  openVideoTrack(state).offer(connection);
+  const offer = await connection.createOffer();
+  if (state.peerConnection !== connection) return;
+  await connection.setLocalDescription(offer);
+  sendSignal(state, {
+    type: "offer",
+    version: SIGNAL_PROTOCOL_VERSION,
+    connectionId: state.connectionId,
+    channel: "team",
+    sdp: requiredDescriptionSdp(offer),
+  });
 }
 
 function bindEgressChannel(state: PeerState, channel: RTCDataChannel): void {
@@ -1179,6 +1272,7 @@ function disconnectPeerConnection(state: PeerState): void {
   state.connectionId = null;
   state.channels = {};
   state.inputReady = false;
+  closeVideoTrack(state);
   for (const decoder of Object.values(state.payloadDecoders)) decoder?.reset();
   state.payloadDecoders = {};
 }

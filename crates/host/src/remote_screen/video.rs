@@ -26,6 +26,24 @@ const FIRST_FRAME_PATIENCE: Duration = Duration::from_secs(6);
 const HEADER_BYTES: usize = 16;
 const DELAY_MARGIN: Duration = Duration::from_millis(45);
 
+const TRACK_PATIENCE: Duration = Duration::from_secs(1);
+const TRACK_BACKLOG: usize = 30;
+const TRACK_FRAMES: u32 = 18;
+const TRACK_SMALLEST_KBPS: u32 = 600;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Lane {
+    pub track_kbps: Option<u32>,
+}
+
+impl Lane {
+    pub fn from_message(value: &Value) -> Self {
+        let track = value.get("lane").and_then(Value::as_str) == Some("track");
+        let kbps = value.get("kbps").and_then(Value::as_u64).and_then(|kbps| u32::try_from(kbps).ok());
+        Self { track_kbps: kbps.filter(|kbps| track && *kbps > 0) }
+    }
+}
+
 pub struct VideoOptions {
     pub max_width: u32,
     pub fps: u32,
@@ -121,6 +139,12 @@ impl RateControl {
         self.current
     }
 
+    pub fn follow(&mut self, kbps: u32) -> Option<u32> {
+        let next = kbps.clamp(TRACK_SMALLEST_KBPS.min(self.max), self.max);
+        self.calm = 0;
+        (std::mem::replace(&mut self.current, next) != next).then_some(next)
+    }
+
     pub fn tick(&mut self, delays: &[Duration], dropped: u32) -> Option<u32> {
         if delays.is_empty() && dropped == 0 {
             return None;
@@ -184,6 +208,11 @@ pub(super) fn flight_window(round_trip: Option<Duration>, fps: u32) -> u32 {
     if held < FRAMES_IN_FLIGHT { FRAMES_IN_FLIGHT } else { held.min(ROUND_TRIP_FRAMES) + ROUND_TRIP_SPARE }
 }
 
+pub(super) fn track_window(round_trip: Option<Duration>, fps: u32) -> u32 {
+    let held = round_trip.map_or(0, |time| (time.as_secs_f64() * f64::from(fps)).ceil() as u32);
+    held.min(ROUND_TRIP_FRAMES) + TRACK_FRAMES
+}
+
 pub(super) async fn video_loop(
     gateway: &Arc<RemoteScreenGateway>,
     port: &Arc<dyn ScreenPort>,
@@ -193,6 +222,7 @@ pub(super) async fn video_loop(
 ) -> VideoEnd {
     let mut rate = RateControl::new(choice);
     let mut restarts = 0u32;
+    let mut lanes = out.lane.clone();
     while out.sender.is_open() {
         if restarts >= MAX_STREAM_RESTARTS {
             return VideoEnd::Unavailable;
@@ -202,6 +232,9 @@ pub(super) async fn video_loop(
             return VideoEnd::Closed;
         };
         let (sink, mut frames) = mpsc::unbounded_channel();
+        if let Some(kbps) = lanes.borrow_and_update().track_kbps {
+            rate.follow(kbps);
+        }
         let options = VideoOptions { max_width: choice.max_width, fps: choice.fps, bitrate_kbps: rate.current(), show_pointer: !choice.pointer };
         let Ok(stream) = port.video(display.clone(), options, sink).await else { return VideoEnd::Unavailable };
         out.tell_stream("h264", choice, Some(rate.current()));
@@ -209,6 +242,7 @@ pub(super) async fn video_loop(
         let mut need_key = true;
         let mut dropped = 0u32;
         let mut got = false;
+        let mut told_late = false;
         let first_deadline = tokio::time::Instant::now() + FIRST_FRAME_PATIENCE;
         let mut check = tokio::time::interval(Duration::from_secs(1));
         let ended = loop {
@@ -217,7 +251,8 @@ pub(super) async fn video_loop(
                     let Some(frame) = frame else { break true };
                     got = true;
                     restarts = 0;
-                    if frames.len() >= BACKLOG {
+                    let track = out.lane.borrow().track_kbps.is_some();
+                    if frames.len() >= if track { TRACK_BACKLOG } else { BACKLOG } {
                         while frames.try_recv().is_ok() {}
                         dropped += 1;
                         need_key = true;
@@ -231,13 +266,18 @@ pub(super) async fn video_loop(
                     if size > MAX_SIGNAL_BYTES {
                         dropped += 1;
                         need_key = true;
-                        if let Some(kbps) = rate.tick(&[], 1) {
+                        if !track && let Some(kbps) = rate.tick(&[], 1) {
                             control.set_bitrate(kbps);
                         }
                         control.request_key_frame();
                         continue;
                     }
-                    if !out.acks.room_within(out.sequence, flight_window(out.acks.round_trip(), choice.fps), ROOM_PATIENCE).await {
+                    let (window, patience) = if track {
+                        (track_window(out.acks.round_trip(), choice.fps), TRACK_PATIENCE)
+                    } else {
+                        (flight_window(out.acks.round_trip(), choice.fps), ROOM_PATIENCE)
+                    };
+                    if !out.acks.room_within(out.sequence, window, patience).await {
                         dropped += 1;
                         need_key = true;
                         control.request_key_frame();
@@ -246,6 +286,13 @@ pub(super) async fn video_loop(
                     need_key = false;
                     if !out.send_video(&frame) {
                         return VideoEnd::Closed;
+                    }
+                }
+                Ok(()) = lanes.changed() => {
+                    let kbps = lanes.borrow_and_update().track_kbps;
+                    if let Some(kbps) = kbps.and_then(|kbps| rate.follow(kbps)) {
+                        control.set_bitrate(kbps);
+                        told_late = true;
                     }
                 }
                 () = keys.notified() => {
@@ -267,7 +314,12 @@ pub(super) async fn video_loop(
                         return VideoEnd::Unavailable;
                     }
                     let delays = out.acks.take_delays();
-                    if let Some(kbps) = rate.tick(&delays, std::mem::take(&mut dropped)) {
+                    if out.lane.borrow().track_kbps.is_some() {
+                        dropped = 0;
+                        if std::mem::take(&mut told_late) {
+                            out.tell_stream("h264", choice, Some(rate.current()));
+                        }
+                    } else if let Some(kbps) = rate.tick(&delays, std::mem::take(&mut dropped)) {
                         control.set_bitrate(kbps);
                         out.tell_stream("h264", choice, Some(kbps));
                     }
