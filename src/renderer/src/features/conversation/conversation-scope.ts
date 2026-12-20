@@ -2593,9 +2593,8 @@ export function createConversationViewScope(props: ConversationProps) {
       readerLeftLatest = false;
       unreadOpening.holding = false;
     }
-    if (!readerLeftLatest && element.scrollHeight - element.scrollTop - element.clientHeight <= 80) {
-      stickToLatest = true;
-    }
+    const atLatest = element.scrollHeight - element.scrollTop - element.clientHeight <= 80;
+    if (!readerLeftLatest && !unreadOpening.holding && atLatest) stickToLatest = true;
   };
   function noteReaderIntent(up: boolean) {
     readerIntent = { up, at: performance.now() };

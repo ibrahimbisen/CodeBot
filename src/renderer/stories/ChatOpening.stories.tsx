@@ -36,6 +36,34 @@ function chatRow(chat: StoryChat, index: number): AgentMessage {
       body: `This is the picture of step ${index + 1}.\n\n![Step ${index + 1}](${pictureUrl}?chat-opening=${id})`,
       kind: "text",
     };
+  if (index % 9 === 2)
+    return {
+      ...base,
+      author: "agent",
+      body: "",
+      kind: "thinking",
+      turnId: `${id}-turn`,
+      items: [`Read the notes of step ${index + 1}`, "Ran the checks", "Compared the numbers with the plan"],
+    };
+  if (index % 9 === 3)
+    return {
+      ...base,
+      author: "agent",
+      senderAgentId: STORY_AGENTS[chat.agentIndex % 3]?.id,
+      body: `Two helpers checked step ${index + 1}.`,
+      kind: "text",
+      subagents: ["Check the owners", "Check the dates"].map((title, at) => ({
+        id: `${id}-helper-${at}`,
+        title,
+        agentType: "Explore",
+        prompt: title,
+        status: "completed",
+        startedAt: createdAt,
+        endedAt: createdAt,
+        steps: [{ id: `${id}-helper-${at}-step`, kind: "tool", text: "Read plan.md" }],
+        error: null,
+      })),
+    };
   if (index % 9 === 7)
     return {
       ...base,
