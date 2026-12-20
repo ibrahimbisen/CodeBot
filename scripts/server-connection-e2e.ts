@@ -214,6 +214,72 @@ async function settingsOfTheClientApp(): Promise<void> {
       `servers.login on a WebRTC host: ${login.slice(0, 120)} (crates/servers/src/manager.rs login uses server.api_url())`,
     );
   else checks.add("servers.login works on a joined WebRTC host", true, login);
+  // A refused request is a clean error and never looks like a lost connection.
+  const refusal = await client.call<string>(
+    `async (id) => window.codebot.servers.removeMember("no-such-member", id).then(() => "", (error) => String(error?.message ?? error))`,
+    id,
+  );
+  const after = await serverState();
+  checks.add(
+    "a failed request does not look like a lost connection",
+    after === "online",
+    `${refusal.slice(0, 100)}; ${after}`,
+  );
+}
+
+const serverState = async (): Promise<string> => {
+  const client = world.client;
+  if (!client) return "none";
+  const list = await client.call<Array<{ kind: string; state: string }>>(`async () => window.codebot.servers.list()`);
+  return list.find((item) => item.kind !== "local")?.state ?? "none";
+};
+
+async function readsWork(): Promise<boolean> {
+  const client = world.client;
+  if (!client) return true;
+  const id = (await client.call<Array<{ id: string; kind: string }>>(`async () => window.codebot.servers.list()`)).find(
+    (item) => item.kind !== "local",
+  )?.id;
+  const failure = await client.call<string>(
+    `async (id) => window.codebot.servers.listMembers(id).then(() => "", (error) => String(error?.message ?? error))`,
+    id,
+  );
+  return failure === "";
+}
+
+/** After the host restart: the Mac client is online again and its reads work; the client restarts too. */
+async function macClientAfterwards(): Promise<void> {
+  const client = world.client;
+  if (!client) return;
+  await until("the Mac client is online again", serverState, (state) => state === "online", 150_000);
+  checks.add(
+    "the host restarted: the Mac client shows online and its reads work",
+    await until("reads", readsWork, Boolean, 60_000).catch(() => false),
+  );
+  await client.quit();
+  const again = await world.startClientApp();
+  await world.signInApp(again, world.owner, false).catch(() => undefined);
+  await until("the Mac client is online after its own restart", serverState, (state) => state === "online", 120_000);
+  checks.add(
+    "the Mac client restarts: the host is online and the reads work",
+    await until("reads", readsWork, Boolean, 60_000).catch(() => false),
+  );
+  if (!long) return;
+  world.host.freeze(true);
+  const seen: string[] = [];
+  const end = Date.now() + 150_000;
+  while (Date.now() < end && !seen.some((state) => state !== "online")) {
+    await sleep(5_000);
+    seen.push(await serverState());
+  }
+  checks.add(
+    "the host does not answer: the Mac client does not say online",
+    seen.some((state) => state !== "online"),
+    seen.slice(-3),
+  );
+  world.host.freeze(false);
+  await until("online again after the freeze", serverState, (state) => state === "online", 150_000);
+  checks.add("the host answers again: online and the reads work", await readsWork());
 }
 
 async function behaviour(): Promise<void> {
@@ -511,6 +577,7 @@ try {
   await checks.scenario("behaviour of answers and events", behaviour);
   await checks.scenario("many clients", manyClients);
   await checks.scenario("the network, Signal, account service and host", resilience);
+  await checks.scenario("the Mac client after the host restart", macClientAfterwards);
   await checks.scenario("removal of a member", removal);
   if (long) await checks.scenario("soak", soak);
   for (const bug of knownBugs) say(`KNOWN BUG (not counted): ${bug}`);
