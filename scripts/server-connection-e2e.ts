@@ -27,6 +27,12 @@ const OUT = `${long ? "server-connection-long" : "server-connection"}${oldTag ? 
 const world = new World({ teamClientSource: oldTag ? oldClientSource(oldTag) : undefined });
 /** Bugs that the test found and that wait for a fix: shown, not counted as a failure. */
 const knownBugs: string[] = [];
+/** `SC_ONLY=resilience,removal`: run only these scenarios (to find a cause). The report then has fewer checks. */
+const only = (process.env.SC_ONLY ?? "").split(",").filter(Boolean);
+const secondsOf = (name: string, usual: number[]) =>
+  process.env[name] ? process.env[name].split(",").map(Number) : usual;
+/** The last steps of a peer, for the detail of a failed check. */
+const lastSteps = async (who: string) => (await world.page.evaluate((name) => window.sc.steps(name), who)).slice(-25);
 
 function oldClientSource(tag: string): string {
   const folder = join(REPO, ".codebot-build", "old-client", tag);
@@ -215,16 +221,17 @@ async function settingsOfTheClientApp(): Promise<void> {
     after === "online",
     `${refusal.slice(0, 100)}; ${after}`,
   );
-  // `servers.login` sends its request to the stored address, which is not an address for a WebRTC host.
+  // `servers.login` on a WebRTC host uses the account and the open connection, not the stored `webrtc://` address.
   const login = await client.call<string>(
     `async (id) => window.codebot.servers.login({ serverId: id }).then(() => "", (error) => String(error?.message ?? error))`,
     id,
   );
-  if (/fetch failed/u.test(login))
-    knownBugs.push(
-      `servers.login on a WebRTC host: ${login.slice(0, 120)}; the state after it is "${await serverState()}" (crates/servers/src/manager.rs login uses server.api_url())`,
-    );
-  else checks.add("servers.login works on a joined WebRTC host", true, login);
+  const afterLogin = await serverState();
+  checks.add(
+    "servers.login works on a joined WebRTC host and the host stays online",
+    login === "" && afterLogin === "online",
+    `${login.slice(0, 120)}; ${afterLogin}`,
+  );
 }
 
 const serverState = async (): Promise<string> => {
@@ -424,8 +431,7 @@ async function resilience(): Promise<void> {
     await sleep(3_000);
     return "";
   });
-  const sleeps = long ? [2, 20, 120] : [2];
-  for (const seconds of sleeps) {
+  for (const seconds of secondsOf("SC_CLIENT_SLEEPS", long ? [2, 20, 120] : [2])) {
     await world.online(who);
     const before = (await world.states(who)).length;
     await world.page.evaluate((name) => window.sc.setActive(name, false), who);
@@ -441,7 +447,7 @@ async function resilience(): Promise<void> {
       `${ms} ms; ${drops.join(", ") || "no drop"}`,
     );
   }
-  for (const seconds of long ? [2, 20, 120] : [2]) {
+  for (const seconds of secondsOf("SC_HOST_SLEEPS", long ? [2, 20, 120] : [2])) {
     await world.online(who);
     world.host.freeze(true);
     await sleep(seconds * 1_000);
@@ -481,7 +487,11 @@ async function resilience(): Promise<void> {
     (value) => value.status === 200,
     150_000,
   ).catch(() => null);
-  checks.add("the host restarts: the client comes back by itself", back !== null);
+  checks.add(
+    "the host restarts: the client comes back by itself",
+    back !== null,
+    back === null ? await lastSteps(who) : undefined,
+  );
 }
 
 async function manyClients(): Promise<void> {
@@ -572,14 +582,18 @@ let passed = false;
 try {
   await waitForTurn(noClient ? 1 : 2);
   await setup();
-  await checks.scenario("connect and read routes", connectAndSweep);
-  await checks.scenario("the Mac client and Server settings", settingsOfTheClientApp);
-  await checks.scenario("behaviour of answers and events", behaviour);
-  await checks.scenario("many clients", manyClients);
-  await checks.scenario("the network, Signal, account service and host", resilience);
-  await checks.scenario("the Mac client after the host restart", macClientAfterwards);
-  await checks.scenario("removal of a member", removal);
-  if (long) await checks.scenario("soak", soak);
+  const scenarios: Array<[string, string, () => Promise<void>]> = [
+    ["sweep", "connect and read routes", connectAndSweep],
+    ["settings", "the Mac client and Server settings", settingsOfTheClientApp],
+    ["behaviour", "behaviour of answers and events", behaviour],
+    ["many", "many clients", manyClients],
+    ["resilience", "the network, Signal, account service and host", resilience],
+    ["afterwards", "the Mac client after the host restart", macClientAfterwards],
+    ["removal", "removal of a member", removal],
+  ];
+  if (long) scenarios.push(["soak", "soak", soak]);
+  for (const [key, name, run] of scenarios)
+    if (only.length === 0 || only.includes(key)) await checks.scenario(name, run);
   for (const bug of knownBugs) say(`KNOWN BUG (not counted): ${bug}`);
   passed = await checks.writeReport(OUT);
 } catch (error) {

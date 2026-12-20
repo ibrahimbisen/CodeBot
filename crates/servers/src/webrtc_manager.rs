@@ -560,6 +560,17 @@ impl Inner {
         });
     }
 
+    /// The `webrtc-v2` branch of `refreshIdentity` and `login`: read the account list and the open connection. The
+    /// stored address `webrtc://<host>` is not an HTTP address, so no request goes to it.
+    pub(crate) async fn refresh_webrtc(self: &Arc<Self>, server: &StoredServer) -> Outcome<Value> {
+        let server_id = server.id();
+        self.sync_webrtc_hosts().await?;
+        self.ensure_compatibility(server, true).await?;
+        lock(&self.connections).clear_issue(server_id);
+        self.emit_changed();
+        required_summary(self.list(), server_id)
+    }
+
     /// The `webrtc-v2` branch of `retryConnection`.
     pub(crate) async fn retry_webrtc(self: &Arc<Self>, server: &StoredServer, online: bool) -> Outcome<Value> {
         let server_id = server.id();
