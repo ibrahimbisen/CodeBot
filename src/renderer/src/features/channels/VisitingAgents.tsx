@@ -271,6 +271,7 @@ function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; 
   const { t } = useText();
   const agent = untrack(() => props.agent);
   const [own, setOwn] = createSignal<OwnAgent[] | null>(null);
+  const [layer, setLayer] = createSignal<HTMLElement>();
   const [state, setState] = createStore<{
     picked: OwnAgent | null;
     brief: string;
@@ -325,7 +326,7 @@ function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; 
   return (
     <Dialog.Root open onOpenChange={(open) => !open && props.onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay class="channel-dialog-backdrop">
+        <Dialog.Overlay class="channel-dialog-backdrop" ref={setLayer}>
           <Dialog.Content class="channel-create-dialog group-chat-dialog visiting-dialog">
             <header class="channel-dialog-header">
               <Dialog.Title>
@@ -375,7 +376,7 @@ function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; 
                     <SelectTrigger aria-label={t("visiting-agents.bring.agent")}>
                       <SelectValue<OwnAgent>>{(value) => value.selectedOption()?.name}</SelectValue>
                     </SelectTrigger>
-                    <SelectContent />
+                    <SelectContent mount={layer()} />
                   </Select>
                 </Show>
               </Show>
