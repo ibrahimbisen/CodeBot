@@ -44,6 +44,7 @@ const FOCUS_USE_INTERVAL_MS: f64 = 4.0 * 60_000.0;
 const STOPPED_LOCAL_SERVER_URL: &str = "http://127.0.0.1:0";
 /// The longest `setTimeout` delay.
 const TIMER_LIMIT_MS: f64 = 2_147_483_647.0;
+const HOST_CLEAN_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -121,6 +122,8 @@ pub(crate) struct Inner {
     pub(crate) this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) registered_this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) unlisted_servers: Mutex<HashSet<String>>,
+    /// The hosts that connect again after Signal ended their session (`reconnect_after_revocation`).
+    pub(crate) revoked_reconnects: Mutex<HashSet<String>>,
     this_computer_members_changed: Mutex<Option<MembersListener>>,
     selections: tokio::sync::Mutex<()>,
     mute_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -213,6 +216,7 @@ impl RemoteServerManager {
             this_computer_servers: Mutex::new(HashSet::new()),
             registered_this_computer_servers: Mutex::new(HashSet::new()),
             unlisted_servers: Mutex::new(HashSet::new()),
+            revoked_reconnects: Mutex::new(HashSet::new()),
             this_computer_members_changed: Mutex::new(None),
             selections: tokio::sync::Mutex::new(()),
             mute_timer: Mutex::new(None),
@@ -601,6 +605,10 @@ impl RemoteServerManager {
         let inner = &self.0;
         let _operation = inner.owned()?;
         let server = lock(&inner.store).require(server_id)?;
+        if server.is_webrtc() {
+            // A WebRTC host has no address and no token of its own: the account is the sign-in.
+            return inner.refresh_webrtc(&server).await;
+        }
         lock(&inner.connections).set_state(server.id(), "connecting");
         inner.emit_changed();
         let attempt: Outcome<()> = async {
@@ -836,11 +844,7 @@ impl RemoteServerManager {
         let _operation = inner.owned()?;
         let server = lock(&inner.store).require(server_id)?;
         if server.is_webrtc() {
-            inner.sync_webrtc_hosts().await?;
-            inner.ensure_compatibility(&server, true).await?;
-            lock(&inner.connections).clear_issue(server_id);
-            inner.emit_changed();
-            return required_summary(inner.list(), server_id);
+            return inner.refresh_webrtc(&server).await;
         }
         let identity = inner.verify_identity(server.api_url(), server.id(), server.fingerprint()).await?;
         {
@@ -943,6 +947,9 @@ impl RemoteServerManager {
         let result = async {
             if inner.control_plane_for(server_id)? {
                 inner.config.services.account().remove_remote_member(server_id, member_id).await?;
+                let members = decode::decoder(decode::team_members);
+                let told = inner.client_request(server_id, "/v1/team/members", &members, RequestInit::default());
+                let _ = tokio::time::timeout(HOST_CLEAN_UP_WAIT, told).await;
                 return Ok(Value::Null);
             }
             let path = format!("/v1/team/members/{}", urls::encode_uri_component(member_id));

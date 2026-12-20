@@ -10,7 +10,10 @@ import { currentText } from "@codebot/ui/text";
 import { createEffect, createSignal } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { ServerWelcome } from "../src/features/servers/ServerWelcome";
+import { STORY_PRESENCE } from "../src/preview/fixtures";
 import { STORY_AGENT_STATUS, STORY_MODELS } from "./fixtures";
+import { STORY_REMOTE_SERVER } from "./server-settings-story";
 
 const DEFAULT_FIRST_AGENT_DRAFT = createFirstAgentDraft(() => 0);
 
@@ -82,6 +85,18 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
+
+export const JoinedServer: Story = {
+  args: {
+    intro: (
+      <ServerWelcome
+        server={{ ...STORY_REMOTE_SERVER, name: "MacBook Pro", role: "member" }}
+        presence={STORY_PRESENCE}
+        nothingShared
+      />
+    ),
+  },
+};
 
 const selectedSuggestion = FIRST_AGENT_SUGGESTIONS[1];
 

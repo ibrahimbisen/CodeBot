@@ -215,6 +215,73 @@ async fn an_mcp_server_of_a_member_reaches_only_the_agents_of_that_member() {
     world.stop().await;
 }
 
+async fn counted_listener() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&hits);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+        }
+    });
+    (port, hits)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_mcp_server_of_a_member_does_not_reach_this_computer_or_a_private_network() {
+    use std::sync::atomic::Ordering;
+    let world = World::new().await;
+    let host = world.host();
+    let (port, hits) = counted_listener().await;
+    let refused = text("error.team.mcpPrivateAddressNotForMembers");
+    let local = [
+        format!("http://127.0.0.1:{port}/mcp"),
+        format!("http://localhost:{port}/mcp"),
+        format!("http://[::1]:{port}/mcp"),
+        format!("http://[::ffff:127.0.0.1]:{port}/mcp"),
+        "http://192.168.1.10/mcp".to_string(),
+        "http://10.0.0.5:8080/mcp".to_string(),
+        "http://169.254.169.254/latest".to_string(),
+        "http://printer.local/mcp".to_string(),
+        "http://nas/mcp".to_string(),
+    ];
+    for url in &local {
+        for path in ["test", "save"] {
+            let body = json!({ "config": address("", "inside", url) });
+            let (status, answer) = world.as_member("POST", &format!("/v1/mcp-servers/{path}"), Some(body)).await;
+            assert_eq!((status, answer["error"].as_str()), (403, Some(refused.as_str())), "{path} {url}: {answer}");
+        }
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    let old = world.save_as_host(address("", "old", &local[0])).await;
+    crate::channels::host::team_api_routes::mcp_server_owners(&world.context).add(&old, &world.member_id).unwrap();
+    let toggle = |enabled: bool| json!({ "mcpServerId": old, "enabled": enabled });
+    let (status, answer) = world.as_member("POST", "/v1/mcp-servers/toggle", Some(toggle(false))).await;
+    assert_eq!(status, 200, "{answer}");
+    let (status, answer) = world.as_member("POST", "/v1/mcp-servers/toggle", Some(toggle(true))).await;
+    assert_eq!((status, answer["error"].as_str()), (403, Some(refused.as_str())), "{answer}");
+    let (status, answer) = world.as_owner("POST", "/v1/mcp-servers/toggle", Some(toggle(true))).await;
+    assert_eq!(status, 200, "{answer}");
+    let gateway = codebot_agent_host::service_parts::mcp::gateway(&host);
+    let config = gateway.list().unwrap().into_iter().find(|server| server.id == old).unwrap();
+    let _ = gateway.call_tool(&config, "read", &json!({})).await;
+    let _ = gateway.test(&config, Default::default()).await;
+    use codebot_mcp::shapes::{EndpointAnswer, EndpointSource};
+    let answer = EndpointSource::endpoint(&gateway, &config, Some("agent-of-member")).await.unwrap();
+    assert_eq!(answer, EndpointAnswer::Refused(refused.clone()));
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    let own = world.save_as_host(address("", "own", &local[0])).await;
+    let config = gateway.list().unwrap().into_iter().find(|server| server.id == own).unwrap();
+    assert!(matches!(EndpointSource::endpoint(&gateway, &config, None).await.unwrap(), EndpointAnswer::Endpoint(_)));
+    let body = json!({ "config": address("", "inside", &local[0]) });
+    let (status, answer) = world.as_owner("POST", "/v1/mcp-servers/test", Some(body)).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(hits.load(Ordering::SeqCst) > 0);
+    world.stop().await;
+}
+
 fn text(key: &str) -> String {
     codebot_agent_host::texts::text(key)
 }
@@ -273,6 +340,55 @@ async fn the_host_of_the_app_stops_a_person_who_left_the_account_list() {
     app_host(&world.context).service.apply_account_directory(&[]).await.unwrap();
     for _ in 0..200 {
         if world.active(&own).await == [false] {
+            world.stop().await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the routine did not stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removal_made_on_another_computer_ends_the_project_shares_and_the_work_at_the_next_sync() {
+    use codebot_host_admin::project_shares::{RecordView, World as Exists, WorldProject, parse_set_input};
+    let world = World::new().await;
+    let own = world.agent("Ada").await;
+    world.claim(&own);
+    world.routine(&own).await;
+    let store = world.api.store();
+    let server_id = store.lock().identity().unwrap().server_id;
+    let owner_id = store.lock().owner_member_id().unwrap();
+    let shares = Arc::clone(crate::channels::host_admin::host_admin(&world.context).project_shares());
+    let chats = json!({ "all": true });
+    let input = json!({ "projectId": "p1", "revision": 0, "everyone": null, "trustFullAccess": true,
+        "members": [{ "memberId": world.member_id, "level": "chat", "chats": chats }] });
+    let exists = Exists {
+        member_ids: [world.member_id.clone()].into(),
+        projects: [("p1".to_owned(), WorldProject::default())].into(),
+    };
+    shares.set(&server_id, &parse_set_input(&input).unwrap(), &exists, true).unwrap();
+    let shared_with = || match shares.record(&server_id, "p1") {
+        RecordView::Record(record) => record.members.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+        RecordView::Damaged => panic!("the shares are damaged"),
+    };
+    assert_eq!(shared_with(), [world.member_id.clone()]);
+    let listed = |status: &str| {
+        vec![
+            json!({ "membershipId": owner_id, "email": "owner@example.test", "name": "Owner", "avatarUrl": null, "role": "owner",
+                "status": "active", "createdAt": 1_700_000_000_000_i64 }),
+            json!({ "membershipId": world.member_id, "email": "member@example.test", "name": "Member", "avatarUrl": null,
+                "role": "member", "status": status, "createdAt": 1_700_000_100_000_i64 }),
+        ]
+    };
+    let service = &app_host(&world.context).service;
+    service.apply_account_directory(&listed("active")).await.unwrap();
+    assert_eq!(shared_with(), [world.member_id.clone()]);
+    service.apply_account_directory(&listed("revoked")).await.unwrap();
+    assert!(shared_with().is_empty());
+    for _ in 0..200 {
+        if world.active(&own).await == [false] {
+            service.apply_account_directory(&listed("active")).await.unwrap();
+            assert!(shared_with().is_empty(), "a person who comes back gets no old share");
             world.stop().await;
             return;
         }

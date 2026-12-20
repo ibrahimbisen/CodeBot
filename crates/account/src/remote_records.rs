@@ -312,6 +312,9 @@ fn decode_remote_member(value: &Value) -> Decoded {
     out.insert("role".to_owned(), json!(role));
     out.insert("status".to_owned(), json!(status));
     out.insert("createdAt".to_owned(), field(member, "createdAt"));
+    if is_number(member.get("rejoinedAt")) {
+        out.insert("rejoinedAt".to_owned(), field(member, "rejoinedAt"));
+    }
     Ok(Value::Object(out))
 }
 

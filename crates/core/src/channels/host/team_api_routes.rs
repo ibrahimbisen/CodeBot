@@ -1600,6 +1600,12 @@ struct McpOwners {
 }
 
 impl codebot_host::api_routes::admin_tools::TeamMcpOwners for McpOwners {
+    fn public_address<'a>(&'a self, url: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            codebot_mcp::net::reaches_only_public_addresses(url, &codebot_mcp::net::system_address_lookup()).await
+        })
+    }
+
     fn level(&self, mcp_server_id: &str, member_id: &str) -> String {
         use crate::agent_groups::mcp_access::rank;
         if self.owners.added_by(mcp_server_id, member_id) {

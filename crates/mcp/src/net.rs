@@ -135,6 +135,36 @@ pub async fn host_addresses(url: &url::Url, resolve: &AddressLookup) -> Result<V
     resolve(host).await
 }
 
+pub fn is_local_name(host: &str) -> bool {
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    if name.is_empty() || is_ip(&name) {
+        return false;
+    }
+    const LOCAL_ENDS: [&str; 7] = ["localhost", "local", "internal", "lan", "home", "home.arpa", "localdomain"];
+    !name.contains('.') || LOCAL_ENDS.iter().any(|end| name == *end || name.ends_with(&format!(".{end}")))
+}
+
+pub fn names_public_host(address: &str) -> bool {
+    let Ok(url) = url::Url::parse(address) else { return false };
+    let host = hostname(&url);
+    let bare = host.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(&host);
+    if bare.is_empty() || is_local_name(bare) {
+        return false;
+    }
+    !is_ip(bare) || is_public_address(bare)
+}
+
+pub async fn reaches_only_public_addresses(address: &str, resolve: &AddressLookup) -> bool {
+    if !names_public_host(address) {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(address) else { return false };
+    match host_addresses(&url, resolve).await {
+        Ok(found) => found.iter().all(|found| is_public_address(found)),
+        Err(_) => true,
+    }
+}
+
 /// `isLoopback(hostname)` of `mcp-oauth-provider.ts`.
 pub fn is_loopback(hostname: &str) -> bool {
     matches!(hostname, "localhost" | "127.0.0.1" | "[::1]")
@@ -224,6 +254,43 @@ pub fn relayable_sign_in_link(address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosts_that_a_member_may_not_use() {
+        for (address, public) in [
+            ("https://mcp.example.com/mcp", true),
+            ("https://8.8.8.8/mcp", true),
+            ("http://localhost:3000/mcp", false),
+            ("http://LOCALHOST./mcp", false),
+            ("http://api.localhost/mcp", false),
+            ("http://127.0.0.1:3000/mcp", false),
+            ("http://2130706433/mcp", false),
+            ("http://0x7f.1/mcp", false),
+            ("http://[::1]/mcp", false),
+            ("http://[::ffff:10.0.0.1]/mcp", false),
+            ("http://192.168.1.10/mcp", false),
+            ("http://169.254.169.254/", false),
+            ("http://100.100.1.1/", false),
+            ("http://printer.local/", false),
+            ("http://nas/", false),
+            ("http://router.lan/", false),
+            ("not an address", false),
+        ] {
+            assert_eq!(names_public_host(address), public, "{address}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_that_points_to_a_private_address_is_not_public() {
+        let lookup = |found: &'static [&'static str]| -> AddressLookup {
+            Arc::new(move |_| Box::pin(async move { Ok(found.iter().map(|one| one.to_string()).collect()) }))
+        };
+        let address = "https://mcp.example.com/mcp";
+        assert!(reaches_only_public_addresses(address, &lookup(&["93.184.216.34"])).await);
+        assert!(!reaches_only_public_addresses(address, &lookup(&["93.184.216.34", "192.168.1.4"])).await);
+        assert!(!reaches_only_public_addresses(address, &lookup(&["127.0.0.1"])).await);
+        assert!(!reaches_only_public_addresses(address, &lookup(&["::1"])).await);
+    }
 
     #[test]
     fn addresses() {
