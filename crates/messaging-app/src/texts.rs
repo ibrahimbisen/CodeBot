@@ -46,7 +46,7 @@ pub const TELEGRAM_LINKED: &str =
 
 /// `error.team.connectorsUnsupported`: the remote server has no connectors routes.
 pub const CONNECTORS_UNSUPPORTED: &str =
-    "This server cannot manage its connections from here. Update CodeBot on the host.";
+    "Connections do not work on a joined server yet. Manage them on the computer that runs the server.";
 /// `error.team.discordAccessUnsupported`.
 pub const DISCORD_ACCESS_UNSUPPORTED: &str = "This server cannot set Discord roles. Update CodeBot on it.";
 /// `error.team.connectorPageRefused`: a remote server sent a page that is not a platform's install page.
