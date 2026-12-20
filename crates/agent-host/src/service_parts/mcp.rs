@@ -122,6 +122,7 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
                 Arc::new(move || proxy_cipher.read().unwrap_or_else(PoisonError::into_inner).clone()),
             ));
             let roster = me.clone();
+            let owners = me.clone();
             McpGateway::new(GatewayOptions {
                 servers: McpServerStore::new(Arc::new(Rows(Arc::clone(host.main_db())))),
                 tool_runtimes: Arc::new(move || {
@@ -151,6 +152,9 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
                             Some((id, name))
                         })
                         .collect()
+                })),
+                public_only: Some(Arc::new(move |mcp_server_id: &str| {
+                    owners.upgrade().is_some_and(|host| host.member_of_mcp_server(mcp_server_id).is_some())
                 })),
             })
         })

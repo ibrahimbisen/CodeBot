@@ -623,6 +623,33 @@ export const MembersWithRoles: Story = {
   args: { initialSection: "members", agentAccess: storyAgentAccess() },
 };
 
+export const MembersRemoveWithGuestChats: Story = {
+  args: {
+    initialSection: "members",
+    serverGuests: {
+      list: async () => ({
+        guests: STORY_PRESENCE.members
+          .filter((member) => member.role === "member" && member.email !== null)
+          .map((member) => ({
+            memberId: `guest-${member.id}`,
+            name: member.name ?? member.username,
+            email: member.email ?? "",
+            channelId: "channel-trip",
+            chatName: "Trip planning",
+            memberInvited: false,
+          })),
+      }),
+      act: async () => ({
+        invites: [],
+        guests: [],
+        mayAskAgents: false,
+        canManage: true,
+        canSetAgents: false,
+      }),
+    },
+  },
+};
+
 const appInviteNow = Date.now();
 const appInviteSent = (
   id: string,

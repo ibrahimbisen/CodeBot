@@ -1,5 +1,11 @@
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
-import { type HostStatus, LOCAL_SERVER_ID, type ServerSummary } from "@codebot/contracts/ipc";
+import {
+  type HostStatus,
+  LOCAL_SERVER_ID,
+  type RemoveTeamMemberInput,
+  type ServerSummary,
+} from "@codebot/contracts/ipc";
+import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { OWNER_TRANSFER_CAPABILITY } from "@codebot/contracts/team-protocol/owner-transfer-v1";
 import { sourceText } from "@codebot/i18n/source";
 import { Effect } from "effect";
@@ -38,6 +44,11 @@ import {
   parseUpdateTeamMember,
 } from "./server-inputs";
 import { stringPayload } from "./validation";
+
+function removedMember(value: unknown): string | RemoveTeamMemberInput {
+  if (!isDynamicRecord(value)) return stringPayload("memberId")(value);
+  return { memberId: stringPayload("memberId")(value.memberId), keepChats: value.keepChats === true };
+}
 
 interface TeamIpcDependencies {
   host: HostService;
@@ -210,8 +221,8 @@ export function teamIpcHandlers({
       recheckScreenRecording: handler(() => runCauseEffect(host.recheckScreenRecording())),
       listMembers: handler(() => runCauseEffect(host.listMembers())),
       updateMember: payloadHandler(parseUpdateTeamMember, (update) => runCauseEffect(host.updateMember(update))),
-      removeMember: payloadHandler(stringPayload("memberId"), (memberId) =>
-        runCauseEffect(host.removeMember(memberId)),
+      removeMember: payloadHandler(removedMember, (input) =>
+        runCauseEffect(host.removeMember(typeof input === "string" ? input : input.memberId)),
       ),
       listSessions: handler(() => host.listSessions()),
       revokeSession: payloadHandler(stringPayload("sessionId"), (sessionId) =>

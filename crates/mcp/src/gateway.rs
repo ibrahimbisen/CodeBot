@@ -154,6 +154,7 @@ pub struct GatewayOptions {
     pub app_version: Option<String>,
     /// `agents()`: the ids and the names of the agents (the proxy names the agent to the server).
     pub agents: Option<Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>>,
+    pub public_only: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
 }
 
 /// `McpGateway`.
@@ -320,6 +321,9 @@ impl McpGateway {
                 proxied: false,
             }));
         }
+        if self.public_only(config) && !net::reaches_only_public_addresses(&config.url, &net::system_address_lookup()).await {
+            return Ok(EndpointAnswer::Refused(text("error.team.mcpPrivateAddressNotForMembers")));
+        }
         if !self.proxied(config) {
             return Ok(EndpointAnswer::Endpoint(McpEndpoint {
                 url: net::without_mcp_account_fragment(&config.url),
@@ -337,6 +341,18 @@ impl McpGateway {
         };
         self.state().handoff.record_secret(&route.bearer);
         Ok(EndpointAnswer::Endpoint(McpEndpoint { url: route.url, authorization: Some(route.bearer), proxied: true }))
+    }
+
+    fn public_only(&self, config: &McpServerConfig) -> bool {
+        config.transport == "http" && self.inner.options.public_only.as_ref().is_some_and(|public_only| public_only(&config.id))
+    }
+
+    fn probe_env(&self, config: &McpServerConfig) -> ProbeEnv {
+        let probe = &self.inner.options.probe;
+        if self.public_only(config) {
+            return ProbeEnv { fetch: crate::fetch::public_only(), platform: probe.platform.clone() };
+        }
+        probe.clone()
     }
 
     /// The stored tokens for a probe, and a sign-in when an opener is given.
@@ -502,7 +518,7 @@ impl McpGateway {
         oauth: Option<&dyn ProbeOAuth>,
         place: Option<SignInPlace>,
     ) -> Result<ProbeOutcome, Failure> {
-        inspect_mcp_server(config, None, &self.tool_runtimes(), oauth, place, &self.inner.options.probe).await
+        inspect_mcp_server(config, None, &self.tool_runtimes(), oauth, place, &self.probe_env(config)).await
     }
 
     /// `#probeStoredSignIn(config, oauth, place)`: a server that refuses the stored token is tried once more with a
@@ -602,7 +618,7 @@ impl McpGateway {
             (None, Some(stored)) => Some(stored as &dyn TokenSource),
             (None, None) => None,
         };
-        call_mcp_server_tool(config, name, arguments, &self.tool_runtimes(), oauth, &self.inner.options.probe).await
+        call_mcp_server_tool(config, name, arguments, &self.tool_runtimes(), oauth, &self.probe_env(config)).await
     }
 
     /// `signIn(input, open, deepLinkRedirectUrl)`: the interactive test (the page opens with `open`, else in the

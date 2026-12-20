@@ -611,9 +611,13 @@ impl Inner {
             return guests.presence_for(snapshot.clone(), member_id);
         }
         let mut snapshot = snapshot.clone();
+        let plain_member = self.store.lock().member(member_id).is_none_or(|member| !codebot_team::auth::can_administer_server(Some(member.role)));
         for entry in snapshot.get_mut("members").and_then(Value::as_array_mut).into_iter().flatten() {
             if entry.get("typingAgentId").and_then(Value::as_str).is_some_and(|agent| !self.member_sees_agent(member_id, agent)) {
                 entry["typingAgentId"] = Value::Null;
+            }
+            if plain_member && entry.get("id").and_then(Value::as_str) != Some(member_id) {
+                hide_contact(entry);
             }
         }
         snapshot
@@ -637,6 +641,17 @@ impl Inner {
             })
             .collect();
         self.events.send_each(|capabilities, member| encode_for(views.get(member)?, capabilities));
+    }
+}
+
+fn hide_contact(entry: &mut Value) {
+    let Some(fields) = entry.as_object_mut() else { return };
+    let named = fields.get("name").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty()).map(str::to_string);
+    if fields.get("email").is_some_and(|email| !email.is_null()) {
+        fields.insert("email".into(), Value::Null);
+    }
+    if fields.get("username").and_then(Value::as_str).is_some_and(|username| username.contains('@')) {
+        fields.insert("username".into(), Value::String(named.unwrap_or_else(|| "member".to_string())));
     }
 }
 
@@ -956,6 +971,15 @@ impl Inner {
         guests.answer(&request, &|_| self.presence()).await.map(Into::into)
     }
 
+    async fn sync_members_for_admin(&self, request: &HttpRequest) {
+        let token = bearer_token(first_header_value(&request.headers, "authorization").as_deref());
+        let member = token.as_deref().and_then(|token| self.store.lock().authenticate(token));
+        let Some(host) = self.host().filter(|_| member.is_some_and(|member| codebot_team::auth::can_administer_server(Some(member.role)))) else { return };
+        if let Err(error) = host.list_members().await {
+            tracing::warn!(error = %error.message, "The members were not read from the account.");
+        }
+    }
+
     /// The front, then the routes the front leaves to the host.
     async fn route(&self, request: &HttpRequest) -> Result<Answer, HttpError> {
         let mut front_request = HostRequest {
@@ -979,6 +1003,9 @@ impl Inner {
                 Some(member) => Some(self.presence_for(&snapshot, &member.id)),
                 None => Some(snapshot),
             };
+        }
+        if request.method == "GET" && split_target(&request.target).is_some_and(|(path, _)| path == "/v1/team/members") {
+            self.sync_members_for_admin(request).await;
         }
         let mut outcome = self.front.handle(&front_request);
         if outcome == Outcome::NeedBody {
@@ -1068,7 +1095,7 @@ impl Inner {
         let actor = || Some(crate::service::audit_name(member));
         if method == "POST" && path == "/v1/team/leave" {
             let host = self.required_host()?;
-            host.remove_member(&member.id, actor()).await.map_err(http_error)?;
+            host.remove_member_with(&member.id, actor(), true).await.map_err(http_error)?;
             return Ok(Answer::Empty(204));
         }
         if let Some(raw) = path.strip_prefix("/v1/team/members/").filter(|rest| !rest.is_empty() && !rest.contains('/')) {

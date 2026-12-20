@@ -637,6 +637,26 @@ pub async fn left(host: &Arc<AgentHost>, channel_id: &str, removed: &[String]) -
     Ok(())
 }
 
+pub async fn end_person(host: &Arc<AgentHost>, email: &str) -> AgentResult<usize> {
+    let services = host.services().host();
+    if !services.chat_guests_available() {
+        return Ok(0);
+    }
+    let wanted = email.trim().to_lowercase();
+    let mut ended = 0;
+    for guest in services.chat_guests(None, false).await {
+        if wanted.is_empty() || field(&guest, "email").to_lowercase() != wanted {
+            continue;
+        }
+        let (channel_id, member_id) = (field(&guest, "channelId").to_string(), field(&guest, "memberId").to_string());
+        let (id, member) = (channel_id.clone(), member_id.clone());
+        host.run(move |host| async move { people::drop_person(&host, json!({ "id": "local" }), &id, &member).await }).await??;
+        left(host, &channel_id, &[member_id]).await?;
+        ended += 1;
+    }
+    Ok(ended)
+}
+
 pub fn people_left(host: &Arc<AgentHost>, channel_id: &str, removed: &[String]) {
     if removed.is_empty() || !host.services().host().chat_guests_available() {
         return;

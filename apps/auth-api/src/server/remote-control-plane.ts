@@ -1145,6 +1145,10 @@ export class RemoteControlPlane {
     (operation) => operation.pipe(Effect.provide(this.#layer)),
   ).bind(this);
 
+  #rejoinedSql(value = "excluded.updated_at"): string {
+    return this.#chatInvitations ? `, rejoined_at = ${value}` : "";
+  }
+
   readonly listMembers = Effect.fn("RemoteControlPlane.listMembers")(
     function* (this: RemoteControlPlane, userId: string, hostId: string) {
       const dependencies = yield* RemoteDependencies;
@@ -1153,7 +1157,7 @@ export class RemoteControlPlane {
         dependencies.database
           .prepare(
             `SELECT m.membership_id, m.role, m.status, m.created_at,
-                u.email, u.name, u.avatar_url, u.chat_color
+                u.email, u.name, u.avatar_url, u.chat_color${this.#chatInvitations ? ", m.rejoined_at" : ""}
          FROM remote_memberships m
          JOIN users u ON u.id = m.user_id
          WHERE m.host_id = ?
@@ -1169,6 +1173,7 @@ export class RemoteControlPlane {
             name: string | null;
             avatar_url: string | null;
             chat_color: string | null;
+            rejoined_at?: number | null;
           }>(),
       );
       return (result.results ?? []).map((member) => ({
@@ -1176,6 +1181,7 @@ export class RemoteControlPlane {
         role: member.role,
         status: member.status,
         createdAt: member.created_at,
+        ...(typeof member.rejoined_at === "number" ? { rejoinedAt: member.rejoined_at } : {}),
         email: member.email,
         name: member.name,
         avatarUrl: member.avatar_url,
@@ -1437,7 +1443,7 @@ export class RemoteControlPlane {
               `INSERT INTO remote_memberships(membership_id, host_id, user_id, role, status, created_at, updated_at)
                SELECT ?, ?, ?, 'member', 'active', ?, ? WHERE ${memberSeat.sql}
                ON CONFLICT(host_id, user_id) DO UPDATE SET
-                 role = 'member', status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL
+                 role = 'member', status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL${this.#rejoinedSql()}
                 WHERE remote_memberships.status = 'revoked' AND remote_memberships.role <> 'owner'`,
             )
             .bind(membershipId, hostId, userId, now, now, ...memberSeat.binds),
@@ -1581,7 +1587,7 @@ export class RemoteControlPlane {
         dependencies.database.batch([
           dependencies.database
             .prepare(
-              `UPDATE remote_memberships SET ${guardsRole ? "role = ?, " : ""}status = ?, updated_at = ?, removed_at = ${removedAt}${reactivating ? ", hidden_at = NULL" : ""}
+              `UPDATE remote_memberships SET ${guardsRole ? "role = ?, " : ""}status = ?, updated_at = ?, removed_at = ${removedAt}${reactivating ? `, hidden_at = NULL${this.#rejoinedSql("?")}` : ""}
             WHERE membership_id = ? AND status = ?${guardsRole ? " AND role = ?" : " AND role != 'owner'"}${activating ? ` AND ${memberSeat.sql}` : ""}`,
             )
             .bind(
@@ -1589,6 +1595,7 @@ export class RemoteControlPlane {
               status,
               now,
               ...(removedAt.includes("?") ? [now] : []),
+              ...(reactivating && this.#chatInvitations ? [now] : []),
               input.membershipId,
               membership.status,
               ...(guardsRole ? [membership.role] : []),
@@ -3323,7 +3330,7 @@ export class RemoteControlPlane {
               WHERE invite_id = ? AND revoked_at IS NULL AND expires_at > ? AND ${memberSeat.sql}
                 AND ${granted.sql}
              ON CONFLICT(host_id, user_id) DO UPDATE SET
-               role = excluded.role, status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL
+               role = excluded.role, status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL${this.#rejoinedSql()}
               WHERE remote_memberships.status = 'revoked' AND remote_memberships.role <> 'owner'`
               : `INSERT INTO remote_memberships(
                membership_id, host_id, user_id, role, status, created_at, updated_at
@@ -3332,7 +3339,7 @@ export class RemoteControlPlane {
               WHERE invite_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
                 AND ${memberSeat.sql} AND ${granted.sql}
              ON CONFLICT(host_id, user_id) DO UPDATE SET
-               role = excluded.role, status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL
+               role = excluded.role, status = 'active', updated_at = excluded.updated_at, removed_at = NULL, hidden_at = NULL${this.#rejoinedSql()}
               WHERE remote_memberships.status = 'revoked' AND remote_memberships.role <> 'owner'`,
           )
           .bind(
