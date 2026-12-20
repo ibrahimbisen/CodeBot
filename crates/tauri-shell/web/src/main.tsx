@@ -52,6 +52,7 @@ async function startMock(realExplorer = false) {
   ]);
   // The renderer reads window.codebot during start-up; the playground takes over this same mock.
   const { App } = await import("../../../../src/renderer/src/App");
+  const { readChatWindowTarget } = await import("../../../../src/renderer/src/features/window/chat-window");
   const { createMockCodeBot } = await import("../../../../src/renderer/src/preview/mock-codebot");
   // The real island, dock and Picture in Picture groups (null while the shell has them off).
   const overlays = await overlayGroups();
@@ -88,7 +89,12 @@ async function startMock(realExplorer = false) {
   render(
     () => (
       <WindowBackdropBubbles>
-        <CodeBotPlayground dependencies={{ createMock: mocks.next, renderApp: () => <App /> }} />
+        <CodeBotPlayground
+          dependencies={{
+            createMock: mocks.next,
+            renderApp: () => <App chatWindow={readChatWindowTarget(location.search)} />,
+          }}
+        />
       </WindowBackdropBubbles>
     ),
     root,

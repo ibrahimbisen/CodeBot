@@ -4,63 +4,42 @@
 }
 
 :root[data-codebot-caption] {
-  --codebot-caption-unit: calc(1px / var(--window-zoom, 1));
-  --codebot-caption-height: calc(32 * var(--codebot-caption-unit));
+  --codebot-caption-row: 36px;
+  --codebot-caption-button: 46px;
   --codebot-caption-ink: var(--codebot-text-primary);
+  --codebot-window-controls-inset: calc(3 * var(--codebot-caption-button) + 8px);
 }
 
 :root[data-codebot-caption][data-codebot-caption-fullscreen] {
-  --codebot-caption-height: 0px;
-}
-
-:root[data-codebot-caption] #root {
-  height: calc(100% - var(--codebot-caption-height));
-  margin-top: var(--codebot-caption-height);
+  --codebot-window-controls-inset: 0px;
 }
 
 .window-caption {
   position: fixed;
-  inset: 0 0 auto;
+  inset: 0 0 auto auto;
   z-index: 2147483647;
   display: flex;
-  height: var(--codebot-caption-height);
-  align-items: stretch;
-  justify-content: space-between;
-  overflow: hidden;
-  background: var(--codebot-bg-frame);
+  height: var(--codebot-caption-row);
   color: var(--codebot-caption-ink);
+  pointer-events: auto;
   user-select: none;
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
 }
 
 :root[data-codebot-caption-fullscreen] .window-caption {
   display: none;
 }
 
-.window-caption-title {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  padding-inline: calc(12 * var(--codebot-caption-unit));
-  color: var(--codebot-text-muted);
-  font-size: calc(12 * var(--codebot-caption-unit));
-  line-height: var(--codebot-caption-height);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
 .window-caption-buttons {
   display: flex;
-  flex: 0 0 auto;
   -webkit-app-region: no-drag;
 }
 
 .window-caption-button {
   display: grid;
-  width: calc(46 * var(--codebot-caption-unit));
+  width: var(--codebot-caption-button);
   height: 100%;
-  padding: 0;
+  padding: 2px 0 0;
   border: 0;
   border-radius: 0;
   place-items: center;
@@ -72,13 +51,12 @@
 }
 
 .window-caption-button svg {
-  width: calc(10 * var(--codebot-caption-unit));
-  height: calc(10 * var(--codebot-caption-unit));
+  width: 10px;
+  height: 10px;
   overflow: visible;
   fill: none;
   stroke: currentColor;
   stroke-width: 1;
-  vector-effect: non-scaling-stroke;
 }
 
 .window-caption-button svg path {
@@ -88,7 +66,7 @@
 .window-caption-glyph {
   display: none;
   font-family: "CodeBot Caption Icons", sans-serif;
-  font-size: calc(10 * var(--codebot-caption-unit));
+  font-size: 10px;
   line-height: 1;
 }
 
@@ -116,10 +94,6 @@
 
 :root[data-codebot-caption-inactive] .window-caption-button {
   color: color-mix(in srgb, var(--codebot-caption-ink) 36%, transparent);
-}
-
-:root[data-codebot-caption-inactive] .window-caption-title {
-  opacity: 0.6;
 }
 
 .window-caption-button[data-caption-hover] {
@@ -155,18 +129,37 @@
   outline-offset: -2px;
 }
 
+:root[data-codebot-caption]
+  :is(
+    .conversation-panel:not(:has(> .side-panel-header)) > .conversation-header,
+    .side-panel-header,
+    .page-header,
+    .wfn-hud-top,
+    .library-path-head,
+    .remote-desktop-header,
+    .first-agent-setup-header,
+    .browser-full-top,
+    .image-lightbox-toolbar
+  ) {
+  border-inline-end: var(--codebot-window-controls-inset) solid transparent;
+}
+
+:root[data-codebot-caption] .app-frame-chat-window .conversation-header-actions {
+  margin-inline-start: 56px;
+}
+
+:root[data-codebot-caption] .side-panel-toggle-slot {
+  translate: calc(-1 * var(--codebot-window-controls-inset)) 0;
+}
+
+:root[data-codebot-caption] .settings-page-close {
+  display: none;
+}
+
 @media (forced-colors: active) {
   .window-caption {
-    border-bottom: 1px solid CanvasText;
-    background: Canvas;
     color: CanvasText;
     forced-color-adjust: none;
-  }
-
-  .window-caption-title,
-  :root[data-codebot-caption-inactive] .window-caption-title {
-    color: CanvasText;
-    opacity: 1;
   }
 
   :root[data-codebot-caption-inactive] .window-caption-button {
@@ -182,107 +175,4 @@
     background: Highlight;
     color: HighlightText;
   }
-}
-
-:root[data-codebot-caption-style] {
-  --codebot-caption-height: 0px;
-  --codebot-caption-row: 36px;
-  --codebot-caption-button: 46px;
-  --codebot-caption-gap: 0px;
-  --codebot-caption-edge: 0px;
-  --codebot-window-controls-inset: calc(
-    3 *
-    var(--codebot-caption-button) +
-    2 *
-    var(--codebot-caption-gap) +
-    var(--codebot-caption-edge) +
-    8px
-  );
-}
-
-:root[data-codebot-caption-style][data-codebot-caption-fullscreen] {
-  --codebot-window-controls-inset: 0px;
-}
-
-:root[data-codebot-caption-style] .window-caption {
-  inset: 0 0 auto auto;
-  height: var(--codebot-caption-row);
-  background: transparent;
-  -webkit-app-region: no-drag;
-}
-
-:root[data-codebot-caption-style] .window-caption-title {
-  display: none;
-}
-
-:root[data-codebot-caption-style] .window-caption-buttons {
-  align-items: center;
-  gap: var(--codebot-caption-gap);
-  padding-inline-end: var(--codebot-caption-edge);
-}
-
-:root[data-codebot-caption-style] .window-caption-button {
-  width: var(--codebot-caption-button);
-  padding-top: 2px;
-}
-
-:root[data-codebot-caption-style="b"] .window-caption {
-  padding-top: 2px;
-}
-
-:root[data-codebot-caption-style] .window-caption-button svg {
-  width: 10px;
-  height: 10px;
-}
-
-:root[data-codebot-caption-style="b"] {
-  --codebot-caption-button: 28px;
-  --codebot-caption-gap: 2px;
-  --codebot-caption-edge: 8px;
-}
-
-:root[data-codebot-caption-style="b"] .window-caption-button {
-  height: 28px;
-  padding-top: 0;
-  border-radius: var(--codebot-radius-md);
-  color: var(--codebot-text-muted);
-}
-
-:root[data-codebot-caption-style="b"] .window-caption-button svg {
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-:root[data-codebot-caption-style="c"] .window-caption-buttons::before {
-  width: 1px;
-  height: 16px;
-  margin-inline-end: 4px;
-  background: var(--codebot-border);
-  content: "";
-}
-
-:root[data-codebot-caption-style="c"] {
-  --codebot-caption-button: 44px;
-  --codebot-caption-edge: 0px;
-}
-
-:root[data-codebot-caption-style]
-  :is(
-    .conversation-panel:not(:has(> .side-panel-header)) > .conversation-header,
-    .side-panel-header,
-    .page-header,
-    .wfn-hud-top,
-    .library-path-head,
-    .remote-desktop-header
-  ) {
-  border-inline-end: var(--codebot-window-controls-inset) solid transparent;
-}
-
-:root[data-codebot-caption-style] .side-panel-toggle-slot {
-  translate: calc(-1 * var(--codebot-window-controls-inset)) 0;
-}
-
-:root[data-codebot-caption-style] .settings-page-close {
-  display: none;
 }

@@ -207,7 +207,7 @@ pub fn open_chat_window(app: &AppHandle, server_id: &str, agent_id: &str) -> tau
     let window = builder(app, &label, &query)
         .title("CodeBot")
         .inner_size(560.0, 760.0)
-        .min_inner_size(380.0, 480.0)
+        .min_inner_size(crate::title_bar::chat_min_width(), 480.0)
         .build()?;
     crate::test_render::order_in(&window);
     crate::features::chat_window_built(&window);
