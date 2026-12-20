@@ -116,7 +116,12 @@ impl Session {
 
 unsafe impl Send for Session {}
 
+#[path = "still.rs"]
+mod still;
+pub(super) use still::watch as watch_still;
+
 pub(super) struct Video {
+    still: still::Still,
     sink: Mutex<Option<VideoSink>>,
     session: Mutex<Session>,
     key_wanted: AtomicBool,
@@ -128,6 +133,7 @@ pub(super) struct Video {
 impl Video {
     pub fn new(fps: u32, bitrate_kbps: u32, sink: VideoSink) -> Self {
         Self {
+            still: still::Still::default(),
             sink: Mutex::new(Some(sink)),
             session: Mutex::new(Session {
                 session: std::ptr::null_mut(),
@@ -188,6 +194,7 @@ impl Video {
             }
         }
         session.keep(pixels, time);
+        self.still.moved();
         self.encode(&mut session, pixels, time);
     }
 

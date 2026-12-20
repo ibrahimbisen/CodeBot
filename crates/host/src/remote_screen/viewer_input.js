@@ -498,7 +498,6 @@ const viewerInput = (() => {
       if (!control && locked()) document.exitPointerLock();
       Object.assign(options, { control, macShortcuts, actualSize: data.actualSize === true });
       layout();
-      tellParent();
     } else if (data.type === "key") pressKey(data.key);
     else if (data.type === "pointer-lock") {
       if (!options.control || !host.moveBy) return;

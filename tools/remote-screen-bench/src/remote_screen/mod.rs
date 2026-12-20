@@ -220,6 +220,9 @@ pub fn start(source: Arc<Source>, shared: Arc<Shared>, fps: u32, bitrate_kbps: u
         video.set_refcon(refcon.cast_mut().cast());
     }
     shared.bitrate_kbps.store(bitrate_kbps, Ordering::SeqCst);
+    if std::env::var("BENCH_STILL_REFRESH").as_deref() != Ok("0") {
+        video::watch_still(Arc::downgrade(&context));
+    }
     shared.streams.fetch_add(1, Ordering::SeqCst);
     shared.fifo.lock().unwrap_or_else(PoisonError::into_inner).clear();
     let stop = Arc::new(AtomicBool::new(false));

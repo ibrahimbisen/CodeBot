@@ -101,7 +101,7 @@ const expect = (condition, what) => {
   if (!condition) throw new Error(what);
 };
 
-async function openViewer(browser, host, session, { legacy = false, oldHost = false } = {}) {
+async function openViewer(browser, session, { legacy = false, oldHost = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
   await page.addInitScript(probe);
@@ -466,7 +466,7 @@ const checks = {
 async function runChecks(browser, results, label, hostOptions, viewerOptions, names) {
   const host = await startHost(hostOptions);
   try {
-    const viewer = await openViewer(browser, host, host.info.sessions[0], viewerOptions);
+    const viewer = await openViewer(browser, host.info.sessions[0], viewerOptions);
     for (const name of names) {
       await host.reset();
       await viewer.sent(true);
@@ -523,7 +523,7 @@ try {
 
   const mac = await startHost(["--platform", "darwin"]);
   try {
-    const viewer = await openViewer(browser, mac, mac.info.sessions[0]);
+    const viewer = await openViewer(browser, mac.info.sessions[0]);
     await single(results, "new viewer, new Mac host", "5 pinch: a pinch is a pinch on a Mac host", async () => {
       await viewer.page.mouse.move(480, 270);
       await mac.reset();
@@ -555,8 +555,8 @@ try {
 
   const pair = await startHost(["--platform", "win32", "--sessions", "2"]);
   try {
-    const first = await openViewer(browser, pair, pair.info.sessions[0]);
-    const second = await openViewer(browser, pair, pair.info.sessions[1]);
+    const first = await openViewer(browser, pair.info.sessions[0]);
+    const second = await openViewer(browser, pair.info.sessions[1]);
     await single(
       results,
       "two new viewers",
@@ -587,7 +587,7 @@ try {
 
   const old = await startHost(["--platform", "darwin", "--abilities", "none"]);
   try {
-    const viewer = await openViewer(browser, old, old.info.sessions[0], { oldHost: true });
+    const viewer = await openViewer(browser, old.info.sessions[0], { oldHost: true });
     await single(
       results,
       "new viewer, old host",
@@ -627,7 +627,7 @@ try {
   if (legacyRef) {
     const host = await startHost(["--platform", "darwin"]);
     try {
-      const viewer = await openViewer(browser, host, host.info.sessions[0], { legacy: true });
+      const viewer = await openViewer(browser, host.info.sessions[0], { legacy: true });
       await single(
         results,
         `old viewer (${legacyRef}), new host`,
