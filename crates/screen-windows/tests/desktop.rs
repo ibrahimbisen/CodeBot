@@ -259,6 +259,35 @@ fn b2_the_default_video_path_gives_pictures_that_decode() {
     video_test(false, "default");
 }
 
+#[test]
+fn b3_two_viewers_get_pictures_at_the_same_time() {
+    let monitor = primary().expect("a display");
+    let open = |max_width: u32| {
+        let frames: Arc<Mutex<Vec<EncodedFrame>>> = Arc::default();
+        let sink = Arc::clone(&frames);
+        let options = VideoOptions { monitor_id: monitor.id.clone(), max_width, fps: 30, bitrate_kbps: 3_000, draw_pointer: true, software_only: false };
+        let stream = start_video(options, move |frame| {
+            sink.lock().expect("frames").push(frame);
+            true
+        })
+        .expect("a video stream");
+        (stream, frames)
+    };
+    let (first, first_frames) = open(1_280);
+    let (second, second_frames) = open(640);
+    let input = Input::new();
+    for step in 0..120 {
+        input.pointer_move(rect_of(&monitor), 0.3 + f64::from(step % 50) / 100.0, 0.3 + f64::from(step % 30) / 100.0, 0);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    drop(first);
+    drop(second);
+    let (first, second) = (first_frames.lock().expect("frames").len(), second_frames.lock().expect("frames").len());
+    println!("REPORT two viewers frames={first} and {second}");
+    assert!(first >= 10 && second >= 10, "each viewer gets pictures");
+    assert!(first_frames.lock().expect("frames")[0].key && second_frames.lock().expect("frames")[0].key);
+}
+
 static CLICK_X: AtomicI32 = AtomicI32::new(-1);
 static CLICK_Y: AtomicI32 = AtomicI32::new(-1);
 static LEFT_DOWN: AtomicU32 = AtomicU32::new(0);
@@ -293,7 +322,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         }
         WM_MOUSEMOVE => {
             MOVES.fetch_add(1, Ordering::SeqCst);
-            if wparam.0 & 0x10 != 0 {
+            if wparam.0 & 0x11 != 0 {
                 DRAG_MOVES.fetch_add(1, Ordering::SeqCst);
             }
         }

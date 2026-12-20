@@ -12,6 +12,12 @@ export const messages = defineMessages("status.remote", {
   "status.remote.switchingMonitor": "Switching the shared monitor…",
   "status.remote.controlConnected": "Remote control connected.",
   "status.remote.screenLocked": "The screen on {name} is locked",
+  "status.remote.windowsSecureScreen":
+    "Windows shows a security prompt or the sign-in screen on {name}. A person at that PC must answer it. The picture comes back after that.",
+  "status.remote.windowsSessionDisconnected":
+    "The Windows session on {name} is disconnected. Sign in at that PC, or connect its console session again.",
+  "status.remote.windowsNoMonitor":
+    "{name} has no monitor. Connect a monitor or an HDMI dummy plug to its graphics card, or install a virtual display.",
   "status.remote.controlFailed": "Remote control failed.",
   "status.remote.stagePreferences": "Loading local chat preferences: {reason}",
   "status.remote.stageConnection": "Connecting to the desktop: {reason}",

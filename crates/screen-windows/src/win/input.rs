@@ -10,6 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 use super::displays::desk;
 use super::layout::HostLayout;
+use crate::event::Event;
 use crate::keyboard::{self, Keyboard, Stroke};
 use crate::mouse::{Button, Buttons, Rect, Wheel, absolute, pixel};
 
@@ -137,6 +138,17 @@ impl Input {
 
     pub fn text(&self, text: &str) -> bool {
         keys(&keyboard::text(text))
+    }
+
+    pub fn play(&self, display: Rect, event: &Event) -> bool {
+        match event {
+            Event::Move { x, y, modifiers } => self.pointer_move(display, *x, *y, *modifiers),
+            Event::MoveBy { delta_x, delta_y, modifiers } => self.pointer_move_by(*delta_x, *delta_y, *modifiers),
+            Event::Button { x, y, button, down, modifiers } => self.button(display, *x, *y, *button, *down, *modifiers),
+            Event::Wheel { x, y, delta_x, delta_y, modifiers } => self.wheel(display, *x, *y, *delta_x, *delta_y, *modifiers),
+            Event::Key { down, key, code, modifiers } => self.key(*down, key, code, *modifiers),
+            Event::Text(text) => self.text(text),
+        }
     }
 
     pub fn release_all(&self) {

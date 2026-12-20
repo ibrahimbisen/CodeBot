@@ -49,6 +49,11 @@ pub fn clipboard_text() -> Option<String> {
 
 pub fn set_clipboard_text(text: &str) -> Option<i64> {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    put(&units)?;
+    Some(clipboard_count())
+}
+
+fn put(units: &[u16]) -> Option<()> {
     let _open = Open::new()?;
     unsafe { EmptyClipboard() }.ok()?;
     let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, units.len() * 2) }.ok()?;
@@ -63,5 +68,5 @@ pub fn set_clipboard_text(text: &str) -> Option<i64> {
         let _ = unsafe { GlobalFree(Some(memory)) };
         return None;
     }
-    Some(clipboard_count())
+    Some(())
 }

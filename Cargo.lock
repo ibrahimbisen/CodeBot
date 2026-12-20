@@ -1557,6 +1557,7 @@ name = "codebot-screen-windows"
 version = "0.1.0"
 dependencies = [
  "jpeg-encoder",
+ "serde_json",
  "windows 0.61.3",
  "windows-core 0.61.2",
 ]
@@ -1636,6 +1637,7 @@ dependencies = [
  "codebot-os",
  "codebot-remote",
  "codebot-runtime",
+ "codebot-screen-windows",
  "codebot-team-webrtc",
  "codebot-velm-host",
  "codebot-voice",

@@ -119,6 +119,9 @@ pub trait ScreenPort: Send + Sync {
     fn screen_locked(&self) -> bool {
         false
     }
+    fn locked_message(&self) -> Option<String> {
+        None
+    }
     /// The text on the clipboard.
     fn clipboard_text(&self) -> BoxFuture<'_, Option<String>>;
     /// Puts the text on the clipboard: the new change count, `None` when it failed.
@@ -1105,8 +1108,13 @@ async fn locked_screen(port: &Arc<dyn ScreenPort>) {
 /// closed.
 async fn wait_unlocked(port: &Arc<dyn ScreenPort>, out: &FrameOut) -> bool {
     let name = port.names().0;
-    let message = text_with("status.remote.screenLocked", &[("name", name.as_str().into())]);
-    out.sender.send_text(json!({ "type": "locked", "locked": true, "message": message }).to_string());
+    let detail = port.locked_message();
+    let message = detail.clone().unwrap_or_else(|| text_with("status.remote.screenLocked", &[("name", name.as_str().into())]));
+    let mut told = json!({ "type": "locked", "locked": true, "message": message });
+    if let Some(detail) = detail {
+        told["detail"] = detail.into();
+    }
+    out.sender.send_text(told.to_string());
     while port.screen_locked() {
         if !out.sender.is_open() {
             return false;
@@ -1681,9 +1689,11 @@ const receiveText = (message) => {
     const locked = message.locked === true;
     show(locked && typeof message.message === "string" ? message.message : "");
     if (!locked) connected = false;
-    try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-locked", sessionId: ID, locked }, "*"); } catch {}
+    try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-locked", sessionId: ID, locked, detail: locked && typeof message.detail === "string" ? message.detail.slice(0, 300) : undefined }, "*"); } catch {}
   }
+  else if (message.type === "encoder") stats.encoder = typeof message.name === "string" ? message.name.slice(0, 200) : "";
   else if (message.type === "stream") {
+    if (message.codec !== "h264") stats.encoder = "";
     stats.codec = message.codec === "h264" ? "H.264" : "JPEG";
     stats.path = message.path === "p2p" || message.path === "relay" ? message.path : "";
     stats.bitrate = typeof message.bitrate === "number" ? message.bitrate : 0;
@@ -1694,6 +1704,7 @@ setInterval(() => {
   if (!connected) return;
   const update = { source: "codebot-moonlight", type: "viewer-stats", sessionId: ID, codec: stats.codec, fps: stats.painted, kbps: Math.round((stats.bytes * 8) / 1000), width: stats.width, height: stats.height, path: stats.path };
   if (stats.rtt !== null) update.rttMs = Math.round(stats.rtt);
+  if (stats.encoder) update.encoder = stats.encoder;
   stats.painted = 0;
   stats.bytes = 0;
   try { parent.postMessage(update, "*"); } catch {}

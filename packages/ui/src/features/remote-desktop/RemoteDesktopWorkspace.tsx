@@ -66,6 +66,7 @@ const viewerStatsSchema = z.object({
   height: z.number().int().min(0),
   path: z.enum(["p2p", "relay", ""]),
   rttMs: z.number().int().min(0).optional(),
+  encoder: z.string().max(200).optional(),
 });
 type ViewerStats = z.infer<typeof viewerStatsSchema>;
 /** The other computer shows its lock screen (`locked`), or it is unlocked again. The viewer streams again by itself. */
@@ -74,6 +75,7 @@ const viewerLockedSchema = z.object({
   type: z.literal("viewer-locked"),
   sessionId: z.string().min(1),
   locked: z.boolean(),
+  detail: z.string().max(300).optional(),
 });
 const viewerAudioMessageSchema = z.object({
   source: z.literal("codebot-moonlight"),
@@ -89,6 +91,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
   const [viewerError, setViewerError] = createSignal<string | null>(null);
   const [actionBusy, setActionBusy] = createSignal<"retry" | "disconnect" | "display" | null>(null);
   const [hostLocked, setHostLocked] = createSignal(false);
+  const [lockedDetail, setLockedDetail] = createSignal<string | null>(null);
   const [soundAvailable, setSoundAvailable] = createSignal(false);
   const [viewerStats, setViewerStats] = createSignal<ViewerStats | null>(null);
   let workspaceElement: HTMLElement | undefined;
@@ -186,7 +189,10 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     }
     const lock = viewerLockedSchema.safeParse(event.data);
     if (lock.success) {
-      if (lock.data.sessionId === session.id) setHostLocked(lock.data.locked);
+      if (lock.data.sessionId === session.id) {
+        setLockedDetail(lock.data.locked ? (lock.data.detail ?? null) : null);
+        setHostLocked(lock.data.locked);
+      }
       return;
     }
     const audio = viewerAudioMessageSchema.safeParse(event.data);
@@ -211,6 +217,8 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
   });
 
   const statsLine = (stats: ViewerStats) =>
+    stats.encoder ? `${statsBase(stats)} · ${stats.encoder}` : statsBase(stats);
+  const statsBase = (stats: ViewerStats) =>
     t("remoteDesktop.stats.line", {
       codec: stats.codec,
       fps: String(stats.fps),
@@ -443,8 +451,12 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
           </Show>
           <Show when={!props.reconnecting && hostLocked() && effectiveState() !== "error"}>
             <div class="remote-desktop-overlay" role="status" aria-live="polite">
-              <strong>{t("remoteDesktop.lockedTitle", { name: props.server.name })}</strong>
-              <span>{t("remoteDesktop.lockedMessage")}</span>
+              <strong>
+                {lockedDetail() === null
+                  ? t("remoteDesktop.lockedTitle", { name: props.server.name })
+                  : props.server.name}
+              </strong>
+              <span>{lockedDetail() ?? t("remoteDesktop.lockedMessage")}</span>
             </div>
           </Show>
           <Show when={!props.reconnecting && !hostLocked() && effectiveState() === "connecting"}>

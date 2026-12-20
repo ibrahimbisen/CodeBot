@@ -1450,5 +1450,8 @@
  "status.remote.stagePreferences": "Loading local chat preferences: {reason}",
  "status.remote.stageReads": "Loading read status: {reason}",
  "status.remote.suspendedDetail": "Update CodeBot Mobile or the desktop app before connecting.\n{detail}",
- "status.remote.switchingMonitor": "Switching the shared monitor…"
+ "status.remote.switchingMonitor": "Switching the shared monitor…",
+ "status.remote.windowsNoMonitor": "{name} has no monitor. Connect a monitor or an HDMI dummy plug to its graphics card, or install a virtual display.",
+ "status.remote.windowsSecureScreen": "Windows shows a security prompt or the sign-in screen on {name}. A person at that PC must answer it. The picture comes back after that.",
+ "status.remote.windowsSessionDisconnected": "The Windows session on {name} is disconnected. Sign in at that PC, or connect its console session again."
 }
