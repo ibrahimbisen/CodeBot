@@ -5,7 +5,7 @@
 //!
 //! Plain `extern "system"` declarations, like crates/remote/src/short_path.rs: no extra dependency. This module and
 //! src/node_spawn/windows.rs are the only places of this crate with `unsafe`; each block has a SAFETY note. It compiles
-//! on Windows only; the rules around it (Local State parsing, Credential Manager chunking) are plain functions in
+//! on Windows only (windows_gpu.rs too: the GPU calls); the rules around it (Local State parsing, Credential Manager chunking) are plain functions in
 //! `secrets.rs` that run on every platform.
 #![allow(unsafe_code)]
 

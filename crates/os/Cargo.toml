@@ -35,7 +35,7 @@ aes-gcm = "0.10"
 pbkdf2 = "0.12"
 sha1 = "0.10"
 rand = "0.9"
-sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+sysinfo = { version = "0.37", default-features = false, features = ["system", "disk"] }
 user-idle = "0.6"
 notify-rust = "4"
 keyring = { version = "3", default-features = false }
@@ -61,6 +61,8 @@ keyring = { version = "3", features = ["windows-native"] }
 tokio = { version = "1", features = ["net"] }
 # Notification clicks: toast activation (notify_click.rs). Pinned to the version of Cargo.lock.
 tauri-winrt-notification = "=0.8.1"
+# The GPUs and their use (windows_gpu.rs): DXGI adapters and the GPU Engine counters. The version of the shell.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_Performance"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["linux-native"] }

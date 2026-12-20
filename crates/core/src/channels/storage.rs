@@ -418,6 +418,7 @@ pub fn decode_machine_metrics(value: &Value) -> Result<Value, String> {
         "gpuPercent": nullable("gpuPercent", Some(100), false)?,
         "checkedAt": checked_at,
     }))
+    .map(|decoded| with_devices(decoded, metrics))
 }
 
 /// The time limit of one reading of another computer (its use and its disk): the My computers page reads again every 10 s, so a reading
@@ -445,6 +446,46 @@ pub fn decode_machine_load(value: &Value) -> Result<Value, String> {
         "memoryTotalBytes": nullable("memoryTotalBytes", None)?,
         "gpuPercent": nullable("gpuPercent", Some(100))?,
     }))
+    .map(|decoded| with_devices(decoded, load))
+}
+
+/// At most this many GPUs and drives, and this many characters of a name (`machine_devices.rs` of codebot-os).
+const MAX_DEVICES: usize = 16;
+const MAX_DEVICE_NAME: usize = 256;
+
+/// The optional `gpus` (`{ name, percent }`) and `disks` (`{ name, mount, freeBytes, totalBytes }`) of a newer host.
+/// An older host has none; a list that is not valid is left out, so the single numbers still show.
+fn with_devices(mut decoded: Value, source: &serde_json::Map<String, Value>) -> Value {
+    let name = |item: &serde_json::Map<String, Value>, field: &str| {
+        item.get(field).and_then(Value::as_str).filter(|text| text.chars().count() <= MAX_DEVICE_NAME).map(str::to_owned)
+    };
+    let list = |field: &str, item: &dyn Fn(&serde_json::Map<String, Value>) -> Option<Value>| {
+        let items = source.get(field)?.as_array().filter(|items| items.len() <= MAX_DEVICES)?;
+        items.iter().map(|value| value.as_object().and_then(item)).collect::<Option<Vec<Value>>>()
+    };
+    let gpus = list("gpus", &|gpu| {
+        let percent = match gpu.get("percent") {
+            None | Some(Value::Null) => Value::Null,
+            Some(value) => Value::from(byte_count(value).filter(|percent| *percent <= 100)?),
+        };
+        Some(json!({ "name": name(gpu, "name")?, "percent": percent }))
+    });
+    let disks = list("disks", &|disk| {
+        let (free, total) = (disk.get("freeBytes").and_then(byte_count)?, disk.get("totalBytes").and_then(byte_count)?);
+        if free > total {
+            return None;
+        }
+        Some(json!({ "name": name(disk, "name")?, "mount": name(disk, "mount")?, "freeBytes": free, "totalBytes": total }))
+    });
+    if let Some(object) = decoded.as_object_mut() {
+        if let Some(gpus) = gpus {
+            object.insert("gpus".to_owned(), Value::Array(gpus));
+        }
+        if let Some(disks) = disks {
+            object.insert("disks".to_owned(), Value::Array(disks));
+        }
+    }
+    decoded
 }
 
 /// `diskSpace(path)` of `src/backend/storage-usage.ts`: `statfs(path)`, `{freeBytes: bavail * bsize, totalBytes:
@@ -528,6 +569,23 @@ mod tests {
             }))
         );
         assert!(decode_machine_load(&json!({ "cpuPercent": 101, "cpuMillicores": 1 })).is_err());
+        // The lists of a newer host pass; a list that is not valid is left out, the reading stays.
+        let lists = decode_machine_load(&json!({
+            "cpuMillicores": 1,
+            "gpus": [{ "name": "Card A", "percent": 12, "extra": 1 }, { "name": "Card B", "percent": null }],
+            "disks": [{ "name": "", "mount": "C:", "freeBytes": 1, "totalBytes": 2 }],
+        }))
+        .unwrap();
+        assert_eq!(lists["gpus"], json!([{ "name": "Card A", "percent": 12 }, { "name": "Card B", "percent": null }]));
+        assert_eq!(lists["disks"], json!([{ "name": "", "mount": "C:", "freeBytes": 1, "totalBytes": 2 }]));
+        let bad = decode_machine_load(&json!({
+            "cpuMillicores": 1,
+            "gpus": [{ "name": "Card", "percent": 101 }],
+            "disks": [{ "name": "", "mount": "C:", "freeBytes": 3, "totalBytes": 2 }],
+        }))
+        .unwrap();
+        assert!(bad.get("gpus").is_none() && bad.get("disks").is_none());
+        assert!(decode_machine_load(&json!({ "cpuMillicores": 1 })).unwrap().get("gpus").is_none());
         assert!(decode_machine_load(&json!({ "cpuPercent": 1 })).is_err());
         assert!(decode_machine_load(&json!([])).is_err());
     }
