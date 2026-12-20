@@ -14,7 +14,7 @@ import { api, Checks } from "./account-e2e-support";
 import { say, sleep } from "./chat-e2e-support";
 import { REPO, readRoutes, scanRoutes } from "./server-connection-e2e/routes";
 import { getRoutesFor, type RoleName, sweep } from "./server-connection-e2e/sweep";
-import { type Person, until, World, waitForTurn } from "./server-connection-e2e/world";
+import { type AppHandle, type Person, until, World, waitForTurn } from "./server-connection-e2e/world";
 
 const UNSERVED_FILE = join(import.meta.dirname, "server-connection-e2e", "routes.unserved.json");
 const long = process.argv.includes("--long");
@@ -55,9 +55,24 @@ async function stays(name: string, who: string, act: () => Promise<string>): Pro
   else checks.add(name, drops.length === 0 && after.status === 200, detailText);
 }
 
+/** A test window is in the window list with alpha 0. It must stay out of Mission Control and the window cycle. */
+async function outOfSight(name: string, app: AppHandle): Promise<void> {
+  const behavior = await app
+    .call<{ bits: number; managed: boolean; stationary: boolean; ignoresCycle: boolean }>(
+      `async () => window.__TAURI__.core.invoke("shell_test_window_behavior")`,
+    )
+    .catch((error) => ({ bits: -1, managed: true, stationary: false, ignoresCycle: false, error: String(error) }));
+  checks.add(
+    `the window of the ${name} app stays out of Mission Control and the window cycle`,
+    behavior.stationary && behavior.ignoresCycle && !behavior.managed,
+    behavior,
+  );
+}
+
 async function setup(): Promise<{ guest: Person }> {
   await world.start();
   await world.startHost();
+  await outOfSight("host", world.host);
   await world.startPage();
   await world.host.call(
     `async () => window.codebot.hostAdmin.setAdvancedFeature({ feature: "channels", enabled: true }, "local")`,
@@ -180,6 +195,7 @@ async function settingsOfTheClientApp(): Promise<void> {
     return;
   }
   const client = await world.startClientApp();
+  await outOfSight("client", client);
   await world.signInApp(client, world.owner, false);
   const list = await until(
     "the client app lists the host",
