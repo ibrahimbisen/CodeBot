@@ -20,6 +20,8 @@ const outFile = argument("out", path.join(root, ".codebot-build/remote-desktop-i
 
 const probe = `
   window.__sent = [];
+  window.__pointerEvents = 0;
+  window.addEventListener("pointermove", () => { window.__pointerEvents += 1; }, true);
   window.__behind = false;
   const realSend = WebSocket.prototype.send;
   WebSocket.prototype.send = function (data) {
@@ -101,7 +103,7 @@ const expect = (condition, what) => {
   if (!condition) throw new Error(what);
 };
 
-async function openViewer(browser, session, { legacy = false, oldHost = false } = {}) {
+async function openViewer(browser, host, session, { legacy = false, oldHost = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
   await page.addInitScript(probe);
@@ -120,6 +122,15 @@ async function openViewer(browser, session, { legacy = false, oldHost = false } 
     await until("the abilities of the host", () =>
       page.evaluate(() => document.querySelector("canvas.video-stream").dataset.cursor !== undefined),
     );
+  let tries = 0;
+  if (process.env.E2E_NO_WARMUP) tries = -1;
+  await until("a mouse move in the page", async () => {
+    if (tries < 0) return true;
+    tries += 1;
+    await page.mouse.move(4 + tries, 4);
+    return page.evaluate(() => window.__pointerEvents > 0);
+  });
+  if (tries > 1) console.log(`NOTE the browser gave the first ${tries - 1} mouse moves to no page`);
   const canvas = () =>
     page.evaluate(() => {
       const element = document.querySelector("canvas.video-stream");
@@ -171,18 +182,30 @@ async function openViewer(browser, session, { legacy = false, oldHost = false } 
       },
       [kind, type, init, extra],
     );
+  host.page = () =>
+    page.evaluate(
+      () =>
+        `${window.__pointerEvents} moves seen, sent ${window.__sent
+          .filter((message) => message.type === "pointer")
+          .map((message) => message.action)
+          .join(",")}`,
+    );
   const parent = (data) => page.evaluate((message) => window.__fromParent(message), data);
   return { page, context, canvas, sent, fire, parent };
 }
 
 const isMove = (input) => input.type === "pointer" && input.action === "move";
 async function inputs(host, count, what) {
-  return (
-    await until(what, async () => {
-      const state = await host.state();
-      return state.inputs.filter((input) => !isMove(input)).length >= count ? state : null;
-    })
-  ).inputs;
+  const enough = async () => {
+    const state = await host.state();
+    return state.inputs.filter((input) => !isMove(input)).length >= count ? state : null;
+  };
+  const state = await until(what, enough).catch(async (error) => {
+    throw new Error(
+      `${error.message}; the host has: ${brief((await host.state()).inputs)}${host.page ? `; the page: ${await host.page()}` : ""}`,
+    );
+  });
+  return state.inputs;
 }
 async function lastMove(host, what) {
   return (
@@ -466,7 +489,7 @@ const checks = {
 async function runChecks(browser, results, label, hostOptions, viewerOptions, names) {
   const host = await startHost(hostOptions);
   try {
-    const viewer = await openViewer(browser, host.info.sessions[0], viewerOptions);
+    const viewer = await openViewer(browser, host, host.info.sessions[0], viewerOptions);
     for (const name of names) {
       await host.reset();
       await viewer.sent(true);
@@ -523,7 +546,7 @@ try {
 
   const mac = await startHost(["--platform", "darwin"]);
   try {
-    const viewer = await openViewer(browser, mac.info.sessions[0]);
+    const viewer = await openViewer(browser, mac, mac.info.sessions[0]);
     await single(results, "new viewer, new Mac host", "5 pinch: a pinch is a pinch on a Mac host", async () => {
       await viewer.page.mouse.move(480, 270);
       await mac.reset();
@@ -555,8 +578,8 @@ try {
 
   const pair = await startHost(["--platform", "win32", "--sessions", "2"]);
   try {
-    const first = await openViewer(browser, pair.info.sessions[0]);
-    const second = await openViewer(browser, pair.info.sessions[1]);
+    const first = await openViewer(browser, pair, pair.info.sessions[0]);
+    const second = await openViewer(browser, pair, pair.info.sessions[1]);
     await single(
       results,
       "two new viewers",
@@ -587,7 +610,7 @@ try {
 
   const old = await startHost(["--platform", "darwin", "--abilities", "none"]);
   try {
-    const viewer = await openViewer(browser, old.info.sessions[0], { oldHost: true });
+    const viewer = await openViewer(browser, old, old.info.sessions[0], { oldHost: true });
     await single(
       results,
       "new viewer, old host",
@@ -627,7 +650,7 @@ try {
   if (legacyRef) {
     const host = await startHost(["--platform", "darwin"]);
     try {
-      const viewer = await openViewer(browser, host.info.sessions[0], { legacy: true });
+      const viewer = await openViewer(browser, host, host.info.sessions[0], { legacy: true });
       await single(
         results,
         `old viewer (${legacyRef}), new host`,

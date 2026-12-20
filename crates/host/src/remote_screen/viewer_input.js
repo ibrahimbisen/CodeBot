@@ -245,10 +245,13 @@ const viewerInput = (() => {
     }
     return { key, code };
   };
+  const quickUps = [];
+  const flushQuickUps = () => { for (const entry of quickUps.splice(0)) sendKey("up", entry.key, entry.code, entry.modifiers); };
   const release = (code) => { const entry = held.get(code); held.delete(code); if (entry) sendKey("up", entry.key, entry.code, entry.modifiers); };
-  const releaseKeys = () => { for (const code of [...held.keys()]) release(code); };
+  const releaseKeys = () => { flushQuickUps(); for (const code of [...held.keys()]) release(code); };
   const releaseAll = () => { releaseKeys(); releaseButtons(); endPinch(); };
   document.addEventListener("keydown", (event) => {
+    flushQuickUps();
     if (locked() && event.code === "Escape") { event.preventDefault(); document.exitPointerLock(); return; }
     const optionKey = remap() && event.altKey && event.key === "Dead";
     if (!optionKey && (event.isComposing || event.key === "Dead" || event.key === "Process")) return;
@@ -260,12 +263,14 @@ const viewerInput = (() => {
     const out = outKey(event);
     sendKey("down", out.key, out.code, mods);
     if (MAC_CLIENT && event.metaKey && !COMMANDS.has(event.code)) {
-      setTimeout(() => sendKey("up", out.key, out.code, mods));
+      quickUps.push({ key: out.key, code: out.code, modifiers: mods });
+      setTimeout(flushQuickUps);
       return;
     }
     held.set(event.code, { key: out.key, code: out.code, modifiers: mods });
   });
   document.addEventListener("keyup", (event) => {
+    flushQuickUps();
     const entry = held.get(event.code);
     if (!entry) return;
     event.preventDefault();
