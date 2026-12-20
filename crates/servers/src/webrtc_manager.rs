@@ -517,18 +517,16 @@ impl Inner {
     /// account service, and an older account service, answer `supported: false`: the window then shows the link only.
     pub(crate) async fn server_invitations(&self, server_id: &str, input: &Value) -> Outcome<Value> {
         let unsupported = || json!({ "supported": false, "invitations": [] });
-        if !self.control_plane_for(server_id)? {
-            return Ok(unsupported());
-        }
+        let Some((host_id, fingerprint)) = self.invitation_host(server_id).await? else { return Ok(unsupported()) };
         let account = self.config.services.account();
         if !chat_invitations::supports_servers(account.as_ref()).await? {
             return Ok(unsupported());
         }
         let sent = match input.get("action").and_then(Value::as_str) {
-            Some("invite") => Some(self.invite_to_server(server_id, input).await?),
+            Some("invite") => Some(self.invite_to_server(&host_id, &fingerprint, input).await?),
             _ => None,
         };
-        let Some(list) = chat_invitations::sent_server(account.as_ref(), server_id).await? else { return Ok(unsupported()) };
+        let Some(list) = chat_invitations::sent_server(account.as_ref(), &host_id).await? else { return Ok(unsupported()) };
         let mut answer = json!({ "supported": true, "invitations": list });
         if let (Some((invitation, url)), Some(object)) = (sent, answer.as_object_mut()) {
             object.insert("sent".into(), invitation);
@@ -537,9 +535,21 @@ impl Inner {
         Ok(answer)
     }
 
-    async fn invite_to_server(&self, server_id: &str, input: &Value) -> Outcome<(Value, String)> {
-        let server = lock(&self.store).require(server_id)?;
-        if server.fingerprint().is_empty() {
+    async fn invitation_host(&self, server_id: &str) -> Outcome<Option<(String, String)>> {
+        if server_id == LOCAL_SERVER_ID {
+            let Some(folder) = self.config.user_data.clone().filter(|_| self.webrtc.available()) else { return Ok(None) };
+            let identity = tokio::task::spawn_blocking(move || crate::ports::team_identity(&folder)).await.ok().flatten();
+            return Ok(identity.map(|identity| (identity.server_id, identity.fingerprint)));
+        }
+        if !self.control_plane_for(server_id)? {
+            return Ok(None);
+        }
+        let fingerprint = lock(&self.store).require(server_id)?.fingerprint().to_string();
+        Ok(Some((server_id.to_string(), fingerprint)))
+    }
+
+    async fn invite_to_server(&self, server_id: &str, fingerprint: &str, input: &Value) -> Outcome<(Value, String)> {
+        if fingerprint.is_empty() {
             return Err(Failure::text("error.remote.inviteNeedsConnection"));
         }
         let role = input.get("role").and_then(Value::as_str).filter(|role| ["member", "admin"].contains(role)).ok_or_else(|| Failure::text("error.remote.invalidData"))?;
@@ -555,7 +565,7 @@ impl Inner {
         let payload = crate::invite::InvitePayload {
             api_url: control_plane_url.clone(),
             server_id: server_id.to_string(),
-            fingerprint: server.fingerprint().to_string(),
+            fingerprint: fingerprint.to_string(),
             token: made.get("token").and_then(Value::as_str).unwrap_or_default().to_string(),
         };
         let options = crate::invite::InviteOptions {

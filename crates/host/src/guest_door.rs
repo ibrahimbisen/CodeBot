@@ -293,6 +293,10 @@ impl GuestGate {
                 Ok(RouteAnswer::Json(200, json!({})))
             }
             GuestRoute::People => {
+                let sent: Option<Value> = request.raw_body().and_then(|bytes| serde_json::from_slice(bytes).ok());
+                if sent.as_ref().and_then(|body| body.get("channelId")).is_some_and(|id| id.as_str() != Some(self.channel_id.as_str())) {
+                    return Err(no_chat());
+                }
                 let people: Vec<Value> = self
                     .port
                     .people(&person_ids(&channel))

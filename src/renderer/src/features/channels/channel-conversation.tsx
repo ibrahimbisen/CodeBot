@@ -185,10 +185,7 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
 
   function groupSendFields(body: string) {
     const mentionMemberIds = mentionedMemberIds(body, group.others());
-    return {
-      ...(mentionMemberIds.length ? { mentionMemberIds } : {}),
-      ...(group.askAgents() ? { askAgents: true } : {}),
-    };
+    return mentionMemberIds.length ? { mentionMemberIds } : {};
   }
 
   async function sendMessage(
@@ -212,7 +209,6 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
         attachmentDraftIds,
         ...(group.isGroup() ? groupSendFields(body) : {}),
       });
-      if (group.askAgents()) group.setAskAgents(false);
       const messageId = sentChannelMessageId(after, sequenceBefore, body, env.isOwnSender);
       return messageId ? { messageId } : { error: t("channel.error.action") };
     } catch (error) {
@@ -304,9 +300,7 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
       mentionPeople: () => (group.isGroup() ? group.others() : []),
       callsAgents: (text) => {
         const address = leadingAddress(text);
-        return (
-          group.askAgents() || address.mentions.some((mention) => !isVisitingAgentId(mention.id)) || address.everyone
-        );
+        return address.mentions.some((mention) => !isVisitingAgentId(mention.id)) || address.everyone;
       },
     },
     HeaderTitle: (props) => (

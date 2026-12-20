@@ -221,8 +221,26 @@ section 9 of the plan, and "Chats for guests" in [servers](servers.md)).
   chat thread carry `onlyToMembers`), questions, approvals, browser takeovers, turn steps, the storage list, memories
   and routines. `search`, the agent history tools and the transfer to another computer leave these chats out.
 - A removed person loses access at once. Their open work in the chat is cancelled.
-- A message between people starts no agent and uses no AI. `@Agent` at the start, `@everyone-agents`, or Ask agents
-  starts one. An agent works with the sign-in and the usage limit of the computer that runs the server.
+- Agents decide themselves when a message of a person is for them (`crates/agent-host/src/channels/decide.rs`,
+  `agentsAnswer` in `channel_json`: `"auto"`, the default also for a chat stored before the field, or `"mention"`).
+  The setting is "Agents answer" in the settings of the chat. `@Agent` at the start and `@everyone-agents` always
+  start an agent. An agent works with the sign-in and the usage limit of the computer that runs the server.
+  - Free rules first, with no model: a reply to an agent's message and a name at the start go to that agent, and a
+    follow-up of the person an agent works for goes to that agent. A short social message, an emoji, and an `@` or a
+    reply to a person start nobody. A chat without agents has no check.
+  - All other messages get one check: one turn of the cheapest model of the provider of an agent of the chat
+    (`background_model`), with no tools, folder, memories or thread. It gets the new messages, at most 6 earlier
+    messages that every person of the chat may read (from the newest `since`), and the name, role and description of
+    each agent. All chat text is JSON on one line. The answer is `{"agents":[keys]}`; anything else, a failure, and a
+    timeout of 25 s start nobody and show no error. Its usage is saved as a side session `agents-decide` of the agent.
+  - Messages within 1.5 s (at most 6 s) get one check. A chat has 150 checks for each day (`DAILY_LIMIT`, counted in
+    memory); after that only `@` works and the chat says so once (`error.chat.agentsDecideLimit`).
+  - A message with `noAgents` (a guest without "Invited people can ask the agents") and a message of an agent or a
+    routine never start a rule or a check. Visiting agents start only by `@`.
+  - `agentsAnswer` travels with the `group-chat-v1` fields. An older peer drops it: an older host keeps `@` only, and
+    the client shows the setting only when the host sends the field. `askAgents` of an older client still works.
+  - Quality: `crates/agent-host/tests/agents_decide_examples.rs` with 104 example messages; the ignored test measures
+    the check with a real model.
 - The access level of an agent still applies. A member without access to an agent does not see its name or its answers
   in the chat. A member without `chat` access cannot start it: the host answers `error.chat.agentNoAccess`.
 - When a person without earlier messages joins, the agents of the chat forget the chat before that point
@@ -260,6 +278,9 @@ that person. The account service has no part in this.
   24 hours. A question has at most 2 tries of 5 minutes.
 - Only Claude and Codex agents can visit. An agent whose Codex account has a filled `AGENTS.md` is refused, because Codex
   would add that text to each turn.
+- The window "Bring your agent into this chat" (`VisitingAgentDialog`) lists all agents of the person. An agent that cannot
+  come is off in the list and shows the reason. The list opens in the layer of the window (`mount`), because a list on the
+  page is behind a dialog. `scripts/bring-agent-clicks-e2e.ts` presses it with a real mouse.
 
 A channel can have a picture. `channel_json` keeps an optional icon (`{ name, hue }`) and an
 optional `imageUrl`. A channel save keeps both when its draft has no `icon` key. The image is a file

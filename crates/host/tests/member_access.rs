@@ -84,9 +84,29 @@ fn channel(browser: &Value) -> Value {
     })
 }
 
+fn provider_status() -> Value {
+    json!({
+        "phase": "ready", "cliVersion": "1.0.0", "auth": { "kind": "claude", "email": "owner-ai@example.test" },
+        "providers": [
+            { "id": "claude", "state": "available", "version": "1.0.0", "message": null, "email": "owner-ai@example.test", "displayName": "Claude",
+              "accounts": [{ "id": "second", "email": "owner-second@example.test" }], "accountPool": { "leftOut": [], "inUse": "second" } },
+            { "id": "kimi", "state": "available", "version": "1.0.0", "message": null, "email": null, "displayName": "Kimi" }
+        ],
+        "capabilities": { "chat": "ready", "browser": "ready", "computerUse": "unavailable" }, "message": null, "fullAccess": true
+    })
+}
+
 impl TeamAgentApi for Chat {
-    fn call<'a>(&'a self, _: &'a str, _: Value) -> Answer<'a, Value> {
-        Box::pin(async { Ok(Value::Null) })
+    fn call<'a>(&'a self, channel: &'a str, _: Value) -> Answer<'a, Value> {
+        let answer = match channel {
+            "agent:get-status" => provider_status(),
+            "agent:get-usage" => json!({ "limits": [
+                { "id": "claude", "primary": { "usedPercent": 41, "windowDurationMins": 300, "resetsAt": null }, "secondary": null },
+                { "id": "claude", "accountId": "second", "primary": null, "secondary": null }
+            ] }),
+            _ => Value::Null,
+        };
+        Box::pin(async move { Ok(answer) })
     }
     fn call_as<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> Answer<'a, Value> {
         Box::pin(async { Ok(Value::Null) })
@@ -163,6 +183,10 @@ impl TeamAppCalls for App {
                 { "tabId": "tab-closed", "name": "Closed", "hue": 30 }
             ]),
             "projects:list" => self.projects.lock().unwrap().clone(),
+            "storage:get-disk" => json!({ "freeBytes": 5_000, "totalBytes": 9_000, "userBytes": 2_000 }),
+            "storage:get-usage" => json!({ "scope": "host", "agentId": null, "conversationId": null, "scannedAt": "2026-12-20T00:00:00.000Z",
+                "freeBytes": 7_777, "breakdown": [{ "category": "caches", "bytes": 6_666, "removable": true }], "agents": [], "conversations": [], "files": [],
+                "truncated": false }),
             _ => {
                 self.explored.lock().unwrap().push((channel.to_string(), payload));
                 json!({})
@@ -307,7 +331,13 @@ fn team() -> &'static (String, HashMap<&'static str, String>, HashMap<&'static s
             ids.insert(name, signed.member.id);
         }
         drop(store);
-        (std::fs::read_to_string(&team_file).expect("the team file"), tokens, ids)
+        let mut file: Value = serde_json::from_str(&std::fs::read_to_string(&team_file).expect("the team file")).expect("JSON");
+        for host in file["hosts"].as_array_mut().expect("the hosts") {
+            for member in host["members"].as_array_mut().expect("the members") {
+                member["email"] = json!(format!("{}@example.test", member["username"].as_str().expect("a name")));
+            }
+        }
+        (file.to_string(), tokens, ids)
     })
 }
 
@@ -640,4 +670,51 @@ async fn a_member_cannot_approve_for_the_agent_of_the_owner() {
     assert_eq!(answer(2, "accept").await, [204, 204, 403, 403, 404]);
     assert_eq!(answer(2, "decline").await, [204, 204, 204, 403, 404]);
     assert_eq!(answer(1, "accept").await, [204; 5]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_does_not_get_the_ai_account_emails_of_the_owner() {
+    let setup = setup().await;
+    for who in PEOPLE {
+        let (status, body) = setup.send(who, "GET", "/v1/agents/status", None).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        let sees = body.contains("owner-ai@example.test") || body.contains("owner-second@example.test");
+        assert_eq!(sees, matches!(who, "owner" | "admin"), "{who}: {body}");
+        assert!(body.contains(r#""state":"available""#) && body.contains(r#""kind":"claude""#), "{who} keeps the state of the providers: {body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_gets_the_email_of_no_other_person() {
+    let setup = setup().await;
+    for who in PEOPLE {
+        let (status, body) = setup.send(who, "GET", "/v1/team/presence", None).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        let others = PEOPLE.iter().filter(|other| **other != who && body.contains(&format!("{other}@example.test"))).count();
+        let expected = if matches!(who, "owner" | "admin") { PEOPLE.len() - 1 } else { 0 };
+        assert_eq!(others, expected, "{who}: {body}");
+        assert!(body.contains(&format!("{who}@example.test")), "{who} keeps the own email: {body}");
+        let listed = serde_json::from_str::<Value>(&body).unwrap()["members"].as_array().unwrap().len();
+        assert_eq!(listed, PEOPLE.len(), "{who} still sees who is on the server");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_gets_no_storage_totals_and_no_usage_limits_of_the_owner() {
+    let setup = setup().await;
+    for who in PEOPLE {
+        let admin = matches!(who, "owner" | "admin");
+        for path in ["/v1/storage/disk", "/v1/storage/user-files"] {
+            let (status, body) = setup.send(who, "POST", path, Some(json!({}))).await;
+            assert_eq!(status, 200, "{who} {path}: {body}");
+            assert_eq!(body.contains("9000"), admin, "{who} {path}: {body}");
+        }
+        let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "host" }))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        assert_eq!((body.contains("7777"), body.contains("6666")), (admin, admin), "{who}: {body}");
+        let (status, body) = setup.send(who, "GET", "/v1/agents/usage", None).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        let limits = serde_json::from_str::<Value>(&body).unwrap()["limits"].as_array().unwrap().len();
+        assert_eq!(limits, usize::from(admin), "{who}: {body}");
+    }
 }

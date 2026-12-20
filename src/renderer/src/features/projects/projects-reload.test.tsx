@@ -79,7 +79,7 @@ function Groups() {
     <p role="status" aria-label="Groups">
       {projects
         .visibleProjects()
-        .map((entry) => `${entry.id}:${entry.agentIds.join("+")}`)
+        .map((entry) => `${entry.id}:${entry.agentIds.join("+")}${entry.sharing ? `(${entry.sharing.myLevel})` : ""}`)
         .join(" ")}
     </p>
   );
@@ -120,6 +120,22 @@ describe("the projects of a joined server", () => {
     host.projects = [project("sibrs", ["a"]), project("shared", ["c"])];
     flush(() => host.sharing?.({ serverId: "local", projectId: "p1" }));
     await shows("sibrs:a shared:c");
+    expect(host.lists).toBe(2);
+  });
+
+  it("keeps the access of a project when a change comes without it, and asks for the access of a new project", async () => {
+    const owned = (id: string, agentIds: string[]): ProjectSummary => ({
+      ...project(id, agentIds),
+      sharing: { myLevel: "owner", shared: false, chats: "all", ownerName: null },
+    });
+    host.projects = [owned("sibrs", ["a"])];
+    mount();
+    await shows("sibrs:a(owner)");
+    host.projects = [owned("sibrs", ["a", "x"]), owned("city", ["b"])];
+    const projects = [project("sibrs", ["a", "x"]), project("city", ["b"])];
+    flush(() => host.changed?.({ serverId: SERVER_ID, projectId: "city", projects }));
+    expect(screen.getByRole("status", { name: "Groups" }).textContent).toBe("sibrs:a+x(owner) city:b");
+    await shows("sibrs:a+x(owner) city:b(owner)");
     expect(host.lists).toBe(2);
   });
 

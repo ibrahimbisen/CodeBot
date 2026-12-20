@@ -65,6 +65,7 @@ import { folderAccessError, folderPrivacyPane } from "../agents/folder-access";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
 import { devServersPort, loadProjectScripts, projectScriptsOf } from "../dev-servers/dev-servers-store";
 import { ProjectScriptsDialog } from "../dev-servers/ProjectScriptsDialog";
+import { MemberWorkNotice } from "../servers/MemberWorkNotice";
 import { createAgentGoal, goalCommand, goalCommandEntry, withGoalCommand } from "../slash-commands/goal-command";
 import { planCommandEntry, planCommandText, withPlanCommand } from "../slash-commands/plan-command";
 import { isScriptsCommand, scriptsCommandEntry, withScriptsCommand } from "../slash-commands/scripts-command";
@@ -945,6 +946,7 @@ export function ConversationComposer() {
           <ComposerStackCard when={providerWaitNotice()}>
             {(notice) => <ComposerNotice title={notice().title} body={notice().body} />}
           </ComposerStackCard>
+          <MemberWorkNotice server={props.server} />
           <ConversationBrowserTabNotice />
           <ComposerStackCard when={textOnlyCustomModel()}>
             {(shown) => (

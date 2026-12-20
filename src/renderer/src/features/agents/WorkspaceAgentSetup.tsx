@@ -10,7 +10,7 @@ import {
   FirstAgentSetup,
 } from "@codebot/ui/features/agents/FirstAgentSetup";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { useNavigation } from "../../navigation";
 import { usePlatform } from "../../platform";
 import { useProviders } from "../../providers";
@@ -20,9 +20,11 @@ import { confirmModelChoice, withOpusRuntime } from "../model-confirm/model-conf
 import { rememberModelConfirmed } from "../model-confirm/model-confirm-storage";
 import { useSetup } from "../onboarding/onboarding-context";
 import { useProjects } from "../projects/projects-context";
+import { joinedServer, ServerWelcome } from "../servers/ServerWelcome";
 import { serverCanAdminister } from "../servers/server-capabilities";
 import { useServerSettings } from "../servers/server-settings";
 import { useServers } from "../servers/servers-context";
+import { usePresence } from "../team/team-context";
 import { useAgentActions } from "./agent-actions";
 import { createAgentComputer } from "./agent-computer";
 import { useAgents } from "./agents-context";
@@ -55,6 +57,7 @@ export function WorkspaceAgentSetup() {
   const { setupState } = useSetup();
   const { customAgents } = useCustomAgents();
   const { activeServer, activeServerSupportsCapability } = useServers();
+  const { teamPresence } = usePresence();
   const {
     providerRuntimeStatuses,
     providerRuntimeDownloadsAvailable,
@@ -195,6 +198,13 @@ export function WorkspaceAgentSetup() {
   return (
     <FirstAgentSetup
       value={agentSetupDraft()}
+      intro={
+        <Show when={agentList().length === 0 && joinedServer(activeServer()) ? activeServer() : undefined}>
+          {(server) => (
+            <ServerWelcome server={server()} presence={teamPresence()} nothingShared={projectChoices().length === 0} />
+          )}
+        </Show>
+      }
       suggestions={FIRST_AGENT_SUGGESTIONS}
       mode={agentList().length === 0 ? "first" : "additional"}
       submitting={creatingAgent()}

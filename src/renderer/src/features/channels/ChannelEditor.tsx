@@ -1,5 +1,12 @@
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
-import type { Channel, ChannelBrowser, ChannelDraft, ChannelIcon } from "@codebot/contracts/ipc";
+import {
+  CHANNEL_AGENTS_ANSWER_MODES,
+  type Channel,
+  type ChannelAgentsAnswer,
+  type ChannelBrowser,
+  type ChannelDraft,
+  type ChannelIcon,
+} from "@codebot/contracts/ipc";
 import {
   Brain,
   buttonVariants,
@@ -12,6 +19,7 @@ import {
   Input,
   ItemActions,
   Listbox,
+  MessagesSquare,
   Plus,
   Popover,
   Search,
@@ -679,6 +687,40 @@ export function ChannelEditor(props: ChannelEditorProps) {
             )}
           </Show>
         </SettingsLinkGroup>
+        <Show when={channel()?.agentsAnswer !== undefined && (channel()?.members.length ?? 0) > 0}>
+          <div class="gs-card gs-browser">
+            <span class="gs-browser-label" id="gs-answer-label">
+              <MessagesSquare aria-hidden="true" />
+              <span>{t("channel.settings.agentsAnswer")}</span>
+            </span>
+            <Select<ChannelAgentsAnswer>
+              options={[...CHANNEL_AGENTS_ANSWER_MODES]}
+              value={channel()?.agentsAnswer ?? "auto"}
+              onChange={(agentsAnswer) => {
+                if (agentsAnswer && agentsAnswer !== channel()?.agentsAnswer)
+                  void commit((draft) => {
+                    draft.agentsAnswer = agentsAnswer;
+                  });
+              }}
+              disabled={channel()?.archived === true}
+              itemComponent={(selectProps) => (
+                <SelectItem item={selectProps.item}>
+                  {t(`channel.settings.agentsAnswer.${selectProps.item.rawValue}`)}
+                </SelectItem>
+              )}
+            >
+              <SelectTrigger aria-label={t("channel.settings.agentsAnswer")} class="gs-browser-select">
+                <SelectValue<ChannelAgentsAnswer>>
+                  {(state) => {
+                    const value = state.selectedOption();
+                    return value && t(`channel.settings.agentsAnswer.${value}`);
+                  }}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent />
+            </Select>
+          </div>
+        </Show>
         <Show when={channels.isolationSupported()}>
           <SwitchField
             class="gs-card gs-switch"

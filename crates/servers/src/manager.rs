@@ -44,6 +44,7 @@ const FOCUS_USE_INTERVAL_MS: f64 = 4.0 * 60_000.0;
 const STOPPED_LOCAL_SERVER_URL: &str = "http://127.0.0.1:0";
 /// The longest `setTimeout` delay.
 const TIMER_LIMIT_MS: f64 = 2_147_483_647.0;
+const HOST_CLEAN_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -946,6 +947,9 @@ impl RemoteServerManager {
         let result = async {
             if inner.control_plane_for(server_id)? {
                 inner.config.services.account().remove_remote_member(server_id, member_id).await?;
+                let members = decode::decoder(decode::team_members);
+                let told = inner.client_request(server_id, "/v1/team/members", &members, RequestInit::default());
+                let _ = tokio::time::timeout(HOST_CLEAN_UP_WAIT, told).await;
                 return Ok(Value::Null);
             }
             let path = format!("/v1/team/members/{}", urls::encode_uri_component(member_id));

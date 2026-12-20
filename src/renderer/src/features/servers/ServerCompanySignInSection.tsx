@@ -25,6 +25,7 @@ import {
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createStore, Show } from "solid-js";
+import { accountServiceLacksPath } from "./server-members-view";
 import type { ServerSettingsSectionHost } from "./server-settings-section";
 
 export type CompanySignInCalls = Pick<
@@ -56,6 +57,7 @@ interface CompanySignInForm {
 interface CompanySignInPanel {
   settings: CompanySignInSettings | null;
   loadError: string | null;
+  missing: boolean;
   dialogOpen: boolean;
   confirm: "remove" | "revoke" | null;
   newToken: string | null;
@@ -91,6 +93,7 @@ export function createServerCompanySignInSection(
   const [panel, setPanel] = createStore<CompanySignInPanel>({
     settings: null,
     loadError: null,
+    missing: false,
     dialogOpen: false,
     confirm: null,
     newToken: null,
@@ -103,7 +106,7 @@ export function createServerCompanySignInSection(
     test: { status: "idle" },
   });
   const eligible = () => props.server.role === "owner" && configured() && published() && actionsAvailable();
-  const available = () => Boolean(calls()) && eligible();
+  const available = () => Boolean(calls()) && eligible() && !panel.missing;
   const desktopOnly = () => (!calls() && eligible() ? download() : undefined);
   const connection = () => panel.settings?.connection ?? null;
   const enabled = () => connection()?.enabled === true;
@@ -122,7 +125,8 @@ export function createServerCompanySignInSection(
     } catch (error) {
       if (serverId() !== id) return;
       setPanel((state) => {
-        state.loadError = errorMessage(error, t("server.companySignIn.loadFailed"));
+        state.missing = accountServiceLacksPath(error);
+        state.loadError = state.missing ? null : errorMessage(error, t("server.companySignIn.loadFailed"));
       });
     }
   }
@@ -138,6 +142,7 @@ export function createServerCompanySignInSection(
     setPanel((state) => {
       state.settings = null;
       state.loadError = null;
+      state.missing = false;
       state.dialogOpen = false;
       state.confirm = null;
       state.newToken = null;

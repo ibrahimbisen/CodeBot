@@ -24,6 +24,8 @@ mod attachment_import;
 mod browser;
 // macOS: the move of an installed `OpenBot Code.app` to `CodeBot.app` at the start.
 mod bundle_name;
+#[cfg(windows)]
+mod caption_overlay;
 // The colour sampler for the page's eyedropper (macOS).
 mod color_pick;
 mod contacts;
@@ -604,7 +606,11 @@ fn main() {
             browser::browser_frames,
             shell::app_events,
             shell::app_events_read,
-            title_bar::shell_title_double_click
+            title_bar::shell_title_double_click,
+            title_bar::shell_window_frame,
+            title_bar::shell_window_control,
+            title_bar::shell_window_menu,
+            title_bar::shell_window_maximize_place
         ])))
         .build(context)
         .expect("error while building the Tauri shell");

@@ -2,6 +2,7 @@ import {
   CHANNEL_AGENT_STATE_LIMIT,
   CHANNEL_AGENT_STATE_REASON_LIMIT,
   CHANNEL_AGENT_STATES,
+  CHANNEL_AGENTS_ANSWER_MODES,
   CHANNEL_MENTION_LIMIT,
   CHANNEL_PEOPLE_LIMIT,
   CHANNEL_TALK_MODES,
@@ -50,6 +51,7 @@ const people: AdminDecoder = (value) => {
   return decoded;
 };
 const talk = oneOf(...CHANNEL_TALK_MODES);
+const agentsAnswer = oneOf(...CHANNEL_AGENTS_ANSWER_MODES);
 const mentions: AdminDecoder = (value) => {
   const decoded = list(identifier, CHANNEL_MENTION_LIMIT)(value);
   if (!Array.isArray(decoded) || new Set(decoded).size !== decoded.length) throw new Error("Duplicate mention.");
@@ -94,7 +96,7 @@ function pathname(path: string): string {
 function present(source: unknown, keys: readonly string[]): Json {
   if (!isDynamicRecord(source)) return {};
   const result: Json = {};
-  const decoders: Record<string, AdminDecoder> = { people, talk, projectId: identifier };
+  const decoders: Record<string, AdminDecoder> = { people, talk, projectId: identifier, agentsAnswer };
   for (const key of keys) {
     const decode = decoders[key];
     if (decode && source[key] !== undefined) result[key] = decode(source[key]);
@@ -115,7 +117,7 @@ function withFields(projected: TeamProtocolV2Json, extra: Json): TeamProtocolV2J
 
 function withChannel(projected: TeamProtocolV2Json, source: unknown): TeamProtocolV2Json {
   if (!isDynamicRecord(source)) return projected;
-  return withFields(projected, { ...storedPeople(source), ...present(source, ["talk", "projectId"]) });
+  return withFields(projected, { ...storedPeople(source), ...present(source, ["talk", "projectId", "agentsAnswer"]) });
 }
 
 export function withChannelDraftGroupChat(
@@ -127,7 +129,10 @@ export function withChannelDraftGroupChat(
     return projected;
   if (projected.type === "save") {
     if (!isDynamicRecord(projected.draft) || !isDynamicRecord(source.draft)) return projected;
-    return { ...projected, draft: { ...projected.draft, ...present(source.draft, ["people", "talk"]) } };
+    return {
+      ...projected,
+      draft: { ...projected.draft, ...present(source.draft, ["people", "talk", "agentsAnswer"]) },
+    };
   }
   if (projected.type !== "send") return projected;
   const extra: Json = {};

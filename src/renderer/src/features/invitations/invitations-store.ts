@@ -102,24 +102,17 @@ export function createInvitationsStore(env: InvitationsStoreEnv) {
   function apply(supported: boolean, incoming: readonly IncomingChatInvitation[]): void {
     const ids = new Set(incoming.map((item) => item.inviteId));
     hidden = new Set([...hidden].filter((id) => ids.has(id)));
-    const gone = state.invitations.filter(
-      (item) => !ids.has(item.inviteId) && !acceptedHere.has(item.inviteId) && !declinedHere.has(item.inviteId),
-    );
     let pending = state.pending;
     let errors = state.errors;
     for (const id of Object.keys(errors)) if (!ids.has(id)) errors = without(errors, id);
     for (const id of Object.keys(pending)) if (!ids.has(id) && !acceptedHere.has(id)) pending = without(pending, id);
     for (const id of [...seenWanted]) if (!ids.has(id)) stopSeen(id);
-    const first = gone[0];
-    const notice = first ? makeNotice("takenBack", first) : state.notice;
     set({
       supported,
       invitations: newestFirst(incoming).filter((item) => !hidden.has(item.inviteId)),
       pending,
       errors,
-      notice,
     });
-    if (first) armNotice();
     for (const id of acceptedHere) if (!ids.has(id) && !state.pending[id]) acceptedHere.delete(id);
     for (const id of declinedHere) if (!ids.has(id)) declinedHere.delete(id);
   }

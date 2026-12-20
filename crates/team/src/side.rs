@@ -1200,6 +1200,10 @@ fn group_chat_present(source: &Value, keys: &[&str]) -> Res {
         let decoded = match *key {
             "people" => group_chat_people(Some(value))?,
             "talk" => group_chat_talk(value)?,
+            "agentsAnswer" => match value.as_str() {
+                Some("auto" | "mention") => value.clone(),
+                _ => return err("Invalid admin value."),
+            },
             _ => admin_ident(Some(value))?,
         };
         out.insert((*key).to_string(), decoded);
@@ -1224,7 +1228,7 @@ fn group_chat_channel(projected: &Value, source: &Value) -> Res {
         return Ok(projected.clone());
     }
     let people = group_chat_stored(source)?;
-    let rest = group_chat_present(source, &["talk", "projectId"])?;
+    let rest = group_chat_present(source, &["talk", "projectId", "agentsAnswer"])?;
     if projected.is_object() { Ok(spread(&[projected, &people, &rest])) } else { Ok(projected.clone()) }
 }
 
@@ -1275,7 +1279,7 @@ pub fn with_channel_draft_group_chat(path: &str, projected: &Value, source: &Val
             let (Some(draft), Some(source_draft)) = (projected.get("draft").filter(|d| d.is_object()), source.get("draft").filter(|d| d.is_object())) else {
                 return Ok(projected.clone());
             };
-            let extra = group_chat_present(source_draft, &["people", "talk"])?;
+            let extra = group_chat_present(source_draft, &["people", "talk", "agentsAnswer"])?;
             Ok(with_key(projected, "draft", spread(&[draft, &extra])))
         }
         Some("send") => {

@@ -438,6 +438,11 @@ export interface UpdateTeamMemberInput {
   disabled?: boolean;
 }
 
+export interface RemoveTeamMemberInput {
+  memberId: string;
+  keepChats: boolean;
+}
+
 export interface RemoteDesktopDisplay {
   id: string;
   label: string;

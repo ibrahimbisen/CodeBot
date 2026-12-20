@@ -569,6 +569,10 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         self.deleted_ids.delete(thread_id);
     }
 
+    pub fn reuse_execution_thread(&mut self, thread_id: &str) {
+        self.forgotten.remove(thread_id);
+    }
+
     pub fn forget_deleted_history(&mut self, thread_id: &str) {
         self.deleted_ids.delete(thread_id);
     }
