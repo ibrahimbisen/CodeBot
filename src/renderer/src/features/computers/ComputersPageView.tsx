@@ -131,6 +131,11 @@ function statLabel(kind: StatKind): AppTextKey {
 
 const LOADING_STATS: readonly StatKind[] = ["cpu", "gpu", "memory", "disk"];
 
+/** CPU and GPUs in the left column, memory and drives in the right one. */
+function statSide(kind: StatKind): "compute" | "storage" {
+  return kind === "cpu" || kind === "gpu" ? "compute" : "storage";
+}
+
 export function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element {
   const { t, format } = useText();
   const [expanded, setExpanded] = createSignal(false);
@@ -149,7 +154,7 @@ export function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.E
                     return current === null ? t("files.machine.unknown") : format.percent(current / 100);
                   };
                   return (
-                    <div class="computers-page-stat">
+                    <div class="computers-page-stat" data-side={statSide(line.kind)}>
                       <span class="computers-page-stat-label">
                         <StatIcon kind={line.kind} />
                         {t(statLabel(line.kind))}
@@ -198,7 +203,7 @@ export function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.E
         >
           <For each={LOADING_STATS}>
             {(kind) => (
-              <div class="computers-page-stat" aria-hidden="true">
+              <div class="computers-page-stat" data-side={statSide(kind)} aria-hidden="true">
                 <span class="computers-page-stat-label">
                   <StatIcon kind={kind} />
                   {t(statLabel(kind))}
