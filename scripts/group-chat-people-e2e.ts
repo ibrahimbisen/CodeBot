@@ -572,7 +572,7 @@ async function main(): Promise<void> {
       checks.add(
         "60 messages of two people at the same time are all taken",
         sent.every((entry) => entry.status === "fulfilled"),
-        sent.filter((entry) => entry.status === "rejected").length,
+        sent.flatMap((entry) => (entry.status === "rejected" ? [String(entry.reason).slice(0, 160)] : [])).slice(0, 3),
       );
       const marks = (page: ChannelPage) => texts(page).filter((value) => /^(?:ada|ann)-\d+$/u.test(value));
       const hostPage = await until(
@@ -921,17 +921,21 @@ async function main(): Promise<void> {
         30_000,
       ).catch(() => undefined);
       await sleep(1_000);
+      const stopLabels = await until(
+        "the Stop button of the guest",
+        () =>
+          guest.call<string>(
+            `async () => [...document.querySelectorAll("button[aria-label]")].map((e) => e.getAttribute("aria-label")).join(" | ")`,
+          ),
+        (value) => /\bStop\b/u.test(value),
+        15_000,
+      ).catch(() => "");
+      checks.add("the guest has a Stop button for the own question", stopLabels !== "", stopLabels.slice(0, 300));
       const stopByGuest = await guest.failure(
         `async (at) => { const page = await window.codebot.agent.readChannel({ channelId: "trip" }, at); const state = (page.agentStates ?? []).find((entry) => entry.name === "Helper"); const task = page.tasks.find((entry) => ["queued", "running", "waiting"].includes(entry.state)); const taskId = state?.taskId ?? task?.id; if (!taskId) throw new Error("the guest sees no task to stop"); return window.codebot.agent.channelCommand({ type: "stop", operationId: crypto.randomUUID(), channelId: "trip", taskId, recipientAgentId: null }, at); }`,
         at,
       );
       checks.add("the guest who asked can stop the agent", stopByGuest === "", stopByGuest.slice(0, 200));
-      const stopScreen = await guest.body();
-      checks.add(
-        "the guest has a Stop button for the own question",
-        /\bStop\b/u.test(stopScreen),
-        stopScreen.slice(-400),
-      );
       if (stopByGuest !== "")
         await host.call(
           `async () => { const page = await window.codebot.agent.readChannel({ channelId: "trip" }, "local"); const task = page.tasks.find((entry) => ["queued", "running", "waiting"].includes(entry.state)); return task ? window.codebot.agent.channelCommand({ type: "stop", operationId: crypto.randomUUID(), channelId: "trip", taskId: task.id, recipientAgentId: null }, "local") : null; }`,
