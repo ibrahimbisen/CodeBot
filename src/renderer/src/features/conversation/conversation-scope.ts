@@ -2137,7 +2137,12 @@ export function createConversationViewScope(props: ConversationProps) {
 
   function scrollToUnreadDivider(element: HTMLDivElement): void {
     const divider = unreadMessagesDivider;
-    if (!divider?.isConnected) return;
+    if (!divider?.isConnected) {
+      const boundaryId = unreadOpening.boundaryId;
+      const boundaryIndex = boundaryId ? untrack(timelineIndexById).get(boundaryId) : undefined;
+      if (unreadOpening.holding && boundaryIndex !== undefined) messageVirtualizer.scrollToIndex(boundaryIndex);
+      return;
+    }
     const readRow = divider.closest(".virtual-chat-row")?.previousElementSibling;
     const viewTop = element.getBoundingClientRect().top - element.scrollTop;
     const dividerTop = divider.getBoundingClientRect().top - viewTop;
@@ -2632,9 +2637,21 @@ export function createConversationViewScope(props: ConversationProps) {
     updateVirtualScrollMargin();
     scrollResizeObserver?.observe(element);
   };
+  let unreadDividerFrame: number | undefined;
   const setUnreadMessagesDividerElement = (element: HTMLDivElement) => {
     unreadMessagesDivider = element;
+    if (!unreadOpening.holding || unreadDividerFrame !== undefined) return;
+    unreadDividerFrame = requestAnimationFrame(() => {
+      unreadDividerFrame = undefined;
+      if (!unreadOpening.holding || !scrollElement) return;
+      scrollToUnreadDivider(scrollElement);
+      updateScrollFade(scrollElement);
+      updateUnreadDividerVisibility();
+    });
   };
+  onCleanup(() => {
+    if (unreadDividerFrame !== undefined) cancelAnimationFrame(unreadDividerFrame);
+  });
   let animatedUnreadBoundary: string | undefined;
   const unreadDividerArrives = (): boolean => {
     const boundary = untrack(
