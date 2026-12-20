@@ -255,7 +255,7 @@ async function main(): Promise<void> {
     return "";
   });
 
-  for (const seconds of [20, 60]) {
+  const sleepAndReturn = async (seconds: number, networkChanged: boolean) => {
     await online();
     const before = (await states()).length;
     await page.evaluate(() => window.phone.setActive(false));
@@ -268,15 +268,27 @@ async function main(): Promise<void> {
     }
     const returned = Date.now();
     await page.evaluate(() => window.phone.setActive(true));
+    if (networkChanged) {
+      await until(
+        "the path is back",
+        () => ask("GET", "/v1/channels"),
+        (answer) => answer.status === 200,
+      );
+      await page.evaluate(() => window.phone.networkMoved());
+    }
     await online();
     const ms = Date.now() - returned;
-    const seen = (await states()).slice(before);
+    await sleep(networkChanged ? 16_000 : 0);
+    const lost = (await states()).slice(before).filter((state) => !state.startsWith("online"));
     checks.add(
-      `the phone is back quickly after ${seconds} s asleep`,
-      ms < 5_000,
-      `${ms} ms; ${seen.join(", ") || "no drop"}`,
+      `the phone keeps its connection after ${seconds} s asleep${networkChanged ? " and a network change" : ""}`,
+      ms < 5_000 && lost.length === 0,
+      `${ms} ms; ${lost.join(", ") || "no drop"}`,
     );
-  }
+  };
+  await sleepAndReturn(20, false);
+  await sleepAndReturn(60, false);
+  await sleepAndReturn(60, true);
 
   await online();
   const operationId = crypto.randomUUID();
