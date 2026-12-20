@@ -1642,6 +1642,7 @@ dependencies = [
  "codebot-host",
  "codebot-host-admin",
  "codebot-local-server",
+ "codebot-lock-screen",
  "codebot-messaging",
  "codebot-migrate",
  "codebot-os",

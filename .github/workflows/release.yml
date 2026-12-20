@@ -786,6 +786,9 @@ jobs:
           bun x vite build --config crates/tauri-shell/web/vite.config.ts
           if [ "${CODEBOT_VELM_RELEASE:-1}" != "0" ]; then test -f crates/tauri-shell/web/dist/velm/boards.html && test -f crates/tauri-shell/web/dist/velm/vellum_web_bg.wasm; fi
 
+      - name: Build the lock screen service
+        run: bash scripts/stage-lock-screen-service.sh
+
       - name: Build the installer
         working-directory: crates/tauri-shell
         env:
@@ -798,6 +801,7 @@ jobs:
           configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$RUNNER_TEMP/updater-key.json")
           if [ "${VELM_RELEASE:-1}" != "0" ]; then configs+=(--config tauri.velm.conf.json); fi
           if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
+          configs+=(--config tauri.lock-screen.windows.conf.json)
           # --features updater: without it the in-app updater is compiled out ("Updates unavailable").
           node ../../tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js build "${configs[@]}" --features updater --bundles nsis
 

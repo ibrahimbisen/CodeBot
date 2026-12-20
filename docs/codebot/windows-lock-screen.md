@@ -54,6 +54,15 @@ first unknown kind, wrong length or wrong content.
 
 No message has a path, a program, a command, a file or a setting.
 
+## How it is tested
+
+| Test | Where |
+|---|---|
+| Messages, limits, caller rules, access lists, policy value | `cargo test -p codebot-lock-screen` |
+| Owner only, change of desktop on one connection, Ctrl+Alt+Del, no monitor, stop button | `cargo test -p codebot-host --lib remote_screen` |
+| Install, refuse wrong callers, see and unlock the lock screen, answer an admin prompt, remove | `scripts/windows-lock-screen-e2e.ps1` on the GitHub Windows runner |
+| App installer and uninstaller with the part | `scripts/windows-lock-screen-uninstall-e2e.ps1` on the runner |
+
 ## Who may connect
 
 The service accepts a connection only when all of these are true:
@@ -83,7 +92,7 @@ The service listens only while it runs. The user may start it, but may not stop 
 - Sign: on the normal desktop the tray sign stays as it is. The secure desktop shows "CodeBot: remote control is on.
   Click here to stop." A click ends all remote sessions.
 - A change between the normal and the secure desktop keeps the connection. The viewer gets H.264 on the normal
-  desktop and JPEG pictures (at most 10 each second) on the secure one.
+  desktop and JPEG pictures (at most 12 each second) on the secure one.
 
 ## Threats
 

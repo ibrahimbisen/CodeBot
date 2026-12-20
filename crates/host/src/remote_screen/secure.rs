@@ -1,0 +1,151 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::{FrameOut, RemoteScreenGateway, ScreenPort};
+use crate::texts::{text, text_with};
+
+const POLL: Duration = Duration::from_millis(150);
+const DISPLAY_AGE: Duration = Duration::from_secs(1);
+const FIRST_PICTURE_PATIENCE: Duration = Duration::from_secs(10);
+const RETRY_PAUSE: Duration = Duration::from_secs(3);
+
+pub(super) struct Player<'a> {
+    pub port: &'a Arc<dyn ScreenPort>,
+    pub owner: bool,
+    pub display: Option<String>,
+}
+
+impl Player<'_> {
+    pub async fn play(&self, input: Value) -> Result<(), String> {
+        let refused = || Err("Only the owner can control the lock screen.".to_string());
+        if input.get("action").and_then(Value::as_str) == Some("secureAttention") {
+            return if self.owner { self.port.secure_attention().await } else { refused() };
+        }
+        if self.port.secure_screen() {
+            return if self.owner { self.port.secure_input(input).await } else { refused() };
+        }
+        match &self.display {
+            Some(display) => self.port.input(display.clone(), input).await,
+            None => Err("This computer has no display.".to_string()),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LockedNotice(Option<String>);
+
+impl LockedNotice {
+    fn tell(&mut self, port: &Arc<dyn ScreenPort>, out: &FrameOut, failure: Option<&str>) {
+        let detail = match failure {
+            Some(reason) => Some(reason.to_string()),
+            None => port.locked_message_for(out.owner),
+        };
+        let message = detail.clone().unwrap_or_else(|| text_with("status.remote.screenLocked", &[("name", port.names().0.as_str().into())]));
+        if self.0.as_ref() == Some(&message) {
+            return;
+        }
+        let mut told = json!({ "type": "locked", "locked": true, "message": message });
+        if let Some(detail) = detail {
+            told["detail"] = detail.into();
+        }
+        out.sender.send_text(told.to_string());
+        self.0 = Some(message);
+    }
+
+    pub fn clear(&mut self, out: &FrameOut) {
+        if self.0.take().is_some() {
+            out.sender.send_text(json!({ "type": "locked", "locked": false }).to_string());
+        }
+    }
+}
+
+enum SecureEnd {
+    Closed,
+    Changed,
+    Failed(String),
+}
+
+pub(super) async fn locked_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<dyn ScreenPort>, out: &mut FrameOut, notice: &mut LockedNotice) -> bool {
+    while port.screen_locked() {
+        if !out.sender.is_open() {
+            return false;
+        }
+        if !(out.owner && port.secure_screen()) {
+            notice.tell(port, out, None);
+            tokio::time::sleep(POLL).await;
+            continue;
+        }
+        match secure_loop(gateway, port, out, notice).await {
+            SecureEnd::Closed => return false,
+            SecureEnd::Changed => tokio::time::sleep(POLL).await,
+            SecureEnd::Failed(reason) => {
+                if port.screen_locked() {
+                    notice.tell(port, out, Some(&reason));
+                }
+                let until = tokio::time::Instant::now() + RETRY_PAUSE;
+                while port.screen_locked() && out.sender.is_open() && tokio::time::Instant::now() < until {
+                    tokio::time::sleep(POLL).await;
+                }
+            }
+        }
+    }
+    out.sender.is_open()
+}
+
+async fn secure_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<dyn ScreenPort>, out: &mut FrameOut, notice: &mut LockedNotice) -> SecureEnd {
+    let display = gateway.display_id().await;
+    let (sink, mut frames) = tokio::sync::watch::channel(None);
+    let guard = match port.secure_frames(display.clone(), sink).await {
+        Ok(guard) => guard,
+        Err(reason) => return SecureEnd::Failed(reason),
+    };
+    out.pointer.send_replace(false);
+    out.sender.send_text(json!({ "type": "stream", "codec": "jpeg" }).to_string());
+    let deadline = tokio::time::Instant::now() + FIRST_PICTURE_PATIENCE;
+    let mut display_read = tokio::time::Instant::now();
+    let mut got = false;
+    let mut check = tokio::time::interval(POLL);
+    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let end = loop {
+        tokio::select! {
+            changed = frames.changed() => {
+                if changed.is_err() {
+                    break SecureEnd::Changed;
+                }
+                let frame = frames.borrow_and_update().clone();
+                if let Some(frame) = frame {
+                    got = true;
+                    notice.clear(out);
+                    if !out.send(&frame).await {
+                        break SecureEnd::Closed;
+                    }
+                }
+            }
+            _ = check.tick() => {
+                if !out.sender.is_open() {
+                    break SecureEnd::Closed;
+                }
+                if !port.screen_locked() || !port.secure_screen() {
+                    break SecureEnd::Changed;
+                }
+                if !got && tokio::time::Instant::now() >= deadline {
+                    break SecureEnd::Failed(text("status.remote.windowsLockScreenNoPicture"));
+                }
+                if display_read.elapsed() >= DISPLAY_AGE {
+                    display_read = tokio::time::Instant::now();
+                    if gateway.display_id().await != display {
+                        break SecureEnd::Changed;
+                    }
+                }
+            }
+        }
+    };
+    drop(guard);
+    end
+}
+
+#[cfg(test)]
+#[path = "secure_tests.rs"]
+mod tests;

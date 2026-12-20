@@ -199,8 +199,11 @@ service.
 - With two graphics cards, connect the monitor (or the dummy plug) to the card that must show and encode the
   program. Windows draws a program on the card that drives its monitor fastest.
 - Windows does not let a normal program see or control UAC prompts, the lock screen or the sign-in screen. The
-  viewer shows a message until a person at the PC answers the prompt. Windows with administrator rights do not
-  take the input.
+  owner of the PC can turn on a separate part for this: Server Settings > Remote desktop > "Allow access when this
+  computer is locked", at the PC itself, with an administrator. Only the owner can then see and control these screens
+  and send Ctrl+Alt+Del. Without it, the viewer shows a message until a person at the PC answers the prompt. See
+  [windows-lock-screen.md](windows-lock-screen.md). Windows with administrator rights on the normal desktop do not
+  take the mouse and the keyboard.
 - The wheel sends small turns. Set `CODEBOT_REMOTE_WHEEL=steps` when a program needs whole wheel steps.
 - The left Command key of a Mac is Control on the PC. The right Command key is the Windows key.
 

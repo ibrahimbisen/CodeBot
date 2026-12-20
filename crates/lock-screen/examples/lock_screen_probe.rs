@@ -139,8 +139,10 @@ mod probe {
             watch.click(0.5, 0.01);
             let after = watch.look("sign-clicked", Duration::from_secs(2));
             good &= after.contains(&"stop");
-            watch.key(" ", "Space");
-            watch.look("password-field", Duration::from_secs(4));
+            watch.link.secure_attention()?;
+            std::thread::sleep(Duration::from_secs(1));
+            watch.link.watch(1, 1_600)?;
+            watch.look("password-field", Duration::from_secs(5));
             let password = std::env::var("PROBE_PASSWORD").unwrap_or_default();
             watch.link.input(&json!({ "type": "text", "text": password }))?;
             watch.look("password-typed", Duration::from_secs(2));
@@ -152,16 +154,29 @@ mod probe {
         Ok(good)
     }
 
-    fn admin_prompt(folder: &Path) -> Result<bool, Failure> {
+    fn admin_prompt(answer: &str, folder: &Path) -> Result<bool, Failure> {
         if !until("an admin prompt is on the secure desktop", 30, || desktop_state() == Desktop::Secure) {
             return Ok(false);
         }
         let mut watch = Watch::start(folder)?;
-        let seen = watch.look("admin-prompt", Duration::from_secs(4)).contains(&"picture");
-        watch.key("Escape", "Escape");
-        let closed = until("escape closes the admin prompt", 15, || desktop_state() == Desktop::Normal);
+        let seen = watch.look(&format!("admin-prompt-{answer}"), Duration::from_secs(4)).contains(&"picture");
+        if answer == "yes" {
+            for (action, key, code, modifiers) in [("down", "Alt", "AltLeft", 1), ("down", "y", "KeyY", 1)] {
+                watch.link.input(&json!({ "type": "key", "action": action, "key": key, "code": code, "modifiers": modifiers }))?;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        } else {
+            watch.key("Escape", "Escape");
+        }
+        let closed = until("the answer closes the admin prompt", 15, || desktop_state() == Desktop::Normal);
+        let gone = watch.look("after-prompt", Duration::from_secs(2)).contains(&"gone");
         watch.link.close();
-        Ok(seen && closed)
+        let held = || (8..=254).filter(|code| codebot_screen_windows::key_held(*code)).count();
+        report(&format!("keys that stay down after the prompt: {}", held()));
+        codebot_screen_windows::lift_held_keys();
+        std::thread::sleep(Duration::from_millis(100));
+        report(&format!("keys that stay down after the release: {}", held()));
+        Ok(seen && closed && gone && held() == 0)
     }
 
     fn broken_messages() -> bool {
@@ -214,14 +229,10 @@ mod probe {
                 report(&format!("session: {done:?}"));
                 done == Ok(true)
             }
-            ["prompt", folder] => {
-                let done = admin_prompt(Path::new(folder));
+            ["prompt", answer, folder] => {
+                let done = admin_prompt(answer, Path::new(folder));
                 report(&format!("prompt: {done:?}"));
                 done == Ok(true)
-            }
-            ["hold"] => {
-                std::thread::sleep(Duration::from_secs(20));
-                true
             }
             _ => false,
         };

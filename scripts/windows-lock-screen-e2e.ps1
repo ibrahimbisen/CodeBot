@@ -40,8 +40,8 @@ $record = Get-Content (Join-Path $installed 'allowed.json') -Raw
 Write-Host $record
 Write-Host "Access list of the service: $((sc.exe sdshow $serviceName) -join '')"
 $mine = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$change = '(A;;CCLCRPRC;;;' + $mine + ')'
-Check 'the user may only start and read the service' (((sc.exe sdshow $serviceName) -join '').Contains($change))
+$entry = if ($mine.EndsWith('-500')) { 'LA' } else { $mine }
+Check 'the user may only start and read the service' (((sc.exe sdshow $serviceName) -join '').Contains("(A;;CCLCRPRC;;;$entry)"))
 Check 'the record names the user' ($record.Contains($mine))
 $writers = (Get-Acl $installed).Access | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.FileSystemRights -match 'Write|Modify|FullControl' } | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique
 Write-Host "May write in the folder: $($writers -join ', ')"
@@ -89,9 +89,22 @@ Probe 'lock screen, unlock, Ctrl+Alt+Del and the sign' $app @('session', $Output
 $env:PROBE_PASSWORD = ''
 
 if ($system.EnableLUA -eq 1) {
-  $asking = Start-Process powershell.exe -ArgumentList '-NoProfile', '-Command', 'Start-Process cmd.exe -Verb RunAs' -Credential $other -WorkingDirectory $public -PassThru
-  Probe 'an admin prompt' $app @('prompt', $Output)
-  if (-not $asking.HasExited) { $asking.Kill() }
+  New-LocalUser -Name 'lockadmin' -Password $secret | Out-Null
+  Add-LocalGroupMember -Group 'Administrators' -Member 'lockadmin'
+  $asker = [pscredential]::new('lockadmin', $secret)
+  $promptBefore = $system.ConsentPromptBehaviorAdmin
+  Set-ItemProperty $policyKey -Name ConsentPromptBehaviorAdmin -Value 2
+  $proof = Join-Path $public 'approved.txt'
+  foreach ($answer in 'no', 'yes') {
+    Remove-Item $proof -ErrorAction SilentlyContinue
+    $asking = Start-Process powershell.exe -ArgumentList '-NoProfile', '-Command', "Start-Process cmd.exe -ArgumentList '/c', 'echo done > $proof' -Verb RunAs -WindowStyle Hidden" -Credential $asker -WorkingDirectory $public -PassThru
+    Probe "an admin prompt, answer $answer" $app @('prompt', $answer, $Output)
+    Start-Sleep -Seconds 4
+    Check "the program of the admin prompt $(if ($answer -eq 'yes') { 'ran' } else { 'did not run' })" ((Test-Path $proof) -eq ($answer -eq 'yes'))
+    if (-not $asking.HasExited) { $asking.Kill() }
+  }
+  Set-ItemProperty $policyKey -Name ConsentPromptBehaviorAdmin -Value $promptBefore
+  Remove-LocalUser 'lockadmin'
 } else {
   Write-Host 'SKIP an admin prompt: this computer has no UAC'
 }

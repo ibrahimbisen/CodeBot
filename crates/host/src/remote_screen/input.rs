@@ -260,10 +260,10 @@ impl PointerTeller {
 pub(super) async fn pointer_loop(
     gateway: Arc<RemoteScreenGateway>,
     port: Arc<dyn ScreenPort>,
+    abilities: InputAbilities,
     sender: SocketSender,
     mut in_viewer: tokio::sync::watch::Receiver<bool>,
 ) {
-    let abilities = port.input_abilities();
     let mut drawn = *in_viewer.borrow_and_update();
     sender.send_text(abilities_message(&gateway.platform, &abilities, drawn).to_string());
     let mut tick = tokio::time::interval(POINTER_POLL);

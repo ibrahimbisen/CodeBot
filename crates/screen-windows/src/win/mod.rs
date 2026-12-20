@@ -16,7 +16,7 @@ pub use clipboard::{clipboard_count, clipboard_text, set_clipboard_text};
 pub use cursor::{CursorNow, cursor_now};
 pub use displays::{Adapter, Monitor, adapters, desk, monitors};
 pub use encoder::{EncoderKind, hardware_encoders, software_encoder_present};
-pub use input::{Input, lift_held_keys};
+pub use input::{Input, key_held, lift_held_keys};
 pub use second::second_capture_used;
 pub use session::{Desktop, computer_name, desktop_state, input_desktop_name, make_dpi_aware, remote_session, user_name};
 pub use stream::{EncodedFrame, JpegFrame, StreamHandle, VideoOptions, capture_jpeg, pointer_shape, start_jpeg, start_video};

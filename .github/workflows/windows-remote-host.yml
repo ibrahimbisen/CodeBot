@@ -302,15 +302,23 @@ jobs:
       - name: Build the page of the shell
         run: bun x vite build --config crates/tauri-shell/web/vite.config.ts
 
+      - name: Build the lock screen service
+        run: bash scripts/stage-lock-screen-service.sh
+
       - name: Build the installer
         working-directory: crates/tauri-shell
         run: |
           configs=(--config tauri.release.conf.json --config tauri.velm.conf.json)
           if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
+          configs+=(--config tauri.lock-screen.windows.conf.json)
           node ../../tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js build "${configs[@]}" --bundles nsis
 
       - name: Check that the app opens no terminal window
         run: bash scripts/release/check-windows-subsystem.sh target/release/codebot-tauri-shell.exe
+
+      - name: Install the app, turn the lock screen part on and uninstall
+        shell: pwsh
+        run: ./scripts/windows-lock-screen-uninstall-e2e.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
 
       - name: Keep the installer
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

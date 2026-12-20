@@ -166,6 +166,15 @@ pub fn install_team_screen(context: &Context, port: Arc<dyn codebot_host::remote
     });
 }
 
+pub fn install_locked_access(context: &Context, access: Arc<dyn codebot_host::ports::LockedScreenAccess>) {
+    let app = app_host(context);
+    app.team_api().install_routes(|routes| {
+        if let Some(screen) = routes.remote_screen() {
+            screen.install_locked_access(access);
+        }
+    });
+}
+
 fn register(registry: &mut Registry, context: &Context) {
     let app = app_host(context);
     for channel in GROUP.requests {

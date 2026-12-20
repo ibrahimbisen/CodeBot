@@ -12,6 +12,10 @@ use screen::{Desktop, Input, Monitor, StreamHandle};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
+mod lock_screen;
+use codebot_lock_screen::State;
+use lock_screen::{Access, SecureScreen, Setup};
+
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
 const MONITOR_AGE: Duration = Duration::from_secs(2);
 const PROBE_PAUSE: Duration = Duration::from_secs(30);
@@ -41,8 +45,12 @@ pub fn start(app: &AppHandle) {
             }
             std::thread::sleep(PROBE_PAUSE);
         }
-        let port = Arc::new(WindowsScreen { app, input: Arc::new(Input::new()), monitors: Mutex::default(), shape: Mutex::default() });
+        let setup = Arc::new(Setup::default());
+        tracing::info!("remote screen: the lock screen part is {:?}", setup.refresh());
+        let secure = Arc::new(SecureScreen::new(app.clone()));
+        let port = Arc::new(WindowsScreen { app, setup: Arc::clone(&setup), secure, input: Arc::new(Input::new()), monitors: Mutex::default(), shape: Mutex::default() });
         if let Some(context) = core.context() {
+            codebot_core::channels::host::install_locked_access(context, Arc::new(Access(setup)));
             codebot_core::channels::host::install_team_screen(context, port);
         }
     });
@@ -92,6 +100,8 @@ fn software_only() -> bool {
 
 struct WindowsScreen {
     app: AppHandle,
+    setup: Arc<Setup>,
+    secure: Arc<SecureScreen>,
     input: Arc<Input>,
     monitors: Mutex<Option<(Instant, Arc<Vec<Monitor>>)>>,
     shape: Mutex<Option<(ShapeKey, Arc<PointerShape>)>>,
@@ -209,16 +219,39 @@ impl ScreenPort for WindowsScreen {
         screen::desktop_state() != Desktop::Normal || self.monitors_now().is_empty()
     }
 
-    fn locked_message(&self) -> Option<String> {
+    fn locked_message_for(&self, owner: bool) -> Option<String> {
         let name = screen::computer_name();
         let key = match screen::desktop_state() {
-            Desktop::Locked => return None,
-            Desktop::Secure => "status.remote.windowsSecureScreen",
-            Desktop::Disconnected => "status.remote.windowsSessionDisconnected",
             Desktop::Normal if self.monitors_now().is_empty() => "status.remote.windowsNoMonitor",
             Desktop::Normal => return None,
+            Desktop::Disconnected => "status.remote.windowsSessionDisconnected",
+            Desktop::Locked | Desktop::Secure => match self.setup.now() {
+                State::Unsupported => return None,
+                _ if !owner => "status.remote.windowsLockScreenOwnerOnly",
+                State::Update => "status.remote.windowsLockScreenUpdate",
+                State::Off | State::On => "status.remote.windowsLockScreenOff",
+            },
         };
         Some(text_with(key, &[("name", name.as_str().into())]))
+    }
+
+    fn secure_screen(&self) -> bool {
+        self.setup.now() == State::On && screen::desktop_state() != Desktop::Normal
+    }
+
+    fn secure_frames(&self, display_id: Option<String>, sink: FrameSink) -> BoxFuture<'_, Result<StreamGuard, String>> {
+        let secure = Arc::clone(&self.secure);
+        Box::pin(async move { tauri::async_runtime::spawn_blocking(move || secure.frames(display_id.as_deref(), sink)).await.map_err(|error| error.to_string())? })
+    }
+
+    fn secure_input(&self, input: Value) -> BoxFuture<'_, Result<(), String>> {
+        let secure = Arc::clone(&self.secure);
+        Box::pin(async move { tauri::async_runtime::spawn_blocking(move || secure.input(&input)).await.map_err(|error| error.to_string())? })
+    }
+
+    fn secure_attention(&self) -> BoxFuture<'_, Result<(), String>> {
+        let secure = Arc::clone(&self.secure);
+        Box::pin(async move { tauri::async_runtime::spawn_blocking(move || secure.attention()).await.map_err(|error| error.to_string())? })
     }
 
     fn capture(&self, display_id: String, max_width: u32) -> BoxFuture<'_, Result<CapturedFrame, String>> {
@@ -286,10 +319,11 @@ impl ScreenPort for WindowsScreen {
 
     fn release_input(&self) {
         self.input.release_all();
+        self.secure.release();
     }
 
     fn input_abilities(&self) -> InputAbilities {
-        InputAbilities { pointer: true, move_by: true, extra_buttons: true, wheel_steps: true, pinch: false, secure_attention: false }
+        InputAbilities { pointer: true, move_by: true, extra_buttons: true, wheel_steps: true, pinch: false, secure_attention: self.setup.now() == State::On }
     }
 
     fn pointer(&self, display_id: String) -> BoxFuture<'_, Option<PointerState>> {

@@ -15,7 +15,7 @@ use crate::error::HostError;
 use crate::events::EventsApp;
 use crate::guest_chats::{GuestChats, GuestChatsConfig};
 use crate::api_server::LoopbackTeamApi;
-use crate::ports::{NoBrowser, NoMemberStores, NoRuntimeLockedAccess, app_platform};
+use crate::ports::{AppLockedAccess, NoBrowser, NoMemberStores, app_platform};
 use crate::service::{HostConfig, HostOptions, HostPorts, HostService, StatusListener, central_user};
 
 /// A host error as the shared services give it: the text and the reference the renderer reads.
@@ -92,8 +92,7 @@ impl HostApp {
         options: HostAppOptions,
     ) -> Arc<Self> {
         let platform = app_platform();
-        let locked: Arc<dyn crate::ports::LockedScreenAccess> =
-            Arc::new(NoRuntimeLockedAccess { platform: platform.to_string() });
+        let locked: Arc<dyn crate::ports::LockedScreenAccess> = Arc::new(AppLockedAccess::new(platform));
         // The remote screen serves when the app gives it the screen and the input (`install_team_screen`).
         let remote_screen = crate::remote_screen::RemoteScreenGateway::new(platform, Some(Arc::clone(&locked)));
         let screen: Arc<dyn crate::ports::RemoteScreen> = Arc::clone(&remote_screen) as Arc<dyn crate::ports::RemoteScreen>;
