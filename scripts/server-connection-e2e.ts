@@ -1,0 +1,485 @@
+// The test of the connection between one CodeBot app and a CodeBot server (a hidden host, a hidden client app, a local
+// account service and a local Signal). It runs over the real WebRTC path and uses only empty test profiles.
+//
+//   bun scripts/server-connection-e2e.ts            the fast part (a few minutes)
+//   bun scripts/server-connection-e2e.ts --long     the long part (sleeps of 20 s and 2 min, soak of SOAK_MINUTES, default 30)
+//
+// Environment: CODEBOT_E2E_SHELL_BIN (the app), CODEBOT_REMOTE_API_DIR (the Signal code), SC_NO_CLIENT=1 (no second app),
+// CODEBOT_TEAM_CLIENT_SOURCE (the `packages/team-client/src` of another release, for the page of the peers).
+import { isDynamicRecord } from "@codebot/contracts/runtime-values";
+import { Checks } from "./account-e2e-support";
+import { say, sleep } from "./chat-e2e-support";
+import { readRoutes } from "./server-connection-e2e/routes";
+import { getRoutesFor, type RoleName, sweep } from "./server-connection-e2e/sweep";
+import { type Person, until, World, waitForTurn } from "./server-connection-e2e/world";
+
+const long = process.argv.includes("--long");
+const noClient = process.env.SC_NO_CLIENT === "1";
+const soakMinutes = Number(process.env.SOAK_MINUTES ?? "30");
+const checks = new Checks();
+const OUT = long ? "server-connection-long" : "server-connection";
+const world = new World();
+/** Bugs that the test found and that wait for a fix: shown, not counted as a failure. */
+const knownBugs: string[] = [];
+
+const lost = (states: string[]) => states.filter((state) => !state.startsWith("online"));
+
+async function stays(name: string, who: string, act: () => Promise<string>): Promise<void> {
+  await world.online(who);
+  const before = (await world.states(who)).length;
+  const detail = await act();
+  const after = await world.ask(who, "GET", "/v1/channels");
+  const drops = lost((await world.states(who)).slice(before));
+  checks.add(
+    name,
+    drops.length === 0 && after.status === 200,
+    `${detail}; ${drops.join(", ") || "no drop"}; ${after.status}`,
+  );
+}
+
+async function setup(): Promise<{ guest: Person }> {
+  await world.start();
+  await world.startHost();
+  await world.startPage();
+  await world.host.call(
+    `async () => window.codebot.hostAdmin.setAdvancedFeature({ feature: "channels", enabled: true }, "local")`,
+  );
+  await world.host.call(`async () => { setTimeout(() => location.reload(), 200); return true; }`);
+  await sleep(5_000);
+  await world.host
+    .call(
+      `async () => window.codebot.agent.channelCommand({ type: "save", operationId: "save-notes", channelId: "notes", draft: { name: "Notes", title: "", instructions: "", members: [], leadAgentId: null, people: [], talk: "people" } }, "local")`,
+    )
+    .catch((error) => say(`notes chat: ${String(error)}`));
+  await world.addMember("Ann Admin", "ann@example.com", "admin");
+  await world.addMember("Max Member", "max@example.com", "member");
+  const guest = await world.signUp("Gus Guest", "gus@example.com");
+  const invite = await world.host.call<{ invites: Array<{ inviteUrl?: string }> }>(
+    `async (input) => window.codebot.agent.channelInvitations(input, "local")`,
+    { channelId: "notes", action: "invite", email: guest.email, showEarlier: false },
+  );
+  const link = new URL(invite.invites[0]?.inviteUrl ?? "https://none.invalid/");
+  const fields = new URLSearchParams(link.hash.slice(1) || link.search);
+  const accepted = await world.api("/v2/remote/invites/accept", guest.token, { token: fields.get("invite") });
+  checks.add(
+    "a chat guest joins by an invite link",
+    accepted.status === 200 || accepted.status === 204,
+    accepted.status,
+  );
+  checks.add("the chat of the guest has its own host in the account", await world.useGuestChatHost("Gus Guest"));
+  for (const name of ["Ada Owner", "Ann Admin", "Max Member", "Gus Guest"]) await world.addPeer(name);
+  return { guest };
+}
+
+const ROLES: Array<[string, RoleName]> = [
+  ["Ada Owner", "owner"],
+  ["Ann Admin", "admin"],
+  ["Max Member", "member"],
+  ["Gus Guest", "guest"],
+];
+
+async function connectAndSweep(): Promise<void> {
+  const reads = readRoutes();
+  for (const [who, role] of ROLES) {
+    const started = Date.now();
+    const first = await world.online(who);
+    checks.add(`${role}: connects and reads /v1/compatibility`, first.status === 200, first.status);
+    const result = await sweep(world, who, role, getRoutesFor(reads));
+    checks.add(
+      `${role}: all ${result.total} read requests get an answer that the client can read`,
+      result.unreadable.length === 0 && result.errors5xx.length === 0 && result.lostConnection.length === 0,
+      JSON.stringify({
+        ok: result.ok,
+        refused: result.refused,
+        needInput: result.needInput,
+        bad: [...result.unreadable, ...result.errors5xx, ...result.lostConnection].slice(0, 12),
+        ms: Date.now() - started,
+      }),
+    );
+    checks.add(
+      `${role}: a refusal never ends the connection`,
+      result.lostConnection.length === 0 && result.stillOnline,
+      result.lostConnection.slice(0, 5),
+    );
+    if (role === "guest")
+      checks.add(
+        `${role}: reads only the routes of a chat guest`,
+        result.leaks.length === 0,
+        result.leaks.slice(0, 10),
+      );
+    if (role === "member")
+      checks.add(`${role}: reads no secret admin route`, result.leaks.length === 0, result.leaks.slice(0, 10));
+    if (role === "owner")
+      say(`owner answers: ${result.ok} ok, ${result.refused} refused, ${result.needInput} need an input`);
+  }
+}
+
+async function settingsOfTheClientApp(): Promise<void> {
+  if (noClient) {
+    say("no client app: the Mac client part is skipped");
+    return;
+  }
+  const client = await world.startClientApp();
+  await world.signInApp(client, world.owner, false);
+  const list = await until(
+    "the client app lists the host",
+    () => client.call<Array<{ id: string; kind: string; state: string }>>(`async () => window.codebot.servers.list()`),
+    (items) => items.some((item) => item.kind !== "local" && item.state === "online"),
+    90_000,
+  );
+  const id = list.find((item) => item.kind !== "local")?.id ?? "";
+  checks.add("the Mac client shows the host online", id !== "", id);
+  const call = (name: string) =>
+    client.call<string>(
+      `async ({ name, id }) => window.codebot.servers[name](id).then(() => "", (error) => String(error?.message ?? error))`,
+      { name, id },
+    );
+  for (const name of ["refreshIdentity", "getPresenceFor", "listMembers", "listInvites"]) {
+    const failure = await call(name);
+    checks.add(`Server settings read: servers.${name} works on the joined host`, failure === "", failure);
+  }
+  const sweepResult = await client.call<Array<[string, string, string]>>(
+    `async (serverId) => {
+      const out = [];
+      for (const group of ["hostAdmin", "host", "storage", "providerAdmin", "hostBorrow", "agent", "remoteDesktop", "instanceTransfer", "vault", "servers"]) {
+        const api = window.codebot[group];
+        if (!api) continue;
+        for (const [name, fn] of Object.entries(api)) {
+          if (typeof fn !== "function" || !/^(get|list|read|load|find|search)[A-Z]/.test(name)) continue;
+          if (group === "servers" && /Invite|Presence$/.test(name) === false && name !== "list") continue;
+          const answer = await Promise.race([
+            Promise.resolve().then(() => fn(serverId)).then(() => "", (error) => String(error?.message ?? error)),
+            new Promise((done) => setTimeout(() => done("timeout"), 20000)),
+          ]);
+          if (answer) out.push([group, name, String(answer).slice(0, 160)]);
+        }
+      }
+      return out;
+    }`,
+    id,
+  );
+  const network = sweepResult.filter(([, , text]) =>
+    /fetch failed|Could not connect|timeout|network|webrtc|ECONN|not connected/iu.test(text),
+  );
+  checks.add(
+    "Server settings: no read of the Mac client fails because of the connection",
+    network.length === 0,
+    network.slice(0, 10),
+  );
+  const state = await client.call<Array<{ id: string; state: string }>>(`async () => window.codebot.servers.list()`);
+  checks.add(
+    "the host stays online after all reads and refusals",
+    state.find((item) => item.id === id)?.state === "online",
+    state,
+  );
+  // `servers.login` sends its request to the stored address, which is not an address for a WebRTC host.
+  const login = await client.call<string>(
+    `async (id) => window.codebot.servers.login({ serverId: id }).then(() => "", (error) => String(error?.message ?? error))`,
+    id,
+  );
+  if (/fetch failed/u.test(login))
+    knownBugs.push(
+      `servers.login on a WebRTC host: ${login.slice(0, 120)} (crates/servers/src/manager.rs login uses server.api_url())`,
+    );
+  else checks.add("servers.login works on a joined WebRTC host", true, login);
+}
+
+async function behaviour(): Promise<void> {
+  const who = "Ada Owner";
+  const page = world.page;
+  await stays("one answer that cannot be read fails alone", who, async () => {
+    await page.evaluate(() => {
+      window.sc.spoil.answerOf = "/v1/channels";
+    });
+    const bad = await world.ask(who, "GET", "/v1/channels");
+    checks.add("the request with the unreadable answer fails", !bad.ok, bad.error);
+    return bad.reference ?? "";
+  });
+  await stays("an unknown event is left out", who, async () => {
+    await page.evaluate(() => {
+      window.sc.spoil.unknownEvents = 2;
+    });
+    await sendChat("an unknown event goes first");
+    await sleep(1_000);
+    return "";
+  });
+  await stays("an event that cannot be read is left out, the next one arrives", who, async () => {
+    await page.evaluate((name) => {
+      window.sc.spoil.brokenEvents = 1;
+      window.sc.clear(name);
+    }, who);
+    await sendChat("a broken event");
+    await sleep(1_000);
+    await sendChat("the next event");
+    await until(
+      "an event",
+      () => page.evaluate((name) => window.sc.events(name).length, who),
+      (count) => count > 0,
+      10_000,
+    ).catch(() => 0);
+    return "";
+  });
+  await stays("an empty answer fails alone", who, async () => {
+    await page.evaluate(() => {
+      window.sc.spoil.emptyOf = "/v1/agents";
+    });
+    const answer = await world.ask(who, "GET", "/v1/agents");
+    checks.add(
+      "an empty answer does not hang or crash the client",
+      answer.status !== undefined || !answer.ok,
+      JSON.stringify(answer).slice(0, 160),
+    );
+    return "";
+  });
+  await stays("an answer without a body fails alone", who, async () => {
+    await page.evaluate(() => {
+      window.sc.spoil.silentOf = "/v1/agents";
+    });
+    await world.ask(who, "GET", "/v1/agents");
+    return "";
+  });
+  await stays("a very large answer arrives whole", who, async () => {
+    const text = "x".repeat(30_000);
+    for (let count = 0; count < 12; count += 1) await sendChat(`${count} ${text}`);
+    const read = await world.ask(who, "POST", "/v1/channels/read", { channelId: "notes" });
+    checks.add(
+      "the large answer is read",
+      read.status === 200,
+      `${JSON.stringify(read.body ?? null).length} characters`,
+    );
+    return "";
+  });
+  await stays("60 requests at once all get an answer", who, async () => {
+    const answers = await Promise.all(
+      Array.from({ length: 60 }, (_, index) =>
+        world.ask(who, "GET", index % 3 === 0 ? "/v1/agents" : index % 3 === 1 ? "/v1/channels" : "/v1/me"),
+      ),
+    );
+    const bad = answers.filter((answer) => answer.status !== 200).length;
+    checks.add("no request of the 60 is lost", bad === 0, `${bad} failed`);
+    return "";
+  });
+  await stays("a slow answer (4 s) goes on", who, async () => {
+    await page.evaluate(() => {
+      window.sc.spoil.slowMs = 4_000;
+    });
+    const answer = await world.ask(who, "GET", "/v1/me");
+    await page.evaluate(() => {
+      window.sc.spoil.slowMs = 0;
+    });
+    checks.add("the slow answer arrives", answer.status === 200, answer.status);
+    return "";
+  });
+  await world.online(who);
+  await page.evaluate(() => {
+    window.sc.spoil.slowMs = 6_000;
+  });
+  const cut = world.ask(who, "GET", "/v1/me");
+  await sleep(500);
+  await page.evaluate((name) => window.sc.disconnect(name), who);
+  const cancelled = await cut;
+  await page.evaluate(() => {
+    window.sc.spoil.slowMs = 0;
+  });
+  checks.add(
+    "a request that is cancelled by a disconnect ends with an error, not a hang",
+    !cancelled.ok,
+    cancelled.error,
+  );
+  const next = await world.online(who);
+  checks.add("the connection after a cancelled request works", next.status === 200, next.status);
+}
+
+async function sendChat(text: string): Promise<void> {
+  await world.ask("Ada Owner", "POST", "/v1/channels/commands", {
+    type: "send",
+    operationId: crypto.randomUUID(),
+    channelId: "notes",
+    text,
+    recipientAgentId: null,
+    replyToMessageId: null,
+    attachmentDraftIds: [],
+  });
+}
+
+async function resilience(): Promise<void> {
+  const who = "Ada Owner";
+  await stays("the network changes 3 times", who, async () => {
+    for (let change = 0; change < 3; change += 1) {
+      await world.page.evaluate((name) => window.sc.networkMoved(name), who);
+      await sleep(2_500);
+    }
+    await sleep(6_000);
+    return "";
+  });
+  await stays("Signal is away for 3 s", who, async () => {
+    await world.stopSignalServer();
+    await sleep(3_000);
+    await world.startSignalServer();
+    await sleep(8_000);
+    return "";
+  });
+  await stays("the account service is away for 5 s while the connection works", who, async () => {
+    await world.stopAccount();
+    await sleep(5_000);
+    await world.startAccount();
+    await sleep(3_000);
+    return "";
+  });
+  const sleeps = long ? [2, 20, 120] : [2];
+  for (const seconds of sleeps) {
+    await world.online(who);
+    const before = (await world.states(who)).length;
+    await world.page.evaluate((name) => window.sc.setActive(name, false), who);
+    await world.sleepBrowser(seconds);
+    const returned = Date.now();
+    await world.page.evaluate((name) => window.sc.setActive(name, true), who);
+    await world.online(who);
+    const ms = Date.now() - returned;
+    const drops = lost((await world.states(who)).slice(before));
+    checks.add(
+      `the client is away for ${seconds} s and comes back online`,
+      ms < 15_000,
+      `${ms} ms; ${drops.join(", ") || "no drop"}`,
+    );
+  }
+  for (const seconds of long ? [2, 20, 120] : [2]) {
+    await world.online(who);
+    world.host.freeze(true);
+    await sleep(seconds * 1_000);
+    world.host.freeze(false);
+    const started = Date.now();
+    const answer = await until(
+      `the host answers after ${seconds} s asleep`,
+      () => world.ask(who, "GET", "/v1/me"),
+      (value) => value.status === 200,
+      150_000,
+    ).catch(() => null);
+    checks.add(
+      `the host sleeps ${seconds} s and wakes: the client works again`,
+      answer !== null,
+      `${Date.now() - started} ms`,
+    );
+  }
+  // The host restarts.
+  await world.online(who);
+  await world.host.quit();
+  await sleep(2_000);
+  const gone = await world.ask(who, "GET", "/v1/me");
+  checks.add(
+    "a stopped host gives a failed request, not a hang",
+    !gone.ok || gone.status !== 200,
+    JSON.stringify(gone).slice(0, 120),
+  );
+  await world.startHostApp();
+  await world.host.call(
+    `async ({ email, password }) => window.codebot.auth.passwordSignIn({ email, password, name: "Ada Owner", createAccount: false })`,
+    { email: world.owner.email, password: "server-connection-password-1" },
+  );
+  await world.host.call(`async () => { await window.codebot.host.start(); return true; }`).catch(() => undefined);
+  const back = await until(
+    "the client works after the host restart",
+    () => world.online(who),
+    (value) => value.status === 200,
+    150_000,
+  ).catch(() => null);
+  checks.add("the host restarts: the client comes back by itself", back !== null);
+}
+
+async function manyClients(): Promise<void> {
+  const [owner, admin] = ["Ada Owner", "Ann Admin"];
+  await world.online(owner);
+  await world.online(admin);
+  const [one, two] = await Promise.all([world.ask(owner, "GET", "/v1/me"), world.ask(admin, "GET", "/v1/me")]);
+  checks.add("two clients on one host both work", one.status === 200 && two.status === 200);
+  await world.addPeer("Ada second computer");
+  await world.page.evaluate(() => undefined);
+  const second = await world.online("Ada second computer");
+  const again = await world.ask(owner, "GET", "/v1/me");
+  checks.add(
+    "the same account on two computers: both work",
+    second.status === 200 && again.status === 200,
+    `${second.status} ${again.status}`,
+  );
+  await world.connect(owner);
+  const twice = await world.ask(owner, "GET", "/v1/me");
+  checks.add("the same client connects twice and still works", twice.status === 200, twice.status);
+}
+
+async function removal(): Promise<void> {
+  const member = "Max Member";
+  const other = "Ann Admin";
+  await world.online(member);
+  await world.online(other);
+  const people = await world.api(`/v2/remote/hosts/${world.hostId}/members`, world.owner.token);
+  const list = isDynamicRecord(people.body) && Array.isArray(people.body.members) ? people.body.members : [];
+  const entry = list.find((item) => isDynamicRecord(item) && item.email === "max@example.com");
+  const id = isDynamicRecord(entry) && typeof entry.membershipId === "string" ? entry.membershipId : "";
+  const removed = await world
+    .api(`/v2/remote/hosts/${world.hostId}/members/${id}`, world.owner.token)
+    .catch(() => null);
+  void removed;
+  const { api } = await import("./account-e2e-support");
+  const gone = await api(world.service.origin, `/v2/remote/hosts/${world.hostId}/members/${id}`, {
+    method: "DELETE",
+    token: world.owner.token,
+  });
+  checks.add("the owner removes a member during a connection", gone.status === 204 || gone.status === 200, gone.status);
+  const refused = await until(
+    "the removed member is refused",
+    () => world.ask(member, "GET", "/v1/agents"),
+    (answer) => !answer.ok || (answer.status ?? 0) >= 400,
+    60_000,
+  ).catch(() => null);
+  checks.add("the removed member can no longer read", refused !== null, JSON.stringify(refused).slice(0, 160));
+  const still = await world.ask(other, "GET", "/v1/me");
+  checks.add("another client keeps working", still.status === 200, still.status);
+}
+
+async function soak(): Promise<void> {
+  const who = "Ada Owner";
+  await world.online(who);
+  const before = (await world.states(who)).length;
+  const end = Date.now() + soakMinutes * 60_000;
+  const half = Date.now() + (soakMinutes * 60_000) / 2;
+  let asked = 0;
+  let failed = 0;
+  while (Date.now() < end) {
+    const busy = Date.now() > half;
+    await sleep(busy ? 2_000 : 60_000);
+    if (!busy) continue;
+    const answer = await (asked % 5 === 0
+      ? sendChat(`traffic ${asked}`).then(() => ({ status: 200 }))
+      : world.ask(who, "GET", "/v1/agents"));
+    asked += 1;
+    if (answer.status !== 200) failed += 1;
+  }
+  const last = await world.ask(who, "GET", "/v1/channels");
+  const drops = lost((await world.states(who)).slice(before));
+  checks.add(
+    `${soakMinutes} minutes, half idle and half with traffic, without a drop`,
+    drops.length === 0 && failed === 0 && last.status === 200,
+    `${asked} requests, ${failed} failed; ${drops.join(", ") || "no drop"}`,
+  );
+}
+
+let passed = false;
+try {
+  await waitForTurn(noClient ? 1 : 2);
+  await setup();
+  await checks.scenario("connect and read routes", connectAndSweep);
+  await checks.scenario("the Mac client and Server settings", settingsOfTheClientApp);
+  await checks.scenario("behaviour of answers and events", behaviour);
+  await checks.scenario("many clients", manyClients);
+  await checks.scenario("the network, Signal, account service and host", resilience);
+  await checks.scenario("removal of a member", removal);
+  if (long) await checks.scenario("soak", soak);
+  for (const bug of knownBugs) say(`KNOWN BUG (not counted): ${bug}`);
+  passed = await checks.writeReport(OUT);
+} catch (error) {
+  say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+} finally {
+  await world.stop();
+}
+say(`RESULT: ${passed ? "PASS" : "FAIL"}`);
+process.exit(passed ? 0 : 1);

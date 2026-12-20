@@ -13,6 +13,7 @@ import type { TeamProtocolV2Json } from "@codebot/contracts/team-protocol/v2";
 import type { RemoteTeamCommandResult } from "@codebot/team-client/remote-peer";
 import { build, type Plugin } from "esbuild";
 import { type Browser, chromium, type Page } from "playwright-core";
+import { generateAccountKeys } from "../../apps/auth-api/src/bun/keys";
 import { REPO } from "../../e2e/harness/paths";
 import { type AccountService, api, freePort, startAccountService, textField } from "../account-e2e-support";
 import { SHELL, say, sleep, startOwner, until } from "../chat-e2e-support";
@@ -30,10 +31,10 @@ export function hiddenCopies(): number {
     .length;
 }
 
-/** At most 2 hidden copies of the app over all agents: wait until there are none, then start our 2. */
-export async function waitForTurn(limitMs = 20 * 60_000): Promise<void> {
+/** At most 2 hidden copies of the app over all agents: wait until there are none, then start ours. */
+export async function waitForTurn(needed: number, limitMs = 60 * 60_000): Promise<void> {
   const end = Date.now() + limitMs;
-  while (hiddenCopies() > 0) {
+  while (hiddenCopies() + needed > 2) {
     if (Date.now() > end) throw new Error("Other hidden copies of the app run and did not stop.");
     say(`waiting: ${hiddenCopies()} hidden copies of the app run`);
     await sleep(15_000);
@@ -88,6 +89,8 @@ export class World {
   hostKey = "";
   owner!: Person;
   people = new Map<string, Person>();
+  /** A person who joins another host (a chat guest joins the host of one chat). */
+  targets = new Map<string, { hostId: string; hostKey: string }>();
   closers: Array<() => Promise<unknown> | unknown> = [];
   options: WorldOptions;
 
@@ -112,13 +115,17 @@ export class World {
     return person;
   }
 
+  keys: Awaited<ReturnType<typeof generateAccountKeys>> | null = null;
+
   async startAccount(): Promise<void> {
+    this.keys ??= await generateAccountKeys();
     this.service = await startAccountService({
       port: this.accountPort,
       provider: null,
       clientId: "",
       clientSecret: "",
       dataDir: join(this.runDir, "account"),
+      keys: this.keys,
       environment: {
         ACCOUNT_SIGN_UP: "true",
         REMOTE_SIGNAL_URL: `ws://127.0.0.1:${this.signalPort}/v1/signal`,
@@ -266,6 +273,21 @@ export class World {
       if (changed.status !== 204) throw new Error(`promote failed: ${changed.status}`);
     }
     return person;
+  }
+
+  /** The host of the chat of a guest: the account lists it for the guest only. */
+  async useGuestChatHost(name: string): Promise<boolean> {
+    const person = this.people.get(name);
+    if (!person) return false;
+    const listed = await this.api("/v2/remote/hosts", person.token);
+    const hosts = isDynamicRecord(listed.body) && Array.isArray(listed.body.hosts) ? listed.body.hosts : [];
+    const entry = hosts.find((item) => isDynamicRecord(item) && item.hostId !== this.hostId);
+    if (!isDynamicRecord(entry)) return false;
+    this.targets.set(name, {
+      hostId: textField(entry, "hostId"),
+      hostKey: textField(entry, "devicePublicKey"),
+    });
+    return true;
   }
 
   async startPage(): Promise<void> {
