@@ -353,6 +353,10 @@ impl LiveActivityPorts for AppPushPorts {
         PushPorts::hidden_agents(self, member_id, protocol, agents)
     }
 
+    fn muted_chats(&self, member_id: &str) -> HashSet<String> {
+        PushPorts::member_levels(self, member_id).1.into_iter().filter(|(_, level)| level == "nothing").map(|(id, _)| id).collect()
+    }
+
     fn send(&self, push: Value) -> Sent<'_> {
         Box::pin(async move {
             let host_id = self.agents().and_then(|agents| agents.store.lock().identity()).map(|identity| identity.server_id);

@@ -14,6 +14,7 @@ import { AgentsProvider } from "./features/agents/agents-context";
 import { BrowserTabsProvider } from "./features/browser/browser-context";
 import { ServerBrowserWindowBridge } from "./features/browser/ServerBrowserWindowBridge";
 import { ChannelsProvider } from "./features/channels/channels-context";
+import { DesktopChatMute } from "./features/channels/DesktopChatMute";
 import { GuestChatsProvider } from "./features/channels/guest-chats-context";
 import { readStoredComposerDrafts } from "./features/conversation/composer-draft-storage";
 import { ConversationProvider } from "./features/conversation/conversation-context";
@@ -189,7 +190,9 @@ function ScopedProviders(props: ParentProps<ScopedConversationProps>): JSX.Eleme
                                         <HiddenReloadBridge />
                                         <ServerBrowserWindowBridge />
                                       </Show>
-                                      <ProjectsScope>{props.children}</ProjectsScope>
+                                      <DesktopChatMute>
+                                        <ProjectsScope>{props.children}</ProjectsScope>
+                                      </DesktopChatMute>
                                     </ServerScopeProvider>
                                   </AgentActionsProvider>
                                 </ServerSelectionProvider>

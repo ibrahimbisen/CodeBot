@@ -78,6 +78,34 @@ pub struct ProjectRules<F: FolderSystem> {
     pub folders: F,
 }
 
+/// The name of the first agent of a new project: the project name plus "Dev". The TypeScript copy is `firstAgentName`
+/// (`packages/contracts/src/project-agent-name.ts`).
+pub fn first_agent_name(project_name: &str) -> String {
+    const LIMIT: usize = 80;
+    let name = js_trim(project_name);
+    let ends_in_dev = name.rsplit(char::is_whitespace).next().is_some_and(|last| {
+        last.eq_ignore_ascii_case("dev") || last.eq_ignore_ascii_case("developer")
+    }) && !name.is_empty();
+    if ends_in_dev {
+        return cut_utf16(name, LIMIT);
+    }
+    format!("{} Dev", cut_utf16(name, LIMIT - 4))
+}
+
+/// The start of `text` of at most `limit` UTF-16 units, without a split character and without end spaces.
+fn cut_utf16(text: &str, limit: usize) -> String {
+    let mut units = 0;
+    let mut out = String::new();
+    for c in text.chars() {
+        units += c.len_utf16();
+        if units > limit {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim_end().to_owned()
+}
+
 fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_owned()
 }
@@ -174,7 +202,7 @@ impl<F: FolderSystem> ProjectRules<F> {
             return Err(ProjectFailure::limit("error.project.limit", PROJECT_LIMIT));
         }
         let listed: Vec<Value> = input["agents"].as_array().cloned().unwrap_or_default();
-        let agent_inputs = if listed.is_empty() { vec![json!({ "name": name, "role": "" })] } else { listed };
+        let agent_inputs = if listed.is_empty() { vec![json!({ "name": first_agent_name(&name), "role": "" })] } else { listed };
         if agent_inputs.len() > AGENT_LIMIT {
             return Err(ProjectFailure::limit("error.project.agentLimit", AGENT_LIMIT));
         }

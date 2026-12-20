@@ -3,6 +3,7 @@ import type { AppFormat, AppTextKey, AppTranslate } from "@codebot/i18n";
 import { Bell, BellOff, ChevronRight, type ContextMenu, EyeOff, LogOut, RotateCcw, Trash2 } from "@codebot/ui";
 import { For, Show } from "solid-js";
 import { useText } from "../../text";
+import { ChatMuteItems } from "../sidebar/ChatMuteItems";
 
 export const SERVER_MUTE_CHOICES: readonly { label: AppTextKey; durationMs?: number }[] = [
   { label: "server.mute.for15Minutes", durationMs: 15 * 60_000 },
@@ -91,35 +92,53 @@ export function ServerActionItems(
     <>
       <Show when={props.onSetMuted}>
         <Show
-          when={!props.server.notificationsMuted}
+          when={guest()}
           fallback={
-            <Menu.Item class="server-rail-menu-detail-item" onSelect={() => props.onSetMuted?.(props.server.id, false)}>
-              <Bell class="agent-context-icon size-4" aria-hidden="true" />
-              <span class="server-rail-menu-label">
-                <span>{t(guest() ? "guest-chat.rail.unmute" : "server.rail.unmute")}</span>
-                <span class="server-rail-menu-detail">{muteDescription()}</span>
-              </span>
-            </Menu.Item>
+            <Show
+              when={!props.server.notificationsMuted}
+              fallback={
+                <Menu.Item
+                  class="server-rail-menu-detail-item"
+                  onSelect={() => props.onSetMuted?.(props.server.id, false)}
+                >
+                  <Bell class="agent-context-icon size-4" aria-hidden="true" />
+                  <span class="server-rail-menu-label">
+                    <span>{t("server.rail.unmute")}</span>
+                    <span class="server-rail-menu-detail">{muteDescription()}</span>
+                  </span>
+                </Menu.Item>
+              }
+            >
+              <Menu.Sub>
+                <Menu.SubTrigger>
+                  <BellOff class="agent-context-icon size-4" aria-hidden="true" />
+                  <span>{t("server.rail.mute")}</span>
+                  <ChevronRight class="agent-context-submenu-chevron size-4" aria-hidden="true" />
+                </Menu.SubTrigger>
+                <Menu.Portal>
+                  <Menu.SubContent class="ui-action-menu agent-context-menu">
+                    <For each={SERVER_MUTE_CHOICES}>
+                      {(choice) => (
+                        <Menu.Item onSelect={() => props.onSetMuted?.(props.server.id, true, choice.durationMs)}>
+                          <span>{t(choice.label)}</span>
+                        </Menu.Item>
+                      )}
+                    </For>
+                  </Menu.SubContent>
+                </Menu.Portal>
+              </Menu.Sub>
+            </Show>
           }
         >
-          <Menu.Sub>
-            <Menu.SubTrigger>
-              <BellOff class="agent-context-icon size-4" aria-hidden="true" />
-              <span>{t(guest() ? "guest-chat.rail.mute" : "server.rail.mute")}</span>
-              <ChevronRight class="agent-context-submenu-chevron size-4" aria-hidden="true" />
-            </Menu.SubTrigger>
-            <Menu.Portal>
-              <Menu.SubContent class="ui-action-menu agent-context-menu">
-                <For each={SERVER_MUTE_CHOICES}>
-                  {(choice) => (
-                    <Menu.Item onSelect={() => props.onSetMuted?.(props.server.id, true, choice.durationMs)}>
-                      <span>{t(choice.label)}</span>
-                    </Menu.Item>
-                  )}
-                </For>
-              </Menu.SubContent>
-            </Menu.Portal>
-          </Menu.Sub>
+          {/* An invited chat has the same mute choices as the other chats. */}
+          <ChatMuteItems
+            menu={props.menu}
+            muted={props.server.notificationsMuted}
+            detail={muteDescription()}
+            onSetMuted={(muted, until) =>
+              props.onSetMuted?.(props.server.id, muted, until === undefined ? undefined : until - Date.now())
+            }
+          />
         </Show>
       </Show>
       <Show when={!guest() && props.onOpenNotificationSettings}>

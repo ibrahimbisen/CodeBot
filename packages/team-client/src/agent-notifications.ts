@@ -225,7 +225,9 @@ export function agentNotificationLevel(
 ): ServerNotificationLevel {
   if (serverLevel === "nothing" || agentId === null) return serverLevel;
   const own = agentLevels?.get(agentId);
-  if (own !== undefined) return own;
+  // The own level "nothing" of an agent or chat is its mute: a reply is silent, a question or an approval comes
+  // through, as for "needs-me". Only the level of the whole server is "nothing at all".
+  if (own !== undefined) return own === "nothing" ? "needs-me" : own;
   return hidden && serverLevel === "all" ? "needs-me" : serverLevel;
 }
 

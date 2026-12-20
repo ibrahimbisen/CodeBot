@@ -44,10 +44,20 @@ export class DynamicIslandCoordinator {
   readonly #projectNames = new Map<string, Readonly<Record<string, string>>>();
   readonly #text: () => DynamicIslandText;
   readonly #quietAgentIds: (serverId: string) => ReadonlySet<string>;
+  readonly #mutedAgentIds: (serverId: string) => ReadonlySet<string>;
 
-  constructor(text: () => DynamicIslandText, quietAgentIds: (serverId: string) => ReadonlySet<string> = noAgentIds) {
+  /**
+   * `quietAgentIds`: agents that the island does not show at all. `mutedAgentIds`: agents that the user muted. The
+   * island shows no new reply of them; their work, questions and approvals stay.
+   */
+  constructor(
+    text: () => DynamicIslandText,
+    quietAgentIds: (serverId: string) => ReadonlySet<string> = noAgentIds,
+    mutedAgentIds: (serverId: string) => ReadonlySet<string> = noAgentIds,
+  ) {
     this.#text = text;
     this.#quietAgentIds = quietAgentIds;
+    this.#mutedAgentIds = mutedAgentIds;
   }
 
   serverState(
@@ -369,11 +379,15 @@ export class DynamicIslandCoordinator {
     const ordered = serverOrder.flatMap((serverId) => {
       const stored = this.#servers.get(serverId);
       if (!stored) return [];
+      const muted = this.#mutedAgentIds(serverId);
       const quiet = this.#quietAgentIds(serverId);
-      const runtime = withoutQuietAgents({ ...stored, failedTurns: undismissedFailures(stored) }, quiet);
+      const runtime = withoutMutedReplies(
+        withoutQuietAgents({ ...stored, failedTurns: undismissedFailures(stored) }, quiet),
+        muted,
+      );
       attentionCount += countDynamicIslandAttention(runtime, text);
       if (options?.board) {
-        const tracked = trackBoardTimes(stored, quiet);
+        const tracked = trackBoardTimes(stored, new Set([...quiet, ...muted]));
         const projectNames = this.#projectNames.get(serverId);
         const input = projectNames ? { ...runtime, projectNames } : runtime;
         boards.push(createDynamicIslandBoard(input, text, tracked.sources));
@@ -559,6 +573,14 @@ function withoutQuietAgents(runtime: ServerRuntime, quiet: ReadonlySet<string>):
     subagents: loud(runtime.subagents ?? {}),
     backgroundWork: loud(runtime.backgroundWork ?? {}),
     backgroundSince: loud(runtime.backgroundSince ?? {}),
+  };
+}
+
+function withoutMutedReplies(runtime: ServerRuntime, muted: ReadonlySet<string>): ServerRuntime {
+  if (muted.size === 0) return runtime;
+  return {
+    ...runtime,
+    unreadReplies: Object.fromEntries(Object.entries(runtime.unreadReplies).filter(([agentId]) => !muted.has(agentId))),
   };
 }
 

@@ -1057,7 +1057,7 @@ impl ProjectService {
         }
         let given = input["agents"].as_array().cloned().unwrap_or_default();
         let agent_inputs: Vec<AgentInput> = if given.is_empty() {
-            vec![AgentInput { name: name.clone(), role: String::new(), instructions: None, runtime: Value::Null }]
+            vec![AgentInput { name: codebot_workflows::project_service::first_agent_name(&name), role: String::new(), instructions: None, runtime: Value::Null }]
         } else {
             given.iter().map(AgentInput::from_json).collect()
         };

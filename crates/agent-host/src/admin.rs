@@ -273,11 +273,12 @@ pub async fn list_notification_levels(host: &AgentHost) -> AgentResult<Value> {
 /// `remoteServers.setAgentNotificationLevel(LOCAL_SERVER_ID, input)`: the manager's level store sends
 /// `agent-notification-levels-changed` itself.
 pub async fn set_notification_level(host: &AgentHost, input: &inputs::SetAgentNotificationLevel) -> AgentResult<Value> {
-    host.services()
-        .servers()
-        .set_agent_notification_level(LOCAL_SERVER_ID, &input.agent_id, input.level.as_deref())
-        .await
-        .map_err(service_failure)
+    let servers = host.services().servers();
+    match input.until {
+        Some(until) => servers.mute_agent_until(LOCAL_SERVER_ID, &input.agent_id, until).await,
+        None => servers.set_agent_notification_level(LOCAL_SERVER_ID, &input.agent_id, input.level.as_deref()).await,
+    }
+    .map_err(service_failure)
 }
 
 /// The work of a channel on the agent thread.

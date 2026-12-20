@@ -19,7 +19,7 @@ import {
 } from "./running-subagents";
 
 export function createAgentActivity() {
-  const { agentList } = useAgents();
+  const { agentList, mutedAgentIds } = useAgents();
   const {
     activeTurns,
     subagentTurns,
@@ -60,6 +60,7 @@ export function createAgentActivity() {
         ...agentThreadAttention({ agents: agentList(), pendingPrompts: pendingPrompts(), approvals: approvals() }),
         failedTurns: failedTurns(),
         usageLimits: usageLimits(),
+        mutedAgentIds: mutedAgentIds(),
       }),
     ),
   );

@@ -54,7 +54,13 @@ fn the_level_follows_the_server_the_agent_the_hidden_list_and_the_kind() {
     assert_eq!(level(&prompt, server("all", false), true, None, false), Some("all"));
     assert_eq!(level(&done, server("needs-me", false), true, Some("all"), false), Some("all"));
     assert_eq!(level(&done, server("all", false), true, Some("needs-me"), false), None);
-    assert_eq!(level(&prompt, server("all", false), true, Some("nothing"), false), None);
+    // The own level `nothing` of an agent is its mute: no reply, but a question and an approval come through.
+    let approval = json!({ "type": "approval", "approval": { "agentId": "a1", "threadId": "t1", "kind": "command" } });
+    assert_eq!(level(&done, server("all", false), true, Some("nothing"), false), None, "muted: no reply");
+    assert_eq!(level(&prompt, server("all", false), true, Some("nothing"), false), Some("needs-me"), "muted: a question");
+    assert_eq!(level(&approval, server("all", false), true, Some("nothing"), false), Some("needs-me"), "muted: an approval");
+    assert_eq!(level(&prompt, server("nothing", false), true, Some("nothing"), false), None, "the server level wins");
+    assert_eq!(level(&prompt, server("all", true), true, Some("nothing"), false), None, "the server is muted");
     // A hidden agent under `all` counts `needs-me`, unless it has a level of its own.
     assert_eq!(level(&done, server("all", false), true, None, true), None);
     assert_eq!(level(&prompt, server("all", false), true, None, true), Some("needs-me"));
@@ -350,6 +356,11 @@ fn a_channel_reply_says_its_text_or_a_catalog_text() {
     let own = Levels::from([("a1".to_owned(), "needs-me".to_owned())]);
     assert!(say(&next, "all", &agent(true), None, &own).is_empty(), "the agent's own level");
     assert!(say(&next, "all", &[], None, &levels).is_empty(), "unknown agent");
+    // The member muted the chat: no reply of its agents is shown. Another chat is not muted.
+    let muted = Levels::from([("c1".to_owned(), "nothing".to_owned())]);
+    assert!(say(&next, "all", &agent(true), None, &muted).is_empty(), "the muted chat");
+    let elsewhere = Levels::from([("c2".to_owned(), "nothing".to_owned())]);
+    assert_eq!(say(&next, "all", &agent(true), None, &elsewhere).len(), 1, "another chat is muted");
     let threads = [channel("c1", "a1", 2, "completed"), channel("c2", "a1", 2, "completed")];
     assert_eq!(channel_replies::channel_for_thread(&threads, "ct").map(|c| c.id), Some("c1"[..].to_owned()));
     assert_eq!(channel_replies::channel_for_thread(&threads, "zz"), None);

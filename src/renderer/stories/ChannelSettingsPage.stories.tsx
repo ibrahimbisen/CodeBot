@@ -7,12 +7,13 @@ import {
 } from "@codebot/contracts/visiting-agents";
 import { SettingsPanel, SettingsPanelContent, SettingsPanelHeader } from "@codebot/ui/components/SettingsPanel";
 import type { AgentProfile } from "@codebot/ui/data";
-import { createStore } from "solid-js";
+import { createSignal, createStore } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { ChannelEditor } from "../src/features/channels/ChannelEditor";
 import { ChannelsControllerProvider } from "../src/features/channels/channels-context";
 import type { ChannelsController } from "../src/features/channels/channels-controller";
+import { ChatMuteProvider } from "../src/features/channels/chat-mute-context";
 import { EVERY_STATE, type SeedInvitation } from "./add-people-scenarios";
 import { requireFixture, STORY_AGENTS } from "./fixtures";
 
@@ -158,8 +159,18 @@ function fakeController(scenario: Scenario): ChannelsController {
   return controller as unknown as ChannelsController;
 }
 
-function Page(props: { scenario: Scenario }) {
+function Page(props: { scenario: Scenario; muted?: boolean }) {
   const controller = fakeController(props.scenario);
+  const [muted, setMuted] = createSignal(props.muted === true);
+  return (
+    <ChatMuteProvider value={{ supported: () => true, muted: () => muted(), setMuted: (_chatId, on) => setMuted(on) }}>
+      <PageBody scenario={props.scenario} controller={controller} />
+    </ChatMuteProvider>
+  );
+}
+
+function PageBody(props: { scenario: Scenario; controller: ChannelsController }) {
+  const controller = props.controller;
   return (
     <main
       class="conversation-panel agent-memories-story-stage"
@@ -314,3 +325,5 @@ export const EveryInvitationWide: Story = {
 export const PeopleWithAgents: Story = { render: () => <Page scenario={trusting} /> };
 export const PeopleWithAgentsWide: Story = { render: () => <Page scenario={{ ...trusting, width: 560 }} /> };
 export const BringMyAgent: Story = { render: () => <Page scenario={{ ...bringing, width: 420 }} /> };
+export const MuteButton: Story = { render: () => <Page scenario={team} /> };
+export const Muted: Story = { render: () => <Page scenario={team} muted /> };

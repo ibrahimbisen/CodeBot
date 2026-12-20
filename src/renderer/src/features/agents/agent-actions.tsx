@@ -1,4 +1,9 @@
-import type { ClientAgentSummary } from "@codebot/contracts/ipc";
+import {
+  type ClientAgentSummary,
+  LOCAL_SERVER_ID,
+  type ServerNotificationLevel,
+  type SetAgentNotificationLevelInput,
+} from "@codebot/contracts/ipc";
 import { AGENT_WELCOME_CAPABILITY, TEAM_AGENT_CREATE_MODEL_CAPABILITY } from "@codebot/contracts/team-protocol/current";
 import { preferredLanguageName } from "@codebot/i18n/languages";
 import { classifyFailure } from "@codebot/telemetry";
@@ -33,6 +38,7 @@ import { createWithOperationId, type NewAgentDraft, newAgentInput } from "./agen
 import { attentionAgentId, withoutAttention } from "./agent-runtime-snapshot";
 import { useAgents } from "./agents-context";
 import { agentsPort } from "./agents-port";
+import { muteEndKey, readChatMuteEnds, reviewChatMuteEnds, writeChatMuteEnds } from "./chat-mute-ends";
 import { forgetPendingAgentDelete, readPendingAgentDeletes, rememberPendingAgentDelete } from "./pending-agent-deletes";
 
 const AgentActions = createSimpleContext({
@@ -65,6 +71,7 @@ const AgentActions = createSimpleContext({
       applyUserHiddenAgents,
       ownAgentLevels,
       applyOwnAgentLevels,
+      ownAgentLevelsApplied,
     } = useAgents();
     const { initializeConversation, removeConversation } = useConversation();
     const threads = useAgentThreads();
@@ -404,20 +411,37 @@ const AgentActions = createSimpleContext({
       }
     }
 
-    async function setAgentMuted(agentId: string, muted: boolean): Promise<void> {
+    /**
+     * Mutes or unmutes a chat for this person. `until`: when a timed mute ends (ms since 1970); none: until the
+     * person turns it off. This computer's own server keeps the end time; a joined server keeps only the level, so
+     * this app turns the mute off when the time comes.
+     */
+    async function setAgentMuted(agentId: string, muted: boolean, until?: number): Promise<void> {
       const previous = ownAgentLevels().get(agentId) ?? null;
-      const level = muted ? "nothing" : null;
-      if (previous === level) return;
+      const level: ServerNotificationLevel | null = muted ? "nothing" : null;
       const serverId = activeServerId();
+      const own = serverId === LOCAL_SERVER_ID;
+      const ends = readChatMuteEnds();
+      const endKey = muteEndKey(serverId, agentId);
+      if (previous === level && (own || ends[endKey] === until || (until === undefined && !(endKey in ends)))) return;
       const withLevel = (next: typeof previous) => ({
         agents: [
-          ...[...ownAgentLevels()].flatMap(([id, own]) => (id === agentId ? [] : [{ agentId: id, level: own }])),
+          ...[...ownAgentLevels()].flatMap(([id, current]) =>
+            id === agentId ? [] : [{ agentId: id, level: current }],
+          ),
           ...(next ? [{ agentId, level: next }] : []),
         ],
       });
       applyOwnAgentLevels(withLevel(level));
       try {
-        applyOwnAgentLevels(await agentsPort().agent.setAgentNotificationLevel({ agentId, level }, serverId));
+        const input: SetAgentNotificationLevelInput =
+          own && muted && until !== undefined ? { agentId, level: "nothing", until } : { agentId, level };
+        applyOwnAgentLevels(await agentsPort().agent.setAgentNotificationLevel(input, serverId));
+        if (!own) {
+          const { [endKey]: _old, ...rest } = ends;
+          writeChatMuteEnds(muted && until !== undefined ? { ...rest, [endKey]: until } : rest);
+          reviewMuteEnds();
+        }
       } catch (error) {
         if (!scopeIsCurrent()) return;
         applyOwnAgentLevels(withLevel(previous));
@@ -428,6 +452,28 @@ const AgentActions = createSimpleContext({
         });
       }
     }
+
+    // A joined server: turn a mute off when its time is over (also after a restart of the app).
+    let muteEndTimer: ReturnType<typeof setTimeout> | undefined;
+    function reviewMuteEnds(): void {
+      clearTimeout(muteEndTimer);
+      const serverId = untrack(activeServerId);
+      // Before the levels of the server arrive, no chat looks muted: do not forget an end time then.
+      if (serverId === LOCAL_SERVER_ID || ownAgentLevelsApplied() === 0) return;
+      const muted = new Set([...ownAgentLevels()].flatMap(([id, level]) => (level === "nothing" ? [id] : [])));
+      const review = reviewChatMuteEnds(readChatMuteEnds(), serverId, muted, Date.now());
+      writeChatMuteEnds(review.kept);
+      for (const chatId of review.expired) void setAgentMuted(chatId, false);
+      const next = Math.min(...review.pending.map(([, end]) => end));
+      if (Number.isFinite(next)) {
+        muteEndTimer = setTimeout(reviewMuteEnds, Math.min(Math.max(next - Date.now(), 1_000), 2 ** 31 - 1));
+      }
+    }
+    createEffect(
+      () => [activeServerId(), ownAgentLevels()] as const,
+      () => reviewMuteEnds(),
+    );
+    onCleanup(() => clearTimeout(muteEndTimer));
 
     return {
       addNewAgent,

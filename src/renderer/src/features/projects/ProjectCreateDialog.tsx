@@ -6,6 +6,7 @@ import {
   type ProjectAccessLevel,
   type ProjectRuntime,
 } from "@codebot/contracts/ipc";
+import { firstAgentName } from "@codebot/contracts/project-agent-name";
 import {
   Alert,
   AlertContent,
@@ -50,6 +51,11 @@ export function ProjectCreateDialog(props: { onClose: () => void }) {
   const [error, setError] = createSignal<string | null>(null);
   const [showErrors, setShowErrors] = createSignal(false);
   const trimmedName = () => name().trim();
+  // The user's own role text stays as the name; the untouched default role gives "<project> Dev".
+  const agentName = () =>
+    role().trim() === t("project.agent.roleDefault")
+      ? firstAgentName(trimmedName(), role().trim(), PROJECT_LIMITS.agentName)
+      : role().trim();
   const shownRuntime = (): ProjectRuntime => {
     const chosen = runtime();
     if (chosen) return chosen;
@@ -83,7 +89,7 @@ export function ProjectCreateDialog(props: { onClose: () => void }) {
         color: color(),
         defaultRuntime: runtime(),
         instructions: instructions(),
-        agents: [{ name: role().trim(), role: role().trim() }],
+        agents: [{ name: agentName(), role: role().trim() }],
         operationId,
       });
       props.onClose();

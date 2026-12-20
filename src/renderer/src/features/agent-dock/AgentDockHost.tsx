@@ -190,8 +190,16 @@ export function AgentDockHost() {
 }
 
 function createServerDock(serverId: string, options: { readWhenHidden: boolean }) {
-  const { activeAgentId, agentList, userHiddenAgentIds, agentStatus, modelOptions, updateAgent, appendUiError } =
-    useAgents();
+  const {
+    activeAgentId,
+    agentList,
+    userHiddenAgentIds,
+    agentStatus,
+    modelOptions,
+    updateAgent,
+    appendUiError,
+    mutedAgentIds,
+  } = useAgents();
   const {
     conversations,
     markAgentMessagesRead,
@@ -300,7 +308,7 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
     });
   });
   const channelState = (channel: ChannelSummary): SidebarAgentState | undefined =>
-    sidebarUnreadBadge(channel.unreadCount, channelWaits()[channel.id]) ??
+    sidebarUnreadBadge(channel.unreadCount, channelWaits()[channel.id], mutedAgentIds().has(channel.id)) ??
     (channel.activeTasks > 0 ? { kind: "working" } : undefined);
   const temporaryRefs = createMemo(
     (previous: readonly AgentDockSeatRef[] = []): AgentDockSeatRef[] => {
@@ -1176,11 +1184,12 @@ function plainChannel(channel: AgentDockUiChannel): AgentDockChannel {
   };
 }
 
-function callsForUser(state: SidebarAgentState | undefined): boolean {
-  return state?.kind === "waiting" || state?.kind === "unread" || state?.kind === "responded";
+export function callsForUser(state: SidebarAgentState | undefined): boolean {
+  // The unread count of a muted chat does not call the user (a question or an approval does).
+  return state?.kind === "waiting" || (state?.kind === "unread" && !state.muted) || state?.kind === "responded";
 }
 
-function dockSeatState(state: SidebarAgentState | undefined): AgentDockSeatState | null {
+export function dockSeatState(state: SidebarAgentState | undefined): AgentDockSeatState | null {
   if (!state) return null;
   const count = (value: number) => Math.min(Math.max(0, Math.floor(value)), AGENT_DOCK_LIMITS.count);
   switch (state.kind) {
@@ -1194,7 +1203,7 @@ function dockSeatState(state: SidebarAgentState | undefined): AgentDockSeatState
     case "responded":
       return { kind: state.kind };
     case "unread":
-      return { kind: "unread", count: count(state.count) };
+      return state.muted ? null : { kind: "unread", count: count(state.count) };
     case "routine":
       return { kind: "routine", phase: state.phase, count: count(state.count) };
     case "limited":
