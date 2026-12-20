@@ -32,12 +32,20 @@ export function hiddenCopies(): number {
 }
 
 /** At most 2 hidden copies of the app over all agents: wait until there are none, then start ours. */
-export async function waitForTurn(needed: number, limitMs = 60 * 60_000): Promise<void> {
+export async function waitForTurn(
+  needed: number,
+  limitMs = Number(process.env.SC_TURN_MINUTES ?? "60") * 60_000,
+): Promise<void> {
   const end = Date.now() + limitMs;
+  let told = 0;
   while (hiddenCopies() + needed > 2) {
     if (Date.now() > end) throw new Error("Other hidden copies of the app run and did not stop.");
-    say(`waiting: ${hiddenCopies()} hidden copies of the app run`);
-    await sleep(15_000);
+    if (Date.now() >= told) {
+      say(`waiting: ${hiddenCopies()} hidden copies of the app run`);
+      told = Date.now() + 60_000;
+    }
+    // A short wait: another test series leaves only a few seconds between two of its tests.
+    await sleep(3_000);
   }
 }
 
