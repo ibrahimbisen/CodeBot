@@ -981,6 +981,12 @@ impl Acks {
         sent.push_back((sequence, tokio::time::Instant::now()));
     }
 
+    fn forgive(&self, sequence: u32) {
+        self.acked.fetch_max(sequence, Ordering::SeqCst);
+        self.sent.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.changed.notify_waiters();
+    }
+
     fn take_delays(&self) -> Vec<Duration> {
         std::mem::take(&mut *self.delays.lock().unwrap_or_else(PoisonError::into_inner))
     }

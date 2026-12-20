@@ -115,8 +115,8 @@ function carry(frame: EncodedFrame, output: TransformStreamDefaultController<Enc
 function unload(frame: EncodedFrame, output: TransformStreamDefaultController<EncodedFrame>): void {
   const content = unpackRemoteVideoTrackFrame(frame.data);
   if (content) {
-    frame.data = content.carrier;
     receiver.receive(content.chunks);
+    frame.data = content.carrier;
   }
   output.enqueue(frame);
 }
@@ -127,5 +127,5 @@ globalThis.onrtctransform = ({ transformer }) => {
   transformer.readable
     .pipeThrough(new TransformStream<EncodedFrame, EncodedFrame>({ transform: host ? carry : unload }))
     .pipeTo(transformer.writable)
-    .catch(() => undefined);
+    .catch(() => tell({ type: "failed" }));
 };

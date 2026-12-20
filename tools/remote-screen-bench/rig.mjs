@@ -436,6 +436,7 @@ const bridgeScript = `(() => {
   ${desktopWrap}
   ${clock}
   const connection = new RTCPeerConnection({ iceServers: [] });
+  window.__connection = connection;
   const arrived = (window.__arrived = []);
   window.__takeArrived = () => arrived.splice(0);
   window.__buffered = () => (window.__desktop ? window.__desktop.bufferedAmount : 0);
@@ -727,6 +728,23 @@ async function main() {
         ? await entry.bridge.evaluate(() => (window.__lane ? window.__lane() : null)).catch(() => null)
         : null,
     };
+    const transport = async (page) =>
+      page
+        .evaluate(async () => {
+          const connection = window.__rtc?.connection ?? window.__connection;
+          const channels = window.__rtc ? [window.__rtc.desktop, window.__rtc.input] : [window.__desktop];
+          const reports = connection ? [...(await connection.getStats()).values()] : [];
+          const wanted = new Set(["data-channel", "inbound-rtp", "outbound-rtp", "transport"]);
+          return {
+            state: connection?.connectionState,
+            buffered: channels.map((channel) => channel?.bufferedAmount),
+            reports: reports.filter((report) => wanted.has(report.type)),
+          };
+        })
+        .catch(() => null);
+    const transports = entry.bridge
+      ? { viewer: await transport(entry.viewer), host: await transport(entry.bridge) }
+      : null;
     const perSecond = [];
     for (let at = 0; at < options.seconds; at += 1) {
       const inside = entry.frames.filter((frame) => frame.second >= at && frame.second < at + 1 && frame.s);
@@ -752,6 +770,7 @@ async function main() {
         over250: gaps.filter((gap) => gap > 250).length,
       },
       lane,
+      transports,
       displayToCanvasMs: summary(total),
       encodeMs: summary(encode),
       hostToBridgeMs: summary(toBridge),

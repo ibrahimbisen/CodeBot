@@ -205,7 +205,7 @@ export class RemoteVideoTrackSender {
       const next = this.waiting[0];
       if (!next) break;
       const left = next.data.byteLength - next.offset;
-      const size = Math.min(left, Math.max(room, SMALLEST_CHUNK_BYTES));
+      const size = Math.min(left, Math.max(Math.floor(room), SMALLEST_CHUNK_BYTES));
       chunks.push(this.chunk(next, size, now));
       next.offset += size;
       room -= size;
@@ -459,9 +459,11 @@ export class RemoteVideoTrackReceiver {
       this.arrivals.push({ sequence: chunk.sequence, at: now });
       this.stats.chunks += 1;
       this.unsaid = true;
-      if (chunk.sequence >= this.next) this.early.set(chunk.sequence, { chunk, at: now });
+      if (chunk.sequence < this.next) continue;
+      const early = chunk.sequence > this.next;
+      this.early.set(chunk.sequence, { chunk: early ? { ...chunk, data: chunk.data.slice() } : chunk, at: now });
+      if (!early) this.advance();
     }
-    this.advance();
     if (this.unsaid) this.tell(now);
   }
 

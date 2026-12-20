@@ -278,6 +278,9 @@ pub(super) async fn video_loop(
                         (flight_window(out.acks.round_trip(), choice.fps), ROOM_PATIENCE)
                     };
                     if !out.acks.room_within(out.sequence, window, patience).await {
+                        if track {
+                            out.acks.forgive(out.sequence);
+                        }
                         dropped += 1;
                         need_key = true;
                         control.request_key_frame();
@@ -293,6 +296,9 @@ pub(super) async fn video_loop(
                     if let Some(kbps) = kbps.and_then(|kbps| rate.follow(kbps)) {
                         control.set_bitrate(kbps);
                         told_late = true;
+                    }
+                    if kbps.is_none() {
+                        out.acks.forgive(out.sequence);
                     }
                 }
                 () = keys.notified() => {
