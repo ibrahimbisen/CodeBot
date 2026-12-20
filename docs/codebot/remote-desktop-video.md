@@ -41,6 +41,14 @@ feedback set the number of bytes on the way and the bitrate of the encoder. The 
 the upper limit. With `full`, the gateway calls `VideoControl::hold(true)`: the encoder leaves pictures out until the
 waiting parts are sent. A screen host without `hold` (the default returns false) works too.
 
+When the speed of the network falls suddenly (for example from 50 to 5 Mbit/s), most packets on the way are lost and
+WebRTC would send all of them again. So when the oldest part waits longer than the round trip and 45 ms, less than
+30 % of the sent bytes came through, and the parts on the way need more than 150 ms at that speed, the sender starts
+again: it drops all parts and frames that wait, uses a new number for its parts, asks the carrier for a key frame
+(this ends the repeats of the old packets) and the gateway for a small key frame at the speed that the oldest part
+proves. It then sends only the frames from that key frame on, and the speed climbs fast while the network is calm.
+While no feedback comes for 30 ms and the oldest part is late, it sends no new parts.
+
 ## Permissions
 
 The track carries only frames that the gateway gives to the stream of this viewer. The gateway checks the role, the
@@ -56,6 +64,11 @@ with packet loss:
 node scripts/remote-video-track-e2e.mjs --legacy-ref codebot/main
 ```
 
-`--legacy-ref` also tests an older host and an older viewer of that commit. The report is
+`--legacy-ref` also tests an older host and an older viewer of that commit.
+
+`scripts/remote-desktop-two-apps-e2e.ts` runs two hidden debug copies of the app with their own data folders, the
+account service and the signal server (`CODEBOT_REMOTE_API_DIR`). The host has a test screen (debug builds only,
+`CODEBOT_SHELL_TEST_SCREEN=picture` or `real`): it records the input in a file and never moves the pointer, and a file
+gives the answer of the question on the host. `CODEBOT_E2E_GUEST_SHELL_BIN` gives an older app as the viewer. The report is
 `.codebot-build/remote-video-track-e2e/report.json`. The delay and the stops are measured with
 [`tools/remote-screen-bench`](../../tools/remote-screen-bench/README.md).
