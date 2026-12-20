@@ -180,6 +180,11 @@ struct Control {
 }
 
 impl VideoControl for Control {
+    fn hold(&self, held: bool) -> bool {
+        self.handle.hold(held);
+        true
+    }
+
     fn request_key_frame(&self) {
         self.handle.request_key_frame();
     }

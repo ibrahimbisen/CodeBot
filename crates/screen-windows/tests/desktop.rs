@@ -224,6 +224,25 @@ fn video_test(software_only: bool, name: &str) {
     let before_still = frames.lock().expect("frames").len();
     std::thread::sleep(Duration::from_millis(700));
     let still = frames.lock().expect("frames").len();
+    let mut move_for = |time: Duration| {
+        let until = Instant::now() + time;
+        while Instant::now() < until {
+            step += 1;
+            input.pointer_move(rect_of(&monitor), 0.2 + f64::from(step % 60) / 100.0, 0.2 + f64::from(step % 40) / 100.0, 0);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    };
+    stream.hold(true);
+    std::thread::sleep(Duration::from_millis(50));
+    let before_held = frames.lock().expect("frames").len();
+    move_for(Duration::from_millis(600));
+    let held_added = frames.lock().expect("frames").len() - before_held;
+    stream.hold(false);
+    move_for(Duration::from_millis(400));
+    let released_added = frames.lock().expect("frames").len() - before_held - held_added;
+    println!("REPORT {name} held_added={held_added} released_added={released_added}");
+    assert!(held_added <= 1, "a held stream sends no new pictures");
+    assert!(released_added >= 3, "pictures come again after the hold");
     stream.request_key_frame();
     std::thread::sleep(Duration::from_millis(700));
     let (pointer, shape) = stream.pointer();

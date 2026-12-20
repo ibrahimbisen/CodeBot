@@ -40,6 +40,7 @@ struct Shared {
     stop: AtomicBool,
     ended: AtomicBool,
     key_wanted: AtomicBool,
+    held: AtomicBool,
     kbps: AtomicU32,
     label: Mutex<String>,
     hardware: AtomicBool,
@@ -52,6 +53,7 @@ impl Shared {
             stop: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             key_wanted: AtomicBool::new(key_wanted),
+            held: AtomicBool::new(false),
             kbps: AtomicU32::new(kbps),
             label: Mutex::new(label.into()),
             hardware: AtomicBool::new(false),
@@ -71,6 +73,10 @@ impl StreamHandle {
 
     pub fn set_bitrate(&self, kbps: u32) {
         self.shared.kbps.store(kbps, Ordering::SeqCst);
+    }
+
+    pub fn hold(&self, held: bool) {
+        self.shared.held.store(held, Ordering::SeqCst);
     }
 
     pub fn description(&self) -> String {
@@ -337,7 +343,8 @@ impl Client {
                     return true;
                 }
                 let missing = output.take_key_missing();
-                if !self.dirty && !missing && !self.shared.key_wanted.load(Ordering::SeqCst) {
+                let key_wanted = self.shared.key_wanted.load(Ordering::SeqCst);
+                if !missing && !key_wanted && (!self.dirty || self.shared.held.load(Ordering::SeqCst)) {
                     return true;
                 }
                 let key = self.shared.key_wanted.swap(false, Ordering::SeqCst) || missing;
