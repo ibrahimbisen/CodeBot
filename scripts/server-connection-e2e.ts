@@ -94,6 +94,28 @@ async function setup(): Promise<{ guest: Person }> {
   return { guest };
 }
 
+/** The reads of the screens whose host routes are in `routes.unserved.json`: group, function, with an input. */
+const UNSERVED_SCREENS: Array<[string, string, boolean]> = [
+  ["githubConnector", "hostStatus", false],
+  ["githubConnector", "hostRepositories", false],
+  ["bitwardenConnector", "hostStatus", false],
+  ["onePasswordConnector", "hostStatus", false],
+  ["passwordManagers", "hostList", false],
+  ["messaging", "hostGetWhatsAppOverview", false],
+  ["messaging", "hostGetWhatsAppLinkState", false],
+  ["customAgents", "list", false],
+  ["hostAdmin", "getAuditLog", false],
+  ["hostAdmin", "getAgentAccess", false],
+  ["hostAdmin", "getMachineAlerts", false],
+  ["hostAdmin", "getUpdateStatus", false],
+  ["storage", "getMachineMetrics", false],
+  ["routineResults", "options", false],
+  ["sharedTables", "listTables", false],
+  ["crm", "overview", false],
+  ["crm", "settings", false],
+  ["crm", "customers", true],
+];
+
 const ROLES: Array<[string, RoleName]> = [
   ["Gus Guest", "guest"],
   ["Ada Owner", "owner"],
@@ -203,6 +225,38 @@ async function settingsOfTheClientApp(): Promise<void> {
     "Server settings: no read of the Mac client fails because of the connection",
     network.length === 0,
     network.slice(0, 10),
+  );
+  // The screens of features that the Mac host does not serve yet (`routes.unserved.json`): each read must give the
+  // text of the feature ("the server does not have it"), or data, and never a connection error.
+  const screens = await client.call<Array<[string, string]>>(
+    `async ({ serverId, probes }) => {
+      const out = [];
+      for (const [group, name, withInput] of probes) {
+        const fn = window.codebot[group]?.[name];
+        if (typeof fn !== "function") { out.push([group + "." + name, "no such function"]); continue; }
+        const answer = await Promise.race([
+          Promise.resolve().then(() => (withInput ? fn({}, serverId) : fn(serverId))).then(() => "ok", (error) => String(error?.message ?? error)),
+          new Promise((done) => setTimeout(() => done("timeout"), 20000)),
+        ]);
+        out.push([group + "." + name, String(answer).replace(/^Error invoking remote method '[^']+': (Error: )?/, "").slice(0, 200)]);
+      }
+      return out;
+    }`,
+    { serverId: id, probes: UNSERVED_SCREENS },
+  );
+  for (const [name, text] of screens) say(`  screen read ${name}: ${text}`);
+  const unclear = screens.filter(([, text]) =>
+    /fetch failed|Could not connect|timeout|webrtc|ECONN|not connected|Route not found|does not know the request|Update CodeBot on both/iu.test(
+      text,
+    ),
+  );
+  checks.add(
+    "a feature that the host does not serve says so, and not that the connection failed",
+    unclear.length === 0,
+    {
+      unclear,
+      screens,
+    },
   );
   const state = await client.call<Array<{ id: string; state: string }>>(`async () => window.codebot.servers.list()`);
   checks.add(
@@ -548,6 +602,25 @@ async function removal(): Promise<void> {
     "another client keeps working or comes back at once after a removal",
     still !== null,
     `${revoked ? "its session was revoked, " : ""}${Date.now() - started} ms; ${before.slice(-3).join(", ")}`,
+  );
+  // The removal raises the auth epoch of the host, so Signal ends the session of each person of the host. A person who
+  // stays a member must come back without an action: the web client does, and the Mac client must do it too.
+  if (!world.client) return;
+  const seen: string[] = [];
+  const macBack = await until(
+    "the Mac client is online after the removal of another member",
+    async () => {
+      const state = await serverState();
+      if (seen.at(-1) !== state) seen.push(state);
+      return state;
+    },
+    (state) => state === "online",
+    90_000,
+  ).catch(() => null);
+  checks.add(
+    "the Mac client of a person who stays a member is online again by itself after a removal",
+    macBack !== null && (await readsWork()),
+    seen,
   );
 }
 

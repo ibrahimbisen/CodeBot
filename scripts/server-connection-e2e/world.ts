@@ -384,7 +384,15 @@ export class World {
       () => this.connect(name),
       (answer) => answer.ok,
       ms,
-    ).then(() => this.ask(name, "GET", "/v1/compatibility"));
+    ).then(
+      () => this.ask(name, "GET", "/v1/compatibility"),
+      async (error) => {
+        // The last steps of the peer say where the connection stopped (Signal, ICE, channels or sign-in).
+        const steps = await this.page.evaluate((who) => window.sc.steps(who), name).catch(() => []);
+        for (const step of steps.slice(-30)) say(`    ${name}: ${step}`);
+        throw error;
+      },
+    );
   }
 
   /** Stop all processes of the page browser (a sleeping phone or computer) for some seconds. */
