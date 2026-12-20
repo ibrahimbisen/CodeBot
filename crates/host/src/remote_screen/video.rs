@@ -34,13 +34,15 @@ const TRACK_SMALLEST_KBPS: u32 = 600;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Lane {
     pub track_kbps: Option<u32>,
+    pub full: bool,
 }
 
 impl Lane {
     pub fn from_message(value: &Value) -> Self {
         let track = value.get("lane").and_then(Value::as_str) == Some("track");
         let kbps = value.get("kbps").and_then(Value::as_u64).and_then(|kbps| u32::try_from(kbps).ok());
-        Self { track_kbps: kbps.filter(|kbps| track && *kbps > 0) }
+        let full = track && value.get("full").and_then(Value::as_bool) == Some(true);
+        Self { track_kbps: kbps.filter(|kbps| track && *kbps > 0), full }
     }
 }
 
@@ -62,6 +64,10 @@ pub struct VideoFrame {
 pub type VideoSink = mpsc::UnboundedSender<VideoFrame>;
 
 pub trait VideoControl: Send + Sync {
+    fn hold(&self, held: bool) -> bool {
+        let _ = held;
+        false
+    }
     fn request_key_frame(&self);
     fn set_bitrate(&self, kbps: u32);
 }
@@ -239,6 +245,7 @@ pub(super) async fn video_loop(
         let Ok(stream) = port.video(display.clone(), options, sink).await else { return VideoEnd::Unavailable };
         out.tell_stream("h264", choice, Some(rate.current()));
         let control = Arc::clone(&stream.control);
+        control.hold(out.lane.borrow().full);
         let mut need_key = true;
         let mut dropped = 0u32;
         let mut got = false;
@@ -292,7 +299,8 @@ pub(super) async fn video_loop(
                     }
                 }
                 Ok(()) = lanes.changed() => {
-                    let kbps = lanes.borrow_and_update().track_kbps;
+                    let Lane { track_kbps: kbps, full } = *lanes.borrow_and_update();
+                    control.hold(full);
                     if let Some(kbps) = kbps.and_then(|kbps| rate.follow(kbps)) {
                         control.set_bitrate(kbps);
                         told_late = true;

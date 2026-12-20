@@ -15,7 +15,8 @@ const FEEDBACK_ENTRIES = 48;
 const FEEDBACK_EVERY_MS = 8;
 const SMALLEST_CHUNK_BYTES = 1_100;
 const CAREFUL_FRAME_BYTES = 16 * 1024;
-const LARGEST_FRAME_BYTES = 256 * 1024;
+const LARGEST_FRAME_BYTES = 24 * 1024;
+const LARGEST_FRAME_MS = 8;
 const MAX_MESSAGE_BYTES = 2 * 1024 * 1024;
 const START_KBPS = 19_000;
 const SMALLEST_KBPS = 700;
@@ -25,7 +26,9 @@ const WINDOW_SLACK_MS = 30;
 const QUEUE_MS = 25;
 const QUEUE_CLEAR_MS = 12;
 const SLOW_START_QUEUE_MS = 15;
-const SAMPLE_WINDOW_MS = 120;
+const SAMPLE_WINDOW_MS = 160;
+const OVERDUE_MS = 150;
+const OVERDUE_CUT = 0.6;
 const RATE_WINDOW_MS = 250;
 const ROUND_TRIP_BUCKET_MS = 10_000;
 const GROW_EVERY_MS = 250;
@@ -41,6 +44,8 @@ const PROBE_EVERY_MS = 1_000;
 const LOST_MS = 2_000;
 const GAP_PATIENCE_MS = 800;
 const RELIABLE_PATIENCE_MS = 1_000;
+const FULL_MS = 70;
+const FULL_CLEAR_MS = 25;
 const REPEAT_SLACK_MS = 12;
 const MOST_REPEATS = 5;
 const TAIL_POKES_MS = [4, 12, 35, 100];
@@ -153,6 +158,7 @@ export interface RemoteVideoTrackSenderPorts {
   poke(): void;
   rate(kbps: number): void;
   ready(ready: boolean): void;
+  full(full: boolean): void;
 }
 
 export class RemoteVideoTrackSender {
@@ -173,6 +179,7 @@ export class RemoteVideoTrackSender {
   private isReady = false;
   private waiting: Waiting[] = [];
   private waitingBytes = 0;
+  private isFull = false;
   private readonly sent = new Map<number, Sent>();
   private inFlight = 0;
   private repeats: Uint8Array[] = [];
@@ -209,6 +216,7 @@ export class RemoteVideoTrackSender {
     this.waiting.push({ message: this.message, after, data: new Uint8Array(data), offset: 0 });
     this.waitingBytes += data.byteLength;
     this.stats.messages += 1;
+    this.tellFull();
     if (this.room() > 0) this.ports.poke();
   }
 
@@ -217,7 +225,7 @@ export class RemoteVideoTrackSender {
     if (!this.isReady) return this.probe(now);
     const chunks: Uint8Array[] = this.repeats;
     this.repeats = [];
-    let room = Math.min(this.room(), this.calm(now) ? LARGEST_FRAME_BYTES : CAREFUL_FRAME_BYTES);
+    let room = Math.min(this.room(), this.frameBytes(now));
     while (this.waiting.length > 0 && room > 0) {
       const next = this.waiting[0];
       if (!next) break;
@@ -229,6 +237,7 @@ export class RemoteVideoTrackSender {
       this.waitingBytes -= size;
       if (next.offset >= next.data.byteLength) this.waiting.shift();
     }
+    this.tellFull();
     if (chunks.length > 0) {
       this.tail = 0;
       this.lastSentAt = now;
@@ -285,6 +294,7 @@ export class RemoteVideoTrackSender {
       if (now - sent.at < LOST_MS) break;
       this.settle(sequence, sent);
     }
+    this.cutOverdue(now);
     this.repeatLate(now);
     const tail = TAIL_POKES_MS[this.tail];
     if (this.wantsMore()) this.ports.poke();
@@ -292,6 +302,14 @@ export class RemoteVideoTrackSender {
       this.tail += 1;
       this.ports.poke();
     }
+  }
+
+  private tellFull(): void {
+    const wait = (this.waitingBytes * 8) / this.kbps;
+    const full = wait > (this.isFull ? FULL_CLEAR_MS : FULL_MS);
+    if (full === this.isFull) return;
+    this.isFull = full;
+    this.ports.full(full);
   }
 
   private probe(now: number): Uint8Array[] {
@@ -303,6 +321,8 @@ export class RemoteVideoTrackSender {
   private begin(now: number): void {
     this.isReady = true;
     this.askedAt = now;
+    this.sent.clear();
+    this.inFlight = 0;
     this.congestedAt = now;
     this.grownAt = now;
     this.kbps = Math.min(this.kbps, START_KBPS);
@@ -317,6 +337,7 @@ export class RemoteVideoTrackSender {
     this.sequence = 0;
     this.waiting = [];
     this.waitingBytes = 0;
+    this.isFull = false;
     this.sent.clear();
     this.repeats = [];
     this.newestHeard = 0;
@@ -399,6 +420,11 @@ export class RemoteVideoTrackSender {
     return (this.slow ? Math.min(full, this.slowStart) : full) - this.inFlight;
   }
 
+  private frameBytes(now: number): number {
+    if (!this.calm(now)) return CAREFUL_FRAME_BYTES;
+    return Math.max(LARGEST_FRAME_BYTES, (this.kbps / 8) * LARGEST_FRAME_MS);
+  }
+
   private calm(now: number): boolean {
     return !this.slow && now - this.congestedAt > GROW_AFTER_MS;
   }
@@ -432,6 +458,20 @@ export class RemoteVideoTrackSender {
       this.idleCuts = 0;
       this.grow(now, measured);
     }
+    this.tellRate(false);
+  }
+
+  private cutOverdue(now: number): void {
+    const least = this.leastRoundTrip();
+    if (!Number.isFinite(least)) return;
+    const [oldest] = this.sent.values();
+    const patience = 3 * least + OVERDUE_MS;
+    if (!oldest || now - oldest.at < patience || now - this.cutAt < patience) return;
+    this.ceiling = { kbps: this.kbps, at: now };
+    this.kbps = Math.max(SMALLEST_KBPS, this.kbps * OVERDUE_CUT);
+    this.congestedAt = now;
+    this.cutAt = now;
+    this.stats.cuts += 1;
     this.tellRate(false);
   }
 
@@ -506,6 +546,10 @@ export class RemoteVideoTrackReceiver {
       this.stats.chunks += 1;
       this.unsaid = true;
       if (chunk.sequence < this.next) continue;
+      if (chunk.total === 0) {
+        this.next = chunk.sequence + 1;
+        continue;
+      }
       const early = chunk.sequence > this.next;
       this.early.set(chunk.sequence, { chunk: early ? { ...chunk, data: chunk.data.slice() } : chunk, at: now });
       if (!early) this.advance();

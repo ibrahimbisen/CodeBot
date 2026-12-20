@@ -145,6 +145,9 @@ pub struct Shared {
     pub bytes: AtomicU64,
     pub key_frames: AtomicU64,
     pub key_requests: AtomicU64,
+    pub holds: AtomicU64,
+    pub held_us: AtomicU64,
+    held_since_us: AtomicU64,
     pub bitrate_kbps: AtomicU32,
     /// Pictures that the encoder took and gave no frame for.
     pub resyncs: AtomicU64,
@@ -182,6 +185,18 @@ struct Control {
 }
 
 impl VideoControl for Control {
+    fn hold(&self, held: bool) -> bool {
+        let now = wall_us();
+        let since = self.shared.held_since_us.swap(if held { now } else { 0 }, Ordering::SeqCst);
+        if held && since == 0 {
+            self.shared.holds.fetch_add(1, Ordering::SeqCst);
+        }
+        if since != 0 {
+            self.shared.held_us.fetch_add(now.saturating_sub(since), Ordering::SeqCst);
+        }
+        self.inner.hold(held)
+    }
+
     fn request_key_frame(&self) {
         self.shared.key_requests.fetch_add(1, Ordering::SeqCst);
         // The app encodes the last picture again as a key frame: one more encoded frame without a new picture.

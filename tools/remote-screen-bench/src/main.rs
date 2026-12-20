@@ -230,6 +230,8 @@ async fn main() -> Result<(), String> {
                 "frameBytes": { "p50": sizes.get(sizes.len() / 2).copied().unwrap_or(0), "max": sizes.last().copied().unwrap_or(0) },
                 "inputs": shared.inputs.load(Ordering::SeqCst),
                 "encoderDrops": shared.resyncs.load(Ordering::SeqCst),
+                "holds": shared.holds.load(Ordering::SeqCst),
+                "heldMs": shared.held_us.load(Ordering::SeqCst) / 1000,
                 "streams": shared.streams.load(Ordering::SeqCst),
             })
         );

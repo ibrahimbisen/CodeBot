@@ -18,6 +18,7 @@ export type VideoWorkerMessage =
   | { type: "failed" }
   | { type: "ready"; ready: boolean }
   | { type: "rate"; kbps: number }
+  | { type: "full"; full: boolean }
   | { type: "deliver"; data: ArrayBuffer }
   | { type: "feedback"; data: ArrayBuffer }
   | { type: "stats"; sender: object; receiver: object };
@@ -70,6 +71,7 @@ const sender = new RemoteVideoTrackSender({
   poke,
   rate: (kbps) => tell({ type: "rate", kbps }),
   ready: (ready) => tell({ type: "ready", ready }),
+  full: (full) => tell({ type: "full", full }),
 });
 
 const receiver = new RemoteVideoTrackReceiver({

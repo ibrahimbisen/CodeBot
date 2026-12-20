@@ -50,6 +50,7 @@ export class VideoTrackLink {
   private ready = false;
   private closed = false;
   private kbps = 0;
+  private full = false;
   private readonly streams = new Map<string, number>();
   private carrier: ((track: MediaStreamTrack | null) => void) | null = null;
   private generator: (MediaStreamTrack & { writable: WritableStream<VideoFrame> }) | null = null;
@@ -74,7 +75,9 @@ export class VideoTrackLink {
     const info = remoteVideoFrameInfo(data);
     if (!info) return false;
     const known = this.streams.has(info.streamId);
-    this.streams.set(info.streamId, performance.now());
+    const now = performance.now();
+    this.streams.set(info.streamId, now);
+    for (const [streamId, at] of this.streams) if (now - at > STREAM_ACTIVE_MS) this.streams.delete(streamId);
     if (!known) this.tellStream(info.streamId);
     this.tell({ type: "send", data, after: this.reliable }, [data]);
     return true;
@@ -172,6 +175,9 @@ export class VideoTrackLink {
     } else if (message.type === "rate") {
       this.kbps = message.kbps;
       this.tellStreams();
+    } else if (message.type === "full") {
+      this.full = message.full;
+      this.tellStreams();
     } else if (message.type === "ready") this.setReady(message.ready);
     else if (message.type === "track") this.carrier?.(message.track ?? this.generator);
     else if (message.type === "failed") this.fail();
@@ -180,6 +186,7 @@ export class VideoTrackLink {
 
   private setReady(ready: boolean): void {
     this.ready = ready;
+    this.full = false;
     if (ready) return;
     for (const streamId of this.streams.keys()) {
       this.tellGateway(streamId, { type: "lane", lane: "reliable" });
@@ -194,8 +201,6 @@ export class VideoTrackLink {
   }
 
   private tellStreams(): void {
-    const now = performance.now();
-    for (const [streamId, at] of this.streams) if (now - at > STREAM_ACTIVE_MS) this.streams.delete(streamId);
     for (const streamId of this.streams.keys()) this.tellStream(streamId);
   }
 
@@ -204,10 +209,11 @@ export class VideoTrackLink {
       type: "lane",
       lane: "track",
       kbps: Math.round(this.kbps / Math.max(1, this.streams.size)),
+      full: this.full,
     });
   }
 
-  private tellGateway(streamId: string, message: Record<string, string | number>): void {
+  private tellGateway(streamId: string, message: Record<string, string | number | boolean>): void {
     this.hooks.desktop(JSON.stringify({ type: "text", streamId, data: JSON.stringify(message) }));
   }
 
