@@ -128,6 +128,12 @@ impl Host {
                 Ok(Value::Null)
             }
             "notify.isSupported" => Ok(json!({ "supported": notify::is_supported() })),
+            "notify.permission" => {
+                let permission = tokio::task::spawn_blocking(notify::permission)
+                    .await
+                    .map_err(|e| HostError { code: "INTERNAL", message: e.to_string() })?;
+                Ok(json!({ "permission": permission, "failure": notify::take_failure() }))
+            }
             "notify.settingsUrl" => Ok(json!({ "url": notify::notification_settings_url(str_param(&params, "platform")?) })),
 
             "idle.seconds" => {

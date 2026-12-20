@@ -7,6 +7,9 @@ use super::content::{self, Channel};
 use super::retained::Retained;
 use crate::notification_text::Translator;
 
+mod people;
+mod people_more;
+
 /// `plainPreview` of the TypeScript on the same texts (recorded with `bun`, `packages/team-client`).
 #[test]
 fn the_plain_preview_is_the_one_of_the_typescript() {
@@ -83,6 +86,7 @@ fn the_click_payload_is_the_opened_event() {
         agent_id: "a1".into(),
         thread_id: Some("t1".into()),
         channel_id: None,
+        direct_member_id: None,
         opens: true,
     };
     assert_eq!(reply.opened_payload(), json!({ "serverId": "s2", "agentId": "a1", "threadId": "t1" }));
@@ -484,6 +488,7 @@ async fn a_reply_notifies_with_the_agent_name_and_the_preview_of_the_answer() {
             agent_id: "a1".into(),
             thread_id: Some("t1".into()),
             channel_id: None,
+            direct_member_id: None,
             opens: true,
         }]
     );

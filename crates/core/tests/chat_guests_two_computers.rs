@@ -733,6 +733,12 @@ async fn a_guest_uses_one_chat_and_nothing_else_of_the_server_exists_for_them() 
     tokio::time::sleep(SETTLE).await;
     assert!(!peer.closed.load(Ordering::SeqCst), "the live updates stay open");
     w.say("trip", "t2", "welcome").await;
+    let (_, unread) = w.call(&ann, "GET", "/v1/channels", Value::Null).await;
+    let last = &unread[0]["lastMessage"];
+    assert_eq!((&last["author"]["kind"], &last["author"]["id"], &last["text"]), (&json!("member"), &json!(w.ids["owner"]), &json!("welcome")), "the desktop notification of the guest reads this: {unread}");
+    assert_eq!(unread[0]["unreadCount"], 1, "{unread}");
+    let (_, me) = w.call(&ann, "GET", "/v1/me", Value::Null).await;
+    assert!(me["id"] == ann.id.as_str() || me["member"]["id"] == ann.id.as_str(), "{me}");
     let (status, sent) = w.send(&ann, "trip", "g1", "hello", json!({ "mentionMemberIds": [w.ids["brother"]] })).await;
     assert_eq!(status, 200, "{sent}");
     assert_eq!(texts(&w.page(&ann, "trip").await.1), vec!["welcome", "hello"]);

@@ -349,6 +349,7 @@ pub const OS_METHODS: &[&str] = &[
     "secrets.claudeCredentials.read",
     "notify.show",
     "notify.isSupported",
+    "notify.permission",
     "notify.settingsUrl",
     "idle.seconds",
     "idle.state",

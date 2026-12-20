@@ -1,0 +1,22 @@
+# A measurement tool for the remote screen of the Mac host. It is not part of the app and not a workspace member.
+# It runs the app's own H.264 encoder (crates/tauri-shell/src/remote_screen/video.rs) and the app's own gateway
+# (codebot-host) with a synthetic moving picture, so it needs no Screen Recording permission.
+[package]
+name = "remote-screen-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+codebot-host = { path = "../../crates/host" }
+codebot-team = { path = "../../crates/team" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+objc2 = { version = "0.6" }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSValue", "NSDictionary", "NSData"] }
+libc = "0.2"
+
+[profile.release]
+debug = false

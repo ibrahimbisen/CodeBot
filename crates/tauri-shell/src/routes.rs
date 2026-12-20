@@ -42,6 +42,7 @@ pub mod text {
     pub const NOTIFICATION_TEST: &str = "Notifications are working.";
     pub const NOTIFICATION_WELCOME: &str = "CodeBot will tell you here when an agent needs you.";
     pub const NOTIFICATIONS_UNSUPPORTED: &str = "This system does not support desktop notifications.";
+    pub const NOTIFICATIONS_BLOCKED: &str = "macOS blocks the notifications of CodeBot.";
     pub const NOTIFICATION_SETTINGS_MISSING: &str = "This system has no notification settings page.";
     pub const EXPLORER_CLIENT_UNSUPPORTED: &str = "This CodeBot version cannot show the files of a server.";
     pub const REMOTE_SERVER_NOT_FOUND: &str = "Remote server not found.";
@@ -99,7 +100,13 @@ impl Routes {
     pub async fn call<E: Effects>(&self, effects: &E, channel: &str, args: &[Value]) -> Result<Value, String> {
         let payload = args.first().unwrap_or(&Value::Null);
         match channel {
-            "notifications:get-preference" => Ok(self.notifications.lock().await.get().to_json()),
+            "notifications:get-preference" => {
+                let mut preference = self.notifications.lock().await.get().to_json();
+                if let Some(permission) = self.system_permission(effects).await {
+                    preference["systemPermission"] = json!(permission);
+                }
+                Ok(preference)
+            }
             "notifications:set-preference" => {
                 let preference = NotificationPreference::parse(payload)?;
                 let mut store = self.notifications.lock().await;
@@ -115,6 +122,9 @@ impl Routes {
             "notifications:test" => {
                 if !supported(effects).await? {
                     return Err(text::NOTIFICATIONS_UNSUPPORTED.into());
+                }
+                if self.system_permission(effects).await.as_deref() == Some("denied") {
+                    return Err(text::NOTIFICATIONS_BLOCKED.into());
                 }
                 show(effects, text::NOTIFICATION_TEST).await?;
                 Ok(Value::Null)
@@ -152,6 +162,17 @@ impl Routes {
     /// (`features::workflow_notices`).
     pub async fn notification_preference(&self) -> NotificationPreference {
         self.notifications.lock().await.get()
+    }
+
+    async fn system_permission<E: Effects>(&self, effects: &E) -> Option<String> {
+        if self.platform != "macos" {
+            return None;
+        }
+        let answer = effects.core("os:notify.permission", Value::Null).await.ok()?;
+        if let Some(failure) = answer.get("failure").and_then(Value::as_str) {
+            tracing::warn!(%failure, "macOS did not show a notification");
+        }
+        answer.get("permission").and_then(Value::as_str).filter(|permission| *permission != "unknown").map(str::to_owned)
     }
 
     /// `requestNotificationPermission`: on macOS the first time notifications are on, mark it and show the welcome
@@ -213,6 +234,7 @@ mod tests {
         shown: StdMutex<Vec<Value>>,
         opened: StdMutex<Vec<String>>,
         supported: bool,
+        permission: StdMutex<&'static str>,
     }
 
     impl Effects for Recording {
@@ -223,6 +245,7 @@ mod tests {
                     Ok(Value::Null)
                 }
                 "os:notify.isSupported" => Ok(json!({ "supported": self.supported })),
+                "os:notify.permission" => Ok(json!({ "permission": *self.permission.lock().unwrap(), "failure": null })),
                 REMOTE_MACHINE_LOAD => Ok(match params["serverId"].as_str() {
                     Some("srv-2") => json!({
                         "cpuPercent": 7, "cpuMillicores": 1, "memoryAvailableBytes": 2, "memoryTotalBytes": 4, "gpuPercent": null
@@ -249,6 +272,7 @@ mod tests {
             shown: StdMutex::default(),
             opened: StdMutex::default(),
             supported,
+            permission: StdMutex::new("unknown"),
         }
     }
 
@@ -278,6 +302,7 @@ mod tests {
             (&notification, "notification.test", text::NOTIFICATION_TEST),
             (&notification, "notification.welcome", text::NOTIFICATION_WELCOME),
             (&errors, "error.app.notificationsUnsupported", text::NOTIFICATIONS_UNSUPPORTED),
+            (&notification, "notification.blocked", text::NOTIFICATIONS_BLOCKED),
             (&errors, "error.app.notificationSettingsMissing", text::NOTIFICATION_SETTINGS_MISSING),
             (&explorer, "error.explorer.clientUnsupported", text::EXPLORER_CLIENT_UNSUPPORTED),
             (&remote, "error.remote.serverNotFound", text::REMOTE_SERVER_NOT_FOUND),
@@ -376,6 +401,25 @@ mod tests {
             text::NOTIFICATIONS_UNSUPPORTED
         );
         assert!(unsupported.shown.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_preference_says_when_macos_blocks_the_notifications() {
+        let dir = tempfile::tempdir().unwrap();
+        let effects = self::effects(true);
+        let mac = Routes::new(dir.path().to_path_buf(), "macos");
+        let read = |routes: &Routes| run(routes.call(&effects, "notifications:get-preference", &[])).unwrap();
+        assert_eq!(read(&mac).get("systemPermission"), None, "outside an app bundle the state is not known");
+        *effects.permission.lock().unwrap() = "granted";
+        assert_eq!(read(&mac)["systemPermission"], "granted");
+        run(mac.call(&effects, "notifications:test", &[])).unwrap();
+        assert_eq!(effects.shown.lock().unwrap().len(), 1);
+        *effects.permission.lock().unwrap() = "denied";
+        assert_eq!(read(&mac)["systemPermission"], "denied");
+        assert_eq!(run(mac.call(&effects, "notifications:test", &[])).unwrap_err(), text::NOTIFICATIONS_BLOCKED);
+        assert_eq!(effects.shown.lock().unwrap().len(), 1, "a blocked test shows nothing and says so");
+        let windows = Routes::new(dir.path().to_path_buf(), "windows");
+        assert_eq!(read(&windows).get("systemPermission"), None);
     }
 
     #[test]

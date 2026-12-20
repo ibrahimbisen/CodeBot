@@ -260,13 +260,31 @@ pub fn keep_running_unseen(ns_window: *mut c_void, web_view: *mut c_void) {
     window.setIgnoresMouseEvents(true);
     window.setExcludedFromWindowsMenu(true);
     window.setCanHide(false);
-    window.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::Stationary
-            | NSWindowCollectionBehavior::IgnoresCycle,
-    );
+    keep_out_of_sight(window);
     keep_painting(web_view);
     window.orderBack(None);
+}
+
+/// The collection behavior of a window that is in the window list but that nobody may see: it stays out of Mission
+/// Control and Exposé (`Stationary`), out of the window cycle (`IgnoresCycle`) and is on each Space. The window stays
+/// in the window list, so WebKit does not slow its page.
+pub const UNSEEN_BEHAVIOR: NSWindowCollectionBehavior = NSWindowCollectionBehavior::CanJoinAllSpaces
+    .union(NSWindowCollectionBehavior::Stationary)
+    .union(NSWindowCollectionBehavior::IgnoresCycle);
+
+/// Keeps an invisible window out of Mission Control, the window cycle and the Window menu. Without the shadow,
+/// Mission Control has nothing to draw for a window with alpha 0.
+pub fn keep_out_of_sight(window: &NSWindow) {
+    window.setExcludedFromWindowsMenu(true);
+    window.setHasShadow(false);
+    window.setCollectionBehavior(UNSEEN_BEHAVIOR);
+}
+
+/// The collection behavior bits of a window, for the test that reads them back.
+pub fn collection_behavior(ns_window: *mut c_void) -> Option<usize> {
+    main_thread().ok()?;
+    // SAFETY: main thread, live window handle from Tauri.
+    unsafe { window(ns_window) }.map(|window| window.collectionBehavior().0)
 }
 
 /// `showInactive` and `moveTop`: in front of the other windows of its level, without activating the app.
