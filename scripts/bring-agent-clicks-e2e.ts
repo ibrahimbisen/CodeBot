@@ -224,6 +224,18 @@ try {
   }
   check("failed: Try again loads the agents", (await options.count()) === 6, String(await options.count()));
 
+  await page.goto(`${storybook}/iframe.html?id=channels-guest-chat--bring-on-an-old-host&viewMode=story`, {
+    timeout: 180_000,
+  });
+  await page.locator(".group-people-button").first().waitFor({ timeout: 180_000 });
+  await page.waitForTimeout(1_500);
+  await pressAt(page, page.locator(".group-people-button").first());
+  const old = page.locator(".visiting-old");
+  const oldText = await old.innerText({ timeout: 10_000 }).catch(() => "");
+  check("old host: a text says why there is no button", oldText.includes("needs a newer version of CodeBot"), oldText);
+  check("old host: no button", (await page.getByRole("button", { name: "Bring my agent", exact: true }).count()) === 0);
+  await shot("old-host");
+
   check("the page has no errors", pageErrors.length === 0, pageErrors.join(" | "));
 } finally {
   await browser.close();
