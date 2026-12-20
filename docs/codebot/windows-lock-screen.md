@@ -1,0 +1,154 @@
+# Lock screen, sign-in screen and admin prompts of a Windows host
+
+The owner of a Windows 11 PC can see and control its lock screen and its admin prompts (UAC) in a remote
+session, and can send Ctrl+Alt+Del. The part is off until the user turns it on in the app on that PC.
+Code: `crates/lock-screen` (service, desktop helper, pipe, setup), `crates/host/src/remote_screen.rs` (session
+rules), `crates/tauri-shell/src/remote_screen_windows.rs` (the app side).
+
+## Why a service
+
+Windows shows the lock screen, the sign-in screen and UAC prompts on the secure desktop (`winsta0\Winlogon`).
+Only a program with SYSTEM rights in the console session can read it or send input to it. Ctrl+Alt+Del needs
+`SendSAS`, which only a service can call, and only when a Windows policy allows it.
+
+The old service of the Electron app (`resources/remote-desktop-service/windows`) is not used. It ran all of
+Sunshine as SYSTEM: a large network server with a local port, a password file and the full desktop. The new
+part has no network code, no port, no password and no access to the normal desktop. Three ideas of the old
+service stay: the program is in Program Files, it starts only on demand, and it moves its own SYSTEM token to the
+console session.
+
+## Parts
+
+| Part | Runs as | Does |
+|---|---|---|
+| CodeBot app | the user | Keeps the encrypted connection and all session rules. Opens the pipe only while the owner's session needs the secure desktop, or to send Ctrl+Alt+Del. |
+| `codebot-lock-screen-service.exe service` | SYSTEM, session 0 | Owns the pipe `\\.\pipe\codebot-lock-screen`, checks the caller, checks each message, sends Ctrl+Alt+Del, starts the helper. Stops 60 seconds after its last use. |
+| `codebot-lock-screen-service.exe desktop` | SYSTEM, all other privileges removed, console session | Runs on the Winlogon desktop only. Takes pictures and plays the mouse and the keyboard. Shows the sign. Ends when the secure desktop goes away or the pipe closes. |
+| `codebot-lock-screen-service.exe install`, `remove` | administrator, after the Windows prompt | Installs or removes the part. |
+
+Windows refuses `SendInput` from a thread whose desktop is not the desktop that has the input. The helper stays on
+the Winlogon desktop, so it cannot control the normal desktop or a program that runs as administrator there. It
+also checks the name of the input desktop before each picture and each input.
+
+## Messages of the pipe
+
+A message is one byte for the kind, four bytes for the length and the content. The service closes the pipe at the
+first unknown kind, wrong length or wrong content.
+
+| From the app | Content | Limit |
+|---|---|---|
+| Hello | protocol version | 2 bytes |
+| Watch | number of the display, largest width | 4 bytes |
+| Input | one mouse, key or text input of `remote-desktop-input.md`, as JSON | 16 KiB |
+| Release | none: lets go of all keys and buttons | 0 |
+| Ctrl+Alt+Del | none | 0 |
+| Seen | none: the last picture arrived, send the next one | 0 |
+
+| To the app | Content |
+|---|---|
+| Ready | protocol version |
+| Picture | width, height, JPEG |
+| Gone | the secure desktop is not shown now |
+| Refused | a fixed number for the reason |
+| Stop | a person clicked the sign on the secure desktop |
+
+No message has a path, a program, a command, a file or a setting.
+
+## Who may connect
+
+The service accepts a connection only when all of these are true:
+
+1. The caller is on this computer (the pipe refuses remote clients and the NETWORK group).
+2. The caller runs as the Windows user who turned the part on. The access list of the pipe has only SYSTEM and
+   this user.
+3. The program file of the caller is the `codebot-tauri-shell.exe` whose path was recorded at the installation.
+4. An unsigned app: the SHA-256 of that file is the recorded one. A new version of the app needs one new Windows
+   admin prompt ("Update" in the settings). A signed app: the signature is valid and the publisher is the recorded one.
+5. The console session shows the same user, or nobody is signed in there. Another user's lock screen and prompts
+   are never shown.
+6. No other connection is open.
+
+The app checks the other side too: the pipe must belong to SYSTEM. If not, the app sends nothing. Thus another
+program cannot open a false pipe and read the password.
+
+The service listens only while it runs. The user may start it, but may not stop or change it.
+
+## Session rules (in the app)
+
+- Only a session of the **owner** of the computer gets pictures of the secure desktop, can send input to it, and
+  sees Ctrl+Alt+Del in the menu. An admin, a member or a guest gets a text, also when that person may control the
+  normal desktop. The local test session does not get it.
+- "Who may control", "Ask on this computer", the viewer limit and the stop button work as before. The end of a
+  session closes the pipe, and the helper ends.
+- Sign: on the normal desktop the tray sign stays as it is. The secure desktop shows "CodeBot: remote control is on.
+  Click here to stop." A click ends all remote sessions.
+- A change between the normal and the secure desktop keeps the connection. The viewer gets H.264 on the normal
+  desktop and JPEG pictures (at most 10 each second) on the secure one.
+
+## Threats
+
+| Threat | Answer | What remains |
+|---|---|---|
+| A person on the network reaches the service. | No network port. The pipe refuses remote clients. | Nothing known. |
+| A guest, member or admin of the team controls the lock screen. | The rule "owner only" is in the host and is tested. | A stolen owner account. The Windows password is still needed at the lock screen, but not for a UAC prompt of an administrator account. |
+| Another Windows user on the PC uses the part. | Access list of the pipe, and rule 5. | Administrators can do all things on the PC already. |
+| A harmful program of the same user uses the part. | Rules 3 and 4. A copied or changed program is refused and the refusal is in the Windows event log. | **This risk remains, see below.** |
+| A caller makes the service run a program or write a file. | No message has a path or a command. The service starts only its own file from Program Files with the fixed word `desktop`. | An error in the service itself. It is written in Rust and has a small message set. |
+| A caller sends broken messages. | Fixed limits, unit tests. The helper that reads the content has no extra privileges. | As above. |
+| A false pipe gets the typed password. | The app checks that SYSTEM owns the pipe. | Nothing known. |
+| The password is stored or logged. | Keys go from memory to `SendInput`. No log line has an input or its length. Errors have fixed texts. | Windows can write memory to its page file, as for each program. |
+| A program replaces the service file. | The file is in Program Files. Only administrators can change it. | The installation copies the file from the app's folder, see below. |
+| A person at the PC does not know about the control. | Sign on the secure desktop, tray sign, event log lines at the start and at the end. | Windows can draw its own screen above the sign. |
+| Windows Ctrl+Alt+Del policy. | The installation sets "Software Secure Attention Sequence" to allow services, keeps the old value and puts it back at the removal. | While the part is on, other SYSTEM services can send Ctrl+Alt+Del too. |
+
+### The risk that remains
+
+Windows does not protect a program from other programs of the same user. A harmful program that already runs as
+the user can put its own code into the CodeBot app while the app runs, or put a library in the app's folder if the
+user can write there. The service then sees the correct app. Such a program can press Yes in an admin prompt of an
+administrator account and thus get administrator rights without a question. It cannot pass the lock screen or a
+prompt that asks for a password, because it does not know the password. The agents that run on that PC are programs of
+the same user too.
+
+The checks of the path, the hash and the signature stop simple misuse. They do not stop such a program.
+
+The test app is not signed, and its folder is open to the user. The service file is also copied from that folder during
+the installation, so a harmful program could change the file just before the admin prompt.
+
+To make the risk smaller:
+
+- Windows can ask for the password in each admin prompt, not only for Yes: registry value
+  `ConsentPromptBehaviorAdmin` = 1. Then the risk above is closed, because the password is not known to the program.
+- A signed app in a folder that only administrators can change closes the simple attacks on files.
+- A full answer needs a key in the viewer on the Mac that signs each input, and a service that checks it. The app on the
+  PC then only passes the messages on. This is not built: it needs a new version of the viewer too.
+
+## Turn on and remove
+
+Server Settings > Remote desktop > "Allow access when this computer is locked" on that PC. Windows asks for an
+administrator. The installation:
+
+1. copies the program to `%ProgramFiles%\CodeBot Lock Screen`,
+2. writes `allowed.json` there (the user, the app, its hash or publisher, the old policy value),
+3. makes the service `CodeBotLockScreen` (start on demand) with a narrow access list,
+4. sets the Ctrl+Alt+Del policy.
+
+The same switch removes all of it. The uninstaller of the app also removes it and shows the Windows prompt.
+
+## No monitor
+
+The helper uses GDI, which reads the picture that Windows makes and needs no monitor. When GDI gives a black picture or
+none, it uses Desktop Duplication.
+
+## The sign-in screen after a restart
+
+Not built. After a restart nobody is signed in, and the CodeBot app does not run: it is a program of the user. The
+service alone cannot help, because it has no connection to the Mac. To build this, a part of the host must run before
+the sign-in: the account, the encrypted connection, the session rules and the owner list. That puts the network and
+the account keys in a program with high rights, and it needs its own design and its own approval.
+
+The sign-in screen does work while the app still runs: after "Switch user", or with the user signed in and locked.
+
+After a planned restart Windows can sign the user in and lock the PC by itself: Settings > Accounts > Sign-in options
+> "Use my sign-in info to automatically finish setting up after an update", then `shutdown /g /t 0`. If CodeBot starts
+with Windows, the lock screen can then be controlled. This way is not tested. A power failure does not do this.
