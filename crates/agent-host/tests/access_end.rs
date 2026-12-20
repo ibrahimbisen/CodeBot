@@ -335,6 +335,17 @@ async fn running_turns(host: &Arc<AgentHost>) -> usize {
         .unwrap_or(0)
 }
 
+async fn drains_end(host: &Arc<AgentHost>) {
+    while let Some(done) = codebot_agent_host::engine_routes::drain::task_for(host) {
+        done.await;
+    }
+}
+
+fn keep_messages_in_queue(host: &Arc<AgentHost>) {
+    let mode = json!({ "agentId": "agent-1", "busyMessageMode": "queue" });
+    host.store().expect("the store").update_agent(mode.as_object().expect("an object"), None).expect("the mode is saved");
+}
+
 async fn start_agent(host: &Arc<AgentHost>) {
     send(host, "hello", None, None).await;
     wait_for("the first turn ends", || open_rows(host).is_empty()).await;
@@ -350,6 +361,7 @@ async fn a_turn_that_only_the_removed_member_asked_for_stops_and_the_queue_of_th
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory, rules) = open_with_rules(folder.path());
     start_agent(&host).await;
+    keep_messages_in_queue(&host);
     send(&host, "please hang", None, Some(ben())).await;
     wait_for("the turn of Ben runs", || open_rows(&host).iter().any(|row| row.turn_id.is_some())).await;
     send(&host, "and then this", None, Some(ben())).await;
@@ -440,6 +452,7 @@ async fn the_sweep_after_a_restart_removes_queued_messages_of_a_member_without_a
     start_agent(&host).await;
     // The drain is closed, so every message stays queued, as after a restart.
     host.ports().answer("drain", "routines.mayDrain", |_| Ok(json!(false)));
+    drains_end(&host).await;
     send(&host, "queued by the owner", None, None).await;
     send(&host, "queued by ben", None, Some(ben())).await;
     send(&host, "queued by cat", None, Some(cat())).await;
@@ -463,9 +476,11 @@ async fn a_queued_message_does_not_start_when_the_access_ended_before_the_sweep(
     let (host, factory, rules) = open_with_rules(folder.path());
     start_agent(&host).await;
     host.ports().answer("drain", "routines.mayDrain", |_| Ok(json!(false)));
+    drains_end(&host).await;
     send(&host, "queued by ben", None, Some(ben())).await;
     send(&host, "queued by the owner", None, None).await;
     assert_eq!(open_rows(&host).iter().filter(|row| row.queued).count(), 2);
+    drains_end(&host).await;
     let starts = count(&factory, "turn/start");
     rules.bar("ben");
     host.ports().answer("drain", "routines.mayDrain", |_| Ok(json!(true)));
@@ -482,8 +497,7 @@ async fn a_queued_message_does_not_join_a_running_turn_when_the_access_ended_bef
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory, rules) = open_with_rules(folder.path());
     start_agent(&host).await;
-    let queue_mode = json!({ "agentId": "agent-1", "busyMessageMode": "queue" });
-    host.store().expect("the store").update_agent(queue_mode.as_object().expect("an object"), None).expect("the mode is saved");
+    keep_messages_in_queue(&host);
     send(&host, "please hang", None, None).await;
     wait_for("the turn of the owner runs", || open_rows(&host).iter().any(|row| row.turn_id.is_some())).await;
     send(&host, "queued by ben", None, Some(ben())).await;
