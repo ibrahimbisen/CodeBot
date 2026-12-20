@@ -34,6 +34,7 @@ const ROUND_TRIP_BUCKET_MS = 10_000;
 const GROW_EVERY_MS = 250;
 const GROW_AFTER_MS = 1_000;
 const GROW_FAST = 1.05;
+const GROW_FAR = 1.12;
 const GROW_NEAR = 1.01;
 const CEILING_MS = 30_000;
 const CUT_EVERY_MS = 200;
@@ -193,6 +194,7 @@ export class RemoteVideoTrackSender {
   private received: { at: number; bytes: number }[] = [];
   private congestedAt = 0;
   private cutAt = 0;
+  private steadyKbps = START_KBPS;
   private cutQueue = 0;
   private idleCuts = 0;
   private grownAt = 0;
@@ -325,7 +327,8 @@ export class RemoteVideoTrackSender {
     this.inFlight = 0;
     this.congestedAt = now;
     this.grownAt = now;
-    this.kbps = Math.min(this.kbps, START_KBPS);
+    this.kbps = Math.min(Math.max(this.kbps, this.steadyKbps), START_KBPS);
+    this.ceiling = { kbps: 0, at: 0 };
     this.tellRate(true);
     this.ports.ready(true);
   }
@@ -467,6 +470,7 @@ export class RemoteVideoTrackSender {
     const [oldest] = this.sent.values();
     const patience = 3 * least + OVERDUE_MS;
     if (!oldest || now - oldest.at < patience || now - this.cutAt < patience) return;
+    if (this.cutAt > 0 && this.heardAt <= this.cutAt) return;
     this.ceiling = { kbps: this.kbps, at: now };
     this.kbps = Math.max(SMALLEST_KBPS, this.kbps * OVERDUE_CUT);
     this.congestedAt = now;
@@ -497,10 +501,12 @@ export class RemoteVideoTrackSender {
   private grow(now: number, measured: number): void {
     if (now - this.grownAt < GROW_EVERY_MS || now - this.congestedAt < GROW_AFTER_MS) return;
     this.grownAt = now;
+    this.steadyKbps = this.kbps;
     if (measured < this.kbps * 0.35) return;
     const known = now - this.ceiling.at < CEILING_MS && this.kbps < this.ceiling.kbps * 1.1;
     const near = known && this.kbps > this.ceiling.kbps * 0.85;
-    this.kbps = Math.min(LARGEST_KBPS, this.kbps * (near ? GROW_NEAR : GROW_FAST));
+    const far = known && this.kbps < this.ceiling.kbps * 0.5;
+    this.kbps = Math.min(LARGEST_KBPS, this.kbps * (near ? GROW_NEAR : far ? GROW_FAR : GROW_FAST));
   }
 
   private tellRate(always: boolean): void {

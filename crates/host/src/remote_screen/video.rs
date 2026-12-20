@@ -366,6 +366,7 @@ mod tests {
     struct FakeControl {
         keys: Arc<AtomicU32>,
         sink: std::sync::Mutex<Option<VideoSink>>,
+        told: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl VideoControl for FakeControl {
@@ -375,7 +376,13 @@ mod tests {
                 let _ = sink.send(VideoFrame { width: 1280, height: 720, key: true, description: Some(Arc::new(vec![1, 100, 0, 31])), data: vec![7; 40] });
             }
         }
-        fn set_bitrate(&self, _kbps: u32) {}
+        fn set_bitrate(&self, kbps: u32) {
+            self.told.lock().unwrap().push(format!("bitrate {kbps}"));
+        }
+        fn hold(&self, held: bool) -> bool {
+            self.told.lock().unwrap().push(format!("hold {held}"));
+            true
+        }
     }
 
     struct FakePort {
@@ -384,6 +391,7 @@ mod tests {
         locked: Arc<std::sync::atomic::AtomicBool>,
         /// The display gives a new frame 30 times a second, as a real one does.
         steady: bool,
+        told: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl ScreenPort for FakePort {
@@ -425,7 +433,7 @@ mod tests {
                     }
                 });
             }
-            let control = Arc::new(FakeControl { keys: Arc::clone(&self.keys), sink: std::sync::Mutex::new(Some(sink.clone())) });
+            let control = Arc::new(FakeControl { keys: Arc::clone(&self.keys), sink: std::sync::Mutex::new(Some(sink.clone())), told: Arc::clone(&self.told) });
             Box::pin(async move { Ok(VideoStream { guard: Box::new(sink), control }) })
         }
         fn clipboard_count(&self) -> BoxFuture<'_, i64> {
@@ -464,7 +472,7 @@ mod tests {
     async fn a_viewer_gets_h264_with_the_path_and_falls_back_to_jpeg() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let keys = Arc::new(AtomicU32::new(0));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)), locked: Arc::default(), steady: false }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)), locked: Arc::default(), steady: false, told: Arc::default() }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -518,7 +526,7 @@ mod tests {
     async fn a_locked_screen_is_told_to_the_viewer_and_the_stream_goes_on_after_the_unlock() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let locked = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::clone(&locked), steady: false }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::clone(&locked), steady: false, told: Arc::default() }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -552,7 +560,7 @@ mod tests {
     async fn a_long_path_gets_each_frame_without_a_key_frame_request() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let keys = Arc::new(AtomicU32::new(0));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::default(), locked: Arc::default(), steady: true }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::default(), locked: Arc::default(), steady: true, told: Arc::default() }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -608,6 +616,62 @@ mod tests {
         assert_eq!(flight_window(Some(Duration::from_millis(60)), 60), FRAMES_IN_FLIGHT, "a short path keeps the fixed number");
         assert_eq!(flight_window(Some(Duration::from_millis(100)), 60), 6 + ROUND_TRIP_SPARE);
         assert_eq!(flight_window(Some(Duration::from_secs(30)), 60), ROUND_TRIP_FRAMES + ROUND_TRIP_SPARE);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_media_track_sets_the_bitrate_and_lost_frames_do_not_stop_the_stream() {
+        let gateway = RemoteScreenGateway::new("darwin", None);
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::default(), steady: true, told: Arc::clone(&told) }));
+        let member = MemberSummary {
+            id: "m1".into(),
+            username: "owner".into(),
+            email: None,
+            name: None,
+            avatar_url: None,
+            chat_color: None,
+            role: TeamRole::Owner,
+            created_at: "2026-01-02T03:04:05.000Z".into(),
+            disabled: false,
+        };
+        let session = gateway.create_session(&member, "team-1", Some("server".into()), "http://host").await.expect("a session");
+        let id = session["id"].as_str().expect("an id").to_string();
+        let server = listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
+        let mut request = format!("ws://127.0.0.1:{}/v1/remote-screen/sessions/{id}/stream", server.port()).into_client_request().expect("a request");
+        request.headers_mut().insert("X-CodeBot-WebRTC-Session", "team-1".parse().expect("a header"));
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("the stream socket");
+        socket.send(Message::text(json!({ "type": "hello", "video": ["h264"], "fps": 30, "width": 1920 }).to_string())).await.expect("hello");
+        let frames = async |socket: &mut tokio_tungstenite::WebSocketStream<_>, patience: Duration| {
+            let end = tokio::time::Instant::now() + patience;
+            let mut count = 0u32;
+            while let Ok(message) = tokio::time::timeout_at(end, socket.next()).await {
+                count += u32::from(message.expect("open").expect("a message").is_binary());
+            }
+            count
+        };
+        frames(&mut socket, Duration::from_millis(100)).await;
+        socket.send(Message::text(json!({ "type": "lane", "lane": "track", "kbps": 5_000, "full": true }).to_string())).await.expect("track");
+        let unanswered = frames(&mut socket, Duration::from_millis(900)).await;
+        assert!((FRAMES_IN_FLIGHT + 1..=TRACK_FRAMES).contains(&unanswered), "{unanswered} frames went out without an answer");
+        {
+            let told = told.lock().unwrap();
+            assert!(told.contains(&"bitrate 5000".to_string()) && told.contains(&"hold true".to_string()), "{told:?}");
+        }
+        socket.send(Message::text(json!({ "type": "lane", "lane": "reliable" }).to_string())).await.expect("reliable");
+        assert!(frames(&mut socket, Duration::from_millis(600)).await >= 1, "the stream goes on when the frames on the track are lost");
+        assert_eq!(told.lock().unwrap().last().map(String::as_str), Some("hold false"));
+    }
+
+    #[test]
+    fn the_lane_message_is_bounded() {
+        assert_eq!(Lane::from_message(&json!({ "lane": "track", "kbps": 9_000, "full": true })), Lane { track_kbps: Some(9_000), full: true });
+        for other in [json!({ "lane": "reliable", "kbps": 9_000, "full": true }), json!({ "kbps": 1 }), json!({ "lane": "track", "kbps": -4 })] {
+            assert_eq!(Lane::from_message(&other), Lane::default());
+        }
+        let mut rate = RateControl::new(&StreamChoice::from_hello(&json!({ "video": ["h264"], "bitrate": 3_000 })));
+        assert_eq!((rate.follow(90_000), rate.follow(1)), (None, Some(TRACK_SMALLEST_KBPS)), "the chosen bitrate stays the limit");
+        let mut auto = RateControl::new(&StreamChoice::from_hello(&json!({ "video": ["h264"] })));
+        assert_eq!(auto.follow(90_000), Some(AUTO_MAX_KBPS));
     }
 
     #[test]
