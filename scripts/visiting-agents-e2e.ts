@@ -13,6 +13,7 @@ const PASSWORD = "visiting-agents-password-1";
 const ADA = "ada@example.com";
 const ANN = "ann@example.com";
 const BRIEF = "Ann is free after 14:00.";
+const CANARY = "canary-7f3a-private-note";
 const checks = new Checks();
 const secret = () => randomBytes(48).toString("hex");
 const runDir = await mkdtemp(join(process.env.CODEBOT_E2E_RUN_ROOT ?? tmpdir(), "visiting-agents-"));
@@ -73,6 +74,59 @@ async function startApp(name: string, account: string) {
         Boolean,
         75_000,
       ),
+    point: (selector: string, text = "") =>
+      until(
+        `${name}: point at ${text || selector}`,
+        () =>
+          call<string>(
+            `async ({ selector, text }) => {
+              const found = [...document.querySelectorAll(selector)].find((e) => !text || e.getAttribute("aria-label") === text || e.innerText.trim() === text || e.innerText.trim().startsWith(text + "\\n"));
+              if (!found) return "missing";
+              if (found.disabled) return "off";
+              found.scrollIntoView({ block: "nearest" });
+              await new Promise((done) => setTimeout(done, 300));
+              const box = found.getBoundingClientRect();
+              const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+              const hit = document.elementFromPoint(x, y);
+              if (!hit || !found.contains(hit)) return "covered by " + (hit ? hit.tagName + "." + hit.className : "nothing");
+              for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+                const init = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, buttons: type.endsWith("down") ? 1 : 0, pointerId: 1, pointerType: "mouse", isPrimary: true };
+                hit.dispatchEvent(type.startsWith("pointer") ? new PointerEvent(type, init) : new MouseEvent(type, init));
+              }
+              return "ok";
+            }`,
+            { selector, text },
+          ),
+        (value) => value === "ok" || value.startsWith("covered"),
+        30_000,
+      ),
+    read: (selector: string) =>
+      call<string[]>(
+        `async (selector) => [...document.querySelectorAll(selector)].map((e) => (e.innerText ?? "").trim())`,
+        selector,
+      ),
+    fill: (selector: string, text: string) =>
+      call<boolean>(
+        `async ({ selector, text }) => {
+          const field = document.querySelector(selector);
+          if (!field) return false;
+          const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          Object.getOwnPropertyDescriptor(proto, "value").set.call(field, text);
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+          field.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        }`,
+        { selector, text },
+      ),
+    openChat: () =>
+      until(
+        `the chat is in the sidebar of ${name}`,
+        () =>
+          call<boolean>(
+            `async () => { const row = [...document.querySelectorAll(".agent-row")].find((e) => e.innerText.includes("Weekend trip")); (row?.matches("button") ? row : row?.querySelector("button") ?? row)?.click(); return Boolean(row); }`,
+          ),
+        Boolean,
+      ),
     signIn: async (email: string) => {
       const state = await call<{ status: string }>(`async () => window.codebot.auth.getState()`);
       if (state.status !== "signed_in")
@@ -86,14 +140,14 @@ async function startApp(name: string, account: string) {
         (value) => value.status === "signed_in",
       );
     },
-    agent: (agentName: string, description: string) =>
+    agent: (agentName: string, description: string, provider?: string) =>
       call<{ id: string }>(
-        `async ({ agentName, description }) => {
-          await window.codebot.agent.createAgent({ name: agentName, description, avatarSeed: crypto.randomUUID(), avatarHue: null, avatarColor: null, initialMessage: "hello" }, "local");
+        `async ({ agentName, description, provider }) => {
+          await window.codebot.agent.createAgent({ name: agentName, description, avatarSeed: crypto.randomUUID(), avatarHue: null, avatarColor: null, initialMessage: "hello", ...(provider ? { provider } : {}) }, "local");
           const agent = (await window.codebot.agent.listAgents("local")).find((entry) => entry.name === agentName);
           return { id: agent.id };
         }`,
-        { agentName, description },
+        { agentName, description, provider: provider ?? null },
       ),
     write: (channelId: string, text: string, serverId = "local") =>
       call(
@@ -173,7 +227,7 @@ async function main(): Promise<void> {
   await signUp(ADA, "Ada Owner");
   const annToken = await signUp(ANN, "Ann Guest");
 
-  const host = await startApp("ada", service.origin);
+  let host = await startApp("ada", service.origin);
   await host.signIn(ADA);
   await host.agent("Helper", "Test");
   await host.call(
@@ -187,7 +241,9 @@ async function main(): Promise<void> {
 
   let guest = await startApp("ann", service.origin);
   await guest.signIn(ANN);
-  const nova = await guest.agent("Nova", "Test");
+  const nova = await guest.agent("Nova", `Test ${CANARY}`);
+  const kim = await guest.agent("Kim", "Test", "kimi").catch((error: unknown) => String(error));
+  say(`An agent of another AI: ${JSON.stringify(kim)}`);
   const made = await host.call<{ invites: Array<{ inviteUrl?: string }> }>(
     `async (input) => window.codebot.agent.channelGuests(input, "local")`,
     { channelId: "trip", action: "invite", email: ANN, showEarlier: false },
@@ -216,34 +272,71 @@ async function main(): Promise<void> {
   );
   await host.visiting({ channelId: "trip", action: "trust", memberId: annId, mayBring: true });
 
-  await until(
-    "the chat is in the sidebar of Ann",
-    () =>
-      guest.call<boolean>(
-        `async () => { const row = [...document.querySelectorAll(".agent-row")].find((e) => e.innerText.includes("Weekend trip")); (row?.matches("button") ? row : row?.querySelector("button") ?? row)?.click(); return Boolean(row); }`,
-      ),
-    Boolean,
-  );
+  await guest.openChat();
   await guest
     .press("Show the people in this chat")
     .catch(() => guest.call(`async () => document.querySelector(".group-people-button")?.click()`));
-  await guest.press("Bring my agent");
+  checks.add("real click: Bring my agent", (await guest.point("button", "Bring my agent")) === "ok");
   const dialog = await until(
     "the window to bring an agent",
     () => guest.body(),
-    (text) => text.includes("Bring your agent into this chat"),
+    (text) => text.includes("Bring your agent into this chat") && text.includes("Choose an agent"),
   );
   checks.add("the window says that the agent only talks", dialog.includes("Your agent only talks here."));
-  await guest.press("Cancel");
-  const brought = await guest.visiting(bring, door);
-  const novaHere = brought.agents[0]?.agentId ?? "";
-  checks.add("Nova is in the chat as the agent of Ann", brought.agents[0]?.mine?.dailyLimit === 40, brought.agents);
+  checks.add("the window says what is missing", dialog.includes("Choose an agent first."), dialog.slice(-300));
+  checks.add(
+    "real click: the field of the agents",
+    (await guest.point(".visiting-select .ui-select-trigger")) === "ok",
+  );
+  const list = await until(
+    "the list of the agents",
+    () => guest.read(".ui-select-content [role=option]"),
+    (rows) => rows.length > 0,
+    15_000,
+  ).catch((): string[] => []);
+  checks.add("the list shows Nova", list.includes("Nova"), list);
+  if (typeof kim !== "string")
+    checks.add(
+      "the list shows why Kim cannot come",
+      list.some((row) => row.startsWith("Kim") && row.includes("it does not use Claude or Codex")),
+      list,
+    );
+  const chosen = await guest.point(".ui-select-content [role=option]", "Nova");
+  checks.add("real click: Nova in the list is in front of the window", chosen === "ok", chosen);
+  const field = await until(
+    "the field shows Nova",
+    () => guest.read(".visiting-select .ui-select-trigger"),
+    (rows) => rows[0] === "Nova",
+    10_000,
+  ).catch(() => ["not chosen"]);
+  checks.add("the field shows the chosen agent", field[0] === "Nova", field);
+  await guest.fill(".visiting-dialog textarea", BRIEF);
+  checks.add("real click: Bring agent", (await guest.point(".visiting-dialog button", "Bring agent")) === "ok");
   await until(
     "the people list shows Nova",
     () => guest.body(),
     (text) => text.includes("Nova") && text.includes("0 of 40 answers today"),
   );
   checks.add("the people list shows Nova as your agent", (await guest.body()).includes("Your agent"));
+  const brought = await guest.visiting({ channelId: "trip", action: "list" }, door);
+  const novaHere = brought.agents[0]?.agentId ?? "";
+  checks.add(
+    "Nova is in the chat as the agent of Ann, with her text",
+    brought.agents[0]?.mine?.dailyLimit === 40 && brought.agents[0]?.mine?.brief === BRIEF,
+    brought.agents,
+  );
+
+  await host.openChat();
+  await host
+    .press("Show the people in this chat")
+    .catch(() => host.call(`async () => document.querySelector(".group-people-button")?.click()`));
+  const hostList = await until(
+    "Ada sees Nova in the people list",
+    () => host.body(),
+    (text) => text.includes("Nova") && text.includes("Ann Guest’s agent"),
+    30_000,
+  ).catch(() => "");
+  checks.add("the owner sees Nova with the name of its owner", hostList !== "");
 
   const before = { ann: guest.claude().length, ada: host.claude().length };
   await host.write("trip", "@Nova when is Ann free?");
@@ -269,6 +362,45 @@ async function main(): Promise<void> {
   checks.add("the AI ran on the computer of Ann, with no tools", toolsAt >= 0 && tools === "", launches);
   checks.add("the AI of Ada did not run", host.claude().length === before.ada, host.claude().length - before.ada);
   checks.add("Ann sees the answer", (await guest.answers("trip", door)).length === 1);
+  checks.add(
+    "the description of the agent did not reach the AI",
+    !guest.claude().slice(before.ann).join("\n").includes(CANARY),
+  );
+
+  checks.add("real click: Settings of Nova", (await guest.point("button", "Settings of Nova")) === "ok");
+  await until(
+    "the settings of Nova",
+    () => guest.body(),
+    (text) => text.includes("Nova in this chat") && text.includes("Pause answers"),
+  );
+  const paused = await guest.point(
+    ".visiting-dialog .ui-switch, .visiting-dialog [role=switch], .visiting-dialog label",
+    "Pause answers",
+  );
+  await guest.fill(".visiting-dialog .visiting-limit", "30");
+  checks.add("real click: Save", (await guest.point(".visiting-dialog button", "Save")) === "ok", paused);
+  const pausedChat = await until(
+    "Nova is paused",
+    () => host.visiting({ channelId: "trip", action: "list" }),
+    (chat) => chat.agents[0]?.state === "paused",
+    30_000,
+  ).catch(() => null);
+  checks.add("the owner of the agent pauses it and changes the limit in the window", pausedChat !== null, paused);
+  const mine = (await guest.visiting({ channelId: "trip", action: "list" }, door)).agents[0]?.mine;
+  checks.add("the new limit is saved", mine?.dailyLimit === 30 && mine.paused, mine);
+  await host.write("trip", "@Nova are you paused?");
+  await sleep(8_000);
+  checks.add("a paused agent does not answer", (await host.answers("trip")).length === 1);
+  const waits = await host.visiting({ channelId: "trip", action: "list" });
+  checks.add("the question waits while the agent is paused", waits.agents[0]?.waiting === 1, waits.agents);
+  checks.add("the chat says that Nova is paused", (await host.body()).includes("Nova is paused by Ann Guest"));
+  await guest.visiting({ channelId: "trip", action: "set", agentId: novaHere, paused: false }, door);
+  await until(
+    "the answer after the pause",
+    () => host.answers("trip"),
+    (list) => list.length === 2,
+  );
+  checks.add("the question gets its answer after the pause", true);
 
   await guest.visiting({ channelId: "trip", action: "set", agentId: novaHere, dailyLimit: 1 }, door);
   await host.write("trip", "@Nova and on Sunday?");
@@ -279,7 +411,7 @@ async function main(): Promise<void> {
   );
   checks.add("after the daily limit the question waits", limited.agents[0]?.waiting === 1, limited.agents);
   await sleep(5_000);
-  checks.add("no answer over the limit", (await host.answers("trip")).length === 1);
+  checks.add("no answer over the limit", (await host.answers("trip")).length === 2);
 
   await guest.quit();
   const offline = await until(
@@ -293,20 +425,88 @@ async function main(): Promise<void> {
   await guest.signIn(ANN);
   door = await chatServer(guest);
   const kept = await guest.visiting({ channelId: "trip", action: "list" }, door);
-  checks.add("the count stays after a restart", kept.agents[0]?.mine?.usedToday === 1, kept.agents);
+  checks.add("the count stays after a restart", kept.agents[0]?.mine?.usedToday === 2, kept.agents);
   await guest.visiting({ channelId: "trip", action: "set", agentId: novaHere, dailyLimit: 40 }, door);
   await until(
     "the waiting question gets its answer",
     () => host.answers("trip"),
-    (list) => list.length === 2,
+    (list) => list.length === 3,
   );
   checks.add("the waiting question gets its answer after the restart", true);
 
-  const removed = await host.visiting({ channelId: "trip", action: "remove", agentId: novaHere });
-  checks.add("the chat owner removes the agent at once", removed.agents.length === 0);
+  await host.quit();
+  host = await startApp("ada", service.origin);
+  await host.signIn(ADA);
+  door = await chatServer(guest);
+  const afterHost = await until(
+    "Nova is ready after the restart of the chat's computer",
+    () => host.visiting({ channelId: "trip", action: "list" }),
+    (chat) => chat.agents[0]?.state === "ready",
+    150_000,
+  ).catch(() => null);
+  checks.add(
+    "the agent stays in the chat after the chat's computer restarts",
+    afterHost?.agents[0]?.agentId === novaHere,
+  );
+  await host.write("trip", "@Nova are you back?");
+  await until(
+    "the answer after the restart of the chat's computer",
+    () => host.answers("trip"),
+    (list) => list.length === 4,
+    150_000,
+  );
+  checks.add("the agent answers after the chat's computer restarts", true);
+
+  await guest.openChat();
+  await guest
+    .press("Show the people in this chat")
+    .catch(() => guest.call(`async () => document.querySelector(".group-people-button")?.click()`));
+  checks.add("real click: Remove Nova", (await guest.point("button", "Remove Nova from this chat")) === "ok");
+  await sleep(500);
+  checks.add(
+    "real click: confirm",
+    (await guest.point(".group-person-confirm button", "Remove Nova from this chat")) === "ok",
+  );
+  const taken = await until(
+    "Nova left",
+    () => host.visiting({ channelId: "trip", action: "list" }),
+    (chat) => chat.agents.length === 0,
+    30_000,
+  ).catch(() => null);
+  checks.add("the owner of the agent removes it in the window", taken !== null);
+
+  const again = await guest.visiting(bring, door);
+  checks.add("Ann brings Nova again", again.agents.length === 1, again.agents);
+  const off = await host.visiting({ channelId: "trip", action: "trust", memberId: annId, mayBring: false });
+  checks.add("the switch off removes the agents of Ann", off.agents.length === 0 && !off.trusted.includes(annId), off);
+  const closed = await until(
+    "Ann may not bring agents",
+    () => guest.visiting({ channelId: "trip", action: "list" }, door),
+    (chat) => !chat.mayBring && chat.agents.length === 0,
+    30_000,
+  ).catch(() => null);
+  checks.add("Ann sees that she may not bring agents", closed !== null);
+  await until(
+    "the button is gone",
+    () => guest.body(),
+    (text) => !text.includes("Bring my agent"),
+    30_000,
+  ).then(
+    () => checks.add("the button Bring my agent is gone", true),
+    () => checks.add("the button Bring my agent is gone", false),
+  );
   await host.write("trip", "@Nova are you there?");
   await sleep(8_000);
-  checks.add("a removed agent is quiet", (await host.answers("trip")).length === 2);
+  checks.add("an agent that the switch removed is quiet", (await host.answers("trip")).length === 4);
+
+  await host.visiting({ channelId: "trip", action: "trust", memberId: annId, mayBring: true });
+  const third = await guest.visiting(bring, door);
+  const removed = await host.visiting({
+    channelId: "trip",
+    action: "remove",
+    agentId: third.agents[0]?.agentId ?? "",
+  });
+  checks.add("the chat owner removes the agent at once", removed.agents.length === 0);
   const home = await until(
     "Ann's app forgets it",
     () => guest.visiting({ channelId: "trip", action: "list" }, door),
