@@ -256,6 +256,9 @@ Commands (the app binary is `CODEBOT_E2E_SHELL_BIN`, else the debug build of the
   soak of `SOAK_MINUTES` (default 30) with idle time and traffic.
 - `SC_NO_CLIENT=1` starts no client app (1 hidden copy, not 2). `--old-client=<tag>` runs the page of the peers with
   the team client of an older release (`git archive` of `packages/team-client/src`).
+- `SC_ONLY=resilience,removal` runs only these scenarios, to find a cause: `sweep`, `settings`, `behaviour`, `many`,
+  `resilience`, `afterwards`, `removal`, `soak`. `SC_CLIENT_SLEEPS=2,20` and `SC_HOST_SLEEPS=2` set the sleep times.
+  When a peer cannot connect, the log shows its last steps (Signal, ICE, channels, sign-in).
 
 What it covers:
 
@@ -273,8 +276,25 @@ What it covers:
 - The network changes, Signal and the account service are away, the client sleeps, the host sleeps and wakes, the host
   restarts, two clients, the same account on two computers, the same client twice, a member that the owner removes.
 
-Not covered: a real loss of the network (it needs root), a host of an older release (it needs an old app build), a
-client restart of the Mac app in the soak, and the update of the host.
+- The features that the Mac host does not serve yet (`routes.unserved.json`: the connections, WhatsApp, the password
+  managers, custom agents, the audit log, the roles, the machine use, the routine destinations, the CRM). The Mac
+  client reads each one on the joined host. The answer must be the text of the feature ("not supported by this
+  connection"), not a connection error.
+- A removal of a member. The account service raises the auth epoch of the host, so Signal ends the session of each
+  person of the host. A person who stays a member (the page peer and the Mac client) must be online again without an
+  action.
+- `servers.login` on a joined WebRTC host.
+
+The host "sleep" is `SIGSTOP` of the app. It does not stop the WebKit processes of the WebRTC page, so the direct
+connection stays up and only the answers stop: it is a host that hangs. The long part checks that Try again on the Mac
+client then shows that the host is not online. A real sleep of the host computer is not covered.
+
+No TURN server runs in the test. When ICE fails, the client then says "could not reach the relay server"
+(`timeout/connect/no_relay`): read it as "no direct connection".
+
+Not covered: a real loss of the network (it needs root), a real sleep of the host computer, a host of an older release
+(it needs an old app build), a client restart of the Mac app in the soak, and the update of the host (the test mode of
+the shell has no updater).
 
 ## Focused tests
 
