@@ -316,6 +316,11 @@ function answerTurn(message) {
   turns += 1;
   const started = Date.now();
   const text = promptText(message);
+  if (LOG)
+    fs.appendFileSync(
+      `${LOG}.prompts`,
+      `${JSON.stringify({ turn: turns, session: sessionId, prompt: text, args: args.join(" ") })}\n`,
+    );
   const userUuid = save({ type: "user", message: message.message, uuid: message.uuid });
   log({
     turn: turns,
