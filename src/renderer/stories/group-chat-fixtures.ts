@@ -56,6 +56,7 @@ export function groupChatSeeds(): MockChannelSeed[] {
         revision: 1,
         createdAt: at,
         talk: "people",
+        agentsAnswer: "auto",
         people: [
           { memberId: "member-self", since: "start" },
           { memberId: "member-alice", since: "start" },
@@ -87,6 +88,7 @@ export function groupChatSeeds(): MockChannelSeed[] {
         revision: 1,
         createdAt: at,
         talk: "people",
+        agentsAnswer: "auto",
         people: [
           { memberId: "member-self", since: "start" },
           { memberId: "member-alice", since: "start" },
@@ -198,6 +200,7 @@ export function askedChatSeed(reader: "host" | "guest"): MockChannelSeed {
       revision: 1,
       createdAt: at,
       talk: "people",
+      agentsAnswer: "auto",
       people: [
         { memberId: "member-self", since: "start" },
         { memberId: "member-alice", since: "start" },

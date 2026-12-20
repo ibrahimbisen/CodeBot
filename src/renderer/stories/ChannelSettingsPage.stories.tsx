@@ -67,6 +67,7 @@ function fakeController(scenario: Scenario): ChannelsController {
         leadAgentId: agents[0]?.id ?? null,
         members: agents.map((agent) => ({ agentId: agent.id })),
         people: scenario.people.length ? [{ memberId: self }, ...scenario.people.map((p) => ({ memberId: p.id }))] : [],
+        ...(scenario.people.length ? { talk: "people" as const, agentsAnswer: "auto" as const } : {}),
         browser: { kind: "members" },
         isolated: true,
         icon: { name: "briefcase", hue: "blue" },

@@ -1,0 +1,719 @@
+{
+ "chats": {
+  "work": {
+   "agents": [
+    {
+     "name": "Hexis Company Builder",
+     "role": "General Hexis help",
+     "about": "Paperwork, research and documents for the company Hexis."
+    },
+    {
+     "name": "SIBR Proposal expert",
+     "role": "SBIR proposals",
+     "about": "Researches what makes SBIR proposals win, checks the rules, helps to write and review drafts."
+    },
+    {
+     "name": "Contract Finder",
+     "role": "Defense contracts",
+     "about": "Finds defense contracts that Hexis can go after on official sites like SAM.gov and DIU."
+    }
+   ],
+   "earlier": [
+    [
+     "Mehmet",
+     "person",
+     "hey brochamiacho, your laptops on"
+    ],
+    [
+     "Ibrahim",
+     "person",
+     "Ayoooo"
+    ]
+   ],
+   "sender": "Ibrahim"
+  },
+  "home": {
+   "agents": [
+    {
+     "name": "Max",
+     "role": "Travel planner",
+     "about": "Plans trips, routes, flights and hotels for the family."
+    },
+    {
+     "name": "Luna",
+     "role": "Cooking and shopping",
+     "about": "Recipes, meal plans and shopping lists."
+    }
+   ],
+   "earlier": [
+    [
+     "Ayşe",
+     "person",
+     "pazar günü annemlere gidiyoruz unutmayın"
+    ],
+    [
+     "Deniz",
+     "person",
+     "ok im in"
+    ]
+   ],
+   "sender": "Ibrahim"
+  }
+ },
+ "examples": [
+  {
+   "chat": "work",
+   "text": "okay let themintroduce themselves thoug",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "work",
+   "text": "let them introduce themselves",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "work",
+   "text": "Introduce yourselves agents",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "work",
+   "text": "agents who can help with the sbir draft?",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "contract finder find open drone contracts",
+   "expect": "agents",
+   "who": [
+    "Contract Finder"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "hey contract finder, anything new on sam.gov today",
+   "expect": "agents",
+   "who": [
+    "Contract Finder"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "can sm1 check if theres any open drone contracts on sam.gov",
+   "expect": "agents",
+   "who": [
+    "Contract Finder"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "need a 1 page summary of what makes phase 1 sbir proposals win",
+   "expect": "agents",
+   "who": [
+    "SIBR Proposal expert"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "bots what do u think of our pitch",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "work",
+   "text": "which one of you does paperwork",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "company builder can u draft the nda for the supplier",
+   "expect": "agents",
+   "who": [
+    "Hexis Company Builder"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "yo proposal expert review my draft pls",
+   "expect": "agents",
+   "who": [
+    "SIBR Proposal expert"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "whats the deadline for the navy sbir topic, can the agents look it up",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "ok agents, summarize what we decided today",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "ajanlar kendilerini tanıtsın",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "work",
+   "text": "Contract Finder, ihale var mı bu hafta?",
+   "expect": "agents",
+   "who": [
+    "Contract Finder"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "sibr proposal expert whats the page limit for phase 1",
+   "expect": "agents",
+   "who": [
+    "SIBR Proposal expert"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "and what about phase 2?",
+   "expect": "agents",
+   "who": [
+    "SIBR Proposal expert"
+   ],
+   "reply": "agent:SIBR Proposal expert"
+  },
+  {
+   "chat": "work",
+   "text": "yes do it",
+   "expect": "agents",
+   "who": [
+    "Hexis Company Builder"
+   ],
+   "agentSaid": [
+    "Hexis Company Builder",
+    "I can draft the NDA for the supplier. Do you want me to write it now?"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "also add the pricing section",
+   "expect": "agents",
+   "who": [
+    "Hexis Company Builder"
+   ],
+   "working": "Hexis Company Builder"
+  },
+  {
+   "chat": "work",
+   "text": "someone find me defense contracts for small drones under 5m",
+   "expect": "agents",
+   "who": [
+    "Contract Finder"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "can the ai guys draft a one pager for hexis",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "hexis company builder make a doc with our meeting notes",
+   "expect": "agents",
+   "who": [
+    "Hexis Company Builder"
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "each of you give me one idea for the company name",
+   "expect": "agents",
+   "who": "all",
+   "agentSaid": [
+    "Hexis Company Builder",
+    "Yo, I'm here. Tag one of us with @ and say what you need."
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "robots, roll call",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "work",
+   "text": "agents write me a cover letter for the sbir submission",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "hey AIs research what competitors got awarded last year",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "which agent handles contracts?",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "agents, any of you know when the DIU solicitation closes?",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "proposal expert + contract finder: which topic fits us best",
+   "expect": "agents",
+   "who": [
+    "SIBR Proposal expert",
+    "Contract Finder"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "max plan us a weekend in izmir",
+   "expect": "agents",
+   "who": [
+    "Max"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "luna whats a quick dinner with chicken and rice",
+   "expect": "agents",
+   "who": [
+    "Luna"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "hey max, how long is the drive to bodrum",
+   "expect": "agents",
+   "who": [
+    "Max"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "Luna, alışveriş listesi yapar mısın",
+   "expect": "agents",
+   "who": [
+    "Luna"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "can someone make a shopping list for the bbq saturday, luna maybe?",
+   "expect": "agents",
+   "who": [
+    "Luna"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "what do you think, max?",
+   "expect": "agents",
+   "who": [
+    "Max"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "agents pls plan dinner + a trip for next weekend",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "home",
+   "text": "max and luna introduce urselves",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "home",
+   "text": "botlar, bu akşam ne pişirelim?",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "home",
+   "text": "yapay zekalar bi kendinizi tanıtın",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "home",
+   "text": "Max bize Kapadokya için 3 günlük plan yap",
+   "expect": "agents",
+   "who": [
+    "Max"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "make it vegetarian",
+   "expect": "agents",
+   "who": [
+    "Luna"
+   ],
+   "reply": "agent:Luna"
+  },
+  {
+   "chat": "home",
+   "text": "14 to 16 march",
+   "expect": "agents",
+   "who": [
+    "Max"
+   ],
+   "agentSaid": [
+    "Max",
+    "I can plan the Izmir weekend. Which dates do you want?"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "thx luna, can you also add drinks",
+   "expect": "agents",
+   "who": [
+    "Luna"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "ok so who of you ai can book restaurants",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "home",
+   "text": "travel planner what's the cheapest month for japan",
+   "expect": "agents",
+   "who": [
+    "Max"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "luna and max, plan saturday: dinner and a day trip",
+   "expect": "agents",
+   "who": "all"
+  },
+  {
+   "chat": "home",
+   "text": "can the bots suggest a movie for tonight",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "home",
+   "text": "need the ai to find flight options ist to london in march",
+   "expect": "agents",
+   "who": [
+    "Max"
+   ]
+  },
+  {
+   "chat": "home",
+   "text": "hey agents r u there",
+   "expect": "agents",
+   "who": "any"
+  },
+  {
+   "chat": "work",
+   "text": "hey brochamiacho, your laptops on",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "Ayoooo",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "this shit works",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "i can reply too",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "ou shi",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "lol",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "😂😂😂",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "👍",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "ok",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "mehmet did u send the invoice to the client",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "@Mehmet check this",
+   "expect": "none",
+   "mention": true
+  },
+  {
+   "chat": "work",
+   "text": "yeah agreed",
+   "expect": "none",
+   "reply": "person"
+  },
+  {
+   "chat": "work",
+   "text": "im gonna grab lunch brb",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "the contract finder thing is kinda slow ngl",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "did you see what the proposal expert wrote lmao",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "meeting at 3 works for me",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "bro my laptop died again",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "wanna hop on a call in 10?",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "nice",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "haha true",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "ibrahim can you review my PR when you get a sec",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "i think we should focus on the navy topic first, what do you think mehmet",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "thanks!",
+   "expect": "none",
+   "agentSaid": [
+    "Contract Finder",
+    "I found 3 open drone contracts on SAM.gov. The list is above."
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "good bot",
+   "expect": "none",
+   "agentSaid": [
+    "Contract Finder",
+    "I found 3 open drone contracts on SAM.gov. The list is above."
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "ok cool that makes sense",
+   "expect": "none",
+   "agentSaid": [
+    "SIBR Proposal expert",
+    "Phase 1 proposals have a 15 page limit."
+   ]
+  },
+  {
+   "chat": "work",
+   "text": "tamam görüşürüz",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "abi toplantı kaçta",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "yarın ofise geliyor musun",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "i'll send you the deck tonight",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "whos picking up the prototype from the shop",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "happy birthday mehmet!!! 🎂",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "did we ever pay the lawyer",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "lmaooo",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "wait what",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "sorry was in a meeting",
+   "expect": "none"
+  },
+  {
+   "chat": "work",
+   "text": "we got the grant!!!!",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "what time is dinner",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "anne aradı mı seni",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "im at the store need anything?",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "deniz can you pick up milk",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "max is so dramatic lol",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "love you guys",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "who took my charger",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "evet",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "running late 10 min",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "ayşe did you book the hotel or should i",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "that trip plan from max looked good, lets do it",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "i told luna to make a list yesterday",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "gn",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "eve gelince konuşuruz",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "@Deniz bak şuna",
+   "expect": "none",
+   "mention": true
+  },
+  {
+   "chat": "home",
+   "text": "no way haha",
+   "expect": "none",
+   "reply": "person"
+  },
+  {
+   "chat": "home",
+   "text": "guys the wifi password changed its on the fridge",
+   "expect": "none"
+  },
+  {
+   "chat": "home",
+   "text": "can you believe this weather",
+   "expect": "none"
+  }
+ ]
+}

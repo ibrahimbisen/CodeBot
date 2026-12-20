@@ -3,6 +3,7 @@ import { translateFor } from "@codebot/i18n";
 
 import "./window-controls.css";
 import { webviewLabel } from "./tauri-global";
+import { isDragTarget } from "./window-drag";
 
 type CaptionAction = "minimize" | "maximize" | "close";
 
@@ -83,10 +84,6 @@ export function installWindowControls(target: Window = window): void {
 
   const bar = document.createElement("div");
   bar.className = "window-caption";
-  bar.setAttribute("data-tauri-drag-region", "");
-  const title = document.createElement("span");
-  title.className = "window-caption-title";
-  title.textContent = t("window.title");
   const buttons = document.createElement("div");
   buttons.className = "window-caption-buttons";
 
@@ -105,13 +102,18 @@ export function installWindowControls(target: Window = window): void {
   button("minimize", t("window.minimize"), ["minimize"]);
   const maximize = button("maximize", t("window.maximize"), ["maximize", "restore"]);
   button("close", t("window.close"), ["close"]);
-  bar.append(title, buttons);
+  bar.append(buttons);
 
-  bar.addEventListener("contextmenu", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    invoke("shell_window_menu");
-  });
+  target.addEventListener(
+    "contextmenu",
+    (event) => {
+      if (!(event.target instanceof Element) || !isDragTarget(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      invoke("shell_window_menu");
+    },
+    true,
+  );
 
   let placed = "";
   const placeMaximize = () => {
