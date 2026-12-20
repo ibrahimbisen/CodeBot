@@ -183,3 +183,106 @@
     color: HighlightText;
   }
 }
+
+:root[data-codebot-caption-style] {
+  --codebot-caption-height: 0px;
+  --codebot-caption-row: 36px;
+  --codebot-caption-button: 46px;
+  --codebot-caption-gap: 0px;
+  --codebot-caption-edge: 0px;
+  --codebot-window-controls-inset: calc(
+    3 *
+    var(--codebot-caption-button) +
+    2 *
+    var(--codebot-caption-gap) +
+    var(--codebot-caption-edge) +
+    8px
+  );
+}
+
+:root[data-codebot-caption-style][data-codebot-caption-fullscreen] {
+  --codebot-window-controls-inset: 0px;
+}
+
+:root[data-codebot-caption-style] .window-caption {
+  inset: 0 0 auto auto;
+  height: var(--codebot-caption-row);
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
+:root[data-codebot-caption-style] .window-caption-title {
+  display: none;
+}
+
+:root[data-codebot-caption-style] .window-caption-buttons {
+  align-items: center;
+  gap: var(--codebot-caption-gap);
+  padding-inline-end: var(--codebot-caption-edge);
+}
+
+:root[data-codebot-caption-style] .window-caption-button {
+  width: var(--codebot-caption-button);
+  padding-top: 2px;
+}
+
+:root[data-codebot-caption-style="b"] .window-caption {
+  padding-top: 2px;
+}
+
+:root[data-codebot-caption-style] .window-caption-button svg {
+  width: 10px;
+  height: 10px;
+}
+
+:root[data-codebot-caption-style="b"] {
+  --codebot-caption-button: 28px;
+  --codebot-caption-gap: 2px;
+  --codebot-caption-edge: 8px;
+}
+
+:root[data-codebot-caption-style="b"] .window-caption-button {
+  height: 28px;
+  padding-top: 0;
+  border-radius: var(--codebot-radius-md);
+  color: var(--codebot-text-muted);
+}
+
+:root[data-codebot-caption-style="b"] .window-caption-button svg {
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:root[data-codebot-caption-style="c"] .window-caption-buttons::before {
+  width: 1px;
+  height: 16px;
+  margin-inline-end: 4px;
+  background: var(--codebot-border);
+  content: "";
+}
+
+:root[data-codebot-caption-style="c"] {
+  --codebot-caption-button: 44px;
+  --codebot-caption-edge: 0px;
+}
+
+:root[data-codebot-caption-style]
+  :is(
+    .conversation-panel:not(:has(> .side-panel-header)) > .conversation-header,
+    .side-panel-header,
+    .page-header,
+    .wfn-hud-top,
+    .library-path-head,
+    .remote-desktop-header
+  ) {
+  border-inline-end: var(--codebot-window-controls-inset) solid transparent;
+}
+
+:root[data-codebot-caption-style] .side-panel-toggle-slot {
+  translate: calc(-1 * var(--codebot-window-controls-inset)) 0;
+}
+
+:root[data-codebot-caption-style] .settings-page-close {
+  display: none;
+}

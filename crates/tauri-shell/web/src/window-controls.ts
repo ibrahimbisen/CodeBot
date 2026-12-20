@@ -33,6 +33,11 @@ const GLYPHS: Record<CaptionAction | "restore", string> = {
   close: "\uE8BB",
 };
 
+export function captionStyle(search: string): string | null {
+  const style = new URLSearchParams(search).get("captionStyle");
+  return style === "a" || style === "b" || style === "c" ? style : null;
+}
+
 export function ownsCaption(search: string): boolean {
   return new URLSearchParams(search).get("caption") === "windows";
 }
@@ -138,6 +143,8 @@ export function installWindowControls(target: Window = window): void {
   };
 
   root.dataset.codebotCaption = "windows";
+  const style = captionStyle(target.location.search);
+  if (style) root.dataset.codebotCaptionStyle = style;
   document.body.prepend(bar);
 
   void document.fonts
