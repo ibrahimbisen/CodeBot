@@ -169,6 +169,11 @@
   height: var(--codebot-icon-sm);
 }
 
+.computers-page-stats-more {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
 .computers-page-stat-value {
   font-variant-numeric: tabular-nums;
 }
@@ -212,5 +217,11 @@
 @media (prefers-reduced-motion: reduce) {
   .computers-page-stats[data-loading] {
     animation: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .computers-page-stats {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

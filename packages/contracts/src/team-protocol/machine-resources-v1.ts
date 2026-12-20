@@ -1,5 +1,15 @@
 import { isDynamicRecord, isOneOf, isString } from "../runtime-values";
-import { adminRoute, count, empty, fields, identifier, nullable, type OptionalRouteCodec, string } from "./admin-wire";
+import {
+  adminRoute,
+  count,
+  empty,
+  fields,
+  identifier,
+  list,
+  nullable,
+  type OptionalRouteCodec,
+  string,
+} from "./admin-wire";
 
 export const MACHINE_RESOURCES_CAPABILITY = "machine-resources-v1";
 
@@ -15,6 +25,13 @@ export type MachineMetric = (typeof MACHINE_METRICS)[number];
 export const MACHINE_ALERT_LEVEL_MIN = 50;
 export const MACHINE_ALERT_LEVEL_MAX = 99;
 
+/** The GPU and drive lists of a newer host (`MachineGpu`, `MachineDrive`), for owners and admins. */
+export const machineGpus = list(fields({ name: string(256), percent: nullable(count) }), 16);
+export const machineDrives = list(
+  fields({ name: string(256), mount: string(256), freeBytes: count, totalBytes: count }),
+  16,
+);
+
 const metrics = fields(
   {
     diskUsedBytes: nullable(count),
@@ -26,7 +43,7 @@ const metrics = fields(
     cpuMillicores: count,
     checkedAt: string(64),
   },
-  { gpuPercent: nullable(count) },
+  { gpuPercent: nullable(count), gpus: machineGpus, disks: machineDrives },
 );
 
 const alerts = fields({

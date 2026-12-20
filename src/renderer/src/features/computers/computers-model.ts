@@ -1,4 +1,5 @@
 import type { MachineMetrics, ServerSummary } from "@codebot/contracts/ipc";
+import { machineMetricPercent } from "@codebot/contracts/ipc";
 import { ADVANCED_FEATURES_CAPABILITY } from "@codebot/contracts/team-protocol/advanced-features-v1";
 import { MACHINE_LOAD_CAPABILITY } from "@codebot/contracts/team-protocol/machine-load-v1";
 import { MACHINE_RESOURCES_CAPABILITY } from "@codebot/contracts/team-protocol/machine-resources-v1";
@@ -151,4 +152,73 @@ export function computerAdvancedFeaturesReadable(server: ServerSummary): boolean
 
 export function orderComputers(rows: readonly ComputerRow[]): ComputerRow[] {
   return [...rows.filter((row) => row.thisComputer), ...rows.filter((row) => !row.thisComputer)];
+}
+
+/** One bar of a computer row: the CPU, the memory, one GPU or one drive. */
+export type ComputerStatLine =
+  | { kind: "cpu" | "memory" | "gpu"; name: string | null; percent: number | null; free: null; total: null }
+  | { kind: "disk"; name: string | null; percent: number | null; free: number | null; total: number };
+
+/** The bars shown before the "+N more" button; every bar shows once it is pressed. */
+export const COMPUTER_STATS_SHOWN = 8;
+
+const GPU_NAME_NOISE = [/\((?:R|TM)\)/gi, /^NVIDIA\s+(?:GeForce\s+)?/i, /^AMD\s+/i, /^Intel\s+/i];
+
+/** `NVIDIA GeForce RTX 4070 Ti` → `RTX 4070 Ti`, `Intel(R) UHD Graphics 770` → `UHD Graphics 770`. */
+export function shortGpuName(name: string): string {
+  const short = GPU_NAME_NOISE.reduce((text, noise) => text.replace(noise, ""), name)
+    .replace(/\s+/g, " ")
+    .trim();
+  return short || name.trim();
+}
+
+/** `C:` with its volume name: `Data (D:)`; a Mac volume by its name, else its mount point. */
+export function driveName(drive: { name: string; mount: string }): string {
+  const name = drive.name.trim();
+  if (/^[A-Za-z]:$/.test(drive.mount)) return name ? `${name} (${drive.mount})` : drive.mount;
+  return name || drive.mount;
+}
+
+function usedPercent(free: number, total: number): number | null {
+  return total > 0 ? Math.floor(Math.min(1, Math.max(0, (total - free) / total)) * 100) : null;
+}
+
+/**
+ * The bars of one reading: CPU and memory, then every GPU and every drive of a newer host, else its single GPU and
+ * disk numbers (an older host).
+ */
+export function computerStatLines(metrics: MachineMetrics): ComputerStatLine[] {
+  const lines: ComputerStatLine[] = [
+    { kind: "cpu", name: null, percent: machineMetricPercent(metrics, "cpu"), free: null, total: null },
+    { kind: "memory", name: null, percent: machineMetricPercent(metrics, "memory"), free: null, total: null },
+  ];
+  if (metrics.gpus)
+    for (const gpu of metrics.gpus)
+      lines.push({
+        kind: "gpu",
+        name: shortGpuName(gpu.name),
+        percent: gpu.percent,
+        free: null,
+        total: null,
+      });
+  else if (metrics.gpuPercent !== undefined && metrics.gpuPercent !== null)
+    lines.push({ kind: "gpu", name: null, percent: metrics.gpuPercent, free: null, total: null });
+  if (metrics.disks?.length)
+    for (const disk of metrics.disks)
+      lines.push({
+        kind: "disk",
+        name: driveName(disk),
+        percent: usedPercent(disk.freeBytes, disk.totalBytes),
+        free: disk.freeBytes,
+        total: disk.totalBytes,
+      });
+  else if (metrics.diskTotalBytes !== null)
+    lines.push({
+      kind: "disk",
+      name: null,
+      percent: machineMetricPercent(metrics, "disk"),
+      free: metrics.diskFreeBytes,
+      total: metrics.diskTotalBytes,
+    });
+  return lines;
 }

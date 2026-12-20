@@ -85,7 +85,21 @@ const fleet: { server: ServerSummary; reading?: ComputerReading }[] = [
     }),
   },
   { server: server("mini-2", "Mac mini (studio)", { platform: "darwin", state: "offline" }) },
-  { server: server("desk-1", "Gaming PC", { platform: "win32" }), reading: metrics(91, 29, 32) },
+  {
+    server: server("desk-1", "Gaming PC", { platform: "win32" }),
+    reading: {
+      ...metrics(91, 29, 32, 40),
+      gpus: [
+        { name: "Intel(R) UHD Graphics 770", percent: 2 },
+        { name: "NVIDIA GeForce RTX 4080", percent: 78 },
+        { name: "NVIDIA GeForce RTX 3060", percent: 40 },
+      ],
+      disks: [
+        { name: "", mount: "C:", freeBytes: 380 * GB, totalBytes: 1000 * GB },
+        { name: "Games", mount: "D:", freeBytes: 1200 * GB, totalBytes: 2000 * GB },
+      ],
+    },
+  },
   {
     server: server("desk-2", "Work PC", { platform: "win32", remoteDesktopAvailable: false }),
     reading: metrics(7, 6, 16),
