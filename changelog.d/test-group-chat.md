@@ -6,3 +6,5 @@
 - A person who is invited to one chat gets no answer from the list of people when the request names another chat. The
   safety test for invited people now runs with a person who is in the chat; before, that person waited outside, so a
   part of the test checked nothing.
+- After a person joined a group chat without the earlier messages, an agent that had answered in that chat before gave
+  no more answers until CodeBot restarted. The agent answers again at once.

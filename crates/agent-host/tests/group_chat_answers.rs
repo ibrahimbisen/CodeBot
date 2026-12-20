@@ -366,3 +366,27 @@ async fn an_old_request_does_not_start_by_itself_after_a_restart() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(lock(&world.factory.prompts).is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_answers_again_after_a_person_joined_without_the_earlier_messages() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.send("sam", "m1", "the old plan", false, Some(&ada)).await;
+    world.settled().await;
+    world
+        .host
+        .run(|host| async move {
+            let channel = codebot_agent_host::channels::store::store(&host).channel("c1").unwrap();
+            let mut people = channel["people"].as_array().unwrap().clone();
+            people.push(json!({ "memberId": "dana" }));
+            codebot_agent_host::channels::people::set_people(&host, person("pat"), "c1", channel["revision"].as_i64().unwrap(), Value::Array(people), None).await.unwrap();
+        })
+        .await
+        .unwrap();
+    world.send("dana", "m2", "hello there", false, Some(&ada)).await;
+    let page = world.settled().await;
+    let said: Vec<String> = answers(&page).into_iter().map(|answer| answer.1).collect();
+    assert_eq!(said, vec![format!("Hello from {ada}"), format!("Hello from {ada}")], "the agent answers the question after the join: {page}");
+    let prompts = lock(&world.factory.prompts).clone();
+    assert!(!prompts.last().unwrap().contains("the old plan"), "the answer for the new person does not get the earlier message");
+}
