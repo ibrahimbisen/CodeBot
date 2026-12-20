@@ -13,6 +13,7 @@ use codebot_app_services::chat_invitations;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 const CHAT_SERVER_NAME_PREFIX: &str = "Chat: ";
 const ACCEPTED_HOST_RETRIES: [std::time::Duration; 3] =
@@ -36,6 +37,10 @@ fn is_local_development_api(value: &str) -> bool {
 fn origin(value: &str) -> Option<String> {
     url::Url::parse(value).ok().map(|url| url.origin().ascii_serialization())
 }
+
+/// The waits before the host is asked again if its remote desktop is ready.
+const REMOTE_DESKTOP_CHECKS: [Duration; 3] = [Duration::from_secs(20), Duration::from_secs(60), Duration::from_secs(120)];
+const REMOTE_DESKTOP_CHECK_LAST: Duration = Duration::from_secs(300);
 
 /// `optionalHostKeyHandovers(preview.keyHandovers)` and `followHostKeyHandovers`.
 fn follows_handovers(host_id: &str, trusted_fingerprint: &str, advertised: &str, handovers: Option<&Value>) -> bool {
@@ -138,18 +143,64 @@ impl Inner {
                 this.trace.mark(&id, Phase::FirstRequest, outcome);
             };
             let probe = async {
-                if let Some(server) = &server {
-                    let patch = this.probe_remote_desktop(server).await.unwrap_or_else(|_| {
-                        let mut patch = Map::new();
-                        patch.insert("remoteDesktopAvailable".into(), json!(false));
-                        patch
-                    });
-                    if this.update(&id, &patch).await.is_ok() {
-                        this.emit_changed();
-                    }
+                if server.is_some() {
+                    this.check_remote_desktop(&id).await;
+                    this.watch_remote_desktop(&id);
                 }
             };
             tokio::join!(levels, roster, probe);
+        });
+    }
+
+    /// Asks the host if its remote desktop is ready, and keeps the answer. A host advertises `remote-desktop` only
+    /// while its screen capture works, so a host without the capability is asked for its capabilities again.
+    pub(crate) async fn check_remote_desktop(self: &Arc<Self>, server_id: &str) -> bool {
+        let Some(server) = lock(&self.store).find(server_id).cloned() else { return false };
+        let sequence = lock(&self.connections).status_for(server_id).connection_sequence;
+        let known = lock(&self.connections)
+            .compatibility_for(server_id)
+            .is_some_and(|known| known.capabilities.iter().any(|name| name == crate::client::REMOTE_DESKTOP_CAPABILITY));
+        let before = lock(&self.connections).compatibility_for(server_id).cloned();
+        if !known {
+            let _ = self.ensure_compatibility(&server, true).await;
+        }
+        let patch = self.probe_remote_desktop(&server).await.unwrap_or_else(|_| {
+            let mut patch = Map::new();
+            patch.insert("remoteDesktopAvailable".into(), json!(false));
+            patch
+        });
+        let ready = patch.get("remoteDesktopAvailable") == Some(&json!(true));
+        {
+            let connections = lock(&self.connections);
+            if connections.status_for(server_id).connection_sequence != sequence {
+                return ready;
+            }
+        }
+        let same = lock(&self.store).find(server_id).is_some_and(|now| patch.iter().all(|(key, value)| now.0.get(key) == Some(value)))
+            && lock(&self.connections).compatibility_for(server_id).cloned() == before;
+        if !same && self.update(server_id, &patch).await.is_ok() {
+            self.emit_changed();
+        }
+        ready
+    }
+
+    /// While this connection is up and its remote desktop is not ready, the host is asked again, slower each time: a
+    /// host can get ready minutes after it connected (its monitor, its permissions, the start of its capture).
+    fn watch_remote_desktop(self: &Arc<Self>, server_id: &str) {
+        let sequence = lock(&self.connections).status_for(server_id).connection_sequence;
+        let (weak, id) = (Arc::downgrade(self), server_id.to_string());
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        // Not `background`: a stop of the manager must not wait for these long waits.
+        runtime.spawn(async move {
+            for wait in REMOTE_DESKTOP_CHECKS.into_iter().chain(std::iter::repeat(REMOTE_DESKTOP_CHECK_LAST)) {
+                tokio::time::sleep(wait).await;
+                let Some(this) = weak.upgrade().filter(|this| this.owned().is_ok()) else { return };
+                let status = lock(&this.connections).status_for(&id);
+                let ready = lock(&this.store).find(&id).is_none_or(StoredServer::remote_desktop_available);
+                if ready || status.connection_sequence != sequence || status.state != "online" || this.check_remote_desktop(&id).await {
+                    return;
+                }
+            }
         });
     }
 
@@ -631,7 +682,13 @@ impl Inner {
             self.emit_changed();
             let this = Arc::clone(self);
             let target = server.clone();
-            self.background(async move { this.read_capabilities(&target, read).await });
+            self.background(async move {
+                this.read_capabilities(&target, read).await;
+                this.check_remote_desktop(target.id()).await;
+                this.watch_remote_desktop(target.id());
+            });
+        } else if online && self.webrtc.is_connected(server_id) {
+            self.check_remote_desktop(server_id).await;
         }
         required_summary(self.list(), server_id)
     }
@@ -957,5 +1014,48 @@ mod tests {
         revoke(&manager);
         settle(&account).await;
         assert!(!manager.0.is_reconnect_suspended(HOST));
+    }
+
+    /// A host that advertises `remote-desktop` and is ready only after `ready` is set, as a computer whose screen
+    /// capture starts late.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_computer_that_gets_ready_later_is_found_when_it_is_asked_again() {
+        let ready = Arc::new(AtomicBool::new(false));
+        let (compatibility, capabilities) = (ready.clone(), ready.clone());
+        let routes = axum::Router::new()
+            .route("/v1/compatibility", axum::routing::get(move || async move {
+                let names = if compatibility.load(Ordering::SeqCst) { vec!["remote-desktop"] } else { Vec::new() };
+                axum::Json(json!({ "appVersion": "0.81.8", "protocol": { "minimum": 1, "maximum": 7 }, "capabilities": names }))
+            }))
+            .route("/v1/remote-screen/capabilities", axum::routing::get(move || async move {
+                assert!(capabilities.load(Ordering::SeqCst), "a host without the capability is not asked for its screen");
+                axum::Json(json!({ "ready": true, "platform": "win32", "unattended": false, "runtime": "sunshine-moonlight",
+                    "protocolVersion": 2, "displays": [], "selectedDisplayId": null, "activeSessions": 0, "maxSessions": 4 }))
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let serving = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("servers.json");
+        let server = json!({
+            "id": HOST, "name": "Studio", "apiUrl": url, "fingerprint": "f", "username": "max@example.com",
+            "encryptedToken": "dG9rZW4=", "remoteDesktopAvailable": false, "logoVersion": null, "role": "owner",
+        });
+        std::fs::write(&path, serde_json::to_vec(&json!({ "version": 1, "activeServerId": "local", "servers": [server] })).unwrap()).unwrap();
+        let mut config = ManagerConfig::new(path, Arc::new(Cipher), AppServices::default());
+        config.app_version = Some("0.81.8".into());
+        let manager = RemoteServerManager::new(config);
+        manager.initialize().await.unwrap();
+        lock(&manager.0.connections).mark_connected(HOST);
+        let available = || manager.list().iter().find(|item| item["id"] == HOST).unwrap()["remoteDesktopAvailable"].clone();
+
+        assert!(!manager.0.check_remote_desktop(HOST).await);
+        assert_eq!(available(), json!(false));
+        ready.store(true, Ordering::SeqCst);
+        assert!(manager.0.check_remote_desktop(HOST).await);
+        assert_eq!(available(), json!(true));
+        assert_eq!(lock(&manager.0.store).find(HOST).unwrap().host_platform(), Some("win32"));
+        serving.abort();
     }
 }

@@ -125,6 +125,8 @@ pub(super) struct Video {
     sink: Mutex<Option<VideoSink>>,
     session: Mutex<Session>,
     key_wanted: AtomicBool,
+    held: AtomicBool,
+    left_out: AtomicBool,
     bitrate_kbps: AtomicU32,
     fps: u32,
     refcon: Mutex<usize>,
@@ -143,6 +145,8 @@ impl Video {
                 last_time: None,
             }),
             key_wanted: AtomicBool::new(true),
+            held: AtomicBool::new(false),
+            left_out: AtomicBool::new(false),
             bitrate_kbps: AtomicU32::new(bitrate_kbps),
             fps: fps.max(1),
             refcon: Mutex::new(0),
@@ -195,6 +199,22 @@ impl Video {
         }
         session.keep(pixels, time);
         self.still.moved();
+        if self.held.load(Ordering::SeqCst) && !self.key_wanted.load(Ordering::SeqCst) {
+            self.left_out.store(true, Ordering::SeqCst);
+            return;
+        }
+        self.left_out.store(false, Ordering::SeqCst);
+        self.encode(&mut session, pixels, time);
+    }
+
+    pub fn hold(&self, held: bool) {
+        let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        self.held.store(held, Ordering::SeqCst);
+        if held || !self.left_out.swap(false, Ordering::SeqCst) || session.session.is_null() || session.last.is_null() {
+            return;
+        }
+        let Some(time) = session.last_time else { return };
+        let pixels = session.last;
         self.encode(&mut session, pixels, time);
     }
 
@@ -240,6 +260,7 @@ impl Video {
             _ => now,
         };
         session.last_time = Some(time);
+        self.left_out.store(false, Ordering::SeqCst);
         let pixels = session.last;
         self.encode(&mut session, pixels, time);
     }
@@ -248,6 +269,16 @@ impl Video {
 pub(super) struct Control(pub Arc<super::stream::Context>);
 
 impl VideoControl for Control {
+    fn hold(&self, held: bool) -> bool {
+        match self.0.video.as_ref() {
+            Some(video) => {
+                video.hold(held);
+                true
+            }
+            None => false,
+        }
+    }
+
     fn request_key_frame(&self) {
         if let Some(video) = self.0.video.as_ref() {
             video.repeat_as_key();

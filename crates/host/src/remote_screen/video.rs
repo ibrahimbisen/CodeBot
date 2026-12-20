@@ -26,6 +26,26 @@ const FIRST_FRAME_PATIENCE: Duration = Duration::from_secs(6);
 const HEADER_BYTES: usize = 16;
 const DELAY_MARGIN: Duration = Duration::from_millis(45);
 
+const TRACK_PATIENCE: Duration = Duration::from_secs(1);
+const TRACK_BACKLOG: usize = 30;
+const TRACK_FRAMES: u32 = 18;
+const TRACK_SMALLEST_KBPS: u32 = 600;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Lane {
+    pub track_kbps: Option<u32>,
+    pub full: bool,
+}
+
+impl Lane {
+    pub fn from_message(value: &Value) -> Self {
+        let track = value.get("lane").and_then(Value::as_str) == Some("track");
+        let kbps = value.get("kbps").and_then(Value::as_u64).and_then(|kbps| u32::try_from(kbps).ok());
+        let full = track && value.get("full").and_then(Value::as_bool) == Some(true);
+        Self { track_kbps: kbps.filter(|kbps| track && *kbps > 0), full }
+    }
+}
+
 pub struct VideoOptions {
     pub max_width: u32,
     pub fps: u32,
@@ -44,6 +64,10 @@ pub struct VideoFrame {
 pub type VideoSink = mpsc::UnboundedSender<VideoFrame>;
 
 pub trait VideoControl: Send + Sync {
+    fn hold(&self, held: bool) -> bool {
+        let _ = held;
+        false
+    }
     fn request_key_frame(&self);
     fn set_bitrate(&self, kbps: u32);
     fn description(&self) -> Option<String> {
@@ -124,6 +148,12 @@ impl RateControl {
         self.current
     }
 
+    pub fn follow(&mut self, kbps: u32) -> Option<u32> {
+        let next = kbps.clamp(TRACK_SMALLEST_KBPS.min(self.max), self.max);
+        self.calm = 0;
+        (std::mem::replace(&mut self.current, next) != next).then_some(next)
+    }
+
     pub fn tick(&mut self, delays: &[Duration], dropped: u32) -> Option<u32> {
         if delays.is_empty() && dropped == 0 {
             return None;
@@ -195,6 +225,11 @@ pub(super) fn flight_window(round_trip: Option<Duration>, fps: u32) -> u32 {
     if held < FRAMES_IN_FLIGHT { FRAMES_IN_FLIGHT } else { held.min(ROUND_TRIP_FRAMES) + ROUND_TRIP_SPARE }
 }
 
+pub(super) fn track_window(round_trip: Option<Duration>, fps: u32) -> u32 {
+    let held = round_trip.map_or(0, |time| (time.as_secs_f64() * f64::from(fps)).ceil() as u32);
+    held.min(ROUND_TRIP_FRAMES) + TRACK_FRAMES
+}
+
 pub(super) async fn video_loop(
     gateway: &Arc<RemoteScreenGateway>,
     port: &Arc<dyn ScreenPort>,
@@ -204,6 +239,7 @@ pub(super) async fn video_loop(
 ) -> VideoEnd {
     let mut rate = RateControl::new(choice);
     let mut restarts = 0u32;
+    let mut lanes = out.lane.clone();
     while out.sender.is_open() {
         if restarts >= MAX_STREAM_RESTARTS {
             return VideoEnd::Unavailable;
@@ -213,15 +249,20 @@ pub(super) async fn video_loop(
             return VideoEnd::Closed;
         };
         let (sink, mut frames) = mpsc::unbounded_channel();
+        if let Some(kbps) = lanes.borrow_and_update().track_kbps {
+            rate.follow(kbps);
+        }
         let options = VideoOptions { max_width: choice.max_width, fps: choice.fps, bitrate_kbps: rate.current(), show_pointer: !choice.pointer };
         let Ok(stream) = port.video(display.clone(), options, sink).await else { return VideoEnd::Unavailable };
         out.tell_stream("h264", choice, Some(rate.current()));
         let control = Arc::clone(&stream.control);
         let mut encoder = None;
         out.tell_encoder(&control, &mut encoder);
+        control.hold(out.lane.borrow().full);
         let mut need_key = true;
         let mut dropped = 0u32;
         let mut got = false;
+        let mut told_late = false;
         let first_deadline = tokio::time::Instant::now() + FIRST_FRAME_PATIENCE;
         let mut check = tokio::time::interval(Duration::from_secs(1));
         let ended = loop {
@@ -230,7 +271,8 @@ pub(super) async fn video_loop(
                     let Some(frame) = frame else { break true };
                     got = true;
                     restarts = 0;
-                    if frames.len() >= BACKLOG {
+                    let track = out.lane.borrow().track_kbps.is_some();
+                    if frames.len() >= if track { TRACK_BACKLOG } else { BACKLOG } {
                         while frames.try_recv().is_ok() {}
                         dropped += 1;
                         need_key = true;
@@ -244,13 +286,21 @@ pub(super) async fn video_loop(
                     if size > MAX_SIGNAL_BYTES {
                         dropped += 1;
                         need_key = true;
-                        if let Some(kbps) = rate.tick(&[], 1) {
+                        if !track && let Some(kbps) = rate.tick(&[], 1) {
                             control.set_bitrate(kbps);
                         }
                         control.request_key_frame();
                         continue;
                     }
-                    if !out.acks.room_within(out.sequence, flight_window(out.acks.round_trip(), choice.fps), ROOM_PATIENCE).await {
+                    let (window, patience) = if track {
+                        (track_window(out.acks.round_trip(), choice.fps), TRACK_PATIENCE)
+                    } else {
+                        (flight_window(out.acks.round_trip(), choice.fps), ROOM_PATIENCE)
+                    };
+                    if !out.acks.room_within(out.sequence, window, patience).await {
+                        if track {
+                            out.acks.forgive(out.sequence);
+                        }
                         dropped += 1;
                         need_key = true;
                         control.request_key_frame();
@@ -261,7 +311,22 @@ pub(super) async fn video_loop(
                         return VideoEnd::Closed;
                     }
                 }
+                Ok(()) = lanes.changed() => {
+                    let Lane { track_kbps: kbps, full } = *lanes.borrow_and_update();
+                    control.hold(full);
+                    if let Some(kbps) = kbps.and_then(|kbps| rate.follow(kbps)) {
+                        control.set_bitrate(kbps);
+                        told_late = true;
+                    }
+                    if kbps.is_none() {
+                        out.acks.forgive(out.sequence);
+                    }
+                }
                 () = keys.notified() => {
+                    if let Some(kbps) = out.lane.borrow().track_kbps.and_then(|kbps| rate.follow(kbps)) {
+                        control.set_bitrate(kbps);
+                        told_late = true;
+                    }
                     need_key = true;
                     control.request_key_frame();
                 }
@@ -281,7 +346,12 @@ pub(super) async fn video_loop(
                     }
                     out.tell_encoder(&control, &mut encoder);
                     let delays = out.acks.take_delays();
-                    if let Some(kbps) = rate.tick(&delays, std::mem::take(&mut dropped)) {
+                    if out.lane.borrow().track_kbps.is_some() {
+                        dropped = 0;
+                        if std::mem::take(&mut told_late) {
+                            out.tell_stream("h264", choice, Some(rate.current()));
+                        }
+                    } else if let Some(kbps) = rate.tick(&delays, std::mem::take(&mut dropped)) {
                         control.set_bitrate(kbps);
                         out.tell_stream("h264", choice, Some(kbps));
                     }
@@ -314,6 +384,7 @@ mod tests {
     struct FakeControl {
         keys: Arc<AtomicU32>,
         sink: std::sync::Mutex<Option<VideoSink>>,
+        told: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl VideoControl for FakeControl {
@@ -323,7 +394,13 @@ mod tests {
                 let _ = sink.send(VideoFrame { width: 1280, height: 720, key: true, description: Some(Arc::new(vec![1, 100, 0, 31])), data: vec![7; 40] });
             }
         }
-        fn set_bitrate(&self, _kbps: u32) {}
+        fn set_bitrate(&self, kbps: u32) {
+            self.told.lock().unwrap().push(format!("bitrate {kbps}"));
+        }
+        fn hold(&self, held: bool) -> bool {
+            self.told.lock().unwrap().push(format!("hold {held}"));
+            true
+        }
     }
 
     struct FakePort {
@@ -332,6 +409,7 @@ mod tests {
         locked: Arc<std::sync::atomic::AtomicBool>,
         /// The display gives a new frame 30 times a second, as a real one does.
         steady: bool,
+        told: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl ScreenPort for FakePort {
@@ -373,7 +451,7 @@ mod tests {
                     }
                 });
             }
-            let control = Arc::new(FakeControl { keys: Arc::clone(&self.keys), sink: std::sync::Mutex::new(Some(sink.clone())) });
+            let control = Arc::new(FakeControl { keys: Arc::clone(&self.keys), sink: std::sync::Mutex::new(Some(sink.clone())), told: Arc::clone(&self.told) });
             Box::pin(async move { Ok(VideoStream { guard: Box::new(sink), control }) })
         }
         fn clipboard_count(&self) -> BoxFuture<'_, i64> {
@@ -412,7 +490,7 @@ mod tests {
     async fn a_viewer_gets_h264_with_the_path_and_falls_back_to_jpeg() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let keys = Arc::new(AtomicU32::new(0));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)), locked: Arc::default(), steady: false }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)), locked: Arc::default(), steady: false, told: Arc::default() }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -466,7 +544,7 @@ mod tests {
     async fn a_locked_screen_is_told_to_the_viewer_and_the_stream_goes_on_after_the_unlock() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let locked = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::clone(&locked), steady: false }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::clone(&locked), steady: false, told: Arc::default() }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -500,7 +578,7 @@ mod tests {
     async fn a_long_path_gets_each_frame_without_a_key_frame_request() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let keys = Arc::new(AtomicU32::new(0));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::default(), locked: Arc::default(), steady: true }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::default(), locked: Arc::default(), steady: true, told: Arc::default() }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -556,6 +634,63 @@ mod tests {
         assert_eq!(flight_window(Some(Duration::from_millis(60)), 60), FRAMES_IN_FLIGHT, "a short path keeps the fixed number");
         assert_eq!(flight_window(Some(Duration::from_millis(100)), 60), 6 + ROUND_TRIP_SPARE);
         assert_eq!(flight_window(Some(Duration::from_secs(30)), 60), ROUND_TRIP_FRAMES + ROUND_TRIP_SPARE);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_media_track_sets_the_bitrate_and_lost_frames_do_not_stop_the_stream() {
+        let gateway = RemoteScreenGateway::new("darwin", None);
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::default(), steady: true, told: Arc::clone(&told) }));
+        let member = MemberSummary {
+            id: "m1".into(),
+            username: "owner".into(),
+            email: None,
+            name: None,
+            avatar_url: None,
+            chat_color: None,
+            role: TeamRole::Owner,
+            created_at: "2026-01-02T03:04:05.000Z".into(),
+            disabled: false,
+        };
+        let session = gateway.create_session(&member, "team-1", Some("server".into()), "http://host").await.expect("a session");
+        let id = session["id"].as_str().expect("an id").to_string();
+        let server = listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
+        let mut request = format!("ws://127.0.0.1:{}/v1/remote-screen/sessions/{id}/stream", server.port()).into_client_request().expect("a request");
+        request.headers_mut().insert("X-CodeBot-WebRTC-Session", "team-1".parse().expect("a header"));
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("the stream socket");
+        socket.send(Message::text(json!({ "type": "hello", "video": ["h264"], "fps": 30, "width": 1920 }).to_string())).await.expect("hello");
+        let frames = async |socket: &mut tokio_tungstenite::WebSocketStream<_>, patience: Duration| {
+            let end = tokio::time::Instant::now() + patience;
+            let mut count = 0u32;
+            while let Ok(message) = tokio::time::timeout_at(end, socket.next()).await {
+                count += u32::from(message.expect("open").expect("a message").is_binary());
+            }
+            count
+        };
+        frames(&mut socket, Duration::from_millis(100)).await;
+        socket.send(Message::text(json!({ "type": "lane", "lane": "track", "kbps": 5_000, "full": true }).to_string())).await.expect("track");
+        let unanswered = frames(&mut socket, Duration::from_millis(900)).await;
+        assert!((FRAMES_IN_FLIGHT + 1..=TRACK_FRAMES).contains(&unanswered), "{unanswered} frames went out without an answer");
+        {
+            let told = told.lock().unwrap();
+            assert!(told.contains(&"bitrate 5000".to_string()) && told.contains(&"hold true".to_string()), "{told:?}");
+        }
+        socket.send(Message::text(json!({ "type": "lane", "lane": "reliable" }).to_string())).await.expect("reliable");
+        assert!(frames(&mut socket, Duration::from_secs(3)).await >= 1, "the stream goes on when the frames on the track are lost");
+        let last_hold = told.lock().unwrap().iter().rev().find(|told| told.starts_with("hold")).cloned();
+        assert_eq!(last_hold.as_deref(), Some("hold false"));
+    }
+
+    #[test]
+    fn the_lane_message_is_bounded() {
+        assert_eq!(Lane::from_message(&json!({ "lane": "track", "kbps": 9_000, "full": true })), Lane { track_kbps: Some(9_000), full: true });
+        for other in [json!({ "lane": "reliable", "kbps": 9_000, "full": true }), json!({ "kbps": 1 }), json!({ "lane": "track", "kbps": -4 })] {
+            assert_eq!(Lane::from_message(&other), Lane::default());
+        }
+        let mut rate = RateControl::new(&StreamChoice::from_hello(&json!({ "video": ["h264"], "bitrate": 3_000 })));
+        assert_eq!((rate.follow(90_000), rate.follow(1)), (None, Some(TRACK_SMALLEST_KBPS)), "the chosen bitrate stays the limit");
+        let mut auto = RateControl::new(&StreamChoice::from_hello(&json!({ "video": ["h264"] })));
+        assert_eq!(auto.follow(90_000), Some(AUTO_MAX_KBPS));
     }
 
     #[test]

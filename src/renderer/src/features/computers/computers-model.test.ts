@@ -1,6 +1,6 @@
 import type { MachineMetrics, ServerSummary } from "@codebot/contracts/ipc";
 import { describe, expect, it } from "vitest";
-import { computerStats, computerStatsReadable } from "./computers-model";
+import { computerStats, computerStatsReadable, computersToAsk } from "./computers-model";
 
 function server(change: Partial<ServerSummary>, capabilities: string[] = ["machine-load-v1"]): ServerSummary {
   return {
@@ -68,5 +68,25 @@ describe("the stats of a computer", () => {
     expect(computerStats(server({}), "failed")).toEqual({ kind: "read-failed" });
     expect(computerStats(server({ state: "offline" }), metrics)).toBeNull();
     expect(computerStats(server({ role: "member" }), metrics)).toEqual({ kind: "admin-only" });
+  });
+});
+
+describe("the computers that are asked again", () => {
+  const ready = server({ id: "ready" }, ["remote-desktop"]);
+  const notReady = server({ id: "not-ready", remoteDesktopAvailable: false }, ["remote-desktop"]);
+  const notOffered = server({ id: "not-offered", remoteDesktopAvailable: false }, []);
+  const offline = server({ id: "offline", state: "offline" });
+  const failed = server({ id: "failed", state: "error" });
+  const connecting = server({ id: "connecting", state: "connecting" });
+  const own = server({ id: "own", kind: "local", remoteDesktopAvailable: false });
+  const all = [ready, notReady, notOffered, offline, failed, connecting, own];
+  const ids = (unreachable: boolean) => computersToAsk(all, unreachable).map((item) => item.id);
+
+  it("asks the online computers whose remote desktop is not ready when the page opens", () => {
+    expect(ids(false)).toEqual(["not-ready", "not-offered"]);
+  });
+
+  it("also tries the computers out of reach at once on Refresh", () => {
+    expect(ids(true)).toEqual(["not-ready", "not-offered", "offline", "failed"]);
   });
 });

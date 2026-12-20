@@ -37,5 +37,16 @@ Options of `rig.mjs`: `--mode direct|rtc`, `--size`, `--content model|scroll|sti
 `--viewers`, `--rtt` (ms), `--jitter` (ms), `--loss` (%), `--mbit`, `--change <second>:<mbit>`,
 `--cut <second>`, `--fps`, `--bitrate`, `--click-every` (ms), `--shot <png>`, `--out <json>`, `--expect`.
 
+In the `rtc` mode the video goes over the media track of the app (`docs/codebot/remote-desktop-video.md`). `bun` must
+be in the path: it bundles the app's track code. `--lane off` uses the reliable data channel only, as an older app
+does. The report has `gapMs` (the time between two pictures: `max`, `over100`, `over250`), `lane` (the counts of the
+track) and `transports` (the WebRTC statistics). `--expect` knows `gap`, `over100`, `max` and `trackFrames` too. The
+test for packet loss:
+
+```sh
+node rig.mjs --mode rtc --size 2560x1440 --content model --rtt 20 --loss 1 --seconds 30 \
+  --expect "gap<=150,over100<=2,keyFrames<=3,trackFrames>=1000"
+```
+
 Without `--bench` and `--frames`, the rig uses `target/release/remote-screen-bench` and `frames/` in this
 folder. It uses the `playwright-core` of the repository with WebKit (`PLAYWRIGHT_CORE=<path>` for another one).

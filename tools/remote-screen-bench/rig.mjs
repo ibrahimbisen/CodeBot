@@ -4,16 +4,18 @@
 // mode "direct": the viewer page talks to the gateway over a WebSocket on this computer (no network).
 // mode "rtc":    as the app. A second page stands in for the app's hidden WebRTC page of the host. The frames go over a
 //                real WebRTC data channel (ordered, reliable, the app's labels and its 256 KiB send queue rule), and
-//                input goes over the app's second channel. All UDP packets pass a relay in this script that adds
+//                input goes over the app's second channel. With `--lane track` (the default) the H.264 frames go over
+//                the app's media track (src/renderer/src/features/team/team-webrtc-video-track.ts, the app's own code)
+//                after the app's second offer. `--lane off` is the app without the track. All UDP packets pass a relay in this script that adds
 //                delay, jitter, loss and a speed limit.
 //
 //   node rig.mjs --size 2560x1440 --content model --seconds 30 --mode rtc --rtt 20 --loss 1 --mbit 20
-import { spawn } from "node:child_process";
-import dgram from "node:dgram";
+import { spawn, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { makeRelay, relayCandidate } from "./relay.mjs";
 
 const require = createRequire(import.meta.url);
 const { webkit, chromium } = require(process.env.PLAYWRIGHT_CORE ?? "playwright-core");
@@ -30,6 +32,7 @@ const options = {
   content: argument("content", "model"),
   seconds: Number(argument("seconds", "20")),
   mode: argument("mode", "direct"),
+  lane: argument("lane", "track"),
   browser: argument("browser", "webkit"),
   viewers: Number(argument("viewers", "1")),
   rtt: Number(argument("rtt", "1")),
@@ -52,115 +55,6 @@ const options = {
   label: argument("label", ""),
 };
 const [width, height] = options.size.split("x").map(Number);
-
-// ---------------------------------------------------------------------------------------------------------------
-// The UDP relay with the network conditions.
-class Lane {
-  constructor(link) {
-    this.link = link;
-    this.queue = [];
-    this.busyUntil = 0;
-    this.lastRelease = 0;
-    this.sent = 0;
-    this.dropped = 0;
-    this.bytes = 0;
-  }
-  push(packet, send) {
-    const now = performance.now();
-    const link = this.link;
-    if (link.loss > 0 && Math.random() * 100 < link.loss) {
-      this.dropped += 1;
-      return;
-    }
-    let ready = now;
-    if (link.mbit > 0) {
-      const start = Math.max(this.busyUntil, now);
-      // A router queue of 100 ms: a packet that would wait longer is dropped.
-      if (start - now > 100) {
-        this.dropped += 1;
-        return;
-      }
-      this.busyUntil = start + (packet.length * 8) / (link.mbit * 1000);
-      ready = this.busyUntil;
-    }
-    let release = ready + link.rtt / 2 + (link.jitter > 0 ? Math.random() * link.jitter : 0);
-    if (release < this.lastRelease) release = this.lastRelease;
-    this.lastRelease = release;
-    this.queue.push({ release, packet, send });
-  }
-  flush(now) {
-    while (this.queue.length > 0 && this.queue[0].release <= now) {
-      const { packet, send } = this.queue.shift();
-      this.sent += 1;
-      this.bytes += packet.length;
-      send(packet);
-    }
-  }
-}
-
-async function makeRelay(link) {
-  const bind = () =>
-    new Promise((resolve) => {
-      const socket = dgram.createSocket("udp4");
-      socket.bind(0, "0.0.0.0", () => resolve(socket));
-    });
-  // The viewer sends to `towardHost`; the host sends to `towardViewer`.
-  const towardHost = await bind();
-  const towardViewer = await bind();
-  const relay = { host: null, viewer: null, down: new Lane(link), up: new Lane(link), towardHost, towardViewer };
-  // A browser hides the address of its candidate (a ".local" name) and has one socket for each network interface.
-  // So the relay learns the address of each peer from the first packet that the peer sends to the relay, and takes
-  // packets only from that address.
-  const same = (peer, from) => peer.address === from.address && peer.port === from.port;
-  towardHost.on("error", () => undefined);
-  towardViewer.on("error", () => undefined);
-  towardHost.on("message", (packet, from) => {
-    if (!relay.viewer) relay.viewer = { address: from.address, port: from.port };
-    if (!same(relay.viewer, from) || !relay.host) return;
-    const host = relay.host;
-    relay.up.push(packet, (bytes) => towardViewer.send(bytes, host.port, host.address, () => undefined));
-  });
-  towardViewer.on("message", (packet, from) => {
-    if (!relay.host) relay.host = { address: from.address, port: from.port };
-    if (!same(relay.host, from) || !relay.viewer) return;
-    const viewer = relay.viewer;
-    relay.down.push(packet, (bytes) => towardHost.send(bytes, viewer.port, viewer.address, () => undefined));
-  });
-  // A timer of 1 ms is not exact in Node: a tight loop on `setImmediate` gives packets their time within about 0.1 ms.
-  let running = true;
-  const turn = () => {
-    if (!running) return;
-    const now = performance.now();
-    relay.down.flush(now);
-    relay.up.flush(now);
-    setImmediate(turn);
-  };
-  turn();
-  relay.stop = () => {
-    running = false;
-    towardHost.close();
-    towardViewer.close();
-  };
-  return relay;
-}
-
-function localAddress() {
-  for (const list of Object.values(os.networkInterfaces()))
-    for (const item of list ?? []) if (item.family === "IPv4" && !item.internal) return item.address;
-  return "127.0.0.1";
-}
-
-/** The first UDP host candidate of a peer goes to the other peer with the address of the relay. */
-function relayCandidate(candidate, relaySocket, first) {
-  const parts = candidate.candidate.split(" ");
-  if (parts.length < 8 || parts[2].toLowerCase() !== "udp" || parts[7] !== "host" || parts[4].includes(":"))
-    return null;
-  if (!first()) return null;
-  parts[4] = LOCAL;
-  parts[5] = String(relaySocket.address().port);
-  return { ...candidate, candidate: parts.join(" ") };
-}
-const LOCAL = localAddress();
 
 // ---------------------------------------------------------------------------------------------------------------
 // The scripts of the pages.
@@ -304,14 +198,67 @@ const waitWritable = (channel, limit) => new Promise((resolve) => {
 });
 `;
 
+/** The app's video track code, in one script for a page and one for its worker. */
+const USE_TRACK = options.mode === "rtc" && options.lane === "track";
+const bundle = (entry) => {
+  const built = spawnSync("bun", ["build", entry, "--target=browser", "--format=esm"], {
+    encoding: "utf8",
+    maxBuffer: 1 << 26,
+  });
+  if (built.status !== 0) throw new Error(`bun build ${entry}: ${built.stderr}`);
+  return built.stdout;
+};
+const team = fileURLToPath(new URL("../../src/renderer/src/features/team/", import.meta.url));
+const trackScript = USE_TRACK
+  ? `${bundle(`${team}team-webrtc-video-track.ts`)
+      .replace(/import\.meta\.url/gu, "location.href")
+      .replace(/export\s*\{[^}]*\};?/gu, (list) =>
+        list.replace(/export/u, "window.__track =").replace(/(\w+) as (\w+)/gu, "$2: $1"),
+      )}
+    window.__trackWorker = () => new Worker("/__track-worker.js", { type: "module" });
+    const makeTrackWorker = window.__trackWorker;
+    window.__trackWorker = () => { const worker = makeTrackWorker(); worker.addEventListener("error", (event) => setTimeout(() => { throw new Error("track worker: " + event.message + " " + event.lineno); })); return worker; };`
+  : "";
+const trackWorker = USE_TRACK ? bundle(`${team}team-webrtc-video-worker.ts`) : "";
+/** The frame of the app's desktop channel around one message (crates/team-webrtc/src/codec.rs). */
+const desktopWrap = `
+const STREAM = "bench";
+const wrapDesktop = (payload) => {
+  const bytes = new Uint8Array(5 + STREAM.length + payload.byteLength);
+  bytes.set([0x4f, 0x42, 0x44, 0x31, STREAM.length]);
+  for (let index = 0; index < STREAM.length; index += 1) bytes[5 + index] = STREAM.charCodeAt(index);
+  bytes.set(new Uint8Array(payload), 5 + STREAM.length);
+  return bytes.buffer;
+};
+const unwrapDesktop = (data) => data.slice(5 + new Uint8Array(data)[4]);
+const wrapText = (data) => JSON.stringify({ type: "text", streamId: STREAM, data });
+`;
+
 /** In the viewer page, mode "rtc": a WebSocket that is the two data channels of the app (desktop and input). */
 const rtcSocket = `(() => {
+  ${trackScript}
   ${framing}
+  ${desktopWrap}
   const connection = new RTCPeerConnection({ iceServers: [] });
   const desktop = connection.createDataChannel("codebot.remote-desktop.signal.v1", { ordered: true });
   const input = connection.createDataChannel("codebot.remote-desktop.input.v1", { ordered: true });
   desktop.binaryType = "arraybuffer";
   window.__rtc = { connection, desktop, input };
+  let link = null;
+  let reliable = 0;
+  const offerTrack = async () => {
+    link = new window.__track.VideoTrackLink("client", { desktop: (wrapped) => {
+      const data = unwrapDesktop(wrapped);
+      window.__bench.received(data);
+      socket?.onmessage?.({ data });
+    } }, window.__trackWorker());
+    link.startReliable(reliable);
+    link.offer(connection);
+    const offer = await connection.createOffer();
+    await connection.setLocalDescription(offer);
+    window.__signal({ offer: { type: offer.type, sdp: offer.sdp } });
+  };
+  window.__lane = () => (link ? link.stats() : null);
   connection.onicecandidate = (event) => { if (event.candidate) window.__signal({ candidate: event.candidate.toJSON() }); };
   window.__onSignal = async (message) => {
     if (message.answer) await connection.setRemoteDescription(message.answer);
@@ -341,6 +288,8 @@ const rtcSocket = `(() => {
       socket?.onmessage?.({ data });
       return;
     }
+    reliable += 1;
+    link?.startReliable(reliable);
     window.__bench.received(data);
     socket?.onmessage?.({ data });
   };
@@ -358,6 +307,8 @@ const rtcSocket = `(() => {
     send(text) {
       let lane = desktop;
       try { if (INPUT.has(JSON.parse(text).type)) lane = input; } catch {}
+      if (${USE_TRACK} && !link && lane === desktop && bridgeOpen) void offerTrack();
+      if (lane === desktop) link?.sendAck(wrapText(text));
       if (lane.readyState === "open") lane.send(text);
     }
     close() { this.readyState = 3; }
@@ -371,18 +322,35 @@ const rtcSocket = `(() => {
 
 /** In the bridge page: the app's hidden WebRTC page of the host and its host peer, for one stream. */
 const bridgeScript = `(() => {
+  ${trackScript}
   ${framing}
+  ${desktopWrap}
   ${clock}
   const connection = new RTCPeerConnection({ iceServers: [] });
+  window.__connection = connection;
   const arrived = (window.__arrived = []);
   window.__takeArrived = () => arrived.splice(0);
   window.__buffered = () => (window.__desktop ? window.__desktop.bufferedAmount : 0);
   connection.onicecandidate = (event) => { if (event.candidate) window.__signal({ candidate: event.candidate.toJSON() }); };
+  let link = null;
+  let reliable = 0;
+  const openLink = () => {
+    if (link) return link;
+    link = new window.__track.VideoTrackLink("host", { desktop: (text) => {
+      if (socket && socket.readyState === 1) socket.send(JSON.parse(text).data);
+    } }, window.__trackWorker());
+    link.startReliable(reliable);
+    return link;
+  };
+  window.__lane = () => (link ? link.stats() : null);
   window.__onSignal = async (message) => {
     if (message.offer) {
-      await connection.setRemoteDescription(message.offer);
+      const video = ${USE_TRACK} && message.offer.sdp.includes("m=video ");
+      await connection.setRemoteDescription(video ? { type: "offer", sdp: window.__track.offerSdpForVideoTrack(message.offer.sdp) } : message.offer);
+      if (video) await openLink().answer(connection);
       const answer = await connection.createAnswer();
       await connection.setLocalDescription(answer);
+      if (video) await link.raiseLimit(connection);
       window.__signal({ answer: { type: answer.type, sdp: answer.sdp } });
     } else if (message.candidate) await connection.addIceCandidate(message.candidate).catch(() => undefined);
   };
@@ -391,6 +359,10 @@ const bridgeScript = `(() => {
   connection.ondatachannel = (event) => {
     const channel = event.channel;
     channel.binaryType = "arraybuffer";
+    if (channel.label.includes("video-feedback")) {
+      if (${USE_TRACK}) openLink().bindFeedback(channel);
+      return;
+    }
     if (channel.label.includes("input")) {
       channel.onmessage = (message) => { if (socket && socket.readyState === 1) socket.send(message.data); };
       return;
@@ -410,6 +382,11 @@ const bridgeScript = `(() => {
         socket.onmessage = (frame) => {
           const payload = frame.data;
           if (payload instanceof ArrayBuffer && payload.byteLength > 16) arrived.push([new DataView(payload).getUint32(4), now()]);
+          if (payload instanceof ArrayBuffer) {
+            if (link && link.send(wrapDesktop(payload))) return;
+            reliable += 1;
+            link?.startReliable(reliable);
+          }
           // The app sends each payload in order and waits while more than 256 KiB wait in the channel.
           chain = chain.then(async () => {
             const maximum = connection.sctp ? connection.sctp.maxMessageSize : 262144;
@@ -494,7 +471,20 @@ async function main() {
   if (options.fps > 0) settings.fps = options.fps;
   if (options.bitrate > 0) settings.bitrate = options.bitrate;
   for (const session of info.sessions) {
-    const context = await browser.newContext({ viewport: { width: 1512, height: 982 }, deviceScaleFactor: 2 });
+    const context = await browser.newContext({
+      bypassCSP: true,
+      viewport: { width: 1512, height: 982 },
+      deviceScaleFactor: 2,
+    });
+    await context.route("**/__track-worker.js", (route) =>
+      route.fulfill({ contentType: "text/javascript", body: trackWorker }),
+    );
+    // In the app the track is in the hidden WebRTC page. Here it is in the viewer page, whose policy permits no worker.
+    await context.route("**/viewer", async (route) => {
+      const response = await route.fetch();
+      const { "content-security-policy": _policy, ...headers } = response.headers();
+      await route.fulfill({ response, headers });
+    });
     const viewer = await context.newPage();
     const entry = {
       viewer,
@@ -513,6 +503,7 @@ async function main() {
     if (options.mode === "rtc") {
       const relay = await makeRelay(link);
       const bridge = await context.newPage();
+      bridge.on("pageerror", (error) => entry.consoleErrors.push(`host page: ${String(error).slice(0, 200)}`));
       entry.relay = relay;
       entry.bridge = bridge;
       // Only the first candidate of each side goes to the other side.
@@ -620,6 +611,35 @@ async function main() {
     const decode = frames.map((frame) => frame.painted - frame.received);
     const span = frames.length > 1 ? frames[frames.length - 1].second - Math.max(3, frames[0].second) : 0;
     const clicks = entry.clicks.filter((click) => click.second >= 3);
+    const paints = frames.map((frame) => frame.painted).sort((a, b) => a - b);
+    const gaps = paints.slice(1).map((at, index) => at - paints[index]);
+    const stops = paints
+      .slice(1)
+      .map((_at, index) => ({ second: Math.round((paints[index] - started) / 10) / 100, ms: Math.round(gaps[index]) }))
+      .filter((stop) => stop.ms > 100);
+    const lane = {
+      viewer: await entry.viewer.evaluate(() => (window.__lane ? window.__lane() : null)).catch(() => null),
+      host: entry.bridge
+        ? await entry.bridge.evaluate(() => (window.__lane ? window.__lane() : null)).catch(() => null)
+        : null,
+    };
+    const transport = async (page) =>
+      page
+        .evaluate(async () => {
+          const connection = window.__rtc?.connection ?? window.__connection;
+          const channels = window.__rtc ? [window.__rtc.desktop, window.__rtc.input] : [window.__desktop];
+          const reports = connection ? [...(await connection.getStats()).values()] : [];
+          const wanted = new Set(["data-channel", "inbound-rtp", "outbound-rtp", "transport"]);
+          return {
+            state: connection?.connectionState,
+            buffered: channels.map((channel) => channel?.bufferedAmount),
+            reports: reports.filter((report) => wanted.has(report.type)),
+          };
+        })
+        .catch(() => null);
+    const transports = entry.bridge
+      ? { viewer: await transport(entry.viewer), host: await transport(entry.bridge) }
+      : null;
     const perSecond = [];
     for (let at = 0; at < options.seconds; at += 1) {
       const inside = entry.frames.filter((frame) => frame.second >= at && frame.second < at + 1 && frame.s);
@@ -639,6 +659,14 @@ async function main() {
       fps: span > 0 ? Math.round((frames.length / span) * 10) / 10 : 0,
       kbps: span > 0 ? Math.round((frames.reduce((sum, frame) => sum + frame.bytes, 0) * 8) / 1000 / span) : 0,
       keyFramesPainted: frames.filter((frame) => frame.key).length,
+      gapMs: {
+        ...summary(gaps),
+        over100: gaps.filter((gap) => gap > 100).length,
+        over250: gaps.filter((gap) => gap > 250).length,
+      },
+      stops,
+      lane,
+      transports,
       displayToCanvasMs: summary(total),
       encodeMs: summary(encode),
       hostToBridgeMs: summary(toBridge),
@@ -715,6 +743,10 @@ async function main() {
     kbps: first?.kbps,
     p50: first?.displayToCanvasMs.p50,
     p95: first?.displayToCanvasMs.p95,
+    max: first?.displayToCanvasMs.max,
+    gap: first?.gapMs.max,
+    over100: first?.gapMs.over100,
+    trackFrames: first?.lane?.viewer?.receiver?.messages ?? 0,
     click: first?.clickToPictureMs.p50,
     keyFrames: result.host.keyFrames,
     keyRequests: result.host.keyRequests,
