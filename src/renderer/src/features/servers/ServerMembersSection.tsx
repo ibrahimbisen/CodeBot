@@ -1,5 +1,11 @@
 import { DEFAULT_TEAM_MEMBER_LIMIT } from "@codebot/contracts/input-limits";
-import type { InviteSummary, TeamInviteSummary, TeamPresenceMember, TeamRole } from "@codebot/contracts/ipc";
+import type {
+  InviteSummary,
+  ServerGuest,
+  TeamInviteSummary,
+  TeamPresenceMember,
+  TeamRole,
+} from "@codebot/contracts/ipc";
 import { normalizeEmailAddress } from "@codebot/contracts/validation";
 import type { AppTextKey } from "@codebot/i18n";
 import { sourceText } from "@codebot/i18n/source";
@@ -14,6 +20,7 @@ import {
   buttonVariants,
   Card,
   Check,
+  Checkbox,
   ConfirmDialog,
   CopyButton,
   DropdownMenu,
@@ -46,7 +53,17 @@ import { TeamPersonAvatar, teamMemberName } from "@codebot/ui/features/team/Team
 import { useText } from "@codebot/ui/text";
 import { prefersReducedMotion } from "@codebot/ui/utils";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createMemo, createSignal, createStore, For, onCleanup, Show, untrack } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createStore,
+  createUniqueId,
+  For,
+  onCleanup,
+  Show,
+  untrack,
+} from "solid-js";
 import { desktopAnalytics } from "../../analytics";
 import { GroupPeoplePicker } from "../channels/GroupPeoplePicker";
 import type { KnownPerson } from "../people/known-people";
@@ -57,6 +74,7 @@ import { ServerGuestsSection } from "./ServerGuestsSection";
 import { ServerInvitesEmpty } from "./ServerInvitesEmpty";
 import type { ServerRolesSection } from "./ServerRolesSection";
 import { serverRoleCanAdminister } from "./server-capabilities";
+import { knownMemberLimit, memberContact } from "./server-members-view";
 import type { ServerSettingsSectionHost } from "./server-settings-section";
 
 type InviteMode = "app" | "link" | "email" | "perma";
@@ -82,6 +100,8 @@ interface InvitePanel {
 
 interface MembersPanel {
   removeId: string | null;
+  removeGuestChats: readonly ServerGuest[] | null;
+  removeKeepChats: boolean;
   roleChange: { memberId: string; role: InviteRole } | null;
   revokeInviteId: string | null;
   search: string;
@@ -116,7 +136,14 @@ export function createServerMembersSection(
       showQr: false,
       role: "member",
     },
-    members: { removeId: null, roleChange: null, revokeInviteId: null, search: "" },
+    members: {
+      removeId: null,
+      removeGuestChats: null,
+      removeKeepChats: false,
+      roleChange: null,
+      revokeInviteId: null,
+      search: "",
+    },
     offerRemoteDesktopSetup: false,
   });
   const [now, setNow] = createSignal(Date.now());
@@ -158,7 +185,7 @@ export function createServerMembersSection(
       panels.invite.result && !panels.invite.result.permanent && Date.parse(panels.invite.result.expiresAt) <= now(),
     );
   const activeMembers = createMemo(() => props.members.filter((member) => !member.disabled));
-  const memberLimit = () => (permanentSupported() ? (props.server.memberLimit ?? DEFAULT_TEAM_MEMBER_LIMIT) : null);
+  const memberLimit = () => knownMemberLimit(props.server, permanentSupported());
   const membersFull = () => {
     const limit = memberLimit();
     return limit !== null && activeMembers().length >= limit;
@@ -203,6 +230,32 @@ export function createServerMembersSection(
     );
   });
   const removeMember = createMemo(() => props.members.find((member) => member.id === panels.members.removeId) ?? null);
+  createEffect(
+    () => panels.members.removeId,
+    (memberId) => {
+      setPanels((state) => {
+        state.members.removeGuestChats = null;
+        state.members.removeKeepChats = false;
+      });
+      const member = memberId ? props.members.find((item) => item.id === memberId) : undefined;
+      const source = props.serverGuests;
+      if (!member || !source) return;
+      const email = (member.email ?? member.username).toLowerCase();
+      void source.list().then(
+        (answer) => {
+          if (panels.members.removeId !== memberId) return;
+          setPanels((state) => {
+            state.members.removeGuestChats = answer.guests.filter((guest) => guest.email.toLowerCase() === email);
+          });
+        },
+        () => undefined,
+      );
+    },
+  );
+  const removeGuestChatNames = () =>
+    format.list(
+      (panels.members.removeGuestChats ?? []).map((guest) => guest.chatName ?? t("server.members.removeUnnamedChat")),
+    );
   const roleChange = createMemo(() => {
     const change = panels.members.roleChange;
     const member = change && props.members.find((item) => item.id === change.memberId);
@@ -676,6 +729,7 @@ export function createServerMembersSection(
                   />
                   <ServerAppInviteList
                     store={app().store}
+                    memberEmails={memberEmails()}
                     serverName={props.server.name}
                     role={panels.invite.role}
                     onCopyError={host.showCopyError}
@@ -771,7 +825,9 @@ export function createServerMembersSection(
         </ItemMedia>
         <ItemContent>
           <ItemTitle>{teamMemberName(member)}</ItemTitle>
-          <ItemDescription class="server-settings-member-meta">{member.email ?? member.username}</ItemDescription>
+          <Show when={memberContact(member)}>
+            {(contact) => <ItemDescription class="server-settings-member-meta">{contact()}</ItemDescription>}
+          </Show>
         </ItemContent>
         <ItemActions class="server-settings-member-actions">
           <Show when={member.role !== "owner"} fallback={<Badge variant="primary-light">{t(ROLE_LABELS.owner)}</Badge>}>
@@ -852,9 +908,11 @@ export function createServerMembersSection(
       <SettingsSection
         title={t("server.invite.pendingTitle")}
         actions={
-          <Text variant="caption" tone="muted">
-            {t("server.invite.pendingCount", { total: activeInvites().length })}
-          </Text>
+          <Show when={activeInvites().length > 0}>
+            <Text variant="caption" tone="muted">
+              {t("server.invite.pendingCount", { total: activeInvites().length })}
+            </Text>
+          </Show>
         }
       >
         <ItemGroup class="settings-modal-card server-settings-invites-list">
@@ -978,32 +1036,78 @@ export function createServerMembersSection(
   }
 
   function RemoveDialog() {
+    const keepId = createUniqueId();
     return (
       <Show when={removeMember()}>
-        {(member) => (
-          <ConfirmDialog
-            open
-            initialFocus="cancel"
-            pending={busy() === `remove:${member().id}`}
-            title={t("server.members.removeTitle", { name: teamMemberName(member()) })}
-            description={t("server.members.removeDescription")}
-            confirmLabel={t("server.members.remove")}
-            pendingLabel={t("common.removing")}
-            onCancel={() =>
-              setPanels((state) => {
-                state.members.removeId = null;
-              })
-            }
-            onConfirm={async () => {
-              await run(`remove:${member().id}`, async () => {
-                await props.onRemoveMember(member().id);
+        {(member) => {
+          const name = () => teamMemberName(member());
+          const guestChats = () => panels.members.removeGuestChats;
+          const count = () => guestChats()?.length ?? 0;
+          const keeps = () => local() && count() > 0 && panels.members.removeKeepChats;
+          return (
+            <ConfirmDialog
+              open
+              initialFocus="cancel"
+              pending={busy() === `remove:${member().id}`}
+              title={t("server.members.removeTitle", { name: name() })}
+              description={t("server.members.removeDescription", { name: name() })}
+              confirmLabel={t("server.members.remove")}
+              pendingLabel={t("common.removing")}
+              onCancel={() =>
                 setPanels((state) => {
                   state.members.removeId = null;
+                })
+              }
+              onConfirm={async () => {
+                const keepChats = keeps();
+                await run(`remove:${member().id}`, async () => {
+                  await props.onRemoveMember(member().id, { keepChats });
+                  setPanels((state) => {
+                    state.members.removeId = null;
+                  });
                 });
-              });
-            }}
-          />
-        )}
+              }}
+            >
+              <div class="server-settings-remove-member-chats">
+                <Show
+                  when={count() > 0}
+                  fallback={
+                    <Show when={guestChats() === null}>
+                      <Text variant="body-sm" tone="secondary">
+                        {t("server.members.removeGuestChatsUnknown", { name: name() })}
+                      </Text>
+                    </Show>
+                  }
+                >
+                  <Text variant="body-sm" tone="secondary">
+                    {t(keeps() ? "server.members.removeGuestChatsKept" : "server.members.removeGuestChats", {
+                      name: name(),
+                      count: count(),
+                      chats: removeGuestChatNames(),
+                    })}
+                  </Text>
+                  <Show when={local()}>
+                    <div class="server-settings-remove-member-keep">
+                      <Checkbox
+                        id={keepId}
+                        checked={panels.members.removeKeepChats}
+                        onChange={(event) => {
+                          const checked = event.currentTarget.checked;
+                          setPanels((state) => {
+                            state.members.removeKeepChats = checked;
+                          });
+                        }}
+                      />
+                      <label for={keepId}>
+                        {t("server.members.removeKeepChats", { name: name(), count: count() })}
+                      </label>
+                    </div>
+                  </Show>
+                </Show>
+              </div>
+            </ConfirmDialog>
+          );
+        }}
       </Show>
     );
   }

@@ -1,7 +1,7 @@
 import type { ChannelPage } from "@codebot/contracts/ipc";
 import type { GroupPerson } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
-import { createMemo, createSignal } from "solid-js";
+import { createMemo } from "solid-js";
 import { useChannels } from "./channels-context";
 
 export interface GroupChatViewEnvironment {
@@ -13,7 +13,6 @@ export interface GroupChatViewEnvironment {
 export function createGroupChatView(env: GroupChatViewEnvironment) {
   const channels = useChannels();
   const { t } = useText();
-  const [askAgents, setAskAgents] = createSignal(false);
   const self = () => channels.selfMemberId();
   const isGroup = () => channels.groupChatSupported() && (env.page()?.channel.people?.length ?? 0) > 0;
   const known = createMemo(
@@ -49,8 +48,6 @@ export function createGroupChatView(env: GroupChatViewEnvironment) {
     others,
     nameOf,
     typingNames,
-    askAgents,
-    setAskAgents,
     offline: () => isGroup() && env.hostOffline(),
     hasAgents: () => (env.page()?.channel.members.length ?? 0) > 0,
   };

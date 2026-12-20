@@ -952,7 +952,8 @@ export function createWebWorkspaceRuntime(
         if (!updated) throw new Error(currentText().t("webClient.error.memberNotFound"));
         return updated;
       },
-      removeMember: (memberId) => runTeamEffect(directory.leaveHost(requireHost().hostId, memberId)),
+      removeMember: (input) =>
+        runTeamEffect(directory.leaveHost(requireHost().hostId, typeof input === "string" ? input : input.memberId)),
       revokeInvite: (inviteId) => runTeamEffect(directory.revokeInvite(inviteId)),
     },
   };

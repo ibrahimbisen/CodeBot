@@ -107,13 +107,23 @@ describe("invitations store", () => {
     expect(store.snapshot().notice?.kind).toBe("takenBack");
   });
 
-  it("removes a card that was taken back while open", async () => {
-    const { store, setList } = setup([invitation("a", 1)]);
+  it("removes a card that was answered on another device or taken back, without a message", async () => {
+    const { store, setList, timers } = setup([invitation("a", 2), invitation("b", 1)]);
     await store.refresh();
+    setList([invitation("b", 1)]);
+    await store.refresh();
+    expect(store.snapshot().invitations.map((item) => item.inviteId)).toEqual(["b"]);
+    expect(store.snapshot().notice).toBeNull();
+    expect(timers.filter((timer) => timer.live && timer.ms > INVITATION_SEEN_DELAY_MS)).toHaveLength(0);
+  });
+
+  it("keeps the message of an own decline when another card goes away", async () => {
+    const { store, setList } = setup([invitation("a", 2), invitation("b", 1)]);
+    await store.refresh();
+    await store.decline("a");
     setList([]);
     await store.refresh();
-    expect(store.snapshot().invitations).toHaveLength(0);
-    expect(store.snapshot().notice?.kind).toBe("takenBack");
+    expect(store.snapshot().notice?.kind).toBe("declined");
   });
 
   it("declines at once and offers Block", async () => {

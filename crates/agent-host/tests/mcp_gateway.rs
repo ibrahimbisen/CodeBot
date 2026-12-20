@@ -114,6 +114,7 @@ async fn the_gateway_matches_electron() {
         proxy_settings: None,
         app_version: None,
         agents: None,
+        public_only: None,
     });
 
     let mut mismatches = Vec::new();

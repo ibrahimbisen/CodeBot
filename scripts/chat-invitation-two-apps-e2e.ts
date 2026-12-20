@@ -558,8 +558,8 @@ async function main(): Promise<void> {
   );
   checks.add("undo takes the card away", true);
   checks.add(
-    "the person reads that it was taken back",
-    (await guest.text("body")).includes("This invitation was taken back."),
+    "the card goes without a message, as after an answer on another device",
+    !(await guest.text("body")).includes("This invitation was taken back."),
   );
 
   await host.press("Invite Ann Guest", ".group-people-dialog");

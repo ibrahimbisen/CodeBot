@@ -773,6 +773,8 @@ async fn an_attacker_with_a_guest_login_reaches_nothing_outside_the_chat() {
     w.say("trip", "t0", "before-the-guest").await;
     w.say("private", "p1", SECRET).await;
     w.say("other", "o1", SECRET).await;
+    w.stop_max("trip").await;
+    tokio::time::sleep(SETTLE).await;
     w.started.lock().unwrap().clear();
     let bob = w.join("other", BOB, "Bob", true).await;
     let (_, draft) = w.upload(&bob, "secret.png").await;
@@ -782,6 +784,7 @@ async fn an_attacker_with_a_guest_login_reaches_nothing_outside_the_chat() {
     let ann = w.join("trip", ANN, "Ann", false).await;
     let peer = Peer::open(ann.port, &ann.token, &all_capabilities()).await;
     tokio::time::sleep(SETTLE).await;
+    assert_eq!(w.page(&ann, "trip").await.0, 200, "the attacker is a guest who is in the chat");
 
     let methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
     let routes: Value = serde_json::from_str(include_str!("../../host/tests/fixtures/guest-decisions.json")).unwrap();
@@ -800,7 +803,8 @@ async fn an_attacker_with_a_guest_login_reaches_nothing_outside_the_chat() {
     }
     assert!(tried > 1_000, "{tried} closed calls");
 
-    for target in ["/v1/channels/../agents", "/v1/channels/%2e%2e/team/members", "//v1/team/members", "/v1/team/members/", "/V1/team/members", "/v1/attachments/..%2f..%2fetc%2fpasswd", "/v1/attachments/%2e%2e", "/remote-screen", "/", "/v1/events"] {
+    assert_eq!(w.call(&ann, "GET", "/v1/channels/../agents", Value::Null).await, (200, json!([])), "the open list, which is empty for every guest");
+    for target in ["/v1/channels/../team/members", "/v1/channels/%2e%2e/team/members", "//v1/team/members", "/v1/team/members/", "/V1/team/members", "/v1/attachments/..%2f..%2fetc%2fpasswd", "/v1/attachments/%2e%2e", "/remote-screen", "/", "/v1/events"] {
         let (status, body) = w.call(&ann, "GET", target, Value::Null).await;
         assert!(status >= 400, "{target}: {status} {body}");
     }
@@ -958,6 +962,28 @@ async fn a_removed_guest_loses_everything_at_once() {
     assert!(w.chats.door_store("trip").is_none());
     assert!(TcpStream::connect(("127.0.0.1", bob.port)).await.is_err(), "nothing listens for guests any more");
     assert!(!w.data.join("guest-chats").read_dir().is_ok_and(|mut entries| entries.next().is_some()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_removal_of_a_member_ends_each_guest_chat_of_the_same_person_and_of_nobody_else() {
+    let w = world().await;
+    w.chat("trip", "Trip", json!([]), json!([{ "memberId": w.ids["brother"] }])).await;
+    w.chat("plan", "Plan", json!([]), json!([{ "memberId": w.ids["brother"] }])).await;
+    let ann = w.join("trip", ANN, "Ann", true).await;
+    let ann_plan = w.join("plan", ANN, "Ann", true).await;
+    let bob = w.join("trip", BOB, "Bob", true).await;
+    assert_eq!((w.page(&ann, "trip").await.0, w.page(&ann_plan, "plan").await.0, w.page(&bob, "trip").await.0), (200, 200, 200));
+
+    assert_eq!(guests::end_person(&w.host, &ANN.to_uppercase()).await.expect("the access ends"), 2);
+    tokio::time::sleep(SETTLE).await;
+    assert!(matches!(w.page(&ann, "trip").await.0, 401 | 404));
+    let door_closed = TcpStream::connect(("127.0.0.1", ann_plan.port)).await.is_err();
+    assert!(door_closed || matches!(w.page(&ann_plan, "plan").await.0, 401 | 404));
+    assert!(!w.people_of("trip").await.contains(&ann.id));
+    assert!(!w.people_of("plan").await.contains(&ann_plan.id));
+    assert_eq!(w.page(&bob, "trip").await.0, 200, "the other guest stays");
+    assert!(w.people_of("trip").await.contains(&bob.id));
+    assert_eq!(guests::end_person(&w.host, ANN).await.expect("nothing is left"), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

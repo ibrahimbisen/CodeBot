@@ -213,6 +213,8 @@
   --codebot-danger-soft-hover: rgba(253, 47, 59, 0.28);
   --codebot-danger-focus: rgba(253, 47, 59, 0.4);
   --codebot-danger-border: rgba(253, 47, 59, 0.5);
+  --codebot-caption-close: #c42b1c;
+  --codebot-caption-close-ink: #ffffff;
 
   --codebot-file-blue: #74b9ff;
   --codebot-file-blue-soft: rgba(116, 185, 255, 0.14);

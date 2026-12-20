@@ -1,4 +1,4 @@
-import type { ChannelMessage, ChatGuestView, ServerSummary } from "@codebot/contracts/ipc";
+import type { ChannelMessage, ChatGuestView, ClientAgentSummary, ServerSummary } from "@codebot/contracts/ipc";
 import type { VisitingAgents } from "@codebot/contracts/visiting-agents";
 import { sourceText } from "@codebot/i18n/source";
 import { JoinServerDialog } from "@codebot/ui/features/servers/JoinServerDialog";
@@ -7,6 +7,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { App } from "../src/App";
 import { rememberGuestHostName } from "../src/features/channels/guest-chat-state";
 import { CodeBotPlayground } from "../src/preview/CodeBotPlayground";
+import { STORY_AGENT_SUMMARIES } from "../src/preview/fixtures";
 import type { MockChannelSeed } from "../src/preview/mock-channels";
 import { createMockCodeBot, type MockCodeBotOptions } from "../src/preview/mock-codebot";
 import { STORY_SERVERS } from "./fixtures";
@@ -136,6 +137,7 @@ function seed(withAgent: boolean, visiting?: VisitingAgents): MockChannelSeed[] 
         revision: 1,
         createdAt: at,
         talk: "people",
+        agentsAnswer: "auto",
         people: [
           { memberId: "member-self", since: "start" },
           { memberId: "member-alice", since: "start" },
@@ -202,10 +204,13 @@ function viewOf(change: Partial<ChatGuestView> = {}): ChatGuestView {
   };
 }
 
+type OwnAgents = (call: number) => Promise<ClientAgentSummary[]>;
+
 function twoHosts(
   options: MockCodeBotOptions = {},
   hosted: MockCodeBotOptions,
   view: Partial<ChatGuestView> | "removed",
+  ownAgents?: OwnAgents,
 ) {
   const own = createMockCodeBot(options);
   const host = createMockCodeBot({ ...options, ...hosted });
@@ -219,18 +224,45 @@ function twoHosts(
     { memberId: "member-yusuf", name: "Yusuf" },
     { memberId: "member-kaan", name: "Kaan" },
   ];
+  let bringCalls = 0;
+  const ownNames = new Map<string, string>();
+  if (ownAgents)
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (event.target instanceof Element && event.target.closest(".visiting-bring")) bringCalls = 1;
+      },
+      true,
+    );
   own.api = {
     ...ownApi,
     agent: {
       ...agent,
+      listAgents: (serverId) => {
+        if (!ownAgents || bringCalls === 0 || serverId !== "local") return agent.listAgents(serverId);
+        bringCalls += 1;
+        return ownAgents(bringCalls - 1).then((list) => {
+          for (const entry of list) ownNames.set(entry.id, entry.name);
+          return list;
+        });
+      },
       listChannels: (serverId) => (guest(serverId) ? host.api.agent.listChannels() : agent.listChannels(serverId)),
       readChannel: (input, serverId) =>
         guest(serverId) ? host.api.agent.readChannel(input) : agent.readChannel(input, serverId),
       channelCommand: (command, serverId) =>
         guest(serverId) ? host.api.agent.channelCommand(command) : agent.channelCommand(command, serverId),
       channelTyping: (input, serverId) => (guest(serverId) ? Promise.resolve() : agent.channelTyping(input, serverId)),
-      channelVisitingAgents: (input, serverId) =>
-        guest(serverId) ? host.api.agent.channelVisitingAgents(input) : agent.channelVisitingAgents(input, serverId),
+      channelVisitingAgents: async (input, serverId) => {
+        if (!guest(serverId)) return agent.channelVisitingAgents(input, serverId);
+        const chat = await host.api.agent.channelVisitingAgents(input);
+        return {
+          ...chat,
+          agents: chat.agents.map((entry) => ({
+            ...entry,
+            name: ownNames.get(entry.mine?.localAgentId ?? "") ?? entry.name,
+          })),
+        };
+      },
       chatGuestView: async () => {
         if (view === "removed") throw new Error(sourceText("error.chat.guestNotFound"));
         return viewOf(view);
@@ -259,6 +291,7 @@ function GuestChatPlayground(props: {
   channels?: MockChannelSeed[];
   visiting?: VisitingAgents;
   options?: MockCodeBotOptions;
+  ownAgents?: OwnAgents;
 }) {
   return (
     <CodeBotPlayground
@@ -272,6 +305,7 @@ function GuestChatPlayground(props: {
             options,
             { channels: props.channels ?? seed(props.withAgent === true, props.visiting), agents: [] },
             props.view ?? {},
+            props.ownAgents,
           ),
         renderApp: () => <App />,
       }}
@@ -309,6 +343,92 @@ export const AgentsAsked: Story = {
 
 export const ChatWithVisitingAgents: Story = {
   render: () => <GuestChatPlayground visiting={VISITING} />,
+};
+
+const [firstAgent] = STORY_AGENT_SUMMARIES;
+if (!firstAgent) throw new Error("Story agent fixtures need an agent.");
+const ownAgent = (
+  id: string,
+  name: string,
+  provider: ClientAgentSummary["provider"] = "claude",
+): ClientAgentSummary => ({
+  ...firstAgent,
+  id,
+  name,
+  provider,
+});
+const MAY_BRING: VisitingAgents = { ...VISITING, agents: VISITING.agents.slice(0, 1) };
+const MIXED_AGENTS = [
+  ownAgent("own-atlas", "Atlas"),
+  ownAgent("own-gem", "Gem", "copilot"),
+  ownAgent(
+    "own-long",
+    "The assistant with a very long name that plans every trip and every weekend of the whole family",
+  ),
+  ownAgent("own-signs", "@@ ()"),
+  ownAgent("own-nova", "nova", "codex"),
+  ownAgent("own-rio", "Rio", "codex"),
+];
+const MANY_AGENTS = Array.from({ length: 50 }, (_, index) =>
+  ownAgent(`own-${index + 1}`, `Agent ${index + 1}`, index % 7 === 3 ? "copilot" : index % 2 ? "codex" : "claude"),
+);
+
+export const BringOneAgent: Story = {
+  render: () => <GuestChatPlayground visiting={MAY_BRING} ownAgents={async () => [ownAgent("own-atlas", "Atlas")]} />,
+};
+
+export const BringMixedAgents: Story = {
+  render: () => <GuestChatPlayground visiting={MAY_BRING} ownAgents={async () => MIXED_AGENTS} />,
+};
+
+export const BringManyAgents: Story = {
+  render: () => <GuestChatPlayground visiting={MAY_BRING} ownAgents={async () => MANY_AGENTS} />,
+};
+
+export const BringNoAgents: Story = {
+  render: () => <GuestChatPlayground visiting={MAY_BRING} ownAgents={async () => []} />,
+};
+
+export const BringNoAgentCanCome: Story = {
+  render: () => (
+    <GuestChatPlayground
+      visiting={MAY_BRING}
+      ownAgents={async () => [ownAgent("own-gem", "Gem", "copilot"), ownAgent("own-nova", "Nova")]}
+    />
+  ),
+};
+
+export const BringAgentsLoadSlowlyThenFail: Story = {
+  render: () => (
+    <GuestChatPlayground
+      visiting={MAY_BRING}
+      ownAgents={async (call) => {
+        await new Promise((done) => setTimeout(done, 2_000));
+        if (call === 1) throw new Error("The list did not load.");
+        return MIXED_AGENTS;
+      }}
+    />
+  ),
+};
+
+export const BringWhenMineAreFull: Story = {
+  render: () => (
+    <GuestChatPlayground
+      visiting={{
+        ...VISITING,
+        agents: ["One", "Two", "Three"].map((name) => ({
+          agentId: `visiting:${name.toLowerCase()}`,
+          name,
+          ownerMemberId: "member-self",
+          ownerName: "Norbert",
+          state: "ready",
+          waiting: 0,
+          mine: { localAgentId: `mine-${name}`, brief: "", dailyLimit: 40, usedToday: 0, paused: false },
+        })),
+      }}
+      ownAgents={async () => MIXED_AGENTS}
+    />
+  ),
 };
 
 export const HostOffline: Story = {

@@ -219,11 +219,9 @@ function GuestAboveComposer(props: {
   channelId: string;
   hostName: string;
   hostOffline: boolean;
-  mayAskAgents: boolean;
   group: GroupChatView;
 }) {
   const channels = useChannels();
-  const { t } = useText();
   const states = () => {
     const page = channels.state.page;
     return page?.channel.id === props.channelId && !props.hostOffline ? (page.agentStates ?? []) : [];
@@ -232,22 +230,6 @@ function GuestAboveComposer(props: {
     <>
       <VisitingAgentLines channelId={props.channelId} />
       <GroupTypingLine names={props.group.typingNames()} />
-      <Show when={props.mayAskAgents}>
-        <div class="group-ask-agents">
-          <span class="group-chat-hint">
-            {props.group.askAgents() ? t("channel.group.askAgents.on") : t("channel.group.peopleTalk")}
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant={props.group.askAgents() ? "default" : "secondary"}
-            aria-pressed={props.group.askAgents() ? "true" : "false"}
-            onClick={() => props.group.setAskAgents(!props.group.askAgents())}
-          >
-            {t("channel.group.askAgents")}
-          </Button>
-        </div>
-      </Show>
       <GuestAgentStates channelId={props.channelId} hostName={props.hostName} states={states()} />
     </>
   );
@@ -297,7 +279,6 @@ export function guestChannelSource(
         channelId={base.id}
         hostName={guest.hostName()}
         hostOffline={guest.hostOffline()}
-        mayAskAgents={mayAsk()}
         group={guest.group}
       />
     ),

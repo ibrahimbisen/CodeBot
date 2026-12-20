@@ -102,6 +102,9 @@ impl HostMcp {
         if config.transport != "http" {
             return Err(ToolError::Failed(crate::texts::text("error.team.mcpLocalNotForMembers")));
         }
+        if !codebot_mcp::net::names_public_host(&config.url) {
+            return Err(ToolError::Failed(crate::texts::text("error.team.mcpPrivateAddressNotForMembers")));
+        }
         if !config.id.is_empty() && self.configs().iter().any(|saved| saved.id == config.id) && !self.owned_by_member(&config.id) {
             return Err(ToolError::Failed(crate::texts::text("error.team.mcpServerNotYours")));
         }

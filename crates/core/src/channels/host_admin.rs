@@ -255,6 +255,15 @@ impl MemberStores for HostAdminMembers {
         crate::member_rules::departed::people_changed(&self.1);
     }
 
+    fn end_guest_access(&self, email: String) -> codebot_host::ports::BoxFuture<'_, ()> {
+        let host = crate::channels::agent::host(&self.1);
+        Box::pin(async move {
+            if let Err(error) = codebot_agent_host::channels::guests::end_person(&host, &email).await {
+                tracing::warn!(error = %error.message, "The chat guest access of a removed member did not end.");
+            }
+        })
+    }
+
     fn forget_member_roles(&self, host_id: &str, member_id: &str) -> HostResult<()> {
         if self.0.project_shares().remove_member(host_id, member_id).is_err() {
             tracing::warn!("The project shares of a removed member did not save.");

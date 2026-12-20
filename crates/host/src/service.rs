@@ -95,6 +95,8 @@ pub struct HostService {
     state: Mutex<State>,
     host_key_lock: tokio::sync::Mutex<()>,
     member_writes: tokio::sync::Mutex<()>,
+    synced_auth_epoch: Mutex<Option<f64>>,
+    kept_guest: Mutex<Option<String>>,
     access_end: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
     /// `#localPublish`: one publish or unpublish of the local server child at a time.
     local_publish: tokio::sync::Mutex<()>,
@@ -159,6 +161,7 @@ fn directory_member(value: &Value) -> Option<RemoteDirectoryMember> {
         role: role_of(value.get("role")?.as_str()?)?,
         active: value.get("status").and_then(Value::as_str) == Some("active"),
         created_at: value.get("createdAt").and_then(Value::as_f64)?,
+        rejoined_at: value.get("rejoinedAt").and_then(Value::as_f64),
     })
 }
 
@@ -292,6 +295,8 @@ impl HostService {
             }),
             host_key_lock: tokio::sync::Mutex::new(()),
             member_writes: tokio::sync::Mutex::new(()),
+            synced_auth_epoch: Mutex::new(None),
+            kept_guest: Mutex::new(None),
             access_end: std::sync::OnceLock::new(),
             local_publish: tokio::sync::Mutex::new(()),
             start_numbers: AtomicU64::new(0),
@@ -473,6 +478,31 @@ impl HostService {
             self.set_status(StatusPatch { message: Some(Some(lost_message)), ..StatusPatch::default() });
         } else if self.state().status.message.as_deref() == Some(lost_message.as_str()) {
             self.set_status(StatusPatch { message: Some(Some(text("status.host.ready"))), ..StatusPatch::default() });
+        }
+    }
+
+    pub async fn sync_members_after_access_change(&self, auth_epoch: f64) {
+        let Some(identity) = self.identity() else { return };
+        if !self.uses_account_directory() {
+            return;
+        }
+        let known = *self.synced_auth_epoch.lock().unwrap_or_else(PoisonError::into_inner);
+        if known.is_some_and(|known| auth_epoch <= known) {
+            return;
+        }
+        let _writes = self.member_writes.lock().await;
+        let _end = AccessEndGuard(self);
+        let result = async {
+            let members = self.list_remote_members(&identity.server_id).await?;
+            self.sync_remote_directory(&identity.server_id, &members, None).await
+        }
+        .await;
+        match result {
+            Ok(()) => {
+                let mut known = self.synced_auth_epoch.lock().unwrap_or_else(PoisonError::into_inner);
+                *known = Some(known.map_or(auth_epoch, |known| known.max(auth_epoch)));
+            }
+            Err(error) => tracing::warn!(error = %error.message, "The members were not read after an access change."),
         }
     }
 
@@ -1407,10 +1437,23 @@ impl HostService {
         by: Option<&AuditActor>,
     ) -> HostResult<()> {
         let before = self.stored_members();
-        let closed = self.store.lock().sync_remote_directory(host_id, members, self.options.password_owner)?;
+        let synced = self.store.lock().sync_remote_directory(host_id, members, self.options.password_owner)?;
+        let closed = synced.closed;
         self.audit_members(host_id, &before, by);
         for session_id in &closed {
             self.close_local_session(session_id).await?;
+        }
+        if !members.is_empty() {
+            for member_id in &synced.without_access {
+                self.forget_member(Some(host_id), member_id);
+            }
+            let kept = self.kept_guest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            for member_id in synced.newly_removed.iter().filter(|id| kept.as_deref() != Some(id.as_str())) {
+                let email = before.iter().find(|member| member.id == *member_id).and_then(|member| member.email.clone());
+                if let Some(email) = email {
+                    self.ports.members.end_guest_access(email).await;
+                }
+            }
         }
         if !closed.is_empty() || member_chat_colors_changed(&before, &self.stored_members()) {
             self.ports.api.refresh_presence();
@@ -1511,18 +1554,29 @@ impl HostService {
 
     /// `removeMember(memberId, requestedBy)`.
     pub async fn remove_member(&self, member_id: &str, requested_by: Option<Value>) -> HostResult<()> {
+        self.remove_member_with(member_id, requested_by, false).await
+    }
+
+    pub async fn remove_member_with(&self, member_id: &str, requested_by: Option<Value>, keep_guest_chats: bool) -> HostResult<()> {
         let _writes = self.member_writes.lock().await;
         let _end = AccessEndGuard(self);
         let _operation = self.operation();
         let actor = requested_by.or_else(|| self.owner_actor());
         let by = AuditActor { actor, member_id: member_id.to_string() };
         let host_id = self.identity().map(|identity| identity.server_id);
+        let email = self.stored_members().into_iter().find(|member| member.id == member_id).and_then(|member| member.email);
         if let Some(host_id) = host_id.clone().filter(|_| self.uses_account_directory()) {
             self.services.account().remove_remote_member(&host_id, member_id).await.map_err(from_service)?;
             let members = self.list_remote_members(&host_id).await?;
-            self.sync_remote_directory(&host_id, &members, Some(&by)).await?;
+            *self.kept_guest.lock().unwrap_or_else(PoisonError::into_inner) = Some(member_id.to_string());
+            let synced = self.sync_remote_directory(&host_id, &members, Some(&by)).await;
+            *self.kept_guest.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            synced?;
             self.revoke_member_sessions(member_id).await?;
             self.forget_member(Some(&host_id), member_id);
+            if let Some(email) = email.filter(|_| !keep_guest_chats) {
+                self.ports.members.end_guest_access(email).await;
+            }
             return Ok(());
         }
         let before = self.stored_members();
@@ -1531,6 +1585,9 @@ impl HostService {
             self.audit_members(host_id, &before, Some(&by));
         }
         self.forget_member(host_id.as_deref(), member_id);
+        if let Some(email) = email.filter(|_| !keep_guest_chats) {
+            self.ports.members.end_guest_access(email).await;
+        }
         self.ports.members.people_changed();
         self.ports.screen.revoke_member(member_id.to_string()).await?;
         self.ports.browser.release_user_control_held_by(ControlHolder::Member(member_id.to_string()));

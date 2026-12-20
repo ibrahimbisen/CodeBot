@@ -280,8 +280,10 @@ pub async fn handle(service: &Arc<HostService>, channel: &str, payload: &Value) 
             service.update_member(&update.member_id, update.role, update.disabled, None).await
         }
         "host:remove-member" => {
-            let member_id = require_string(Some(payload), "memberId", IDENTIFIER_LIMIT)?;
-            service.remove_member(&member_id, None).await.map(|()| Value::Null)
+            let keep_guest_chats = payload.get("keepChats").and_then(Value::as_bool).unwrap_or(false);
+            let named = payload.get("memberId").filter(|id| id.is_string() && payload.get("keepChats").is_some());
+            let member_id = require_string(Some(named.unwrap_or(payload)), "memberId", IDENTIFIER_LIMIT)?;
+            service.remove_member_with(&member_id, None, keep_guest_chats).await.map(|()| Value::Null)
         }
         "host:list-sessions" => service.list_sessions(),
         "host:revoke-session" => {

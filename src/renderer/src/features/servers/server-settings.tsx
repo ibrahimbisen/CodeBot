@@ -351,13 +351,13 @@ const ServerSettings = createSimpleContext({
       }
     }
 
-    async function removeServerMember(memberId: string): Promise<void> {
+    async function removeServerMember(memberId: string, options?: { keepChats: boolean }): Promise<void> {
       const server = serverSettingsTarget();
       if (!server) throw new Error(currentText().t("server.settings.unavailable"));
       const analytics = desktopAnalytics.scope();
       let operationSucceeded = false;
       try {
-        await serverAdminPort(server).removeMember(memberId);
+        await serverAdminPort(server).removeMember(options?.keepChats ? { memberId, keepChats: true } : memberId);
         analytics.track("team_action", { action: "member_removed", result: "succeeded", server_kind: server.kind });
         operationSucceeded = true;
         await refreshServerSettings(server.id);

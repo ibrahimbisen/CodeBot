@@ -1,8 +1,9 @@
 import type { TeamPresenceSnapshot } from "@codebot/contracts/ipc";
-import { createMemo, createSignal, flush, onSettled } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, onSettled } from "solid-js";
 import { EMPTY_TEAM_PRESENCE } from "../../app-defaults";
 import { createSimpleContext } from "../../simple-context";
 import { useAuth } from "../account/account-context";
+import { ownerNameOf, rememberServerOwner } from "../servers/server-owner-names";
 import { useServers } from "../servers/servers-context";
 import { teamPort } from "./team-port";
 
@@ -34,6 +35,13 @@ const Presence = createSimpleContext({
       if (!activeServer()?.thisComputer) return null;
       return teamPresence().members.find((member) => member.role === "owner")?.id ?? null;
     });
+
+    createEffect(
+      () => ({ presence: teamPresence(), server: activeServer() }),
+      ({ presence, server }) => {
+        if (server?.kind === "remote" && !server.thisComputer) rememberServerOwner(server.id, ownerNameOf(presence));
+      },
+    );
 
     onSettled(() => teamPort().servers.onPresence((snapshot) => flush(() => setTeamPresence(snapshot))));
 

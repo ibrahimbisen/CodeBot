@@ -94,8 +94,12 @@ impl HostHooks for AppHooks {
 
     fn verify_client_ticket(&self, ticket: String) -> RtcFuture<'static, RtcResult<VerifiedTicket>> {
         let account = self.services.account();
+        let host = self.host();
         Box::pin(async move {
             let claims = account.verify_remote_session_ticket(&ticket).await.map_err(account_error)?;
+            if let (Some(host), Some(auth_epoch)) = (host, claims.get("authEpoch").and_then(serde_json::Value::as_f64)) {
+                host.sync_members_after_access_change(auth_epoch).await;
+            }
             VerifiedTicket::from_value(&claims).ok_or_else(|| RtcError::plain("Invalid remote session ticket."))
         })
     }
