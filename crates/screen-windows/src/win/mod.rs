@@ -1,0 +1,27 @@
+#![allow(unsafe_code)]
+
+mod clipboard;
+mod displays;
+mod duplication;
+mod encoder;
+mod gpu;
+mod input;
+mod layout;
+mod session;
+mod stream;
+
+pub use clipboard::{clipboard_count, clipboard_text, set_clipboard_text};
+pub use displays::{Adapter, Monitor, adapters, desk, monitors};
+pub use encoder::{EncoderKind, hardware_encoders, software_encoder_present};
+pub use input::Input;
+pub use session::{Desktop, computer_name, desktop_state, make_dpi_aware, remote_session, user_name};
+pub use stream::{EncodedFrame, JpegFrame, StreamHandle, VideoOptions, capture_jpeg, start_jpeg, start_video};
+
+fn text_of(units: &[u16]) -> String {
+    let end = units.iter().position(|unit| *unit == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..end])
+}
+
+fn failure(what: &str, error: &windows::core::Error) -> String {
+    format!("{what} failed ({:#010X}).", error.code().0 as u32)
+}
