@@ -419,7 +419,7 @@ const DISCONNECT_GRACE_MS = 15_000;
 const CHANNEL_DRAIN_IDLE_MS = 60_000;
 const ICE_RESTART_DELAY_MS = 2_000;
 const ICE_RESTART_PROBE_MS = 6_000;
-const MOVED_PATH_LIMIT_MS = 6_000;
+const MOVED_PATH_CHECK_MS = 6_000;
 const TYPING_REFRESH_MILLISECONDS = 2_000;
 const SIGNAL_RENEW_DELAY_MS = 8_000;
 const HOST_WAIT_RENEW_MS = 60_000;
@@ -793,13 +793,12 @@ export function createRemoteTeamPeer(
   function movePath(state: PeerState, actions: ActionsRef): void {
     diagnose(state, "network-moved", connectionSnapshot(state));
     renewSignal(state, actions);
+    scheduleDisconnectedCheck(state, actions);
     if (state.movedPathTimer !== null) clearTimeout(state.movedPathTimer);
     state.movedPathTimer = setTimeout(() => {
       state.movedPathTimer = null;
-      if (!active || state.closed || peer !== state) return;
-      if (isPeerOnline(state)) probePath(state, "network moved");
-      else failPeer(state, referenced(sourceText("error.remote.connectionDropped"), "network/moved"), actions);
-    }, MOVED_PATH_LIMIT_MS);
+      if (active && !state.closed && peer === state) probePath(state, "network moved");
+    }, MOVED_PATH_CHECK_MS);
   }
 
   function reopenSignal(state: PeerState, actions: ActionsRef): void {

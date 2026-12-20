@@ -615,7 +615,7 @@
           {
             "id": "agent-3",
             "projectId": "project-uuid-000010",
-            "name": "Gamma",
+            "name": "Gamma Dev",
             "role": "",
             "instructions": "",
             "runtime": {
@@ -1977,7 +1977,7 @@
           "call": "createProjectAgent",
           "input": {
             "projectId": "project-uuid-000010",
-            "name": "Gamma",
+            "name": "Gamma Dev",
             "role": "",
             "avatarSeed": "uuid-000012"
           }
@@ -3759,7 +3759,7 @@
           {
             "id": "agent-3",
             "projectId": "project-uuid-000010",
-            "name": "Gamma",
+            "name": "Gamma Dev",
             "role": "",
             "instructions": "",
             "runtime": {
@@ -3891,7 +3891,7 @@
           {
             "id": "agent-3",
             "projectId": "project-uuid-000010",
-            "name": "Gamma",
+            "name": "Gamma Dev",
             "role": "",
             "instructions": "",
             "runtime": {

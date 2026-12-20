@@ -23,6 +23,7 @@ import {
   type SidebarLayoutSnapshot,
   type UpdateAgentInput,
 } from "@codebot/contracts/ipc";
+import { firstAgentName } from "@codebot/contracts/project-agent-name";
 import { isDynamicRecord, isString } from "@codebot/contracts/runtime-values";
 import { sourceText } from "@codebot/i18n/source";
 import type { AgentProfile } from "@codebot/ui/data";
@@ -482,7 +483,7 @@ export function createTemporaryProjectsPort(deps: TemporaryProjectsDeps): Engine
         updatedAt: now,
         archivedAt: null,
       };
-      const agents = input.agents?.length ? input.agents : [{ name: created.name, role: "" }];
+      const agents = input.agents?.length ? input.agents : [{ name: firstAgentName(created.name), role: "" }];
       for (const agent of agents) created.agentIds.push(await createProjectAgent(created, agent));
       save((stored) => ({ ...stored, projects: [...stored.projects, created] }));
       for (const agentId of created.agentIds) release(agentId);
