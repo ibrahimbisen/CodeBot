@@ -35,6 +35,7 @@ pub mod capture;
 pub mod commands;
 pub mod complete;
 pub mod contract;
+pub mod decide;
 pub mod delete;
 pub mod delivery;
 pub mod dispatch;
@@ -104,6 +105,8 @@ pub struct Channels {
     pub asking: agent_states::AskingThreads,
     pub visiting: visiting::VisitingState,
     pub visiting_home: visiting_home::HomeState,
+    /// The messages of group chats that wait for the check of [`decide`].
+    pub decide: decide::DecideState,
     /// The hooks a test installed ([`set_hooks`]); none: [`hooks::ServiceHooks`].
     hooks: Mutex<Option<Arc<dyn hooks::ChannelHooks>>>,
 }

@@ -184,6 +184,7 @@ const groupChannel = {
     { memberId: "m2", since: 41 },
   ],
   talk: "people",
+  agentsAnswer: "mention",
   projectId: "project-1",
 };
 
@@ -191,7 +192,13 @@ step("group chat fields decode on a channel and on the wire", () => {
   assert.ok(isTeamCurrentCapability(GROUP_CHAT_CAPABILITY));
   assert.deepEqual(decodeChannel(groupChannel), groupChannel);
   assert.deepEqual(
-    decodeChannel({ ...groupChannel, people: undefined, talk: undefined, projectId: undefined }).id,
+    decodeChannel({
+      ...groupChannel,
+      people: undefined,
+      talk: undefined,
+      agentsAnswer: undefined,
+      projectId: undefined,
+    }).id,
     "chat-1",
   );
   assert.throws(() => decodeChannel({ ...groupChannel, people: [{ memberId: "m1" }] }));
@@ -238,8 +245,9 @@ step("group chat fields pass the side codec only with the capability", () => {
     leadAgentId: null,
     people: [{ memberId: "m1" }, { memberId: "m2", since: "start" }],
     talk: "people",
+    agentsAnswer: "mention",
   };
-  const { people: _people, talk: _talk, ...draftWithoutPeople } = draft;
+  const { people: _people, talk: _talk, agentsAnswer: _answer, ...draftWithoutPeople } = draft;
   const save = { type: "save", operationId: "op-1", channelId: "chat-1", draft };
   assert.deepEqual(codec.request(CHANNEL_ROUTES.command, save, { groupChat: true }), save);
   assert.deepEqual(codec.request(CHANNEL_ROUTES.command, save), { ...save, draft: draftWithoutPeople });

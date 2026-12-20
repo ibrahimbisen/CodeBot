@@ -401,8 +401,7 @@
   font-size: var(--codebot-text-sm);
   line-height: var(--codebot-leading-sm);
 }
-.channel-wait-note + .channel-paused-tasks,
-.group-ask-agents + .channel-paused-tasks {
+.channel-wait-note + .channel-paused-tasks {
   margin-top: 0;
 }
 
@@ -471,20 +470,6 @@
 .group-people-button.ui-button svg {
   width: var(--codebot-space-4);
   height: var(--codebot-space-4);
-}
-.group-ask-agents {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--codebot-space-3);
-  padding: 0 var(--codebot-space-4) var(--codebot-space-2);
-}
-.group-ask-agents .group-chat-hint {
-  min-width: 0;
-}
-.group-ask-agents .ui-button {
-  flex-shrink: 0;
 }
 .group-offline {
   display: flex;
