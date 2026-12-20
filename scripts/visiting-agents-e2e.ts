@@ -470,6 +470,12 @@ async function main(): Promise<void> {
   await guest
     .press("Show the people in this chat")
     .catch(() => guest.call(`async () => document.querySelector(".group-people-button")?.click()`));
+  await until(
+    "the people list of Ann shows Nova again",
+    () => guest.body(),
+    (text) => text.includes("answers today"),
+    150_000,
+  );
   checks.add("real click: Remove Nova", (await guest.point("button", "Remove Nova from this chat")) === "ok");
   await sleep(500);
   checks.add(
