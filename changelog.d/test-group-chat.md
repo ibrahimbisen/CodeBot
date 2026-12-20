@@ -3,3 +3,6 @@
 - An invitation that you answered on your phone or on another computer no longer shows "This invitation was taken
   back." on this computer. The card goes away without a message. The message shows only when you press Accept on an
   invitation that is gone.
+- A person who is invited to one chat gets no answer from the list of people when the request names another chat. The
+  safety test for invited people now runs with a person who is in the chat; before, that person waited outside, so a
+  part of the test checked nothing.
