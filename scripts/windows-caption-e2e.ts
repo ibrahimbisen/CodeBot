@@ -251,6 +251,49 @@ async function inspect(page: Page, state: State) {
   );
 }
 
+async function inspectIcons(page: Page, state: State, scale: number): Promise<string[]> {
+  if (state.fullScreen) return [];
+  const problems: string[] = [];
+  const root = page.locator(":root");
+  const before = await root.evaluate((element) => ({
+    font: element.hasAttribute("data-codebot-caption-font"),
+    maximized: element.hasAttribute("data-codebot-caption-maximized"),
+  }));
+  const show = (frame: typeof before) =>
+    root.evaluate((element, next) => {
+      element.toggleAttribute("data-codebot-caption-font", next.font);
+      element.toggleAttribute("data-codebot-caption-maximized", next.maximized);
+    }, frame);
+  for (const font of [false, true]) {
+    for (const maximized of [false, true]) {
+      await show({ font, maximized });
+      const kind = font ? "font" : "svg";
+      const expected = [`minimize:${kind}`, `${maximized ? "restore" : "maximize"}:${kind}`, `close:${kind}`];
+      const shown = await page.evaluate(() =>
+        [...document.querySelectorAll(".window-caption button")].map((button) =>
+          [...button.querySelectorAll("[data-caption-icon]")]
+            .filter((icon) => icon.getClientRects().length > 0)
+            .map((icon) => `${icon.getAttribute("data-caption-icon")}:${icon.matches("svg") ? "svg" : "font"}`)
+            .join(" + "),
+        ),
+      );
+      const frame = maximized ? "maximized" : "normal";
+      if (shown.join() !== expected.join()) {
+        problems.push(`Icons of the ${frame} window: ${shown.join(", ")}. Expected: ${expected.join(", ")}.`);
+      }
+      if (state.name === "main" || state.name === "main-light") {
+        const width = page.viewportSize()?.width ?? 1200;
+        await page.screenshot({
+          path: join(OUT, `icons-${state.name}-${kind}-${frame}@${scale}.png`),
+          clip: { x: width - 200, y: 0, width: 200, height: 48 },
+        });
+      }
+    }
+  }
+  await show(before);
+  return problems;
+}
+
 async function run(): Promise<void> {
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });
@@ -298,7 +341,7 @@ async function run(): Promise<void> {
         }
         await settle(page);
         const found = await inspect(page, state);
-        problems.push(...found.problems);
+        problems.push(...found.problems, ...(await inspectIcons(page, state, scale)));
         await page.screenshot({ path: join(OUT, `${state.name}@${scale}.png`) });
         if (state.escapeCloses) {
           await page.keyboard.press("Escape");
