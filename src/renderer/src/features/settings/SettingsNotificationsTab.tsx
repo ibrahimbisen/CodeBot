@@ -18,7 +18,7 @@ import {
 } from "@codebot/ui/features/settings/app-settings";
 import { NotificationMatrix, NotificationScopeTitle } from "@codebot/ui/features/settings/NotificationMatrix";
 import { SoundChoiceSelect } from "@codebot/ui/features/settings/SoundChoiceSelect";
-import { Show } from "solid-js";
+import { onSettled, Show } from "solid-js";
 import { playSoundChoice } from "../../completion-sound";
 import { useI18n } from "../../i18n-context";
 import type { NotificationLevelsStore } from "./notification-levels-store";
@@ -29,6 +29,8 @@ interface SettingsNotificationsTabProps {
   onUpdateSettings: (patch: Partial<GeneralSettingsValue>) => void;
   onTestNotification?: (() => void | Promise<void>) | undefined;
   onOpenNotificationSettings?: (() => void | Promise<void>) | undefined;
+  notificationsBlocked?: boolean | undefined;
+  onRefreshNotificationPermission?: (() => void | Promise<void>) | undefined;
   levels: NotificationLevelsStore;
   onSetServerLevel: (serverId: string, level: ServerNotificationLevel) => Promise<void>;
   onSetServerMuted: (serverId: string, muted: boolean, durationMs?: number) => Promise<void>;
@@ -48,6 +50,12 @@ export function SettingsNotificationsTab(props: SettingsNotificationsTabProps) {
         toast.error(i18n.t(failed), { report: { operation: "settings", source: "system", cause_code: "unknown" } }),
       );
   };
+  onSettled(() => {
+    const refresh = () => void props.onRefreshNotificationPermission?.();
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  });
   return (
     <>
       <SettingsSection
@@ -78,6 +86,33 @@ export function SettingsNotificationsTab(props: SettingsNotificationsTabProps) {
 
       <SettingsSection title={i18n.t("settings.notifications.thisComputer")}>
         <ItemGroup class="settings-modal-card">
+          <Show when={props.notificationsBlocked && props.value.desktopNotifications}>
+            <Item data-settings-row="settings.notificationsBlocked.title" role="alert">
+              <ItemContent>
+                <ItemTitle>{i18n.t("settings.notificationsBlocked.title")}</ItemTitle>
+                <ItemDescription>{i18n.t("settings.notificationsBlocked.description")}</ItemDescription>
+              </ItemContent>
+              <Show when={props.onOpenNotificationSettings}>
+                {(onOpenNotificationSettings) => (
+                  <ItemActions>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        runNotificationAction(
+                          onOpenNotificationSettings(),
+                          "settings.testNotification.openSettingsFailed",
+                        )
+                      }
+                    >
+                      {i18n.t("settings.testNotification.openSettings")}
+                    </Button>
+                  </ItemActions>
+                )}
+              </Show>
+            </Item>
+          </Show>
           <SwitchField
             data-settings-row="settings.desktopNotifications.title"
             checked={props.value.desktopNotifications}

@@ -43,6 +43,7 @@ export const messages = defineMessages("notification", {
   "notification.machineAlert.cpu": "{server}: CPU {percent} busy",
   "notification.machineAlert.body": "It passed the alert level of {level}. See Server settings > Storage.",
   "notification.test": "Notifications are working.",
+  "notification.blocked": "macOS blocks the notifications of CodeBot.",
   "notification.welcome": "CodeBot will tell you here when an agent needs you.",
   "notification.toast.region": "Notifications",
   "notification.toast.close": "Close notification",
