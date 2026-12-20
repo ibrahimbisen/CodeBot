@@ -2127,6 +2127,10 @@ Agents can retrieve earlier channel messages and other conversations on that ser
 Unrelated conversations are not sent automatically. Provider session internals remain internal.
 The provider's own data policies apply to content it receives.
 
+In a group chat with people where "Agents answer" is "When a message is for them", the provider of an agent of
+the chat also receives each new message of a person, a few earlier messages that all people of the chat may read, and
+the names and roles of the agents, to decide which agents answer. "Only with @" turns this off.
+
 Archiving a channel stops its work and retains its transcript. Restore makes the channel available again.
 These actions do not remove agents, their memories, or linked conversations. Channel traffic between
 desktop clients and a host uses the existing host transport. The account API and Signal service do

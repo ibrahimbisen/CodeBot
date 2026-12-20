@@ -684,3 +684,88 @@ async fn a_revoked_invitation_or_an_inviter_who_lost_the_rights_adds_nobody() {
     w.accept(&id, &dave, "dan@example.test").await;
     assert_eq!(w.people_of("g1").await.len(), 1, "the person who invited is no admin any more");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn five_people_write_at_the_same_time_and_all_read_one_order() {
+    const EACH: usize = 40;
+    let w = Arc::new(world().await);
+    let names = ["brother", "carol", "dave", "admin"];
+    let people: Vec<Value> = names.iter().map(|who| json!({ "memberId": w.ids[*who] })).collect();
+    let draft = json!({ "name": "Five", "title": "", "instructions": "", "members": [{ "agentId": "max" }], "leadAgentId": "max", "people": people, "talk": "people" });
+    w.local_command(json!({ "type": "save", "operationId": "s1", "channelId": "five", "draft": draft })).await.expect("the chat is saved");
+    let mut writers = Vec::new();
+    for who in names {
+        let w = Arc::clone(&w);
+        writers.push(tokio::spawn(async move {
+            for index in 0..EACH {
+                let operation = format!("{who}-{index}");
+                let (status, body) = w.send(who, "five", &operation, &format!("{who} {index}"), json!({})).await;
+                assert_eq!(status, 200, "{who} {index}: {body}");
+                if index % 5 == 0 {
+                    let (status, body) = w.send(who, "five", &operation, &format!("{who} {index}"), json!({})).await;
+                    assert_eq!(status, 200, "{who} sends {index} again: {body}");
+                }
+            }
+        }));
+    }
+    let owner = Arc::clone(&w);
+    writers.push(tokio::spawn(async move {
+        for index in 0..EACH {
+            let command = json!({ "type": "send", "operationId": format!("owner-{index}"), "channelId": "five", "text": format!("owner {index}"), "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] });
+            owner.local_command(command).await.expect("the owner writes");
+        }
+    }));
+    for writer in writers {
+        writer.await.expect("a writer");
+    }
+    tokio::time::sleep(SETTLE).await;
+
+    let mut first: Option<Vec<String>> = None;
+    for who in ["owner", "brother", "carol", "dave", "admin"] {
+        let mut seen: Vec<(i64, String)> = Vec::new();
+        let mut before: Option<i64> = None;
+        loop {
+            let mut input = json!({ "channelId": "five" });
+            if let Some(before) = before {
+                input["beforeSequence"] = json!(before);
+            }
+            let (status, page) = w.call(who, "POST", "/v1/channels/read", Some(input)).await;
+            assert_eq!(status, 200, "{who}: {page}");
+            for entry in page["messages"].as_array().unwrap() {
+                seen.push((entry["sequence"].as_i64().unwrap(), entry["message"]["text"].as_str().unwrap().to_string()));
+            }
+            match page["olderCursor"].as_i64() {
+                Some(cursor) => before = Some(cursor),
+                None => break,
+            }
+        }
+        seen.sort();
+        let sequences: Vec<i64> = seen.iter().map(|entry| entry.0).collect();
+        let mut unique = sequences.clone();
+        unique.dedup();
+        assert_eq!(sequences, unique, "{who}: no sequence is double");
+        let order: Vec<String> = seen.into_iter().map(|entry| entry.1).collect();
+        assert_eq!(order.len(), 5 * EACH, "{who}: no message is lost or double");
+        for writer in ["owner", "brother", "carol", "dave", "admin"] {
+            let own: Vec<usize> = order.iter().filter_map(|text| text.strip_prefix(&format!("{writer} "))).map(|index| index.parse().unwrap()).collect();
+            assert_eq!(own, (0..EACH).collect::<Vec<_>>(), "{who}: the messages of {writer} keep their order");
+        }
+        match &first {
+            Some(first) => assert_eq!(&order, first, "{who} reads the same order as the owner"),
+            None => first = Some(order),
+        }
+    }
+    assert!(w.started.lock().unwrap().is_empty(), "200 messages between people started no agent: {:?}", w.started.lock().unwrap());
+    let page = w.local("agent:channels:read", json!({ "channelId": "five" })).await.unwrap();
+    assert!(page["tasks"].as_array().unwrap().is_empty(), "no agent task");
+
+    let unread = |list: &[Value]| list.iter().find(|channel| channel["id"] == "five").map(|channel| channel["unreadCount"].as_i64().unwrap());
+    for who in ["owner", "brother", "carol", "dave", "admin"] {
+        assert_eq!(unread(&w.listed(who).await), Some((4 * EACH) as i64), "{who}: the messages of the 4 other people are unread");
+    }
+    let through = w.page("brother", "five").await.1["throughSequence"].as_i64().unwrap();
+    let (status, _) = w.call("brother", "POST", "/v1/channels/commands", Some(json!({ "type": "read", "operationId": "rd-five", "channelId": "five", "throughSequence": through }))).await;
+    assert_eq!(status, 200);
+    assert_eq!(unread(&w.listed("brother").await), Some(0), "a read counts for the person on each device: the count is of the person");
+    assert_eq!(unread(&w.listed("carol").await), Some((4 * EACH) as i64), "a read of one person does not change another person");
+}

@@ -191,7 +191,13 @@ export function ChannelEmptyState(props: { channelId: string; group?: GroupChatV
                 <p class="channel-empty-title">{t("channel.group.empty.title")}</p>
                 <p>{t("channel.group.empty.body")}</p>
                 <Show when={shown().hasAgents()}>
-                  <p>{t("channel.group.askAgents.hint")}</p>
+                  <p>
+                    {t(
+                      current().channel.agentsAnswer === "auto"
+                        ? "channel.group.agentsAnswer.hint"
+                        : "channel.group.agentsAnswer.mentionHint",
+                    )}
+                  </p>
                 </Show>
               </>
             )}
@@ -262,22 +268,6 @@ export function ChannelAboveComposer(props: { channelId: string; group?: GroupCh
                 </Show>
                 <VisitingAgentLines channelId={props.channelId} />
                 <GroupTypingLine names={shown().typingNames()} />
-                <Show when={shown().hasAgents() && !current().channel.archived}>
-                  <div class="group-ask-agents">
-                    <span class="group-chat-hint">
-                      {shown().askAgents() ? t("channel.group.askAgents.on") : t("channel.group.peopleTalk")}
-                    </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={shown().askAgents() ? "default" : "secondary"}
-                      aria-pressed={shown().askAgents() ? "true" : "false"}
-                      onClick={() => shown().setAskAgents(!shown().askAgents())}
-                    >
-                      {t("channel.group.askAgents")}
-                    </Button>
-                  </div>
-                </Show>
               </>
             )}
           </Show>

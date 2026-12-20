@@ -75,6 +75,10 @@ pub fn own_caption() -> bool {
     cfg!(windows)
 }
 
+pub fn chat_min_width() -> f64 {
+    if own_caption() { 500.0 } else { 380.0 }
+}
+
 pub fn caption_query() -> &'static str {
     if own_caption() { CAPTION_QUERY } else { "" }
 }

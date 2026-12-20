@@ -51,6 +51,8 @@ export type ChannelIconName = (typeof CHANNEL_ICON_NAMES)[number];
 
 export const CHANNEL_TALK_MODES = ["agents", "people"] as const;
 export type ChannelTalk = (typeof CHANNEL_TALK_MODES)[number];
+export const CHANNEL_AGENTS_ANSWER_MODES = ["auto", "mention"] as const;
+export type ChannelAgentsAnswer = (typeof CHANNEL_AGENTS_ANSWER_MODES)[number];
 export const CHANNEL_PEOPLE_LIMIT = 200;
 export const CHANNEL_MENTION_LIMIT = 50;
 
@@ -72,6 +74,7 @@ export interface ChannelDraft {
   icon?: ChannelIcon | null;
   people?: ChannelPerson[];
   talk?: ChannelTalk;
+  agentsAnswer?: ChannelAgentsAnswer;
 }
 
 export type ChannelBrowser = { kind: "members" } | { kind: "none" } | { kind: "member"; agentId: string };
@@ -299,6 +302,7 @@ export function isChannelDraft(
     (value.icon === undefined || value.icon === null || isChannelIcon(value.icon)) &&
     (value.people === undefined || isChannelPeople(value.people)) &&
     (value.talk === undefined || isOneOf(CHANNEL_TALK_MODES, value.talk)) &&
+    (value.agentsAnswer === undefined || isOneOf(CHANNEL_AGENTS_ANSWER_MODES, value.agentsAnswer)) &&
     browserIsMember(value.browser, value.members)
   );
 }
@@ -351,7 +355,8 @@ export function isChannelIcon(value: unknown): value is ChannelIcon {
 }
 
 function draftFields(draft: ChannelDraft): ChannelDraft {
-  const { name, title, instructions, members, leadAgentId, isolated, browser, icon, people, talk } = draft;
+  const { name, title, instructions, members, leadAgentId, isolated, browser, icon, people, talk, agentsAnswer } =
+    draft;
   return {
     name,
     title,
@@ -363,6 +368,7 @@ function draftFields(draft: ChannelDraft): ChannelDraft {
     ...(icon === undefined ? {} : { icon }),
     ...(people === undefined ? {} : { people: people.map(personFields) }),
     ...(talk === undefined ? {} : { talk }),
+    ...(agentsAnswer === undefined ? {} : { agentsAnswer }),
   };
 }
 

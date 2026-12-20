@@ -13,7 +13,7 @@ fn channel() -> Value {
         "id": "chat-1", "name": "Team", "title": "", "instructions": "", "members": [], "leadAgentId": null,
         "archived": false, "revision": 3, "createdAt": "2026-12-17T10:00:00.000Z",
         "people": [{ "memberId": "m1", "since": "start" }, { "memberId": "m2", "since": 41 }],
-        "talk": "people", "projectId": "project-1"
+        "talk": "people", "projectId": "project-1", "agentsAnswer": "auto"
     })
 }
 
@@ -40,7 +40,7 @@ fn a_channel_keeps_its_group_chat_fields_only_with_the_capability() {
     let codec = team_side_route_codec(COMMAND).unwrap();
     let source = channel();
     let without = codec.response(COMMAND, 200, &source, &SideOptions::default()).unwrap();
-    assert_eq!(without, plain(source.clone(), &["people", "talk", "projectId"]));
+    assert_eq!(without, plain(source.clone(), &["people", "talk", "projectId", "agentsAnswer"]));
     assert_eq!(codec.response(COMMAND, 200, &source, &on()).unwrap(), source);
     let mut bad = source.clone();
     bad["people"] = json!([{ "memberId": "m1" }]);
@@ -50,6 +50,10 @@ fn a_channel_keeps_its_group_chat_fields_only_with_the_capability() {
     bad = source.clone();
     bad["talk"] = json!("robots");
     assert!(codec.response(COMMAND, 200, &bad, &on()).is_err());
+    bad = source.clone();
+    bad["agentsAnswer"] = json!("always");
+    assert!(codec.response(COMMAND, 200, &bad, &on()).is_err());
+    assert_eq!(codec.response(COMMAND, 200, &plain(source.clone(), &["agentsAnswer"]), &on()).unwrap(), plain(source.clone(), &["agentsAnswer"]), "a host before the field");
     let list = team_side_route_codec(LIST).unwrap();
     let summary = {
         let mut item = source.clone();
@@ -66,12 +70,12 @@ fn a_save_and_a_send_keep_their_group_chat_fields_only_with_the_capability() {
     let codec = team_side_route_codec(COMMAND).unwrap();
     let draft = json!({
         "name": "Team", "title": "", "instructions": "", "members": [], "leadAgentId": null,
-        "people": [{ "memberId": "m1" }, { "memberId": "m2", "since": "start" }], "talk": "people"
+        "people": [{ "memberId": "m1" }, { "memberId": "m2", "since": "start" }], "talk": "people", "agentsAnswer": "mention"
     });
     let save = json!({ "type": "save", "operationId": "op-1", "channelId": "chat-1", "draft": draft });
     assert_eq!(codec.request(COMMAND, &save, &on()).unwrap(), save);
     let mut stripped = save.clone();
-    stripped["draft"] = plain(draft, &["people", "talk"]);
+    stripped["draft"] = plain(draft, &["people", "talk", "agentsAnswer"]);
     assert_eq!(codec.request(COMMAND, &save, &SideOptions::default()).unwrap(), stripped);
     let send = json!({
         "type": "send", "operationId": "op-2", "channelId": "chat-1", "text": "hello", "recipientAgentId": null,
