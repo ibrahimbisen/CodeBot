@@ -1124,7 +1124,7 @@
  "error.team.clientUpdateRequired": "Update this CodeBot client before connecting to this host.",
  "error.team.computerUseNotForMembers": "Only the owner or an admin can let an agent use this computer.",
  "error.team.connectorPageRefused": "The server sent a page that CodeBot does not open.",
- "error.team.connectorsUnsupported": "This server cannot manage its connections from here. Update CodeBot on the host.",
+ "error.team.connectorsUnsupported": "Connections do not work on a joined server yet. Manage them on the computer that runs the server.",
  "error.team.contextCompactUnsupported": "Compacting the context is not supported by this connection.",
  "error.team.contextResetUnsupported": "Starting a new chat is not supported by this connection.",
  "error.team.conversationFileSearchUnsupported": "Searching files is not supported by this connection.",
