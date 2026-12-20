@@ -272,6 +272,18 @@ export function channelBrowserTakeover(
   return takeovers.findLast((request) => channelOwnsRequest(page, threads, request));
 }
 
+export function firstSendSequence(
+  known: Map<string, number>,
+  clientMessageId: string | undefined,
+  sequenceNow: number,
+): number {
+  if (!clientMessageId) return sequenceNow;
+  const first = known.get(clientMessageId);
+  if (first !== undefined) return first;
+  known.set(clientMessageId, sequenceNow);
+  return sequenceNow;
+}
+
 export function sentChannelMessageId(
   page: ChannelPage,
   sequenceBefore: number,

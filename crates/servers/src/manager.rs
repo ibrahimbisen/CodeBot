@@ -39,6 +39,24 @@ pub const FOCUS_USE_CAPABILITY: &str = "focus-use-v1";
 /// `REMOTE_DESKTOP_SETUP_CAPABILITY`.
 pub const REMOTE_DESKTOP_SETUP_CAPABILITY: &str = "remote-desktop-setup";
 /// `FOCUS_USE_INTERVAL_MS`.
+const GUEST_CHAT_CAPABILITY: &str = "chat-guest-view-v1";
+
+fn people_from_account(account_directory: bool, guest_chat: bool) -> bool {
+    account_directory && !guest_chat
+}
+
+#[cfg(test)]
+mod people_source_tests {
+    use super::people_from_account;
+
+    #[test]
+    fn an_invited_chat_takes_its_people_from_the_computer_of_the_chat() {
+        assert!(!people_from_account(true, true));
+        assert!(people_from_account(true, false));
+        assert!(!people_from_account(false, false));
+    }
+}
+
 const FOCUS_USE_INTERVAL_MS: f64 = 4.0 * 60_000.0;
 /// `STOPPED_LOCAL_SERVER_URL`: the address of a server on this computer that does not run.
 const STOPPED_LOCAL_SERVER_URL: &str = "http://127.0.0.1:0";
@@ -891,7 +909,7 @@ impl RemoteServerManager {
     pub async fn list_people(&self, server_id: &str) -> Outcome<Value> {
         let inner = &self.0;
         let _operation = inner.owned()?;
-        if inner.control_plane_for(server_id)? {
+        if people_from_account(inner.control_plane_for(server_id)?, inner.supports_capability(server_id, GUEST_CHAT_CAPABILITY)) {
             let members = inner.control_plane_members(server_id).await?;
             let people = members
                 .iter()

@@ -434,10 +434,11 @@ async function main(): Promise<void> {
     `async (at) => JSON.stringify((await window.codebot.servers.listPeople(at)).map((person) => person.name))`,
     at,
   );
-  checks.add("the header of the guest names the host once", (header.match(/Ada Owner/gu) ?? []).length <= 1, {
-    header,
-    names,
-  });
+  checks.add(
+    "the header of the guest names the host once",
+    (header.match(/Ada Owner/gu) ?? []).length === 1 && !header.includes("Team member"),
+    { header, names },
+  );
 
   if (PARTS.includes("privacy")) {
     await checks.scenario("privacy of earlier messages", async () => {
@@ -833,7 +834,12 @@ async function main(): Promise<void> {
         `async (at) => window.codebot.agent.setAgentNotificationLevel({ agentId: "trip", level: null }, at)`,
         at,
       );
+      const focused = await host.call<boolean>(`async () => document.hasFocus()`);
+      await host.call<boolean>(
+        `async () => { Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true }); return true; }`,
+      );
       await host.openRow("Weekend trip");
+      await host.call<boolean>(`async () => window.dispatchEvent(new Event("focus"))`);
       const read = await until(
         "the unread count goes when the chat opens",
         () => host.call<ChannelSummary[]>(`async () => window.codebot.agent.listChannels("local")`),
@@ -843,7 +849,8 @@ async function main(): Promise<void> {
         () => true,
         () => false,
       );
-      checks.add("the unread count goes when the chat opens", read);
+      await host.call<boolean>(`async () => delete document.hasFocus`);
+      checks.add("the unread count goes when the chat opens in a window with focus", read, { focused });
     });
   }
 
@@ -1022,12 +1029,21 @@ async function main(): Promise<void> {
       await guest.snapshot("17-guest-host-offline");
       checks.add(
         "the messages stay on the guest screen while the host is off",
-        (await guest.body()).includes("typed in the box by Ada") || !PARTS.includes("messages"),
+        (await guest.body()).includes("work during the restart"),
       );
       const offlineSend = await guest.typeAndSend("written while the host is off");
       await sleep(3_000);
-      const kept = (await guest.text('[contenteditable="true"]')).includes("written while the host is off");
-      checks.add("a message written while the host is off stays in the box", kept, offlineSend);
+      const inBox = (await guest.text('[contenteditable="true"]')).includes("written while the host is off");
+      const offlineScreen = await guest.body();
+      const tryAgain = await guest.call<boolean>(
+        `async () => document.querySelector('.pending-send-status[data-state="failed"] button[aria-label="Retry"]') !== null`,
+      );
+      checks.add(
+        "a message written while the host is off stays: in the box, or as not sent with a button to send it again",
+        inBox ||
+          (offlineScreen.includes("written while the host is off") && offlineScreen.includes("Not sent") && tryAgain),
+        { offlineSend, inBox, tryAgain },
+      );
       await guest.snapshot("18-guest-offline-message");
       await guest.quit();
 
@@ -1083,6 +1099,12 @@ async function main(): Promise<void> {
       );
       await guest.openRow("Weekend trip");
       await sleep(2_500);
+      const boxBack = await guest.text('[contenteditable="true"]');
+      checks.add(
+        "the message written while the host was off is in the box after the guest opens the app again",
+        boxBack.includes("written while the host is off"),
+        boxBack.slice(0, 120),
+      );
       await guest.snapshot("21-guest-back-chat");
       const state = await guest.body();
       checks.add(

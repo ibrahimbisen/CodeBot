@@ -25,6 +25,16 @@ interface ComposerDraftOwner {
   editingDraftBackup: () => ComposerDraft | null;
   threadQueueEdit: () => { draftKey: string; backup: ComposerDraft } | null;
   unsentTexts: () => Record<string, string[]>;
+  unsentChannelTexts?: () => Record<string, string[]>;
+}
+
+function withUnsent(drafts: Drafts, unsent: Record<string, string[]>): Drafts {
+  const merged = { ...drafts };
+  for (const [key, texts] of Object.entries(unsent)) {
+    const draft = merged[key] ?? EMPTY_DRAFT;
+    merged[key] = { ...draft, text: [...texts, draft.text].filter((text) => text.trim()).join("\n\n") };
+  }
+  return merged;
 }
 
 export function readStoredComposerDrafts(): StoredComposerDrafts {
@@ -59,16 +69,12 @@ export function writeComposerDraftsOnChange(owner: ComposerDraftOwner): void {
     const threads = { ...owner.threadDrafts() };
     const threadEdit = owner.threadQueueEdit();
     if (threadEdit) threads[threadEdit.draftKey] = threadEdit.backup;
-    for (const [key, texts] of Object.entries(owner.unsentTexts())) {
-      const draft = agents[key] ?? EMPTY_DRAFT;
-      agents[key] = { ...draft, text: [...texts, draft.text].filter((text) => text.trim()).join("\n\n") };
-    }
     try {
       window.localStorage.setItem(
         COMPOSER_DRAFTS_STORAGE_KEY,
         JSON.stringify({
-          agents: storableDrafts(agents),
-          channels: storableDrafts(owner.channelDrafts()),
+          agents: storableDrafts(withUnsent(agents, owner.unsentTexts())),
+          channels: storableDrafts(withUnsent(owner.channelDrafts(), owner.unsentChannelTexts?.() ?? {})),
           threads: storableThreadDrafts(threads),
         }),
       );
@@ -84,6 +90,7 @@ export function writeComposerDraftsOnChange(owner: ComposerDraftOwner): void {
         owner.editingDraftBackup(),
         owner.threadQueueEdit(),
         owner.unsentTexts(),
+        owner.unsentChannelTexts?.(),
       ] as const,
     () => {
       timer ??= setTimeout(write, WRITE_DELAY_MS);

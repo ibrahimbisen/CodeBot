@@ -36,6 +36,7 @@ import {
   channelMessageHasContent,
   channelWorkers,
   channelWorkingTurns,
+  firstSendSequence,
   firstUnreadChannelMessageId,
   liveChannelPrompt,
   sentChannelMessageId,
@@ -190,6 +191,8 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     return mentionMemberIds.length ? { mentionMemberIds } : {};
   }
 
+  const sendSequences = new Map<string, number>();
+
   async function sendMessage(
     body: string,
     attachmentDraftIds: string[],
@@ -200,7 +203,7 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     if (readOnly()) return { error: t("channel.error.archived") };
     if (!env.connectionReady()) return { error: t("channel.error.notConnected") };
     if (body.length > CHANNEL_MESSAGE_TEXT_LIMIT) return { error: t("channel.error.tooLong") };
-    const sequenceBefore = page()?.throughSequence ?? 0;
+    const sequenceBefore = firstSendSequence(sendSequences, clientMessageId, page()?.throughSequence ?? 0);
     const mention = leadingAddress(body).mentions[0];
     try {
       const after = await channels.send({
@@ -214,6 +217,7 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
         ...(group.isGroup() ? groupSendFields(body) : {}),
       });
       const messageId = sentChannelMessageId(after, sequenceBefore, body, env.isOwnSender);
+      if (messageId && clientMessageId) sendSequences.delete(clientMessageId);
       return messageId ? { messageId } : { error: t("channel.error.action") };
     } catch (error) {
       const details = errorDetails(error, t("channel.error.action"));

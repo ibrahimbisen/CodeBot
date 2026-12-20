@@ -14,3 +14,8 @@
   host.
 - Error texts in group chats say what happened and what to do. Examples: a message that is too long, a chat that is
   not connected, and the marks "Has not confirmed this email yet." and "Not allowed on your CodeBot yet." in Add people.
+- The top line of an invited chat still named the host two times. The app took the list of people from the account,
+  and the account uses other ids than the chat. An invited chat now takes the list from the computer of the chat.
+- A group chat message that was not sent is not lost. It shows as "Not sent" with a Retry button, a retry makes no
+  second message, and after you close and open the app the text is in the message box of that chat.
+- A message that another person deletes now leaves your screen also when it is older than the newest messages.

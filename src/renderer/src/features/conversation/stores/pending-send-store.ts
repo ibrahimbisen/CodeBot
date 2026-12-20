@@ -21,6 +21,7 @@ export interface PendingSend {
   retrySafe: boolean;
   voiceRecordingDraftId: string | null;
   queued: boolean;
+  channel: boolean;
   late: boolean;
   starting: boolean;
   previewUrls: Readonly<Record<string, string>>;
@@ -100,13 +101,14 @@ export function createPendingSendStore() {
   function add(
     target: ConversationTarget,
     input: Pick<PendingSend, "draft" | "text" | "retrySafe"> &
-      Partial<Pick<PendingSend, "voiceRecordingDraftId" | "queued">>,
+      Partial<Pick<PendingSend, "voiceRecordingDraftId" | "queued" | "channel">>,
     deliver: DeliverPendingSend,
   ): void {
     const key = composerDraftKey(target);
     const send: PendingSend = {
       voiceRecordingDraftId: null,
       queued: false,
+      channel: false,
       ...input,
       starting: false,
       late: false,
@@ -190,10 +192,12 @@ export function createPendingSendStore() {
     publish(key);
   }
 
-  function unsentTexts(): Record<string, string[]> {
+  function unsentTexts(channel = false): Record<string, string[]> {
     return Object.fromEntries(
       Object.entries(sends).flatMap(([key, queue]) => {
-        const texts = queue.filter((send) => send.state !== "sent").map((send) => send.draft.text);
+        const texts = queue
+          .filter((send) => send.state !== "sent" && send.channel === channel)
+          .map((send) => send.draft.text);
         return texts.length ? [[key, texts]] : [];
       }),
     );
@@ -202,7 +206,8 @@ export function createPendingSendStore() {
   return {
     list: (target: ConversationTarget | undefined): readonly PendingSend[] =>
       target ? (sends[composerDraftKey(target)] ?? []) : [],
-    unsentTexts,
+    unsentTexts: () => unsentTexts(),
+    unsentChannelTexts: () => unsentTexts(true),
     unsettled: () => Object.values(sends).some((queue) => queue.some((send) => send.state !== "sent")),
     add,
     retry,
