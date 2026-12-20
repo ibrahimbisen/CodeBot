@@ -1335,6 +1335,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "codebot-lock-screen"
+version = "0.1.0"
+dependencies = [
+ "codebot-screen-windows",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "codebot-mcp"
 version = "0.1.0"
 dependencies = [

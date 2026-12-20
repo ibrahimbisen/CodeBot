@@ -17,7 +17,7 @@ pub enum Desktop {
     Disconnected,
 }
 
-fn input_desktop_name() -> Option<String> {
+pub fn input_desktop_name() -> Option<String> {
     let desktop: HDESK = unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) }.ok()?;
     let mut name = [0u16; 128];
     let mut needed = 0u32;

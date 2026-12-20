@@ -5,7 +5,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS,
     MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyW, SendInput,
-    VIRTUAL_KEY,
+    GetAsyncKeyState, VIRTUAL_KEY,
 };
 
 use super::displays::desk;
@@ -167,4 +167,24 @@ impl Input {
         let strokes = self.keyboard.lock().unwrap_or_else(PoisonError::into_inner).release_all();
         keys(&strokes);
     }
+}
+
+const FIRST_KEY: u16 = 8;
+const LAST_KEY: u16 = 254;
+
+pub fn lift_held_keys() {
+    let held = |code: i32| unsafe { GetAsyncKeyState(code) } as u16 & 0x8000 != 0;
+    let mut inputs: Vec<INPUT> = [(1, Button::Left), (2, Button::Right), (4, Button::Middle), (5, Button::Back), (6, Button::Forward)]
+        .into_iter()
+        .filter(|(code, _)| held(*code))
+        .map(|(_, button)| {
+            let (flags, data) = button_flags(button, false);
+            mouse(flags, 0, 0, data)
+        })
+        .collect();
+    inputs.extend((FIRST_KEY..=LAST_KEY).filter(|code| held(i32::from(*code))).map(|code| {
+        let scan = unsafe { MapVirtualKeyW(u32::from(code), MAPVK_VK_TO_VSC) } as u16;
+        INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(code), wScan: scan, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 } } }
+    }));
+    send(&inputs);
 }
