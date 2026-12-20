@@ -2,7 +2,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use codebot_host::ports::BoxFuture;
-use codebot_host::remote_screen::{CapturedFrame, FrameSink, ScreenPort, StreamGuard, VideoControl, VideoFrame, VideoOptions, VideoSink, VideoStream};
+use codebot_host::remote_screen::{
+    CapturedFrame, FrameSink, InputAbilities, PointerShape, PointerState, ScreenPort, StreamGuard, VideoControl, VideoFrame, VideoOptions, VideoSink, VideoStream,
+};
 use codebot_host::texts::text_with;
 use codebot_screen_windows as screen;
 use screen::event::event_of;
@@ -39,7 +41,7 @@ pub fn start(app: &AppHandle) {
             }
             std::thread::sleep(PROBE_PAUSE);
         }
-        let port = Arc::new(WindowsScreen { app, input: Arc::new(Input::new()), monitors: Mutex::default() });
+        let port = Arc::new(WindowsScreen { app, input: Arc::new(Input::new()), monitors: Mutex::default(), shape: Mutex::default() });
         if let Some(context) = core.context() {
             codebot_core::channels::host::install_team_screen(context, port);
         }
@@ -91,7 +93,17 @@ struct WindowsScreen {
     app: AppHandle,
     input: Arc<Input>,
     monitors: Mutex<Option<(Instant, Arc<Vec<Monitor>>)>>,
+    shape: Mutex<Option<(ShapeKey, Arc<PointerShape>)>>,
 }
+
+#[derive(Clone, PartialEq, Eq)]
+enum ShapeKey {
+    Named(&'static str),
+    Picture(String, u64, u32),
+}
+
+const FIRST_PICTURE_NUMBER: u64 = 1_000;
+const LARGEST_SHAPE_SIDE: u32 = 256;
 
 impl WindowsScreen {
     async fn monitors(&self) -> Arc<Vec<Monitor>> {
@@ -118,6 +130,38 @@ impl WindowsScreen {
         let monitors = Arc::new(screen::monitors());
         *self.monitors.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), Arc::clone(&monitors)));
         monitors
+    }
+}
+
+const NAMES: [&str; 13] = ["default", "text", "pointer", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move", "crosshair", "not-allowed", "wait", "progress", "help"];
+
+fn name_number(name: &str) -> u64 {
+    NAMES.iter().position(|known| *known == name).map_or(0, |index| index as u64 + 1)
+}
+
+impl WindowsScreen {
+    fn shape_of(&self, key: &ShapeKey, monitor: &Monitor) -> Option<Arc<PointerShape>> {
+        let mut kept = self.shape.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((known, shape)) = kept.as_ref()
+            && known == key
+        {
+            return Some(Arc::clone(shape));
+        }
+        let display_width = monitor.rect.width.max(1) as u32;
+        let made = match key {
+            ShapeKey::Named(name) => PointerShape { width: 0, height: 0, hot_x: 0, hot_y: 0, display_width, rgba: Vec::new(), name: Some((*name).to_string()) },
+            ShapeKey::Picture(..) => {
+                let (_, shape) = screen::pointer_shape(&monitor.id)?;
+                if shape.width > LARGEST_SHAPE_SIDE || shape.height > LARGEST_SHAPE_SIDE {
+                    PointerShape { width: 0, height: 0, hot_x: 0, hot_y: 0, display_width, rgba: Vec::new(), name: Some("default".into()) }
+                } else {
+                    PointerShape { width: shape.width, height: shape.height, hot_x: shape.hot_x, hot_y: shape.hot_y, display_width, rgba: shape.rgba(), name: None }
+                }
+            }
+        };
+        let made = Arc::new(made);
+        *kept = Some((key.clone(), Arc::clone(&made)));
+        Some(made)
     }
 }
 
@@ -201,7 +245,7 @@ impl ScreenPort for WindowsScreen {
             let monitor = self.monitor(&display_id).await?;
             let card = monitor.adapter.name.clone();
             let id = monitor.id.clone();
-            let settings = screen::VideoOptions { monitor_id: monitor.id, max_width: options.max_width, fps: options.fps, bitrate_kbps: options.bitrate_kbps, draw_pointer: true, software_only: software_only() };
+            let settings = screen::VideoOptions { monitor_id: monitor.id, max_width: options.max_width, fps: options.fps, bitrate_kbps: options.bitrate_kbps, draw_pointer: options.show_pointer, software_only: software_only() };
             let handle = tauri::async_runtime::spawn_blocking(move || {
                 screen::start_video(settings, move |frame| sink.send(VideoFrame { width: frame.width, height: frame.height, key: frame.key, description: frame.description, data: frame.data }).is_ok())
             })
@@ -241,6 +285,28 @@ impl ScreenPort for WindowsScreen {
 
     fn release_input(&self) {
         self.input.release_all();
+    }
+
+    fn input_abilities(&self) -> InputAbilities {
+        InputAbilities { pointer: true, move_by: true, extra_buttons: true, wheel_steps: true, pinch: false, secure_attention: false }
+    }
+
+    fn pointer(&self, display_id: String) -> BoxFuture<'_, Option<PointerState>> {
+        Box::pin(async move {
+            let monitor = self.monitor(&display_id).await.ok()?;
+            let cursor = screen::cursor_now()?;
+            let rect = monitor.rect;
+            let along = |at: i32, start: i32, length: i32| f64::from(at - start) / f64::from((length - 1).max(1));
+            let (key, number) = match cursor.name {
+                Some(name) => (ShapeKey::Named(name), name_number(name)),
+                None => match screen::pointer_shape(&monitor.id) {
+                    Some((number, _)) => (ShapeKey::Picture(monitor.id.clone(), number, rect.width.max(1) as u32), FIRST_PICTURE_NUMBER + number),
+                    None => (ShapeKey::Named("default"), name_number("default")),
+                },
+            };
+            let shape = self.shape_of(&key, &monitor);
+            Some(PointerState { visible: cursor.showing, x: along(cursor.x, rect.x, rect.width), y: along(cursor.y, rect.y, rect.height), shape_number: number, shape })
+        })
     }
 
     fn confirm(&self, who: String) -> BoxFuture<'_, bool> {

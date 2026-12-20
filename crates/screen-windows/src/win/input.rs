@@ -117,9 +117,16 @@ impl Input {
     }
 
     pub fn wheel(&self, display: Rect, x: f64, y: f64, delta_x: f64, delta_y: f64, modifiers: u64) -> bool {
+        self.wheel_with_steps(display, x, y, (delta_x, delta_y), (0, 0), modifiers)
+    }
+
+    pub fn wheel_with_steps(&self, display: Rect, x: f64, y: f64, delta: (f64, f64), steps: (i32, i32), modifiers: u64) -> bool {
         let (x, y) = Self::place(display, x, y);
         let now = self.started.elapsed().as_millis() as u64;
-        let (horizontal, vertical) = self.wheel.lock().unwrap_or_else(PoisonError::into_inner).turn(delta_x, delta_y, now);
+        let (horizontal, vertical) = {
+            let mut wheel = self.wheel.lock().unwrap_or_else(PoisonError::into_inner);
+            if steps == (0, 0) { wheel.turn(delta.0, delta.1, now) } else { wheel.notches(steps.0, steps.1) }
+        };
         let mut inputs = vec![mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, x, y, 0)];
         if vertical != 0 {
             inputs.push(mouse(MOUSEEVENTF_WHEEL, 0, 0, vertical));
@@ -145,7 +152,7 @@ impl Input {
             Event::Move { x, y, modifiers } => self.pointer_move(display, *x, *y, *modifiers),
             Event::MoveBy { delta_x, delta_y, modifiers } => self.pointer_move_by(*delta_x, *delta_y, *modifiers),
             Event::Button { x, y, button, down, modifiers } => self.button(display, *x, *y, *button, *down, *modifiers),
-            Event::Wheel { x, y, delta_x, delta_y, modifiers } => self.wheel(display, *x, *y, *delta_x, *delta_y, *modifiers),
+            Event::Wheel { x, y, delta_x, delta_y, step_x, step_y, modifiers } => self.wheel_with_steps(display, *x, *y, (*delta_x, *delta_y), (*step_x, *step_y), *modifiers),
             Event::Key { down, key, code, modifiers } => self.key(*down, key, code, *modifiers),
             Event::Text(text) => self.text(text),
         }

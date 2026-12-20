@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use codebot_screen_windows::mouse::{Button, Rect};
 use codebot_screen_windows::{
-    Desktop, EncodedFrame, Input, VideoOptions, adapters, capture_jpeg, clipboard_count, clipboard_text, computer_name, desktop_state, h264, hardware_encoders,
-    make_dpi_aware, monitors, remote_session, set_clipboard_text, software_encoder_present, start_jpeg, start_video,
+    Desktop, EncodedFrame, Input, VideoOptions, adapters, capture_jpeg, clipboard_count, clipboard_text, computer_name, cursor_now, desktop_state, h264, hardware_encoders,
+    make_dpi_aware, monitors, pointer_shape, remote_session, set_clipboard_text, software_encoder_present, start_jpeg, start_video,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
@@ -20,11 +20,11 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LBUTTON, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LBUTTON, VK_RBUTTON, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOW,
-    SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WNDCLASSW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, HWND_TOPMOST, IDC_CROSS, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOW,
+    SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowCursor, ShowWindow, TranslateMessage, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::w;
 
@@ -212,6 +212,13 @@ fn video_test(software_only: bool, name: &str) {
     stream.request_key_frame();
     std::thread::sleep(Duration::from_millis(700));
     let (pointer, shape) = stream.pointer();
+    let kept = pointer_shape(&monitor.id);
+    println!("REPORT {name} kept pointer shape={:?}", kept.as_ref().map(|(number, shape)| (*number, shape.width, shape.height, shape.hot_x, shape.hot_y)));
+    let (_, kept) = kept.expect("the pointer shape of the display");
+    let rgba = kept.rgba();
+    assert_eq!(rgba.len(), (kept.width * kept.height * 4) as usize);
+    assert!(rgba.chunks(4).any(|pixel| pixel[3] != 0), "the pointer shape has pixels that show");
+    assert!(kept.width <= 256 && kept.height <= 256);
     drop(stream);
     let frames = std::mem::take(&mut *frames.lock().expect("frames"));
     let keys = frames.iter().filter(|frame| frame.key).count();
@@ -303,6 +310,8 @@ static LEFT_DOWN: AtomicU32 = AtomicU32::new(0);
 static LEFT_UP: AtomicU32 = AtomicU32::new(0);
 static MIDDLE_DOWN: AtomicU32 = AtomicU32::new(0);
 static RIGHT_DOWN: AtomicU32 = AtomicU32::new(0);
+static BACK_DOWN: AtomicU32 = AtomicU32::new(0);
+static FORWARD_DOWN: AtomicU32 = AtomicU32::new(0);
 static MOVES: AtomicU32 = AtomicU32::new(0);
 static DRAG_MOVES: AtomicU32 = AtomicU32::new(0);
 static WHEEL: AtomicI32 = AtomicI32::new(0);
@@ -328,6 +337,13 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         }
         WM_RBUTTONDOWN => {
             RIGHT_DOWN.fetch_add(1, Ordering::SeqCst);
+        }
+        WM_XBUTTONDOWN => {
+            if (wparam.0 >> 16) & 0xFFFF == 1 {
+                BACK_DOWN.fetch_add(1, Ordering::SeqCst);
+            } else {
+                FORWARD_DOWN.fetch_add(1, Ordering::SeqCst);
+            }
         }
         WM_MOUSEMOVE => {
             MOVES.fetch_add(1, Ordering::SeqCst);
@@ -378,7 +394,7 @@ fn c1_mouse_and_keys_reach_a_window() {
     let (left, top, width, height) = (120, 90, 480, 320);
     let window = unsafe {
         let module = GetModuleHandleW(None).expect("a module");
-        let class = WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: module.into(), lpszClassName: w!("CodeBotRemoteHostTest"), hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as usize as *mut _), ..Default::default() };
+        let class = WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: module.into(), lpszClassName: w!("CodeBotRemoteHostTest"), hCursor: LoadCursorW(None, IDC_CROSS).expect("the cross pointer"), hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as usize as *mut _), ..Default::default() };
         assert_ne!(RegisterClassW(&class), 0);
         let window = CreateWindowExW(WS_EX_TOPMOST, w!("CodeBotRemoteHostTest"), w!("Remote host test"), WS_POPUP | WS_VISIBLE, left, top, width, height, None, None, Some(module.into()), None)
             .expect("a window");
@@ -431,6 +447,64 @@ fn c1_mouse_and_keys_reach_a_window() {
     input.button(display, x, y, Button::Right, false, 0);
     pump(Duration::from_millis(100));
     assert_eq!((MIDDLE_DOWN.load(Ordering::SeqCst), RIGHT_DOWN.load(Ordering::SeqCst)), (1, 1));
+
+    input.button(display, x, y, Button::Left, true, 0);
+    input.button(display, x, y, Button::Right, true, 0);
+    pump(Duration::from_millis(100));
+    let held = |key: u16| unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+    println!("REPORT input two buttons left={} right={}", held(VK_LBUTTON.0), held(VK_RBUTTON.0));
+    assert!(held(VK_LBUTTON.0) && held(VK_RBUTTON.0), "two buttons are down at the same time");
+    input.button(display, x, y, Button::Right, false, 0);
+    pump(Duration::from_millis(50));
+    assert!(held(VK_LBUTTON.0) && !held(VK_RBUTTON.0), "one button stays down when the other goes up");
+    input.button(display, x, y, Button::Left, false, 0);
+    input.button(display, x, y, Button::Back, true, 0);
+    input.button(display, x, y, Button::Back, false, 0);
+    input.button(display, x, y, Button::Forward, true, 0);
+    input.button(display, x, y, Button::Forward, false, 0);
+    pump(Duration::from_millis(100));
+    println!("REPORT input side buttons back={} forward={}", BACK_DOWN.load(Ordering::SeqCst), FORWARD_DOWN.load(Ordering::SeqCst));
+    assert_eq!((BACK_DOWN.load(Ordering::SeqCst), FORWARD_DOWN.load(Ordering::SeqCst)), (1, 1));
+
+    let mut before = windows::Win32::Foundation::POINT::default();
+    unsafe { GetCursorPos(&mut before) }.expect("the pointer");
+    for _ in 0..10 {
+        input.pointer_move_by(6, 4, 0);
+        pump(Duration::from_millis(10));
+    }
+    let mut after = windows::Win32::Foundation::POINT::default();
+    unsafe { GetCursorPos(&mut after) }.expect("the pointer");
+    println!("REPORT input relative moved by {},{} for 60,40", after.x - before.x, after.y - before.y);
+    assert!(after.x - before.x >= 30 && after.y - before.y >= 20, "a relative move moves the pointer from where it is");
+    input.pointer_move_by(-(after.x - before.x), -(after.y - before.y), 0);
+    input.pointer_move(display, x, y, 0);
+    pump(Duration::from_millis(50));
+
+    let cursor = cursor_now().expect("the pointer of Windows");
+    println!("REPORT pointer showing={} at {},{} name={:?}", cursor.showing, cursor.x, cursor.y, cursor.name);
+    assert!(cursor.showing);
+    assert_eq!(cursor.name, Some("crosshair"), "the window shows the cross pointer of Windows");
+    assert!((cursor.x - (left + 280)).abs() <= 1 && (cursor.y - (top + 190)).abs() <= 1);
+    let _ = unsafe { ShowCursor(false) };
+    input.pointer_move_by(1, 0, 0);
+    pump(Duration::from_millis(100));
+    let hidden = cursor_now().expect("the pointer of Windows");
+    println!("REPORT pointer hidden by the program: showing={}", hidden.showing);
+    let _ = unsafe { ShowCursor(true) };
+    input.pointer_move(display, x, y, 0);
+    pump(Duration::from_millis(100));
+    assert!(!hidden.showing, "a pointer that the program hides is not showing");
+    assert!(cursor_now().is_some_and(|cursor| cursor.showing));
+
+    WHEEL.store(0, Ordering::SeqCst);
+    input.wheel_with_steps(display, x, y, (0.0, 100.0), (0, 2), 0);
+    input.wheel_with_steps(display, x, y, (0.0, -100.0), (0, -1), 0);
+    input.wheel_with_steps(display, x, y, (100.0, 0.0), (1, 0), 0);
+    pump(Duration::from_millis(150));
+    println!("REPORT input wheel steps={} side={}", WHEEL.load(Ordering::SeqCst), SIDE_WHEEL.load(Ordering::SeqCst));
+    assert_eq!((WHEEL.load(Ordering::SeqCst), SIDE_WHEEL.load(Ordering::SeqCst)), (-120, 120), "wheel notches are whole steps of 120");
+    WHEEL.store(0, Ordering::SeqCst);
+    SIDE_WHEEL.store(0, Ordering::SeqCst);
 
     input.wheel(display, x, y, 0.0, -40.0, 0);
     input.wheel(display, x, y, 0.0, -4.0, 0);

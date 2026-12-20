@@ -1,6 +1,7 @@
 #![allow(unsafe_code)]
 
 mod clipboard;
+mod cursor;
 mod displays;
 mod duplication;
 mod encoder;
@@ -11,11 +12,12 @@ mod session;
 mod stream;
 
 pub use clipboard::{clipboard_count, clipboard_text, set_clipboard_text};
+pub use cursor::{CursorNow, cursor_now};
 pub use displays::{Adapter, Monitor, adapters, desk, monitors};
 pub use encoder::{EncoderKind, hardware_encoders, software_encoder_present};
 pub use input::Input;
 pub use session::{Desktop, computer_name, desktop_state, make_dpi_aware, remote_session, user_name};
-pub use stream::{EncodedFrame, JpegFrame, StreamHandle, VideoOptions, capture_jpeg, start_jpeg, start_video};
+pub use stream::{EncodedFrame, JpegFrame, StreamHandle, VideoOptions, capture_jpeg, pointer_shape, start_jpeg, start_video};
 
 fn text_of(units: &[u16]) -> String {
     let end = units.iter().position(|unit| *unit == 0).unwrap_or(units.len());

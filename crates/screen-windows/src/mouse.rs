@@ -107,6 +107,12 @@ impl Wheel {
         Self { steps, rest: (0.0, 0.0), last_ms: None }
     }
 
+    pub fn notches(&mut self, step_x: i32, step_y: i32) -> (i32, i32) {
+        self.rest = (0.0, 0.0);
+        self.last_ms = None;
+        (step_x.clamp(-100, 100) * WHEEL_STEP, -step_y.clamp(-100, 100) * WHEEL_STEP)
+    }
+
     pub fn turn(&mut self, delta_x: f64, delta_y: f64, now_ms: u64) -> (i32, i32) {
         let new_gesture = self.last_ms.is_none_or(|last| now_ms.saturating_sub(last) > NEW_GESTURE_MS);
         self.last_ms = Some(now_ms);
@@ -195,6 +201,15 @@ mod tests {
         assert_eq!(wheel.turn(0.0, 0.5, 20), (0, -2));
         assert_eq!(wheel.turn(10.0, 0.0, 30), (30, 0));
         assert_eq!(wheel.turn(0.0, -40.0, 40), (0, 120));
+    }
+
+    #[test]
+    fn a_wheel_with_notches_sends_exact_steps() {
+        let mut wheel = Wheel::new(false);
+        assert_eq!(wheel.turn(0.0, 10.0, 0), (0, -30));
+        assert_eq!(wheel.notches(0, 2), (0, -240));
+        assert_eq!(wheel.notches(-1, 0), (-120, 0));
+        assert_eq!(wheel.notches(0, -1_000), (0, 12_000));
     }
 
     #[test]

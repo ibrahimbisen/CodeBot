@@ -384,6 +384,29 @@ fn jpeg_of(duplication: &Duplication, readback: &mut Readback, max_width: u32, d
     Some(JpegFrame { width: target.0, height: target.1, jpeg: jpeg(&scaled, target.0, target.1, JPEG_QUALITY)? })
 }
 
+type KeptShape = (u64, Arc<Shape>);
+
+static SHAPES: Mutex<Option<HashMap<String, KeptShape>>> = Mutex::new(None);
+
+fn keep_shape(monitor_id: &str, pointer: &PointerState) {
+    let Some(shape) = &pointer.shape else { return };
+    let mut shapes = SHAPES.lock().unwrap_or_else(PoisonError::into_inner);
+    let shapes = shapes.get_or_insert_with(HashMap::new);
+    if shapes.get(monitor_id).is_none_or(|(number, _)| *number != pointer.shape_number) {
+        shapes.insert(monitor_id.to_string(), (pointer.shape_number, Arc::clone(shape)));
+    }
+}
+
+fn forget_shape(monitor_id: &str) {
+    if let Some(shapes) = SHAPES.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        shapes.remove(monitor_id);
+    }
+}
+
+pub fn pointer_shape(monitor_id: &str) -> Option<KeptShape> {
+    SHAPES.lock().unwrap_or_else(PoisonError::into_inner).as_ref()?.get(monitor_id).cloned()
+}
+
 static SOURCES: Mutex<Option<HashMap<String, mpsc::Sender<Request>>>> = Mutex::new(None);
 
 fn leave(monitor_id: &str, requests: &mpsc::Receiver<Request>) -> Option<Request> {
@@ -449,6 +472,7 @@ fn source_thread(monitor_id: String, requests: mpsc::Receiver<Request>) {
             clients.retain_mut(|client| !client.hardware_failed() || client.rebuild(&duplication, false));
             if clients.is_empty() {
                 drop(duplication);
+                forget_shape(&monitor_id);
                 waiting = leave(&monitor_id, &requests);
                 continue 'source;
             }
@@ -461,6 +485,9 @@ fn source_thread(monitor_id: String, requests: mpsc::Receiver<Request>) {
                     Some(Reopened::Changed) => clients.retain_mut(|client| client.rebuild(&duplication, true)),
                 },
                 Next::Picture { texture, picture_changed, pointer_changed } => {
+                    if pointer_changed {
+                        keep_shape(&monitor_id, &duplication.pointer);
+                    }
                     for client in &mut clients {
                         client.take(&duplication, &texture, picture_changed, pointer_changed);
                     }
