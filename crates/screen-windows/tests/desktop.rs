@@ -527,7 +527,13 @@ fn c1_mouse_and_keys_reach_a_window() {
     let _ = unsafe { ShowCursor(true) };
     input.pointer_move(display, x, y, 0);
     pump(Duration::from_millis(100));
-    assert!(!hidden.showing, "a pointer that the program hides is not showing");
+    let mouse_present = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_MOUSEPRESENT) } != 0;
+    println!("REPORT mouse present={mouse_present}");
+    if mouse_present {
+        assert!(!hidden.showing, "a pointer that the program hides is not showing");
+    } else {
+        assert!(hidden.showing && hidden.name == Some("default"), "with no mouse the viewer shows the default arrow");
+    }
     assert!(cursor_now().is_some_and(|cursor| cursor.showing));
 
     WHEEL.store(0, Ordering::SeqCst);

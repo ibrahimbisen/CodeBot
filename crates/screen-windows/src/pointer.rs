@@ -133,8 +133,53 @@ impl Shape {
     }
 }
 
+/// What the viewer shows for the pointer that `GetCursorInfo` reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// Show the pointer with the shape that Windows reports.
+    Shape,
+    /// Show the default arrow: Windows hides the pointer only because no mouse is connected
+    /// (a PC with no monitor and no mouse, or touch input). The remote user moves a pointer, so
+    /// the viewer must show one.
+    DefaultArrow,
+    /// A program hides the pointer, for example during a rotate in a CAD program.
+    Hidden,
+}
+
+pub const CURSOR_SHOWING: u32 = 1;
+pub const CURSOR_SUPPRESSED: u32 = 2;
+
+/// `flags` and `handle` come from `CURSORINFO`, `mouse_present` from `SM_MOUSEPRESENT`.
+/// With no mouse, Windows reports flags 0 or `CURSOR_SUPPRESSED` and no handle, the same as
+/// a program that hides the pointer. A program that hides it while a mouse is connected stays
+/// hidden. With no mouse the two cannot be told apart, so the viewer shows the arrow.
+pub fn seen(flags: u32, handle: isize, mouse_present: bool) -> Seen {
+    if flags & CURSOR_SHOWING != 0 {
+        return if handle != 0 { Seen::Shape } else { Seen::Hidden };
+    }
+    if flags & CURSOR_SUPPRESSED != 0 || !mouse_present {
+        return if handle != 0 { Seen::Shape } else { Seen::DefaultArrow };
+    }
+    Seen::Hidden
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pointer_is_seen_when_windows_hides_it_only_for_no_mouse() {
+        use super::{CURSOR_SHOWING, CURSOR_SUPPRESSED, Seen, seen};
+        // Measured on a PC with no monitor and no mouse: flags 0, no handle, SM_MOUSEPRESENT 0.
+        assert_eq!(seen(0, 0, false), Seen::DefaultArrow);
+        assert_eq!(seen(CURSOR_SUPPRESSED, 0, true), Seen::DefaultArrow);
+        assert_eq!(seen(CURSOR_SUPPRESSED, 65539, true), Seen::Shape);
+        assert_eq!(seen(CURSOR_SHOWING, 65539, true), Seen::Shape);
+        assert_eq!(seen(CURSOR_SHOWING, 65539, false), Seen::Shape);
+        // A program hides the pointer while a mouse is connected: ShowCursor(FALSE) or SetCursor(NULL).
+        assert_eq!(seen(0, 65539, true), Seen::Hidden);
+        assert_eq!(seen(0, 0, true), Seen::Hidden);
+        assert_eq!(seen(CURSOR_SHOWING, 0, true), Seen::Hidden);
+    }
+
     use super::*;
 
     #[test]
