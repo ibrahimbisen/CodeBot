@@ -15,6 +15,12 @@ export const messages = defineMessages("notification", {
   "notification.channelTitle": "{agent} in {channel}",
   "notification.onServer": "{server}: {title}",
   "notification.channelMessage": "Sent a message.",
+  "notification.newMessage": "New message",
+  "notification.sentMessages": "Sent {count} messages.",
+  "notification.andMoreMessages": {
+    one: "{text} (and {count} more message)",
+    other: "{text} (and {count} more messages)",
+  },
   "notification.leftover.title": "{provider}: use it or lose it",
   "notification.leftover.reminder": "You have {left}% left on your own account. It resets {reset}.",
   "notification.leftover.reminderNoReset": "You have {left}% left on your own account.",
