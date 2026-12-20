@@ -16,6 +16,8 @@
 mod keyboard;
 mod pointer;
 mod stream;
+#[cfg(debug_assertions)]
+mod test_screen;
 mod video;
 
 use std::collections::HashMap;
@@ -44,23 +46,34 @@ const JPEG_QUALITY: &str = "55";
 /// Gives the Team API host the screen and the input of this Mac (not in the shell's test mode).
 pub fn start(app: &AppHandle) {
     if crate::shell::test_mode() {
+        #[cfg(debug_assertions)]
+        test_screen::start(app);
         return;
     }
+    install(app, Arc::new(MacScreen::new(app)));
+}
+
+fn install(app: &AppHandle, port: Arc<dyn ScreenPort>) {
     let Some(core) = app.try_state::<Arc<crate::core::Core>>() else { return };
     let Some(context) = core.context() else { return };
-    let port = Arc::new(MacScreen {
-        app: app.clone(),
-        asked: AtomicBool::new(false),
-        buttons: Mutex::default(),
-        track: Mutex::default(),
-        wheel: Mutex::default(),
-        pinch: Mutex::default(),
-        shapes: pointer::Shapes::default(),
-        known_displays: Mutex::default(),
-        keys: Mutex::default(),
-        layout: Mutex::default(),
-    });
     codebot_core::channels::host::install_team_screen(context, port);
+}
+
+impl MacScreen {
+    fn new(app: &AppHandle) -> Self {
+        Self {
+            app: app.clone(),
+            asked: AtomicBool::new(false),
+            buttons: Mutex::default(),
+            track: Mutex::default(),
+            wheel: Mutex::default(),
+            pinch: Mutex::default(),
+            shapes: pointer::Shapes::default(),
+            known_displays: Mutex::default(),
+            keys: Mutex::default(),
+            layout: Mutex::default(),
+        }
+    }
 }
 
 struct MacScreen {

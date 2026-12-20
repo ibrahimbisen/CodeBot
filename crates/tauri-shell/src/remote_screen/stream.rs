@@ -143,6 +143,10 @@ unsafe extern "C" {
     fn CGImageDestinationFinalize(destination: *mut c_void) -> bool;
 }
 
+#[cfg(debug_assertions)]
+#[path = "test_picture.rs"]
+pub(super) mod test_picture;
+
 /// A CoreFoundation object released on drop.
 pub(super) struct Cf(pub *mut c_void);
 
