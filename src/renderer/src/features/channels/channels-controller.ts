@@ -68,6 +68,7 @@ export interface ChannelsEnvironment {
   groupChatSupported?: () => boolean;
   guestsReady?: () => boolean;
   visitingReady?: () => boolean;
+  visitingTooOld?: () => boolean;
   hostName?: () => string;
   selfMemberId?: () => string | null;
   canManagePeople?: () => boolean;
@@ -587,6 +588,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
     current: () => !disposed,
     scopeKey: env.scopeKey,
     ready: () => env.visitingReady?.() ?? false,
+    tooOld: () => env.visitingTooOld?.() ?? false,
   });
   async function loadPeople(): Promise<void> {
     const api = groupChat();

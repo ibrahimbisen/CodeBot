@@ -601,7 +601,7 @@ async function main() {
 
   if (options.shot)
     await viewers[0].viewer
-      .locator("canvas")
+      .locator("canvas.video-stream")
       .screenshot({ path: options.shot })
       .catch((error) => console.error("no picture:", error.message));
   const result = {

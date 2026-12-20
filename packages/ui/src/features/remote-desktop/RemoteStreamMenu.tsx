@@ -1,6 +1,6 @@
 import type { AppTextKey } from "@codebot/i18n";
 import { ChevronRight, DropdownMenu } from "@codebot/ui";
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import { useText } from "../../text";
 import { MenuMark } from "../sidebar/SidebarFilterMenu";
 import {
@@ -15,9 +15,67 @@ import {
   type RemoteStreamTextKey,
 } from "./remote-stream-settings";
 
+export interface RemoteViewerInputMenu {
+  macShortcuts: boolean;
+  relativeMouse: boolean;
+  relativeMouseOn: boolean;
+  keys: boolean;
+  secureAttention: boolean;
+}
+
+export type RemoteViewerCommand = { type: "pointer-lock" } | { type: "key"; key: string };
+
 interface RemoteStreamMenuProps {
   settings: RemoteStreamSettings;
   onChange: (settings: RemoteStreamSettings) => void;
+  input?: RemoteViewerInputMenu | undefined;
+  onViewerCommand?: ((command: RemoteViewerCommand) => void) | undefined;
+}
+
+const SEND_KEYS = [
+  { key: "Delete", text: "remoteDesktop.stream.key.delete" },
+  { key: "Insert", text: "remoteDesktop.stream.key.insert" },
+  { key: "PrintScreen", text: "remoteDesktop.stream.key.printScreen" },
+] as const satisfies readonly { key: string; text: AppTextKey }[];
+const FUNCTION_KEYS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+
+function SendKeyMenu(props: { input: RemoteViewerInputMenu; onViewerCommand: (command: RemoteViewerCommand) => void }) {
+  const { t } = useText();
+  const press = (key: string) => props.onViewerCommand({ type: "key", key });
+  return (
+    <DropdownMenu.Sub overlap gutter={4}>
+      <DropdownMenu.SubTrigger>
+        <span>{t("remoteDesktop.stream.sendKey")}</span>
+        <ChevronRight size={14} aria-hidden="true" />
+      </DropdownMenu.SubTrigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.SubContent class="ui-action-menu" aria-label={t("remoteDesktop.stream.sendKey")}>
+          <DropdownMenu.Item onSelect={() => press("windows")}>
+            <span>{t("remoteDesktop.stream.key.windows")}</span>
+          </DropdownMenu.Item>
+          <Show when={props.input.secureAttention}>
+            <DropdownMenu.Item onSelect={() => press("secure-attention")}>
+              <span>{t("remoteDesktop.stream.key.secureAttention")}</span>
+            </DropdownMenu.Item>
+          </Show>
+          <For each={SEND_KEYS}>
+            {(entry) => (
+              <DropdownMenu.Item onSelect={() => press(entry.key)}>
+                <span>{t(entry.text)}</span>
+              </DropdownMenu.Item>
+            )}
+          </For>
+          <For each={FUNCTION_KEYS}>
+            {(number) => (
+              <DropdownMenu.Item onSelect={() => press(`F${number}`)}>
+                <span>{t("remoteDesktop.stream.key.function", { number: String(number) })}</span>
+              </DropdownMenu.Item>
+            )}
+          </For>
+        </DropdownMenu.SubContent>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Sub>
+  );
 }
 
 const STREAM_CHOICE_TITLE = {
@@ -97,6 +155,41 @@ export function RemoteStreamMenuItems(props: RemoteStreamMenuProps) {
         <MenuMark on={props.settings.stats} />
         <span>{t("remoteDesktop.stream.stats")}</span>
       </DropdownMenu.CheckboxItem>
+      <Show when={props.input}>
+        {(input) => (
+          <>
+            <DropdownMenu.CheckboxItem
+              checked={props.settings.actualSize}
+              onChange={() => props.onChange({ ...props.settings, actualSize: !props.settings.actualSize })}
+            >
+              <MenuMark on={props.settings.actualSize} />
+              <span>{t("remoteDesktop.stream.actualSize")}</span>
+            </DropdownMenu.CheckboxItem>
+            <Show when={input().macShortcuts}>
+              <DropdownMenu.CheckboxItem
+                checked={props.settings.macShortcuts}
+                closeOnSelect={false}
+                onChange={() => props.onChange({ ...props.settings, macShortcuts: !props.settings.macShortcuts })}
+              >
+                <MenuMark on={props.settings.macShortcuts} />
+                <span>{t("remoteDesktop.stream.macShortcuts")}</span>
+              </DropdownMenu.CheckboxItem>
+            </Show>
+            <Show when={input().relativeMouse && props.onViewerCommand}>
+              <DropdownMenu.CheckboxItem
+                checked={input().relativeMouseOn}
+                onChange={() => props.onViewerCommand?.({ type: "pointer-lock" })}
+              >
+                <MenuMark on={input().relativeMouseOn} />
+                <span>{t("remoteDesktop.stream.relativeMouse")}</span>
+              </DropdownMenu.CheckboxItem>
+            </Show>
+            <Show when={input().keys ? props.onViewerCommand : undefined}>
+              {(command) => <SendKeyMenu input={input()} onViewerCommand={command()} />}
+            </Show>
+          </>
+        )}
+      </Show>
     </>
   );
 }
