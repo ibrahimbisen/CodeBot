@@ -290,6 +290,16 @@ export class World {
     return true;
   }
 
+  /** The same account on another computer: it signs in again and has its own token, so its own sessions. */
+  async newDevice(name: string, of: Person): Promise<Person> {
+    const answer = await api(this.service.origin, "/v1/auth/password/sign-in", {
+      body: { email: of.email, password: PASSWORD },
+    });
+    const device = { ...of, name, token: textField(answer.body, "sessionToken") };
+    this.people.set(name, device);
+    return device;
+  }
+
   async startPage(): Promise<void> {
     const teamClient = this.options.teamClientSource ?? process.env.CODEBOT_TEAM_CLIENT_SOURCE;
     const otherTeamClient: Plugin = {
@@ -349,9 +359,10 @@ export class World {
   }
 
   connect(name: string): Promise<RemoteTeamCommandResult> {
+    const target = this.targets.get(name) ?? { hostId: this.hostId, hostKey: this.hostKey };
     return this.page.evaluate(
       ([who, id, key]) => window.sc.connect(who ?? "", id ?? "", key ?? ""),
-      [name, this.hostId, this.hostKey],
+      [name, target.hostId, target.hostKey],
     );
   }
 

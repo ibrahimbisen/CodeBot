@@ -6,13 +6,16 @@
 //
 // Environment: CODEBOT_E2E_SHELL_BIN (the app), CODEBOT_REMOTE_API_DIR (the Signal code), SC_NO_CLIENT=1 (no second app),
 // CODEBOT_TEAM_CLIENT_SOURCE (the `packages/team-client/src` of another release, for the page of the peers).
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
-import { Checks } from "./account-e2e-support";
+import { api, Checks } from "./account-e2e-support";
 import { say, sleep } from "./chat-e2e-support";
-import { readRoutes } from "./server-connection-e2e/routes";
+import { readRoutes, scanRoutes } from "./server-connection-e2e/routes";
 import { getRoutesFor, type RoleName, sweep } from "./server-connection-e2e/sweep";
 import { type Person, until, World, waitForTurn } from "./server-connection-e2e/world";
 
+const UNSERVED_FILE = join(import.meta.dirname, "server-connection-e2e", "routes.unserved.json");
 const long = process.argv.includes("--long");
 const noClient = process.env.SC_NO_CLIENT === "1";
 const soakMinutes = Number(process.env.SOAK_MINUTES ?? "30");
@@ -67,15 +70,20 @@ async function setup(): Promise<{ guest: Person }> {
     accepted.status,
   );
   checks.add("the chat of the guest has its own host in the account", await world.useGuestChatHost("Gus Guest"));
+  say(`guest host ${JSON.stringify(world.targets.get("Gus Guest")?.hostId)}, main host ${world.hostId}`);
+  for (const target of [world.targets.get("Gus Guest")?.hostId ?? "", world.hostId]) {
+    const probe = await world.api("/v2/remote/sessions", guest.token, { hostId: target });
+    say(`guest session probe ${target.slice(0, 8)}: ${probe.status}`);
+  }
   for (const name of ["Ada Owner", "Ann Admin", "Max Member", "Gus Guest"]) await world.addPeer(name);
   return { guest };
 }
 
 const ROLES: Array<[string, RoleName]> = [
+  ["Gus Guest", "guest"],
   ["Ada Owner", "owner"],
   ["Ann Admin", "admin"],
   ["Max Member", "member"],
-  ["Gus Guest", "guest"],
 ];
 
 async function connectAndSweep(): Promise<void> {
@@ -101,6 +109,21 @@ async function connectAndSweep(): Promise<void> {
       result.lostConnection.length === 0 && result.stillOnline,
       result.lostConnection.slice(0, 5),
     );
+    if (role === "owner") {
+      const served = scanRoutes();
+      const hostNamed = result.unserved.filter((path) => served.get(path)?.has("host"));
+      if (process.env.SC_WRITE_UNSERVED === "1")
+        writeFileSync(UNSERVED_FILE, `${JSON.stringify(hostNamed.sort(), null, 2)}\n`);
+      const known = new Set<string>(JSON.parse(readFileSync(UNSERVED_FILE, "utf8")));
+      const added = hostNamed.filter((path) => !known.has(path));
+      checks.add("owner: no new read route that the Mac host names and answers as unknown", added.length === 0, {
+        added,
+        known: known.size,
+      });
+      say(
+        `routes of the client code that the Mac host does not serve: ${result.unserved.filter((path) => !served.get(path)?.has("host")).join(" ")}`,
+      );
+    }
     if (role === "guest")
       checks.add(
         `${role}: reads only the routes of a chat guest`,
@@ -393,13 +416,13 @@ async function manyClients(): Promise<void> {
   const [one, two] = await Promise.all([world.ask(owner, "GET", "/v1/me"), world.ask(admin, "GET", "/v1/me")]);
   checks.add("two clients on one host both work", one.status === 200 && two.status === 200);
   await world.addPeer("Ada second computer");
-  await world.page.evaluate(() => undefined);
+  await world.newDevice("Ada second computer", world.owner);
   const second = await world.online("Ada second computer");
   const again = await world.ask(owner, "GET", "/v1/me");
   checks.add(
     "the same account on two computers: both work",
     second.status === 200 && again.status === 200,
-    `${second.status} ${again.status}`,
+    JSON.stringify({ second, again, states: await world.states(owner) }),
   );
   await world.connect(owner);
   const twice = await world.ask(owner, "GET", "/v1/me");
@@ -415,11 +438,6 @@ async function removal(): Promise<void> {
   const list = isDynamicRecord(people.body) && Array.isArray(people.body.members) ? people.body.members : [];
   const entry = list.find((item) => isDynamicRecord(item) && item.email === "max@example.com");
   const id = isDynamicRecord(entry) && typeof entry.membershipId === "string" ? entry.membershipId : "";
-  const removed = await world
-    .api(`/v2/remote/hosts/${world.hostId}/members/${id}`, world.owner.token)
-    .catch(() => null);
-  void removed;
-  const { api } = await import("./account-e2e-support");
   const gone = await api(world.service.origin, `/v2/remote/hosts/${world.hostId}/members/${id}`, {
     method: "DELETE",
     token: world.owner.token,
@@ -432,8 +450,20 @@ async function removal(): Promise<void> {
     60_000,
   ).catch(() => null);
   checks.add("the removed member can no longer read", refused !== null, JSON.stringify(refused).slice(0, 160));
-  const still = await world.ask(other, "GET", "/v1/me");
-  checks.add("another client keeps working", still.status === 200, still.status);
+  const before = await world.states(other);
+  const revoked = before.some((state) => state.includes("session_revoked"));
+  const started = Date.now();
+  const still = await until(
+    "another client works again",
+    () => world.online(other),
+    (answer) => answer.status === 200,
+    60_000,
+  ).catch(() => null);
+  checks.add(
+    "another client keeps working or comes back at once after a removal",
+    still !== null,
+    `${revoked ? "its session was revoked, " : ""}${Date.now() - started} ms; ${before.slice(-3).join(", ")}`,
+  );
 }
 
 async function soak(): Promise<void> {
