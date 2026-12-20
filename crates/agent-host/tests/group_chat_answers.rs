@@ -72,6 +72,9 @@ impl FakeCodex {
                 note("item/completed", json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": id, "text": text, "phase": kind } }));
             };
             note("turn/started", json!({ "threadId": thread, "turn": { "id": turn } }));
+            if prompt.contains("please hang") {
+                return;
+            }
             if prompt.contains("please break") {
                 note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "failed", "error": { "message": "The model broke." } } }));
                 return;
@@ -105,6 +108,9 @@ impl RuntimeClient for FakeCodex {
         Ok(())
     }
     async fn request(&self, method: &str, params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
+        if method.contains("interrupt") && lock(&self.prompts).iter().any(|prompt| prompt.contains("please hang")) {
+            return Err(ClientFailure::Other("Unknown thread".into()));
+        }
         Ok(match method {
             "initialize" => json!({ "userAgent": "fake-codex/0" }),
             "account/read" => json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } }),
@@ -389,4 +395,34 @@ async fn an_agent_answers_again_after_a_person_joined_without_the_earlier_messag
     assert_eq!(said, vec![format!("Hello from {ada}"), format!("Hello from {ada}")], "the agent answers the question after the join: {page}");
     let prompts = lock(&world.factory.prompts).clone();
     assert!(!prompts.last().unwrap().contains("the old plan"), "the answer for the new person does not get the earlier message");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_is_removed_also_when_their_agent_work_cannot_be_stopped() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.send("sam", "m1", "please hang", false, Some(&ada)).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let running = world
+            .host
+            .run(|host| async move { store(&host).assignments("c1").unwrap().iter().any(|assignment| assignment["turnId"].as_str().is_some_and(|turn| !turn.is_empty())) })
+            .await
+            .unwrap();
+        if running {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the turn did not start");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = seen.clone();
+    let _subscription = world.host.services().agent_events().subscribe(move |name, _| lock(&sink).push(name.to_string()));
+    let removed = world.host.run(|host| async move { codebot_agent_host::channels::people::drop_person(&host, person("pat"), "c1", "sam").await }).await.unwrap();
+    assert!(removed.is_ok(), "the removal ends without an error: {:?}", removed.err().map(|error| error.message));
+    let page = world.host.run(|host| async move { page_as(&host, "c1", None, Some("pat")).unwrap() }).await.unwrap();
+    assert_eq!(page["tasks"][0]["state"], "cancelled", "{page}");
+    assert!(!page["channel"]["people"].to_string().contains("sam"), "{page}");
+    assert!(world.host.run(|host| async move { page_as(&host, "c1", None, Some("sam")).is_err() }).await.unwrap(), "the removed person reads nothing");
+    assert!(lock(&seen).iter().any(|name| name == codebot_agent_host::channels::apply::CHAT_AUDIT_EVENT), "the removal is in the audit log: {:?}", lock(&seen));
 }

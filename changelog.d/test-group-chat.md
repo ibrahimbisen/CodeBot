@@ -8,3 +8,4 @@
   part of the test checked nothing.
 - After a person joined a group chat without the earlier messages, an agent that had answered in that chat before gave
   no more answers until CodeBot restarted. The agent answers again at once.
+- A person is removed from a group chat completely, also when the app cannot stop an agent that works for that person. Before, the removal showed an error, and the sessions and the invitation of the person stayed.

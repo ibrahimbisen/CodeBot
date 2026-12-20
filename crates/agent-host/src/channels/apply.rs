@@ -374,7 +374,9 @@ pub(crate) async fn people_changed(host: &Arc<AgentHost>, channel: &Value, added
     }
     let channel_id = s(channel, "id").to_string();
     for member_id in removed {
-        end_access(host, channel, member_id).await?;
+        if let Err(error) = end_access(host, channel, member_id).await {
+            tracing::warn!(member_id, error = %error.message, "The agent work of a removed person did not stop.");
+        }
     }
     let mut event = json!({ "type": "channel-people-changed", "channelId": channel_id });
     if !removed.is_empty() {

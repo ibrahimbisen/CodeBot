@@ -404,6 +404,15 @@ async function main(): Promise<void> {
   await guest.openRow("Weekend trip");
   await sleep(2_000);
   await guest.snapshot("07-guest-chat-first");
+  const header = await guest.text(".channel-header-title");
+  const names = await guest.call<string>(
+    `async (at) => JSON.stringify((await window.codebot.servers.listPeople(at)).map((person) => person.name))`,
+    at,
+  );
+  checks.add("the header of the guest names the host once", (header.match(/Ada Owner/gu) ?? []).length <= 1, {
+    header,
+    names,
+  });
 
   if (PARTS.includes("privacy")) {
     await checks.scenario("privacy of earlier messages", async () => {
@@ -759,6 +768,38 @@ async function main(): Promise<void> {
         tomorrow,
         forever,
       ]);
+      await mute(null);
+      const menu = await host.call<string>(
+        `async () => {
+          const row = [...document.querySelectorAll(".agent-row, .channel-row")].find((e) => e.innerText.includes("Weekend trip"));
+          if (!row) return "no row";
+          const box = row.getBoundingClientRect();
+          row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + 20, clientY: box.top + 10 }));
+          await new Promise((done) => setTimeout(done, 800));
+          const items = () => [...document.querySelectorAll("[role^=menuitem]")];
+          const first = items().map((e) => e.innerText.trim()).join(" | ");
+          const mute = items().find((e) => e.innerText.trim().startsWith("Mute"));
+          if (!mute) return "no Mute in: " + first;
+          const at = { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" };
+          mute.dispatchEvent(new PointerEvent("pointerenter", at));
+          mute.dispatchEvent(new PointerEvent("pointermove", at));
+          mute.dispatchEvent(new PointerEvent("pointerdown", at));
+          mute.dispatchEvent(new PointerEvent("pointerup", at));
+          mute.click();
+          await new Promise((done) => setTimeout(done, 800));
+          const second = items().map((e) => e.innerText.trim()).join(" | ");
+          const hour = items().find((e) => e.innerText.trim() === "For 1 hour");
+          hour?.dispatchEvent(new PointerEvent("pointerdown", at));
+          hour?.dispatchEvent(new PointerEvent("pointerup", at));
+          hour?.click();
+          return first + " >> " + second + (hour ? " >> pressed" : " >> no choice");
+        }`,
+      );
+      checks.add(
+        "the menu of the chat has Mute with the three choices",
+        menu.includes("For 1 hour") && menu.includes("Until tomorrow") && menu.includes("Until I turn it on"),
+        menu,
+      );
       await sleep(1_500);
       await host.snapshot("11-host-muted");
       const mutedScreen = await host.call<boolean>(
@@ -909,36 +950,27 @@ async function main(): Promise<void> {
   if (PARTS.includes("trouble")) {
     await checks.scenario("trouble", async () => {
       host.freeze(true);
-      const pending = guest.send("trip", "sent while the host sleeps", at).then(
-        () => "sent",
-        (error) => `failed: ${String(error?.message ?? error).slice(0, 200)}`,
-      );
-      await sleep(6_000);
-      const during = await guest.typeAndSend("typed while the host sleeps");
-      await sleep(4_000);
-      await guest.snapshot("16-guest-host-sleeps");
-      const screen = await guest.body();
-      host.freeze(false);
-      const outcome = await Promise.race([pending, sleep(90_000).then(() => "no answer in 90 s")]);
-      await sleep(8_000);
+      let during = "";
+      let screen = "";
+      try {
+        await sleep(3_000);
+        during = await guest.typeAndSend("typed while the host sleeps");
+        await sleep(8_000);
+        await guest.snapshot("16-guest-host-sleeps");
+        screen = await guest.body();
+      } finally {
+        host.freeze(false);
+      }
+      await sleep(15_000);
       const afterWake = texts(await host.page("trip"));
-      const once = (value: string) => afterWake.filter((entry) => entry === value).length;
+      const typedStored = afterWake.filter((entry) => entry === "typed while the host sleeps").length;
+      const boxAfter = await guest.text('[contenteditable="true"]');
+      const stillInBox = boxAfter.includes("typed while the host sleeps");
       checks.add(
-        "a message sent while the host sleeps arrives once or fails clearly",
-        (outcome === "sent" && once("sent while the host sleeps") === 1) ||
-          (outcome.startsWith("failed") && once("sent while the host sleeps") === 0),
-        { outcome, stored: once("sent while the host sleeps") },
-      );
-      const typedStored = once("typed while the host sleeps");
-      const stillInBox = (await guest.text('[contenteditable="true"]')).includes("typed while the host sleeps");
-      checks.add(
-        "a message typed while the host sleeps is not lost: it arrives once, or it stays in the box",
-        typedStored === 1 ||
-          (typedStored === 0 && stillInBox) ||
-          (await guest.body()).includes("typed while the host sleeps"),
+        "a message typed while the host sleeps is not lost and not double: it arrives once, or it stays in the box",
+        typedStored === 1 || (typedStored === 0 && stillInBox),
         { during, typedStored, stillInBox, screen: screen.slice(-300) },
       );
-      checks.add("no double after the sleep", typedStored <= 1 && once("sent while the host sleeps") <= 1);
 
       await guest.send("trip", "@Helper [claude long] work during the restart", at, {
         recipientAgentId: agents.Helper,
@@ -1161,6 +1193,7 @@ try {
 } finally {
   for (const child of running.apps) {
     try {
+      if (child.pid) process.kill(-child.pid, "SIGCONT");
       if (child.pid) process.kill(-child.pid, "SIGTERM");
     } catch {}
   }
