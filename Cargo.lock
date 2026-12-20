@@ -1338,9 +1338,15 @@ dependencies = [
 name = "codebot-lock-screen"
 version = "0.1.0"
 dependencies = [
+ "codebot-host",
  "codebot-screen-windows",
+ "codebot-team",
+ "futures-util",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
  "windows 0.61.3",
 ]
 

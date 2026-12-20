@@ -6,18 +6,19 @@ use codebot_host::error::HostError;
 use codebot_host::ports::{BoxFuture, HostResult, LockedScreenAccess};
 use codebot_host::remote_screen::{CapturedFrame, FrameSink, StreamGuard};
 use codebot_host::texts::text_with;
-use codebot_lock_screen::protocol::Answer;
-use codebot_lock_screen::rules::{Refusal, display_number};
-use codebot_lock_screen::{Failure, Link, SetupError, State, change, state};
 use codebot_screen_windows as screen;
 use serde_json::{Value, json};
-use tauri::AppHandle;
+use tokio::task::spawn_blocking;
+
+use super::{Failure, Link, SetupError, State, change, state};
+use crate::protocol::Answer;
+use crate::rules::{Refusal, display_number};
 
 const MAX_WIDTH: u16 = 1_920;
 const SETTLE: Duration = Duration::from_millis(60);
 
 #[derive(Default)]
-pub(super) struct Setup {
+pub struct Setup {
     known: AtomicU8,
     busy: AtomicBool,
 }
@@ -58,7 +59,7 @@ fn status_of(state: State) -> Value {
     json!({ "state": name, "platform": "win32" })
 }
 
-pub(super) struct Access(pub Arc<Setup>);
+pub struct Access(pub Arc<Setup>);
 
 impl LockedScreenAccess for Access {
     fn active(&self) -> bool {
@@ -68,7 +69,7 @@ impl LockedScreenAccess for Access {
     fn status(&self) -> BoxFuture<'_, HostResult<Value>> {
         let setup = Arc::clone(&self.0);
         Box::pin(async move {
-            let now = tauri::async_runtime::spawn_blocking(move || setup.refresh()).await.unwrap_or(State::Unsupported);
+            let now = spawn_blocking(move || setup.refresh()).await.unwrap_or(State::Unsupported);
             Ok(status_of(now))
         })
     }
@@ -80,7 +81,7 @@ impl LockedScreenAccess for Access {
                 return Err(HostError::text("error.remote.lockedAccessBusy"));
             }
             let changing = Arc::clone(&setup);
-            let changed = tauri::async_runtime::spawn_blocking(move || change(enabled).map(|state| changing.keep(state))).await;
+            let changed = spawn_blocking(move || change(enabled).map(|state| changing.keep(state))).await;
             setup.busy.store(false, Ordering::SeqCst);
             match changed {
                 Ok(Ok(state)) => Ok(status_of(state)),
@@ -122,14 +123,16 @@ fn said(failure: &Failure) -> String {
     text_with(key, &[("name", screen::computer_name().as_str().into())])
 }
 
-pub(super) struct SecureScreen {
-    app: AppHandle,
+pub type StopAll = Arc<dyn Fn() + Send + Sync>;
+
+pub struct SecureScreen {
+    stop_all: StopAll,
     live: Mutex<Weak<Live>>,
 }
 
 impl SecureScreen {
-    pub fn new(app: AppHandle) -> Self {
-        Self { app, live: Mutex::default() }
+    pub fn new(stop_all: StopAll) -> Self {
+        Self { stop_all, live: Mutex::default() }
     }
 
     fn live(&self) -> Option<Arc<Live>> {
@@ -142,11 +145,11 @@ impl SecureScreen {
             return Ok(live);
         }
         let live = Arc::new(Live { link: Arc::new(Link::open()?), sinks: Arc::default(), last: Arc::default(), ended: Arc::default(), display: Mutex::new(u16::MAX) });
-        let (link, sinks, last, ended, app) = (Arc::clone(&live.link), Arc::clone(&live.sinks), Arc::clone(&live.last), Arc::clone(&live.ended), self.app.clone());
+        let (link, sinks, last, ended, stop_all) = (Arc::clone(&live.link), Arc::clone(&live.sinks), Arc::clone(&live.last), Arc::clone(&live.ended), Arc::clone(&self.stop_all));
         std::thread::Builder::new()
             .name("remote-lock-screen".into())
             .spawn(move || {
-                read_pictures(&link, &sinks, &last, &app);
+                read_pictures(&link, &sinks, &last, &stop_all);
                 ended.store(true, Ordering::SeqCst);
                 sinks.lock().unwrap_or_else(PoisonError::into_inner).clear();
                 link.close();
@@ -196,7 +199,7 @@ impl SecureScreen {
     }
 }
 
-fn read_pictures(link: &Link, sinks: &Mutex<Vec<FrameSink>>, last: &Mutex<Option<Arc<CapturedFrame>>>, app: &AppHandle) {
+fn read_pictures(link: &Link, sinks: &Mutex<Vec<FrameSink>>, last: &Mutex<Option<Arc<CapturedFrame>>>, stop_all: &StopAll) {
     while let Ok(answer) = link.next() {
         match answer {
             Answer::Picture { width, height, jpeg } => {
@@ -209,7 +212,7 @@ fn read_pictures(link: &Link, sinks: &Mutex<Vec<FrameSink>>, last: &Mutex<Option
             }
             Answer::Stop => {
                 tracing::info!("remote screen: a person at this computer stopped the remote control on the lock screen");
-                crate::features::stop_remote_control(app);
+                stop_all();
             }
             Answer::Refused(reason) => {
                 tracing::warn!("remote screen: the lock screen part ended the connection: {reason:?}");

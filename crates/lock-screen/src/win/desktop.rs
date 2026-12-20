@@ -15,6 +15,7 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO, MONITORINFOEXW, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::System::Console::{GetStdHandle, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::UI::WindowsAndMessaging::{
     CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo, GetSystemMetrics, HICON, ICONINFO, MONITORINFOF_PRIMARY, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
@@ -54,6 +55,13 @@ fn standard(which: STD_HANDLE) -> Option<ManuallyDrop<File>> {
 
 fn secure_desktop_shown() -> bool {
     input_desktop_name().is_some_and(|name| name.eq_ignore_ascii_case(SECURE_DESKTOP))
+}
+
+fn wake_display() {
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
+    let pointer = Input::new();
+    pointer.pointer_move_by(1, 0, 0);
+    pointer.pointer_move_by(-1, 0, 0);
 }
 
 struct Display {
@@ -247,6 +255,7 @@ pub(crate) fn run() -> ExitCode {
         std::thread::sleep(Duration::from_millis(30));
     }
     lift_held_keys();
+    wake_display();
     let shared = Arc::new(Shared { watched: Mutex::default(), seen: AtomicBool::new(true), again: AtomicBool::new(true), closed: AtomicBool::new(false) });
     let reading = Arc::clone(&shared);
     std::thread::spawn(move || read_commands(from, &reading));

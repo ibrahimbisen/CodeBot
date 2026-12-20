@@ -6,15 +6,13 @@ use codebot_host::remote_screen::{
     CapturedFrame, FrameSink, InputAbilities, PointerShape, PointerState, ScreenPort, StreamGuard, VideoControl, VideoFrame, VideoOptions, VideoSink, VideoStream,
 };
 use codebot_host::texts::text_with;
+use codebot_lock_screen::State;
+use codebot_lock_screen::host::{Access, SecureScreen, Setup};
 use codebot_screen_windows as screen;
 use screen::event::event_of;
 use screen::{Desktop, Input, Monitor, StreamHandle};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
-
-mod lock_screen;
-use codebot_lock_screen::State;
-use lock_screen::{Access, SecureScreen, Setup};
 
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
 const MONITOR_AGE: Duration = Duration::from_secs(2);
@@ -47,7 +45,8 @@ pub fn start(app: &AppHandle) {
         }
         let setup = Arc::new(Setup::default());
         tracing::info!("remote screen: the lock screen part is {:?}", setup.refresh());
-        let secure = Arc::new(SecureScreen::new(app.clone()));
+        let stopping = app.clone();
+        let secure = Arc::new(SecureScreen::new(Arc::new(move || crate::features::stop_remote_control(&stopping))));
         let port = Arc::new(WindowsScreen { app, setup: Arc::clone(&setup), secure, input: Arc::new(Input::new()), monitors: Mutex::default(), shape: Mutex::default() });
         if let Some(context) = core.context() {
             codebot_core::channels::host::install_locked_access(context, Arc::new(Access(setup)));

@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-cargo build --release -p codebot-lock-screen --bin codebot-lock-screen-service
-target="${CARGO_TARGET_DIR:-target}"
+built="${CARGO_TARGET_DIR:-target}/lock-screen-service"
+RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-pc-windows-msvc --target-dir "$built" -p codebot-lock-screen --bin codebot-lock-screen-service
+program="$built/x86_64-pc-windows-msvc/release/codebot-lock-screen-service.exe"
+if grep -aqi "vcruntime140" "$program"; then
+  echo "::error::The service needs vcruntime140.dll, which a new PC does not have."
+  exit 1
+fi
 folder=.codebot-build/tauri-resources/lock-screen
 mkdir -p "$folder"
-cp "$target/release/codebot-lock-screen-service.exe" "$folder/"
+cp "$program" "$folder/"
 bash scripts/release/check-windows-subsystem.sh "$folder/codebot-lock-screen-service.exe"

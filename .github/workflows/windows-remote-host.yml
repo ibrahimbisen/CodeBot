@@ -101,13 +101,13 @@ jobs:
           cache-bin: "false"
 
       - name: Lint the lock screen part
-        run: cargo clippy -p codebot-lock-screen --all-targets -- -D warnings
+        run: cargo clippy -p codebot-lock-screen --no-deps --all-targets --features host -- -D warnings
 
       - name: Test the rules and the messages
         run: cargo test -p codebot-lock-screen
 
       - name: Build the service and the probe
-        run: cargo build -p codebot-lock-screen --bins --examples
+        run: cargo build -p codebot-lock-screen --features host --bins --examples
 
       - name: Install, use and remove the service
         shell: pwsh

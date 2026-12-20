@@ -2,6 +2,8 @@
 
 mod caller;
 mod desktop;
+#[cfg(feature = "host")]
+pub mod host;
 mod install;
 mod link;
 mod people;

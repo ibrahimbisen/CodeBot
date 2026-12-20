@@ -107,6 +107,8 @@ The service listens only while it runs. The user may start it, but may not stop 
 | A false pipe gets the typed password. | The app checks that SYSTEM owns the pipe. | Nothing known. |
 | The password is stored or logged. | Keys go from memory to `SendInput`. No log line has an input or its length. Errors have fixed texts. | Windows can write memory to its page file, as for each program. |
 | A program replaces the service file. | The file is in Program Files. Only administrators can change it. | The installation copies the file from the app's folder, see below. |
+| A false library file is loaded with the service program. | The program loads its libraries only from the Windows system folder. | Nothing known. |
+| The owner unlocks the PC, ends the session, and the PC stays open. | The viewer has Ctrl+Alt+Del > Lock. | The user must lock the PC before they end the session. |
 | A person at the PC does not know about the control. | Sign on the secure desktop, tray sign, event log lines at the start and at the end. | Windows can draw its own screen above the sign. |
 | Windows Ctrl+Alt+Del policy. | The installation sets "Software Secure Attention Sequence" to allow services, keeps the old value and puts it back at the removal. | While the part is on, other SYSTEM services can send Ctrl+Alt+Del too. |
 
@@ -147,7 +149,7 @@ The same switch removes all of it. The uninstaller of the app also removes it an
 ## No monitor
 
 The helper uses GDI, which reads the picture that Windows makes and needs no monitor. When GDI gives a black picture or
-none, it uses Desktop Duplication.
+none, it uses Desktop Duplication. The helper wakes the display at its start and keeps it awake while it runs.
 
 ## The sign-in screen after a restart
 

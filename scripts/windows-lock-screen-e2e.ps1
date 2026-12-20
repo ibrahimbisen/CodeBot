@@ -109,6 +109,30 @@ if ($system.EnableLUA -eq 1) {
   Write-Host 'SKIP an admin prompt: this computer has no UAC'
 }
 
+Copy-Item $app $kept
+Copy-Item (Join-Path $Binaries 'examples\lock_screen_host.exe') $app -Force
+$again = Start-Process $service -ArgumentList 'install' -Wait -PassThru
+Check 'a new version of the app is turned on again' ($again.ExitCode -eq 0)
+$env:PROBE_PASSWORD = $password
+Probe 'the viewer connection keeps on through lock, unlock, Ctrl+Alt+Del and stop' $app @($Output)
+$env:PROBE_PASSWORD = ''
+Copy-Item $kept $app -Force
+
+$certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Lock Screen Test' -CertStoreLocation Cert:\LocalMachine\My
+$file = Join-Path $env:TEMP 'lock-test.cer'
+Export-Certificate -Cert $certificate -FilePath $file | Out-Null
+$trusted = Import-Certificate -FilePath $file -CertStoreLocation Cert:\LocalMachine\Root
+Set-AuthenticodeSignature $app -Certificate $certificate | Out-Null
+Probe 'a signed app is turned on' $app @('turn', 'on')
+Check 'the record names the publisher' ((Get-Content (Join-Path $installed 'allowed.json') -Raw).Contains('CN=Lock Screen Test'))
+Probe 'the signed app may connect' $app @('open', 'Ok')
+Copy-Item $kept $app -Force
+Add-Content -Path $app -Value 'x' -NoNewline
+Probe 'the same app without the signature is refused' $app @('open', 'Changed')
+Set-AuthenticodeSignature $app -Certificate $certificate | Out-Null
+Probe 'a new version with the same publisher may connect' $app @('open', 'Ok')
+Remove-Item $trusted.PSPath
+
 $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'CodeBot Lock Screen' } -ErrorAction SilentlyContinue
 $events | ForEach-Object { Write-Host "EVENT $($_.LevelDisplayName) $($_.Message)" }
 Check 'the event log has the sessions and the refusals' (($events.Message -match 'started').Count -gt 0 -and ($events.Message -match 'refused').Count -gt 0)
