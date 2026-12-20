@@ -253,3 +253,65 @@ export const UNREAD_OPTIONS: MockCodeBotOptions = {
   },
   taskUnread: { pricing: 1, competitors: 1, "pricing-orphan": 2 },
 };
+
+const LONG_THREAD = thread("long", "Long plan review", "2026-08-19T10:10:00.000Z");
+
+function longMessages(prefix: string, count: number): ConversationMessage[] {
+  return Array.from({ length: count }, (_, index) => {
+    const createdAt = new Date(Date.UTC(2026, 7, 10 + Math.floor(index / 30), 9, index % 30)).toISOString();
+    const base = message(
+      `${prefix}-${index + 1}`,
+      index % 4 === 0 ? "user" : "assistant",
+      index % 4 === 0
+        ? `Can you check step ${index + 1} of the plan?`
+        : `I checked step ${index + 1}. ${"The owner, the date and the open risk are in the plan now. ".repeat(1 + (index % 5))}`,
+      createdAt,
+    );
+    if (index % 9 !== 3) return base;
+    return {
+      ...base,
+      subagents: ["Check the owners", "Check the dates"].map((title, at) => ({
+        id: `${prefix}-${index + 1}-helper-${at}`,
+        title,
+        agentType: "Explore",
+        prompt: title,
+        status: "completed",
+        startedAt: createdAt,
+        endedAt: createdAt,
+        steps: [{ id: `${prefix}-${index + 1}-helper-${at}-step`, kind: "tool", text: "Read plan.md" }],
+        error: null,
+      })),
+    };
+  });
+}
+
+const LONG_CHAT_ROWS = 140;
+
+export const LONG_CHAT_OPTIONS: MockCodeBotOptions = {
+  ...THREAD_OPTIONS,
+  tasks: { [AGENT_ID]: [LONG_THREAD, ...THREADS] },
+  snapshots: {
+    [AGENT_ID]: {
+      agentId: AGENT_ID,
+      threadId: "thread-chief",
+      activeTurnId: null,
+      revision: 1,
+      messages: longMessages("long-chat", LONG_CHAT_ROWS),
+    },
+  },
+  taskConversations: {
+    ...THREAD_OPTIONS.taskConversations,
+    long: snapshot(LONG_THREAD, longMessages("long-thread", 90)),
+  },
+};
+
+export const LONG_UNREAD_CHAT_OPTIONS: MockCodeBotOptions = {
+  ...LONG_CHAT_OPTIONS,
+  conversationReads: {
+    [AGENT_ID]: {
+      unreadCount: 30,
+      firstUnreadMessageId: `long-chat-${LONG_CHAT_ROWS - 29}`,
+      throughMessageId: `long-chat-${LONG_CHAT_ROWS - 30}`,
+    },
+  },
+};
