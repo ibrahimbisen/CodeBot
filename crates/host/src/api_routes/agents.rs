@@ -352,6 +352,24 @@ async fn require_request_agent(
     view.require_level(&agent_id, "chat")
 }
 
+pub(crate) fn hide_account_emails(status: &mut Value) {
+    let hide = |holder: &mut Value| {
+        if let Some(email) = holder.get_mut("email") {
+            *email = Value::Null;
+        }
+    };
+    if let Some(auth) = status.get_mut("auth") {
+        hide(auth);
+    }
+    for provider in status.get_mut("providers").and_then(Value::as_array_mut).into_iter().flatten() {
+        hide(provider);
+        if let Some(fields) = provider.as_object_mut() {
+            fields.remove("accounts");
+            fields.remove("accountPool");
+        }
+    }
+}
+
 /// The agent routes; `None` when no route matches.
 pub async fn route_agents(
     request: &RouteRequest<'_>,
@@ -372,7 +390,11 @@ pub async fn route_agents(
     match (method, path) {
         ("GET", "/v1/agents") => return Ok(Some(RouteAnswer::Json(200, call("agent:list", Value::Null).await?))),
         ("GET", "/v1/agents/status") => {
-            return Ok(Some(RouteAnswer::Json(200, call("agent:get-status", Value::Null).await?)));
+            let mut status = call("agent:get-status", Value::Null).await?;
+            if !codebot_team::auth::can_administer_server(Some(request.member.role)) {
+                hide_account_emails(&mut status);
+            }
+            return Ok(Some(RouteAnswer::Json(200, status)));
         }
         ("GET", "/v1/agents/usage") => {
             let mut usage = call("agent:get-usage", Value::Null).await?;

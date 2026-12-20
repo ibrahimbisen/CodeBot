@@ -165,6 +165,12 @@ const Projects = createSimpleContext({
       });
     }
 
+    function withKnownSharing(known: readonly ProjectSummary[], next: ProjectSummary): ProjectSummary {
+      if (next.sharing !== undefined) return next;
+      const sharing = known.find((entry) => entry.id === next.id)?.sharing;
+      return sharing === undefined ? next : { ...next, sharing };
+    }
+
     const visibleProjects = () => state.projects.filter((project) => project.archivedAt === null);
     const project = (projectId: string | null): ProjectSummary | undefined =>
       projectId === null ? undefined : state.projects.find((entry) => entry.id === projectId);
@@ -319,6 +325,7 @@ const Projects = createSimpleContext({
         if (!current.projects.some((entry) => entry.id === detail.project.id)) current.projects.push(detail.project);
       });
       setActiveProject(detail.project.id);
+      if (detail.project.sharing === undefined) void refreshProjects();
       return detail.project;
     }
 
@@ -327,7 +334,7 @@ const Projects = createSimpleContext({
       setState((current) => {
         current.details[detail.project.id] = detail;
         const index = current.projects.findIndex((entry) => entry.id === detail.project.id);
-        if (index >= 0) current.projects[index] = detail.project;
+        if (index >= 0) current.projects[index] = withKnownSharing(current.projects, detail.project);
       });
       return detail;
     }
@@ -337,7 +344,7 @@ const Projects = createSimpleContext({
       setState((current) => {
         current.details[detail.project.id] = detail;
         const index = current.projects.findIndex((entry) => entry.id === detail.project.id);
-        if (index >= 0) current.projects[index] = detail.project;
+        if (index >= 0) current.projects[index] = withKnownSharing(current.projects, detail.project);
       });
       return detail;
     }
@@ -389,7 +396,7 @@ const Projects = createSimpleContext({
       setState((current) => {
         current.details[detail.project.id] = detail;
         const index = current.projects.findIndex((entry) => entry.id === detail.project.id);
-        if (index >= 0) current.projects[index] = detail.project;
+        if (index >= 0) current.projects[index] = withKnownSharing(current.projects, detail.project);
       });
       return detail;
     }
@@ -438,7 +445,7 @@ const Projects = createSimpleContext({
       setState((current) => {
         current.details[change.detail.project.id] = change.detail;
         const index = current.projects.findIndex((entry) => entry.id === change.detail.project.id);
-        if (index >= 0) current.projects[index] = change.detail.project;
+        if (index >= 0) current.projects[index] = withKnownSharing(current.projects, change.detail.project);
       });
       return change;
     }
@@ -555,14 +562,19 @@ const Projects = createSimpleContext({
       });
       const stops = [
         port.onChanged((event) => {
+          const known = untrack(() => state.projects);
+          const projects = event.projects.map((entry) => withKnownSharing(known, entry));
+          const accessUnknown =
+            known.some((entry) => entry.sharing !== undefined) && projects.some((entry) => entry.sharing === undefined);
           setState((current) => {
-            current.projects = event.projects;
+            current.projects = projects;
             if (current.activeProjectId && !event.projects.some((entry) => entry.id === current.activeProjectId)) {
               current.activeProjectId = event.projects.find((entry) => entry.archivedAt === null)?.id ?? null;
             } else if (!current.activeProjectId) {
               current.activeProjectId = event.projects.find((entry) => entry.archivedAt === null)?.id ?? null;
             }
           });
+          if (accessUnknown) void refreshProjects();
         }),
         port.onSharingChanged((event) => {
           void refreshProjects().then(() => {

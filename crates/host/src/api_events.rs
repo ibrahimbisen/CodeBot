@@ -237,6 +237,16 @@ fn shared_usage(mut event: Value) -> Option<Value> {
     Some(event)
 }
 
+fn shared_status(mut event: Value, administers: bool) -> Value {
+    if !administers
+        && event.get("type").and_then(Value::as_str) == Some("status")
+        && let Some(status) = event.get_mut("status")
+    {
+        crate::api_routes::agents::hide_account_emails(status);
+    }
+    event
+}
+
 fn encode_optional_event(event: &Value, capabilities: &HashSet<String>) -> Option<String> {
     let mut event = event.clone();
     let for_client = match event.get("type").and_then(Value::as_str) {
@@ -565,16 +575,15 @@ impl Inner {
     /// nothing of it stays.
     fn member_view(&self, event: &Value, member_id: &str, capability: bool) -> Option<Value> {
         let member = self.store.lock().member(member_id)?;
-        if event.get("type").and_then(Value::as_str) == Some("crm-changed")
-            && !codebot_team::auth::can_administer_server(Some(member.role))
-        {
+        let administers = codebot_team::auth::can_administer_server(Some(member.role));
+        if event.get("type").and_then(Value::as_str) == Some("crm-changed") && !administers {
             return None;
         }
-        let Some(access) = self.routes.event_member(&member) else { return Some(event.clone()) };
+        let Some(access) = self.routes.event_member(&member) else { return Some(shared_status(event.clone(), administers)) };
         if needs_view_of_all_agents(event) {
             return None;
         }
-        access.event(event, capability).and_then(shared_usage)
+        access.event(event, capability).and_then(shared_usage).map(|event| shared_status(event, administers))
     }
 
     /// Starts the one task that sends the channel events to the members who do not see every agent.
@@ -998,6 +1007,17 @@ mod tests {
         assert_eq!(shared_usage(usage(json!([shared, own]))), Some(usage(json!([shared]))));
         assert_eq!(shared_usage(usage(json!([own]))), None);
         assert_eq!(shared_usage(usage(json!([]))), Some(usage(json!([]))));
+    }
+
+    #[test]
+    fn a_member_gets_the_provider_status_without_the_account_emails() {
+        let status = |email: Value| json!({ "type": "status", "status": { "phase": "ready", "auth": { "kind": "claude", "email": email },
+            "providers": [{ "id": "claude", "state": "available", "email": email }] } });
+        let own = status(json!("owner-ai@example.test"));
+        assert_eq!(shared_status(own.clone(), true), own);
+        assert_eq!(shared_status(own, false), status(Value::Null));
+        let other = json!({ "type": "usage-changed", "usage": { "email": "kept@example.test" } });
+        assert_eq!(shared_status(other.clone(), false), other);
     }
 
     const AT: &str = "2026-12-16T23:47:55.010Z";
