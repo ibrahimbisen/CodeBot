@@ -136,6 +136,7 @@ pub fn is_channel_draft(value: &Value, instructions_limit: usize) -> bool {
         || !(is_undefined(object.get("browser")) || is_channel_browser(object.get("browser")))
         || !(is_undefined(object.get("people")) || super::people::is_people(object.get("people"), false))
         || !(is_undefined(object.get("talk")) || matches!(object.get("talk").and_then(Value::as_str), Some("agents" | "people")))
+        || !(is_undefined(object.get("agentsAnswer")) || matches!(object.get("agentsAnswer").and_then(Value::as_str), Some("auto" | "mention")))
     {
         return false;
     }
@@ -285,9 +286,17 @@ fn normalize_saved_channel(value: &Value) -> Option<Value> {
 }
 
 /// `decodeChannel`: the stored or sent channel, repaired, or `Invalid channel response.`.
+///
+/// A chat of people where messages between people start no agent always has `agentsAnswer`: a chat that was stored
+/// before the field existed gets the default `"auto"` (the agents answer when a message is for them).
 pub fn decode_channel(value: &Value) -> Result<Value, String> {
     match normalize_saved_channel(value) {
-        Some(channel) if is_channel(&channel) => Ok(channel),
+        Some(mut channel) if is_channel(&channel) => {
+            if super::people::people_mode(&channel) && channel.get("agentsAnswer").is_none() {
+                channel["agentsAnswer"] = json!("auto");
+            }
+            Ok(channel)
+        }
         _ => Err("Invalid channel response.".into()),
     }
 }

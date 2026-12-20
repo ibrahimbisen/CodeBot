@@ -136,6 +136,7 @@ function seed(withAgent: boolean, visiting?: VisitingAgents): MockChannelSeed[] 
         revision: 1,
         createdAt: at,
         talk: "people",
+        agentsAnswer: "auto",
         people: [
           { memberId: "member-self", since: "start" },
           { memberId: "member-alice", since: "start" },

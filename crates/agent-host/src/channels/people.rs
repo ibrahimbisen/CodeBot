@@ -431,6 +431,7 @@ pub async fn end_agent_memory(host: &Arc<AgentHost>, channel: &Value, next: &[Va
     for (agent_id, thread_id) in &contexts {
         crate::lifecycle::removal::forget_execution_thread(host, thread_id).await?;
         channels.clear_context_thread(agent_id, thread_id)?;
+        host.conversation().with(host, |runtime| runtime.reuse_execution_thread(thread_id)).map_err(AgentError::new)?;
     }
     let summary = channels.summary(id)?;
     let next = super::store::ChannelSummaryText { version: summary.version + 1, through_sequence: floor, text: String::new() };
