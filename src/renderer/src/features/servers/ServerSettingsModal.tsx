@@ -135,7 +135,7 @@ export interface ServerSettingsModalProps {
   ownerTransfer?: OwnerTransferCalls | undefined;
   onDownloadDesktopApp?: (() => void) | undefined;
   onUpdateMember: (input: UpdateTeamMemberInput) => Promise<void>;
-  onRemoveMember: (memberId: string) => Promise<void>;
+  onRemoveMember: (memberId: string, options?: { keepChats: boolean }) => Promise<void>;
   onRevokeInvite: (inviteId: string) => Promise<void>;
   onLeaveServer?: () => Promise<void>;
   onRemoveServer?: (() => Promise<void>) | undefined;

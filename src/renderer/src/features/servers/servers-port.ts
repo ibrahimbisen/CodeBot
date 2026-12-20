@@ -92,7 +92,8 @@ export function serverAdminPort(server: Pick<ServerSummary, "id" | "kind">): Ser
     listInvites: () => window.codebot.servers.listInvites(serverId),
     createInvite: (input) => window.codebot.servers.createInvite(input, serverId),
     updateMember: (input) => window.codebot.servers.updateMember(input, serverId),
-    removeMember: (memberId) => window.codebot.servers.removeMember(memberId, serverId),
+    removeMember: (input) =>
+      window.codebot.servers.removeMember(typeof input === "string" ? input : input.memberId, serverId),
     revokeInvite: (inviteId) => window.codebot.servers.revokeInvite(inviteId, serverId),
   };
 }

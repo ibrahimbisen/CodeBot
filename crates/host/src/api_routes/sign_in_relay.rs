@@ -635,6 +635,7 @@ pub async fn route_sign_in_relay(
             };
             if let Some(access) = &access {
                 require_remote_mcp(body.get("config").unwrap_or(&Value::Null))?;
+                access.require_public(body.get("config").unwrap_or(&Value::Null)).await?;
                 let servers = app.call(MCP_LIST_CHANNEL, Value::Null).await.map_err(ServiceFailure::into_http)?;
                 access.require_own_address(servers.as_array().map_or(&[][..], Vec::as_slice), &url)?;
             }

@@ -399,8 +399,9 @@ pub async fn route_agents(
         ("GET", "/v1/agents/usage") => {
             let mut usage = call("agent:get-usage", Value::Null).await?;
             // `limits.filter((limit) => limit.accountId === undefined)`: the account limits stay on this computer.
+            let admin = codebot_team::auth::can_administer_server(Some(request.member.role));
             if let Some(limits) = usage.get_mut("limits").and_then(Value::as_array_mut) {
-                limits.retain(|limit| limit.get("accountId").is_none());
+                limits.retain(|limit| admin && limit.get("accountId").is_none());
             }
             return Ok(Some(RouteAnswer::Json(200, usage)));
         }

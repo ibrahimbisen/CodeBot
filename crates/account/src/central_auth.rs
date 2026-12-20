@@ -1715,6 +1715,7 @@ pub fn api_error_from_response(response: &Response) -> ApiError {
     let fields = error.and_then(|error| Some((error.get("code")?.as_str()?, error.get("message")?.as_str()?)));
     let mut api = match fields {
         Some((code, message)) => {
+            let message = if code == "remote_permission_denied" { texts::REMOTE_ACCESS_DENIED } else { message };
             let mut api = ApiError::new(response.status, code, message);
             api.reference = error.and_then(|error| error.get("reference")).and_then(Value::as_str).filter(|r| js::safe_reference(r)).map(str::to_owned);
             api

@@ -658,3 +658,14 @@ async fn team_auth_tickets_are_redeemed_without_the_session() {
     assert_eq!(auth.get_state()["status"], "signed_in", "a 401 of a ticket does not end the session");
     auth.dispose().await;
 }
+
+#[test]
+fn a_person_without_access_to_a_server_reads_what_to_do() {
+    let refusal = json!({ "error": { "code": "remote_permission_denied", "message": "The account cannot perform this remote operation." } });
+    let error = codebot_account::central_auth::api_error_from_response(&reply(403, refusal).unwrap());
+    assert_eq!((error.code.as_str(), error.message.as_str()), ("remote_permission_denied", texts::REMOTE_ACCESS_DENIED));
+    assert!(error.message.contains("ask the owner for a new invitation"));
+    let other = json!({ "error": { "code": "invite_invalid", "message": "The invitation is invalid or expired." } });
+    let error = codebot_account::central_auth::api_error_from_response(&reply(404, other).unwrap());
+    assert_eq!(error.message, "The invitation is invalid or expired.");
+}

@@ -2,10 +2,11 @@ import type { SentChatInvitation } from "@codebot/contracts/chat-invitations";
 import { Button, CopyButton, IconButton, X } from "@codebot/ui";
 import { GroupPersonRow } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
-import { createSignal, For, onSettled, Show } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type { InviteRow } from "../people/invitable-people";
 import { createShareLink, ShareLinkChoices, ShareLinkToggle } from "../people/ShareLinkButtons";
 import { type ServerAppInvites, serverInviteStateView } from "./server-app-invites";
+import { shownAppInvitations } from "./server-members-view";
 
 function rowOf(entry: SentChatInvitation): InviteRow {
   return {
@@ -24,6 +25,7 @@ function rowOf(entry: SentChatInvitation): InviteRow {
 /** The invitations of this server to a person's app, with the state of each, for the owner and the admins. */
 export function ServerAppInviteList(props: {
   store: ServerAppInvites;
+  memberEmails: ReadonlySet<string>;
   serverName: string;
   role: "member" | "admin";
   onCopyError: () => void;
@@ -35,13 +37,14 @@ export function ServerAppInviteList(props: {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   });
+  const shown = createMemo(() => shownAppInvitations(props.store.list(), props.memberEmails));
   async function run(inviteId: string, work: () => Promise<unknown>): Promise<void> {
     setPending(inviteId);
     await work();
     setPending(null);
   }
   return (
-    <Show when={props.store.list().length > 0 || props.store.error()}>
+    <Show when={shown().length > 0 || props.store.error()}>
       <section class="channel-picker group-invites" aria-label={t("chat-invitations.server.sentTitle")}>
         <h3 class="group-section-title">{t("chat-invitations.server.sentTitle")}</h3>
         <Show when={props.store.error()}>
@@ -52,7 +55,7 @@ export function ServerAppInviteList(props: {
           )}
         </Show>
         <div class="group-people-list">
-          <For each={props.store.list()} keyed={(entry) => entry.inviteId}>
+          <For each={shown()} keyed={(entry) => entry.inviteId}>
             {(entry) => {
               const view = () => serverInviteStateView(entry(), now(), t, format);
               const name = () => entry().name ?? entry().email;
