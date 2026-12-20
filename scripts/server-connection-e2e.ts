@@ -6,12 +6,13 @@
 //
 // Environment: CODEBOT_E2E_SHELL_BIN (the app), CODEBOT_REMOTE_API_DIR (the Signal code), SC_NO_CLIENT=1 (no second app),
 // CODEBOT_TEAM_CLIENT_SOURCE (the `packages/team-client/src` of another release, for the page of the peers).
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { api, Checks } from "./account-e2e-support";
 import { say, sleep } from "./chat-e2e-support";
-import { readRoutes, scanRoutes } from "./server-connection-e2e/routes";
+import { REPO, readRoutes, scanRoutes } from "./server-connection-e2e/routes";
 import { getRoutesFor, type RoleName, sweep } from "./server-connection-e2e/sweep";
 import { type Person, until, World, waitForTurn } from "./server-connection-e2e/world";
 
@@ -20,10 +21,19 @@ const long = process.argv.includes("--long");
 const noClient = process.env.SC_NO_CLIENT === "1";
 const soakMinutes = Number(process.env.SOAK_MINUTES ?? "30");
 const checks = new Checks();
-const OUT = long ? "server-connection-long" : "server-connection";
-const world = new World();
+/** `--old-client=<tag>`: the page of the peers uses the team client of an older release, against this host. */
+const oldTag = process.argv.find((arg) => arg.startsWith("--old-client="))?.slice("--old-client=".length);
+const OUT = `${long ? "server-connection-long" : "server-connection"}${oldTag ? `-old-${oldTag}` : ""}`;
+const world = new World({ teamClientSource: oldTag ? oldClientSource(oldTag) : undefined });
 /** Bugs that the test found and that wait for a fix: shown, not counted as a failure. */
 const knownBugs: string[] = [];
+
+function oldClientSource(tag: string): string {
+  const folder = join(REPO, ".codebot-build", "old-client", tag);
+  mkdirSync(folder, { recursive: true });
+  execFileSync("sh", ["-c", `git archive ${tag} packages/team-client/src | tar -x -C "${folder}"`], { cwd: REPO });
+  return join(folder, "packages", "team-client", "src");
+}
 
 const lost = (states: string[]) => states.filter((state) => !state.startsWith("online"));
 
@@ -33,11 +43,10 @@ async function stays(name: string, who: string, act: () => Promise<string>): Pro
   const detail = await act();
   const after = await world.ask(who, "GET", "/v1/channels");
   const drops = lost((await world.states(who)).slice(before));
-  checks.add(
-    name,
-    drops.length === 0 && after.status === 200,
-    `${detail}; ${drops.join(", ") || "no drop"}; ${after.status}`,
-  );
+  const detailText = `${detail}; ${drops.join(", ") || "no drop"}; ${after.status}`;
+  // An older client (`--old-client`) ended its connection on such a case before 0.81.5: shown, not counted.
+  if (oldTag && drops.length > 0) knownBugs.push(`old client ${oldTag}: ${name}: ${detailText}`);
+  else checks.add(name, drops.length === 0 && after.status === 200, detailText);
 }
 
 async function setup(): Promise<{ guest: Person }> {

@@ -306,7 +306,7 @@ export class World {
       name: "other-team-client",
       setup(builder) {
         if (!teamClient) return;
-        builder.onResolve({ filter: /^@codebot\/team-client\/remote-peer$/u }, () => ({
+        builder.onResolve({ filter: /^@codebot\/team-client\/remote-peer$/ }, () => ({
           path: resolve(teamClient, "remote-peer.ts"),
         }));
       },

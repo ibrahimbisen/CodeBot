@@ -237,6 +237,45 @@ restored 123 MB in 4.4s and left `bun install` at 29.9s against 29.0s with no ca
 two times at most, only when the download fails with HTTP 429 or 5xx or a lost connection, because
 `@electron/get` has no retry. Each attempt checks the archive against the package checksums.
 
+## Server connection test
+
+The connection between one CodeBot app and a CodeBot server has its own test, `scripts/server-connection-e2e.ts`. It
+starts hidden test copies only: a local account service, a local Signal (`CODEBOT_REMOTE_API_DIR`, the `remote/api`
+folder of the servers repository), a hidden host app with an empty profile (the Mac Mini), a hidden client app (the
+MacBook) and a browser page with Team API peers, one for each person and role. It uses the real WebRTC path. It does not
+touch the installed app, a real account or the home server. At most 2 hidden copies of the app may run on this Mac over
+all agents: the test waits for its turn (`waitForTurn`).
+
+Commands (the app binary is `CODEBOT_E2E_SHELL_BIN`, else the debug build of the shell in `CARGO_TARGET_DIR`):
+
+- Fast part, 4 to 6 minutes: `bun run test:server-connection`. The unit test `scripts/server-connection-routes.test.ts`
+  (`bun run test:desktop -- scripts/server-connection-routes.test.ts`) belongs to it.
+- Same part, 20 times in a row, stops at the first failure: `bun run test:server-connection:20` (or
+  `bun scripts/server-connection-repeat.ts 5`).
+- Long part: `bun run test:server-connection:long`. It adds sleeps of 20 s and 2 min, host sleeps of 20 s and 2 min and a
+  soak of `SOAK_MINUTES` (default 30) with idle time and traffic.
+- `SC_NO_CLIENT=1` starts no client app (1 hidden copy, not 2). `--old-client=<tag>` runs the page of the peers with
+  the team client of an older release (`git archive` of `packages/team-client/src`).
+
+What it covers:
+
+- Every read route. `scripts/server-connection-e2e/routes.known.json` tags each `"/v1/..."` string of the Rust crates
+  as `read`, `write` or `skip`. `scripts/server-connection-routes.test.ts` fails when a route has no tag, so a new route
+  needs a tag. After a new route, run `bun scripts/server-connection-e2e/routes-update.ts`, then check the tag. The test
+  sends each `read` route as owner, admin, member and chat guest. An answer must be readable, a refusal must be a clean
+  4xx, and the connection must stay online. A chat guest reads only its own routes, and a member reads no secret admin
+  route. `routes.unserved.json` lists the routes that the host code names and the Mac host answers as unknown; a new
+  one fails (`SC_WRITE_UNSERVED=1` writes the list again).
+- Answers and events: an answer that cannot be read, an unknown event, an event that cannot be read, an empty answer, an
+  answer without a body, a large answer, 60 requests at once, a slow answer, a request that a disconnect cancels.
+- The Mac client: the Server settings reads (`servers.refreshIdentity`, `getPresenceFor`, `listMembers`,
+  `listInvites`) and every `get`/`list`/`read` function of the settings groups on a joined host.
+- The network changes, Signal and the account service are away, the client sleeps, the host sleeps and wakes, the host
+  restarts, two clients, the same account on two computers, the same client twice, a member that the owner removes.
+
+Not covered: a real loss of the network (it needs root), a host of an older release (it needs an old app build), a
+client restart of the Mac app in the soak, and the update of the host.
+
 ## Focused tests
 
 `bun run test:changed` is `vitest run --changed origin/main --maxWorkers=1`. First it runs
