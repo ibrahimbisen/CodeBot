@@ -471,6 +471,7 @@ export class RemoteVideoTrackSender {
     const patience = 3 * least + OVERDUE_MS;
     if (!oldest || now - oldest.at < patience || now - this.cutAt < patience) return;
     if (this.cutAt > 0 && this.heardAt <= this.cutAt) return;
+    if (this.waiting.length === 0 && this.inFlight < SLOW_START_BYTES) return;
     this.ceiling = { kbps: this.kbps, at: now };
     this.kbps = Math.max(SMALLEST_KBPS, this.kbps * OVERDUE_CUT);
     this.congestedAt = now;
