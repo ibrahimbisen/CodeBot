@@ -302,14 +302,65 @@ function sendInit() {
 const SLOW_TURN_MS = 6_000;
 const LONG_TURN_MS = 600_000;
 
+const ASSIGNMENT_AGAIN = "Current assignment, again:";
+
+const ASSIGNMENT = "Current assignment:\n";
+const AFTER_ASSIGNMENT = "\n\nRecent shared messages:\n";
+
+function requestText(text) {
+  const again = text.lastIndexOf(ASSIGNMENT_AGAIN);
+  if (again >= 0) return text.slice(again);
+  const start = text.indexOf(ASSIGNMENT);
+  if (start < 0) return text;
+  const end = text.indexOf(AFTER_ASSIGNMENT, start);
+  return end < 0 ? text : text.slice(start, end);
+}
+
+let waitingTurn = null;
+
 function turn(message) {
-  const long = promptText(message).includes("[claude long]");
-  if (long || promptText(message).includes("[claude slow]")) {
+  const asked = requestText(promptText(message));
+  const long = asked.includes("[claude long]");
+  if (long || asked.includes("[claude slow]")) {
     sendInit();
-    setTimeout(() => answerTurn(message), long ? LONG_TURN_MS : SLOW_TURN_MS);
+    const started = Date.now();
+    const timer = setTimeout(
+      () => {
+        waitingTurn = null;
+        answerTurn(message);
+      },
+      long ? LONG_TURN_MS : SLOW_TURN_MS,
+    );
+    waitingTurn = { timer, started };
     return;
   }
   answerTurn(message);
+}
+
+function interruptTurn() {
+  if (!waitingTurn) return;
+  clearTimeout(waitingTurn.timer);
+  const started = waitingTurn.started;
+  waitingTurn = null;
+  turns += 1;
+  write(
+    frame({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      duration_ms: Date.now() - started,
+      duration_api_ms: 1,
+      num_turns: 1,
+      stop_reason: null,
+      total_cost_usd: 0,
+      usage: usage(),
+      modelUsage: {},
+      permission_denials: [],
+      terminal_reason: "aborted_streaming",
+    }),
+  );
+  write(frame({ type: "system", subtype: "session_state_changed", state: "idle", sdk_host_only: true }));
+  log({ turnInterrupted: turns, session: sessionId });
 }
 
 function answerTurn(message) {
@@ -334,9 +385,11 @@ function answerTurn(message) {
   sendInit();
   if (jsonSchema !== null) return structuredTurn(started);
   if (text.startsWith("CodeBot finish check")) return finishCheckTurn(started);
-  const withTool = text.includes("[claude tool]");
+  if (text.includes(DOORKEEPER)) return doorkeeperTurn(started, text);
+  const asked = requestText(text);
+  const withTool = asked.includes("[claude tool]");
   if (withTool) toolStep(`toolu_e2e_${turns}`);
-  const inBackground = text.includes("[claude background]");
+  const inBackground = asked.includes("[claude background]");
   if (inBackground) backgroundStep(turns);
   const words = text
     .replace(/\[[^\]]*\]/gu, "")
@@ -345,7 +398,7 @@ function answerTurn(message) {
     .filter(Boolean)
     .slice(-4)
     .join(" ");
-  const silent = text.includes("[claude silent]");
+  const silent = asked.includes("[claude silent]");
   const reply = silent
     ? ""
     : `E2E claude reply: ${withTool ? "tool done, " : ""}${words} [done s=${sessionId.slice(0, 8)} n=${turns}]`;
@@ -369,6 +422,22 @@ function answerTurn(message) {
   );
   write(frame({ type: "system", subtype: "session_state_changed", state: "idle", sdk_host_only: true }));
   log({ turnEnded: turns, session: sessionId, withTool });
+}
+
+const DOORKEEPER = "You are the doorkeeper of a group chat";
+const DOORKEEPER_ALL = "e2e-all-agents";
+
+function doorkeeperTurn(started, text) {
+  const line = (name) => text.split("\n").findLast((entry) => entry.startsWith(`${name} `)) ?? "";
+  let agents = [];
+  if (line("NEW").includes(DOORKEEPER_ALL)) {
+    try {
+      agents = JSON.parse(line("AGENTS").slice("AGENTS ".length)).map((agent) => agent.key);
+    } catch {
+      agents = [];
+    }
+  }
+  answerJson(started, { agents }, false);
 }
 
 function finishCheckTurn(started) {
@@ -455,6 +524,7 @@ process.stdin.on("data", (chunk) => {
         type: "control_response",
         response: { subtype: "success", request_id: message.request_id, response: controlAnswer(message.request) },
       });
+      if (subtype === "interrupt") interruptTurn();
     } else if (message.type === "user") turn(message);
   }
 });

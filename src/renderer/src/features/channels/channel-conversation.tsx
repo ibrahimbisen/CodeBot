@@ -3,6 +3,7 @@ import {
   type AgentApproval,
   type AgentEvent,
   type BrowserTakeoverRequest,
+  CHANNEL_MESSAGE_TEXT_LIMIT,
   channelBrowserAgent,
 } from "@codebot/contracts/ipc";
 import { isVisitingAgentId } from "@codebot/contracts/visiting-agents";
@@ -40,6 +41,7 @@ import {
   sentChannelMessageId,
   waitingChannelPrompt,
 } from "./channel-conversation-rows";
+import { searchChannelMessages } from "./channel-search";
 import { useChannels } from "./channels-context";
 import { guestAgentProfile } from "./GuestChatParts";
 import { mentionedMemberIds } from "./group-chat";
@@ -195,7 +197,9 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     _target?: unknown,
     clientMessageId?: string,
   ): Promise<SendMessageResult> {
-    if (!env.connectionReady() || readOnly()) return { error: t("channel.error.action") };
+    if (readOnly()) return { error: t("channel.error.archived") };
+    if (!env.connectionReady()) return { error: t("channel.error.notConnected") };
+    if (body.length > CHANNEL_MESSAGE_TEXT_LIMIT) return { error: t("channel.error.tooLong") };
     const sequenceBefore = page()?.throughSequence ?? 0;
     const mention = leadingAddress(body).mentions[0];
     try {
@@ -232,10 +236,14 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     return done && !failed;
   }
 
+  const ownRuns = createMemo(() =>
+    (page()?.agentStates ?? []).filter((state) => state.stop === true).map((state) => state.taskId),
+  );
+  const stoppableRuns = () => [...new Set([...activeRuns(), ...ownRuns()])];
   let rowStopping = false;
   async function stopWork() {
     if (!env.connectionReady()) return;
-    for (const taskId of activeRuns()) {
+    for (const taskId of stoppableRuns()) {
       const stopped = await channels.command({
         type: "stop",
         operationId: crypto.randomUUID(),
@@ -343,7 +351,16 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
           .agents.map((agent) => guestAgentProfile({ id: agent.agentId, name: agent.name })),
       ];
     },
-    activeTurnId: () => activeRuns()[0] ?? null,
+    activeTurnId: () => stoppableRuns()[0] ?? null,
+    onSearchMessages: (query: string) =>
+      searchChannelMessages(
+        (beforeSequence) =>
+          channels
+            .port()
+            .agent.readChannel(beforeSequence === undefined ? { channelId } : { channelId, beforeSequence }),
+        query,
+      ),
+    onOpenSearchMessage: (messageId: string) => channels.loadUntil(channelId, messageId),
     prompt,
     promptUiBlock: () => waiting()?.entry.message.uiBlock,
     approval,

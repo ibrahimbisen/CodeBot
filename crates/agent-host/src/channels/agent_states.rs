@@ -42,6 +42,11 @@ pub fn agent_states(host: &Arc<AgentHost>, page: &Value) -> AgentResult<Vec<Valu
     let asking = crate::attention::attention_thread_ids(host)?;
     let threads = channels.contexts(s(channel, "id"))?;
     let asks = |agent_id: &str| threads.iter().any(|(agent, thread)| agent == agent_id && asking.contains(thread));
+    let asker = |task: &Value| -> AgentResult<Value> {
+        let request = channels.message(s(channel, "id"), s(task, "requestMessageId"))?;
+        let author = request.as_ref().map_or(&Value::Null, |request| &request["author"]);
+        Ok(if author["kind"] == "member" { author["id"].clone() } else { Value::Null })
+    };
     let mut working: HashSet<&str> = HashSet::new();
     let mut states = Vec::new();
     for (index, task) in tasks.iter().enumerate() {
@@ -53,14 +58,12 @@ pub fn agent_states(host: &Arc<AgentHost>, page: &Value) -> AgentResult<Vec<Valu
                     continue;
                 }
                 let state = if asks(agent_id) { "approval" } else { "working" };
-                states.push(json!({ "taskId": task["id"], "agentId": agent_id, "name": name, "state": state }));
+                states.push(json!({ "taskId": task["id"], "agentId": agent_id, "name": name, "state": state, "requestedBy": asker(task)? }));
             }
             "paused" | "failed" => {
                 if tasks[index + 1..].iter().any(|later| later["ownerAgentId"] == task["ownerAgentId"]) {
                     continue;
                 }
-                let request = channels.message(s(channel, "id"), s(task, "requestMessageId"))?;
-                let author = request.as_ref().map_or(&Value::Null, |request| &request["author"]);
                 let reason = task["error"].as_str().filter(|error| is_fixed_source_text(error));
                 states.push(json!({
                     "taskId": task["id"],
@@ -68,7 +71,7 @@ pub fn agent_states(host: &Arc<AgentHost>, page: &Value) -> AgentResult<Vec<Valu
                     "name": name,
                     "state": "failed",
                     "reason": reason,
-                    "requestedBy": if author["kind"] == "member" { author["id"].clone() } else { Value::Null },
+                    "requestedBy": asker(task)?,
                 }));
             }
             _ => {}

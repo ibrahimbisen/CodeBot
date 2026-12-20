@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { type GuestChatSnapshot, guestChatPhase, guestViewFailure } from "./guest-chat-state";
+import {
+  type GuestChatSnapshot,
+  guestChatPhase,
+  guestHeaderNames,
+  guestViewFailure,
+  unknownGuestHostId,
+} from "./guest-chat-state";
 
 const view = {
   channelId: "c1",
@@ -84,5 +90,20 @@ describe("guestViewFailure", () => {
 
   it("keeps other failures as failed", () => {
     expect(guestViewFailure(new Error("x"), "boom")).toBe("failed");
+  });
+});
+
+describe("guestHeaderNames", () => {
+  const others = [
+    { memberId: "ada", name: "Ada Owner" },
+    { memberId: "bob", name: "Bob" },
+  ];
+
+  it("leaves the host out of the names after the host name", () => {
+    expect(guestHeaderNames(others, "ada")).toEqual(["Bob"]);
+  });
+
+  it("names nobody while the app does not know which person is the host", () => {
+    expect(guestHeaderNames(others, unknownGuestHostId("host-a"))).toEqual([]);
   });
 });

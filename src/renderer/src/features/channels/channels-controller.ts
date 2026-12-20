@@ -440,6 +440,16 @@ export function createChannelsController(env: ChannelsEnvironment) {
         });
     }
   }
+  async function loadUntil(channelId: string, messageId: string): Promise<void> {
+    for (;;) {
+      const page = state.page;
+      if (disposed || state.selectedId !== channelId || page?.channel.id !== channelId) return;
+      if (page.messages.some((entry) => entry.id === messageId) || page.olderCursor === null) return;
+      const cursor = page.olderCursor;
+      await loadOlder();
+      if (state.page?.olderCursor === cursor) return;
+    }
+  }
   createEffect(
     () => ({ scope: env.scopeKey(), supported: supported() }),
     (next, previous) => {
@@ -777,6 +787,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
     send,
     perform,
     loadOlder,
+    loadUntil,
     close: () => {
       env.writeSelection(null);
       setState((state) => {
