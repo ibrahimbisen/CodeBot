@@ -110,7 +110,7 @@ const UNSERVED_SCREENS: Array<[string, string, boolean]> = [
   ["hostAdmin", "getUpdateStatus", false],
   ["storage", "getMachineMetrics", false],
   ["routineResults", "options", false],
-  ["sharedTables", "listTables", false],
+  ["agent", "listTables", false],
   ["crm", "overview", false],
   ["crm", "settings", false],
   ["crm", "customers", true],
@@ -295,12 +295,17 @@ const serverState = async (): Promise<string> => {
   return list.find((item) => item.kind !== "local")?.state ?? "none";
 };
 
+const remoteId = async (): Promise<string> => {
+  const list = await world.client?.call<Array<{ id: string; kind: string }>>(
+    `async () => window.codebot.servers.list()`,
+  );
+  return list?.find((item) => item.kind !== "local")?.id ?? "";
+};
+
 async function readsWork(): Promise<boolean> {
   const client = world.client;
   if (!client) return true;
-  const id = (await client.call<Array<{ id: string; kind: string }>>(`async () => window.codebot.servers.list()`)).find(
-    (item) => item.kind !== "local",
-  )?.id;
+  const id = await remoteId();
   const failure = await client.call<string>(
     `async (id) => window.codebot.servers.listMembers(id).then(() => "", (error) => String(error?.message ?? error))`,
     id,
@@ -326,17 +331,25 @@ async function macClientAfterwards(): Promise<void> {
     await until("reads", readsWork, Boolean, 60_000).catch(() => false),
   );
   if (!long) return;
+  // SIGSTOP stops the main process of the host, not the WebKit processes of its WebRTC page: the direct connection
+  // stays up and only the answers stop. It is a host that hangs, not a computer that sleeps (ICE ends that one).
+  // The client learns it from a check: "Try again" reads /v1/compatibility with a limit of 30 s.
   world.host.freeze(true);
-  const seen: string[] = [];
-  const end = Date.now() + 150_000;
-  while (Date.now() < end && !seen.some((state) => state !== "online")) {
-    await sleep(5_000);
-    seen.push(await serverState());
-  }
+  await sleep(3_000);
+  const id = await remoteId();
+  const started = Date.now();
+  const retry = await again.call<string>(
+    `async (id) => Promise.race([
+      window.codebot.servers.retryConnection(id).then(() => "answered", (error) => String(error?.message ?? error)),
+      new Promise((done) => setTimeout(() => done("no answer in 50 s"), 50000)),
+    ])`,
+    id,
+  );
+  const frozen = await serverState();
   checks.add(
-    "the host does not answer: the Mac client does not say online",
-    seen.some((state) => state !== "online"),
-    seen.slice(-3),
+    "the host does not answer: Try again on the Mac client shows that it is not online",
+    frozen !== "online",
+    `${frozen} after ${Date.now() - started} ms; ${retry.slice(0, 120)}`,
   );
   world.host.freeze(false);
   await until("online again after the freeze", serverState, (state) => state === "online", 150_000);

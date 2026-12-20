@@ -121,6 +121,8 @@ pub(crate) struct Inner {
     pub(crate) this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) registered_this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) unlisted_servers: Mutex<HashSet<String>>,
+    /// The hosts that connect again after Signal ended their session (`reconnect_after_revocation`).
+    pub(crate) revoked_reconnects: Mutex<HashSet<String>>,
     this_computer_members_changed: Mutex<Option<MembersListener>>,
     selections: tokio::sync::Mutex<()>,
     mute_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -213,6 +215,7 @@ impl RemoteServerManager {
             this_computer_servers: Mutex::new(HashSet::new()),
             registered_this_computer_servers: Mutex::new(HashSet::new()),
             unlisted_servers: Mutex::new(HashSet::new()),
+            revoked_reconnects: Mutex::new(HashSet::new()),
             this_computer_members_changed: Mutex::new(None),
             selections: tokio::sync::Mutex::new(()),
             mute_timer: Mutex::new(None),

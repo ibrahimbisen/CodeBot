@@ -81,12 +81,37 @@ impl Inner {
                 }
                 if code == "session_revoked" {
                     self.hub.publish("directoryInvalidated", &json!([]));
+                    self.reconnect_after_revocation(&server_id);
                 }
             }
         }
     }
 
+    /// Signal ends the session of each person of a host when the access of one person ends there: the account service
+    /// raises the auth epoch of the host (a removed member, a new owner). A person who is still in the account list of
+    /// the host has not lost the access, so the connection starts again without an action, as the web client does.
+    /// One time for each connection that was up: a host that revokes again at once stays stopped.
+    fn reconnect_after_revocation(self: &Arc<Self>, server_id: &str) {
+        if !lock(&self.revoked_reconnects).insert(server_id.to_string()) {
+            return;
+        }
+        let (this, id) = (Arc::clone(self), server_id.to_string());
+        self.background(async move {
+            let listed = this.sync_webrtc_hosts().await.is_ok();
+            let server = lock(&this.store).find(&id).filter(|server| listed && server.is_webrtc()).cloned();
+            let Some(server) = server else {
+                lock(&this.revoked_reconnects).remove(&id);
+                return;
+            };
+            lock(&this.connections).clear_issue(&id);
+            if let Err(failure) = this.retry_webrtc(&server, false).await {
+                this.report_error(&id, &failure, Some("error"));
+            }
+        });
+    }
+
     fn on_transport_connected(self: &Arc<Self>, server_id: &str) {
+        lock(&self.revoked_reconnects).remove(server_id);
         self.transport_connected(server_id);
         self.clear_hosted_start(server_id);
         self.mark_seen_online(server_id);
@@ -817,4 +842,110 @@ impl Inner {
 pub(crate) enum Typing {
     Agent(Option<String>, bool),
     Direct(String, bool),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manager::ManagerConfig;
+    use async_trait::async_trait;
+    use codebot_app_services::{AppServices, CentralAuth, ServiceError};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    const HOST: &str = "436be359-9459-41b2-9fb2-5db276b6d239";
+
+    struct Cipher;
+    impl crate::store::TokenCipher for Cipher {
+        fn encrypt(&self, value: &str) -> Outcome<Vec<u8>> {
+            Ok(value.as_bytes().to_vec())
+        }
+        fn decrypt(&self, value: &[u8]) -> Outcome<String> {
+            Ok(String::from_utf8_lossy(value).into_owned())
+        }
+    }
+
+    #[derive(Default)]
+    struct Account {
+        lists: AtomicUsize,
+        down: AtomicBool,
+    }
+
+    #[async_trait]
+    impl CentralAuth for Account {
+        async fn list_remote_hosts(&self) -> Result<Vec<Value>, ServiceError> {
+            self.lists.fetch_add(1, Ordering::SeqCst);
+            if self.down.load(Ordering::SeqCst) {
+                return Err(ServiceError::new("fetch failed"));
+            }
+            Ok(vec![json!({ "hostId": HOST, "name": "Studio", "role": "member", "membershipId": "m-1", "hidden": false })])
+        }
+    }
+
+    async fn joined(account: &Arc<Account>) -> (RemoteServerManager, tempfile::TempDir) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("servers.json");
+        let server = json!({
+            "id": HOST, "name": "Studio", "apiUrl": format!("webrtc://{HOST}"), "fingerprint": "", "username": "max@example.com",
+            "encryptedToken": "", "remoteDesktopAvailable": false, "logoVersion": null, "role": "member", "transport": "webrtc-v2",
+        });
+        std::fs::write(&path, serde_json::to_vec(&json!({ "version": 1, "activeServerId": "local", "servers": [server] })).unwrap()).unwrap();
+        let services = AppServices::default();
+        services.install_account(account.clone());
+        let manager = RemoteServerManager::new(ManagerConfig::new(path, Arc::new(Cipher), services));
+        manager.initialize().await.unwrap();
+        (manager, folder)
+    }
+
+    fn revoke(manager: &RemoteServerManager) {
+        let event = TransportEvent::Error(HOST.into(), "session_revoked".into(), "Remote access was revoked.".into());
+        manager.0.on_transport_event(event);
+    }
+
+    async fn settle(account: &Account) {
+        for _ in 0..200 {
+            if account.lists.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+
+    /// The owner removed another member: Signal ended the session of this member too. The account still lists the
+    /// host, so the client starts the connection again and does not wait for "Try again".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_revoked_session_of_a_person_who_stays_a_member_connects_again() {
+        let account = Arc::new(Account::default());
+        let (manager, _folder) = joined(&account).await;
+        revoke(&manager);
+        assert!(manager.0.is_reconnect_suspended(HOST), "the revocation stops the automatic reconnect first");
+        settle(&account).await;
+        assert_eq!(account.lists.load(Ordering::SeqCst), 1, "the account says if the access is still there");
+        assert!(!manager.0.is_reconnect_suspended(HOST), "the connection starts again");
+        let issue = lock(&manager.0.connections).status_for(HOST).issue;
+        assert!(issue.is_none_or(|issue| issue.code != "authentication_required"), "the access did not end");
+        // A second revocation before a connection was up does not start a loop.
+        revoke(&manager);
+        settle(&account).await;
+        assert_eq!(account.lists.load(Ordering::SeqCst), 1);
+        assert!(manager.0.is_reconnect_suspended(HOST));
+    }
+
+    /// Without the word of the account, the client does not connect again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_revoked_session_stays_stopped_when_the_account_does_not_answer() {
+        let account = Arc::new(Account::default());
+        account.down.store(true, Ordering::SeqCst);
+        let (manager, _folder) = joined(&account).await;
+        revoke(&manager);
+        settle(&account).await;
+        assert!(manager.0.is_reconnect_suspended(HOST));
+        let issue = lock(&manager.0.connections).status_for(HOST).issue.expect("the issue stays");
+        assert_eq!(issue.code, "authentication_required");
+        // The next revocation asks the account again.
+        account.down.store(false, Ordering::SeqCst);
+        revoke(&manager);
+        settle(&account).await;
+        assert!(!manager.0.is_reconnect_suspended(HOST));
+    }
 }
