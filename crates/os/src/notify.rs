@@ -66,9 +66,32 @@ fn ensure_macos_application() {
     let _ = notify_rust::set_application(MACOS_FALLBACK_APPLICATION);
 }
 
+pub fn permission() -> &'static str {
+    #[cfg(target_os = "macos")]
+    if crate::notify_click::in_app_bundle(std::env::current_exe().ok().as_deref()) {
+        return crate::notify_click::macos::permission();
+    }
+    "unknown"
+}
+
+pub fn take_failure() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::notify_click::macos::take_failure()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 pub fn show(request: &NotificationRequest) -> Result<(), NotifyError> {
     if request.title.trim().is_empty() {
         return Err(NotifyError::EmptyTitle);
+    }
+    #[cfg(target_os = "macos")]
+    if crate::notify_click::in_app_bundle(std::env::current_exe().ok().as_deref()) {
+        return crate::notify_click::macos::show(&request.title, &request.body, request.silent, Box::new(|| {})).map_err(NotifyError::Failed);
     }
     let mut notification = notify_rust::Notification::new();
     notification.summary(&request.title).body(&request.body);
@@ -153,6 +176,12 @@ mod tests {
         assert!(set_windows_app_id("app.codebot.desktop"));
         assert!(!set_windows_app_id("other"));
         assert_eq!(windows_app_id(), Some("app.codebot.desktop"));
+    }
+
+    #[test]
+    fn the_permission_is_not_known_outside_an_app_bundle() {
+        assert_eq!(permission(), "unknown");
+        assert_eq!(take_failure(), None);
     }
 
     #[test]

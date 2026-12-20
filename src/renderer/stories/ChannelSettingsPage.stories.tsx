@@ -114,6 +114,7 @@ function fakeController(scenario: Scenario): ChannelsController {
     },
     visiting: {
       supported: () => scenario.visiting !== undefined,
+      tooOld: () => false,
       of: () => visiting.chat,
       load: async () => {},
       ownAgents: async () => [

@@ -196,6 +196,7 @@ export interface ChannelPage {
   agentStates?: ChannelAgentState[];
 }
 
+export const CHANNEL_MESSAGE_TEXT_LIMIT = 100_000;
 export const CHANNEL_AGENT_STATES = ["working", "approval", "failed"] as const;
 export const CHANNEL_AGENT_STATE_LIMIT = 200;
 export const CHANNEL_AGENT_STATE_REASON_LIMIT = 500;
@@ -207,6 +208,7 @@ export interface ChannelAgentState {
   state: (typeof CHANNEL_AGENT_STATES)[number];
   reason?: string | null;
   retry?: boolean;
+  stop?: boolean;
 }
 
 export type ChannelCommand =

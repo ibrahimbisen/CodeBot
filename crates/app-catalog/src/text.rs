@@ -6,7 +6,7 @@ pub const REMOTE_SERVER_NOT_FOUND: &str = "Remote server not found.";
 
 pub mod crm {
     pub const SERVER_TOO_OLD: &str =
-        "This server does not support the CRM. Update CodeBot on the computer that runs it.";
+        "The CRM does not work on a joined server yet. Open it on the computer that runs the server.";
     pub const CUSTOMER_MISSING: &str = "This customer no longer exists.";
     pub const PLAN_MISSING: &str = "This plan no longer exists.";
     pub const PAYMENT_MISSING: &str = "This payment no longer exists.";

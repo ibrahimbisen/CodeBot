@@ -52,7 +52,7 @@
   "error.connector.protonPassSetupFailed": "Could not make the vault Shared with CodeBot or its access key in Proton Pass. Connect again.",
   "error.connector.protonPassSignInTimeout": "The Proton sign-in took too long. Connect again.",
   "error.remote.serverNotFound": "Remote server not found.",
-  "error.team.connectorsUnsupported": "This server cannot manage its connections from here. Update CodeBot on the host.",
+  "error.team.connectorsUnsupported": "Connections do not work on a joined server yet. Manage them on the computer that runs the server.",
   "error.team.vaultUnsupported": "This server cannot open its Vault from here. Update CodeBot on the host.",
   "error.vault.agentsRequired": "Choose at least one agent.",
   "error.vault.apiKeyAgentTaken": "An agent that you chose has an API key with this variable name already.",

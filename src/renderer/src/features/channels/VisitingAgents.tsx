@@ -163,7 +163,14 @@ export function VisitingAgentsBlock(props: { channelId: string; matches?: (name:
     });
   }
   return (
-    <Show when={channels.visiting.supported() && (chat().agents.length > 0 || chat().mayBring || chat().canTrust)}>
+    <Show
+      when={channels.visiting.supported() && (chat().agents.length > 0 || chat().mayBring || chat().canTrust)}
+      fallback={
+        <Show when={channels.visiting.tooOld()}>
+          <p class="gs-note visiting-old">{t("visiting-agents.hostOld")}</p>
+        </Show>
+      }
+    >
       <Show when={state.error}>
         {(message) => (
           <Alert tone="danger" role="alert" class="gs-alert">

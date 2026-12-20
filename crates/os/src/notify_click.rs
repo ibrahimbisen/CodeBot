@@ -85,8 +85,9 @@ pub mod macos {
     use objc2::{AnyThread, define_class, msg_send};
     use objc2_foundation::{NSError, NSObject, NSObjectProtocol, NSString};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
-        UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+        UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions,
+        UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
+        UNUserNotificationCenterDelegate,
     };
 
     use super::{OnClick, clicks, next_id};
@@ -124,8 +125,6 @@ pub mod macos {
         }
     );
 
-    /// Sets the delegate and asks for the permission, once. The delegate is kept for the process's life (the center
-    /// holds it weakly).
     fn center() -> Retained<UNUserNotificationCenter> {
         static SET: OnceLock<()> = OnceLock::new();
         let center = UNUserNotificationCenter::currentNotificationCenter();
@@ -133,19 +132,17 @@ pub mod macos {
             let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
             center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             std::mem::forget(delegate);
-            let done = RcBlock::new(|_granted: objc2::runtime::Bool, _error: *mut NSError| {});
-            center.requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-                &done,
-            );
         });
         center
     }
 
-    /// Posts the notification; `on_click` runs when the user clicks it.
-    pub fn show(title: &str, body: &str, silent: bool, on_click: OnClick) -> Result<(), String> {
-        let center = center();
-        let id = next_id();
+    static LAST_FAILURE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    pub fn take_failure() -> Option<String> {
+        LAST_FAILURE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
+    }
+
+    fn post(id: String, title: &str, body: &str, silent: bool) {
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(title));
         content.setBody(&NSString::from_str(body));
@@ -153,15 +150,46 @@ pub mod macos {
             content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
-        clicks().add(&id, on_click);
-        let failed_id = id.clone();
         let done = RcBlock::new(move |error: *mut NSError| {
-            if !error.is_null() {
-                clicks().forget(&failed_id);
+            if let Some(error) = unsafe { error.as_ref() } {
+                clicks().forget(&id);
+                *LAST_FAILURE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error.localizedDescription().to_string());
             }
         });
-        center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
+        center().addNotificationRequest_withCompletionHandler(&request, Some(&done));
+    }
+
+    pub fn show(title: &str, body: &str, silent: bool, on_click: OnClick) -> Result<(), String> {
+        static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let id = next_id();
+        clicks().add(&id, on_click);
+        if ASKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            post(id, title, body, silent);
+            return Ok(());
+        }
+        let (title, body) = (title.to_owned(), body.to_owned());
+        let id = std::sync::Mutex::new(Some(id));
+        let asked = RcBlock::new(move |_granted: objc2::runtime::Bool, _error: *mut NSError| {
+            if let Some(id) = id.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+                post(id, &title, &body, silent);
+            }
+        });
+        center().requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &asked);
         Ok(())
+    }
+
+    pub fn permission() -> &'static str {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let read = RcBlock::new(move |settings: std::ptr::NonNull<UNNotificationSettings>| {
+            let _ = sender.send(unsafe { settings.as_ref() }.authorizationStatus());
+        });
+        center().getNotificationSettingsWithCompletionHandler(&read);
+        match receiver.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(UNAuthorizationStatus::Denied) => "denied",
+            Ok(UNAuthorizationStatus::NotDetermined) => "not-determined",
+            Ok(_) => "granted",
+            Err(_) => "unknown",
+        }
     }
 }
 

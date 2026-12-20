@@ -220,9 +220,13 @@ export const messages = defineMessages("settings", {
   "settings.notificationMatrix.loading": "Loading agents…",
   "settings.notificationMatrix.loadFailed": "Could not load the agents of this server.",
   "settings.desktopNotifications.title": "Desktop notifications",
-  "settings.desktopNotifications.description": "Show a notification when an agent needs attention.",
+  "settings.desktopNotifications.description":
+    "Show a notification when an agent needs attention or a person writes to you.",
+  "settings.notificationsBlocked.title": "macOS blocks the notifications of CodeBot",
+  "settings.notificationsBlocked.description":
+    "Allow them in System Settings > Notifications > CodeBot. Until then no notification appears.",
   "settings.notificationPreview.title": "Show message preview",
-  "settings.notificationPreview.description": "Show the start of the agent's reply or question in notifications.",
+  "settings.notificationPreview.description": "Show the start of a reply, a question or a message in notifications.",
   "settings.testNotification.title": "Test notification",
   "settings.testNotification.description":
     "Show one now. If it does not appear, allow CodeBot notifications in your system settings.",

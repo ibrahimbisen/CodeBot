@@ -2,7 +2,15 @@ import { LOCAL_SERVER_ID } from "@codebot/contracts/ipc";
 import { onSettled } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import type { MockCodeBotOptions } from "../src/preview/mock-codebot";
-import { AGENT_ID, TABS_KEY, THREAD_OPTIONS, THREAD_QUEUE_OPTIONS, UNREAD_OPTIONS } from "./agent-threads-fixtures";
+import {
+  AGENT_ID,
+  LONG_CHAT_OPTIONS,
+  LONG_UNREAD_CHAT_OPTIONS,
+  TABS_KEY,
+  THREAD_OPTIONS,
+  THREAD_QUEUE_OPTIONS,
+  UNREAD_OPTIONS,
+} from "./agent-threads-fixtures";
 import { createAppDom, openChat, PrototypeApp } from "./prototype-support";
 import "./agent-threads-story.css";
 
@@ -68,3 +76,11 @@ export const BranchOfDeletedThread: Story = {
 };
 
 export const NoTabs: Story = { render: () => <AgentThreadsApp open={[]} active={null} /> };
+
+export const LongChatWithLongThread: Story = {
+  render: () => <AgentThreadsApp open={["long", "pricing"]} active={null} options={LONG_CHAT_OPTIONS} />,
+};
+
+export const LongUnreadChat: Story = {
+  render: () => <AgentThreadsApp open={["long", "pricing"]} active={null} options={LONG_UNREAD_CHAT_OPTIONS} />,
+};

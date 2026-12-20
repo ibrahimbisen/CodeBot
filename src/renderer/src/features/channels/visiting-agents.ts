@@ -10,6 +10,7 @@ export function createVisitingAgents(env: {
   current: () => boolean;
   scopeKey: () => string;
   ready: () => boolean;
+  tooOld?: () => boolean;
 }) {
   const [state, setState] = createStore<{ chats: Record<string, VisitingAgents> }>({ chats: {} });
   const send = () => (env.ready() ? env.api()?.visiting : undefined);
@@ -37,6 +38,7 @@ export function createVisitingAgents(env: {
 
   return {
     supported: () => send() !== undefined,
+    tooOld: () => env.api()?.visiting !== undefined && env.tooOld?.() === true,
     of: (channelId: string): VisitingAgents => state.chats[channelId] ?? NO_VISITING_AGENTS,
     ownAgents: () => env.api()?.ownAgents?.() ?? Promise.resolve([]),
     load: async (channelId: string): Promise<void> => {

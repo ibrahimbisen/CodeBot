@@ -8,6 +8,7 @@ import type {
   CentralAuthState,
   MobileConnectedDevice,
   NotificationOpenedEvent,
+  NotificationPreference,
   UpdateStatus,
   WorkflowNotificationOpenedEvent,
 } from "@codebot/contracts/ipc";
@@ -355,6 +356,21 @@ const valid: [string, (value: unknown) => unknown, unknown][] = [
   ],
   ["update preference", decodeUpdatePreference, { autoDownload: true, allowRemoteUpdates: true, autoInstall: false }],
   ["notification preference", decodeNotificationPreference, { desktopNotifications: true, messagePreview: false }],
+  [
+    "notification preference that macOS blocks",
+    decodeNotificationPreference,
+    { desktopNotifications: true, messagePreview: false, systemPermission: "denied" } satisfies NotificationPreference,
+  ],
+  [
+    "opened direct message notification",
+    decodeNotificationOpenedEvent,
+    {
+      serverId: "local",
+      agentId: "member-1",
+      threadId: null,
+      directMemberId: "member-1",
+    } satisfies NotificationOpenedEvent,
+  ],
   [
     "opened notification",
     decodeNotificationOpenedEvent,

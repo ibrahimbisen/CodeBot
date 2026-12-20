@@ -870,37 +870,43 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     const send = deps.props.onSendMessage;
     const steerQueued = agentSteers() ? deps.props.onSteerQueuedMessage : deps.props.onSendQueuedMessageNow;
     const server = deps.props.server;
+    const channel = Boolean(deps.props.channel);
     const retrySafe =
+      channel ||
       target.serverId === LOCAL_SERVER_ID ||
       (server?.id === target.serverId &&
         (server.kind !== "remote" ||
           Boolean(server.compatibility?.capabilities.includes(TEAM_MESSAGE_CLIENT_ID_CAPABILITY))));
     const voiceRecordingDraftId = voice?.recordingDraftId ?? null;
     const dictatedSent = claimDictatedSend(target);
-    deps.pendingSends.add(target, { draft, text, retrySafe, voiceRecordingDraftId, queued }, async (pending) => {
-      rememberAttachmentKinds(pending.draft.attachments);
-      deps.pendingSends.showPreviews(
-        target,
-        pending.clientMessageId,
-        await localImagePreviews(pending.draft.attachments.filter((item) => !pending.previewUrls[item.id])),
-      );
-      const result = await send(
-        pending.text,
-        pending.draft.attachments.map((item) => item.id),
-        pending.draft.replyToMessageId,
-        target,
-        pending.clientMessageId,
-        pending.voiceRecordingDraftId ?? undefined,
-      );
-      if ("error" in result) {
-        playActionSound("error");
-        voice?.onFailed();
-      } else {
-        dictatedSent?.(result.messageId);
-        if (steer && onScreen()) steerQueued?.(result.messageId);
-      }
-      return result;
-    });
+    deps.pendingSends.add(
+      target,
+      { draft, text, retrySafe, voiceRecordingDraftId, queued, channel },
+      async (pending) => {
+        rememberAttachmentKinds(pending.draft.attachments);
+        deps.pendingSends.showPreviews(
+          target,
+          pending.clientMessageId,
+          await localImagePreviews(pending.draft.attachments.filter((item) => !pending.previewUrls[item.id])),
+        );
+        const result = await send(
+          pending.text,
+          pending.draft.attachments.map((item) => item.id),
+          pending.draft.replyToMessageId,
+          target,
+          pending.clientMessageId,
+          pending.voiceRecordingDraftId ?? undefined,
+        );
+        if ("error" in result) {
+          playActionSound("error");
+          voice?.onFailed();
+        } else {
+          dictatedSent?.(result.messageId);
+          if (steer && onScreen()) steerQueued?.(result.messageId);
+        }
+        return result;
+      },
+    );
   }
 
   function retryPendingSend(clientMessageId: string): void {

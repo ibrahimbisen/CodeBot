@@ -214,7 +214,7 @@ export const messages = defineMessages("error.team", {
   "error.team.requestTooLarge": "Request body is too large.",
   "error.team.signInRelayUnsupported": "This server cannot relay sign-ins. Update CodeBot on the host.",
   "error.team.connectorsUnsupported":
-    "This server cannot manage its connections from here. Update CodeBot on the host.",
+    "Connections do not work on a joined server yet. Manage them on the computer that runs the server.",
   "error.team.vaultUnsupported": "This server cannot open its Vault from here. Update CodeBot on the host.",
   "error.team.vaultResetReadable": "The Vault on this server can be read, so it was not reset.",
   "error.team.discordAccessUnsupported": "This server cannot set Discord roles. Update CodeBot on it.",

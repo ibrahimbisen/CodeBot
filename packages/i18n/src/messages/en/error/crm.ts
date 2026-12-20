@@ -1,7 +1,8 @@
 import { defineMessages } from "../../../message";
 
 export const messages = defineMessages("error.crm", {
-  "error.crm.serverTooOld": "This server does not support the CRM. Update CodeBot on the computer that runs it.",
+  "error.crm.serverTooOld":
+    "The CRM does not work on a joined server yet. Open it on the computer that runs the server.",
   "error.crm.tooLargeToSend": "This CRM page is too large to send to this client.",
   "error.crm.customerMissing": "This customer no longer exists.",
   "error.crm.planMissing": "This plan no longer exists.",

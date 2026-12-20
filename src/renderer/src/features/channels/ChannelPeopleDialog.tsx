@@ -27,6 +27,7 @@ import { useChannels } from "./channels-context";
 import { GroupPeoplePicker, type RowState } from "./GroupPeoplePicker";
 import { peopleAfterAdd, peopleAfterRemove } from "./group-chat";
 import type { GroupChatView } from "./group-chat-view";
+import { VisitingAgentsBlock, VisitingTrustSwitch } from "./VisitingAgents";
 
 interface PeopleDialogState {
   mode: "list" | "add";
@@ -381,6 +382,9 @@ export function ChannelPeopleDialog(props: {
                                 </Show>
                               }
                             />
+                            <Show when={!self()}>
+                              <VisitingTrustSwitch channelId={props.channelId} memberId={person.memberId} />
+                            </Show>
                           </div>
                         );
                       }}
@@ -394,7 +398,11 @@ export function ChannelPeopleDialog(props: {
                   <h3 class="group-section-title">{t("channel.group.agentsInChat")}</h3>
                   <Show
                     when={agentRows().length > 0}
-                    fallback={<p class="group-chat-hint group-section-note">{t("channel.group.noAgents")}</p>}
+                    fallback={
+                      <Show when={channels.visiting.of(props.channelId).agents.length === 0}>
+                        <p class="group-chat-hint group-section-note">{t("channel.group.noAgents")}</p>
+                      </Show>
+                    }
                   >
                     <div class="group-people-list">
                       <For each={agentRows()}>
@@ -406,6 +414,7 @@ export function ChannelPeopleDialog(props: {
                       </For>
                     </div>
                   </Show>
+                  <VisitingAgentsBlock channelId={props.channelId} />
                   <Show
                     when={
                       agentRows().length > 0 &&

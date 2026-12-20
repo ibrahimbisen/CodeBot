@@ -1214,6 +1214,15 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "delete-message" => {
+                    let channel_id = payload["channelId"].as_str().unwrap_or_default().to_string();
+                    let message_id = payload["messageId"].as_str().unwrap_or_default().to_string();
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::channels::commands::delete_message(&host, &channel_id, &message_id, Some(member_id), false).await.map(|()| Value::Null)
+                        })
+                        .await
+                }
                 "extent" => {
                     let channel_id = payload["channelId"].as_str().unwrap_or_default().to_string();
                     let before = payload["before"].as_i64().unwrap_or_default();
