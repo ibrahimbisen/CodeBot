@@ -72,7 +72,7 @@ pub fn parse_command(value: &Value) -> AgentResult<Value> {
             for key in ["name", "title", "instructions", "members", "leadAgentId"] {
                 fields.insert(key.into(), draft[key].clone());
             }
-            for key in ["isolated", "browser", "icon", "people", "talk"] {
+            for key in ["isolated", "browser", "icon", "people", "talk", "agentsAnswer"] {
                 if let Some(found) = draft.get(key) {
                     fields.insert(key.into(), found.clone());
                 }
@@ -374,7 +374,9 @@ pub(crate) async fn people_changed(host: &Arc<AgentHost>, channel: &Value, added
     }
     let channel_id = s(channel, "id").to_string();
     for member_id in removed {
-        end_access(host, channel, member_id).await?;
+        if let Err(error) = end_access(host, channel, member_id).await {
+            tracing::warn!(member_id, error = %error.message, "The agent work of a removed person did not stop.");
+        }
     }
     let mut event = json!({ "type": "channel-people-changed", "channelId": channel_id });
     if !removed.is_empty() {
@@ -485,7 +487,8 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
     if command["noAgents"] == true {
         return stored_person_message(host, current, command, actor, operation_id, id, attached, &text);
     }
-    if people::people_mode(&current) && command["askAgents"] != true && command["recipientAgentId"].as_str().is_none_or(str::is_empty) {
+    let decided: Vec<String> = command["decidedAgentIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    if decided.is_empty() && people::people_mode(&current) && command["askAgents"] != true && command["recipientAgentId"].as_str().is_none_or(str::is_empty) {
         let eligible = eligible_members(host, &current);
         if recipients(host, &eligible, &text, None).is_empty() {
             return stored_person_message(host, current, command, actor, operation_id, id, attached, &text);
@@ -501,7 +504,7 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
     let open: Vec<&Value> = all_tasks.iter().filter(|task| !terminal(task)).collect();
     let eligible = eligible_members(host, &current);
     let recipient = command["recipientAgentId"].as_str();
-    let named = recipients(host, &eligible, &text, recipient);
+    let named = if decided.is_empty() { recipients(host, &eligible, &text, recipient) } else { decided.into_iter().filter(|agent| eligible.contains(agent)).collect() };
     let running_request = if open.len() == 1 && open[0]["state"] == "running" { Some(open[0]["requestMessageId"].clone()) } else { None };
     let own_request = running_request.as_ref().is_some_and(|request| messages.iter().any(|item| item["id"] == *request && item["author"]["kind"] == "member" && item["author"]["id"] == actor["id"]));
     let running: Option<String> = if own_request { open[0]["ownerAgentId"].as_str().map(str::to_string) } else { None };
@@ -630,6 +633,9 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     let asks_visiting = people::is_people_chat(channel) && !people::is_internal_actor(s(actor, "id"));
     let visiting = if asks_visiting { super::visiting::named(host, channel, s(command, "text"), command["recipientAgentId"].as_str()) } else { Vec::new() };
     let mut command = command.clone();
+    if let Some(fields) = command.as_object_mut() {
+        fields.shift_remove("decidedAgentIds");
+    }
     if command["recipientAgentId"].as_str().is_some_and(super::visiting::is_visiting) {
         command["recipientAgentId"] = Value::Null;
     }
@@ -639,12 +645,11 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     {
         command["noAgents"] = json!(true);
     }
-    let command = &command;
     if let Some(recipient) = command["recipientAgentId"].as_str() {
         require_member(host, channel, recipient)?;
     }
     let people_chat = people::is_people_chat(channel);
-    let mentions = if people_chat { people::mentioned(channel, command)? } else { Vec::new() };
+    let mentions = if people_chat { people::mentioned(channel, &command)? } else { Vec::new() };
     if people_chat && let Some(reply) = command["replyToMessageId"].as_str().filter(|reply| !reply.is_empty()) {
         let since = people::require_reader(channel, s(actor, "id"))?;
         let found = channels.message(s(channel, "id"), reply)?;
@@ -652,6 +657,9 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
             return Err(AgentError::text("error.backend.channelReferenceUnavailable"));
         }
     }
+    // Agents decide themselves (`decide.rs`): the free rules name the agents now, or the message waits for the check.
+    let checked = super::decide::first_rules(host, channel, &mut command, actor, !mentions.is_empty())?;
+    let command = &command;
     let id = channels.uuid();
     let drafts: Vec<String> = command["attachmentDraftIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
     let attached = if drafts.is_empty() {
@@ -695,6 +703,9 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
         people::publish_message_push(host, &current, actor, &id, s(command, "text"), &mentions);
         super::visiting::asked(host, &current_id, visiting, &id, s(actor, "name"));
     }
+    if checked && tasks.is_empty() {
+        super::decide::queue(host, &current_id, &id, actor, command);
+    }
     let queued_for: HashSet<String> = tasks
         .iter()
         .filter(|item| !s(item, "ownerAgentId").is_empty() && !continued.iter().any(|entry| entry["id"] == item["id"]))
@@ -725,6 +736,35 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     }
     wake(host, Some(&current_id))?;
     Ok(result)
+}
+
+/// The agents that the check of [`super::decide`] picked start on a stored message of a person: one task for each
+/// agent, with the message as its request. Nothing starts when the chat, the person, the message or the agents
+/// changed in the meantime.
+pub(super) fn start_decided(host: &Arc<AgentHost>, channel_id: &str, message_id: &str, agents: &[String], actor: &Value, closed: &[String]) -> AgentResult<()> {
+    let channels = store(host);
+    let current = channels.channel(channel_id)?;
+    if current["archived"] == true || !super::decide::auto(&current) || !people::is_person(&current, s(actor, "id")) {
+        return Ok(());
+    }
+    let Some(request) = channels.message(channel_id, message_id)? else { return Ok(()) };
+    if !request["taskId"].is_null() || !people::written_by(&request, s(actor, "id")) || super::contract::is_deleted_message(&request) {
+        return Ok(());
+    }
+    let eligible = eligible_members(host, &current);
+    let tasks: Vec<Value> = agents
+        .iter()
+        .filter(|agent| eligible.contains(agent) && !closed.contains(agent) && !super::visiting::is_visiting(agent))
+        .map(|agent| new_task(host, channel_id, message_id, s(&request["message"], "text"), Some(agent)))
+        .collect();
+    let Some(first) = tasks.first() else { return Ok(()) };
+    let asked = with(&request, |request| request["taskId"] = first["id"].clone());
+    channels.update(&current, ChannelChange { messages: vec![asked], tasks: tasks.clone(), ..ChannelChange::default() }, None)?;
+    for task in &tasks {
+        host.channels().dispatch.try_task(s(task, "id"));
+    }
+    publish(host, channel_id)?;
+    wake(host, Some(channel_id))
 }
 
 /// The `accept` or `revert` of the committed attachments (`Effect.onExit`).

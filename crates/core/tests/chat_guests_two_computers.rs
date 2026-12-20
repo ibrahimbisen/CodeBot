@@ -773,6 +773,8 @@ async fn an_attacker_with_a_guest_login_reaches_nothing_outside_the_chat() {
     w.say("trip", "t0", "before-the-guest").await;
     w.say("private", "p1", SECRET).await;
     w.say("other", "o1", SECRET).await;
+    w.stop_max("trip").await;
+    tokio::time::sleep(SETTLE).await;
     w.started.lock().unwrap().clear();
     let bob = w.join("other", BOB, "Bob", true).await;
     let (_, draft) = w.upload(&bob, "secret.png").await;
@@ -782,6 +784,7 @@ async fn an_attacker_with_a_guest_login_reaches_nothing_outside_the_chat() {
     let ann = w.join("trip", ANN, "Ann", false).await;
     let peer = Peer::open(ann.port, &ann.token, &all_capabilities()).await;
     tokio::time::sleep(SETTLE).await;
+    assert_eq!(w.page(&ann, "trip").await.0, 200, "the attacker is a guest who is in the chat");
 
     let methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
     let routes: Value = serde_json::from_str(include_str!("../../host/tests/fixtures/guest-decisions.json")).unwrap();
@@ -800,7 +803,8 @@ async fn an_attacker_with_a_guest_login_reaches_nothing_outside_the_chat() {
     }
     assert!(tried > 1_000, "{tried} closed calls");
 
-    for target in ["/v1/channels/../agents", "/v1/channels/%2e%2e/team/members", "//v1/team/members", "/v1/team/members/", "/V1/team/members", "/v1/attachments/..%2f..%2fetc%2fpasswd", "/v1/attachments/%2e%2e", "/remote-screen", "/", "/v1/events"] {
+    assert_eq!(w.call(&ann, "GET", "/v1/channels/../agents", Value::Null).await, (200, json!([])), "the open list, which is empty for every guest");
+    for target in ["/v1/channels/../team/members", "/v1/channels/%2e%2e/team/members", "//v1/team/members", "/v1/team/members/", "/V1/team/members", "/v1/attachments/..%2f..%2fetc%2fpasswd", "/v1/attachments/%2e%2e", "/remote-screen", "/", "/v1/events"] {
         let (status, body) = w.call(&ann, "GET", target, Value::Null).await;
         assert!(status >= 400, "{target}: {status} {body}");
     }

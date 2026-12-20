@@ -695,6 +695,7 @@
  "error.billing.vatUnavailable": "Payment is not available now. Try again later.",
  "error.chat.agentNoAccess": "You have no access to this agent. Ask the owner of the server to let you chat with it.",
  "error.chat.agentsBusy": "An agent works in this chat. Wait until it stops, or show the earlier messages to the new people.",
+ "error.chat.agentsDecideLimit": "The agents answered many messages here today. Until tomorrow, they answer only when you write @ and a name.",
  "error.chat.guestAgentsOwner": "Only the owner of this computer can let guests ask the agents.",
  "error.chat.guestAppUpdate": "Update CodeBot on this computer to open this chat. This version is too old for it.",
  "error.chat.guestClosed": "You can use only this chat.",

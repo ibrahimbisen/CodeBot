@@ -50,6 +50,8 @@ export const messages = defineMessages("error.chat", {
     "The computer of this chat needs a newer version of CodeBot before you can bring an agent.",
   "error.chat.mentionUnknown": "One of the mentioned people is not in this chat.",
   "error.chat.agentNoAccess": "You have no access to this agent. Ask the owner of the server to let you chat with it.",
+  "error.chat.agentsDecideLimit":
+    "The agents answered many messages here today. Until tomorrow, they answer only when you write @ and a name.",
   "error.chat.agentsBusy":
     "An agent works in this chat. Wait until it stops, or show the earlier messages to the new people.",
   "error.chat.offline": "This computer is offline. Try again when it is back.",
