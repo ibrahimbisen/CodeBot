@@ -122,12 +122,13 @@ pub(super) struct RateControl {
     calm: u32,
     strain: u32,
     ceiling: Option<u32>,
+    halved: bool,
 }
 
 impl RateControl {
     pub fn new(choice: &StreamChoice) -> Self {
         let max = choice.bitrate_kbps.unwrap_or(AUTO_MAX_KBPS);
-        Self { current: choice.bitrate_kbps.unwrap_or(AUTO_START_KBPS).min(max), max, floor: SMALLEST_KBPS.min(max), base: None, calm: 0, strain: 0, ceiling: None }
+        Self { current: choice.bitrate_kbps.unwrap_or(AUTO_START_KBPS).min(max), max, floor: SMALLEST_KBPS.min(max), base: None, calm: 0, strain: 0, ceiling: None, halved: false }
     }
 
     pub fn allow(&mut self, floor: u32) {
@@ -155,10 +156,15 @@ impl RateControl {
         let floor = self.floor;
         self.strain = if held >= HELD_SOME { self.strain + 1 } else { 0 };
         let strained = held >= HELD_MUCH || self.strain >= 2;
-        if dropped > 0 || slow || strained {
+        let drains = std::mem::take(&mut self.halved);
+        if drains && dropped == 0 {
             self.strain = 0;
             self.calm = 0;
-            self.ceiling = Some(self.current);
+        } else if dropped > 0 || slow || strained {
+            self.strain = 0;
+            self.calm = 0;
+            self.halved = held >= HELD_MOST || (held >= HELD_SOME && (dropped > 0 || slow));
+            self.ceiling = (held < HELD_MOST).then_some(self.current);
             let (times, of) = if held >= HELD_MOST {
                 (1, 2)
             } else if dropped > 0 || slow {
@@ -198,7 +204,7 @@ impl FrameOut {
 
     fn window_full(&self, fps: u32) -> bool {
         let waiting = self.acks.waiting(self.sequence);
-        waiting >= flight_window(self.acks.round_trip(), fps) || (waiting >= 2 && self.acks.oldest_is_late(HELD_SLACK))
+        waiting >= flight_window(self.acks.round_trip_with_jitter(), fps) || (waiting >= 2 && self.acks.oldest_is_late(HELD_SLACK))
     }
 
     fn send_video(&mut self, frame: &VideoFrame) -> bool {
@@ -320,9 +326,9 @@ pub(super) async fn video_loop(
                         control.request_key_frame();
                         continue;
                     }
-                    let mut room = out.acks.room_within(out.sequence, flight_window(out.acks.round_trip(), choice.fps), patience).await;
+                    let mut room = out.acks.room_within(out.sequence, flight_window(if holds { out.acks.round_trip_with_jitter() } else { out.acks.round_trip() }, choice.fps), patience).await;
                     while holds && !room && out.sender.is_open() {
-                        room = out.acks.room_within(out.sequence, flight_window(out.acks.round_trip(), choice.fps), patience).await;
+                        room = out.acks.room_within(out.sequence, flight_window(if holds { out.acks.round_trip_with_jitter() } else { out.acks.round_trip() }, choice.fps), patience).await;
                     }
                     if !room {
                         dropped += 1;
@@ -393,9 +399,21 @@ mod tests {
     struct FakeControl {
         keys: Arc<AtomicU32>,
         sink: std::sync::Mutex<Option<VideoSink>>,
+        held: Option<Arc<AtomicU32>>,
     }
 
+    const HELD_NOW: u32 = 1 << 31;
+
     impl VideoControl for FakeControl {
+        fn hold(&self, held: bool) -> bool {
+            let Some(state) = &self.held else { return false };
+            if held {
+                let _ = state.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |now| Some((now | HELD_NOW) + 1));
+            } else {
+                state.fetch_and(!HELD_NOW, Ordering::SeqCst);
+            }
+            true
+        }
         fn request_key_frame(&self) {
             self.keys.fetch_add(1, Ordering::SeqCst);
             if let Some(sink) = self.sink.lock().unwrap().as_ref() {
@@ -411,6 +429,7 @@ mod tests {
         locked: Arc<std::sync::atomic::AtomicBool>,
         /// The display gives a new frame 30 times a second, as a real one does.
         steady: bool,
+        held: Option<Arc<AtomicU32>>,
     }
 
     impl ScreenPort for FakePort {
@@ -442,17 +461,21 @@ mod tests {
             let _ = sink.send(VideoFrame { width: 1280, height: 720, key: false, description: None, data: vec![3; 10] });
             if self.steady {
                 let frames = sink.clone();
+                let held = self.held.clone();
                 tokio::spawn(async move {
                     let delta = || VideoFrame { width: 1280, height: 720, key: false, description: None, data: vec![4; 10] };
                     loop {
                         tokio::time::sleep(Duration::from_millis(33)).await;
+                        if held.as_ref().is_some_and(|state| state.load(Ordering::SeqCst) & HELD_NOW != 0) {
+                            continue;
+                        }
                         if frames.send(delta()).is_err() {
                             break;
                         }
                     }
                 });
             }
-            let control = Arc::new(FakeControl { keys: Arc::clone(&self.keys), sink: std::sync::Mutex::new(Some(sink.clone())) });
+            let control = Arc::new(FakeControl { keys: Arc::clone(&self.keys), sink: std::sync::Mutex::new(Some(sink.clone())), held: self.held.clone() });
             Box::pin(async move { Ok(VideoStream { guard: Box::new(sink), control }) })
         }
         fn clipboard_count(&self) -> BoxFuture<'_, i64> {
@@ -491,7 +514,7 @@ mod tests {
     async fn a_viewer_gets_h264_with_the_path_and_falls_back_to_jpeg() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let keys = Arc::new(AtomicU32::new(0));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)), locked: Arc::default(), steady: false }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)), locked: Arc::default(), steady: false, held: None }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -545,7 +568,7 @@ mod tests {
     async fn a_locked_screen_is_told_to_the_viewer_and_the_stream_goes_on_after_the_unlock() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let locked = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::clone(&locked), steady: false }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::clone(&locked), steady: false, held: None }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -579,7 +602,7 @@ mod tests {
     async fn a_long_path_gets_each_frame_without_a_key_frame_request() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let keys = Arc::new(AtomicU32::new(0));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::default(), locked: Arc::default(), steady: true }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::default(), locked: Arc::default(), steady: true, held: None }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -635,6 +658,99 @@ mod tests {
         assert_eq!(flight_window(Some(Duration::from_millis(60)), 60), FRAMES_IN_FLIGHT, "a short path keeps the fixed number");
         assert_eq!(flight_window(Some(Duration::from_millis(100)), 60), 6 + ROUND_TRIP_SPARE);
         assert_eq!(flight_window(Some(Duration::from_secs(30)), 60), ROUND_TRIP_FRAMES + ROUND_TRIP_SPARE);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_viewer_that_answers_late_makes_the_encoder_wait_and_gets_no_key_frame() {
+        let gateway = RemoteScreenGateway::new("darwin", None);
+        let keys = Arc::new(AtomicU32::new(0));
+        let held = Arc::new(AtomicU32::new(0));
+        gateway.set_port(Arc::new(FakePort {
+            keys: Arc::clone(&keys),
+            videos: Arc::default(),
+            locked: Arc::default(),
+            steady: true,
+            held: Some(Arc::clone(&held)),
+        }));
+        let member = MemberSummary {
+            id: "m1".into(),
+            username: "owner".into(),
+            email: None,
+            name: None,
+            avatar_url: None,
+            chat_color: None,
+            role: TeamRole::Owner,
+            created_at: "2026-01-02T03:04:05.000Z".into(),
+            disabled: false,
+        };
+        let session = gateway.create_session(&member, "team-1", Some("server".into()), "http://host").await.expect("a session");
+        let id = session["id"].as_str().expect("an id").to_string();
+        let server = listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
+        let mut request = format!("ws://127.0.0.1:{}/v1/remote-screen/sessions/{id}/stream", server.port()).into_client_request().expect("a request");
+        request.headers_mut().insert("X-CodeBot-WebRTC-Session", "team-1".parse().expect("a header"));
+        let (socket, _) = tokio_tungstenite::connect_async(request).await.expect("the stream socket");
+        let (mut write, mut read) = socket.split();
+        write.send(Message::text(json!({ "type": "hello", "video": ["h264"], "fps": 30, "width": 1920 }).to_string())).await.expect("hello");
+        let mut last = 0u32;
+        let mut frame = async |patience: Duration| loop {
+            let message = tokio::time::timeout(patience, read.next()).await.ok()?.expect("open").expect("a message");
+            let Message::Binary(bytes) = message else { continue };
+            let sequence = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+            assert_eq!(sequence, last + 1, "the frames have numbers without a gap");
+            last = sequence;
+            break Some(sequence);
+        };
+        for _ in 0..20 {
+            let sequence = frame(Duration::from_secs(5)).await.expect("a frame in time");
+            write.send(Message::text(json!({ "type": "ack", "sequence": sequence }).to_string())).await.expect("ack");
+        }
+        let settled = keys.load(Ordering::SeqCst);
+        let before = held.load(Ordering::SeqCst) & !HELD_NOW;
+        let silent = tokio::time::Instant::now();
+        let mut waiting = Vec::new();
+        while silent.elapsed() < Duration::from_millis(700) {
+            if let Some(sequence) = frame(Duration::from_millis(50)).await {
+                waiting.push(sequence);
+            }
+        }
+        assert!(waiting.len() <= FRAMES_IN_FLIGHT as usize, "the host sent {} frames to a viewer that did not answer", waiting.len());
+        assert_ne!(held.load(Ordering::SeqCst) & HELD_NOW, 0, "the encoder waits while the viewer does not answer");
+        for sequence in waiting {
+            write.send(Message::text(json!({ "type": "ack", "sequence": sequence }).to_string())).await.expect("ack");
+        }
+        for _ in 0..20 {
+            let sequence = frame(Duration::from_secs(5)).await.expect("the stream goes on after the answers");
+            write.send(Message::text(json!({ "type": "ack", "sequence": sequence }).to_string())).await.expect("ack");
+        }
+        assert!((held.load(Ordering::SeqCst) & !HELD_NOW) > before, "the host told the encoder to wait");
+        assert_eq!(keys.load(Ordering::SeqCst), settled, "the host asked for no key frame");
+    }
+
+    #[test]
+    fn the_bitrate_follows_the_time_that_the_encoder_waited() {
+        let mut rate = RateControl::new(&StreamChoice::from_hello(&json!({ "video": ["h264"] })));
+        let fast = [Duration::from_millis(10); 30];
+        assert_eq!(rate.tick_held(&fast, 0, Duration::from_millis(60)), None, "a short wait changes nothing");
+        assert_eq!(rate.tick_held(&fast, 0, Duration::from_millis(300)), Some(AUTO_START_KBPS * 17 / 20));
+        assert_eq!(rate.tick_held(&fast, 0, Duration::from_millis(700)), Some(AUTO_START_KBPS * 17 / 20 / 2));
+        assert_eq!(rate.tick_held(&fast, 0, Duration::from_millis(700)), None, "the queue gets one second to empty after a large step down");
+        assert_eq!(rate.tick_held(&fast, 0, Duration::from_millis(120)), None, "one second with some wait is not a slow link");
+        assert!(rate.tick_held(&fast, 0, Duration::from_millis(120)).is_some(), "two seconds in a row are");
+        rate.allow(HELD_SMALLEST_KBPS);
+        for _ in 0..40 {
+            rate.tick_held(&fast, 0, Duration::from_secs(1));
+        }
+        assert_eq!(rate.current(), HELD_SMALLEST_KBPS);
+        for _ in 0..4 {
+            rate.tick_held(&fast, 0, Duration::ZERO);
+        }
+        assert!(rate.current() > HELD_SMALLEST_KBPS, "the bitrate rises again on a quiet path");
+        let high = rate.current();
+        rate.tick_held(&fast, 0, Duration::from_millis(300));
+        for _ in 0..3 {
+            rate.tick_held(&fast, 0, Duration::ZERO);
+        }
+        assert!(rate.current() < high, "the bitrate rises in small steps near the last limit");
     }
 
     #[test]

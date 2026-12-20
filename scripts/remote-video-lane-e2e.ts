@@ -11,11 +11,13 @@ import {
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".codebot-build/remote-video-lane-e2e");
 const FRAME_MS = 1000 / 60;
+const RELIABLE_REPAIR_MS = 30;
 
 interface Link {
   roundTripMs: number;
   lossPercent: number;
   burst?: { everyMs: number; lengthMs: number };
+  queue?: { everyMs: number; delayMs: number };
 }
 
 interface Case {
@@ -24,7 +26,7 @@ interface Case {
   seconds: number;
   frameBytes: number;
   keyEveryFrames: number;
-  limits: { gapMs: number; brokenChains: number; overheadPercent?: number };
+  limits: { gapMs: number; brokenChains: number; overheadPercent?: number; reliableFrames?: number };
 }
 
 const CASES: Case[] = [
@@ -74,7 +76,15 @@ const CASES: Case[] = [
     seconds: 60,
     frameBytes: 12_000,
     keyEveryFrames: 30,
-    limits: { gapMs: 2_600, brokenChains: 1_000_000 },
+    limits: { gapMs: 2_600, brokenChains: 1_000_000, reliableFrames: 1_000_000 },
+  },
+  {
+    name: "full-queue-loss-3-percent",
+    link: { roundTripMs: 20, lossPercent: 3, queue: { everyMs: 4_000, delayMs: 400 } },
+    seconds: 20,
+    frameBytes: 12_000,
+    keyEveryFrames: 3_600,
+    limits: { gapMs: 1_000, brokenChains: 1_000_000, reliableFrames: 1_000_000 },
   },
 ];
 
@@ -172,18 +182,9 @@ function run(test: Case, seed: number) {
   const deliveries: { sequence: number; at: number; delay: number }[] = [];
   const failures: string[] = [];
   let brokenChains = 0;
-  const receiver = new RemoteVideoLaneReceiver({
-    now: () => now,
-    send: (packet) => {
-      up.packets += 1;
-      up.bytes += packet.byteLength;
-      if (lost()) {
-        up.lost += 1;
-        return;
-      }
-      later(test.link.roundTripMs / 2, () => sender.receive(packet));
-    },
-    deliver: (data) => {
+  let reliableFrames = 0;
+  const paint = (data: ArrayBuffer) => {
+    {
       const frame = remoteVideoLaneFrame(data);
       if (!frame) {
         failures.push("a delivered message is not a video frame");
@@ -201,8 +202,28 @@ function run(test: Case, seed: number) {
       );
       if (ack) receiver.ack(ack);
       else failures.push("the ack text does not decode");
+    }
+  };
+  const receiver = new RemoteVideoLaneReceiver({
+    now: () => now,
+    send: (packet) => {
+      up.packets += 1;
+      up.bytes += packet.byteLength;
+      if (lost()) {
+        up.lost += 1;
+        return;
+      }
+      later(test.link.roundTripMs / 2, () => sender.receive(packet));
     },
+    deliver: paint,
   });
+  const reliable = (data: ArrayBuffer) => {
+    reliableFrames += 1;
+    const burst = test.link.burst;
+    const phase = burst ? now % burst.everyMs : 0;
+    const outage = burst && phase >= burst.everyMs - burst.lengthMs ? burst.everyMs - phase : 0;
+    later(outage + test.link.roundTripMs / 2 + RELIABLE_REPAIR_MS, () => paint(data));
+  };
   const toViewer = (packet: ArrayBuffer) => {
     down.packets += 1;
     down.bytes += packet.byteLength;
@@ -210,7 +231,9 @@ function run(test: Case, seed: number) {
       down.lost += 1;
       return;
     }
-    later(test.link.roundTripMs / 2, () => receiver.receive(packet));
+    const queue = test.link.queue;
+    const waits = queue ? queue.delayMs * (1 - Math.abs(1 - ((now % queue.everyMs) * 2) / queue.everyMs)) : 0;
+    later(test.link.roundTripMs / 2 + waits, () => receiver.receive(packet));
   };
   const sender = new RemoteVideoLaneSender({
     now: () => now,
@@ -232,7 +255,8 @@ function run(test: Case, seed: number) {
     const sequence = index;
     at(500 + index * FRAME_MS, () => {
       {
-        if (!sender.ready()) {
+        const ready = sender.ready();
+        if (!ready && deliveries.length === 0) {
           failures.push(`the lane was not ready for frame ${sequence}`);
           return;
         }
@@ -247,7 +271,8 @@ function run(test: Case, seed: number) {
         const data = desktopFrame(sequence, key, key ? test.frameBytes * 4 : test.frameBytes, random);
         payloadBytes += data.byteLength;
         sent.set(sequence, { data, at: now });
-        sender.sendMessage(data, key);
+        if (ready) sender.sendMessage(data, key);
+        else reliable(data);
       }
     });
   }
@@ -282,6 +307,8 @@ function run(test: Case, seed: number) {
     },
     ackedTo: acks[acks.length - 1] ?? 0,
     overheadPercent,
+    reliableFrames,
+    resendsForEachLoss: down.lost > 0 ? Math.round((sender.stats.resent / down.lost) * 100) / 100 : 0,
     down,
     up,
     sender: sender.stats,
@@ -294,6 +321,8 @@ function run(test: Case, seed: number) {
     failures.push(`${brokenChains} times a frame came after a lost frame and was not a key frame`);
   if (test.limits.overheadPercent !== undefined && overheadPercent > test.limits.overheadPercent + headerPercent + 0.5)
     failures.push(`the overhead is ${overheadPercent} %`);
+  if (reliableFrames > (test.limits.reliableFrames ?? 0))
+    failures.push(`${reliableFrames} frames went on the reliable channel`);
   if (result.ackedTo < (deliveries[deliveries.length - 1]?.sequence ?? 0) - 30)
     failures.push("the acks did not reach the sender");
   return result;

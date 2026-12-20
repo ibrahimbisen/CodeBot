@@ -37,5 +37,19 @@ Options of `rig.mjs`: `--mode direct|rtc`, `--size`, `--content model|scroll|sti
 `--viewers`, `--rtt` (ms), `--jitter` (ms), `--loss` (%), `--mbit`, `--change <second>:<mbit>`,
 `--cut <second>`, `--fps`, `--bitrate`, `--click-every` (ms), `--shot <png>`, `--out <json>`, `--expect`.
 
+In the `rtc` mode the video goes on the unordered lane of `packages/team-client/src/remote-video-lane.ts`, as
+in the app (Node 24 is necessary: the rig removes the types of that file). `--lane off` uses the reliable
+channel only, as an old viewer does. Together with `BENCH_NO_HOLD=1` it shows the behaviour before the lane.
+The report has `gapMs` (the time between two pictures: `max`, `p99`, `over100`, `over250`), `lane` (packets,
+resends, repairs, skipped frames) and the host values `holds` and `heldMs`. `--expect` knows `gap` (the largest
+gap) and `skipped` too. The test of the lane for packet loss:
+
+```sh
+node rig.mjs --mode rtc --size 2560x1440 --content model --rtt 20 --loss 1 --seconds 60 \
+  --expect "gap<=250,keyFrames<=4,skipped<=0"
+```
+
+With `--lane off` and `BENCH_NO_HOLD=1` this command fails.
+
 Without `--bench` and `--frames`, the rig uses `target/release/remote-screen-bench` and `frames/` in this
 folder. It uses the `playwright-core` of the repository with WebKit (`PLAYWRIGHT_CORE=<path>` for another one).

@@ -19,6 +19,10 @@ const WHOLE_MESSAGE = 0xffff;
 const HISTORY_MS = 2_500;
 const HISTORY_BYTES = 24 * 1024 * 1024;
 const RESEND_GAP_MS = 8;
+const LONGEST_RESEND_GAP_MS = 500;
+const STALL_MS = 700;
+const LOST_MS = 1_500;
+const OWED_ACK_MS = 300;
 const GONE_GAP_MS = 20;
 const TAIL_PROBE_MS = 50;
 const TAIL_PROBES = 6;
@@ -128,6 +132,9 @@ interface SentMessage {
   groups: number;
   sentAt: number;
   resentAt: Float64Array;
+  resends: Uint8Array;
+  streamId: string;
+  sequence: number;
   probes: number;
   probedAt: number;
 }
@@ -164,6 +171,8 @@ export class RemoteVideoLaneSender {
   private historyBytes = 0;
   private next = 1;
   private done = 1;
+  private pathMs = 0;
+  private owed: { streamId: string; sequence: number; at: number } | null = null;
   private feedAt = Number.NEGATIVE_INFINITY;
 
   constructor(port: RemoteVideoLaneSenderPort) {
@@ -171,7 +180,12 @@ export class RemoteVideoLaneSender {
   }
 
   ready(): boolean {
-    return this.port.now() - this.feedAt <= READY_MS;
+    const now = this.port.now();
+    if (now - this.feedAt > READY_MS) return false;
+    const oldest = this.history.values().next().value;
+    if (!oldest) return true;
+    const age = now - oldest.sentAt;
+    return age <= STALL_MS || age > HISTORY_MS;
   }
 
   sendMessage(data: ArrayBuffer, key: boolean): void {
@@ -180,6 +194,7 @@ export class RemoteVideoLaneSender {
     const now = this.port.now();
     const count = Math.ceil(bytes.length / CHUNK_BYTES);
     const groups = remoteVideoLaneParityGroups(count, this.stats.lossPermille);
+    const frame = remoteVideoLaneFrame(data);
     const sent: SentMessage = {
       message: this.next,
       bytes,
@@ -188,6 +203,9 @@ export class RemoteVideoLaneSender {
       groups,
       sentAt: now,
       resentAt: new Float64Array(count),
+      resends: new Uint8Array(count),
+      streamId: frame?.streamId ?? "",
+      sequence: frame?.sequence ?? 0,
       probes: 0,
       probedAt: now,
     };
@@ -209,6 +227,12 @@ export class RemoteVideoLaneSender {
     this.feedAt = now;
     const done = view.getUint32(2);
     if (done > this.done && done <= this.next) {
+      const newest = this.history.get(done - 1);
+      if (newest && newest.sequence > 0) this.owed = { streamId: newest.streamId, sequence: newest.sequence, at: now };
+      if (newest) {
+        const sample = now - newest.sentAt;
+        this.pathMs = this.pathMs === 0 ? sample : this.pathMs + (sample - this.pathMs) / 8;
+      }
       for (let message = this.done; message < done; message += 1) this.forget(message);
       this.done = done;
     }
@@ -282,8 +306,14 @@ export class RemoteVideoLaneSender {
     if (last >= sent.count) return;
     for (let at = first; at <= last; at += 1) {
       const before = sent.resentAt[at] ?? 0;
-      if (before !== 0 && now - before < RESEND_GAP_MS) continue;
+      const resends = sent.resends[at] ?? 0;
+      const gap = Math.min(
+        LONGEST_RESEND_GAP_MS,
+        resends <= 1 ? RESEND_GAP_MS : Math.max(RESEND_GAP_MS, this.pathMs / 2) * 2 ** (resends - 2),
+      );
+      if (resends !== 0 && now - before < gap) continue;
       sent.resentAt[at] = now;
+      sent.resends[at] = Math.min(255, resends + 1);
       this.stats.resent += 1;
       this.sendData(sent, at, FLAG_RESEND);
     }
@@ -337,6 +367,16 @@ export class RemoteVideoLaneSender {
   }
 
   private trim(now: number): void {
+    let lost: SentMessage | undefined;
+    for (const sent of this.history.values()) {
+      if (now - sent.sentAt < LOST_MS) break;
+      if (sent.sequence > 0) lost = sent;
+    }
+    if (lost) this.noteAck({ streamId: lost.streamId, sequence: lost.sequence });
+    if (this.owed && now - this.owed.at >= OWED_ACK_MS) {
+      this.noteAck({ streamId: this.owed.streamId, sequence: this.owed.sequence });
+      this.owed = null;
+    }
     for (const sent of this.history.values()) {
       if (sent.message === this.next - 1) break;
       if (now - sent.sentAt <= HISTORY_MS && this.historyBytes <= HISTORY_BYTES) break;
@@ -610,8 +650,11 @@ export class RemoteVideoLaneReceiver {
         this.lossExpected += entry.count;
         this.next += 1;
         this.feedDue = true;
+        const data = this.join(entry);
+        const frame = remoteVideoLaneFrame(data);
+        if (frame && (this.acks.get(frame.streamId)?.sequence ?? 0) >= frame.sequence) continue;
         this.stats.delivered += 1;
-        this.port.deliver(this.join(entry));
+        this.port.deliver(data);
         continue;
       }
       if (this.skipped.delete(this.next)) {

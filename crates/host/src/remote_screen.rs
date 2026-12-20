@@ -955,7 +955,14 @@ struct Acks {
     quickest: Mutex<Option<Duration>>,
     /// When the first answer came.
     first: std::sync::OnceLock<tokio::time::Instant>,
+    jitter: Mutex<(Option<Duration>, Duration)>,
+    recent: Mutex<std::collections::VecDeque<Duration>>,
 }
+
+const RECENT_ANSWERS: usize = 6;
+
+const JITTER_TIMES: u32 = 3;
+const JITTER_MOST: Duration = Duration::from_millis(120);
 
 const TIMED_FRAMES: usize = 240;
 /// How long after the first answer the round trip is not used. The first frames are a large key frame and the
@@ -978,6 +985,21 @@ impl Acks {
                 let mut delays = self.delays.lock().unwrap_or_else(PoisonError::into_inner);
                 if delays.len() < TIMED_FRAMES {
                     delays.push(delay);
+                }
+                {
+                    let mut jitter = self.jitter.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(last) = jitter.0 {
+                        let change = delay.abs_diff(last);
+                        jitter.1 = if change > jitter.1 { jitter.1 + (change - jitter.1) / 16 } else { jitter.1 - (jitter.1 - change) / 16 };
+                    }
+                    jitter.0 = Some(delay);
+                }
+                {
+                    let mut recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+                    if recent.len() >= RECENT_ANSWERS {
+                        recent.pop_front();
+                    }
+                    recent.push_back(delay);
                 }
                 let mut quickest = self.quickest.lock().unwrap_or_else(PoisonError::into_inner);
                 if quickest.is_none_or(|known| delay < known) {
@@ -1013,8 +1035,23 @@ impl Acks {
 
     fn oldest_is_late(&self, slack: Duration) -> bool {
         let Some(quickest) = *self.quickest.lock().unwrap_or_else(PoisonError::into_inner) else { return false };
+        let jitter = self.jitter_allowance();
+        {
+            let recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+            if recent.len() >= RECENT_ANSWERS && recent.iter().all(|delay| *delay > quickest + slack + jitter / 2) {
+                return true;
+            }
+        }
         let sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
-        sent.front().is_some_and(|(_, at)| at.elapsed() > quickest + slack)
+        sent.front().is_some_and(|(_, at)| at.elapsed() > quickest + slack + jitter)
+    }
+
+    fn jitter_allowance(&self) -> Duration {
+        (self.jitter.lock().unwrap_or_else(PoisonError::into_inner).1 * JITTER_TIMES).min(JITTER_MOST)
+    }
+
+    fn round_trip_with_jitter(&self) -> Option<Duration> {
+        self.round_trip().map(|time| time + self.jitter_allowance())
     }
 
     fn waiting(&self, sent: u32) -> u32 {
