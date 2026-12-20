@@ -40,7 +40,7 @@ export const messages = defineMessages("error.chat", {
     "The owner of this chat has not let you bring agents. Ask them to turn it on for you.",
   "error.chat.visitingName": "This agent needs a name with letters before you can bring it.",
   "error.chat.visitingNameTaken": "An agent with this name is already in the chat. Give your agent another name first.",
-  "error.chat.visitingLimit": "There are too many agents of other people in this chat. Remove one first.",
+  "error.chat.visitingLimit": "This chat has 8 agents of its people, or 3 of yours. Remove one first.",
   "error.chat.visitingTwice": "This agent is already in the chat.",
   "error.chat.visitingOwnChat": "This is your own chat. Add your agent in the chat settings.",
   "error.chat.visitingProvider": "Only agents that use Claude or Codex can visit a chat.",

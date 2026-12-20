@@ -950,9 +950,17 @@ struct Acks {
     changed: tokio::sync::Notify,
     sent: Mutex<std::collections::VecDeque<(u32, tokio::time::Instant)>>,
     delays: Mutex<Vec<Duration>>,
+    /// The shortest time from a sent frame to its answer: the round trip of the path when nothing waits. It only
+    /// goes down: a number that followed the delays up would let more frames wait when the network is full.
+    quickest: Mutex<Option<Duration>>,
+    /// When the first answer came.
+    first: std::sync::OnceLock<tokio::time::Instant>,
 }
 
 const TIMED_FRAMES: usize = 240;
+/// How long after the first answer the round trip is not used. The first frames are a large key frame and the
+/// frames that wait behind it: on a slow link their answers come late, and they would show a long path.
+const ROUND_TRIP_TRUST: Duration = Duration::from_secs(3);
 
 impl Acks {
     fn note(&self, sequence: u32) {
@@ -965,9 +973,15 @@ impl Acks {
             }
             if let Some((number, at)) = newest.filter(|(number, _)| *number == sequence) {
                 let _ = number;
+                let delay = at.elapsed();
+                self.first.get_or_init(tokio::time::Instant::now);
                 let mut delays = self.delays.lock().unwrap_or_else(PoisonError::into_inner);
                 if delays.len() < TIMED_FRAMES {
-                    delays.push(at.elapsed());
+                    delays.push(delay);
+                }
+                let mut quickest = self.quickest.lock().unwrap_or_else(PoisonError::into_inner);
+                if quickest.is_none_or(|known| delay < known) {
+                    *quickest = Some(delay);
                 }
             }
         }
@@ -984,6 +998,12 @@ impl Acks {
 
     fn take_delays(&self) -> Vec<Duration> {
         std::mem::take(&mut *self.delays.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The round trip of the path, when the answers of [`ROUND_TRIP_TRUST`] showed it.
+    fn round_trip(&self) -> Option<Duration> {
+        self.first.get().filter(|first| first.elapsed() >= ROUND_TRIP_TRUST)?;
+        *self.quickest.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Waits until fewer than [`MAX_FRAMES_IN_FLIGHT`] frames after `sent` wait (at most [`ACK_PATIENCE`]).

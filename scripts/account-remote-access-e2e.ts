@@ -263,6 +263,31 @@ async function main(): Promise<void> {
       removed.status === 204 && afterRemoval.status >= 400,
       { removed: removed.status, afterRemoval: afterRemoval.status },
     );
+    const again = await api(origin, `/v2/remote/hosts/${host.hostId}/invites`, {
+      token: alice.sessionToken,
+      body: { role: "member", permanent: true },
+    });
+    const back = await api(origin, "/v2/remote/invites/accept", {
+      token: removedPerson?.sessionToken ?? "",
+      body: { token: textField(again.body, "token") },
+    });
+    const later = await api(origin, `/v2/remote/hosts/${host.hostId}/members`, { token: alice.sessionToken });
+    const laterList = isDynamicRecord(later.body) && Array.isArray(later.body.members) ? later.body.members : [];
+    const entryOf = (email: string | undefined) =>
+      laterList.find((entry) => isDynamicRecord(entry) && entry.email === email);
+    const returned = entryOf(removedPerson?.email);
+    const stayed = entryOf(people.get("carol")?.email);
+    checks.add(
+      "the member list says that a removed person came back, and says nothing for a person who stayed",
+      back.status === 200 &&
+        isDynamicRecord(returned) &&
+        returned.membershipId === removedMembership &&
+        returned.status === "active" &&
+        typeof returned.rejoinedAt === "number" &&
+        isDynamicRecord(stayed) &&
+        stayed.rejoinedAt === undefined,
+      { back: back.status, returned, stayed },
+    );
   });
 
   await checks.scenario("isolation", async () => {

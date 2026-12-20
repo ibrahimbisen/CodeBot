@@ -26,6 +26,7 @@ import {
   Textarea,
 } from "@codebot/ui";
 import type { ExpressionId } from "@norbert_bodziony/bloub";
+import type { JSX } from "@solidjs/web";
 import { createSignal, For, onSettled, Show } from "solid-js";
 import {
   AVATAR_COLOR_CHOICES,
@@ -72,6 +73,7 @@ export interface FirstAgentProjectChoice {
 
 export interface FirstAgentSetupProps {
   value: FirstAgentDraft;
+  intro?: JSX.Element;
   projects?: readonly FirstAgentProjectChoice[] | undefined;
   projectId?: string | null | undefined;
   onProjectChange?: ((projectId: string | null) => void) | undefined;
@@ -439,6 +441,8 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
           <h2 id="first-agent-setup-title" class="sr-only">
             {props.mode === "additional" ? t("agent.setup.titleAdditional") : t("agent.setup.titleFirst")}
           </h2>
+
+          {props.intro}
 
           <div
             class="first-agent-live-avatar"

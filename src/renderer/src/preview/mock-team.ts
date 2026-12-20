@@ -444,7 +444,8 @@ export function createMockTeam(
       teamMembers = teamMembers.map((candidate) => (candidate.id === updated.id ? updated : candidate));
       return clone(updated);
     },
-    removeMember: async (memberId) => {
+    removeMember: async (input) => {
+      const memberId = typeof input === "string" ? input : input.memberId;
       teamMembers = teamMembers.filter((member) => member.id !== memberId);
     },
     listSessions: async () => clone(sessions),

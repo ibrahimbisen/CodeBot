@@ -971,6 +971,28 @@ async fn a_removed_guest_loses_everything_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_removal_of_a_member_ends_each_guest_chat_of_the_same_person_and_of_nobody_else() {
+    let w = world().await;
+    w.chat("trip", "Trip", json!([]), json!([{ "memberId": w.ids["brother"] }])).await;
+    w.chat("plan", "Plan", json!([]), json!([{ "memberId": w.ids["brother"] }])).await;
+    let ann = w.join("trip", ANN, "Ann", true).await;
+    let ann_plan = w.join("plan", ANN, "Ann", true).await;
+    let bob = w.join("trip", BOB, "Bob", true).await;
+    assert_eq!((w.page(&ann, "trip").await.0, w.page(&ann_plan, "plan").await.0, w.page(&bob, "trip").await.0), (200, 200, 200));
+
+    assert_eq!(guests::end_person(&w.host, &ANN.to_uppercase()).await.expect("the access ends"), 2);
+    tokio::time::sleep(SETTLE).await;
+    assert!(matches!(w.page(&ann, "trip").await.0, 401 | 404));
+    let door_closed = TcpStream::connect(("127.0.0.1", ann_plan.port)).await.is_err();
+    assert!(door_closed || matches!(w.page(&ann_plan, "plan").await.0, 401 | 404));
+    assert!(!w.people_of("trip").await.contains(&ann.id));
+    assert!(!w.people_of("plan").await.contains(&ann_plan.id));
+    assert_eq!(w.page(&bob, "trip").await.0, 200, "the other guest stays");
+    assert!(w.people_of("trip").await.contains(&bob.id));
+    assert_eq!(guests::end_person(&w.host, ANN).await.expect("nothing is left"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_link_for_one_person_is_not_a_link_for_the_server() {
     let w = world().await;
     w.chat("trip", "Trip", json!([]), json!([{ "memberId": w.ids["admin"] }])).await;

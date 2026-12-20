@@ -247,6 +247,21 @@
   background: var(--codebot-bg-control);
 }
 
+.server-settings-remove-member-chats {
+  display: grid;
+  gap: var(--codebot-space-3);
+}
+
+.server-settings-remove-member-chats:empty {
+  display: none;
+}
+
+.server-settings-remove-member-keep {
+  display: flex;
+  gap: var(--codebot-space-2);
+  align-items: center;
+}
+
 .server-settings-member-meta {
   display: block;
   min-width: 0;
@@ -512,6 +527,15 @@
   grid-area: 1 / 1;
 }
 
+.server-invites-empty-example {
+  z-index: 1;
+  align-self: end;
+  justify-self: center;
+  padding: var(--codebot-space-2) var(--codebot-space-3);
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-xs);
+}
+
 .server-invites-empty-board {
   min-height: calc(4 * 3.75rem);
   display: grid;
@@ -632,4 +656,42 @@
   align-items: center;
   gap: var(--codebot-space-2);
   padding: var(--codebot-space-2) 0 0;
+}
+
+.server-welcome {
+  display: grid;
+  gap: var(--codebot-space-2);
+  margin-bottom: var(--codebot-space-4);
+  padding: var(--codebot-space-4);
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-xl);
+  background: var(--codebot-bg-control);
+}
+
+.server-welcome-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--codebot-text-md);
+  line-height: var(--codebot-leading-md);
+  font-weight: var(--codebot-weight-semibold);
+}
+
+.server-welcome-role,
+.server-welcome-empty,
+.server-welcome-list {
+  margin: 0;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+}
+
+.server-welcome-list {
+  display: grid;
+  gap: var(--codebot-space-1);
+  padding-left: var(--codebot-space-4);
+  list-style: disc;
+}
+
+.server-welcome-empty {
+  color: var(--codebot-text-primary);
 }

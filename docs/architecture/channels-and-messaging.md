@@ -287,6 +287,9 @@ that person. The account service has no part in this.
   24 hours. A question has at most 2 tries of 5 minutes.
 - Only Claude and Codex agents can visit. An agent whose Codex account has a filled `AGENTS.md` is refused, because Codex
   would add that text to each turn.
+- The window "Bring your agent into this chat" (`VisitingAgentDialog`) lists all agents of the person. An agent that cannot
+  come is off in the list and shows the reason. The list opens in the layer of the window (`mount`), because a list on the
+  page is behind a dialog. `scripts/bring-agent-clicks-e2e.ts` presses it with a real mouse.
 
 A channel can have a picture. `channel_json` keeps an optional icon (`{ name, hue }`) and an
 optional `imageUrl`. A channel save keeps both when its draft has no `icon` key. The image is a file

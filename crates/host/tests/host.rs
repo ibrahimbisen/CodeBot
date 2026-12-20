@@ -28,6 +28,7 @@ struct Account {
     calls: Mutex<Vec<String>>,
     store: OnceLock<SharedTeamStore>,
     api_url: &'static str,
+    bob: Mutex<Option<Value>>,
 }
 
 impl Account {
@@ -72,16 +73,20 @@ impl CentralAuth for Account {
     }
     async fn list_remote_members(&self, _host_id: &str) -> Result<Vec<Value>, ServiceError> {
         self.call("list members".into());
-        Ok(vec![
-            json!({
-                "membershipId": self.owner_id(), "email": "owner@example.test", "name": "Owner", "avatarUrl": null,
-                "role": "owner", "status": "active", "createdAt": 1_700_000_000_000_i64,
-            }),
-            json!({
-                "membershipId": "m2", "email": "bob@example.test", "name": "Bob", "avatarUrl": null, "chatColor": "blue",
-                "role": "member", "status": "active", "createdAt": 1_700_000_100_000_i64,
-            }),
-        ])
+        let owner = json!({
+            "membershipId": self.owner_id(), "email": "owner@example.test", "name": "Owner", "avatarUrl": null,
+            "role": "owner", "status": "active", "createdAt": 1_700_000_000_000_i64,
+        });
+        let mut bob = json!({
+            "membershipId": "m2", "email": "bob@example.test", "name": "Bob", "avatarUrl": null, "chatColor": "blue",
+            "role": "member", "status": "active", "createdAt": 1_700_000_100_000_i64,
+        });
+        match self.bob.lock().unwrap().clone() {
+            Some(Value::Null) => return Ok(vec![owner]),
+            Some(change) => bob.as_object_mut().unwrap().extend(change.as_object().cloned().unwrap_or_default()),
+            None => {}
+        }
+        Ok(vec![owner, bob])
     }
     async fn update_remote_member(
         &self,
@@ -137,11 +142,28 @@ impl CentralAuth for Account {
 }
 
 #[derive(Default)]
-struct People(std::sync::atomic::AtomicUsize);
+struct People(std::sync::atomic::AtomicUsize, Mutex<Vec<String>>, Mutex<Vec<String>>);
+
+impl People {
+    fn take_forgotten(&self) -> Vec<String> {
+        std::mem::take(&mut *self.1.lock().unwrap())
+    }
+    fn take_ended_guests(&self) -> Vec<String> {
+        std::mem::take(&mut *self.2.lock().unwrap())
+    }
+}
 
 impl MemberStores for People {
     fn people_changed(&self) {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn forget_member_roles(&self, _host_id: &str, member_id: &str) -> codebot_host::ports::HostResult<()> {
+        self.1.lock().unwrap().push(member_id.to_string());
+        Ok(())
+    }
+    fn end_guest_access(&self, email: String) -> codebot_host::ports::BoxFuture<'_, ()> {
+        self.2.lock().unwrap().push(email);
+        Box::pin(std::future::ready(()))
     }
 }
 
@@ -421,4 +443,66 @@ async fn the_app_learns_that_a_person_was_switched_off_or_removed() {
     assert!(switched > started);
     fixture.service.remove_member("m2", None).await.expect("removed");
     assert!(count() > switched);
+}
+
+async fn fixture_with_bob() -> Fixture {
+    let fixture = fixture(true).await;
+    rpc::handle(&fixture.service, "host:configure", &json!({ "serverName": "Studio" })).await.expect("configured");
+    fixture.service.list_members().await.expect("the members");
+    assert!(fixture.people.take_forgotten().is_empty());
+    fixture
+}
+
+#[tokio::test]
+async fn a_removal_made_on_another_computer_cleans_up_at_the_next_sync() {
+    let fixture = fixture_with_bob().await;
+    *fixture.account.bob.lock().unwrap() = Some(json!({ "status": "revoked" }));
+    fixture.service.list_members().await.expect("the members");
+    assert_eq!(fixture.people.take_forgotten(), ["m2"]);
+    assert_eq!(fixture.people.take_ended_guests(), ["bob@example.test"]);
+    fixture.service.list_members().await.expect("the members");
+    assert!(fixture.people.take_ended_guests().is_empty());
+}
+
+#[tokio::test]
+async fn the_removal_of_a_member_ends_the_chat_guest_access_of_the_same_person() {
+    let fixture = fixture_with_bob().await;
+    *fixture.account.bob.lock().unwrap() = Some(json!({ "status": "revoked" }));
+    fixture.service.remove_member("m2", None).await.expect("removed");
+    assert_eq!(fixture.people.take_ended_guests(), ["bob@example.test"]);
+}
+
+#[tokio::test]
+async fn the_owner_can_keep_the_chat_guest_access_of_a_removed_member() {
+    let fixture = fixture_with_bob().await;
+    *fixture.account.bob.lock().unwrap() = Some(json!({ "status": "revoked" }));
+    rpc::handle(&fixture.service, "host:remove-member", &json!({ "memberId": "m2", "keepChats": true })).await.expect("removed");
+    assert!(fixture.people.take_ended_guests().is_empty());
+    assert!(fixture.account.calls.lock().unwrap().iter().any(|call| call == "remove member m2"));
+    fixture.service.list_members().await.expect("the members");
+    assert!(fixture.people.take_ended_guests().is_empty());
+}
+
+#[tokio::test]
+async fn a_person_who_left_the_account_list_is_cleaned_up_at_the_next_sync() {
+    let fixture = fixture_with_bob().await;
+    *fixture.account.bob.lock().unwrap() = Some(Value::Null);
+    fixture.service.list_members().await.expect("the members");
+    assert_eq!(fixture.people.take_forgotten(), ["m2"]);
+}
+
+#[tokio::test]
+async fn a_person_who_came_back_while_the_host_did_not_look_is_cleaned_up_before_the_session_starts() {
+    let fixture = fixture_with_bob().await;
+    let lists = || fixture.account.calls.lock().unwrap().iter().filter(|call| *call == "list members").count();
+    fixture.service.sync_members_after_access_change(4.0).await;
+    assert!(fixture.people.take_forgotten().is_empty());
+    let before = lists();
+    fixture.service.sync_members_after_access_change(4.0).await;
+    assert_eq!(lists(), before);
+    *fixture.account.bob.lock().unwrap() = Some(json!({ "rejoinedAt": 1_700_000_200_000_i64 }));
+    fixture.service.sync_members_after_access_change(5.0).await;
+    assert_eq!(fixture.people.take_forgotten(), ["m2"]);
+    fixture.service.sync_members_after_access_change(6.0).await;
+    assert!(fixture.people.take_forgotten().is_empty());
 }

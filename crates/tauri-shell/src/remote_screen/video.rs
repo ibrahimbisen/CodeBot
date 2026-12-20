@@ -350,8 +350,14 @@ extern "C" fn encoded(refcon: *mut c_void, _frame: *mut c_void, status: i32, _fl
     if context.stopped.load(Ordering::SeqCst) {
         return;
     }
-    if status != 0 || sample.is_null() {
+    if status != 0 {
         video.key_wanted.store(true, Ordering::SeqCst);
+        return;
+    }
+    // No frame and no error: the encoder left this picture out to keep the bitrate. No later frame refers to it, so
+    // the stream needs no key frame. A key frame is large: when each left-out picture forced one, a low bitrate made
+    // the encoder leave out more pictures, and the stream became key frames only.
+    if sample.is_null() {
         return;
     }
     let format = unsafe { CMSampleBufferGetFormatDescription(sample) };

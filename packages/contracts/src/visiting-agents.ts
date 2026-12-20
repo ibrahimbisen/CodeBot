@@ -7,6 +7,7 @@ export const VISITING_AGENT_PREFIX = "visiting:";
 export const VISITING_AGENT_STATES = ["ready", "working", "offline", "limit", "paused", "failed"] as const;
 export const VISITING_AGENT_PROVIDERS = ["claude", "codex"] as const;
 export const VISITING_AGENTS_LIMIT = 8;
+export const VISITING_AGENTS_OF_PERSON = 3;
 export const VISITING_AGENT_DAILY_LIMIT = 40;
 export const VISITING_AGENT_DAILY_LIMIT_MAX = 200;
 export const VISITING_AGENT_BRIEF_LIMIT = 2_000;

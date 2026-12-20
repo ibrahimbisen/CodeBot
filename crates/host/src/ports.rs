@@ -379,6 +379,9 @@ pub trait MemberStores: Send + Sync {
         Ok(())
     }
     fn people_changed(&self) {}
+    fn end_guest_access(&self, _email: String) -> BoxFuture<'_, ()> {
+        ready(())
+    }
     /// `serverAudit.record(hostId, actor, changes)`.
     fn record_audit(&self, _host_id: &str, _actor: Option<Value>, _changes: Vec<Value>) -> HostResult<()> {
         Ok(())
