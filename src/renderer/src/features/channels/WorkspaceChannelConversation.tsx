@@ -237,7 +237,7 @@ export function DesktopChannelConversation(props: {
       approval={guest ? undefined : view.approval()}
       usageLimitAsk={usageLimitAsk()?.ask}
       browserTakeover={guest ? undefined : view.browserTakeover()}
-      activeTurnId={guest ? null : view.activeTurnId()}
+      activeTurnId={view.activeTurnId()}
       skillsMarketplaceOpen={skillsMarketplaceOpen()}
       mcpSettingsOpen={skillsMarketplaceOpen()}
       globalOverlayOpen={
@@ -256,6 +256,8 @@ export function DesktopChannelConversation(props: {
       onSendMessage={view.onSendMessage}
       onMarkRead={view.onMarkRead}
       onLoadOlder={view.onLoadOlder}
+      onSearchMessages={view.onSearchMessages}
+      onOpenSearchMessage={view.onOpenSearchMessage}
       onTypingChange={(typingId, typing) => channels.setTyping(typingId, typing)}
       onAnswerPrompt={view.onAnswerPrompt}
       onRespondToApproval={view.onRespondToApproval}
@@ -267,9 +269,9 @@ export function DesktopChannelConversation(props: {
       onActivateBrowserTab={activateBrowserTab}
       onCloseBrowserTab={closeBrowserTab}
       onOpenRemoteDesktop={openRemoteDesktopWorkspace}
-      onStop={guest ? () => {} : view.onStop}
-      onDeleteMessage={guest ? undefined : view.deleteMessageAction()}
-      canDeleteMessage={guest ? undefined : view.canDeleteMessage}
+      onStop={view.onStop}
+      onDeleteMessage={view.deleteMessageAction()}
+      canDeleteMessage={view.canDeleteMessage}
       onOpenMcpSignIn={(() => {
         const server = activeServer();
         if (guest || !server || (server.kind === "remote" && !remoteMcpSignIn(server))) return undefined;

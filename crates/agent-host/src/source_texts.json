@@ -705,6 +705,7 @@
  "error.chat.guestNotFound": "This guest is not in the chat any more.",
  "error.chat.guestOffline": "The chat could not go online for guests, so no invitation was made. {reason}",
  "error.chat.guestSelf": "This is your own email address.",
+ "error.chat.guestStopOwn": "You can stop an agent only when it works on your own question.",
  "error.chat.guestUnavailable": "CodeBot on this computer cannot open a chat for guests now. Try again later.",
  "error.chat.inviteAccountChanged": "You use another account now. Open the invitation again.",
  "error.chat.inviteDailyLimit": "You sent many invitations today. Try again tomorrow.",

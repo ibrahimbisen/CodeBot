@@ -55,11 +55,13 @@ struct FakeCodex {
     turns: Arc<AtomicU64>,
     threads: Arc<AtomicU64>,
     prompts: Arc<Mutex<Vec<String>>>,
+    waited: Arc<AtomicBool>,
 }
 
 impl FakeCodex {
     fn run_turn(&self, thread: Value, turn: String, prompt: String) {
         let sender = self.sender.clone();
+        let waits = prompt.contains("please wait") && !self.waited.swap(true, Ordering::SeqCst);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             let note = |method: &str, params: Value| {
@@ -72,7 +74,7 @@ impl FakeCodex {
                 note("item/completed", json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": id, "text": text, "phase": kind } }));
             };
             note("turn/started", json!({ "threadId": thread, "turn": { "id": turn } }));
-            if prompt.contains("please hang") {
+            if prompt.contains("please hang") || waits {
                 return;
             }
             if prompt.contains("please break") {
@@ -115,6 +117,10 @@ impl RuntimeClient for FakeCodex {
         if method.contains("interrupt") && lock(&self.prompts).iter().any(|prompt| prompt.contains("please hang")) {
             return Err(ClientFailure::Other("Unknown thread".into()));
         }
+        if method.contains("interrupt") {
+            let ended = json!({ "threadId": params["threadId"], "turn": { "id": params["turnId"], "status": "interrupted" } });
+            let _ = self.sender.send(RuntimeEvent::Notification { method: "turn/completed".into(), params: ended });
+        }
         Ok(match method {
             "initialize" => json!({ "userAgent": "fake-codex/0" }),
             "account/read" => json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } }),
@@ -150,6 +156,7 @@ struct FakeFactory {
     turns: Arc<AtomicU64>,
     threads: Arc<AtomicU64>,
     prompts: Arc<Mutex<Vec<String>>>,
+    waited: Arc<AtomicBool>,
 }
 
 impl ClientFactory for FakeFactory {
@@ -169,6 +176,7 @@ impl ClientFactory for FakeFactory {
             turns: Arc::clone(&self.turns),
             threads: Arc::clone(&self.threads),
             prompts: Arc::clone(&self.prompts),
+            waited: Arc::clone(&self.waited),
         }))
     }
 }
@@ -525,4 +533,47 @@ async fn only_with_at_starts_no_check() {
     world.send("sam", "m2", "Bob what do you think", false, None).await;
     tokio::time::sleep(Duration::from_millis(2_500)).await;
     assert!(world.checks().is_empty() && world.page().await["tasks"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agents_answer_again_after_the_owner_stopped_one() {
+    let world = World::open().await;
+    world.only_with_mention().await;
+    let (ada, bob) = (world.agents[0].0.clone(), world.agents[1].0.clone());
+    world.send("sam", "m1", "please wait", false, Some(&ada)).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let running = loop {
+        let page = world.page().await;
+        if page["tasks"][0]["state"] == "running" && lock(&world.factory.prompts).iter().any(|prompt| prompt.contains("please wait")) {
+            break page;
+        }
+        assert!(Instant::now() < deadline, "the agent did not start: {page}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let stop = json!({ "type": "stop", "operationId": "stop-1", "channelId": "c1", "taskId": running["tasks"][0]["id"], "recipientAgentId": null });
+    apply(&world.host, stop, person("pat"), vec![]).await.unwrap();
+    let page = world.settled().await;
+    assert_eq!(page["tasks"][0]["state"], "paused", "{page}");
+
+    world.send("sam", "m2", "@Bob and you?", false, Some(&bob)).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let page = world.page().await;
+        if answers(&page).contains(&("Bob".to_string(), format!("Hello from {bob}"))) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "another agent did not answer after the stop: {page}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    world.send("sam", "m3", "@Ada a new question", false, Some(&ada)).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let page = world.page().await;
+        if answers(&page).contains(&("Ada".to_string(), format!("Hello from {ada}"))) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the stopped agent did not answer the next question: {page}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }

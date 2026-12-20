@@ -912,6 +912,87 @@ async fn a_guest_starts_an_agent_only_when_the_owner_turned_it_on() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_stops_only_the_agent_work_that_they_asked_for() {
+    let w = world().await;
+    w.chat("trip", "Trip", json!([{ "agentId": "max" }, { "agentId": "eve" }]), json!([{ "memberId": w.ids["admin"] }])).await;
+    let ann = w.join("trip", ANN, "Ann", true).await;
+    w.guests(json!({ "channelId": "trip", "action": "set-agents", "mayAskAgents": true })).await.unwrap();
+    let ask = json!({ "type": "send", "operationId": "o1", "channelId": "trip", "text": "@Eve work on it", "recipientAgentId": "eve", "replyToMessageId": null, "attachmentDraftIds": [] });
+    w.local("agent:channels:command", ask).await.expect("the owner asks Eve");
+    assert_eq!(w.send(&ann, "trip", "a1", "@Max go", json!({ "recipientAgentId": "max" })).await.0, 200);
+    tokio::time::sleep(SETTLE).await;
+
+    let page = w.page(&ann, "trip").await.1;
+    let state = |page: &Value, agent: &str| page["agentStates"].as_array().into_iter().flatten().find(|state| state["agentId"] == agent).cloned().unwrap_or(Value::Null);
+    let (own, other) = (state(&page, "max"), state(&page, "eve"));
+    assert_eq!((own["state"].clone(), own["stop"].clone()), (json!("working"), json!(true)), "the guest may stop the own question: {page}");
+    assert_eq!((other["state"].clone(), other.get("stop")), (json!("working"), None), "not the question of the owner: {page}");
+    assert!(!page.to_string().contains("requestedBy"), "{page}");
+
+    let stop = |task: &Value, operation: &str| json!({ "type": "stop", "operationId": operation, "channelId": "trip", "taskId": task, "recipientAgentId": null });
+    let (status, body) = w.call(&ann, "POST", "/v1/channels/commands", stop(&other["taskId"], "s1")).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(w.call(&ann, "POST", "/v1/channels/commands", stop(&json!("no-such-task"), "s2")).await.0, 403);
+    for kind in ["cancel", "reassign", "archive"] {
+        let command = json!({ "type": kind, "operationId": format!("x-{kind}"), "channelId": "trip", "taskId": own["taskId"], "recipientAgentId": null });
+        assert_eq!(w.call(&ann, "POST", "/v1/channels/commands", command).await.0, 403, "{kind}");
+    }
+    let tasks = |page: &Value| -> Vec<(String, String)> {
+        page["tasks"].as_array().into_iter().flatten().map(|task| (task["ownerAgentId"].as_str().unwrap_or_default().to_string(), task["state"].as_str().unwrap_or_default().to_string())).collect()
+    };
+    let before = tasks(&w.local("agent:channels:read", json!({ "channelId": "trip" })).await.unwrap());
+    assert!(before.iter().all(|(_, state)| state != "paused"), "nothing stopped yet: {before:?}");
+
+    let (status, body) = w.call(&ann, "POST", "/v1/channels/commands", stop(&own["taskId"], "s3")).await;
+    assert_eq!(status, 200, "{body}");
+    let after = tasks(&w.local("agent:channels:read", json!({ "channelId": "trip" })).await.unwrap());
+    assert!(after.contains(&("max".to_string(), "paused".to_string())), "the own question stopped: {after:?}");
+    assert!(after.iter().any(|(agent, state)| agent == "eve" && state != "paused"), "the question of the owner goes on: {after:?}");
+    let page = w.page(&ann, "trip").await.1;
+    assert_eq!(state(&page, "max").get("stop"), None, "a stopped question has no Stop: {page}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_deletes_only_an_own_message_that_they_can_see() {
+    let w = world().await;
+    w.chat("trip", "Trip", json!([]), json!([{ "memberId": w.ids["brother"] }])).await;
+    w.chat("private", "Money", json!([{ "agentId": "eve" }]), Value::Null).await;
+    w.say("trip", "t1", "before the guest").await;
+    w.say("private", "p1", SECRET).await;
+    let ann = w.join("trip", ANN, "Ann", false).await;
+    w.say("trip", "t2", "welcome").await;
+    assert_eq!(w.send(&ann, "trip", "g1", "hello", json!({})).await.0, 200);
+    assert_eq!(w.send(&ann, "trip", "g2", "bye", json!({})).await.0, 200);
+
+    let id_of = |page: &Value, text: &str| -> Value {
+        page["messages"].as_array().into_iter().flatten().find(|entry| entry["message"]["text"] == text).map(|entry| entry["id"].clone()).unwrap_or(Value::Null)
+    };
+    let all = w.local("agent:channels:read", json!({ "channelId": "trip" })).await.unwrap();
+    let other = w.local("agent:channels:read", json!({ "channelId": "private" })).await.unwrap();
+    let delete = |channel: &str, id: &Value| json!({ "channelId": channel, "messageId": id });
+    let path = "/v1/channels/messages/delete";
+
+    let (status, body) = w.call(&ann, "POST", path, delete("trip", &id_of(&all, "welcome"))).await;
+    assert_eq!(status, 403, "a message of another person: {body}");
+    assert_eq!(w.call(&ann, "POST", path, delete("trip", &id_of(&all, "before the guest"))).await.0, 404, "a message from before the guest");
+    assert_eq!(w.call(&ann, "POST", path, delete("trip", &id_of(&other, SECRET))).await.0, 404, "a message of another chat");
+    assert_eq!(w.call(&ann, "POST", path, delete("private", &id_of(&other, SECRET))).await.0, 404, "another chat");
+    assert_eq!(texts(&w.local("agent:channels:read", json!({ "channelId": "trip" })).await.unwrap()), vec!["before the guest", "welcome", "hello", "bye"]);
+    assert_eq!(texts(&other), vec![SECRET]);
+
+    let (status, body) = w.call(&ann, "POST", path, delete("trip", &id_of(&all, "hello"))).await;
+    assert!(matches!(status, 200 | 204), "an own message: {status} {body}");
+    assert_eq!(texts(&w.page(&ann, "trip").await.1), vec!["welcome", "bye"]);
+    assert_eq!(texts(&w.local("agent:channels:read", json!({ "channelId": "trip" })).await.unwrap()), vec!["before the guest", "welcome", "bye"]);
+    assert_eq!(w.member("brother", "POST", "/v1/channels/read", json!({ "channelId": "trip" })).await.1["messages"].as_array().unwrap().len(), 3, "gone for each person");
+
+    let through = w.page(&ann, "trip").await.1["throughSequence"].clone();
+    let (status, older) = w.call(&ann, "POST", "/v1/channels/read", json!({ "channelId": "trip", "beforeSequence": through })).await;
+    assert_eq!(status, 200, "{older}");
+    assert!(!older.to_string().contains("before the guest"), "a search through the older pages finds nothing from before: {older}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_removed_guest_loses_everything_at_once() {
     let w = world().await;
     w.chat("trip", "Trip", json!([]), json!([{ "memberId": w.ids["brother"] }])).await;

@@ -98,6 +98,30 @@ async function startApp(name: string, account: string) {
       channelId,
       serverId,
     });
+  const chatSearch = (query: string) =>
+    call<string>(
+      `async (query) => {
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const panel = document.querySelector('[data-chat-search-message]') ?? document.querySelector('.channel-title');
+        for (let tries = 0; tries < 20 && !document.querySelector('.chat-search-input'); tries += 1) {
+          panel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', metaKey: navigator.platform.startsWith('Mac'), ctrlKey: !navigator.platform.startsWith('Mac'), bubbles: true, cancelable: true }));
+          await wait(250);
+        }
+        const input = document.querySelector('.chat-search-input');
+        if (!input) return 'no search box';
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setValue.call(input, query);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        const position = () => document.querySelector('.chat-search-position')?.textContent?.trim() ?? '';
+        for (let tries = 0; tries < 60 && position() === '0/0'; tries += 1) await wait(250);
+        const found = position();
+        const marked = [...(CSS.highlights?.keys?.() ?? [])].length;
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        return found + ' marks=' + marked;
+      }`,
+      query,
+      60_000,
+    );
   const snapshot = async (label: string) => {
     try {
       await call(`async (name) => window.__TAURI__.core.invoke("shell_test_snapshot", { name })`, label, 20_000);
@@ -150,6 +174,7 @@ async function startApp(name: string, account: string) {
     send,
     page,
     snapshot,
+    chatSearch,
     quit,
     freeze,
     openRow,
@@ -446,6 +471,10 @@ async function main(): Promise<void> {
         { at, word: SECRET_WORD },
       );
       checks.add("the file search gives the guest no earlier file", !files.includes("old-notes"), files.slice(0, 200));
+      await guest.openRow("Weekend trip");
+      await sleep(1_000);
+      const chatSearch = await guest.chatSearch(SECRET_WORD);
+      checks.add("the search in the chat gives the guest no earlier message", chatSearch.startsWith("0/0"), chatSearch);
       const quote = await guest.failure(
         `async ({ at, id }) => window.codebot.agent.channelCommand({ type: "send", operationId: crypto.randomUUID(), channelId: "trip", text: "what was this?", recipientAgentId: null, replyToMessageId: id, attachmentDraftIds: [] }, at)`,
         { at, id: oldIds[0] },
@@ -670,26 +699,13 @@ async function main(): Promise<void> {
       const guestScreen = await guest.body();
       checks.add("the deleted message leaves the screen of the guest", !/\bada-3\b/u.test(guestScreen));
 
-      const hostSearch = await host.call<string>(
-        `async () => window.codebot.agent.searchConversationMessages({ query: "ann-7" }).then((page) => JSON.stringify(page), (error) => "refused: " + String(error?.message ?? error))`,
-      );
-      checks.add(
-        "the owner finds a message of the chat with search",
-        hostSearch.includes("ann-7"),
-        hostSearch.slice(0, 200),
-      );
-      const guestSearch = await guest.call<string>(
-        `async (at) => window.codebot.agent.searchConversationMessages({ query: "ada-7" }, at).then((page) => JSON.stringify(page), (error) => "refused: " + String(error?.message ?? error))`,
-        at,
-      );
-      checks.add(
-        "the guest finds a message of the chat with search",
-        guestSearch.includes("ada-7"),
-        guestSearch.slice(0, 200),
-      );
-
       await host.openRow("Weekend trip");
       await guest.openRow("Weekend trip");
+      await sleep(1_500);
+      const hostSearch = await host.chatSearch("ann-0");
+      checks.add("the owner finds an old message of the chat with search", hostSearch.startsWith("1/1"), hostSearch);
+      const guestSearch = await guest.chatSearch("ada-0");
+      checks.add("the guest finds an old message of the chat with search", guestSearch.startsWith("1/1"), guestSearch);
       await sleep(1_500);
       await host.call(`async () => window.codebot.agent.channelTyping({ channelId: "trip", typing: true })`);
       const typing = await until(
@@ -852,13 +868,19 @@ async function main(): Promise<void> {
         .map((entry) => entry.author.name);
       checks.add("@ two agents: each answers once", two.length === 2 && new Set(two).size === 2, two);
       total = await count();
-      await guest.send("trip", "who can help with the trip?", at, { askAgents: true });
-      await until("Ask agents of the guest", count, (value) => value > total, 120_000).catch(() => undefined);
+      await guest.send("trip", "agents, e2e-all-agents who of you can help with the trip?", at);
+      await until("the agents decide to answer the guest", count, (value) => value > total, 120_000).catch(
+        () => undefined,
+      );
       await sleep(4_000);
       const asked = answers(await host.page("trip"))
         .slice(total)
         .map((entry) => entry.author.name);
-      checks.add("Ask agents of the guest gets an answer", asked.length >= 1, asked);
+      checks.add("a message of the guest for the agents, with no @, gets an answer", asked.length >= 1, asked);
+      total = await count();
+      await guest.send("trip", "Ada, see you at the station at six", at);
+      await sleep(6_000);
+      checks.add("a message between the people starts no agent", (await count()) === total, (await count()) - total);
       total = await count();
 
       await guest.send("trip", "@Nova [claude slow] take your time", at, { recipientAgentId: agents.Nova });

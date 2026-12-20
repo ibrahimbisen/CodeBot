@@ -516,7 +516,7 @@ async function main(): Promise<void> {
   );
   times.listMs = Date.now() - opened;
   checks.add("the list shows the people at once, without typing", list.includes("Bob Outsider"), list);
-  checks.add("the mark of an email that is not confirmed is there", list.includes("Email not confirmed."));
+  checks.add("the mark of an email that is not confirmed is there", list.includes("Has not confirmed this email yet."));
   const clicked = Date.now();
   await host.press("Invite Ann Guest", ".group-people-dialog");
   const sent = await until(
