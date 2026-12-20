@@ -23,6 +23,7 @@ import {
   computerSettings,
   computerStats,
   computerStatsReadable,
+  computersToAsk,
   isThisComputer,
   orderComputers,
   remoteDesktopBlock,
@@ -112,16 +113,27 @@ export function ComputersPage(): JSX.Element {
     for (const serverId of untrack(readableIds)) void read(serverId);
   }
 
+  async function askAgain(unreachable: boolean): Promise<void> {
+    const asked = computersToAsk(
+      untrack(servers).filter((server) => !isGuestChatServer(server)),
+      unreachable,
+    );
+    await Promise.all(
+      asked.map((server) =>
+        computersPort()
+          .servers.retryConnection(server.id)
+          .catch(() => undefined),
+      ),
+    );
+  }
+
   async function checkAgain(): Promise<void> {
     if (checking()) return;
     setChecking(true);
     try {
       const port = computersPort();
       await port.auth.refreshServers().catch(() => undefined);
-      const unreachable = untrack(servers).filter(
-        (server) => !isThisComputer(server) && (server.state === "offline" || server.state === "error"),
-      );
-      await Promise.all(unreachable.map((server) => port.servers.retryConnection(server.id).catch(() => undefined)));
+      await askAgain(true);
       await refreshServers();
       lastRefreshAt = Date.now();
       await Promise.all(untrack(readableIds).map(read));
@@ -136,6 +148,7 @@ export function ComputersPage(): JSX.Element {
 
   onSettled(() => {
     refresh();
+    void askAgain(false);
     const refreshWhenDue = () => {
       if (Date.now() - lastRefreshAt >= COMPUTER_STATS_REFRESH_MS / 2) refresh();
     };

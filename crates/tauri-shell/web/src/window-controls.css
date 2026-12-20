@@ -78,18 +78,9 @@
   display: block;
 }
 
-.window-caption-button [data-caption-icon="restore"],
+:root:not([data-codebot-caption-maximized]) .window-caption-button [data-caption-icon="restore"],
 :root[data-codebot-caption-maximized] .window-caption-button [data-caption-icon="maximize"] {
   display: none;
-}
-
-:root[data-codebot-caption-maximized]:not([data-codebot-caption-font])
-  .window-caption-button
-  svg[data-caption-icon="restore"],
-:root[data-codebot-caption-maximized][data-codebot-caption-font]
-  .window-caption-button
-  .window-caption-glyph[data-caption-icon="restore"] {
-  display: block;
 }
 
 :root[data-codebot-caption-inactive] .window-caption-button {
