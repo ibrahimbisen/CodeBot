@@ -24,6 +24,17 @@ describe("tauri-feed", () => {
     expect(missingEntries(windowsSecond, mac)).toEqual([]);
   });
 
+  it("keeps all three entries in any order", () => {
+    const linux: Feed = {
+      ...windows,
+      platforms: { "linux-x86_64": { signature: "linux-sig", url: "https://x/CodeBot-0.80.300-x86_64.AppImage" } },
+    };
+    const all = ["darwin-aarch64", "linux-x86_64", "windows-x86_64"];
+    expect(Object.keys(mergeFeeds(mergeFeeds(mac, linux), windows).platforms)).toEqual(all);
+    expect(Object.keys(mergeFeeds(mergeFeeds(windows, mac), linux).platforms)).toEqual(all);
+    expect(Object.keys(mergeFeeds(mergeFeeds(linux, windows), mac).platforms)).toEqual(all);
+  });
+
   it("drops the entries of another version", () => {
     const old = { ...mac, version: "0.80.299" };
     expect(Object.keys(mergeFeeds(old, windows).platforms)).toEqual(["windows-x86_64"]);

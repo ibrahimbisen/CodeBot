@@ -6,6 +6,9 @@
 //       --out <dir> --pubkey <base64 public key text> [--notes <text>] [--repository <owner/name>]
 //     Writes CodeBot-<version>-x64.exe (+ .sig), latest.yml (for the download page and old Electron apps) and
 //     tauri-latest.json (windows-x86_64 only). Verifies the minisign signature against the updater public key first.
+//   bun scripts/release/tauri-feed.ts package-linux --appimage <x.AppImage> --deb <x.deb> --version <x.y.z> --out <dir>
+//       --pubkey <key> [--notes <text>] [--repository <owner/name>]
+//     Writes CodeBot-<version>-x86_64.AppImage (+ .sig), CodeBot-<version>-amd64.deb and tauri-latest.json (linux-x86_64).
 //   bun scripts/release/tauri-feed.ts publish --tag v<x.y.z> --file <tauri-latest.json> [--repository <owner/name>]
 //     Merges the platform entries of <file> into the tauri-latest.json of the release and uploads it. Then reads it
 //     back after a pause and repeats when another upload removed an entry of <file>, or an entry that an earlier
@@ -48,6 +51,16 @@ export function macArchiveName(version: string): string {
 
 export function windowsInstallerName(version: string): string {
   return `CodeBot-${version}-x64.exe`;
+}
+
+export const LINUX_PLATFORM = "linux-x86_64";
+
+export function linuxAppImageName(version: string): string {
+  return `CodeBot-${version}-x86_64.AppImage`;
+}
+
+export function linuxDebName(version: string): string {
+  return `CodeBot-${version}-amd64.deb`;
 }
 
 /** A feed with a version and only valid platform entries, or undefined. */
@@ -203,6 +216,47 @@ function packageWindows(argv: string[]): void {
   process.stdout.write(`Wrote ${name}, ${name}.sig, latest.yml and ${FEED_NAME} in ${out}.\n`);
 }
 
+/** The AppImage (+ .sig, the updater file of linux-x86_64), the .deb, and tauri-latest.json (linux-x86_64 only).
+ * latest-linux.yml is not written: it stays the carried file of the Electron apps and the Linux server script. */
+function packageLinux(argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      appimage: { type: "string" },
+      deb: { type: "string" },
+      version: { type: "string" },
+      out: { type: "string" },
+      pubkey: { type: "string" },
+      notes: { type: "string", default: "" },
+      repository: { type: "string", default: DEFAULT_REPOSITORY },
+    },
+    strict: true,
+  });
+  if (!values.appimage || !values.deb || !values.version || !values.out || !values.pubkey) {
+    fail("Usage: package-linux --appimage <x.AppImage> --deb <x.deb> --version <x.y.z> --out <dir> --pubkey <key>");
+  }
+  const version = checkVersion(values.version);
+  const repository = values.repository ?? DEFAULT_REPOSITORY;
+  const out = resolve(values.out);
+  mkdirSync(out, { recursive: true });
+  const name = linuxAppImageName(version);
+  const image = join(out, name);
+  copyFileSync(resolve(values.appimage), image);
+  copyFileSync(`${resolve(values.appimage)}.sig`, `${image}.sig`);
+  copyFileSync(resolve(values.deb), join(out, linuxDebName(version)));
+  const signature = readFileSync(`${image}.sig`, "utf8").trim();
+  const comment = verifyMinisign(signature, readFileSync(image), values.pubkey);
+  process.stdout.write(`${name}: minisign signature verified (${comment}).\n`);
+  const feed: Feed = {
+    version,
+    notes: values.notes ?? "",
+    pub_date: new Date().toISOString(),
+    platforms: { [LINUX_PLATFORM]: { signature, url: releaseAssetUrl(repository, version, name) } },
+  };
+  writeFileSync(join(out, FEED_NAME), feedText(feed));
+  process.stdout.write(`Wrote ${name}, ${name}.sig, ${linuxDebName(version)} and ${FEED_NAME} in ${out}.\n`);
+}
+
 function publish(argv: string[]): void {
   const { values } = parseArgs({
     args: argv,
@@ -340,10 +394,11 @@ function carryManifests(argv: string[]): void {
 function main(): void {
   const [command, ...rest] = process.argv.slice(2);
   if (command === "package-windows") packageWindows(rest);
+  else if (command === "package-linux") packageLinux(rest);
   else if (command === "publish") publish(rest);
   else if (command === "check") check(rest);
   else if (command === "carry-manifests") carryManifests(rest);
-  else fail("Usage: bun scripts/release/tauri-feed.ts package-windows|publish|check|carry-manifests ...");
+  else fail("Usage: bun scripts/release/tauri-feed.ts package-windows|package-linux|publish|check|carry-manifests ...");
 }
 
 if (import.meta.main) main();
