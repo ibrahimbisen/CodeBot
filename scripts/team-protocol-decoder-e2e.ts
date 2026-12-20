@@ -25,6 +25,10 @@ import { isTeamCurrentCapability } from "@codebot/contracts/team-protocol/curren
 import { GROUP_CHAT_CAPABILITY, GROUP_CHAT_ROUTES } from "@codebot/contracts/team-protocol/group-chat-v1";
 import { optionalTeamEvent } from "@codebot/contracts/team-protocol/optional-events";
 import { optionalRouteCodec } from "@codebot/contracts/team-protocol/optional-routes";
+import {
+  PROJECT_SHARING_CAPABILITY,
+  PROJECT_SHARING_ROUTES,
+} from "@codebot/contracts/team-protocol/project-sharing-v1";
 import { SERVER_AUDIT_ROUTES } from "@codebot/contracts/team-protocol/server-audit-v1";
 import { teamSideRouteCodec } from "@codebot/contracts/team-protocol/side-routes";
 import { decodeTeamProtocolV4BaseCurrentHttpRequest } from "../packages/contracts/src/team-protocol/v4-base-adapter";
@@ -127,6 +131,42 @@ step("protocol 9 and 10 support responses decode", () => {
   assert.deepEqual(decodeTeamProtocolSupportV9(fixture.support).protocol, { minimum: 1, maximum: 10 });
   const decoded = decodeTeamProtocolSupportV10({ ...fixture.support, ...fixture.v10 });
   assert.deepEqual(decoded.absent, fixture.v10.absent);
+});
+
+step("project sharing event decodes and drops unknown fields", () => {
+  const event = { type: "project-sharing-changed", projectId: "project-1" };
+  assert.deepEqual(optionalTeamEvent({ ...event, names: ["left out"] }), event);
+  assert.throws(() => optionalTeamEvent({ type: "project-sharing-changed" }));
+  assert.ok(isTeamCurrentCapability(PROJECT_SHARING_CAPABILITY));
+});
+
+step("project sharing routes decode the request, the answer and an error", () => {
+  const request = { input: { projectId: "project-1" } };
+  for (const path of Object.values(PROJECT_SHARING_ROUTES)) {
+    const codec = optionalRouteCodec(path);
+    assert.ok(codec, `${path} has no codec.`);
+    assert.deepEqual(codec.request({ ...request, extra: 1 }), request);
+    assert.throws(() => codec.request({}));
+    assert.deepEqual(codec.response(200, {}), {});
+    assert.deepEqual(codec.response(409, { error: "stale", extra: 1 }), { error: "stale" });
+  }
+});
+
+step("project sharing audit kinds decode on the wire", () => {
+  const name = { id: "x", name: "X" };
+  const changes = [
+    { kind: "project-shared", project: name, member: null, level: "view", chats: "picked" },
+    { kind: "project-share-level", project: name, member: name, from: "view", to: "manage" },
+    { kind: "project-share-chats", project: name, member: name, chats: "picked", added: 2, removed: 0 },
+    { kind: "project-unshared", project: name, member: null },
+    { kind: "project-left", project: name, member: name },
+    { kind: "project-trust", project: name },
+  ];
+  const log = {
+    entries: changes.map((change, index) => ({ id: `e${index}`, at: "2026-12-17T10:00:00.000Z", actor: null, change })),
+  };
+  assert.deepEqual(optionalRouteCodec(SERVER_AUDIT_ROUTES.read)?.response(200, log), log);
+  assert.deepEqual(decodeServerAuditLog(log), log);
 });
 
 const groupChannel = {

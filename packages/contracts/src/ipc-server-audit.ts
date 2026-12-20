@@ -4,7 +4,8 @@ import {
   type AgentAccessLevels,
   type AgentAccessRole,
 } from "./ipc-agent-access";
-import { isBoundedString, isIdentifier } from "./ipc-bounded-values";
+import { integerInRange, isBoundedString, isIdentifier } from "./ipc-bounded-values";
+import { isProjectShareLevel, type ProjectShareLevel } from "./ipc-projects";
 import { isDynamicRecord, isOneOf } from "./runtime-values";
 
 export const SERVER_AUDIT_ENTRY_LIMIT = 500;
@@ -18,6 +19,9 @@ export interface ServerAuditName {
   id: string;
   name: string;
 }
+
+const SHARE_CHATS = ["all", "picked"] as const;
+type ServerAuditShareChats = (typeof SHARE_CHATS)[number];
 
 export type ServerAuditChange =
   | { kind: "member-joined"; member: ServerAuditName; role: ServerAuditMemberRole }
@@ -34,6 +38,31 @@ export type ServerAuditChange =
       from: AgentAccessLevel;
       to: AgentAccessLevel;
     }
+  | {
+      kind: "project-shared";
+      project: ServerAuditName;
+      member: ServerAuditName | null;
+      level: ProjectShareLevel;
+      chats: ServerAuditShareChats;
+    }
+  | {
+      kind: "project-share-level";
+      project: ServerAuditName;
+      member: ServerAuditName | null;
+      from: ProjectShareLevel;
+      to: ProjectShareLevel;
+    }
+  | {
+      kind: "project-share-chats";
+      project: ServerAuditName;
+      member: ServerAuditName | null;
+      chats: ServerAuditShareChats;
+      added: number;
+      removed: number;
+    }
+  | { kind: "project-unshared"; project: ServerAuditName; member: ServerAuditName | null }
+  | { kind: "project-left"; project: ServerAuditName; member: ServerAuditName }
+  | { kind: "project-trust"; project: ServerAuditName }
   | { kind: "chat-person-added"; channel: ServerAuditName; member: ServerAuditName }
   | { kind: "chat-person-removed"; channel: ServerAuditName; member: ServerAuditName };
 
@@ -72,6 +101,16 @@ function copyName(name: ServerAuditName): ServerAuditName {
   return { id: name.id, name: name.name };
 }
 
+function isNullableName(value: unknown): value is ServerAuditName | null {
+  return value === null || isName(value);
+}
+
+function copyNullableName(name: ServerAuditName | null): ServerAuditName | null {
+  return name === null ? null : copyName(name);
+}
+
+const isShareChats = (value: unknown): value is ServerAuditShareChats => isOneOf(SHARE_CHATS, value);
+const isCount = (value: unknown): value is number => integerInRange(value, 0, Number.MAX_SAFE_INTEGER);
 const isMemberRole = (value: unknown): value is ServerAuditMemberRole => isOneOf(SERVER_AUDIT_MEMBER_ROLES, value);
 const isLevel = (value: unknown): value is AgentAccessLevel => isOneOf(AGENT_ACCESS_LEVELS, value);
 
@@ -119,6 +158,64 @@ function decodeChange(value: unknown): ServerAuditChange | null {
           from: value.from,
           to: value.to,
         };
+      break;
+    case "project-shared":
+      if (
+        isName(value.project) &&
+        isNullableName(value.member) &&
+        isProjectShareLevel(value.level) &&
+        isShareChats(value.chats)
+      )
+        return {
+          kind: value.kind,
+          project: copyName(value.project),
+          member: copyNullableName(value.member),
+          level: value.level,
+          chats: value.chats,
+        };
+      break;
+    case "project-share-level":
+      if (
+        isName(value.project) &&
+        isNullableName(value.member) &&
+        isProjectShareLevel(value.from) &&
+        isProjectShareLevel(value.to)
+      )
+        return {
+          kind: value.kind,
+          project: copyName(value.project),
+          member: copyNullableName(value.member),
+          from: value.from,
+          to: value.to,
+        };
+      break;
+    case "project-share-chats":
+      if (
+        isName(value.project) &&
+        isNullableName(value.member) &&
+        isShareChats(value.chats) &&
+        isCount(value.added) &&
+        isCount(value.removed)
+      )
+        return {
+          kind: value.kind,
+          project: copyName(value.project),
+          member: copyNullableName(value.member),
+          chats: value.chats,
+          added: value.added,
+          removed: value.removed,
+        };
+      break;
+    case "project-unshared":
+      if (isName(value.project) && isNullableName(value.member))
+        return { kind: value.kind, project: copyName(value.project), member: copyNullableName(value.member) };
+      break;
+    case "project-left":
+      if (isName(value.project) && isName(value.member))
+        return { kind: value.kind, project: copyName(value.project), member: copyName(value.member) };
+      break;
+    case "project-trust":
+      if (isName(value.project)) return { kind: value.kind, project: copyName(value.project) };
       break;
     case "chat-person-added":
     case "chat-person-removed":

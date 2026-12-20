@@ -22,6 +22,7 @@ import {
 import { useAgents } from "./features/agents/agents-context";
 import { agentConversationKey, promptRequestKey } from "./features/conversation/conversation-keys";
 import type { PromptAnswerOptions } from "./features/conversation/conversation-types";
+import { mainChatReadable } from "./features/conversation/project-scope";
 import type { TurnStepLines } from "./features/conversation/turn-step-lines";
 import { useDynamicIsland } from "./features/dynamic-island/dynamic-island-context";
 import { useServers } from "./features/servers/servers-context";
@@ -129,6 +130,7 @@ const Turns = createSimpleContext({
     const routineSnapshotRequests = new Map<string, number>();
 
     function refreshRoutineIds(agentId: string, serverId: string): void {
+      if (!mainChatReadable(agentId)) return;
       const key = agentConversationKey(serverId, agentId);
       const request = (routineSnapshotRequests.get(key) ?? 0) + 1;
       routineSnapshotRequests.set(key, request);
@@ -146,13 +148,19 @@ const Turns = createSimpleContext({
     }
 
     createEffect(
-      () => ({ agentId: activeAgentId(), agentPhase: agentStatus().phase, serverId: activeServerId() }),
+      () => ({
+        agentId: activeAgentId(),
+        agentPhase: agentStatus().phase,
+        serverId: activeServerId(),
+        readable: mainChatReadable(activeAgentId()),
+      }),
       ({ agentId, serverId }) => {
         if (agentId) refreshRoutineIds(agentId, serverId);
       },
     );
 
     function loadQueue(agentId: string): void {
+      if (!mainChatReadable(agentId)) return;
       const queueRequest = (queueSnapshotRequests.get(agentId) ?? 0) + 1;
       queueSnapshotRequests.set(agentId, queueRequest);
       void turnsPort()
@@ -165,13 +173,19 @@ const Turns = createSimpleContext({
     }
 
     createEffect(
-      () => ({ agentId: activeAgentId(), agentPhase: agentStatus().phase, serverId: activeServerId() }),
+      () => ({
+        agentId: activeAgentId(),
+        agentPhase: agentStatus().phase,
+        serverId: activeServerId(),
+        readable: mainChatReadable(activeAgentId()),
+      }),
       ({ agentId }) => {
         if (agentId) loadQueue(agentId);
       },
     );
 
     function loadWaits(agentId: string): void {
+      if (!mainChatReadable(agentId)) return;
       const request = (waitSnapshotRequests.get(agentId) ?? 0) + 1;
       waitSnapshotRequests.set(agentId, request);
       void turnsPort()
@@ -190,6 +204,7 @@ const Turns = createSimpleContext({
         agentPhase: agentStatus().phase,
         serverId: activeServerId(),
         connectionSequence: connectionSequence(),
+        readable: mainChatReadable(activeAgentId()),
       }),
       ({ agentId }) => {
         if (agentId) loadWaits(agentId);
@@ -199,7 +214,7 @@ const Turns = createSimpleContext({
     function loadQueues(agentIds: string[]): void {
       const opened = untrack(activeAgentId);
       if (opened && agentIds.includes(opened)) loadQueue(opened);
-      const rows = agentIds.filter((agentId) => agentId !== opened);
+      const rows = agentIds.filter((agentId) => agentId !== opened && mainChatReadable(agentId));
       if (rows.length === 0) return;
       const requests = new Map(
         rows.map((agentId) => {

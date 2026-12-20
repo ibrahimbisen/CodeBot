@@ -91,6 +91,7 @@ import type { OnePasswordConnectorService } from "../onepassword-connector-servi
 import type { PasswordManagersService } from "../password-managers/password-managers-service";
 import type { PreferenceFileFailure } from "../preference-file";
 import type { ProjectScaffoldControl } from "../project-scaffold-preference-store";
+import type { ProjectSharingHost } from "../project-share-access";
 import type { PromptCacheTtlPreferenceStore } from "../prompt-cache-ttl-preference-store";
 import type { ProviderAccountsHost } from "../provider-accounts-host";
 import type { ProviderCredentialStore } from "../provider-credential-store";
@@ -688,6 +689,7 @@ export interface TeamApiOptions {
   workflows?: TeamApiWorkflows;
   crm?: TeamApiCrm;
   projects?: ProjectOperations;
+  projectShares?: ProjectSharingHost;
   /** The folder for the projects of members. Without it, members cannot create projects. */
   memberProjectsRoot?: string;
   explorer?: TeamApiExplorer;

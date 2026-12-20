@@ -4,7 +4,7 @@
 use serde_json::{Map, Value};
 
 use crate::error::ProtocolError;
-use crate::js::utf16_len;
+use crate::js::{as_number, is_safe_integer, utf16_len};
 
 type Result<T> = std::result::Result<T, ProtocolError>;
 
@@ -19,6 +19,7 @@ enum Dec {
     /// A text of 1 to 128 units.
     Id,
     Bool,
+    Count,
     OneOf(&'static [&'static str]),
     /// The `kind` of a known change: one fixed text.
     Kind(&'static str),
@@ -29,6 +30,8 @@ enum Dec {
 
 const MEMBER_ROLE: &[&str] = &["admin", "member"];
 const LEVEL: &[&str] = &["none", "view", "chat", "manage"];
+const SHARE_LEVEL: &[&str] = &["view", "chat", "manage"];
+const SHARE_CHATS: &[&str] = &["all", "picked"];
 
 fn run(dec: &Dec, value: Option<&Value>) -> Result<Value> {
     match dec {
@@ -43,6 +46,10 @@ fn run(dec: &Dec, value: Option<&Value>) -> Result<Value> {
         Dec::Bool => match value {
             Some(Value::Bool(flag)) => Ok((*flag).into()),
             _ => Err(fail("Invalid admin flag.")),
+        },
+        Dec::Count => match value.and_then(as_number) {
+            Some(count) if is_safe_integer(count) && count >= 0.0 => Ok((count as u64).into()),
+            _ => Err(fail("Invalid admin count.")),
         },
         Dec::OneOf(choices) => match value.and_then(Value::as_str) {
             Some(text) if choices.contains(&text) => Ok(text.into()),
@@ -109,6 +116,35 @@ fn change(value: Option<&Value>) -> Result<Value> {
             ("from", Dec::OneOf(LEVEL)),
             ("to", Dec::OneOf(LEVEL)),
         ]),
+        "project-shared" => Some(vec![
+            ("kind", kind("project-shared")),
+            ("project", name()),
+            ("member", Dec::Nullable(Box::new(name()))),
+            ("level", Dec::OneOf(SHARE_LEVEL)),
+            ("chats", Dec::OneOf(SHARE_CHATS)),
+        ]),
+        "project-share-level" => Some(vec![
+            ("kind", kind("project-share-level")),
+            ("project", name()),
+            ("member", Dec::Nullable(Box::new(name()))),
+            ("from", Dec::OneOf(SHARE_LEVEL)),
+            ("to", Dec::OneOf(SHARE_LEVEL)),
+        ]),
+        "project-share-chats" => Some(vec![
+            ("kind", kind("project-share-chats")),
+            ("project", name()),
+            ("member", Dec::Nullable(Box::new(name()))),
+            ("chats", Dec::OneOf(SHARE_CHATS)),
+            ("added", Dec::Count),
+            ("removed", Dec::Count),
+        ]),
+        "project-unshared" => Some(vec![
+            ("kind", kind("project-unshared")),
+            ("project", name()),
+            ("member", Dec::Nullable(Box::new(name()))),
+        ]),
+        "project-left" => Some(vec![("kind", kind("project-left")), ("project", name()), ("member", name())]),
+        "project-trust" => Some(vec![("kind", kind("project-trust")), ("project", name())]),
         "chat-person-added" => Some(vec![("kind", kind("chat-person-added")), ("channel", name()), ("member", name())]),
         "chat-person-removed" => Some(vec![("kind", kind("chat-person-removed")), ("channel", name()), ("member", name())]),
         _ => None,

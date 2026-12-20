@@ -1,16 +1,26 @@
 import {
   type ConversationMessageSender,
+  IPC_ENDPOINTS,
   isProjectActivityList,
   isProjectChat,
   isProjectChatSearchPage,
   isProjectChatsPage,
   isProjectDetail,
   isProjectFolderChange,
+  isProjectShareChatsPage,
+  isProjectSharing,
   isProjectSummary,
   isProjectSummaryList,
+  LOCAL_SERVER_ID,
   type ProjectFolderChoice,
+  type ProjectSharingOperations,
 } from "@codebot/contracts/ipc";
 import { guardedDecoder } from "@codebot/contracts/ipc-decoding";
+import {
+  PROJECT_SHARING_CAPABILITY,
+  PROJECT_SHARING_ROUTES,
+  type ProjectSharingOperation,
+} from "@codebot/contracts/team-protocol/project-sharing-v1";
 import {
   PROJECT_AGENT_PLACEMENT_CAPABILITY,
   PROJECT_PROVIDER_USE_CAPABILITY,
@@ -29,12 +39,14 @@ import { pickFolder } from "../folder-dialog";
 import type { ResponseDecoder } from "../remote-host-decoding";
 import type { RemoteRequestInit } from "../remote-server-client";
 import type { RemoteWorkflowError } from "../remote-service-effects";
+import { sendToRenderer } from "../renderer-ipc";
 import { eventPayloadHandler, type IpcGroupHandlers } from "./define-ipc-group";
 import {
   parseChooseProjectFolder,
   parseCreateProject,
   parseCreateProjectAgent,
   parseListProjectChats,
+  parseListProjectShareChats,
   parseProjectAgentRef,
   parseProjectChatRef,
   parseProjectFolder,
@@ -45,6 +57,7 @@ import {
   parseSetProjectChatPinned,
   parseSetProjectChatRuntime,
   parseSetProjectProviderUse,
+  parseSetProjectSharing,
   parseStartProjectChat,
   parseUpdateProject,
   parseUpdateProjectAgent,
@@ -57,7 +70,8 @@ interface ProjectRemoteServers {
     capability:
       | typeof PROJECTS_V1_CAPABILITY
       | typeof PROJECT_AGENT_PLACEMENT_CAPABILITY
-      | typeof PROJECT_PROVIDER_USE_CAPABILITY,
+      | typeof PROJECT_PROVIDER_USE_CAPABILITY
+      | typeof PROJECT_SHARING_CAPABILITY,
   ): boolean;
   request<T>(
     serverId: string,
@@ -75,10 +89,13 @@ const decodeChat = guardedDecoder(isProjectChat, "project chat response");
 const decodeChatsPage = guardedDecoder(isProjectChatsPage, "project chats response");
 const decodeSearchPage = guardedDecoder(isProjectChatSearchPage, "project chat search response");
 const decodeActivity = guardedDecoder(isProjectActivityList, "project activity response");
+const decodeSharing = guardedDecoder(isProjectSharing, "project sharing response");
+const decodeShareChats = guardedDecoder(isProjectShareChatsPage, "project share chats response");
 const decodeNothing = (): void => undefined;
 
 export interface ProjectIpcDependencies {
   projects: ProjectOperations;
+  projectSharing?: ProjectSharingOperations;
   remoteServers: ProjectRemoteServers;
   sender: () => ConversationMessageSender | undefined;
   getMainWindow: () => BrowserWindow | null;
@@ -87,6 +104,7 @@ export interface ProjectIpcDependencies {
 
 export function projectIpcHandlers({
   projects,
+  projectSharing,
   remoteServers,
   sender,
   getMainWindow,
@@ -106,6 +124,28 @@ export function projectIpcHandlers({
         body: input === undefined ? {} : { input },
       }),
     );
+  }
+
+  function localSharing(): ProjectSharingOperations {
+    if (!projectSharing) throw new Error(sourceText("error.project.serverTooOld"));
+    return projectSharing;
+  }
+
+  function remoteSharing<T>(
+    serverId: string,
+    operation: ProjectSharingOperation,
+    decoder: ResponseDecoder<T>,
+    input: unknown,
+  ): Promise<T> {
+    if (!remoteServers.supportsCapability(serverId, PROJECT_SHARING_CAPABILITY))
+      throw new Error(sourceText("error.project.serverTooOld"));
+    return runCauseEffect(
+      remoteServers.request(serverId, PROJECT_SHARING_ROUTES[operation], decoder, { method: "POST", body: { input } }),
+    );
+  }
+
+  function sharingChanged(projectId: string): void {
+    sendToRenderer(getMainWindow(), IPC_ENDPOINTS.projects.sharingChanged, { serverId: LOCAL_SERVER_ID, projectId });
   }
 
   return {
@@ -233,6 +273,26 @@ export function projectIpcHandlers({
       listActivity: scopedQueryHandler({
         local: () => projects.listActivity(),
         remote: (serverId) => remote(serverId, "listActivity", decodeActivity),
+      }),
+      getSharing: scopedHandler(parseProjectId, {
+        local: (projectId) => localSharing().getSharing(projectId),
+        remote: (projectId, serverId) => remoteSharing(serverId, "getSharing", decodeSharing, { projectId }),
+      }),
+      setSharing: scopedHandler(parseSetProjectSharing, {
+        local: async (input) => {
+          const sharing = await localSharing().setSharing(input);
+          sharingChanged(input.projectId);
+          return sharing;
+        },
+        remote: (input, serverId) => remoteSharing(serverId, "setSharing", decodeSharing, input),
+      }),
+      listShareChats: scopedHandler(parseListProjectShareChats, {
+        local: (input) => localSharing().listShareChats(input),
+        remote: (input, serverId) => remoteSharing(serverId, "listShareChats", decodeShareChats, input),
+      }),
+      leave: scopedHandler(parseProjectId, {
+        local: (projectId) => localSharing().leave(projectId),
+        remote: (projectId, serverId) => remoteSharing(serverId, "leave", decodeNothing, { projectId }),
       }),
     },
   };

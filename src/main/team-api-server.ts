@@ -277,6 +277,7 @@ import { MODEL_VISIBILITY_KEPT_CAPABILITY } from "@codebot/contracts/team-protoc
 import { type OptionalTeamEvent, optionalTeamEvent } from "@codebot/contracts/team-protocol/optional-events";
 import { OWNER_TRANSFER_CAPABILITY } from "@codebot/contracts/team-protocol/owner-transfer-v1";
 import { PROJECT_SCAFFOLD_CAPABILITY } from "@codebot/contracts/team-protocol/project-scaffold-v1";
+import { PROJECT_SHARING_CAPABILITY } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import {
   PROJECT_AGENT_PLACEMENT_CAPABILITY,
   PROJECT_PROVIDER_USE_CAPABILITY,
@@ -378,10 +379,11 @@ import { canConfineProcesses } from "../backend/process-confinement";
 import type { ProjectServiceEvent } from "../backend/projects/project-operations";
 import { StoredStateFailure } from "../backend/stored-state-effects";
 import type { TeamChatStore } from "../backend/team-chat-store";
-import { agentAccessLevel } from "./agent-access-store";
+import { type AgentAccessState, agentAccessLevel } from "./agent-access-store";
 import { LifecycleGate } from "./lifecycle-gate";
 import { listenLoopback } from "./listen-loopback";
 import { mcpAccessLevel } from "./mcp-access-store";
+import type { ProjectSharingEvent } from "./project-share-access";
 import { RemoteScreenError } from "./remote-screen-gateway";
 import { RemoteWorkflowError, remoteCall, toRemoteWorkflowError } from "./remote-service-effects";
 import { type RustHostSession, rustTeamEnabled, teamHostApi } from "./rust-bridge/team";
@@ -603,6 +605,12 @@ const webSockets: typeof Ws = requireModule(join(dirname(requireModule.resolve("
 
 const logger = createCodeBotLogger("team-api-server");
 
+/**
+ * A member with a picked share has a scope on the agent that the scope gate does not know yet. Until stage 3 of
+ * plan 019 opens that gate, such an agent stays closed. The scope gate work order removes this constant.
+ */
+const SCOPED_MEMBERS_CLOSED = true;
+
 type AccessMember = Pick<TeamMemberSummary, "id" | "role">;
 
 interface EventAccess {
@@ -694,6 +702,7 @@ export class TeamApiServer {
   #stopNotificationLevelsListener: (() => void) | null = null;
   #stopSidebarPinsListener: (() => void) | null = null;
   #stopProjectsListener: (() => void) | null = null;
+  #stopProjectSharesListener: (() => void) | null = null;
   #localTypingAgentId: string | null = null;
   readonly #reportedUnrepresentableAgents = new Set<string>();
   readonly #representableAgents = new Map<string, Map<string, { json: string; representable: boolean }>>();
@@ -802,7 +811,12 @@ export class TeamApiServer {
     this.#stopSidebarPinsListener =
       this.#options.sidebarPins?.subscribe((memberId) => this.#sendSidebarPins(memberId)) ?? null;
     this.#stopProjectsListener =
-      this.#options.projects?.subscribe((event) => this.#sendProjectEvent(projectsWireFrom(event))) ?? null;
+      this.#options.projects?.subscribe((event) => {
+        this.#sendProjectEvent(projectsWireFrom(event));
+        if (event.type === "projects-changed" && this.#options.projectShares?.hasShares()) this.agentAccessChanged();
+      }) ?? null;
+    this.#stopProjectSharesListener =
+      this.#options.projectShares?.subscribe((event) => this.#sendProjectSharesChanged(event)) ?? null;
     this.#heartbeat = setInterval(() => {
       for (const [client, connection] of this.#eventClients) {
         if (!this.#options.store.authenticate(connection.token)) {
@@ -834,6 +848,8 @@ export class TeamApiServer {
     this.#stopNotificationLevelsListener = null;
     this.#stopProjectsListener?.();
     this.#stopProjectsListener = null;
+    this.#stopProjectSharesListener?.();
+    this.#stopProjectSharesListener = null;
     this.#stopSidebarPinsListener?.();
     this.#stopSidebarPinsListener = null;
     yield* Scope.close(this.#legacyConversationScope, Exit.void);
@@ -1044,16 +1060,41 @@ export class TeamApiServer {
   }
 
   #sendProjectEvent(event: ProjectsWireEvent): void {
-    const payload = JSON.stringify(event);
+    const shares = this.#options.projectShares;
     for (const [client, connection] of this.#eventClients) {
-      if (
-        !connection.capabilities.has(PROJECTS_V1_CAPABILITY) ||
-        client.readyState !== webSockets.WebSocket.OPEN ||
-        !canAdministerServer(this.#connectionMember(connection).role)
-      )
+      if (!connection.capabilities.has(PROJECTS_V1_CAPABILITY) || client.readyState !== webSockets.WebSocket.OPEN)
         continue;
-      client.send(payload);
+      const member = this.#connectionMember(connection);
+      if (!shares) {
+        if (canAdministerServer(member.role)) client.send(JSON.stringify(event));
+        continue;
+      }
+      const sent = shares.projectEventFor(event, member, connection.capabilities.has(PROJECT_SHARING_CAPABILITY));
+      if (sent) client.send(JSON.stringify(sent));
     }
+  }
+
+  #sendProjectSharesChanged(event: ProjectSharingEvent): void {
+    const shares = this.#options.projectShares;
+    if (!shares) return;
+    const audience = event.audience ?? shares.viewersOf(event.projectId);
+    const changed = JSON.stringify({ type: "project-sharing-changed", projectId: event.projectId });
+    for (const [client, connection] of this.#eventClients) {
+      if (client.readyState !== webSockets.WebSocket.OPEN) continue;
+      const member = this.#connectionMember(connection);
+      if (!canAdministerServer(member.role) && !audience.has(member.id)) continue;
+      const capable = connection.capabilities.has(PROJECT_SHARING_CAPABILITY);
+      if (capable) client.send(changed);
+      if (connection.capabilities.has(PROJECTS_V1_CAPABILITY)) {
+        const list = shares.projectEventFor(
+          { type: "projects-changed", projectId: event.projectId, projects: [] },
+          member,
+          capable,
+        );
+        if (list) client.send(JSON.stringify(list));
+      }
+    }
+    this.agentAccessChanged();
   }
 
   #sendSidebarPins(memberId: string): void {
@@ -1551,9 +1592,20 @@ export class TeamApiServer {
       )
         return;
       if ((await routeCrm(context, this.#options.crm)) === "handled") return;
-      if ((await routeProjects(context, this.#options.projects, this.#options.memberProjectsRoot)) === "handled")
+      if (
+        (await routeProjects(
+          context,
+          this.#options.projects,
+          this.#options.memberProjectsRoot,
+          this.#options.projectShares,
+        )) === "handled"
+      )
         return;
-      if ((await routeExplorer(context, this.#options.explorer, this.#options.projects)) === "handled") return;
+      if (
+        (await routeExplorer(context, this.#options.explorer, this.#options.projects, this.#options.projectShares)) ===
+        "handled"
+      )
+        return;
       if ((await routeSlashCommands(context, this.#options.slashCommands)) === "handled") return;
       if ((await routeReplies(context, this.#options.replies)) === "handled") return;
       if ((await routeWorkingStyle(context, this.#options.workingStyle)) === "handled") return;
@@ -2858,7 +2910,14 @@ export class TeamApiServer {
     const access = this.#options.agentAccess;
     const serverId = this.#options.store.getIdentity()?.serverId;
     if (!access || !serverId) return "manage";
-    return agentAccessLevel(access.levels(serverId), this.#accessMember(member), agentId);
+    return this.#agentLevelOf(access.levels(serverId), this.#accessMember(member), agentId);
+  }
+
+  #agentLevelOf(levels: AgentAccessState | "closed", member: AccessMember, agentId: string): AgentAccessLevel {
+    const shares = this.#options.projectShares;
+    if (!shares) return agentAccessLevel(levels, member, agentId);
+    const answer = shares.effective(member, agentId, () => agentAccessLevel(levels, member, agentId), true);
+    return SCOPED_MEMBERS_CLOSED && answer.scope.kind === "scoped" ? "none" : answer.level;
   }
 
   #blockedAgentIds(
@@ -2871,7 +2930,7 @@ export class TeamApiServer {
     const serverId = this.#options.store.getIdentity()?.serverId;
     if (!access || !serverId || canAdministerServer(resolved.role)) return blocked;
     const levels = access.levels(serverId);
-    for (const agent of agents) if (agentAccessLevel(levels, resolved, agent.id) === "none") blocked.add(agent.id);
+    for (const agent of agents) if (this.#agentLevelOf(levels, resolved, agent.id) === "none") blocked.add(agent.id);
     return blocked;
   }
 
@@ -3207,6 +3266,8 @@ export class TeamApiServer {
           capability === PROJECT_PROVIDER_USE_CAPABILITY
         )
           return this.#options.projects !== undefined;
+        if (capability === PROJECT_SHARING_CAPABILITY)
+          return this.#options.projects !== undefined && this.#options.projectShares !== undefined;
         if (
           capability === GROUP_CHAT_CAPABILITY ||
           capability === CHAT_EMAIL_INVITES_CAPABILITY ||

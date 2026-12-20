@@ -40,6 +40,8 @@ struct Host {
     mcp: Option<Arc<dyn McpServerSource>>,
     /// The choice of the MCP servers of the user's Claude Code setup.
     user_mcp: super::ClaudeUserMcpSource,
+    /// The per-call decision about the tools that Claude runs itself.
+    gate: Option<Arc<dyn super::ExternalToolGate>>,
 }
 
 /// `CLAUDE_MCP_USER_AGENT`.
@@ -58,6 +60,9 @@ impl ClaudeHost for Host {
     }
     fn request_timeout(&self) -> Duration {
         self.request_timeout
+    }
+    fn external_tool_refusal(&self, thread_id: &str, turn_id: &str) -> Option<String> {
+        self.gate.as_ref()?.refusal(thread_id, turn_id)
     }
     fn agent_environment(&self) -> Option<Vec<(String, String)>> {
         Some((self.environment)())
@@ -124,7 +129,7 @@ impl ClaudeRuntimeClient {
         api_key: Option<String>,
     ) -> Self {
         let environment: EnvironmentSource = Arc::new(move || environment.clone());
-        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), None, super::no_user_mcp())
+        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), None, super::no_user_mcp(), None)
     }
 
     pub fn with_switches(
@@ -136,8 +141,9 @@ impl ClaudeRuntimeClient {
         chrome: Arc<dyn Fn() -> bool + Send + Sync>,
         mcp: Option<Arc<dyn McpServerSource>>,
         user_mcp: super::ClaudeUserMcpSource,
+        gate: Option<Arc<dyn super::ExternalToolGate>>,
     ) -> Self {
-        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome, mcp, user_mcp });
+        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome, mcp, user_mcp, gate });
         let source = match cli.source {
             cli::CliSource::System => CliSource::System,
             cli::CliSource::Managed => CliSource::Managed,
@@ -164,6 +170,7 @@ impl ClaudeRuntimeClient {
             context.claude_chrome(),
             context.mcp_servers(),
             context.claude_user_mcp(),
+            context.external_tool_gate(),
         )
     }
 }
@@ -358,6 +365,7 @@ mod tests {
             chrome: context.claude_chrome(),
             mcp: None,
             user_mcp: crate::providers::no_user_mcp(),
+            gate: None,
         };
         assert!(!host.user_setup());
         flag.store(true, Ordering::SeqCst);

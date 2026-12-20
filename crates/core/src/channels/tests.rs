@@ -165,6 +165,32 @@ async fn the_app_answers_every_request_of_the_lists() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sharing_channels_answer_for_the_local_server_and_route_other_servers() {
+    use codebot_bridge::server::EventSink;
+    use serde_json::json;
+    crate::channels::use_test_keys(None);
+    let folder = tempfile::tempdir().unwrap();
+    let services = Services::register_with(
+        ServicesConfig::with_shared_folders(Vec::new()).with_user_data(folder.path().to_path_buf()),
+    );
+    for channel in ["projects:get-sharing", "projects:set-sharing", "projects:list-share-chats", "projects:leave"] {
+        assert!(routes_remote(channel), "{channel} routes other servers");
+    }
+    let call = |channel: &'static str, server: &str, payload: serde_json::Value| {
+        let (events, _received) = EventSink::channel(8);
+        let params = json!({ "serverId": server, "payload": payload });
+        let registry = &services.registry;
+        async move { registry.call_in_process(channel, params, events).await }
+    };
+    let missing = call("projects:get-sharing", "local", json!("no-such-project")).await.unwrap_err();
+    assert_eq!(missing.message, "This project no longer exists.");
+    let invalid = call("projects:set-sharing", "local", json!("not an object")).await.unwrap_err();
+    assert_eq!(invalid.message, "Invalid project request.");
+    let other = call("projects:leave", "no-such-server", json!("p1")).await.unwrap_err();
+    assert_eq!(other.message, "This server does not support projects. Update CodeBot on the computer that runs it.");
+}
+
 #[tokio::test]
 async fn the_stop_steps_run_once_in_the_teardown_order() {
     let teardown = Teardown::default();

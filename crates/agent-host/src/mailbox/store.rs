@@ -159,6 +159,9 @@ pub struct MailboxStore {
     pub(super) files: AttachmentFiles,
     pub(super) state_path: std::path::PathBuf,
     pub(super) initialized: bool,
+    /// The carried audience of project sharing: `messageId -> member ids`, for the agent messages that have an open
+    /// delivery. In memory only, never in the stored state or in an event.
+    pub(super) audience: HashMap<String, Vec<String>>,
     uses_messaging_lane: Probe,
     task_runs_in_provider: Probe,
     redact: Redact,
@@ -218,6 +221,7 @@ impl MailboxStore {
             files,
             state_path: user_data.join("mailbox.json"),
             initialized: false,
+            audience: HashMap::new(),
             uses_messaging_lane: Arc::new(|_, _| true),
             task_runs_in_provider: Arc::new(|_, _| false),
             redact: Arc::new(codebot_runtime::redaction::redact_text),

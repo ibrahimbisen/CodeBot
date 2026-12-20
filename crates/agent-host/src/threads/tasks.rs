@@ -856,11 +856,50 @@ pub fn delete_for_agent(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<()
 // ---- the agent's task tools ----
 
 /// `AgentTaskCaller`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct TaskCaller {
     pub agent_id: String,
     pub in_execution_thread: bool,
     pub requester_ids: Vec<String>,
+    /// The audience of the calling turn (project sharing).
+    pub audience_ids: Vec<String>,
+    /// The members who sent a message of the calling turn.
+    pub started_by_members: Vec<String>,
+}
+
+/// The tool services over the host, for the audience rule of project sharing.
+fn share_env(host: &Arc<AgentHost>) -> crate::tools::host_env::HostEnv {
+    crate::tools::host_env::HostEnv::detached(host)
+}
+
+/// A member of the audience cannot read the thread of the task. A failed lookup counts as a refusal.
+fn hidden_from_audience(host: &Arc<AgentHost>, agent_id: &str, task_id: &str, audience: &[String]) -> bool {
+    crate::tools::share::all_read(&share_env(host), audience, agent_id, &crate::tools::share::Chat::Task(task_id.to_string()))
+        .map(|read| !read)
+        .unwrap_or(true)
+}
+
+/// A member who reads the main chat, where a report lands, cannot read the thread of the task.
+fn withheld_from_main_readers(host: &Arc<AgentHost>, agent_id: &str, task_id: &str) -> bool {
+    use crate::tools::env::ToolEnv;
+    use codebot_app_services::host::SharedChat;
+    let env = share_env(host);
+    let Ok(readers) = env.sharing_readers_of(agent_id, SharedChat::Main) else { return true };
+    readers.iter().any(|reader| !env.sharing_can_read(reader, agent_id, SharedChat::Task(task_id)).unwrap_or(false))
+}
+
+/// The audience of a message that no tool call causes: the readers of the thread and the carried audience of its
+/// messages. With no record, every limited member of the agent.
+fn thread_audience_of(host: &Arc<AgentHost>, task: &ThreadRecord) -> Vec<String> {
+    let env = share_env(host);
+    let carried = deps::task_audience_ids(host, &task.task_id);
+    match crate::tools::share::thread_audience(&env, &task.agent_id, &task.task_id, carried) {
+        Ok(ids) => ids,
+        Err(_) => {
+            use crate::tools::env::ToolEnv;
+            env.sharing_limited_members(&task.agent_id).unwrap_or_default()
+        }
+    }
 }
 
 /// `codeBotToolFailure(message)`.
@@ -978,7 +1017,9 @@ async fn message_task(
     task_id: &str,
     text: &str,
 ) -> AgentResult<Value> {
-    let Some(task) = started_by(host, &caller.agent_id, task_id)? else {
+    let Some(task) = started_by(host, &caller.agent_id, task_id)?
+        .filter(|task| !hidden_from_audience(host, &caller.agent_id, &task.task_id, &caller.audience_ids))
+    else {
         return Ok(tool_failure(&crate::texts::text("error.backend.taskNotFound")));
     };
     let key = tool_key("message-task", caller, params);
@@ -1001,6 +1042,7 @@ async fn message_task(
     let input = json!({
         "sender": { "kind": "agent", "agentId": caller.agent_id },
         "requesterIds": caller.requester_ids,
+        "audienceIds": caller.audience_ids,
         "taskId": task.task_id,
         "recipientAgentIds": [caller.agent_id],
         "text": text,
@@ -1016,7 +1058,9 @@ async fn message_task(
 }
 
 async fn close_task_tool(host: &Arc<AgentHost>, caller: &TaskCaller, task_id: &str) -> AgentResult<Value> {
-    let Some(task) = started_by(host, &caller.agent_id, task_id)? else {
+    let Some(task) = started_by(host, &caller.agent_id, task_id)?
+        .filter(|task| !hidden_from_audience(host, &caller.agent_id, &task.task_id, &caller.audience_ids))
+    else {
         return Ok(tool_failure(&crate::texts::text("error.backend.taskNotFound")));
     };
     if task.is_open() {
@@ -1090,6 +1134,7 @@ async fn start_task_tool(
     let input = json!({
         "sender": { "kind": "agent", "agentId": caller.agent_id },
         "requesterIds": caller.requester_ids,
+        "audienceIds": caller.audience_ids,
         "taskId": task.task_id,
         "heldRequestIds": deps::open_teammate_request_ids(host, &caller.agent_id, params.get("turnId").and_then(Value::as_str).unwrap_or_default())?,
         "recipientAgentIds": [caller.agent_id],
@@ -1107,6 +1152,12 @@ async fn start_task_tool(
             changed(host, &caller.agent_id)?;
         }
         return Ok(tool_failure(&crate::texts::text("error.backend.taskStartFailed")));
+    }
+    if !caller.started_by_members.is_empty() {
+        use crate::tools::env::ToolEnv;
+        if let Err(error) = share_env(host).sharing_add_started(&caller.agent_id, &caller.started_by_members, &task.task_id) {
+            tracing::warn!(agent_id = caller.agent_id, error = %error.message(), "A started thread was not recorded for its members.");
+        }
     }
     changed(host, &caller.agent_id)?;
     queued(host, &caller.agent_id);
@@ -1156,10 +1207,11 @@ pub async fn release_held_requests(host: &Arc<AgentHost>, task: &ThreadRecord) -
     let input = json!({
         "sender": { "kind": "agent", "agentId": task.agent_id },
         "requesterIds": deps::task_requester_ids(host, &task.task_id)?,
+        "audienceIds": thread_audience_of(host, task),
         "senderTaskId": task.task_id,
         "heldRequestIds": request_ids,
         "recipientAgentIds": [task.agent_id],
-        "text": task.title,
+        "text": if withheld_from_main_readers(host, &task.agent_id, &task.task_id) { crate::tools::share::REPORT_WITHHELD } else { task.title.as_str() },
         "replyToMessageId": null,
         "expectsReply": false,
         "idempotencyKey": key,
@@ -1429,16 +1481,23 @@ async fn report(host: &Arc<AgentHost>, ended: &ThreadRecord, event: &Value) {
     let status = str_field(event, "status").unwrap_or_default();
     let turn_id = str_field(event, "turnId").unwrap_or_default();
     if status == "completed"
+        && !withheld_from_main_readers(host, &task.agent_id, &task.task_id)
         && let Err(error) = show_task_pages(host, &task, turn_id).await
     {
         tracing::warn!(agent_id = task.agent_id, error = %error.message, "Could not show task pages in the main chat.");
     }
     let queued_now = async {
         let answer = deps::turn_answer(host, &task.agent_id, &task.thread_id, turn_id)?;
+        let answer = if withheld_from_main_readers(host, &task.agent_id, &task.task_id) {
+            Some(crate::tools::share::REPORT_WITHHELD.to_string())
+        } else {
+            answer
+        };
         let text = pure::task_report_text(&task.title, task.error.as_deref(), status, answer.as_deref());
         let input = json!({
             "sender": { "kind": "agent", "agentId": task.agent_id },
             "requesterIds": deps::task_requester_ids(host, &task.task_id)?,
+            "audienceIds": thread_audience_of(host, &task),
             "senderTaskId": task.task_id,
             "heldRequestIds": deps::open_requests_held_by_task(host, &task.agent_id, &task.task_id)?,
             "recipientAgentIds": [task.agent_id],

@@ -43,6 +43,11 @@ pub trait PushPorts: Send + Sync {
     fn member_active(&self, member_id: &str) -> bool;
     /// `hiddenAgentIds(protocol, capabilities, memberId)` over `agents` (the `listAgents()` of the event).
     fn hidden_agents(&self, member_id: &str, protocol: i64, agents: &[Value]) -> HashSet<String>;
+    /// The agent is in `hidden_agents` only because the member reads some of its chats: the member may still be told
+    /// about this chat when the client has the capability and the chat is one of them. The default: never.
+    fn chat_open(&self, _member_id: &str, _agent_id: &str, _thread_id: Option<&str>, _agents: &[Value], _sharing: bool) -> bool {
+        false
+    }
     fn member_levels(&self, member_id: &str) -> (Option<String>, Levels);
     /// `lastUseElsewhere(memberId, sessionId)`: the newest Team API use (ms) of the member's other sessions.
     fn last_use_elsewhere(&self, member_id: &str, session_id: &str) -> Option<u64>;
@@ -459,6 +464,18 @@ struct Delivery<'a> {
     desktop_notifies: bool,
     host_event: Option<&'a Value>,
     now: u64,
+    /// The thread of the event, when it names one (`threadId` of a turn, a prompt, an approval, a browser step).
+    thread_id: Option<&'a str>,
+}
+
+/// `PROJECT_SHARING_CAPABILITY`.
+const PROJECT_SHARING_CAPABILITY: &str = "project-sharing-v1";
+
+/// The thread that an event names.
+fn thread_of_event(event: &Value) -> Option<&str> {
+    str_of(event, "threadId")
+        .or_else(|| event.get("approval").and_then(|approval| str_of(approval, "threadId")))
+        .or_else(|| event.get("request").and_then(|request| str_of(request, "threadId")))
 }
 
 fn redact_text(text: &str) -> String {
@@ -760,7 +777,10 @@ impl PushNotifications {
         if let Some(agent_id) = agent_id
             && self.ports.hidden_agents(&stored.member_id, stored.protocol, agents).contains(agent_id)
         {
-            return false;
+            let sharing = target.capabilities.contains(PROJECT_SHARING_CAPABILITY);
+            if !self.ports.chat_open(&stored.member_id, agent_id, delivery.thread_id, agents, sharing) {
+                return false;
+            }
         }
         let used = if delivery.desktop_notifies {
             self.last_use_elsewhere(&stored.member_id, &stored.session_id)
@@ -843,7 +863,7 @@ impl PushNotifications {
                 return;
             }
             let agents = host.services().agents().list_agents().await.unwrap_or_default();
-            let delivery = Delivery { desktop_notifies, host_event: Some(host_event), now: now_ms() };
+            let delivery = Delivery { desktop_notifies, host_event: Some(host_event), now: now_ms(), thread_id: thread_of_event(&event) };
             let targets = self.reached(targets, Some(&agent_id), &agents, &delivery).await;
             if targets.is_empty() {
                 return;
@@ -953,7 +973,7 @@ impl PushNotifications {
             return;
         }
         let agents = host.services().agents().list_agents().await.unwrap_or_default();
-        let delivery = Delivery { desktop_notifies: false, host_event: None, now: now_ms() };
+        let delivery = Delivery { desktop_notifies: false, host_event: None, now: now_ms(), thread_id: None };
         let targets = self.reached(targets, None, &agents, &delivery).await;
         let sender = redact_text(str_of(&message, "senderName").unwrap_or_default());
         let text = redact_text(str_of(&message, "text").unwrap_or_default());
@@ -996,7 +1016,7 @@ impl PushNotifications {
             return;
         }
         let agents = host.services().agents().list_agents().await.unwrap_or_default();
-        let delivery = Delivery { desktop_notifies: false, host_event: None, now: now_ms() };
+        let delivery = Delivery { desktop_notifies: false, host_event: None, now: now_ms(), thread_id: None };
         let targets = self.reached(targets, Some(&agent_id), &agents, &delivery).await;
         let agent = agents.iter().find(|agent| str_of(agent, "id") == Some(agent_id.as_str()));
         let user_hidden = agent.is_some_and(|agent| agent.get("hiddenAt").is_some_and(|at| !at.is_null()));
@@ -1041,7 +1061,7 @@ impl PushNotifications {
             return;
         }
         let agents = host.services().agents().list_agents().await.unwrap_or_default();
-        let delivery = Delivery { desktop_notifies: true, host_event: None, now: now_ms() };
+        let delivery = Delivery { desktop_notifies: true, host_event: None, now: now_ms(), thread_id: None };
         let targets = self.reached(targets, None, &agents, &delivery).await;
         let need = if approval { "chat" } else { "view" };
         for target in targets {

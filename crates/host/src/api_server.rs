@@ -361,18 +361,11 @@ impl Inner {
             }
             EventTarget::Members { capability, event_for } => {
                 let admins = self.admin_ids();
-                let answers: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> = Default::default();
                 self.events.send_each(|capabilities, member| {
                     if !capabilities.contains(*capability) {
                         return None;
                     }
-                    answers
-                        .borrow_mut()
-                        .entry(member.to_string())
-                        .or_insert_with(|| {
-                            event_for(member, admins.contains(member)).map(|event| codebot_team::js::stringify(&event))
-                        })
-                        .clone()
+                    event_for(member, admins.contains(member), capabilities).map(|event| codebot_team::js::stringify(&event))
                 });
             }
         }
@@ -654,6 +647,10 @@ fn now_iso() -> String {
 impl TeamApi for LoopbackTeamApi {
     fn agent_level(&self, member: &MemberSummary, agent_id: &str) -> String {
         self.inner.routes.agent_level(member, agent_id)
+    }
+
+    fn project_sharing(&self) -> Option<Arc<crate::api_routes::project_sharing::ProjectSharing>> {
+        self.inner.routes.project_sharing().cloned()
     }
 
     fn start(&self) -> BoxFuture<'_, HostResult<Option<u16>>> {

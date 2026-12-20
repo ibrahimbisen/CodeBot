@@ -79,6 +79,7 @@ pub mod profile;
 pub mod request;
 pub mod schema;
 pub mod send;
+pub mod share;
 pub mod state;
 pub mod turn;
 

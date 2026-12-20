@@ -3,6 +3,7 @@
 use super::codebot::listed_description;
 use super::dispatch::Cx;
 use super::env::Res;
+use super::share;
 use super::turn;
 use crate::contracts::{is_generated_agent_id, is_uuid_v4};
 use crate::texts::{Param, text_with};
@@ -23,9 +24,11 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// `#reachableAgents(senderAgentId, requesterIds)`: the sender, and each agent that every requester may chat with.
-pub fn reachable_agents(cx: &Cx<'_>, sender: &str, requester_ids: &[String]) -> Res<Vec<Value>> {
+/// `#reachableAgents(senderAgentId, requesterIds)`: the sender, and each agent that every requester may chat with and
+/// whose main chat every member of the audience reads. The flag tells that the audience rule left an agent out.
+pub fn reachable_agents(cx: &Cx<'_>, sender: &str, requester_ids: &[String], audience: &[String]) -> Res<(Vec<Value>, bool)> {
     let mut reachable = Vec::new();
+    let mut left_out = false;
     for agent in cx.env.list_agents()? {
         let id = text(&agent, "id");
         let mut allowed = true;
@@ -36,12 +39,16 @@ pub fn reachable_agents(cx: &Cx<'_>, sender: &str, requester_ids: &[String]) -> 
                     break;
                 }
             }
+            if allowed && !share::all_read(cx.env, audience, id, &share::Chat::Main)? {
+                allowed = false;
+                left_out = true;
+            }
         }
         if allowed {
             reachable.push(agent);
         }
     }
-    Ok(reachable)
+    Ok((reachable, left_out))
 }
 
 /// `new Date(ms).toISOString()`.
@@ -50,7 +57,7 @@ fn iso_at(ms: f64) -> String {
 }
 
 /// `list_agents`: the agents the turn may reach, with their state.
-pub fn list_agents(cx: &Cx<'_>, sender: &str, turn_id: &str) -> Res<Value> {
+pub fn list_agents(cx: &Cx<'_>, sender: &str, thread_id: &str, turn_id: &str) -> Res<Value> {
     let env = cx.env;
     let unresolved: HashSet<String> = env
         .unresolved_deliveries()?
@@ -60,8 +67,10 @@ pub fn list_agents(cx: &Cx<'_>, sender: &str, turn_id: &str) -> Res<Value> {
         .collect();
     let open_waits = env.waits_count_by_agent()?;
     let requester_ids = turn::member_requesters(cx, sender, turn_id)?;
+    let audience = share::audience(env, sender, thread_id, turn_id)?;
+    let (reachable, left_out) = reachable_agents(cx, sender, &requester_ids, &audience)?;
     let mut agents = Vec::new();
-    for agent in reachable_agents(cx, sender, &requester_ids)? {
+    for agent in reachable {
         let id = text(&agent, "id");
         let queue = env.list_queue(id)?;
         let deliveries = queue.get("deliveries").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -111,7 +120,8 @@ pub fn list_agents(cx: &Cx<'_>, sender: &str, turn_id: &str) -> Res<Value> {
         }
         agents.push(Value::Object(entry));
     }
-    Ok(tool_result(&json!({ "agents": agents })))
+    let result = tool_result(&json!({ "agents": agents }));
+    Ok(if left_out { share::with_left_out(result) } else { result })
 }
 
 const NEAR_ID_EDITS: usize = 2;

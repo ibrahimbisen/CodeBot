@@ -426,6 +426,7 @@ pub fn projects_event(value: &Value) -> EventResult {
         "projects-changed" => (&["projectId", "projects"], &["projects"]),
         "project-chats-changed" => (&["projectId", "chats", "removedTaskIds"], &["chats", "removedTaskIds"]),
         "project-activity-changed" => (&["activity"], &["activity"]),
+        "project-sharing-changed" => (&["projectId"], &[]),
         _ => return Ok(None),
     };
     let project_id_ok = kind == "project-activity-changed"

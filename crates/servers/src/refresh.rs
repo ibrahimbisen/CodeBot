@@ -263,7 +263,14 @@ impl Inner {
 
     /// `#emitRoster(serverId, agents, bufferedLive)`.
     fn emit_roster(&self, server_id: &str, agents: Vec<Value>, buffered_live: bool) {
-        self.refresh().agent_rosters.insert(server_id.to_string(), agents.clone());
+        let before = self.refresh().agent_rosters.insert(server_id.to_string(), agents.clone());
+        if let Some(before) = before {
+            let now: std::collections::HashSet<String> = agents.iter().map(|agent| text_of(agent, "id")).collect();
+            if before.iter().any(|agent| !now.contains(&text_of(agent, "id"))) {
+                // An agent left the list (its share ended): its cached files must not be served again.
+                self.files.forget(server_id);
+            }
+        }
         let colored = self.with_agent_colors(server_id, &agents);
         self.emit_agent(server_id, json!({ "type": "agents-changed", "agents": colored }), buffered_live);
     }
@@ -740,6 +747,34 @@ mod tests {
         assert_eq!(with_chat_color(&json!({"chatColor": "red", "id": "m"}), None), json!({"id": "m"}));
         assert!(same_colors(Some(&vec![("a".into(), json!("red"))]), &[("a".into(), json!("red"))]));
         assert!(!same_colors(None, &[]));
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_leaves_the_list_forgets_the_cached_files_of_its_server() {
+        struct Plain;
+        impl crate::store::TokenCipher for Plain {
+            fn encrypt(&self, value: &str) -> crate::error::Outcome<Vec<u8>> {
+                Ok(value.as_bytes().to_vec())
+            }
+            fn decrypt(&self, value: &[u8]) -> crate::error::Outcome<String> {
+                Ok(String::from_utf8_lossy(value).into_owned())
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let config = crate::manager::ManagerConfig::new(
+            folder.path().join("servers.json"),
+            Arc::new(Plain),
+            codebot_app_services::AppServices::default(),
+        );
+        let manager = crate::manager::RemoteServerManager::new(config);
+        let inner = &manager.0;
+        let agent = |id: &str| json!({ "id": id, "name": id });
+        inner.files.keep_for_test("host-1", "a").await;
+        inner.emit_roster("host-1", vec![agent("a1"), agent("a2")], false);
+        inner.emit_roster("host-1", vec![agent("a1"), agent("a2"), agent("a3")], false);
+        assert_eq!(inner.files.kept_for_test().len(), 1);
+        inner.emit_roster("host-1", vec![agent("a1"), agent("a3")], false);
+        assert!(inner.files.kept_for_test().is_empty());
     }
 
     #[test]

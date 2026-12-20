@@ -384,6 +384,10 @@ impl GuestChats {
         shown
     }
 
+    pub fn has_guest(&self, member_id: &str) -> bool {
+        self.mine().iter().filter_map(|record| self.door(&record.channel_id)).any(|door| door.store.lock().member(member_id).is_some_and(|member| is_guest(&member)))
+    }
+
     pub async fn end(&self, channel_id: &str, member_ids: &[String]) -> HostResult<()> {
         let Some(door) = self.door(channel_id) else {
             if self.record(channel_id).is_some_and(|record| record.server_id.is_some()) {

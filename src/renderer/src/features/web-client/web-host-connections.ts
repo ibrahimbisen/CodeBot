@@ -213,7 +213,8 @@ export function createWebHostConnections(options: {
           if (
             event.type === "projects-changed" ||
             event.type === "project-chats-changed" ||
-            event.type === "project-activity-changed"
+            event.type === "project-activity-changed" ||
+            event.type === "project-sharing-changed"
           )
             return;
           if (event.type === "agents-changed") {

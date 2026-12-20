@@ -348,7 +348,7 @@ impl AttachmentCache {
     }
 
     #[cfg(test)]
-    fn cached(&self) -> Vec<String> {
+    pub(crate) fn cached(&self) -> Vec<String> {
         lock(&self.state).oldest_first()
     }
 }

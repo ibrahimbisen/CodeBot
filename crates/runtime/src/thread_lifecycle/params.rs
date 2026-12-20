@@ -280,6 +280,21 @@ impl ThreadLifecycle {
         }
     }
 
+    /// Whether the agent is shared with a limited person. An error gives the last answer for this agent, and "shared" when
+    /// there is none: the apps stay off, they never stay on by mistake.
+    pub(super) fn shared_with_limited(&self, ports: &mut dyn TurnPorts, agent_id: &Value) -> bool {
+        let key = text_of(Some(agent_id));
+        let answer = sync(ports, "options.sharedWithLimited", std::slice::from_ref(agent_id)).ok().and_then(|value| value.as_bool());
+        let mut known = self.shared_answers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match answer {
+            Some(answer) => {
+                known.insert(key, answer);
+                answer
+            }
+            None => known.get(&key).copied().unwrap_or(true),
+        }
+    }
+
     /// `codexConfigEffect(...)`: `{config: {...}}` for Codex, nothing for the other providers.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn codex_config(&self, ports: &mut dyn TurnPorts, agent: &Value, client: &Client, configs: &[Value], own: &Value, runtimes: &Value, environment: &Value) -> Res<Option<Value>> {
@@ -298,6 +313,11 @@ impl ThreadLifecycle {
         }
         config.insert("tools".into(), json!({ "update_plan": { "enabled": true }, "experimental_request_user_input": { "enabled": false } }));
         put(&mut config, "model_reasoning_effort", agent.get("reasoningEffort"));
+        // Codex apps (the connectors of the ChatGPT account) are tools of the owner that the host cannot hold back one call at
+        // a time. An agent that is shared with a limited person starts its threads with them off.
+        if self.shared_with_limited(ports, &agent["id"]) {
+            config.insert("features.apps".into(), json!(false));
+        }
         config.insert("features.goals".into(), json!(false));
         config.insert("features.request_permissions_tool".into(), json!(false));
         config.insert("features.multi_agent_v2_dynamic_tools".into(), json!(true));
@@ -368,6 +388,11 @@ impl ThreadLifecycle {
         if truthy(Some(&sync(ports, "lockLevel.lockEnforced", std::slice::from_ref(agent))?)) {
             let level = sync(ports, "lockLevel.agentLockLevel", std::slice::from_ref(agent))?;
             identity.push(json!(format!("lock-{}", text_of(Some(&level)))));
+        }
+        // A Codex thread that started with the apps of the owner on is not the thread of an agent that is shared with a limited
+        // person: the fingerprint changes, so the next start makes a new thread (a running turn is not cut).
+        if agent.get("provider").and_then(Value::as_str) == Some("codex") && self.shared_with_limited(ports, &agent["id"]) {
+            identity.push(json!("apps-off"));
         }
         if !arr(&folders).is_empty() {
             let mut entry = vec![json!("folders")];
@@ -655,5 +680,38 @@ impl ThreadLifecycle {
             spread_into(&mut params, &config);
         }
         Ok(Value::Object(js_order(params)))
+    }
+}
+
+#[cfg(test)]
+mod shared_answer_tests {
+    use super::*;
+    use crate::turn_lifecycle::{PortError, PortResult};
+
+    /// Answers `options.sharedWithLimited` from a list, one answer for each call; `None` is an error.
+    struct Answers(Vec<Option<bool>>);
+    impl TurnPorts for Answers {
+        fn call(&mut self, _name: &str, _args: &[Value]) -> PortResult {
+            match self.0.remove(0) {
+                Some(answer) => Ok(json!(answer)),
+                None => Err(PortError("{\"kind\":\"Error\",\"message\":\"host gone\"}".into())),
+            }
+        }
+        fn put_snapshot(&mut self, _agent_id: &str, _thread_id: &str, _snapshot: &Value) {}
+    }
+
+    /// An error gives the last answer; with no answer yet, it gives "shared"; each agent has its own answer.
+    #[test]
+    fn an_error_keeps_the_last_answer_and_without_one_counts_as_shared() {
+        let lifecycle = ThreadLifecycle::default();
+        let (a, b) = (json!("a1"), json!("a2"));
+        let mut ports = Answers(vec![None, Some(false), None, None, Some(true), None, None]);
+        assert!(lifecycle.shared_with_limited(&mut ports, &a), "no answer yet: shared");
+        assert!(!lifecycle.shared_with_limited(&mut ports, &a));
+        assert!(!lifecycle.shared_with_limited(&mut ports, &a), "an error keeps false");
+        assert!(lifecycle.shared_with_limited(&mut ports, &b), "another agent has no answer yet");
+        assert!(lifecycle.shared_with_limited(&mut ports, &a));
+        assert!(lifecycle.shared_with_limited(&mut ports, &a), "an error keeps true");
+        assert!(lifecycle.shared_with_limited(&mut ports, &b));
     }
 }

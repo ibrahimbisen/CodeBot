@@ -44,13 +44,18 @@ pub const METHODS: &[&str] = &[
     "projects:list-activity",
 ];
 
+/// The sharing requests of a project (`ProjectSharingOperations`). The other server answers them through [`remote`];
+/// the local server through the app's [`LocalSharing`] port.
+pub const SHARING_METHODS: &[&str] =
+    &["projects:get-sharing", "projects:set-sharing", "projects:list-share-chats", "projects:leave"];
+
 /// `projects:choose-folder` (a `payloadHandler`, not scoped).
 pub const CHOOSE_FOLDER: &str = "projects:choose-folder";
 /// The project requests that use the shell: [`CHOOSE_FOLDER`].
 pub const SHELL_METHODS: &[&str] = &[CHOOSE_FOLDER];
 
 /// The project events (`forwardProjectEvent`).
-pub const EVENTS: &[&str] = &["projects:changed", "projects:chats-changed", "projects:activity-changed"];
+pub const EVENTS: &[&str] = &["projects:changed", "projects:chats-changed", "projects:activity-changed", "projects:sharing-changed"];
 
 /// Internal: the dialog options of `projects:choose-folder` for a payload (`{ title, defaultPath }`, or the error of
 /// the payload or of a missing project).
@@ -80,6 +85,10 @@ pub fn remote_project_event(server_id: &str, event: &Value) -> Option<(&'static 
         "project-activity-changed" => {
             payload.insert("activity".to_owned(), event["activity"].clone());
             "projects:activity-changed"
+        }
+        "project-sharing-changed" => {
+            payload.insert("projectId".to_owned(), event["projectId"].clone());
+            "projects:sharing-changed"
         }
         _ => return None,
     };
@@ -150,6 +159,13 @@ fn parse(channel: &str, payload: &Value) -> Outcome<Parsed> {
         "projects:set-chat-archived" => Input(inputs::set_chat_archived(payload)?),
         "projects:set-chat-pinned" => Input(inputs::set_chat_pinned(payload)?),
         "projects:set-chat-runtime" => Input(inputs::set_chat_runtime(payload)?),
+        "projects:get-sharing" | "projects:leave" => Id(inputs::project_id(Some(payload))?),
+        "projects:set-sharing" | "projects:list-share-chats" => {
+            if !payload.is_object() {
+                return Err(Failure::text("Invalid project request."));
+            }
+            Input(payload.clone())
+        }
         other => return Err(Failure::text(format!("Unknown project channel {other}"))),
     })
 }

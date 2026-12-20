@@ -42,6 +42,9 @@ pub struct EnqueueInput {
     pub sender: Value,
     pub sender_member: Option<Value>,
     pub requester_ids: Option<Vec<String>>,
+    /// The carried audience of project sharing. `Some` (an empty list too) is recorded in memory for an agent message.
+    /// It is never stored with the message.
+    pub audience_ids: Option<Vec<String>>,
     pub recipient_agent_ids: Vec<String>,
     pub text: String,
     /// `None`: undefined or null.
@@ -81,6 +84,7 @@ impl EnqueueInput {
             sender: value.get("sender").cloned().unwrap_or(Value::Null),
             sender_member: present(value, "senderMember"),
             requester_ids: opt_list(value, "requesterIds"),
+            audience_ids: opt_list(value, "audienceIds"),
             recipient_agent_ids: strings_of(value, "recipientAgentIds"),
             text: opt_text(value, "text").unwrap_or_default(),
             reply_to_message_id: opt_text(value, "replyToMessageId"),
@@ -355,6 +359,7 @@ impl MailboxStore {
         self.state.messages.push(Value::Object(message));
         super::record_restart_activity();
         self.state.deliveries.extend(deliveries);
+        self.note_audience(message_id, input);
         let key = input.idempotency_key.as_deref().filter(|k| !k.is_empty());
         if let Some(key) = key {
             self.remember_idempotency_key(key, message_id);
@@ -376,6 +381,7 @@ impl MailboxStore {
             let ids: HashSet<&String> = delivery_ids.iter().collect();
             self.state.messages.retain(|m| s(m, "id") != message_id);
             self.state.deliveries.retain(|d| !ids.contains(&s(d, "id").to_string()));
+            self.audience.remove(message_id);
             if let Some(key) = key
                 && self.state.idempotency_get(key) == Some(message_id)
             {
@@ -389,6 +395,21 @@ impl MailboxStore {
             return Err(error);
         }
         Ok(paths_of(&used))
+    }
+
+    /// Keeps the carried audience of an agent message, and drops the records of messages that no delivery waits for.
+    fn note_audience(&mut self, message_id: &str, input: &EnqueueInput) {
+        if s(&input.sender, "kind") == "agent"
+            && let Some(ids) = &input.audience_ids
+        {
+            self.audience.insert(message_id.to_string(), ids.clone());
+        }
+        if self.audience.is_empty() {
+            return;
+        }
+        let open: HashSet<&str> =
+            self.state.deliveries.iter().filter(|delivery| super::state::is_active(delivery)).map(|d| s(d, "messageId")).collect();
+        self.audience.retain(|id, _| open.contains(id.as_str()));
     }
 
     /// `#answerReturn(input, recipients)`.
@@ -636,6 +657,7 @@ impl MailboxStore {
         let input = EnqueueInput {
             sender: json!({ "kind": "agent", "agentId": teammate }),
             requester_ids: request.get("requesterIds").filter(|v| v.is_array()).map(|_| strings_of(request, "requesterIds")),
+            audience_ids: self.audience.get(&request_id).cloned(),
             recipient_agent_ids: vec![requester.clone()],
             text: ["Status: blocked", &result, "Evidence: none", unblock].join("\n"),
             reply_to_message_id: Some(request_id),

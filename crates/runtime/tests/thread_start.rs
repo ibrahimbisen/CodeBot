@@ -141,6 +141,8 @@ fn rust_only_port(name: &str) -> Option<Value> {
         "scaffold.refreshAgentFileMap" => Some(Value::Null),
         // Rust only: the user's `~/.claude` instructions for the providers other than Claude.
         "options.userInstructions" => Some(Value::Null),
+        // Rust only: whether the agent is shared with a limited person.
+        "options.sharedWithLimited" => Some(Value::Bool(false)),
         // Rust only: whether the CLI runs in the agent's own folder (the replay has no project).
         "workspace.cliReadsWorkspace" => Some(Value::Bool(true)),
         _ => None,

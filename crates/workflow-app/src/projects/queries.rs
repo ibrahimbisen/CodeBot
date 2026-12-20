@@ -118,6 +118,91 @@ impl ProjectChatQueries {
         Ok(ChatRowPage { rows: shown, next_cursor })
     }
 
+    /// Like `page`, but only rows that `readable` accepts. It filters before it pages, so the cursor shows nothing of
+    /// other rows (`pageReadable`).
+    pub fn page_readable(
+        &self,
+        agent_ids: &[String],
+        archived: &str,
+        cursor: Option<&str>,
+        limit: usize,
+        readable: &dyn Fn(&ChatRow) -> bool,
+    ) -> Outcome<ChatRowPage> {
+        let mut kept: Vec<ChatRow> = Vec::new();
+        let mut at = cursor.map(str::to_owned);
+        loop {
+            let raw = self.page(agent_ids, archived, at.as_deref(), project_limits::CHATS_PAGE)?;
+            for row in raw.rows {
+                if !readable(&row) {
+                    continue;
+                }
+                if kept.len() >= limit
+                    && let Some(last) = kept.last()
+                {
+                    let next_cursor = Some(encode_cursor(&json!({
+                        "pinned": i32::from(last.settings.pinned),
+                        "updatedAt": last.updated_at,
+                        "threadId": last.thread_id,
+                    })));
+                    return Ok(ChatRowPage { rows: kept, next_cursor });
+                }
+                kept.push(row);
+            }
+            match raw.next_cursor {
+                None => return Ok(ChatRowPage { rows: kept, next_cursor: None }),
+                Some(next) => at = Some(next),
+            }
+        }
+    }
+
+    /// Every chat row of these agents, newest first (`allRows`).
+    pub fn all_rows(&self, agent_ids: &[String]) -> Outcome<Vec<ChatRow>> {
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = self.page(agent_ids, "include", cursor.as_deref(), project_limits::CHATS_PAGE)?;
+            rows.extend(page.rows);
+            match page.next_cursor {
+                None => return Ok(rows),
+                Some(next) => cursor = Some(next),
+            }
+        }
+    }
+
+    /// Like `search`, but only hits in chats that `readable` accepts (`searchReadable`).
+    pub fn search_readable(
+        &self,
+        agent_ids: &[String],
+        query: &str,
+        cursor: Option<&str>,
+        limit: usize,
+        readable: &dyn Fn(&ChatRow) -> bool,
+    ) -> Outcome<ChatMatchPage> {
+        let mut kept: Vec<ChatMatch> = Vec::new();
+        let mut offset = cursor.map(decode_offset_cursor).transpose()?.unwrap_or(0);
+        let mut resume = offset;
+        loop {
+            let raw = self.search(agent_ids, query, Some(&encode_cursor(&json!({ "offset": offset }))), project_limits::CHATS_PAGE)?;
+            let count = raw.matches.len() as u64;
+            let mut seen = 0u64;
+            for found in raw.matches {
+                seen += 1;
+                if !readable(&found.row) {
+                    continue;
+                }
+                if kept.len() >= limit {
+                    return Ok(ChatMatchPage { matches: kept, next_cursor: Some(encode_cursor(&json!({ "offset": resume }))) });
+                }
+                kept.push(found);
+                resume = offset + seen;
+            }
+            if raw.next_cursor.is_none() {
+                return Ok(ChatMatchPage { matches: kept, next_cursor: None });
+            }
+            offset += count;
+        }
+    }
+
     pub fn chat(&self, agent_id: &str, task_id: &str) -> Outcome<Option<ChatRow>> {
         let rows = self.rows("cqChat", vec![json!(agent_id), json!(task_id), json!(task_id)])?;
         rows.first().map(decode_chat_row).transpose()

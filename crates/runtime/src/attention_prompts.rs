@@ -15,7 +15,7 @@ const MCP_ELICITATION_DECLINE: &str = "Don't allow";
 pub const MCP_ELICITATION_DECISION_QUESTION_ID: &str = "mcp-elicitation-decision";
 const COMPUTER_USE_MCP_SERVER_NAME: &str = "computer_use";
 const CODEX_APPS_MCP_SERVER_NAME: &str = "codex_apps";
-const RESERVED_MCP_SERVER_NAMES: [&str; 2] = ["codebot", "codebot_browser"];
+use crate::tools::net::mcp::RESERVED_MCP_SERVER_NAMES;
 const CODEX_MCP_TOOL_CALL_APPROVAL_KIND: &str = "mcp_tool_call";
 
 pub const PLAN_MODE_OFF: &str =

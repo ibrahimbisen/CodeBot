@@ -268,6 +268,7 @@
     "./team-protocol/chat-invitations-v1": "./src/team-protocol/chat-invitations-v1.ts",
     "./team-protocol/visiting-agents-v1": "./src/team-protocol/visiting-agents-v1.ts",
     "./team-protocol/group-chat-v1": "./src/team-protocol/group-chat-v1.ts",
+    "./team-protocol/project-sharing-v1": "./src/team-protocol/project-sharing-v1.ts",
     "./team-protocol/projects-v1": "./src/team-protocol/projects-v1.ts",
     "./team-protocol/slash-commands-v1": "./src/team-protocol/slash-commands-v1.ts",
     "./team-protocol/replies-v1": "./src/team-protocol/replies-v1.ts",

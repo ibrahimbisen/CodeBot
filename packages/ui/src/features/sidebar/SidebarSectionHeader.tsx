@@ -184,6 +184,13 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
             >
               {headerProps.name}
             </span>
+            <Show when={props.sectionMark?.(headerProps.sectionId)}>
+              {(mark) => (
+                <Badge class="sidebar-section-mark" variant="secondary">
+                  {mark()}
+                </Badge>
+              )}
+            </Show>
             <Show when={hidden() > 0}>
               <span class="sidebar-section-count" aria-hidden="true">
                 {t("sidebar.section.count", { count: hidden() })}

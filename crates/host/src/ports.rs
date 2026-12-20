@@ -143,6 +143,10 @@ pub trait TeamApi: Send + Sync {
         let _ = (member, agent_id);
         "manage".to_string()
     }
+    /// The project sharing of the server (the audience of the agent's tools), when the host has a share store.
+    fn project_sharing(&self) -> Option<Arc<crate::api_routes::project_sharing::ProjectSharing>> {
+        None
+    }
     fn refresh_presence(&self) {}
     fn refresh_identity(&self) {}
     fn refresh_appearance(&self) {}

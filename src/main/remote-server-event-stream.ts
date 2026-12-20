@@ -19,7 +19,7 @@ import type { HostRestartEvent } from "@codebot/contracts/team-protocol/host-upd
 import type { LiveVoiceEvent } from "@codebot/contracts/team-protocol/live-voice-v1";
 import type { MachineAlertEvent } from "@codebot/contracts/team-protocol/machine-resources-v1";
 import { optionalTeamEvent, optionalTeamEventToCurrent } from "@codebot/contracts/team-protocol/optional-events";
-import { type ProjectsWireEvent, projectsWireEvent } from "@codebot/contracts/team-protocol/projects-v1";
+import { type RemoteProjectEvent, remoteProjectEvent } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import {
   addPromptQuestionDetails,
   TEAM_PROMPT_DETAIL_CAPABILITY,
@@ -100,7 +100,7 @@ export interface RemoteEventStreamOptions {
   onHostAppearance: (serverId: string, event: HostAppearanceEvent) => void;
   onMachineAlert: (serverId: string, event: MachineAlertEvent) => void;
   onLiveVoice: (serverId: string, event: LiveVoiceEvent) => void;
-  onProjectEvent?: (serverId: string, event: ProjectsWireEvent) => void;
+  onProjectEvent?: (serverId: string, event: RemoteProjectEvent) => void;
   onOffline: (serverId: string) => void;
   onChanged: () => void;
 }
@@ -538,7 +538,7 @@ export class RemoteEventStream {
           }
           try {
             const value = JSON.parse(message.data);
-            const projectEvent = projectsWireEvent(value);
+            const projectEvent = remoteProjectEvent(value);
             if (projectEvent) {
               this.#onProjectEvent?.(serverId, projectEvent);
               return;
@@ -577,6 +577,8 @@ export class RemoteEventStream {
             } else if (event.type === "live-voice") {
               this.#onLiveVoice(serverId, event);
             } else if (event.type === "client-browser-command") {
+            } else if (event.type === "project-sharing-changed") {
+              this.#onProjectEvent?.(serverId, event);
             } else if (event.type === "channel-typing" || event.type === "channel-people-changed") {
             } else {
               if (!agentEventsReady) {

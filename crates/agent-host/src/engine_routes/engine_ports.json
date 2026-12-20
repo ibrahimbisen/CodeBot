@@ -288,6 +288,7 @@
     "options.responseStyle",
     "options.routineThread",
     "options.sectionTeammates",
+    "options.sharedWithLimited",
     "options.skillRevision",
     "options.vaultItems",
     "options.workingStyle",

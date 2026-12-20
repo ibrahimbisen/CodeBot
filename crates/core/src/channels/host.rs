@@ -58,7 +58,7 @@ mod workspace_file;
 #[cfg(test)]
 mod capability_guard;
 
-pub(crate) fn app_host(context: &Context) -> Arc<HostApp> {
+pub fn app_host(context: &Context) -> Arc<HostApp> {
     let shared = context.shared(|context| {
         let sender = context.clone();
         let on_status: StatusListener = Arc::new(move |status| sender.emit(codebot_host::rpc::EVENT, status.clone()));
@@ -95,7 +95,7 @@ pub(crate) fn app_host(context: &Context) -> Arc<HostApp> {
         }));
         // The services of the Team API route groups (`options.vault`, `options.admin`, ...).
         let store = app.team_api().store();
-        app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store));
+        app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store, Arc::clone(&app.service)));
         if let Some(chats) = app.team_api().routes().chat_agents() {
             app.guest_chats().set_chats(Arc::clone(chats));
             if app.guest_chats().available() {

@@ -50,6 +50,9 @@ pub async fn steer_queued_message(host: &Arc<AgentHost>, input: &Value) -> Agent
 
 /// `QueueControls.steer(input, busyModeSteer)`.
 pub async fn steer(host: &Arc<AgentHost>, input: &Value, busy_mode_steer: bool) -> Result<(), SteerFailure> {
+    if crate::access_end::holds_delivery(host, input["deliveryId"].as_str().unwrap_or_default()) {
+        return Err(failure(crate::texts::text("error.project.chatNotShared")));
+    }
     let mut ports = HostQueuePorts::new(host);
     // `hooks.taskThreadId` throws for a delivery whose task is gone, after the agent and its client are checked.
     let agent_id = input["agentId"].as_str().unwrap_or_default();

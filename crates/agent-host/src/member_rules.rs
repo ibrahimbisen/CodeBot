@@ -1,5 +1,6 @@
 use crate::host::AgentHost;
 use crate::tools::env::{Res, ToolEnv};
+use codebot_runtime::tools::ToolError;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -47,7 +48,11 @@ pub(crate) fn people_behind_turn(host: &Arc<AgentHost>, env: &dyn ToolEnv, agent
     for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
         let text = |path: &str| context.pointer(path).and_then(Value::as_str).unwrap_or_default();
         let sender_agent = Some(text("/delivery/sender/agentId")).filter(|_| text("/delivery/sender/kind") == "agent");
-        for person in people_behind_message(host, env, text("/delivery/messageId"), sender_agent)? {
+        let mut people = people_behind_message(host, env, text("/delivery/messageId"), sender_agent)?;
+        if people.is_empty() {
+            people = crate::channels::askers::askers(host, text("/delivery/id")).map_err(|error| ToolError::Failed(error.message))?;
+        }
+        for person in people {
             if !found.contains(&person) {
                 found.push(person);
             }

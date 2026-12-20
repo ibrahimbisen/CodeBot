@@ -48,7 +48,9 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         let provider = request.arg(1).as_str().unwrap_or_default();
         let account = request.arg(2).as_str();
         let globally_on = || weak.upgrade().is_some_and(|host| host.providers().provider_setting_on(provider));
-        Ok(crate::providers::project_use::block(agent_id, provider, account, globally_on).map_or(Value::Null, Value::String))
+        let block = crate::providers::project_use::block(agent_id, provider, account, globally_on);
+        let block = block.or_else(|| weak.upgrade().and_then(|host| crate::external_tools::start_block(&host, agent_id)));
+        Ok(block.map_or(Value::Null, Value::String))
     });
     ports.answer(scope, "sessionSettings.sessionSettingsOverrides", |request| {
         Ok(session_settings_overrides(request.arg(0)))

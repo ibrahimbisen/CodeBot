@@ -25,6 +25,10 @@ import {
 } from "@codebot/contracts/team-protocol";
 import { encodeTeamCapabilitiesV10, teamCapabilitiesForProtocol } from "@codebot/contracts/team-protocol/current";
 import {
+  PROJECT_SHARING_CAPABILITY,
+  PROJECT_SHARING_ROUTES,
+} from "@codebot/contracts/team-protocol/project-sharing-v1";
+import {
   PROJECTS_V1_CAPABILITY,
   PROJECTS_V1_CODECS,
   PROJECTS_V1_ROUTES,
@@ -222,6 +226,8 @@ const { SidebarLayoutStore } = await import("../src/backend/sidebar-layout-store
 const { ProjectService } = await import("../src/backend/projects/project-service");
 const { TeamApiServer } = await import("../src/main/team-api-server");
 const { AGENT_ACCESS_FILE, AgentAccessStore } = await import("../src/main/agent-access-store");
+const { ProjectSharingHost } = await import("../src/main/project-share-access");
+const { PROJECT_SHARES_FILE, ProjectShareStore } = await import("../src/main/project-share-store");
 const { TeamStore } = await import("../src/main/team-store");
 
 interface Check {
@@ -832,6 +838,18 @@ try {
     importSignIn: unused,
     answerHttpSignIn: unused,
   };
+  const shareStore = new ProjectShareStore(join(teamDir, PROJECT_SHARES_FILE));
+  assert.equal(await run(shareStore.load()), true, "The project shares file did not load.");
+  const shares = new ProjectSharingHost({
+    store: shareStore,
+    projects,
+    team,
+    agentAccess: access,
+    agents: () => agents.listAgents(),
+    isLockEnforced: () => true,
+    autoApprove: () => false,
+    remoteScreenAllMembers: () => false,
+  });
   const server = new TeamApiServer({
     store: team,
     agents,
@@ -842,6 +860,7 @@ try {
     hiddenAgents: agents,
     agentAccess: access,
     projects,
+    projectShares: shares,
   });
   const port = await Effect.runPromise(server.start());
   try {
@@ -930,6 +949,12 @@ try {
       { status: compatibility.status, body: served.slice(0, 300) },
     );
 
+    pass(
+      "The host reports project sharing to a protocol 10 client, because it serves it",
+      compatibility.status === 200 && served.includes(PROJECT_SHARING_CAPABILITY),
+      { status: compatibility.status },
+    );
+
     const refusedMember = await wire(PROJECTS_V1_ROUTES.list, member);
     const withoutCapability = await wire(
       PROJECTS_V1_ROUTES.list,
@@ -939,8 +964,9 @@ try {
     );
     const viaGet = await call("GET", PROJECTS_V1_ROUTES.list, { token: ownerToken });
     pass(
-      "A member gets 403, a client without the capability gets 400, and a GET gets 404",
-      refusedMember.status === 403 &&
+      "A member with no share sees no project, a client without the capability gets 400, and a GET gets 404",
+      refusedMember.status === 200 &&
+        JSON.stringify(refusedMember.body) === "[]" &&
         withoutCapability.status === 400 &&
         JSON.stringify(withoutCapability.body).includes(sourceText("error.project.serverTooOld")) &&
         viaGet.status === 404,
@@ -1156,6 +1182,83 @@ try {
       JSON.stringify(fakeEntries().slice(entriesBefore)).includes("Grace"),
       newStarts.length,
     );
+    const memberId = team.listMembers().find((candidate) => candidate.username === MEMBER.username)?.id;
+    assert.ok(memberId, "The member is not in the member list.");
+    const memberEvents: string[] = [];
+    const memberSocket = new WebSocket(`ws://127.0.0.1:${port}${TEAM_API_ROUTES.events}`, [
+      TEAM_PROTOCOL_V1_WEBSOCKET,
+      `codebot-token.${member}`,
+    ]);
+    await new Promise<void>((resolveOpen, reject) => {
+      memberSocket.addEventListener("open", () => resolveOpen(), { once: true });
+      memberSocket.addEventListener("error", () => reject(new Error("The member socket did not open.")), {
+        once: true,
+      });
+    });
+    memberSocket.addEventListener("message", (message) => {
+      const type = JSON.parse(String(message.data))?.type;
+      if (typeof type === "string") memberEvents.push(type);
+    });
+    memberSocket.send(
+      JSON.stringify({
+        type: "agent-event-scope",
+        includeConversations: false,
+        capabilities: ["agent-runtime-snapshots", PROJECTS_V1_CAPABILITY, PROJECT_SHARING_CAPABILITY],
+      }),
+    );
+    const sharingCall = (token: string, path: string, input: unknown, capabilities?: readonly string[]) =>
+      call("POST", path, { token, body: { input }, ...(capabilities ? { capabilities } : {}) });
+    const oldClient = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10).filter(
+      (capability) => capability !== PROJECT_SHARING_CAPABILITY,
+    );
+    const sharedProjectId = createdRemote.project.id;
+    const beforeShare = await wire(PROJECTS_V1_ROUTES.list, member);
+    const shareSaved = await sharingCall(ownerToken, PROJECT_SHARING_ROUTES.setSharing, {
+      projectId: sharedProjectId,
+      revision: 0,
+      everyone: null,
+      members: [{ memberId, level: "view", chats: { all: true } }],
+    });
+    await until(
+      "the member socket gets the sharing event and the new list",
+      () => memberEvents.includes("project-sharing-changed") && memberEvents.includes("projects-changed"),
+    );
+    const afterShare = await wire(PROJECTS_V1_ROUTES.list, member);
+    const afterShareOld = await wire(PROJECTS_V1_ROUTES.list, member, undefined, oldClient);
+    const memberRead = await wire(PROJECTS_V1_ROUTES.get, member, sharedProjectId);
+    const memberEdit = await wire(PROJECTS_V1_ROUTES.update, member, { projectId: sharedProjectId, name: "Mine" });
+    const memberSharing = await sharingCall(member, PROJECT_SHARING_ROUTES.getSharing, { projectId: sharedProjectId });
+    const ownerSharing = await sharingCall(ownerToken, PROJECT_SHARING_ROUTES.getSharing, {
+      projectId: sharedProjectId,
+    });
+    const oldSharing = await sharingCall(
+      ownerToken,
+      PROJECT_SHARING_ROUTES.getSharing,
+      { projectId: sharedProjectId },
+      oldClient,
+    );
+    pass(
+      "A share shows the project to the member with the capability, never to an old client, and gives no edit right",
+      JSON.stringify(beforeShare.body) === "[]" &&
+        shareSaved.status === 200 &&
+        isProjectSummaryList(afterShare.body) &&
+        afterShare.body.length === 1 &&
+        afterShare.body[0]?.sharing?.myLevel === "view" &&
+        afterShare.body[0]?.sharing?.shared === true &&
+        JSON.stringify(afterShareOld.body) === "[]" &&
+        memberRead.status === 200 &&
+        memberEdit.status === 403 &&
+        memberSharing.status === 403 &&
+        ownerSharing.status === 200 &&
+        oldSharing.status === 400,
+      {
+        beforeShare: beforeShare.status,
+        shareSaved: shareSaved.status,
+        events: memberEvents.slice(0, 8),
+        statuses: [memberRead.status, memberEdit.status, memberSharing.status, ownerSharing.status, oldSharing.status],
+      },
+    );
+    memberSocket.close();
     const archivedProject = await ok(PROJECTS_V1_ROUTES.archive, createdRemote.project.id, isProjectSummary);
     const restoredProject = await ok(PROJECTS_V1_ROUTES.restore, createdRemote.project.id, isProjectSummary);
     const deleted = await wire(PROJECTS_V1_ROUTES.delete, ownerToken, createdRemote.project.id);

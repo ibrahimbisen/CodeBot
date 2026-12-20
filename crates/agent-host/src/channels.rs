@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 pub mod agent_states;
 pub mod apply;
+pub mod askers;
 pub mod assignment;
 pub mod builders;
 pub mod capture;

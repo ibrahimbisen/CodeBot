@@ -90,6 +90,8 @@ impl FakeApp {
             "scaffold.refreshAgentFileMap" => return Ok(Value::Null),
             // Rust only: the user's `~/.claude` instructions for the providers other than Claude.
             "options.userInstructions" => return Ok(Value::Null),
+            // Rust only: whether the agent is shared with a limited person.
+            "options.sharedWithLimited" => return Ok(Value::Bool(false)),
             "workspace.cliReadsWorkspace" => return Ok(Value::Bool(true)),
             _ => {}
         }

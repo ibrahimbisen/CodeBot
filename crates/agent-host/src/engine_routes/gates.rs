@@ -37,7 +37,8 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
         Ok(json!(host.lifecycle().may_drain(request.arg(0).as_str().unwrap_or_default())))
     }));
     ports.answer("drain", "profileSave.mayDrain", super::port_now(&weak, |host, request| {
-        Ok(json!(host.lifecycle().profile_may_drain(request.arg(0).as_str().unwrap_or_default())))
+        let agent_id = request.arg(0).as_str().unwrap_or_default();
+        Ok(json!(host.lifecycle().profile_may_drain(agent_id) && !crate::access_end::holds_queue(host, agent_id)))
     }));
     let id_of = |request: &crate::ports::PortRequest<'_>| request.arg(0)["delivery"]["id"].as_str().unwrap_or_default().to_string();
     ports.answer("drain", "channels.prepare", super::port_now(&weak, move |host, request| {

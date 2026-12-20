@@ -11,6 +11,13 @@ use crate::ServiceError;
 use async_trait::async_trait;
 use serde_json::Value;
 
+/// One chat of an agent, for the audience rule of project sharing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedChat<'a> {
+    Main,
+    Task(&'a str),
+}
+
 fn not_ready<T>() -> Result<T, ServiceError> {
     Err(ServiceError::not_ready())
 }
@@ -73,6 +80,42 @@ pub trait HostService: Send + Sync {
     fn channel_person_agent_level(&self, person_id: &str, agent_id: &str) -> String {
         "none".to_owned()
     }
+
+    /// `readersOf(agentId, chat)`: the plain members whose scope on the agent is `scoped` and holds the chat. Without a
+    /// share store: none.
+    fn sharing_readers_of(&self, agent_id: &str, chat: SharedChat<'_>) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// `canRead(memberId, agentId, chat)`: a plain member reads the chat when the scope on the agent is `full`, or
+    /// `scoped` with the chat in it. Any other person (owner, admin, the person at this app, an unknown id) is not
+    /// limited by a share, so the answer is true. Without a share store: true.
+    fn sharing_can_read(&self, member_id: &str, agent_id: &str, chat: SharedChat<'_>) -> bool {
+        true
+    }
+
+    /// Whether the member may still write in the chat: the person is an enabled member, the level on the agent is `chat`
+    /// or higher, and the chat is readable. The access end asks this. Without a share store: true (nothing ends).
+    fn sharing_can_write(&self, member_id: &str, agent_id: &str, chat: SharedChat<'_>) -> bool {
+        true
+    }
+
+    /// False while the project list of the app is not known: no member may be judged yet, so the access end does nothing.
+    fn sharing_ready(&self) -> bool {
+        true
+    }
+
+    /// `limitedMembers(agentId)`: the plain members whose scope on the agent is `scoped`. Without a share store: none.
+    fn sharing_limited_members(&self, agent_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn sharing_limited_person(&self, person_id: &str, agent_id: &str) -> bool {
+        false
+    }
+
+    /// `addStarted(agentId, memberIds, taskId)`: records a chat that these members started. It changes no entry.
+    fn sharing_add_started(&self, agent_id: &str, member_ids: &[String], task_id: &str) {}
 
     /// `personCanAdminister(personId): boolean`. Not ready: false for every person (fail closed). SRV2 flips this.
     fn person_can_administer(&self, person_id: &str) -> bool {

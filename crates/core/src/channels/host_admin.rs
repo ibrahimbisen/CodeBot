@@ -256,6 +256,9 @@ impl MemberStores for HostAdminMembers {
     }
 
     fn forget_member_roles(&self, host_id: &str, member_id: &str) -> HostResult<()> {
+        if self.0.project_shares().remove_member(host_id, member_id).is_err() {
+            tracing::warn!("The project shares of a removed member did not save.");
+        }
         self.0.access().remove_member(host_id, member_id).map_err(|failure| match failure {
             SetFailure::Stale => HostError::plain("The agent access changed."),
             SetFailure::Failed(failure) => HostError::plain(failure.message),

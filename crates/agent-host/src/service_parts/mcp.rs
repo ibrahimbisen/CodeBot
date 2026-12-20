@@ -160,6 +160,7 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
 /// Sets `mcpAgentAccess` (the core's host builder: the access store's `allows_agent`).
 pub fn set_agent_access(host: &AgentHost, access: AgentAccess) {
     *host.parts().mcp.agent_access.write().unwrap_or_else(PoisonError::into_inner) = Some(access);
+    tools_changed(host);
 }
 
 /// Sets `credentials.mcpToolRuntimes` (the provider runtimes' bin folders and aliases).
@@ -307,10 +308,20 @@ pub fn list_mcp_sign_ins(host: &AgentHost) -> AgentResult<Vec<Value>> {
     gateway(host).sign_ins().map_err(failed)
 }
 
+/// The connected tools of the agents changed: the work of limited people that a provider cannot hold back from them is
+/// judged again.
+fn tools_changed(host: &AgentHost) {
+    if let Some(host) = host.arc() {
+        crate::access_end::schedule(&host);
+    }
+}
+
 /// `saveMcpServer({ config })`.
 pub async fn save_mcp_server(host: &AgentHost, input: &Value) -> AgentResult<Vec<Value>> {
     let config = input_config(input)?;
-    Ok(configs_json(&gateway(host).save(&config).await.map_err(failed)?))
+    let saved = configs_json(&gateway(host).save(&config).await.map_err(failed)?);
+    tools_changed(host);
+    Ok(saved)
 }
 
 /// `removeMcpServer({ mcpServerId })`.
@@ -321,7 +332,9 @@ pub async fn remove_mcp_server(host: &AgentHost, input: &Value) -> AgentResult<V
 /// `setMcpServerEnabled({ mcpServerId, enabled })`.
 pub async fn set_mcp_server_enabled(host: &AgentHost, input: &Value) -> AgentResult<Vec<Value>> {
     let enabled = input["enabled"].as_bool().unwrap_or(false);
-    Ok(configs_json(&gateway(host).set_enabled(input_text(input, "mcpServerId"), enabled).await.map_err(failed)?))
+    let saved = configs_json(&gateway(host).set_enabled(input_text(input, "mcpServerId"), enabled).await.map_err(failed)?);
+    tools_changed(host);
+    Ok(saved)
 }
 
 /// `TestMcpServerOptions` (`interactive`, `storedCredentials`, `signInPlace`; the opener is the caller's).

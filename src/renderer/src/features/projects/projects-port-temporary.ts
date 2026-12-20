@@ -681,6 +681,12 @@ export function createTemporaryProjectsPort(deps: TemporaryProjectsDeps): Engine
 
     listActivity: async () => untrack(activity),
 
+    getSharing: () => Promise.reject(new Error(sourceText("error.project.serverTooOld"))),
+    setSharing: () => Promise.reject(new Error(sourceText("error.project.serverTooOld"))),
+    listShareChats: () => Promise.reject(new Error(sourceText("error.project.serverTooOld"))),
+    leave: () => Promise.reject(new Error(sourceText("error.project.serverTooOld"))),
+    onSharingChanged: () => () => undefined,
+
     onChanged: (listener) => {
       changedListeners.add(listener);
       return () => changedListeners.delete(listener);

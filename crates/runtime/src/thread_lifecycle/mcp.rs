@@ -5,7 +5,7 @@
 //! looks up commands on the machine and asks the MCP endpoint source. Each resolved stdio server in its answer has
 //! `environment` (`mcpLaunchEnvironment(server)`, which reads the process environment); [`codex_mcp_servers`] uses it.
 use super::ctx::{Client, Res, effect, failure, get_array, get_record, get_string, gs, js_order, js_sort, sha256_hex, truthy};
-use crate::tools::net::mcp::is_reserved_mcp_server_name;
+use crate::tools::net::mcp::{is_own_mcp_server_key, is_reserved_mcp_server_name};
 use crate::turn_lifecycle::TurnPorts;
 use serde_json::{Map, Value, json};
 
@@ -63,7 +63,7 @@ pub fn codex_mcp_server_key(config: &Value, own: &Map<String, Value>) -> String 
         return plain;
     }
     let renamed = format!("codebot_{plain}");
-    let renamed_taken = own.contains_key(&renamed) || is_reserved_mcp_server_name(&renamed);
+    let renamed_taken = own.contains_key(&renamed) || is_own_mcp_server_key(&renamed);
     if renamed_taken && (!own.contains_key(&plain) || own.get(&plain).and_then(Value::as_str) == gs(config, "transport")) { plain } else { renamed }
 }
 
@@ -74,7 +74,7 @@ fn codex_mcp_server_key_taken(key: &str, config: &Value, own: &Map<String, Value
     if key == provider_mcp_server_name(name(config)) {
         return false;
     }
-    own.contains_key(key) || is_reserved_mcp_server_name(key)
+    own.contains_key(key) || is_own_mcp_server_key(key)
 }
 
 /// `codexThreadMcpServers(disabled, servers)`.
@@ -376,7 +376,7 @@ fn plain_key_placeholders(saved: Option<&Value>, own: &Map<String, Value>) -> Ve
         if !placeholder || name.starts_with("codebot_") || name == COMPUTER_USE_NAME {
             continue;
         }
-        if own.contains_key(&renamed) || is_reserved_mcp_server_name(&renamed) {
+        if own.contains_key(&renamed) || is_own_mcp_server_key(&renamed) {
             continue;
         }
         out.push((name.clone(), renamed));

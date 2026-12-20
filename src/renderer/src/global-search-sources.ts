@@ -14,6 +14,7 @@ import { useAgents } from "./features/agents/agents-context";
 import { useChannels } from "./features/channels/channels-context";
 import { globalSearchChannels } from "./features/channels/global-search-channels";
 import { useGuestChats } from "./features/channels/guest-chats-context";
+import { scopedAgent } from "./features/conversation/project-scope";
 import {
   activeServerHasProviderSettings,
   serverCanAdminister,
@@ -77,11 +78,13 @@ export function useGlobalSearchSources(open: () => boolean) {
       setRoutinesLoading(true);
       const names = new Map(agents.map((agent) => [agent.id, agent.name]));
       void Promise.all(
-        agents.map((agent) =>
-          appPort()
-            .agent.listRoutines(agent.id)
-            .catch(() => []),
-        ),
+        agents
+          .filter((agent) => !scopedAgent(agent.id))
+          .map((agent) =>
+            appPort()
+              .agent.listRoutines(agent.id)
+              .catch(() => []),
+          ),
       ).then((lists) => {
         if (request !== routineRequest) return;
         setRoutines(() =>
