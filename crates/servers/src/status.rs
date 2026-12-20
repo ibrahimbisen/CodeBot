@@ -229,7 +229,12 @@ pub fn classify_transport_error(code: &str, message: &str) -> Outcome {
             }
             .with_reference(reference),
         )),
-        state: Some(if code == "protocol_error" { "incompatible" } else { "error" }),
+        state: Some(match code {
+            "protocol_error" => "incompatible",
+            // Signal answered that the host is not online: that is "offline", not a fault of the connection.
+            "host_unavailable" => "offline",
+            _ => "error",
+        }),
         suspend_reconnect: suspend,
         host_support: None,
     }
@@ -267,6 +272,16 @@ mod tests {
             "retryable": true, "reference": "http/401/unauthorized"}));
         assert_eq!(outcome.state, Some("error"));
         assert!(outcome.suspend_reconnect);
+    }
+
+    #[test]
+    fn a_host_that_is_not_online_is_offline_and_not_an_error() {
+        let outcome = classify_transport_error("host_unavailable", "The host is offline.");
+        assert_eq!(outcome.state, Some("offline"));
+        assert!(!outcome.suspend_reconnect);
+        assert_eq!(outcome.issue.unwrap().reference.as_deref(), Some("signal/host_unavailable"));
+        assert_eq!(classify_transport_error("connection_reset", "x").state, Some("error"));
+        assert_eq!(classify_transport_error("protocol_error", "x").state, Some("incompatible"));
     }
 
     #[test]

@@ -71,6 +71,21 @@ export function remoteDesktopBlock(server: ServerSummary, featureOn: boolean): R
   return server.remoteDesktopAvailable ? null : "not-ready";
 }
 
+/**
+ * The other computers that My computers asks again. When the page opens: the online ones whose remote desktop is not
+ * ready. On Refresh: also the ones that are out of reach, so that they are tried at once.
+ */
+export function computersToAsk(servers: readonly ServerSummary[], unreachable: boolean): ServerSummary[] {
+  return servers.filter((server) => {
+    if (isThisComputer(server)) return false;
+    if (server.state === "offline" || server.state === "error") return unreachable;
+    return (
+      server.state === "online" &&
+      !(server.remoteDesktopAvailable && serverSupportsCapability(server, "remote-desktop"))
+    );
+  });
+}
+
 function computerStatsAllowed(server: ServerSummary): boolean {
   return serverRoleCanAdminister(server);
 }
