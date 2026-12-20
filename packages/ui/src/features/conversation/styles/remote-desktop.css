@@ -126,6 +126,11 @@
   object-fit: contain;
 }
 
+/* A notice covers the stage: the viewer page keeps running but is not drawn, so its own text cannot show through. */
+.remote-desktop-viewer-covered {
+  visibility: hidden;
+}
+
 .remote-desktop-stats {
   position: absolute;
   top: 8px;

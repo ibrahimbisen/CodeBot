@@ -1652,7 +1652,8 @@ const receiveText = (message) => {
   else if (message.type === "pong" && typeof message.t === "number") stats.rtt = Math.max(0, performance.now() - message.t);
   else if (message.type === "locked") {
     const locked = message.locked === true;
-    show(locked && typeof message.message === "string" ? message.message : "");
+    // In the app the parent page shows the notice with the saved name; the page shows its own text only alone.
+    show(locked && window.parent === window && typeof message.message === "string" ? message.message : "");
     if (!locked) connected = false;
     try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-locked", sessionId: ID, locked }, "*"); } catch {}
   }

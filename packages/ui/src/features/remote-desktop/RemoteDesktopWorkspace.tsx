@@ -186,6 +186,17 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     );
   };
 
+  /** The one notice that covers the stage. Only one shows at a time, and it hides the viewer page under it, so
+   *  that the page's own status text (an older host draws its own "locked" text) never shows through. */
+  const notice = createMemo(() => {
+    if (props.reconnecting) return "reconnecting";
+    if (props.server.state !== "online") return "offline";
+    if (effectiveState() === "error" || props.session?.errorCode) return "error";
+    if (hostLocked()) return "locked";
+    if (effectiveState() === "connecting") return "connecting";
+    return null;
+  });
+
   const sendToViewer = (message: ViewerOrder) => {
     const session = props.session;
     if (!session) return;
@@ -453,7 +464,8 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
             {(source) => (
               <iframe
                 ref={(element) => (viewerFrame = element)}
-                class="remote-desktop-viewer"
+                class={["remote-desktop-viewer", { "remote-desktop-viewer-covered": notice() !== null }]}
+                aria-hidden={notice() !== null ? "true" : undefined}
                 title={t("remoteDesktop.viewerTitle")}
                 inert={props.viewOnly}
                 tabindex={props.viewOnly ? -1 : undefined}
@@ -496,19 +508,19 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
               </div>
             )}
           </Show>
-          <Show when={!props.reconnecting && props.server.state !== "online"}>
+          <Show when={notice() === "offline"}>
             <DesktopEmptyState
               title={t("remoteDesktop.hostOfflineTitle")}
               message={t("remoteDesktop.hostOfflineMessage")}
             />
           </Show>
-          <Show when={!props.reconnecting && hostLocked() && effectiveState() !== "error"}>
+          <Show when={notice() === "locked"}>
             <div class="remote-desktop-overlay" role="status" aria-live="polite">
               <strong>{t("remoteDesktop.lockedTitle", { name: props.server.name })}</strong>
               <span>{t("remoteDesktop.lockedMessage")}</span>
             </div>
           </Show>
-          <Show when={!props.reconnecting && !hostLocked() && effectiveState() === "connecting"}>
+          <Show when={notice() === "connecting"}>
             <div class="remote-desktop-overlay" role="status">
               <AgentAvatar
                 seed={`${props.server.id}:remote-desktop-connecting`}
@@ -519,7 +531,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
               <strong>{t("common.connecting")}</strong>
             </div>
           </Show>
-          <Show when={!props.reconnecting && (effectiveState() === "error" || props.session?.errorCode)}>
+          <Show when={notice() === "error"}>
             <div class="remote-desktop-overlay remote-desktop-error" role="alert">
               <Show
                 when={failureCode() === "host_permissions_required"}
@@ -556,7 +568,7 @@ function viewerTargetOrigin(viewerUrl: string): string {
 
 function DesktopEmptyState(props: { title: string; message: string }) {
   return (
-    <div class="remote-desktop-overlay">
+    <div class="remote-desktop-overlay" role="status">
       <span class="remote-desktop-empty-mark">
         <Monitor aria-hidden="true" />
       </span>

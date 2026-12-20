@@ -89,7 +89,12 @@ export const UpdateRequired: Story = {
   args: { server: { ...server, remoteDesktopAvailable: false }, session: undefined },
 };
 
-function createMockViewerUrl(imageUrl: string, id: string) {
+/** The host screen is locked. The mock viewer also draws the text of an older host with another name: it must not show. */
+export const ScreenLocked: Story = {
+  args: { session: { ...session, viewerUrl: createMockViewerUrl(macDesktopMock, sessionId, true) } },
+};
+
+function createMockViewerUrl(imageUrl: string, id: string, locked = false) {
   const absoluteImageUrl = new URL(imageUrl, window.location.origin).href;
   const viewerState = JSON.stringify({
     source: "codebot-moonlight",
@@ -105,6 +110,12 @@ function createMockViewerUrl(imageUrl: string, id: string) {
     sessionId: id,
     available: true,
   });
+  const viewerLocked = JSON.stringify({
+    source: "codebot-moonlight",
+    type: "viewer-locked",
+    sessionId: id,
+    locked: true,
+  });
   const html = `<!doctype html>
 <html>
   <head>
@@ -117,11 +128,13 @@ function createMockViewerUrl(imageUrl: string, id: string) {
   </head>
   <body>
     <img src="${absoluteImageUrl}" alt="Mock Mac desktop" />
+    ${locked ? '<div style="position:absolute;inset:0;display:grid;place-items:center;color:#fff;font:14px system-ui">The screen on Other-Name is locked</div>' : ""}
     <script>
       window.addEventListener("load", () => {
         setTimeout(() => {
           parent.postMessage(${viewerState}, "*");
           parent.postMessage(${viewerAudio}, "*");
+          ${locked ? `parent.postMessage(${viewerLocked}, "*");` : ""}
         }, 0);
       });
     </script>
