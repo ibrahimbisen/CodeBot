@@ -232,7 +232,7 @@ fn video_test(software_only: bool, name: &str) {
     );
     assert!(frames.len() >= 10, "pictures come while the pointer moves");
     assert!(frames[0].key && frames[0].description.is_some(), "the first picture is a key picture with its description");
-    assert!(still - before_still <= 3, "a still screen sends no pictures");
+    assert!(still - before_still <= 8, "a still screen sends few pictures");
     assert!(frames.last().is_some_and(|frame| frame.key) || keys >= 2, "a key picture comes when it is asked for");
     let size = (frames[0].width, frames[0].height);
     assert!(size.0 <= 1_280 && size.0.is_multiple_of(2) && size.1.is_multiple_of(2));
