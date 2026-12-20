@@ -27,6 +27,7 @@ const oldHost = process.env.CODEBOT_E2E_HOST_SHELL_BIN !== undefined;
 const oldGuest = process.env.CODEBOT_E2E_GUEST_SHELL_BIN !== undefined;
 const oldService = process.env.CODEBOT_E2E_ACCOUNT_ROOT !== undefined;
 const opening = process.env.CODEBOT_E2E_CASE === "opening";
+const settings = process.env.CODEBOT_E2E_CASE === "settings";
 const newGuest = !oldGuest;
 const mode = oldService ? "old-service" : oldHost ? "old-host" : oldGuest ? "old-guest" : "new";
 const checks = new Checks();
@@ -260,6 +261,75 @@ async function openingCase(
   checks.add("a removed person: no spinner", true, await screen(guest));
 }
 
+async function settingsCase(second: App): Promise<void> {
+  await second.signIn(ADA);
+  const [remote] = await until(
+    "the other computer of Ada is online",
+    async () => (await servers(second)).filter((server) => server.kind !== "local" && server.state === "online"),
+    (list) => list.length > 0,
+    120_000,
+  );
+  if (!remote) throw new Error("No joined server.");
+  const refresh = `async (id) => window.codebot.servers.refreshIdentity(id)`;
+  const refused = await second.failure(refresh, remote.id);
+  checks.add("the server settings read the identity of the other computer", refused === "", refused);
+  const open = (label: string, selector: string) =>
+    until(
+      label,
+      () =>
+        second.call<boolean>(
+          `async (selector) => {
+            const [list, name] = selector.split("|");
+            const found = [...document.querySelectorAll(list)].find((e) => !name || e.innerText.trim().startsWith(name));
+            const at = { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" };
+            found?.dispatchEvent(new PointerEvent("pointerdown", at));
+            found?.dispatchEvent(new PointerEvent("pointerup", at));
+            found?.click();
+            return Boolean(found);
+          }`,
+          selector,
+        ),
+      Boolean,
+      20_000,
+    );
+  await second.call(`async (id) => window.codebot.servers.select(id)`, remote.id);
+  await sleep(4_000);
+  await second.call(
+    `async () => document.querySelector(".window-rail-server button, button.window-rail-server")?.setAttribute("data-e2e", "server")`,
+  );
+  await second.call(
+    `async () => document.querySelector("[data-e2e=server]")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 400 }))`,
+  );
+  await sleep(1_000);
+  say(
+    await second.call<string>(
+      `async () => [...document.querySelectorAll("[role^=menuitem]")].map((e) => e.innerText.trim()).join(" | ")`,
+    ),
+  );
+  await open("the server settings", "[role=menuitem]|Server settings");
+  const labels = await until(
+    "the sections",
+    () =>
+      second.call<string[]>(
+        `async () => [...document.querySelectorAll(".settings-modal-nav [role=tab], .settings-modal-nav button")].map((e) => e.innerText.trim()).filter(Boolean)`,
+      ),
+    (list) => list.length > 3,
+    30_000,
+  );
+  say(`sections: ${labels.join(", ")}`);
+  for (const label of labels) {
+    await second.call(
+      `async (label) => [...document.querySelectorAll(".settings-modal-nav [role=tab], .settings-modal-nav button")].find((e) => e.innerText.trim() === label)?.click()`,
+      label,
+    );
+    await sleep(3_000);
+    const alerts = await second.text("[role=alert]");
+    checks.add(`server settings, ${label}: no error`, alerts === "", alerts);
+  }
+  const state = (await servers(second)).find((server) => server.id === remote.id)?.state;
+  checks.add("the connection stays up", state === "online", state);
+}
+
 async function main(): Promise<void> {
   for (const shell of [HOST_SHELL, GUEST_SHELL]) if (!existsSync(shell)) throw new Error(`No shell at ${shell}.`);
   const accountPort = await freePort();
@@ -321,6 +391,10 @@ async function main(): Promise<void> {
   );
   await host.call(`async () => { setTimeout(() => location.reload(), 200); return true; }`);
   await sleep(5_000);
+  if (settings) {
+    await settingsCase(await startApp("ada-second", origin, GUEST_SHELL));
+    return;
+  }
   await saveChat(host, "trip", "Weekend trip");
   await saveChat(host, "work", "Work plans");
   await host.write("trip", "before the guest");
@@ -728,7 +802,11 @@ let code = 1;
 try {
   await main();
   checks.add("times", true, times);
-  code = (await checks.writeReport(`chat-invitation-two-apps-${opening ? "opening-" : ""}${mode}`)) ? 0 : 1;
+  code = (await checks.writeReport(
+    `chat-invitation-two-apps-${opening ? "opening-" : settings ? "settings-" : ""}${mode}`,
+  ))
+    ? 0
+    : 1;
 } catch (error) {
   for (const check of checks.list.filter((entry) => !entry.passed))
     say(`  ${check.name}: ${JSON.stringify(check.detail)}`);
