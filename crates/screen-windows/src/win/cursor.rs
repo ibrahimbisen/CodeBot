@@ -1,7 +1,9 @@
 use std::sync::OnceLock;
 
+use crate::pointer::Seen;
+
 use windows::Win32::UI::WindowsAndMessaging::{
-    CURSOR_SHOWING, CURSORINFO, GetCursorInfo, IDC_APPSTARTING, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
+    CURSORINFO, GetCursorInfo, GetSystemMetrics, SM_MOUSEPRESENT, IDC_APPSTARTING, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
     IDC_SIZEWE, IDC_WAIT, LoadCursorW,
 };
 
@@ -40,7 +42,9 @@ pub fn cursor_now() -> Option<CursorNow> {
     let mut info = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
     unsafe { GetCursorInfo(&mut info) }.ok()?;
     let handle = info.hCursor.0 as isize;
-    let showing = info.flags.0 & CURSOR_SHOWING.0 != 0 && handle != 0;
-    let name = system_cursors().iter().find(|(known, _)| *known == handle).map(|(_, name)| *name);
+    let mouse_present = unsafe { GetSystemMetrics(SM_MOUSEPRESENT) } != 0;
+    let seen = crate::pointer::seen(info.flags.0, handle, mouse_present);
+    let showing = seen != Seen::Hidden;
+    let name = if seen == Seen::DefaultArrow { Some("default") } else { system_cursors().iter().find(|(known, _)| *known == handle).map(|(_, name)| *name) };
     Some(CursorNow { showing, x: info.ptScreenPos.x, y: info.ptScreenPos.y, handle, name })
 }
