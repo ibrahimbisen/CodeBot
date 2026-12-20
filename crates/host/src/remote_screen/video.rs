@@ -30,6 +30,7 @@ pub struct VideoOptions {
     pub max_width: u32,
     pub fps: u32,
     pub bitrate_kbps: u32,
+    pub show_pointer: bool,
 }
 
 pub struct VideoFrame {
@@ -58,11 +59,12 @@ pub(super) struct StreamChoice {
     pub fps: u32,
     pub max_width: u32,
     pub bitrate_kbps: Option<u32>,
+    pub pointer: bool,
 }
 
 impl StreamChoice {
     pub fn jpeg() -> Self {
-        Self { video: false, fps: super::FRAME_RATE, max_width: super::MAX_FRAME_WIDTH, bitrate_kbps: None }
+        Self { video: false, fps: super::FRAME_RATE, max_width: super::MAX_FRAME_WIDTH, bitrate_kbps: None, pointer: false }
     }
 
     pub fn from_hello(value: &Value) -> Self {
@@ -79,6 +81,7 @@ impl StreamChoice {
             fps: number("fps").map_or(AUTO_FRAME_RATE, |fps| fps.clamp(15, 60)),
             max_width: number("width").map_or(AUTO_MAX_WIDTH, |width| width.clamp(SMALLEST_WIDTH, LARGEST_WIDTH)),
             bitrate_kbps: number("bitrate").map(|kbps| kbps.clamp(SMALLEST_KBPS, LARGEST_KBPS)),
+            pointer: false,
         }
     }
 }
@@ -199,7 +202,7 @@ pub(super) async fn video_loop(
             return VideoEnd::Closed;
         };
         let (sink, mut frames) = mpsc::unbounded_channel();
-        let options = VideoOptions { max_width: choice.max_width, fps: choice.fps, bitrate_kbps: rate.current() };
+        let options = VideoOptions { max_width: choice.max_width, fps: choice.fps, bitrate_kbps: rate.current(), show_pointer: !choice.pointer };
         let Ok(stream) = port.video(display.clone(), options, sink).await else { return VideoEnd::Unavailable };
         out.tell_stream("h264", choice, Some(rate.current()));
         let control = Arc::clone(&stream.control);
