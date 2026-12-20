@@ -21,7 +21,7 @@ import {
 import type { JSX } from "@solidjs/web";
 import { createSignal, Show } from "solid-js";
 import { useText } from "../../text";
-import { restartReasonKey } from "../updates/restart-reasons";
+import { restartReasonKey, scheduledRestartText } from "../updates/restart-reasons";
 import type { GeneralSettingsValue } from "./app-settings";
 import type { SettingsUpdatesStore } from "./stores/updates-store";
 
@@ -54,9 +54,7 @@ export function SettingsUpdatesTab(props: SettingsUpdatesTabProps) {
                   ? t("update.scheduled.automaticTitle")
                   : t("update.scheduled.title", { name: restart().requestedBy ?? "" })}
               </AlertTitle>
-              <AlertDescription>
-                {restart().mode === "now" ? t("update.scheduled.now") : t("update.scheduled.whenIdle")}
-              </AlertDescription>
+              <AlertDescription>{scheduledRestartText(restart(), { t, list: format.list })}</AlertDescription>
             </AlertContent>
             <AlertActions>
               <Button

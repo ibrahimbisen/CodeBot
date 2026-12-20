@@ -595,7 +595,15 @@ const Settings = createSimpleContext({
         .catch(() => undefined);
     });
 
-    const sendTestNotification = () => settingsPort().notifications.test();
+    const [notificationsBlocked, setNotificationsBlocked] = createSignal(false);
+    const refreshNotificationPermission = () =>
+      settingsPort()
+        .notifications.getPreference()
+        .then((preference) => {
+          setNotificationsBlocked(preference.systemPermission === "denied");
+        })
+        .catch(() => undefined);
+    const sendTestNotification = () => settingsPort().notifications.test().finally(refreshNotificationPermission);
     const openNotificationSettings = () => settingsPort().notifications.openSettings();
 
     return {
@@ -606,6 +614,8 @@ const Settings = createSimpleContext({
       updateGeneralSettings,
       sendTestNotification,
       openNotificationSettings,
+      notificationsBlocked,
+      refreshNotificationPermission,
       agentAutoApproves,
       appSettingsOpen,
       setAppSettingsOpen,

@@ -122,6 +122,8 @@ pub(crate) struct Inner {
     pub(crate) this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) registered_this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) unlisted_servers: Mutex<HashSet<String>>,
+    /// The hosts that connect again after Signal ended their session (`reconnect_after_revocation`).
+    pub(crate) revoked_reconnects: Mutex<HashSet<String>>,
     this_computer_members_changed: Mutex<Option<MembersListener>>,
     selections: tokio::sync::Mutex<()>,
     mute_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -214,6 +216,7 @@ impl RemoteServerManager {
             this_computer_servers: Mutex::new(HashSet::new()),
             registered_this_computer_servers: Mutex::new(HashSet::new()),
             unlisted_servers: Mutex::new(HashSet::new()),
+            revoked_reconnects: Mutex::new(HashSet::new()),
             this_computer_members_changed: Mutex::new(None),
             selections: tokio::sync::Mutex::new(()),
             mute_timer: Mutex::new(None),
@@ -602,6 +605,10 @@ impl RemoteServerManager {
         let inner = &self.0;
         let _operation = inner.owned()?;
         let server = lock(&inner.store).require(server_id)?;
+        if server.is_webrtc() {
+            // A WebRTC host has no address and no token of its own: the account is the sign-in.
+            return inner.refresh_webrtc(&server).await;
+        }
         lock(&inner.connections).set_state(server.id(), "connecting");
         inner.emit_changed();
         let attempt: Outcome<()> = async {
@@ -837,11 +844,7 @@ impl RemoteServerManager {
         let _operation = inner.owned()?;
         let server = lock(&inner.store).require(server_id)?;
         if server.is_webrtc() {
-            inner.sync_webrtc_hosts().await?;
-            inner.ensure_compatibility(&server, true).await?;
-            lock(&inner.connections).clear_issue(server_id);
-            inner.emit_changed();
-            return required_summary(inner.list(), server_id);
+            return inner.refresh_webrtc(&server).await;
         }
         let identity = inner.verify_identity(server.api_url(), server.id(), server.fingerprint()).await?;
         {

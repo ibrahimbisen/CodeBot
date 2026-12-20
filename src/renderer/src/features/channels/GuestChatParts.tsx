@@ -11,6 +11,7 @@ import type { ConversationChannelSource } from "../conversation/conversation-typ
 import { ChannelEmptyState } from "./ChannelConversationParts";
 import { useChannels } from "./channels-context";
 import type { GroupChatView } from "./group-chat-view";
+import { guestHeaderNames } from "./guest-chat-state";
 import { VisitingAgentLines, VisitingAgentsBlock } from "./VisitingAgents";
 
 export function guestAgentProfile(agent: ChatGuestView["agents"][number]): AgentProfile {
@@ -105,10 +106,7 @@ function GuestChatHeader(props: {
   const channels = useChannels();
   const { t, format } = useText();
   const subtitle = () => {
-    const names = props.group
-      .others()
-      .filter((person) => person.memberId !== props.host.memberId)
-      .map((person) => person.name);
+    const names = guestHeaderNames(props.group.others(), props.host.memberId);
     if (names.length === 0) return t("guest-chat.header.host", { host: props.hostName });
     const first = names.slice(0, GUEST_HEADER_NAMES);
     const rest = names.length - first.length;

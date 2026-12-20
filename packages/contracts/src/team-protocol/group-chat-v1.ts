@@ -60,7 +60,7 @@ const mentions: AdminDecoder = (value) => {
 const agentStates = list(
   fields(
     { taskId: identifier, agentId: identifier, name: string(200), state: oneOf(...CHANNEL_AGENT_STATES) },
-    { reason: nullable(string(CHANNEL_AGENT_STATE_REASON_LIMIT)), retry: boolean },
+    { reason: nullable(string(CHANNEL_AGENT_STATE_REASON_LIMIT)), retry: boolean, stop: boolean },
   ),
   CHANNEL_AGENT_STATE_LIMIT,
 );

@@ -34,6 +34,7 @@
 //! answer is read from the agent's conversation, not from the task snapshot (`routineTurnAnswer`).
 mod channel_replies;
 pub mod content;
+pub mod people_messages;
 pub mod retained;
 
 use crate::host::AgentHost;
@@ -48,6 +49,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 /// `LOCAL_SERVER_ID`.
 pub const LOCAL_SERVER_ID: &str = "local";
@@ -65,6 +67,10 @@ const HIDDEN_WORK: &str = "agent-hidden-work";
 const AGENTS_ROUTE: &str = "/v1/agents";
 const CHANNELS_ROUTE: &str = "/v1/channels";
 const HIDDEN_ROUTE: &str = "/v1/hidden-agents";
+const GUEST_VIEW: &str = "chat-guest-view-v1";
+const ME_ROUTE: &str = "/v1/me";
+const DIRECT_THREADS_ROUTE: &str = "/v1/direct/threads";
+const PEOPLE_ROUTE: &str = "/v1/team/people";
 
 /// `notificationPreference.get()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +88,7 @@ pub struct Reply {
     pub agent_id: String,
     pub thread_id: Option<String>,
     pub channel_id: Option<String>,
+    pub direct_member_id: Option<String>,
     /// False for a leftover reminder: its notification has no click.
     pub opens: bool,
 }
@@ -92,6 +99,9 @@ impl Reply {
         let mut payload = json!({ "serverId": self.server_id, "agentId": self.agent_id, "threadId": self.thread_id });
         if let Some(channel) = &self.channel_id {
             payload["channelId"] = json!(channel);
+        }
+        if let Some(member) = &self.direct_member_id {
+            payload["directMemberId"] = json!(member);
         }
         payload
     }
@@ -124,6 +134,9 @@ pub trait Local {
     async fn hidden_chat(&self, _thread_id: &str) -> bool {
         false
     }
+    async fn own_ids(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 struct HostLocal(Arc<AgentHost>);
@@ -144,6 +157,10 @@ impl Local for HostLocal {
 
     async fn hidden_chat(&self, thread_id: &str) -> bool {
         crate::channels::people::hidden_from_local(&self.0, thread_id).await
+    }
+
+    async fn own_ids(&self) -> Vec<String> {
+        crate::identity::reader_ids(&self.0).await.unwrap_or_default()
     }
 }
 
@@ -216,8 +233,31 @@ pub fn install(host: &Arc<AgentHost>, ports: Ports) -> Arc<Pipeline> {
                         remote.withdraw_settled(&server_id, snapshot);
                     }
                 }
+                "directMessage" => {
+                    let Some(event) = args.get(1).cloned() else { return };
+                    let pipeline = Arc::clone(&remote);
+                    host.spawn(move |host| async move {
+                        let services = host.services().clone();
+                        pipeline.direct_message(&services, &server_id, &event).await;
+                    });
+                }
                 _ => {}
             }
+        })
+        .keep();
+    let (direct, weak): (_, Weak<AgentHost>) = (Arc::clone(&pipeline), Arc::downgrade(host));
+    host.services()
+        .host_events()
+        .subscribe(move |name, args| {
+            if name != "directMessage" {
+                return;
+            }
+            let (Some(host), Some(event)) = (weak.upgrade(), args.get(0).cloned()) else { return };
+            let pipeline = Arc::clone(&direct);
+            host.spawn(move |host| async move {
+                let services = host.services().clone();
+                pipeline.direct_message(&services, LOCAL_SERVER_ID, &event).await;
+            });
         })
         .keep();
     pipeline
@@ -232,16 +272,38 @@ pub struct Pipeline {
     /// `channelLists`, `channelReads`.
     channel_lists: Mutex<HashMap<String, Vec<Value>>>,
     channel_reads: Mutex<HashMap<String, bool>>,
+    own_members: Mutex<HashMap<String, Vec<String>>>,
+    held: Mutex<HashMap<String, Instant>>,
+    shown_at: Mutex<HashMap<String, Instant>>,
+    direct_seen: Mutex<people_messages::Seen>,
+    direct_waiting: Mutex<HashMap<String, u64>>,
+    focus_wait: Duration,
+    burst_window: Duration,
 }
 
 impl Pipeline {
     pub fn new(ports: Ports) -> Arc<Self> {
+        Self::with_waits(
+            ports,
+            Duration::from_millis(people_messages::FOCUSED_READ_WAIT_MS),
+            Duration::from_millis(people_messages::BURST_WINDOW_MS),
+        )
+    }
+
+    pub fn with_waits(ports: Ports, focus_wait: Duration, burst_window: Duration) -> Arc<Self> {
         Arc::new(Self {
             ports,
             state: Mutex::default(),
             remote_agents: Mutex::default(),
             channel_lists: Mutex::default(),
             channel_reads: Mutex::default(),
+            own_members: Mutex::default(),
+            held: Mutex::default(),
+            shown_at: Mutex::default(),
+            direct_seen: Mutex::default(),
+            direct_waiting: Mutex::default(),
+            focus_wait,
+            burst_window,
         })
     }
 
@@ -426,6 +488,7 @@ impl Pipeline {
             agent_id: shown.agent_id.clone(),
             thread_id: shown.thread_id.clone(),
             channel_id: shown.channel_id.clone(),
+            direct_member_id: None,
             opens: true,
         };
         let id = (self.ports.show)(reply);
@@ -464,6 +527,7 @@ impl Pipeline {
             agent_id: String::new(),
             thread_id: None,
             channel_id: None,
+            direct_member_id: None,
             opens: false,
         });
         lock(&self.state).retain(id);
@@ -533,7 +597,9 @@ impl Pipeline {
         if server_id == LOCAL_SERVER_ID {
             return local?.list_channels().await;
         }
-        if !services.servers().supports_capability(server_id, CHANNEL_ATTENTION).await {
+        if !services.servers().supports_capability(server_id, CHANNEL_ATTENTION).await
+            && !services.servers().supports_capability(server_id, GUEST_VIEW).await
+        {
             return None;
         }
         let list = services.servers().request(server_id, CHANNELS_ROUTE, RemoteRequestInit::default()).await.ok()?;
@@ -552,7 +618,7 @@ impl Pipeline {
 
     /// `refreshChannels(serverId)`: reads the list again, one read at a time, 250 ms apart.
     pub async fn refresh_channels(&self, services: &AppServices, local: Option<&dyn Local>, server_id: &str) {
-        if self.reply_level(services, server_id).await.as_deref() != Some("all") {
+        if matches!(self.reply_level(services, server_id).await.as_deref(), None | Some("nothing")) {
             lock(&self.channel_lists).remove(server_id);
             return;
         }
@@ -567,8 +633,13 @@ impl Pipeline {
         loop {
             lock(&self.channel_reads).insert(server_id.to_owned(), false);
             let started = std::time::Instant::now();
-            if let Some(next) = self.read_channels(services, local, server_id).await {
-                self.notify_channel_replies(services, server_id, next).await;
+            let hold = match self.read_channels(services, local, server_id).await {
+                Some(next) => self.notify_channel_changes(services, local, server_id, next).await,
+                None => None,
+            };
+            if let Some(hold) = hold {
+                tokio::time::sleep(hold).await;
+                lock(&self.channel_reads).insert(server_id.to_owned(), true);
             }
             let again = lock(&self.channel_reads).get(server_id).copied().unwrap_or(false);
             let gap = std::time::Duration::from_millis(CHANNEL_READ_GAP_MS).saturating_sub(started.elapsed());
@@ -582,14 +653,24 @@ impl Pipeline {
         lock(&self.channel_reads).remove(server_id);
     }
 
+    async fn notify_channel_changes(
+        &self,
+        services: &AppServices,
+        local: Option<&dyn Local>,
+        server_id: &str,
+        next: Vec<Value>,
+    ) -> Option<Duration> {
+        let previous = lock(&self.channel_lists).insert(server_id.to_owned(), next.clone())?;
+        self.notify_channel_replies(services, server_id, &previous, &next).await;
+        self.notify_people_messages(services, local, server_id, &previous, &next).await
+    }
+
     /// `notifyChannelReplies(serverId, next)`.
-    async fn notify_channel_replies(&self, services: &AppServices, server_id: &str, next: Vec<Value>) {
-        let previous = lock(&self.channel_lists).insert(server_id.to_owned(), next.clone());
-        let Some(previous) = previous else { return };
+    async fn notify_channel_replies(&self, services: &AppServices, server_id: &str, previous: &[Value], next: &[Value]) {
         let level = || async {
             if (self.ports.app_focused)() { None } else { self.reply_level(services, server_id).await }
         };
-        if level().await.as_deref() != Some("all") || channel_replies::new_replies(Some(&previous), &next).is_empty() {
+        if level().await.as_deref() != Some("all") || channel_replies::new_replies(Some(previous), next).is_empty() {
             return;
         }
         let agents = self.agents(services, server_id).await;
@@ -598,8 +679,8 @@ impl Pipeline {
         let preview = (self.ports.preference)().await.message_preview;
         let redact = |text: &str| codebot_runtime::redaction::redact_text(text);
         let replies = channel_replies::notifications(
-            Some(&previous),
-            &next,
+            Some(previous),
+            next,
             &agents,
             &self.translator(),
             &current,
@@ -614,6 +695,7 @@ impl Pipeline {
                 agent_id: reply.agent_id,
                 thread_id: None,
                 channel_id: Some(reply.channel_id.clone()),
+                direct_member_id: None,
                 opens: true,
             });
             let mut state = lock(&self.state);
@@ -622,6 +704,193 @@ impl Pipeline {
             drop(state);
             self.close_all(previous);
         }
+    }
+
+    async fn own_ids(&self, services: &AppServices, local: Option<&dyn Local>, server_id: &str) -> Option<Vec<String>> {
+        if server_id == LOCAL_SERVER_ID {
+            let ids = local?.own_ids().await;
+            return (!ids.is_empty()).then_some(ids);
+        }
+        if let Some(known) = lock(&self.own_members).get(server_id).cloned() {
+            return Some(known);
+        }
+        let me = services.servers().request(server_id, ME_ROUTE, RemoteRequestInit::default()).await.ok()?;
+        let id = str_of(&me, "id").or_else(|| me.get("member").and_then(|member| str_of(member, "id")))?.to_owned();
+        lock(&self.own_members).insert(server_id.to_owned(), vec![id.clone()]);
+        Some(vec![id])
+    }
+
+    fn wait_for(&self, key: &str) -> Option<Duration> {
+        let now = Instant::now();
+        let first_seen = *lock(&self.held).entry(key.to_owned()).or_insert(now);
+        let mut ready = if (self.ports.app_focused)() { first_seen + self.focus_wait } else { first_seen };
+        if let Some(shown) = lock(&self.shown_at).get(key) {
+            ready = ready.max(*shown + self.burst_window);
+        }
+        if ready > now {
+            return Some(ready - now);
+        }
+        lock(&self.held).remove(key);
+        None
+    }
+
+    fn keep_earlier(&self, server_id: &str, channel_id: &str, previous: &[Value]) {
+        let Some(earlier) = previous.iter().find(|channel| str_of(channel, "id") == Some(channel_id)) else { return };
+        let mut lists = lock(&self.channel_lists);
+        let Some(list) = lists.get_mut(server_id) else { return };
+        if let Some(slot) = list.iter_mut().find(|channel| str_of(channel, "id") == Some(channel_id)) {
+            *slot = earlier.clone();
+        }
+    }
+
+    async fn notify_people_messages(
+        &self,
+        services: &AppServices,
+        local: Option<&dyn Local>,
+        server_id: &str,
+        previous: &[Value],
+        next: &[Value],
+    ) -> Option<Duration> {
+        let own = self.own_ids(services, local, server_id).await;
+        let messages = people_messages::new_messages(Some(previous), next, own.as_deref());
+        {
+            let prefix = format!("{server_id}\nchannel:");
+            let new: HashSet<String> = messages.iter().map(|message| chat_key(server_id, None, Some(&message.channel_id))).collect();
+            lock(&self.held).retain(|key, _| !key.starts_with(&prefix) || new.contains(key));
+        }
+        if messages.is_empty() {
+            return None;
+        }
+        let level = self.reply_level(services, server_id).await;
+        let levels = self.agent_levels(services, server_id).await;
+        let preview = (self.ports.preference)().await.message_preview;
+        let t = self.translator();
+        let redact = |text: &str| codebot_runtime::redaction::redact_text(text);
+        let mut hold: Option<Duration> = None;
+        for message in messages {
+            let key = chat_key(server_id, None, Some(&message.channel_id));
+            if !people_messages::chat_notifies(level.as_deref(), &levels, &message.channel_id) {
+                lock(&self.held).remove(&key);
+                continue;
+            }
+            if let Some(wait) = self.wait_for(&key) {
+                self.keep_earlier(server_id, &message.channel_id, previous);
+                hold = Some(hold.map_or(wait, |earlier| earlier.min(wait)));
+                continue;
+            }
+            let id = (self.ports.show)(Reply {
+                title: people_messages::chat_title(&t, &redact(&message.sender), &redact(&message.channel_name)),
+                body: people_messages::body(&t, &message.text, message.count, preview.then_some(&redact as &dyn Fn(&str) -> String)),
+                server_id: server_id.to_owned(),
+                agent_id: message.channel_id.clone(),
+                thread_id: None,
+                channel_id: Some(message.channel_id.clone()),
+                direct_member_id: None,
+                opens: true,
+            });
+            lock(&self.shown_at).insert(key.clone(), Instant::now());
+            let mut state = lock(&self.state);
+            let earlier = state.replace_channel(&format!("{server_id}\n{}", message.channel_id), id);
+            state.track_chat(&key, id);
+            drop(state);
+            self.close_all(earlier);
+        }
+        hold
+    }
+
+    async fn direct_threads(&self, services: &AppServices, server_id: &str) -> Vec<Value> {
+        let threads = if server_id == LOCAL_SERVER_ID {
+            services.host().list_direct_threads().await.ok()
+        } else {
+            services.servers().request(server_id, DIRECT_THREADS_ROUTE, RemoteRequestInit::default()).await.ok()
+        };
+        threads.map(|threads| list_of(&threads, "threads")).unwrap_or_default()
+    }
+
+    async fn person_name(&self, services: &AppServices, server_id: &str, member_id: &str) -> String {
+        let name_of = |person: &Value| {
+            str_of(person, "name").map(str::trim).filter(|name| !name.is_empty()).or_else(|| str_of(person, "username")).map(str::to_owned)
+        };
+        if server_id == LOCAL_SERVER_ID {
+            let members = services.host().team_members().await;
+            return members.iter().find(|member| str_of(member, "id") == Some(member_id)).and_then(name_of).unwrap_or_default();
+        }
+        let people = services.servers().request(server_id, PEOPLE_ROUTE, RemoteRequestInit::post(json!({}))).await.unwrap_or(Value::Null);
+        list_of(&people, "people")
+            .iter()
+            .find(|person| str_of(person, "memberId").or_else(|| str_of(person, "id")) == Some(member_id))
+            .and_then(name_of)
+            .unwrap_or_default()
+    }
+
+    pub async fn direct_message(&self, services: &AppServices, server_id: &str, event: &Value) {
+        let Some(message) = event.get("message") else { return };
+        let (Some(id), Some(sender), Some(thread_id)) =
+            (str_of(message, "id"), str_of(message, "senderMemberId"), str_of(message, "threadId"))
+        else {
+            return;
+        };
+        if !lock(&self.direct_seen).first_time(&format!("{server_id}\n{id}")) {
+            return;
+        }
+        if people_messages::old_message(str_of(message, "createdAt"), jiff::Timestamp::now().as_millisecond()) {
+            return;
+        }
+        let chat = format!("direct:{sender}");
+        let key = chat_key(server_id, Some(&chat), None);
+        {
+            let mut waiting = lock(&self.direct_waiting);
+            if let Some(count) = waiting.get_mut(&key) {
+                *count += 1;
+                return;
+            }
+            waiting.insert(key.clone(), 1);
+        }
+        while let Some(wait) = self.wait_for(&key) {
+            tokio::time::sleep(wait).await;
+        }
+        let count = lock(&self.direct_waiting).remove(&key).unwrap_or(1);
+        let level = self.reply_level(services, server_id).await;
+        let levels = self.agent_levels(services, server_id).await;
+        if !people_messages::chat_notifies(level.as_deref(), &levels, sender) {
+            return;
+        }
+        let threads = self.direct_threads(services, server_id).await;
+        let Some(thread) = threads.iter().find(|thread| str_of(thread, "threadId") == Some(thread_id)) else { return };
+        let unread = thread.get("unreadCount").and_then(Value::as_f64).unwrap_or(0.0);
+        if str_of(thread, "otherMemberId") != Some(sender) || unread <= 0.0 {
+            return;
+        }
+        let newest = thread.get("lastMessage").filter(|last| str_of(last, "senderMemberId") == Some(sender)).unwrap_or(message);
+        let t = self.translator();
+        let preview = (self.ports.preference)().await.message_preview;
+        let redact = |text: &str| codebot_runtime::redaction::redact_text(text);
+        let name = redact(&self.person_name(services, server_id, sender).await);
+        let title = people_messages::direct_title(&t, name.trim());
+        let title = match self.server_name(services, server_id).await {
+            Some(server) => t.t("notification.onServer", &[("server", server.into()), ("title", title.into())]),
+            None => title,
+        };
+        let body = people_messages::body(
+            &t,
+            str_of(newest, "text").unwrap_or_default(),
+            count.min(unread as u64).max(1),
+            preview.then_some(&redact as &dyn Fn(&str) -> String),
+        );
+        let id = (self.ports.show)(Reply {
+            title,
+            body,
+            server_id: server_id.to_owned(),
+            agent_id: sender.to_owned(),
+            thread_id: None,
+            channel_id: None,
+            direct_member_id: Some(sender.to_owned()),
+            opens: true,
+        });
+        lock(&self.shown_at).insert(key.clone(), Instant::now());
+        let mut state = lock(&self.state);
+        state.retain(id);
+        state.track_chat(&key, id);
     }
 }
 

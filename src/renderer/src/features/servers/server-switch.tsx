@@ -14,6 +14,10 @@ const ServerSwitch = createSimpleContext({
       agentId: string;
       threadId: string;
     } | null>(null);
+    const [pendingDirectSelection, setPendingDirectSelection] = createSignal<{
+      serverId: string;
+      memberId: string;
+    } | null>(null);
     const [pendingIslandAction, setPendingIslandAction] = createSignal<ServerScopedIslandAction | null>(null);
     const [previousServerId, setPreviousServerId] = createSignal<string | null>(null);
     return {
@@ -25,6 +29,8 @@ const ServerSwitch = createSimpleContext({
       setPendingChannelSelection,
       pendingThreadSelection,
       setPendingThreadSelection,
+      pendingDirectSelection,
+      setPendingDirectSelection,
       pendingIslandAction,
       setPendingIslandAction,
       previousServerId,
