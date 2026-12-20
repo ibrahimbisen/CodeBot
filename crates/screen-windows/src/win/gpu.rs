@@ -67,8 +67,11 @@ impl Readback {
         Ok(Self { context: context.clone(), staging: texture(device, size, DXGI_FORMAT_B8G8R8A8_UNORM, true, 0)?, size, bytes: Vec::new() })
     }
 
-    pub fn take(&mut self, desktop: &ID3D11Texture2D) -> bool {
+    pub fn copy(&mut self, desktop: &ID3D11Texture2D) {
         unsafe { self.context.CopyResource(&self.staging, desktop) };
+    }
+
+    pub fn read(&mut self) -> bool {
         read_rows(&self.context, &self.staging, self.size, &mut self.bytes)
     }
 

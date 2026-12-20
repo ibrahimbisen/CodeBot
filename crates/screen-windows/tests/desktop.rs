@@ -280,7 +280,16 @@ fn b3_two_viewers_get_pictures_at_the_same_time() {
         input.pointer_move(rect_of(&monitor), 0.3 + f64::from(step % 50) / 100.0, 0.3 + f64::from(step % 30) / 100.0, 0);
         std::thread::sleep(Duration::from_millis(15));
     }
+    let picture = capture_jpeg(&monitor.id, 640).expect("one picture while two viewers look");
+    assert_eq!(picture.width, 640);
     drop(first);
+    assert!(!second.ended(), "the second viewer goes on when the first viewer leaves");
+    let before = second_frames.lock().expect("frames").len();
+    for step in 0..40 {
+        input.pointer_move(rect_of(&monitor), 0.4 + f64::from(step % 20) / 100.0, 0.4, 0);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(second_frames.lock().expect("frames").len() > before, "the second viewer gets pictures after the first viewer left");
     drop(second);
     let (first, second) = (first_frames.lock().expect("frames").len(), second_frames.lock().expect("frames").len());
     println!("REPORT two viewers frames={first} and {second}");

@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
-use std::thread::JoinHandle;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
@@ -17,6 +17,8 @@ const START_PATIENCE: Duration = Duration::from_secs(15);
 const LOST_PATIENCE: Duration = Duration::from_secs(3);
 const HARDWARE_PATIENCE: Duration = Duration::from_secs(2);
 const IDLE_WAIT_MS: u32 = 8;
+const STOP_PATIENCE: Duration = Duration::from_secs(2);
+const ONE_PICTURE_PATIENCE: Duration = Duration::from_secs(4);
 const JPEG_QUALITY: u8 = 60;
 
 pub struct VideoOptions {
@@ -36,6 +38,7 @@ pub struct JpegFrame {
 
 struct Shared {
     stop: AtomicBool,
+    ended: AtomicBool,
     key_wanted: AtomicBool,
     kbps: AtomicU32,
     label: Mutex<String>,
@@ -43,9 +46,22 @@ struct Shared {
     pointer: Mutex<PointerState>,
 }
 
+impl Shared {
+    fn new(kbps: u32, key_wanted: bool, label: &str) -> Arc<Self> {
+        Arc::new(Self {
+            stop: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            key_wanted: AtomicBool::new(key_wanted),
+            kbps: AtomicU32::new(kbps),
+            label: Mutex::new(label.into()),
+            hardware: AtomicBool::new(false),
+            pointer: Mutex::default(),
+        })
+    }
+}
+
 pub struct StreamHandle {
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
 }
 
 impl StreamHandle {
@@ -65,6 +81,10 @@ impl StreamHandle {
         self.shared.hardware.load(Ordering::SeqCst)
     }
 
+    pub fn ended(&self) -> bool {
+        self.shared.ended.load(Ordering::SeqCst)
+    }
+
     pub fn pointer(&self) -> (Pointer, Option<Arc<Shape>>) {
         let state = self.shared.pointer.lock().unwrap_or_else(PoisonError::into_inner);
         (Pointer { visible: state.visible, x: state.x, y: state.y, shape_number: state.shape_number }, state.shape.clone())
@@ -74,8 +94,9 @@ impl StreamHandle {
 impl Drop for StreamHandle {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        let until = Instant::now() + STOP_PATIENCE;
+        while !self.shared.ended.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 }
@@ -97,7 +118,7 @@ impl Drop for FineTimer {
 
 enum Path {
     Gpu(Box<Converter>),
-    Cpu { readback: Readback, frame: Nv12 },
+    Cpu { readback: Readback, frame: Nv12, drawn: Option<(Arc<Shape>, i32, i32)> },
 }
 
 struct Pipeline {
@@ -134,28 +155,21 @@ impl Pipeline {
         let readback = Readback::new(&duplication.device, &duplication.context, source)?;
         let encoder = Encoder::software(settings, output)?;
         let label = format!("{} on the processor, screen from {} ({reason})", encoder.name, card.name);
-        Ok((Self { path: Path::Cpu { readback, frame: Nv12::new(target.0, target.1) }, encoder, source }, label))
+        Ok((Self { path: Path::Cpu { readback, frame: Nv12::new(target.0, target.1), drawn: None }, encoder, source }, label))
     }
 
-    fn take(&mut self, desktop: &ID3D11Texture2D, pointer: Option<&PointerState>) -> bool {
-        let drawn = pointer.filter(|pointer| pointer.visible).and_then(|pointer| pointer.shape.as_ref().map(|shape| (shape, pointer.x, pointer.y)));
+    fn take(&mut self, desktop: &ID3D11Texture2D, pointer: Option<&PointerState>) {
+        let shown = pointer.filter(|pointer| pointer.visible).and_then(|pointer| pointer.shape.as_ref().map(|shape| (shape, pointer.x, pointer.y)));
         match &mut self.path {
             Path::Gpu(converter) => {
                 converter.take(desktop);
-                if let Some((shape, x, y)) = drawn {
+                if let Some((shape, x, y)) = shown {
                     converter.draw_pointer(shape, x, y);
                 }
-                true
             }
-            Path::Cpu { readback, .. } => {
-                if !readback.take(desktop) {
-                    return false;
-                }
-                if let Some((shape, x, y)) = drawn {
-                    let pitch = readback.pitch();
-                    shape.draw(&mut readback.bytes, pitch, self.source, x, y);
-                }
-                true
+            Path::Cpu { readback, drawn, .. } => {
+                readback.copy(desktop);
+                *drawn = shown.map(|(shape, x, y)| (Arc::clone(shape), x, y));
             }
         }
     }
@@ -166,12 +180,296 @@ impl Pipeline {
                 let picture = converter.convert()?;
                 self.encoder.encode(Picture::Texture(&picture), key, kbps)
             }
-            Path::Cpu { readback, frame } => {
-                if !frame.fill(&readback.bytes, readback.pitch(), self.source) {
+            Path::Cpu { readback, frame, drawn } => {
+                if !readback.read() {
+                    return Err("The picture of the screen is not complete.".into());
+                }
+                let pitch = readback.pitch();
+                if let Some((shape, x, y)) = drawn {
+                    shape.draw(&mut readback.bytes, pitch, self.source, *x, *y);
+                }
+                if !frame.fill(&readback.bytes, pitch, self.source) {
                     return Err("The picture of the screen is not complete.".into());
                 }
                 self.encoder.encode(Picture::Nv12(&frame.bytes), key, kbps)
             }
+        }
+    }
+}
+
+type JpegSink = Box<dyn FnMut(JpegFrame) -> bool + Send>;
+
+enum Wanted {
+    Video { options: VideoOptions, sink: FrameSink },
+    Jpeg { max_width: u32, fps: u32, sink: JpegSink },
+}
+
+struct Request {
+    shared: Arc<Shared>,
+    wanted: Wanted,
+    ready: mpsc::Sender<Result<(), String>>,
+}
+
+enum Work {
+    Video { options: VideoOptions, output: Arc<Output>, pipeline: Box<Pipeline>, hardware: bool, first_input: Option<Instant>, broken: bool },
+    Jpeg { max_width: u32, sink: JpegSink, readback: Readback },
+}
+
+struct Client {
+    shared: Arc<Shared>,
+    work: Work,
+    frame_time: Duration,
+    next_slot: Instant,
+    dirty: bool,
+    have_picture: bool,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.shared.ended.store(true, Ordering::SeqCst);
+    }
+}
+
+fn publish(shared: &Shared, pipeline: &Pipeline, label: String) {
+    shared.hardware.store(pipeline.encoder.kind == EncoderKind::Hardware, Ordering::SeqCst);
+    *shared.label.lock().unwrap_or_else(PoisonError::into_inner) = label;
+}
+
+impl Client {
+    fn build(shared: Arc<Shared>, wanted: Wanted, duplication: &Duplication) -> Result<Self, String> {
+        let (work, fps) = match wanted {
+            Wanted::Video { options, sink } => {
+                if !start_media() {
+                    return Err("Media Foundation is not installed on this Windows. Install the Media Feature Pack (Windows N) or the Media Foundation feature (Windows Server).".into());
+                }
+                let output = Output::new(sink);
+                let (pipeline, label) = Pipeline::build(duplication, &options, &output, shared.kbps.load(Ordering::SeqCst), true)?;
+                publish(&shared, &pipeline, label);
+                let fps = options.fps;
+                (Work::Video { options, output, pipeline: Box::new(pipeline), hardware: true, first_input: None, broken: false }, fps)
+            }
+            Wanted::Jpeg { max_width, fps, sink } => (Work::Jpeg { max_width, sink, readback: Readback::new(&duplication.device, &duplication.context, duplication.size)? }, fps),
+        };
+        Ok(Self { shared, work, frame_time: Duration::from_secs_f64(1.0 / f64::from(fps.max(1))), next_slot: Instant::now(), dirty: false, have_picture: false })
+    }
+
+    fn rebuild(&mut self, duplication: &Duplication, with_hardware: bool) -> bool {
+        self.have_picture = false;
+        self.dirty = false;
+        match &mut self.work {
+            Work::Video { options, output, pipeline, hardware, first_input, broken } => {
+                *hardware = *hardware && with_hardware;
+                *broken = false;
+                *first_input = None;
+                match Pipeline::build(duplication, options, output, self.shared.kbps.load(Ordering::SeqCst), *hardware) {
+                    Ok((built, label)) => {
+                        **pipeline = built;
+                        publish(&self.shared, pipeline, label);
+                        self.shared.key_wanted.store(true, Ordering::SeqCst);
+                        true
+                    }
+                    Err(_) => false,
+                }
+            }
+            Work::Jpeg { readback, .. } => match Readback::new(&duplication.device, &duplication.context, duplication.size) {
+                Ok(made) => {
+                    *readback = made;
+                    true
+                }
+                Err(_) => false,
+            },
+        }
+    }
+
+    fn wanted(&self) -> bool {
+        if self.shared.stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        match &self.work {
+            Work::Video { output, .. } => output.is_open(),
+            Work::Jpeg { .. } => true,
+        }
+    }
+
+    fn hardware_failed(&self) -> bool {
+        match &self.work {
+            Work::Video { output, pipeline, first_input, broken, .. } => {
+                let stalled = first_input.is_some_and(|at| at.elapsed() > HARDWARE_PATIENCE) && output.frames() == 0;
+                pipeline.encoder.kind == EncoderKind::Hardware && (pipeline.encoder.failed() || stalled || *broken)
+            }
+            Work::Jpeg { .. } => false,
+        }
+    }
+
+    fn take(&mut self, duplication: &Duplication, texture: &ID3D11Texture2D, picture_changed: bool, pointer_changed: bool) {
+        if pointer_changed {
+            *self.shared.pointer.lock().unwrap_or_else(PoisonError::into_inner) = duplication.pointer.clone();
+        }
+        match &mut self.work {
+            Work::Video { options, pipeline, .. } => {
+                if picture_changed || !self.have_picture || (pointer_changed && options.draw_pointer) {
+                    pipeline.take(texture, options.draw_pointer.then_some(&duplication.pointer));
+                    self.have_picture = true;
+                    self.dirty = true;
+                }
+            }
+            Work::Jpeg { readback, .. } => {
+                if picture_changed || pointer_changed || !self.have_picture {
+                    readback.copy(texture);
+                    self.have_picture = true;
+                    self.dirty = true;
+                }
+            }
+        }
+    }
+
+    fn wait(&self, now: Instant) -> u32 {
+        if self.dirty { (self.next_slot.saturating_duration_since(now).as_millis() as u32).clamp(1, IDLE_WAIT_MS) } else { IDLE_WAIT_MS }
+    }
+
+    fn send(&mut self, duplication: &Duplication) -> bool {
+        if !self.have_picture || Instant::now() < self.next_slot {
+            return true;
+        }
+        match &mut self.work {
+            Work::Video { output, pipeline, first_input, broken, .. } => {
+                if !pipeline.encoder.ready() {
+                    return true;
+                }
+                let missing = output.take_key_missing();
+                if !self.dirty && !missing && !self.shared.key_wanted.load(Ordering::SeqCst) {
+                    return true;
+                }
+                let key = self.shared.key_wanted.swap(false, Ordering::SeqCst) || missing;
+                match pipeline.encode(key, self.shared.kbps.load(Ordering::SeqCst)) {
+                    Ok(()) => {
+                        first_input.get_or_insert_with(Instant::now);
+                        self.dirty = false;
+                        self.next_slot = Instant::now() + self.frame_time;
+                        true
+                    }
+                    Err(_) if pipeline.encoder.kind == EncoderKind::Hardware => {
+                        *broken = true;
+                        true
+                    }
+                    Err(_) => false,
+                }
+            }
+            Work::Jpeg { max_width, sink, readback } => {
+                if !self.dirty {
+                    return true;
+                }
+                self.dirty = false;
+                self.next_slot = Instant::now() + self.frame_time;
+                if !readback.read() {
+                    return true;
+                }
+                match jpeg_of(duplication, readback, *max_width, true) {
+                    Some(frame) => sink(frame),
+                    None => true,
+                }
+            }
+        }
+    }
+}
+
+fn jpeg_of(duplication: &Duplication, readback: &mut Readback, max_width: u32, draw_pointer: bool) -> Option<JpegFrame> {
+    let source = duplication.size;
+    let pitch = readback.pitch();
+    if draw_pointer && duplication.pointer.visible && let Some(shape) = &duplication.pointer.shape {
+        shape.draw(&mut readback.bytes, pitch, source, duplication.pointer.x, duplication.pointer.y);
+    }
+    let target = scaled_size(source.0, source.1, max_width);
+    let scaled = scaled_bgra(&readback.bytes, pitch, source, target)?;
+    Some(JpegFrame { width: target.0, height: target.1, jpeg: jpeg(&scaled, target.0, target.1, JPEG_QUALITY)? })
+}
+
+static SOURCES: Mutex<Option<HashMap<String, mpsc::Sender<Request>>>> = Mutex::new(None);
+
+fn leave(monitor_id: &str, requests: &mpsc::Receiver<Request>) -> Option<Request> {
+    let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+    match requests.try_recv() {
+        Ok(request) => Some(request),
+        Err(_) => {
+            if let Some(sources) = sources.as_mut() {
+                sources.remove(monitor_id);
+            }
+            None
+        }
+    }
+}
+
+fn refuse(monitor_id: &str, requests: &mpsc::Receiver<Request>, error: &str, first: Request) {
+    let mut next = Some(first);
+    while let Some(request) = next {
+        let _ = request.ready.send(Err(error.to_string()));
+        next = leave(monitor_id, requests);
+    }
+}
+
+fn source_thread(monitor_id: String, requests: mpsc::Receiver<Request>) {
+    let _timer = FineTimer::start();
+    let mut waiting = leave(&monitor_id, &requests);
+    'source: while let Some(first) = waiting.take() {
+        let mut duplication = match Duplication::open(&monitor_id) {
+            Ok(duplication) => duplication,
+            Err(error) => {
+                refuse(&monitor_id, &requests, &error, first);
+                return;
+            }
+        };
+        let mut clients: Vec<Client> = Vec::new();
+        let mut joining = vec![first];
+        let mut lost = None;
+        loop {
+            joining.extend(requests.try_iter());
+            if !joining.is_empty() {
+                if !clients.is_empty() {
+                    match duplication.reopen() {
+                        Ok(Reopened::Changed) => clients.retain_mut(|client| client.rebuild(&duplication, true)),
+                        Ok(_) => {}
+                        Err(_) => {
+                            lost.get_or_insert_with(Instant::now);
+                        }
+                    }
+                }
+                for request in joining.drain(..) {
+                    match Client::build(Arc::clone(&request.shared), request.wanted, &duplication) {
+                        Ok(client) => {
+                            let _ = request.ready.send(Ok(()));
+                            clients.push(client);
+                        }
+                        Err(error) => {
+                            let _ = request.ready.send(Err(error));
+                        }
+                    }
+                }
+            }
+            clients.retain(Client::wanted);
+            clients.retain_mut(|client| !client.hardware_failed() || client.rebuild(&duplication, false));
+            if clients.is_empty() {
+                drop(duplication);
+                waiting = leave(&monitor_id, &requests);
+                continue 'source;
+            }
+            let now = Instant::now();
+            let wait = clients.iter().map(|client| client.wait(now)).min().unwrap_or(IDLE_WAIT_MS);
+            match duplication.next(wait) {
+                Next::Lost => match reopen(&mut duplication, &mut lost) {
+                    None => clients.clear(),
+                    Some(Reopened::NotYet | Reopened::Same) => {}
+                    Some(Reopened::Changed) => clients.retain_mut(|client| client.rebuild(&duplication, true)),
+                },
+                Next::Picture { texture, picture_changed, pointer_changed } => {
+                    for client in &mut clients {
+                        client.take(&duplication, &texture, picture_changed, pointer_changed);
+                    }
+                    drop(texture);
+                    duplication.release();
+                }
+                Next::Nothing => {}
+            }
+            clients.retain_mut(|client| client.send(&duplication));
         }
     }
 }
@@ -191,233 +489,53 @@ fn reopen(duplication: &mut Duplication, since: &mut Option<Instant>) -> Option<
     }
 }
 
-fn video_thread(options: VideoOptions, shared: Arc<Shared>, sink: FrameSink, ready: mpsc::Sender<Result<(), String>>) {
-    if !start_media() {
-        let _ = ready.send(Err("Media Foundation is not installed on this Windows. Install the Media Feature Pack (Windows N) or the Media Foundation feature (Windows Server).".into()));
-        return;
+fn start(monitor_id: &str, shared: Arc<Shared>, wanted: Wanted) -> Result<StreamHandle, String> {
+    let (ready, started) = mpsc::channel();
+    let mut request = Some(Request { shared: Arc::clone(&shared), wanted, ready });
+    {
+        let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+        let sources = sources.get_or_insert_with(HashMap::new);
+        if let Some(source) = sources.get(monitor_id)
+            && let Some(sent) = request.take()
+            && let Err(refused) = source.send(sent)
+        {
+            request = Some(refused.0);
+        }
+        if let Some(sent) = request.take() {
+            let (source, requests) = mpsc::channel();
+            let _ = source.send(sent);
+            let id = monitor_id.to_string();
+            std::thread::Builder::new().name("remote-screen-capture".into()).spawn(move || source_thread(id, requests)).map_err(|error| error.to_string())?;
+            sources.insert(monitor_id.to_string(), source);
+        }
     }
-    let _timer = FineTimer::start();
-    let output = Output::new(sink);
-    let started = Duplication::open(&options.monitor_id).and_then(|duplication| {
-        let built = Pipeline::build(&duplication, &options, &output, shared.kbps.load(Ordering::SeqCst), true)?;
-        Ok((duplication, built))
-    });
-    let (mut duplication, (mut pipeline, label)) = match started {
-        Ok(started) => started,
-        Err(error) => {
-            let _ = ready.send(Err(error));
-            return;
-        }
-    };
-    let publish = |pipeline: &Pipeline, label: String| {
-        shared.hardware.store(pipeline.encoder.kind == EncoderKind::Hardware, Ordering::SeqCst);
-        *shared.label.lock().unwrap_or_else(PoisonError::into_inner) = label;
-    };
-    publish(&pipeline, label);
-    let _ = ready.send(Ok(()));
-    let frame_time = Duration::from_secs_f64(1.0 / f64::from(options.fps.max(1)));
-    let mut next_slot = Instant::now();
-    let mut dirty = false;
-    let mut have_picture = false;
-    let mut hardware = true;
-    let mut lost = None;
-    let mut first_input: Option<Instant> = None;
-    let mut broken = false;
-    while !shared.stop.load(Ordering::SeqCst) && output.is_open() {
-        let stalled = first_input.is_some_and(|at| at.elapsed() > HARDWARE_PATIENCE) && output.frames() == 0;
-        if pipeline.encoder.kind == EncoderKind::Hardware && (pipeline.encoder.failed() || stalled || broken) {
-            hardware = false;
-            broken = false;
-            match Pipeline::build(&duplication, &options, &output, shared.kbps.load(Ordering::SeqCst), false) {
-                Ok((built, label)) => {
-                    pipeline = built;
-                    publish(&pipeline, label);
-                    have_picture = false;
-                    first_input = None;
-                    shared.key_wanted.store(true, Ordering::SeqCst);
-                }
-                Err(_) => break,
-            }
-        }
-        let now = Instant::now();
-        let wait = if dirty { (next_slot.saturating_duration_since(now).as_millis() as u32).clamp(1, IDLE_WAIT_MS) } else { IDLE_WAIT_MS };
-        match duplication.next(wait) {
-            Next::Lost => match reopen(&mut duplication, &mut lost) {
-                None => break,
-                Some(Reopened::NotYet | Reopened::Same) => {}
-                Some(Reopened::Changed) => match Pipeline::build(&duplication, &options, &output, shared.kbps.load(Ordering::SeqCst), hardware) {
-                    Ok((built, label)) => {
-                        pipeline = built;
-                        publish(&pipeline, label);
-                        have_picture = false;
-                        first_input = None;
-                        shared.key_wanted.store(true, Ordering::SeqCst);
-                    }
-                    Err(_) => break,
-                },
-            },
-            Next::Picture { texture, picture_changed, pointer_changed } => {
-                if pointer_changed {
-                    *shared.pointer.lock().unwrap_or_else(PoisonError::into_inner) = duplication.pointer.clone();
-                }
-                if picture_changed || !have_picture || (pointer_changed && options.draw_pointer) {
-                    let pointer = options.draw_pointer.then_some(&duplication.pointer);
-                    if pipeline.take(&texture, pointer) {
-                        have_picture = true;
-                        dirty = true;
-                    }
-                }
-                drop(texture);
-                duplication.release();
-            }
-            Next::Nothing => {}
-        }
-        if !have_picture || !pipeline.encoder.ready() || Instant::now() < next_slot {
-            continue;
-        }
-        let missing = output.take_key_missing();
-        if !dirty && !missing && !shared.key_wanted.load(Ordering::SeqCst) {
-            continue;
-        }
-        let key = shared.key_wanted.swap(false, Ordering::SeqCst) || missing;
-        match pipeline.encode(key, shared.kbps.load(Ordering::SeqCst)) {
-            Ok(()) => {
-                first_input.get_or_insert_with(Instant::now);
-                dirty = false;
-                next_slot = Instant::now() + frame_time;
-            }
-            Err(_) if pipeline.encoder.kind == EncoderKind::Hardware => broken = true,
-            Err(_) => break,
+    match started.recv_timeout(START_PATIENCE) {
+        Ok(Ok(())) => Ok(StreamHandle { shared }),
+        Ok(Err(error)) => Err(error),
+        Err(_) => {
+            shared.stop.store(true, Ordering::SeqCst);
+            Err("The screen capture did not start in time.".into())
         }
     }
 }
 
 pub fn start_video(options: VideoOptions, sink: impl FnMut(EncodedFrame) -> bool + Send + 'static) -> Result<StreamHandle, String> {
-    let shared = Arc::new(Shared {
-        stop: AtomicBool::new(false),
-        key_wanted: AtomicBool::new(true),
-        kbps: AtomicU32::new(options.bitrate_kbps),
-        label: Mutex::default(),
-        hardware: AtomicBool::new(false),
-        pointer: Mutex::default(),
-    });
-    let (ready, started) = mpsc::channel();
-    let for_thread = Arc::clone(&shared);
-    let thread = std::thread::Builder::new()
-        .name("remote-screen-video".into())
-        .spawn(move || video_thread(options, for_thread, Box::new(sink), ready))
-        .map_err(|error| error.to_string())?;
-    let handle = StreamHandle { shared, thread: Some(thread) };
-    match started.recv_timeout(START_PATIENCE) {
-        Ok(Ok(())) => Ok(handle),
-        Ok(Err(error)) => Err(error),
-        Err(_) => Err("The screen capture did not start in time.".into()),
-    }
-}
-
-fn jpeg_of(duplication: &Duplication, readback: &mut Readback, max_width: u32, draw_pointer: bool) -> Option<JpegFrame> {
-    let source = duplication.size;
-    let pitch = readback.pitch();
-    if draw_pointer && duplication.pointer.visible && let Some(shape) = &duplication.pointer.shape {
-        shape.draw(&mut readback.bytes, pitch, source, duplication.pointer.x, duplication.pointer.y);
-    }
-    let target = scaled_size(source.0, source.1, max_width);
-    let scaled = scaled_bgra(&readback.bytes, pitch, source, target)?;
-    Some(JpegFrame { width: target.0, height: target.1, jpeg: jpeg(&scaled, target.0, target.1, JPEG_QUALITY)? })
-}
-
-pub fn capture_jpeg(monitor_id: &str, max_width: u32) -> Result<JpegFrame, String> {
-    let mut duplication = Duplication::open(monitor_id)?;
-    let mut readback = Readback::new(&duplication.device, &duplication.context, duplication.size)?;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        match duplication.next(200) {
-            Next::Picture { texture, .. } => {
-                let read = readback.take(&texture);
-                drop(texture);
-                duplication.release();
-                if read {
-                    return jpeg_of(&duplication, &mut readback, max_width, true).ok_or_else(|| "The screen capture gave an image that is not valid.".to_string());
-                }
-            }
-            Next::Nothing => {}
-            Next::Lost => return Err("The screen capture stopped.".into()),
-        }
-    }
-    Err("The screen capture gave no image.".into())
-}
-
-fn jpeg_thread(monitor_id: String, max_width: u32, fps: u32, shared: Arc<Shared>, mut sink: Box<dyn FnMut(JpegFrame) -> bool + Send>, ready: mpsc::Sender<Result<(), String>>) {
-    let _timer = FineTimer::start();
-    let started = Duplication::open(&monitor_id).and_then(|duplication| {
-        let readback = Readback::new(&duplication.device, &duplication.context, duplication.size)?;
-        Ok((duplication, readback))
-    });
-    let (mut duplication, mut readback) = match started {
-        Ok(started) => started,
-        Err(error) => {
-            let _ = ready.send(Err(error));
-            return;
-        }
-    };
-    let _ = ready.send(Ok(()));
-    let frame_time = Duration::from_secs_f64(1.0 / f64::from(fps.max(1)));
-    let mut next_slot = Instant::now();
-    let mut lost = None;
-    let mut have_picture = false;
-    while !shared.stop.load(Ordering::SeqCst) {
-        let wait = (next_slot.saturating_duration_since(Instant::now()).as_millis() as u32).clamp(1, 50);
-        match duplication.next(wait) {
-            Next::Lost => match reopen(&mut duplication, &mut lost) {
-                None => break,
-                Some(Reopened::NotYet | Reopened::Same) => {}
-                Some(Reopened::Changed) => match Readback::new(&duplication.device, &duplication.context, duplication.size) {
-                    Ok(made) => {
-                        readback = made;
-                        have_picture = false;
-                    }
-                    Err(_) => break,
-                },
-            },
-            Next::Picture { texture, picture_changed, pointer_changed } => {
-                let wanted = (picture_changed || pointer_changed || !have_picture) && Instant::now() >= next_slot;
-                let read = wanted && readback.take(&texture);
-                drop(texture);
-                duplication.release();
-                if read {
-                    have_picture = true;
-                    next_slot = Instant::now() + frame_time;
-                    if let Some(frame) = jpeg_of(&duplication, &mut readback, max_width, true)
-                        && !sink(frame)
-                    {
-                        break;
-                    }
-                }
-            }
-            Next::Nothing => {}
-        }
-    }
+    let shared = Shared::new(options.bitrate_kbps, true, "");
+    let monitor_id = options.monitor_id.clone();
+    start(&monitor_id, shared, Wanted::Video { options, sink: Box::new(sink) })
 }
 
 pub fn start_jpeg(monitor_id: String, max_width: u32, fps: u32, sink: impl FnMut(JpegFrame) -> bool + Send + 'static) -> Result<StreamHandle, String> {
-    let shared = Arc::new(Shared {
-        stop: AtomicBool::new(false),
-        key_wanted: AtomicBool::new(false),
-        kbps: AtomicU32::new(0),
-        label: Mutex::new("JPEG pictures".into()),
-        hardware: AtomicBool::new(false),
-        pointer: Mutex::default(),
-    });
-    let (ready, started) = mpsc::channel();
-    let for_thread = Arc::clone(&shared);
-    let thread = std::thread::Builder::new()
-        .name("remote-screen-jpeg".into())
-        .spawn(move || jpeg_thread(monitor_id, max_width, fps, for_thread, Box::new(sink), ready))
-        .map_err(|error| error.to_string())?;
-    let handle = StreamHandle { shared, thread: Some(thread) };
-    match started.recv_timeout(START_PATIENCE) {
-        Ok(Ok(())) => Ok(handle),
-        Ok(Err(error)) => Err(error),
-        Err(_) => Err("The screen capture did not start in time.".into()),
-    }
+    start(&monitor_id, Shared::new(0, false, "JPEG pictures"), Wanted::Jpeg { max_width, fps, sink: Box::new(sink) })
+}
+
+pub fn capture_jpeg(monitor_id: &str, max_width: u32) -> Result<JpegFrame, String> {
+    let (found, picture) = mpsc::channel();
+    let stream = start_jpeg(monitor_id.to_string(), max_width, 30, move |frame| {
+        let _ = found.send(frame);
+        false
+    })?;
+    let frame = picture.recv_timeout(ONE_PICTURE_PATIENCE).map_err(|_| "The screen capture gave no image.".to_string());
+    drop(stream);
+    frame
 }

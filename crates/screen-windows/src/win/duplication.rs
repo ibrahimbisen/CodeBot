@@ -29,7 +29,7 @@ pub(crate) struct Duplication {
     pub size: (u32, u32),
     pub video_support: bool,
     pub pointer: PointerState,
-    duplication: IDXGIOutputDuplication,
+    duplication: Option<IDXGIOutputDuplication>,
     holding: bool,
     shape_bytes: Vec<u8>,
 }
@@ -72,11 +72,12 @@ impl Duplication {
         if size.0 == 0 || size.1 == 0 {
             return Err("The display has no size.".into());
         }
-        Ok(Self { device, context, monitor: found.monitor, size, video_support, pointer: PointerState::default(), duplication, holding: false, shape_bytes: Vec::new() })
+        Ok(Self { device, context, monitor: found.monitor, size, video_support, pointer: PointerState::default(), duplication: Some(duplication), holding: false, shape_bytes: Vec::new() })
     }
 
     pub fn reopen(&mut self) -> Result<Reopened, String> {
         self.release();
+        self.duplication = None;
         let found = find(&self.monitor.id).ok_or_else(|| "That display is not connected now.".to_string())?;
         if found.monitor.adapter.luid != self.monitor.adapter.luid {
             let id = self.monitor.id.clone();
@@ -90,28 +91,31 @@ impl Duplication {
             return Err("The display has no size.".into());
         }
         let changed = size != self.size;
-        self.duplication = duplication;
+        self.duplication = Some(duplication);
         self.size = size;
         self.monitor = found.monitor;
         Ok(if changed { Reopened::Changed } else { Reopened::Same })
     }
 
     pub fn release(&mut self) {
-        if self.holding {
-            let _ = unsafe { self.duplication.ReleaseFrame() };
-            self.holding = false;
+        if self.holding
+            && let Some(duplication) = &self.duplication
+        {
+            let _ = unsafe { duplication.ReleaseFrame() };
         }
+        self.holding = false;
     }
 
     pub fn next(&mut self, timeout_ms: u32) -> Next {
         self.release();
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource: Option<IDXGIResource> = None;
-        if let Err(error) = unsafe { self.duplication.AcquireNextFrame(timeout_ms, &mut info, &mut resource) } {
+        let Some(duplication) = self.duplication.clone() else { return Next::Lost };
+        if let Err(error) = unsafe { duplication.AcquireNextFrame(timeout_ms, &mut info, &mut resource) } {
             return if error.code() == DXGI_ERROR_WAIT_TIMEOUT { Next::Nothing } else { Next::Lost };
         }
         self.holding = true;
-        let pointer_changed = self.read_pointer(&info);
+        let pointer_changed = self.read_pointer(&duplication, &info);
         let Some(texture) = resource.and_then(|resource| resource.cast::<ID3D11Texture2D>().ok()) else {
             self.release();
             return Next::Nothing;
@@ -119,7 +123,7 @@ impl Duplication {
         Next::Picture { texture, picture_changed: info.LastPresentTime != 0 || info.AccumulatedFrames > 0, pointer_changed }
     }
 
-    fn read_pointer(&mut self, info: &DXGI_OUTDUPL_FRAME_INFO) -> bool {
+    fn read_pointer(&mut self, duplication: &IDXGIOutputDuplication, info: &DXGI_OUTDUPL_FRAME_INFO) -> bool {
         if info.LastMouseUpdateTime == 0 {
             return false;
         }
@@ -133,7 +137,7 @@ impl Duplication {
             self.shape_bytes.resize(info.PointerShapeBufferSize as usize, 0);
             let mut needed = 0u32;
             let mut shape = DXGI_OUTDUPL_POINTER_SHAPE_INFO::default();
-            let read = unsafe { self.duplication.GetFramePointerShape(info.PointerShapeBufferSize, self.shape_bytes.as_mut_ptr().cast(), &mut needed, &mut shape) };
+            let read = unsafe { duplication.GetFramePointerShape(info.PointerShapeBufferSize, self.shape_bytes.as_mut_ptr().cast(), &mut needed, &mut shape) };
             if read.is_ok()
                 && let Some(kind) = Kind::of(shape.Type)
                 && let Some(found) = Shape::read(kind, shape.Width, shape.Height, shape.Pitch, (shape.HotSpot.x, shape.HotSpot.y), &self.shape_bytes)
