@@ -266,13 +266,12 @@ const viewerInput = (() => {
     held.set(event.code, { key: out.key, code: out.code, modifiers: mods });
   });
   document.addEventListener("keyup", (event) => {
-    if (!held.has(event.code) && (event.isComposing || event.key === "Dead" || event.key === "Process")) return;
+    const entry = held.get(event.code);
+    if (!entry) return;
     event.preventDefault();
     if (MAC_CLIENT && COMMANDS.has(event.code)) for (const code of [...held.keys()]) if (!COMMANDS.has(code)) release(code);
-    const entry = held.get(event.code);
     held.delete(event.code);
-    const out = entry || outKey(event);
-    sendKey("up", out.key, out.code, modifiers(event));
+    sendKey("up", entry.key, entry.code, modifiers(event));
   });
   addEventListener("blur", releaseAll);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") releaseAll(); });
