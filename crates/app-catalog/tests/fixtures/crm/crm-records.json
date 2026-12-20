@@ -281,7 +281,7 @@
    "stripe": {},
    "outcome": {
     "error": {
-     "message": "This server does not support the CRM. Update CodeBot on the computer that runs it.",
+     "message": "The CRM does not work on a joined server yet. Open it on the computer that runs the server.",
      "reference": null
     }
    },
@@ -297,7 +297,7 @@
    "stripe": {},
    "outcome": {
     "error": {
-     "message": "This server does not support the CRM. Update CodeBot on the computer that runs it.",
+     "message": "The CRM does not work on a joined server yet. Open it on the computer that runs the server.",
      "reference": null
     }
    },
@@ -409,7 +409,7 @@
    "stripe": {},
    "outcome": {
     "error": {
-     "message": "This server does not support the CRM. Update CodeBot on the computer that runs it.",
+     "message": "The CRM does not work on a joined server yet. Open it on the computer that runs the server.",
      "reference": null
     }
    },

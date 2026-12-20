@@ -610,6 +610,11 @@ export function decodeNotificationPreference(value: unknown): NotificationPrefer
   return {
     desktopNotifications: requiredBoolean(preference, "desktopNotifications"),
     messagePreview: requiredBoolean(preference, "messagePreview"),
+    ...(preference.systemPermission === "granted" ||
+    preference.systemPermission === "denied" ||
+    preference.systemPermission === "not-determined"
+      ? { systemPermission: preference.systemPermission }
+      : {}),
   };
 }
 
@@ -620,6 +625,7 @@ export function decodeNotificationOpenedEvent(value: unknown): NotificationOpene
     agentId: requiredString(opened, "agentId"),
     threadId: nullableString(opened, "threadId"),
     ...(opened.channelId === undefined ? {} : { channelId: requiredString(opened, "channelId") }),
+    ...(opened.directMemberId === undefined ? {} : { directMemberId: requiredString(opened, "directMemberId") }),
   };
 }
 

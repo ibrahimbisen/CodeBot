@@ -126,6 +126,8 @@ export interface SettingsModalProps {
   onMobileInstallRequestHandled?: (() => void) | undefined;
   onTestNotification?: () => void | Promise<void>;
   onOpenNotificationSettings?: () => void | Promise<void>;
+  notificationsBlocked?: boolean | undefined;
+  onRefreshNotificationPermission?: (() => void | Promise<void>) | undefined;
   restoreFocusTarget?: HTMLElement | null;
   initialTab?: SettingsTab | undefined;
   openTab?: SettingsTab | undefined;
@@ -364,6 +366,8 @@ export function SettingsModal(props: SettingsModalProps) {
             onUpdateSetting={updateSetting}
             onUpdateSettings={updateSettings}
             onTestNotification={props.onTestNotification}
+            notificationsBlocked={props.notificationsBlocked}
+            onRefreshNotificationPermission={props.onRefreshNotificationPermission}
             onOpenNotificationSettings={
               props.appInfo?.platform === "darwin" || props.appInfo?.platform === "win32"
                 ? props.onOpenNotificationSettings
