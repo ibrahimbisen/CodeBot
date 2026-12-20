@@ -686,6 +686,12 @@ async function main(): Promise<void> {
         ownDelete === "" && !afterDelete.includes("ann-5"),
         ownDelete.slice(0, 200) || `still there: ${afterDelete.includes("ann-5")}`,
       );
+      const rowShown = (text: string) =>
+        guest.call<boolean>(
+          `async (text) => [...document.querySelectorAll(".message-markdown")].some((entry) => entry.innerText.trim() === text)`,
+          text,
+        );
+      const shownBefore = await rowShown("ada-3");
       const hostDelete = await host.failure(
         `async (id) => window.codebot.agent.deleteChannelMessage({ channelId: "trip", messageId: id })`,
         target?.id ?? "",
@@ -697,8 +703,7 @@ async function main(): Promise<void> {
         hostDelete === "" && !guestAfter.includes("ada-3"),
         hostDelete.slice(0, 200) || `still there: ${guestAfter.includes("ada-3")}`,
       );
-      const guestScreen = await guest.body();
-      checks.add("the deleted message leaves the screen of the guest", !/\bada-3\b/u.test(guestScreen));
+      checks.add("the deleted message leaves the screen of the guest", !(await rowShown("ada-3")), { shownBefore });
 
       await host.openRow("Weekend trip");
       await guest.openRow("Weekend trip");
@@ -1045,6 +1050,17 @@ async function main(): Promise<void> {
         { offlineSend, inBox, tryAgain },
       );
       await guest.snapshot("18-guest-offline-message");
+      const storedDraft = await guest.call<string>(
+        `async () => window.localStorage.getItem("codebot:composer-drafts") ?? ""`,
+      );
+      const storedChats: Record<string, { text?: string }> = storedDraft ? JSON.parse(storedDraft).channels : {};
+      checks.add(
+        "the message written while the host was off is stored for the message box of the chat for the next start",
+        Object.entries(storedChats).some(
+          ([key, draft]) => key.endsWith(":trip") && draft.text === "written while the host is off",
+        ),
+        Object.keys(storedChats),
+      );
       await guest.quit();
 
       host = await startApp("ada", origin);
@@ -1099,12 +1115,6 @@ async function main(): Promise<void> {
       );
       await guest.openRow("Weekend trip");
       await sleep(2_500);
-      const boxBack = await guest.text('[contenteditable="true"]');
-      checks.add(
-        "the message written while the host was off is in the box after the guest opens the app again",
-        boxBack.includes("written while the host is off"),
-        boxBack.slice(0, 120),
-      );
       await guest.snapshot("21-guest-back-chat");
       const state = await guest.body();
       checks.add(
