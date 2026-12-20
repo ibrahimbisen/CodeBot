@@ -192,6 +192,7 @@ service.
   Duplication) gives no picture, CodeBot uses Windows.Graphics.Capture. The log line `remote screen: ready` names
   the method. Set `CODEBOT_REMOTE_CAPTURE=graphics` to use only the second method. When Windows has no display at
   all, the viewer says so; then use an HDMI or DisplayPort dummy plug.
+- The video comes from the encoder of the graphics card that drives the selected monitor (NVIDIA NVENC, AMD AMF,
   Intel Quick Sync). Without one, CodeBot uses the software encoder of Windows, which uses more CPU. The details
   of the viewer and the log (`remote screen:` lines) name the card and the encoder. Set
   `CODEBOT_REMOTE_SOFTWARE_ENCODER=1` to force the software encoder.
