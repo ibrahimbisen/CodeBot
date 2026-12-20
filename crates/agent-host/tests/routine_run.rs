@@ -10,6 +10,7 @@ use codebot_agent_host::providers::runtime::{CliLookup, provider_for_agent};
 use codebot_agent_host::providers::{BoxFuture, ClientFactory, ProviderContext};
 use codebot_agent_host::host::HostHooks;
 use codebot_agent_host::member_rules::MemberRules;
+use codebot_agent_host::delivery::SendMessageInput;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_app_services::AppServices;
 use codebot_db::endpoints::MainDb;
@@ -155,6 +156,8 @@ impl RuntimeClient for FakeCodex {
 #[derive(Default)]
 struct FakeFactory {
     requests: Arc<Mutex<Vec<String>>>,
+    /// The event senders of the clients, so that a test can send a notification as the CLI.
+    senders: Mutex<Vec<mpsc::UnboundedSender<RuntimeEvent>>>,
 }
 
 impl ClientFactory for FakeFactory {
@@ -166,6 +169,7 @@ impl ClientFactory for FakeFactory {
         _context: &dyn ProviderContext,
     ) -> Result<Arc<dyn RuntimeClient>, String> {
         let (sender, receiver) = mpsc::unbounded_channel();
+        lock(&self.senders).push(sender.clone());
         Ok(Arc::new(FakeCodex {
             provider: provider.to_string(),
             sender,
@@ -547,6 +551,68 @@ async fn a_running_turn_makes_the_agent_working_holds_a_restart_and_stop_all_end
     while !agents.work_before_restart().await.is_empty() {
         assert!(Instant::now() < deadline, "stop all agents did not end the turn");
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// The update restart of 2026-12-20 (0.81.7) cut 9 background subagents: the turn of the chat had ended, and only a
+/// running turn held the restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn background_work_after_the_turn_holds_a_restart() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let services = host.services().clone();
+    services.install_agents(host.clone());
+    let agents = services.agents();
+    let agent = agents
+        .create_project_agent(json!({ "projectId": "project-1", "name": "Ada", "role": "Reviewer", "avatarSeed": "seed-1" }))
+        .await
+        .expect("an agent");
+    let agent_id = agent["id"].as_str().unwrap().to_owned();
+    host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.unwrap().expect("the service starts");
+    // A message in the agent's own chat (a routine thread closes after its turn).
+    let message = SendMessageInput { agent_id: agent_id.clone(), text: "start the subagents".into(), ..SendMessageInput::default() };
+    host.run(|host| async move { codebot_agent_host::delivery::send_message(&host, message, None, None, false).await })
+        .await
+        .unwrap()
+        .expect("the message is queued");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut worked = false;
+    loop {
+        let work = agents.work_before_restart().await;
+        worked |= !work.is_empty();
+        if worked && work.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the turn did not start and end: {work:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The turn ended. The CLI says that background subagents of the thread still run.
+    let note = |running: bool| {
+        for sender in lock(&factory.senders).iter() {
+            // The engine drops the note of a thread that it does not know.
+            for thread in 1..=9 {
+                let params = json!({ "threadId": format!("thr_{thread}"), "running": running });
+                let _ = sender.send(RuntimeEvent::Notification { method: "codebot/background-work".into(), params });
+            }
+        }
+    };
+    note(true);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let work = agents.work_before_restart().await;
+        // The quit question and the lid guard read the working agents.
+        let working = agents.working_agents().await.iter().any(|agent| agent["id"] == json!(agent_id));
+        if work == vec!["drain-task".to_string()] && working {
+            break;
+        }
+        assert!(Instant::now() < deadline, "background work does not hold a restart: {work:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    note(false);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !agents.work_before_restart().await.is_empty() || !agents.working_agents().await.is_empty() {
+        assert!(Instant::now() < deadline, "ended background work still holds a restart");
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 

@@ -1,4 +1,4 @@
-import type { AppTextKey } from "@codebot/i18n";
+import type { AppFormat, AppTextKey, AppTranslate } from "@codebot/i18n";
 
 const RESTART_REASON_LABELS: Record<string, AppTextKey> = {
   "agent-turn": "server.update.reason.agentTurn",
@@ -17,4 +17,19 @@ const RESTART_REASON_LABELS: Record<string, AppTextKey> = {
 
 export function restartReasonKey(reason: string): AppTextKey {
   return RESTART_REASON_LABELS[reason] ?? "server.update.reason.other";
+}
+
+/**
+ * The text of a scheduled update restart: what happens, and for a restart when idle the work that it waits for. So the
+ * user sees why an automatic update does not install, and can restart from the update settings.
+ */
+export function scheduledRestartText(
+  restart: { mode: "when-idle" | "now"; waitingFor: readonly string[] },
+  text: { t: AppTranslate; list: AppFormat["list"] },
+): string {
+  if (restart.mode === "now") return text.t("update.scheduled.now");
+  const idle = text.t("update.scheduled.whenIdle");
+  if (restart.waitingFor.length === 0) return idle;
+  const reasons = text.list(restart.waitingFor.map((reason) => text.t(restartReasonKey(reason))));
+  return `${idle} ${text.t("update.idleRestart.waitingFor", { reasons })}`;
 }
