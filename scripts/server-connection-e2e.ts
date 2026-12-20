@@ -204,16 +204,6 @@ async function settingsOfTheClientApp(): Promise<void> {
     state.find((item) => item.id === id)?.state === "online",
     state,
   );
-  // `servers.login` sends its request to the stored address, which is not an address for a WebRTC host.
-  const login = await client.call<string>(
-    `async (id) => window.codebot.servers.login({ serverId: id }).then(() => "", (error) => String(error?.message ?? error))`,
-    id,
-  );
-  if (/fetch failed/u.test(login))
-    knownBugs.push(
-      `servers.login on a WebRTC host: ${login.slice(0, 120)} (crates/servers/src/manager.rs login uses server.api_url())`,
-    );
-  else checks.add("servers.login works on a joined WebRTC host", true, login);
   // A refused request is a clean error and never looks like a lost connection.
   const refusal = await client.call<string>(
     `async (id) => window.codebot.servers.removeMember("no-such-member", id).then(() => "", (error) => String(error?.message ?? error))`,
@@ -225,6 +215,16 @@ async function settingsOfTheClientApp(): Promise<void> {
     after === "online",
     `${refusal.slice(0, 100)}; ${after}`,
   );
+  // `servers.login` sends its request to the stored address, which is not an address for a WebRTC host.
+  const login = await client.call<string>(
+    `async (id) => window.codebot.servers.login({ serverId: id }).then(() => "", (error) => String(error?.message ?? error))`,
+    id,
+  );
+  if (/fetch failed/u.test(login))
+    knownBugs.push(
+      `servers.login on a WebRTC host: ${login.slice(0, 120)}; the state after it is "${await serverState()}" (crates/servers/src/manager.rs login uses server.api_url())`,
+    );
+  else checks.add("servers.login works on a joined WebRTC host", true, login);
 }
 
 const serverState = async (): Promise<string> => {
