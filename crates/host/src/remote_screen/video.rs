@@ -25,6 +25,15 @@ const BACKLOG: usize = 3;
 const FIRST_FRAME_PATIENCE: Duration = Duration::from_secs(6);
 const HEADER_BYTES: usize = 16;
 const DELAY_MARGIN: Duration = Duration::from_millis(45);
+const HELD_PATIENCE: Duration = Duration::from_secs(1);
+const HELD_BACKLOG: usize = 30;
+const HELD_POLL: Duration = Duration::from_millis(2);
+const HELD_MUCH: Duration = Duration::from_millis(250);
+const HELD_SOME: Duration = Duration::from_millis(100);
+const HELD_LITTLE: Duration = Duration::from_millis(35);
+const HELD_MOST: Duration = Duration::from_millis(600);
+const HELD_SMALLEST_KBPS: u32 = 600;
+const HELD_SLACK: Duration = Duration::from_millis(40);
 
 pub struct VideoOptions {
     pub max_width: u32,
@@ -43,6 +52,10 @@ pub struct VideoFrame {
 pub type VideoSink = mpsc::UnboundedSender<VideoFrame>;
 
 pub trait VideoControl: Send + Sync {
+    fn hold(&self, held: bool) -> bool {
+        let _ = held;
+        false
+    }
     fn request_key_frame(&self);
     fn set_bitrate(&self, kbps: u32);
 }
@@ -104,14 +117,21 @@ pub(super) fn encode_video_frame(sequence: u32, frame: &VideoFrame) -> Option<Ve
 pub(super) struct RateControl {
     current: u32,
     max: u32,
+    floor: u32,
     base: Option<Duration>,
     calm: u32,
+    strain: u32,
+    ceiling: Option<u32>,
 }
 
 impl RateControl {
     pub fn new(choice: &StreamChoice) -> Self {
         let max = choice.bitrate_kbps.unwrap_or(AUTO_MAX_KBPS);
-        Self { current: choice.bitrate_kbps.unwrap_or(AUTO_START_KBPS).min(max), max, base: None, calm: 0 }
+        Self { current: choice.bitrate_kbps.unwrap_or(AUTO_START_KBPS).min(max), max, floor: SMALLEST_KBPS.min(max), base: None, calm: 0, strain: 0, ceiling: None }
+    }
+
+    pub fn allow(&mut self, floor: u32) {
+        self.floor = floor.min(self.max);
     }
 
     pub fn current(&self) -> u32 {
@@ -119,7 +139,11 @@ impl RateControl {
     }
 
     pub fn tick(&mut self, delays: &[Duration], dropped: u32) -> Option<u32> {
-        if delays.is_empty() && dropped == 0 {
+        self.tick_held(delays, dropped, Duration::ZERO)
+    }
+
+    pub fn tick_held(&mut self, delays: &[Duration], dropped: u32, held: Duration) -> Option<u32> {
+        if delays.is_empty() && dropped == 0 && held.is_zero() {
             return None;
         }
         let average = (!delays.is_empty()).then(|| delays.iter().sum::<Duration>() / delays.len() as u32);
@@ -128,13 +152,32 @@ impl RateControl {
         }
         let slow = average.zip(self.base).is_some_and(|(average, base)| average > base + DELAY_MARGIN);
         let before = self.current;
-        if dropped > 0 || slow {
+        let floor = self.floor;
+        self.strain = if held >= HELD_SOME { self.strain + 1 } else { 0 };
+        let strained = held >= HELD_MUCH || self.strain >= 2;
+        if dropped > 0 || slow || strained {
+            self.strain = 0;
             self.calm = 0;
-            self.current = (self.current * 7 / 10).max(SMALLEST_KBPS.min(self.max));
+            self.ceiling = Some(self.current);
+            let (times, of) = if held >= HELD_MOST {
+                (1, 2)
+            } else if dropped > 0 || slow {
+                (7, 10)
+            } else {
+                (17, 20)
+            };
+            self.current = (self.current * times / of).max(floor);
+        } else if held >= HELD_LITTLE {
+            self.calm = 0;
         } else {
             self.calm += 1;
             if self.calm >= 3 && self.current < self.max {
-                self.current = (self.current + self.current / 6).min(self.max);
+                let near = self.ceiling.is_some_and(|ceiling| self.current + self.current / 6 > ceiling - ceiling / 10);
+                let step = if near { self.current / 25 } else { self.current / 6 };
+                self.current = (self.current + step).min(self.max);
+                if self.ceiling.is_some_and(|ceiling| self.current > ceiling + ceiling / 5) {
+                    self.ceiling = None;
+                }
             }
         }
         (self.current != before).then_some(self.current)
@@ -153,6 +196,11 @@ impl FrameOut {
         self.sender.send_text(message.to_string());
     }
 
+    fn window_full(&self, fps: u32) -> bool {
+        let waiting = self.acks.waiting(self.sequence);
+        waiting >= flight_window(self.acks.round_trip(), fps) || (waiting >= 2 && self.acks.oldest_is_late(HELD_SLACK))
+    }
+
     fn send_video(&mut self, frame: &VideoFrame) -> bool {
         let next = self.sequence.wrapping_add(1).max(1);
         let Some(bytes) = encode_video_frame(next, frame) else { return true };
@@ -163,6 +211,38 @@ impl FrameOut {
         self.mark_connected();
         self.sequence = next;
         true
+    }
+}
+
+#[derive(Default)]
+struct Held {
+    since: Option<tokio::time::Instant>,
+    total: Duration,
+}
+
+impl Held {
+    fn on(&self) -> bool {
+        self.since.is_some()
+    }
+
+    fn set(&mut self, control: &Arc<dyn VideoControl>, full: bool) {
+        if full == self.on() {
+            return;
+        }
+        if let Some(since) = self.since.take() {
+            self.total += since.elapsed();
+        } else {
+            self.since = Some(tokio::time::Instant::now());
+        }
+        control.hold(full);
+    }
+
+    fn take(&mut self) -> Duration {
+        if let Some(since) = self.since.as_mut() {
+            self.total += since.elapsed();
+            *since = tokio::time::Instant::now();
+        }
+        std::mem::take(&mut self.total)
     }
 }
 
@@ -203,6 +283,12 @@ pub(super) async fn video_loop(
         let Ok(stream) = port.video(display.clone(), options, sink).await else { return VideoEnd::Unavailable };
         out.tell_stream("h264", choice, Some(rate.current()));
         let control = Arc::clone(&stream.control);
+        let holds = control.hold(false);
+        if holds && choice.bitrate_kbps.is_none() {
+            rate.allow(HELD_SMALLEST_KBPS);
+        }
+        let (backlog, patience) = if holds { (HELD_BACKLOG, HELD_PATIENCE) } else { (BACKLOG, ROOM_PATIENCE) };
+        let mut held = Held::default();
         let mut need_key = true;
         let mut dropped = 0u32;
         let mut got = false;
@@ -214,7 +300,7 @@ pub(super) async fn video_loop(
                     let Some(frame) = frame else { break true };
                     got = true;
                     restarts = 0;
-                    if frames.len() >= BACKLOG {
+                    if frames.len() >= backlog {
                         while frames.try_recv().is_ok() {}
                         dropped += 1;
                         need_key = true;
@@ -234,7 +320,11 @@ pub(super) async fn video_loop(
                         control.request_key_frame();
                         continue;
                     }
-                    if !out.acks.room_within(out.sequence, flight_window(out.acks.round_trip(), choice.fps), ROOM_PATIENCE).await {
+                    let mut room = out.acks.room_within(out.sequence, flight_window(out.acks.round_trip(), choice.fps), patience).await;
+                    while holds && !room && out.sender.is_open() {
+                        room = out.acks.room_within(out.sequence, flight_window(out.acks.round_trip(), choice.fps), patience).await;
+                    }
+                    if !room {
                         dropped += 1;
                         need_key = true;
                         control.request_key_frame();
@@ -244,6 +334,12 @@ pub(super) async fn video_loop(
                     if !out.send_video(&frame) {
                         return VideoEnd::Closed;
                     }
+                    if holds {
+                        held.set(&control, out.window_full(choice.fps));
+                    }
+                }
+                () = tokio::time::sleep(HELD_POLL), if held.on() => {
+                    held.set(&control, out.window_full(choice.fps));
                 }
                 () = keys.notified() => {
                     need_key = true;
@@ -264,7 +360,7 @@ pub(super) async fn video_loop(
                         return VideoEnd::Unavailable;
                     }
                     let delays = out.acks.take_delays();
-                    if let Some(kbps) = rate.tick(&delays, std::mem::take(&mut dropped)) {
+                    if let Some(kbps) = rate.tick_held(&delays, std::mem::take(&mut dropped), held.take()) {
                         control.set_bitrate(kbps);
                         out.tell_stream("h264", choice, Some(kbps));
                     }

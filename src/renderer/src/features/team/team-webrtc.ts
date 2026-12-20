@@ -13,6 +13,15 @@ import { sourceText } from "@codebot/i18n/source";
 import { iceCandidateRoute } from "@codebot/team-client/ice-diagnostics";
 import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "./team-webrtc-framing";
 import { isPrivateNetworkCandidate, privateNetworkSdp } from "./team-webrtc-private-network";
+import {
+  ackOnVideoLane,
+  createVideoLaneChannels,
+  openVideoLane,
+  REMOTE_VIDEO_LANE_LABEL,
+  REMOTE_VIDEO_LANE_REPAIR_LABEL,
+  sendVideoOnLane,
+  type VideoLane,
+} from "./team-webrtc-video-lane";
 
 type DataChannelKind = "rpc" | "events" | "files" | "desktop" | "input";
 
@@ -109,6 +118,8 @@ interface PeerState {
   payloadDecoders: Partial<Record<DataChannelKind, TeamWebRtcPayloadDecoder>>;
   /** The other peer answered on the input lane, so it reads that lane. */
   inputReady: boolean;
+  videoLane: VideoLane | null;
+  videoRepair: RTCDataChannel | null;
   egress: RTCDataChannel | null;
   egressChain: Promise<void>;
   reconnectAttempt: number;
@@ -231,6 +242,8 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         channels: {},
         payloadDecoders: {},
         inputReady: false,
+        videoLane: null,
+        videoRepair: null,
         egress: null,
         egressChain: Promise.resolve(),
         reconnectAttempt: 0,
@@ -272,7 +285,9 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
       const channel = lane ? state.channels[lane] : null;
       if (channel?.readyState !== "open" || command.data === undefined)
         throw new Error(sourceText("error.remote.channelNotOpen"));
-      await sendChannelPayload(state, channel, command.data);
+      if (lane === "desktop") ackOnVideoLane(state.videoLane, command.data);
+      if (lane !== "desktop" || !sendVideoOnLane(state.videoLane, command.data))
+        await sendChannelPayload(state, channel, command.data);
     } else if (command.type === "open-egress") {
       const state = requirePeer(command.peerId);
       if (state.role !== "client" || !state.peerConnection || state.channels.rpc?.readyState !== "open")
@@ -548,6 +563,9 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       createDataChannel(state, connection, "files");
       createDataChannel(state, connection, "desktop");
       createDataChannel(state, connection, "input");
+      const [video, repair] = createVideoLaneChannels(connection);
+      bindVideoLane(state, video);
+      state.videoLane?.setRepair(repair);
       const offer = await connection.createOffer();
       await connection.setLocalDescription(offer);
       sendSignal(state, {
@@ -577,6 +595,8 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         peerConnection: null,
         channels: {},
         payloadDecoders: {},
+        videoLane: null,
+        videoRepair: null,
         reconnectTimer: null,
         turnRefreshTimer: null,
         turnRefreshDueAt: 0,
@@ -639,6 +659,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
     state.connectionId = null;
     state.channels = {};
     state.inputReady = false;
+    closeVideoLane(state);
     for (const decoder of Object.values(state.payloadDecoders)) decoder?.reset();
     state.payloadDecoders = {};
     postDropped(state.id, "other-side");
@@ -740,6 +761,10 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
   connection.ondatachannel = (event) => {
     if (event.channel.label === BROWSER_EGRESS_CHANNEL && state.role === "host") {
       bindEgressChannel(state, event.channel);
+      return;
+    }
+    if (event.channel.label === REMOTE_VIDEO_LANE_LABEL || event.channel.label === REMOTE_VIDEO_LANE_REPAIR_LABEL) {
+      if (state.role === "host") bindVideoLane(state, event.channel);
       return;
     }
     const channel = channelKind(event.channel.label);
@@ -844,6 +869,26 @@ function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDa
     if (state.closed || state.channels[kind] !== channel) return;
     dropConnection(state, "channel-closed");
   };
+}
+
+function bindVideoLane(state: PeerState, channel: RTCDataChannel): void {
+  if (channel.label === REMOTE_VIDEO_LANE_REPAIR_LABEL) {
+    state.videoRepair = channel;
+    state.videoLane?.setRepair(channel);
+    return;
+  }
+  state.videoLane?.close();
+  state.videoLane = openVideoLane(channel, state.role, {
+    desktopText: (data) => post({ type: "data", peerId: state.id, channel: "desktop", data }),
+    desktopBinary: (data) => post({ type: "data", peerId: state.id, channel: "desktop", data }),
+  });
+  if (state.videoRepair) state.videoLane.setRepair(state.videoRepair);
+}
+
+function closeVideoLane(state: PeerState): void {
+  state.videoLane?.close();
+  state.videoLane = null;
+  state.videoRepair = null;
 }
 
 function bindEgressChannel(state: PeerState, channel: RTCDataChannel): void {
@@ -1179,6 +1224,7 @@ function disconnectPeerConnection(state: PeerState): void {
   state.connectionId = null;
   state.channels = {};
   state.inputReady = false;
+  closeVideoLane(state);
   for (const decoder of Object.values(state.payloadDecoders)) decoder?.reset();
   state.payloadDecoders = {};
 }

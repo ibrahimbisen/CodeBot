@@ -4,14 +4,16 @@
 // mode "direct": the viewer page talks to the gateway over a WebSocket on this computer (no network).
 // mode "rtc":    as the app. A second page stands in for the app's hidden WebRTC page of the host. The frames go over a
 //                real WebRTC data channel (ordered, reliable, the app's labels and its 256 KiB send queue rule), and
-//                input goes over the app's second channel. All UDP packets pass a relay in this script that adds
-//                delay, jitter, loss and a speed limit.
+//                input goes over the app's second channel. With `--lane on` (the default) the H.264 frames go over
+//                the app's video lane (packages/team-client/src/remote-video-lane.ts, the app's own file): a third
+//                channel that is not ordered and not reliable. `--lane off` is the app before the video lane.
+//                All UDP packets pass a relay in this script that adds delay, jitter, loss and a speed limit.
 //
 //   node rig.mjs --size 2560x1440 --content model --seconds 30 --mode rtc --rtt 20 --loss 1 --mbit 20
 import { spawn } from "node:child_process";
 import dgram from "node:dgram";
-import { writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -30,6 +32,7 @@ const options = {
   content: argument("content", "model"),
   seconds: Number(argument("seconds", "20")),
   mode: argument("mode", "direct"),
+  lane: argument("lane", "on"),
   browser: argument("browser", "webkit"),
   viewers: Number(argument("viewers", "1")),
   rtt: Number(argument("rtt", "1")),
@@ -64,6 +67,7 @@ class Lane {
     this.sent = 0;
     this.dropped = 0;
     this.bytes = 0;
+    this.sizes = {};
   }
   push(packet, send) {
     const now = performance.now();
@@ -93,6 +97,8 @@ class Lane {
       const { packet, send } = this.queue.shift();
       this.sent += 1;
       this.bytes += packet.length;
+      const size = Math.ceil(packet.length / 200) * 200;
+      this.sizes[size] = (this.sizes[size] ?? 0) + 1;
       send(packet);
     }
   }
@@ -304,13 +310,62 @@ const waitWritable = (channel, limit) => new Promise((resolve) => {
 });
 `;
 
+/** The app's video lane, as the app's file has it (the types and the exports are taken out). */
+let laneSource = stripTypeScriptTypes(
+  readFileSync(new URL("../../packages/team-client/src/remote-video-lane.ts", import.meta.url), "utf8"),
+).replace(/^export /gmu, "");
+// For experiments only: "NAME=value,NAME=value" changes constants of the lane in this run.
+for (const change of argument("lane-set", "").split(",").filter(Boolean)) {
+  const [name, value] = change.split("=");
+  const pattern = new RegExp(`const ${name} = [^;]+;`, "u");
+  if (!pattern.test(laneSource)) throw new Error(`the lane has no constant ${name}`);
+  laneSource = laneSource.replace(pattern, `const ${name} = ${value};`);
+}
+const USE_LANE = options.lane !== "off";
+const NO_REPAIR_LANE = options.lane === "one";
+/** The frame of the app's desktop channel around one binary message (crates/team-webrtc/src/codec.rs). */
+const desktopWrap = `
+const STREAM = "bench";
+const wrapDesktop = (payload) => {
+  const bytes = new Uint8Array(5 + STREAM.length + payload.byteLength);
+  bytes.set([0x4f, 0x42, 0x44, 0x31, STREAM.length]);
+  for (let index = 0; index < STREAM.length; index += 1) bytes[5 + index] = STREAM.charCodeAt(index);
+  bytes.set(new Uint8Array(payload), 5 + STREAM.length);
+  return bytes.buffer;
+};
+const unwrapDesktop = (data) => data.slice(5 + new Uint8Array(data)[4]);
+`;
+
 /** In the viewer page, mode "rtc": a WebSocket that is the two data channels of the app (desktop and input). */
 const rtcSocket = `(() => {
   ${framing}
+  ${laneSource}
+  ${desktopWrap}
   const connection = new RTCPeerConnection({ iceServers: [] });
   const desktop = connection.createDataChannel("codebot.remote-desktop.signal.v1", { ordered: true });
   const input = connection.createDataChannel("codebot.remote-desktop.input.v1", { ordered: true });
   desktop.binaryType = "arraybuffer";
+  let receiver = null;
+  if (${USE_LANE}) {
+    const video = connection.createDataChannel(REMOTE_VIDEO_LANE_LABEL, { ordered: false, maxRetransmits: 0 });
+    video.binaryType = "arraybuffer";
+    receiver = new RemoteVideoLaneReceiver({
+      now: () => performance.now(),
+      send: (packet) => { if (video.readyState === "open") video.send(packet); },
+      deliver: (wrapped) => {
+        if (!remoteVideoLaneFrame(wrapped)) return;
+        const data = unwrapDesktop(wrapped);
+        window.__bench.received(data);
+        socket?.onmessage?.({ data });
+      },
+    });
+    video.onmessage = (event) => receiver.receive(event.data);
+    const repair = connection.createDataChannel(REMOTE_VIDEO_LANE_REPAIR_LABEL, { ordered: false, maxRetransmits: 0 });
+    repair.binaryType = "arraybuffer";
+    repair.onmessage = (event) => receiver.receive(event.data);
+    setInterval(() => { if (video.readyState === "open") receiver.tick(); }, REMOTE_VIDEO_LANE_TICK_MS);
+    window.__lane = () => receiver.stats;
+  }
   window.__rtc = { connection, desktop, input };
   connection.onicecandidate = (event) => { if (event.candidate) window.__signal({ candidate: event.candidate.toJSON() }); };
   window.__onSignal = async (message) => {
@@ -357,7 +412,14 @@ const rtcSocket = `(() => {
     }
     send(text) {
       let lane = desktop;
-      try { if (INPUT.has(JSON.parse(text).type)) lane = input; } catch {}
+      try {
+        const message = JSON.parse(text);
+        if (INPUT.has(message.type)) lane = input;
+        if (receiver && message.type === "ack") {
+          const ack = remoteVideoLaneAckOfText(remoteVideoLaneAckText({ streamId: STREAM, sequence: message.sequence }));
+          if (ack) receiver.ack(ack);
+        }
+      } catch {}
       if (lane.readyState === "open") lane.send(text);
     }
     close() { this.readyState = 3; }
@@ -372,11 +434,18 @@ const rtcSocket = `(() => {
 /** In the bridge page: the app's hidden WebRTC page of the host and its host peer, for one stream. */
 const bridgeScript = `(() => {
   ${framing}
+  ${laneSource}
+  ${desktopWrap}
   ${clock}
   const connection = new RTCPeerConnection({ iceServers: [] });
   const arrived = (window.__arrived = []);
   window.__takeArrived = () => arrived.splice(0);
-  window.__buffered = () => (window.__desktop ? window.__desktop.bufferedAmount : 0);
+  let queued = 0;
+  window.__buffered = () => {
+    const most = Math.max(queued, (window.__desktop ? window.__desktop.bufferedAmount : 0) + (video ? video.bufferedAmount : 0));
+    queued = 0;
+    return most;
+  };
   connection.onicecandidate = (event) => { if (event.candidate) window.__signal({ candidate: event.candidate.toJSON() }); };
   window.__onSignal = async (message) => {
     if (message.offer) {
@@ -388,9 +457,36 @@ const bridgeScript = `(() => {
   };
   let socket = null;
   let chain = Promise.resolve();
+  let video = null;
+  let repair = null;
+  let sender = null;
+  const counts = { laneFrames: 0, reliableFrames: 0, notReady: 0, videoQueueKb: 0, desktopQueueKb: 0 };
+  window.__lane = () => (sender ? { ...sender.stats, ...counts } : counts);
   connection.ondatachannel = (event) => {
     const channel = event.channel;
     channel.binaryType = "arraybuffer";
+    if (channel.label === REMOTE_VIDEO_LANE_REPAIR_LABEL) {
+      repair = channel;
+      return;
+    }
+    if (channel.label === REMOTE_VIDEO_LANE_LABEL) {
+      video = channel;
+      sender = new RemoteVideoLaneSender({
+        now: () => performance.now(),
+        send: (packet) => { if (channel.readyState === "open") channel.send(packet); },
+        repair: (packet) => {
+          const lane = repair && repair.readyState === "open" && !${NO_REPAIR_LANE} ? repair : channel;
+          if (lane.readyState === "open") lane.send(packet);
+        },
+        ack: (ack) => {
+          const told = JSON.parse(JSON.parse(remoteVideoLaneAckText(ack)).data);
+          if (socket && socket.readyState === 1) socket.send(JSON.stringify(told));
+        },
+      });
+      channel.onmessage = (message) => sender.receive(message.data);
+      setInterval(() => { if (channel.readyState === "open") sender.tick(); }, REMOTE_VIDEO_LANE_TICK_MS);
+      return;
+    }
     if (channel.label.includes("input")) {
       channel.onmessage = (message) => { if (socket && socket.readyState === 1) socket.send(message.data); };
       return;
@@ -410,6 +506,17 @@ const bridgeScript = `(() => {
         socket.onmessage = (frame) => {
           const payload = frame.data;
           if (payload instanceof ArrayBuffer && payload.byteLength > 16) arrived.push([new DataView(payload).getUint32(4), now()]);
+          if (payload instanceof ArrayBuffer && sender) {
+            counts.videoQueueKb = Math.max(counts.videoQueueKb, Math.round(video.bufferedAmount / 1000));
+            counts.desktopQueueKb = Math.max(counts.desktopQueueKb, Math.round(channel.bufferedAmount / 1000));
+            if (!sender.ready()) counts.notReady += 1;
+          }
+          if (payload instanceof ArrayBuffer) counts.reliableFrames += 1;
+          if (payload instanceof ArrayBuffer && sender && video.readyState === "open" && sender.ready() && video.bufferedAmount <= REMOTE_VIDEO_LANE_QUEUE_BYTES) {
+            const wrapped = wrapDesktop(payload);
+            const frame = remoteVideoLaneFrame(wrapped);
+            if (frame) { queued = Math.max(queued, video.bufferedAmount); counts.reliableFrames -= 1; counts.laneFrames += 1; sender.sendMessage(wrapped, frame.key); return; }
+          }
           // The app sends each payload in order and waits while more than 256 KiB wait in the channel.
           chain = chain.then(async () => {
             const maximum = connection.sctp ? connection.sctp.maxMessageSize : 262144;
@@ -620,6 +727,15 @@ async function main() {
     const decode = frames.map((frame) => frame.painted - frame.received);
     const span = frames.length > 1 ? frames[frames.length - 1].second - Math.max(3, frames[0].second) : 0;
     const clicks = entry.clicks.filter((click) => click.second >= 3);
+    const paints = frames.map((frame) => frame.painted).sort((a, b) => a - b);
+    const gaps = paints.slice(1).map((at, index) => at - paints[index]);
+    entry.gaps = gaps;
+    const lane = {
+      viewer: await entry.viewer.evaluate(() => (window.__lane ? window.__lane() : null)).catch(() => null),
+      host: entry.bridge
+        ? await entry.bridge.evaluate(() => (window.__lane ? window.__lane() : null)).catch(() => null)
+        : null,
+    };
     const perSecond = [];
     for (let at = 0; at < options.seconds; at += 1) {
       const inside = entry.frames.filter((frame) => frame.second >= at && frame.second < at + 1 && frame.s);
@@ -639,6 +755,12 @@ async function main() {
       fps: span > 0 ? Math.round((frames.length / span) * 10) / 10 : 0,
       kbps: span > 0 ? Math.round((frames.reduce((sum, frame) => sum + frame.bytes, 0) * 8) / 1000 / span) : 0,
       keyFramesPainted: frames.filter((frame) => frame.key).length,
+      gapMs: {
+        ...summary(gaps),
+        over100: gaps.filter((gap) => gap > 100).length,
+        over250: gaps.filter((gap) => gap > 250).length,
+      },
+      lane,
       displayToCanvasMs: summary(total),
       encodeMs: summary(encode),
       hostToBridgeMs: summary(toBridge),
@@ -655,11 +777,27 @@ async function main() {
         ? {
             downPackets: entry.relay.down.sent,
             downDropped: entry.relay.down.dropped,
+            downSizes: entry.relay.down.sizes,
             downMbit: Math.round((entry.relay.down.bytes * 8) / 1e4 / options.seconds) / 100,
             upPackets: entry.relay.up.sent,
             upDropped: entry.relay.up.dropped,
           }
         : null,
+      slowFrames: frames
+        .filter((frame) => frame.painted - frame.s / 1000 > 100)
+        .slice(0, 400)
+        .map((frame) => [
+          Math.round(frame.second),
+          frame.sequence,
+          Math.round(frame.painted - frame.s / 1000),
+          Math.round((frame.e - frame.s) / 1000),
+          frame.arrived ? Math.round(frame.arrived - frame.e / 1000) : -1,
+          frame.arrived ? Math.round(frame.received - frame.arrived) : -1,
+          Math.round(frame.painted - frame.received),
+          frame.bytes,
+        ]),
+      queuedKb: entry.samples.map((sample) => Math.round(sample.buffered / 1000)),
+      queuedBytes: summary(entry.samples.filter((sample) => sample.second >= 3).map((sample) => sample.buffered)),
       streamTexts: entry.samples.flatMap((sample) => sample.texts).slice(-3),
       memoryMb: entry.samples
         .filter((sample) => sample.memory)
@@ -694,6 +832,8 @@ async function main() {
     ),
     maxFrameBytes: Math.max(0, ...stats.map((stat) => stat.frameBytes.max)),
     encoderDrops: stats.length ? stats[stats.length - 1].encoderDrops : 0,
+    holds: stats.length ? stats[stats.length - 1].holds : 0,
+    heldMs: stats.length ? stats[stats.length - 1].heldMs : 0,
     streams: stats.length ? stats[stats.length - 1].streams : 0,
     notes: notes.slice(0, Number(process.env.RIG_NOTES ?? 6)),
   };
@@ -715,6 +855,9 @@ async function main() {
     kbps: first?.kbps,
     p50: first?.displayToCanvasMs.p50,
     p95: first?.displayToCanvasMs.p95,
+    max: first?.displayToCanvasMs.max,
+    gap: first?.gapMs.max,
+    skipped: first?.lane?.viewer?.skipped ?? 0,
     click: first?.clickToPictureMs.p50,
     keyFrames: result.host.keyFrames,
     keyRequests: result.host.keyRequests,

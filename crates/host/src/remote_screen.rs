@@ -1011,6 +1011,16 @@ impl Acks {
         self.room_within(sent, MAX_FRAMES_IN_FLIGHT, ACK_PATIENCE).await;
     }
 
+    fn oldest_is_late(&self, slack: Duration) -> bool {
+        let Some(quickest) = *self.quickest.lock().unwrap_or_else(PoisonError::into_inner) else { return false };
+        let sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        sent.front().is_some_and(|(_, at)| at.elapsed() > quickest + slack)
+    }
+
+    fn waiting(&self, sent: u32) -> u32 {
+        sent.saturating_sub(self.acked.load(Ordering::SeqCst))
+    }
+
     async fn room_within(&self, sent: u32, window: u32, patience: Duration) -> bool {
         let deadline = tokio::time::Instant::now() + patience;
         loop {
