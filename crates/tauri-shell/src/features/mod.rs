@@ -305,6 +305,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     if let Err(error) = app_menu::install(app) {
         tracing::warn!(%error, "the app menu could not be made");
     }
+    crate::title_bar::start(app);
     app.on_menu_event(|app, event| app_input::on_menu_event(app, event.id().as_ref()));
     // `updater.start()`: the first check 12 s after the start when an update server is set.
     if let (Some(native), Some(started)) = (app.try_state::<Arc<crate::native::Native>>(), app.try_state::<Started>()) {
@@ -459,6 +460,7 @@ pub fn main_window_built(window: &WebviewWindow) {
     let events = window.clone();
     window.on_window_event(move |event| lifecycle::on_main_window_event(&events, event));
     app_menu::attach(window);
+    crate::title_bar::watch(window);
     renderer_recovery::window_made(window);
     navigation::guard(window);
 }
@@ -466,6 +468,7 @@ pub fn main_window_built(window: &WebviewWindow) {
 /// A built chat window: its menu (Windows, Linux).
 pub fn chat_window_built(window: &WebviewWindow) {
     app_menu::attach(window);
+    crate::title_bar::watch(window);
     renderer_recovery::window_made(window);
     navigation::guard(window);
     #[cfg(target_os = "macos")]

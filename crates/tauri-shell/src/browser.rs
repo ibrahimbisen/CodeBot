@@ -543,8 +543,9 @@ impl Browser {
         let bounds = detached_window_bounds(saved, main, &areas);
         let (loaded, page) = tokio::sync::oneshot::channel::<()>();
         let loaded = Mutex::new(Some(loaded));
-        let url = WebviewUrl::App(format!("index.html?mode={}&window=browser", shell::render_mode()).into());
-        let builder = WebviewWindowBuilder::new(&app, WINDOW_LABEL, url)
+        let caption = crate::title_bar::caption_query();
+        let url = WebviewUrl::App(format!("index.html?mode={}&window=browser{caption}", shell::render_mode()).into());
+        let builder = crate::title_bar::frame_builder(WebviewWindowBuilder::new(&app, WINDOW_LABEL, url))
             .title(WINDOW_TITLE)
             .position(bounds.x, bounds.y)
             .inner_size(bounds.width, bounds.height)
@@ -567,6 +568,7 @@ impl Browser {
         let builder = crate::features::app_window_builder(builder);
         let window = builder.build().map_err(|error| AppError::new(error.to_string()))?;
         crate::features::navigation::guard(&window);
+        crate::title_bar::watch(&window);
         let rect = Rect::new(bounds.x as i32, bounds.y as i32, bounds.width as i32, bounds.height as i32);
         place_frame(&window, rect);
         follow_appearance(&window);

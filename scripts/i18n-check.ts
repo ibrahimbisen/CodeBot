@@ -8,7 +8,7 @@ import { createCodeBotLogger } from "@codebot/logging";
 const ROOT = resolve(import.meta.dirname, "..");
 const MESSAGES = resolve(ROOT, "packages/i18n/src/messages");
 const AGGREGATORS = new Set(["index", "mobile", "source", "shared"]);
-const CODE_ROOTS = ["src", "packages", "apps/auth-api/src", "scripts"];
+const CODE_ROOTS = ["src", "packages", "apps/auth-api/src", "scripts", "crates/tauri-shell/web/src"];
 const CODE_EXTENSIONS = /\.(?:ts|tsx)$/;
 const RUST_EXTENSIONS = /\.rs$/;
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "build", "out", ".expo"]);
