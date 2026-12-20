@@ -7,6 +7,7 @@ import type { JSX } from "@solidjs/web";
 import { createSignal, Show } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { MemberWorkNoticeCard } from "../src/features/servers/MemberWorkNotice";
 
 const meta = {
   title: "Conversation/Composer notice",
@@ -133,6 +134,22 @@ export const ManualUpdateRequired: Story = {
   render: () => (
     <ComposerStack>
       <ComposerUpdateNotice provider="codex" />
+    </ComposerStack>
+  ),
+};
+
+export const MemberWaitsForTheOwner: Story = {
+  render: () => (
+    <ComposerStack>
+      <MemberWorkNoticeCard notice={{ kind: "wait", reason: "owner-active", idleMinutes: 10 }} onOpenAccounts={fn()} />
+    </ComposerStack>
+  ),
+};
+
+export const MemberWithoutAiAccount: Story = {
+  render: () => (
+    <ComposerStack>
+      <MemberWorkNoticeCard notice={{ kind: "no-account" }} onOpenAccounts={fn()} />
     </ComposerStack>
   ),
 };

@@ -7,6 +7,7 @@ import { actionToast } from "../../action-toast";
 import { usePlatform } from "../../platform";
 import { useSettings } from "../settings/settings-context";
 import { isGuestChatServer, serverSupportsCapability } from "./server-capabilities";
+import { serverNamesWithOwners, serverOwnerNames } from "./server-owner-names";
 import { useServerSelection } from "./server-selection";
 import { useServerSettings } from "./server-settings";
 import { useServers } from "./servers-context";
@@ -50,8 +51,20 @@ export function useServerActions() {
     ];
   }
 
+  function named(): ServerSummary[] {
+    const all = allServers();
+    const names = serverNamesWithOwners(all, serverOwnerNames(), {
+      own: (name) => t("server.name.own", { name }),
+      withOwner: (name, owner) => t("server.name.withOwner", { name, owner }),
+    });
+    return all.map((server) => {
+      const name = names.get(server.id) ?? server.name;
+      return name === server.name ? server : { ...server, name };
+    });
+  }
+
   function orderedServers(): ServerSummary[] {
-    return allServers().filter(shown);
+    return named().filter(shown);
   }
 
   function reorder(visibleIds: string[]): void {
@@ -128,7 +141,7 @@ export function useServerActions() {
   }
 
   function hiddenServers(): HiddenServer[] {
-    return allServers()
+    return named()
       .filter(isHidden)
       .map((server) => ({
         id: server.id,
