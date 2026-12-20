@@ -1,6 +1,5 @@
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import type { MachineMetric, MachineMetrics, ServerConnectionState } from "@codebot/contracts/ipc";
-import { machineMetricPercent } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import {
   Badge,
@@ -24,11 +23,13 @@ import { MenuMark } from "@codebot/ui/features/sidebar/SidebarFilterMenu";
 import { PageHeader, type PageHeaderFrame } from "@codebot/ui/features/window/PageHeader";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createStore, For, Match, Show, Switch } from "solid-js";
+import { createSignal, createStore, For, Match, Show, Switch } from "solid-js";
 import {
   COMPUTER_PLATFORM_TEXT,
+  COMPUTER_STATS_SHOWN,
   type ComputerRow,
   type ComputerStats,
+  computerStatLines,
   REMOTE_DESKTOP_BLOCK_TEXT,
 } from "./computers-model";
 
@@ -77,35 +78,37 @@ function statLines(
   format: ReturnType<typeof useText>["format"],
   t: ReturnType<typeof useText>["t"],
 ): StatLine[] {
-  const lines: StatLine[] = [{ kind: "cpu", percent: machineMetricPercent(metrics, "cpu"), detail: null }];
-  if (metrics.gpuPercent !== undefined && metrics.gpuPercent !== null)
-    lines.push({ kind: "gpu", percent: metrics.gpuPercent, detail: null });
-  const { memoryTotalBytes: memoryTotal, memoryAvailableBytes: memoryFree } = metrics;
-  lines.push({
-    kind: "memory",
-    percent: machineMetricPercent(metrics, "memory"),
-    detail:
-      memoryTotal !== null && memoryFree !== null
-        ? t("files.machine.memoryDetail", {
-            used: format.fileSize(Math.max(0, memoryTotal - memoryFree)),
-            total: format.fileSize(memoryTotal),
-          })
-        : null,
-  });
-  const { diskFreeBytes: diskFree, diskTotalBytes: diskTotal } = metrics;
-  if (diskTotal !== null)
-    lines.push({
-      kind: "disk",
-      percent: machineMetricPercent(metrics, "disk"),
-      detail:
-        diskFree !== null
+  return computerStatLines(metrics).map((line) => {
+    if (line.kind === "memory") {
+      const { memoryTotalBytes: total, memoryAvailableBytes: free } = metrics;
+      return {
+        kind: "memory",
+        percent: line.percent,
+        detail:
+          total !== null && free !== null
+            ? t("files.machine.memoryDetail", {
+                used: format.fileSize(Math.max(0, total - free)),
+                total: format.fileSize(total),
+              })
+            : null,
+      };
+    }
+    if (line.kind === "disk") {
+      const space =
+        line.free !== null
           ? t("remoteDesktop.computers.stats.diskFree", {
-              free: format.diskSize(diskFree),
-              total: format.diskSize(diskTotal),
+              free: format.diskSize(line.free),
+              total: format.diskSize(line.total),
             })
-          : null,
-    });
-  return lines;
+          : null;
+      const detail =
+        line.name !== null && space !== null
+          ? t("remoteDesktop.computers.stats.driveDetail", { name: line.name, space })
+          : (space ?? line.name);
+      return { kind: "disk", percent: line.percent, detail };
+    }
+    return { kind: line.kind, percent: line.percent, detail: line.name };
+  });
 }
 
 function StatIcon(props: { kind: StatKind }): JSX.Element {
@@ -128,41 +131,68 @@ function statLabel(kind: StatKind): AppTextKey {
 
 const LOADING_STATS: readonly StatKind[] = ["cpu", "gpu", "memory", "disk"];
 
-function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element {
+/** CPU and GPUs in the left column, memory and drives in the right one. */
+function statSide(kind: StatKind): "compute" | "storage" {
+  return kind === "cpu" || kind === "gpu" ? "compute" : "storage";
+}
+
+export function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element {
   const { t, format } = useText();
+  const [expanded, setExpanded] = createSignal(false);
   return (
     <Switch>
       <Match when={props.stats?.kind === "reading" ? props.stats.metrics : null}>
-        {(metrics) => (
-          <div class="computers-page-stats">
-            <For each={statLines(metrics(), format, t)}>
-              {(line) => {
-                const value = () => {
-                  const current = line.percent;
-                  return current === null ? t("files.machine.unknown") : format.percent(current / 100);
-                };
-                return (
-                  <div class="computers-page-stat">
-                    <span class="computers-page-stat-label">
-                      <StatIcon kind={line.kind} />
-                      {t(statLabel(line.kind))}
-                    </span>
-                    <Progress
-                      class="computers-page-stat-bar"
-                      value={line.percent ?? 0}
-                      aria-label={t(statLabel(line.kind))}
-                      getValueLabel={() => t("files.machine.used", { percent: value() })}
-                    />
-                    <span class="computers-page-stat-value">{value()}</span>
-                    <Show when={line.detail}>
-                      {(detail) => <span class="computers-page-stat-detail">{detail()}</span>}
-                    </Show>
-                  </div>
-                );
-              }}
-            </For>
-          </div>
-        )}
+        {(metrics) => {
+          const lines = () => statLines(metrics(), format, t);
+          const hidden = () => Math.max(0, lines().length - COMPUTER_STATS_SHOWN);
+          return (
+            <div class="computers-page-stats">
+              <For each={expanded() ? lines() : lines().slice(0, COMPUTER_STATS_SHOWN)}>
+                {(line) => {
+                  const value = () => {
+                    const current = line.percent;
+                    return current === null ? t("files.machine.unknown") : format.percent(current / 100);
+                  };
+                  return (
+                    <div class="computers-page-stat" data-side={statSide(line.kind)}>
+                      <span class="computers-page-stat-label">
+                        <StatIcon kind={line.kind} />
+                        {t(statLabel(line.kind))}
+                      </span>
+                      <Progress
+                        class="computers-page-stat-bar"
+                        value={line.percent ?? 0}
+                        aria-label={t(statLabel(line.kind))}
+                        getValueLabel={() => t("files.machine.used", { percent: value() })}
+                      />
+                      <span class="computers-page-stat-value">{value()}</span>
+                      <Show when={line.detail}>
+                        {(detail) => (
+                          <span class="computers-page-stat-detail" title={detail()}>
+                            {detail()}
+                          </span>
+                        )}
+                      </Show>
+                    </div>
+                  );
+                }}
+              </For>
+              <Show when={hidden() > 0}>
+                <Button
+                  variant="link"
+                  size="xs"
+                  class="computers-page-stats-more"
+                  aria-expanded={expanded() ? "true" : "false"}
+                  onClick={() => setExpanded(!expanded())}
+                >
+                  {expanded()
+                    ? t("remoteDesktop.computers.stats.less")
+                    : t("remoteDesktop.computers.stats.more", { count: format.number(hidden()) })}
+                </Button>
+              </Show>
+            </div>
+          );
+        }}
       </Match>
       <Match when={props.stats?.kind === "loading"}>
         <div
@@ -173,7 +203,7 @@ function ComputerStatsView(props: { stats: ComputerStats | null }): JSX.Element 
         >
           <For each={LOADING_STATS}>
             {(kind) => (
-              <div class="computers-page-stat" aria-hidden="true">
+              <div class="computers-page-stat" data-side={statSide(kind)} aria-hidden="true">
                 <span class="computers-page-stat-label">
                   <StatIcon kind={kind} />
                   {t(statLabel(kind))}

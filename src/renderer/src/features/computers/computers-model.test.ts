@@ -1,6 +1,13 @@
 import type { MachineMetrics, ServerSummary } from "@codebot/contracts/ipc";
 import { describe, expect, it } from "vitest";
-import { computerStats, computerStatsReadable, computersToAsk } from "./computers-model";
+import {
+  computerStatLines,
+  computerStats,
+  computerStatsReadable,
+  computersToAsk,
+  driveName,
+  shortGpuName,
+} from "./computers-model";
 
 function server(change: Partial<ServerSummary>, capabilities: string[] = ["machine-load-v1"]): ServerSummary {
   return {
@@ -88,5 +95,48 @@ describe("the computers that are asked again", () => {
 
   it("also tries the computers out of reach at once on Refresh", () => {
     expect(ids(true)).toEqual(["not-ready", "not-offered", "offline", "failed"]);
+  });
+});
+
+describe("the GPU and drive bars", () => {
+  it("lists every GPU and drive of a newer host and the single numbers of an older one", () => {
+    const lines = computerStatLines({
+      ...metrics,
+      gpuPercent: 5,
+      gpus: [
+        { name: "NVIDIA GeForce RTX 4070 Ti", percent: 10 },
+        { name: "Apple M4", percent: null },
+      ],
+      disks: [{ name: "", mount: "C:", freeBytes: 25, totalBytes: 100 }],
+    });
+    expect(lines.map((line) => [line.kind, line.name, line.percent])).toEqual([
+      ["cpu", null, 7],
+      ["memory", null, 50],
+      ["gpu", "RTX 4070 Ti", 10],
+      ["gpu", "Apple M4", null],
+      ["disk", "C:", 75],
+    ]);
+    expect(computerStatLines({ ...metrics, gpuPercent: 5 }).map((line) => [line.kind, line.percent])).toEqual([
+      ["cpu", 7],
+      ["memory", 50],
+      ["gpu", 5],
+      ["disk", 70],
+    ]);
+    // An empty GPU list means no GPU; an empty drive list falls back to the disk of the data folder.
+    expect(computerStatLines({ ...metrics, gpuPercent: 5, gpus: [], disks: [] }).map((line) => line.kind)).toEqual([
+      "cpu",
+      "memory",
+      "disk",
+    ]);
+  });
+
+  it("names GPUs and drives shortly", () => {
+    expect(shortGpuName("Intel(R) UHD Graphics 770")).toBe("UHD Graphics 770");
+    expect(shortGpuName("AMD Radeon RX 7900 XT")).toBe("Radeon RX 7900 XT");
+    expect(shortGpuName("NVIDIA")).toBe("NVIDIA");
+    expect(driveName({ name: "Data", mount: "D:" })).toBe("Data (D:)");
+    expect(driveName({ name: "", mount: "C:" })).toBe("C:");
+    expect(driveName({ name: "Macintosh HD", mount: "/" })).toBe("Macintosh HD");
+    expect(driveName({ name: "", mount: "/Volumes/Backup" })).toBe("/Volumes/Backup");
   });
 });

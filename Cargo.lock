@@ -1472,6 +1472,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "user-idle",
+ "windows 0.61.3",
  "zbus 5.19.0",
 ]
 

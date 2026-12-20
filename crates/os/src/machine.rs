@@ -8,11 +8,14 @@
 //!   limited by the cgroup v2 memory limit, Windows the free physical memory;
 //! - CPU: busy share since the previous reading (the first reading waits one second), on Linux the cgroup v2 CPU
 //!   quota when it is lower than the machine;
-//! - GPU: macOS `ioreg` "Device Utilization %", elsewhere `nvidia-smi`. A missing command is remembered and not
-//!   started again.
+//! - GPU: macOS `ioreg` "Device Utilization %", Windows DXGI and the GPU Engine counters, elsewhere `nvidia-smi`; the
+//!   old single `gpuPercent` is the average of the list. A missing command is remembered and not started again.
+//! - `gpus` and `disks`: every GPU and every real drive (machine_devices.rs), for the My computers page.
 //!
 //! One deliberate difference: the machine CPU share comes from `sysinfo` (the same kernel counters as Node's
 //! `os.cpus()`), so a reading is the busy share between two refreshes of the sampler's own `System`.
+pub use crate::machine_devices::{DriveSpace, GpuUse};
+use crate::machine_devices;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -36,6 +39,8 @@ pub struct MachineMetrics {
     pub cpu_percent: Option<u32>,
     pub cpu_millicores: u64,
     pub gpu_percent: Option<u32>,
+    pub gpus: Vec<GpuUse>,
+    pub disks: Vec<DriveSpace>,
     pub checked_at: String,
 }
 
@@ -48,6 +53,8 @@ pub struct MachineLoadReading {
     pub memory_available_bytes: Option<u64>,
     pub memory_total_bytes: Option<u64>,
     pub gpu_percent: Option<u32>,
+    pub gpus: Vec<GpuUse>,
+    pub disks: Vec<DriveSpace>,
 }
 
 /// Port of `machineLoadReading`.
@@ -58,6 +65,8 @@ pub fn load_reading(metrics: &MachineMetrics) -> MachineLoadReading {
         memory_available_bytes: metrics.memory_available_bytes,
         memory_total_bytes: metrics.memory_total_bytes,
         gpu_percent: metrics.gpu_percent,
+        gpus: metrics.gpus.clone(),
+        disks: metrics.disks.clone(),
     }
 }
 
@@ -113,6 +122,10 @@ pub struct MachineSampler {
     data_path: PathBuf,
     cpu: Mutex<CpuState>,
     gpu_missing: Mutex<bool>,
+    #[cfg(windows)]
+    gpu_counters: std::sync::Arc<std::sync::Mutex<Option<Option<crate::windows_gpu::EngineCounters>>>>,
+    /// macOS: the mount points of disk images, by the list of `/Volumes` mount points they were read for.
+    images: Mutex<(Vec<String>, Vec<String>)>,
 }
 
 impl MachineSampler {
@@ -121,6 +134,9 @@ impl MachineSampler {
             data_path: data_path.into(),
             cpu: Mutex::new(CpuState { system: sysinfo::System::new(), previous: None }),
             gpu_missing: Mutex::new(false),
+            #[cfg(windows)]
+            gpu_counters: Default::default(),
+            images: Mutex::new((Vec::new(), Vec::new())),
         }
     }
 
@@ -132,7 +148,8 @@ impl MachineSampler {
     pub async fn read(&self) -> MachineMetrics {
         let path = self.data_path.clone();
         let disk = async move { tokio::task::spawn_blocking(move || read_disk(&path)).await.ok().flatten() };
-        let (disk, memory, (cpu_percent, cores), gpu) = tokio::join!(disk, read_memory(), self.cpu(), self.gpu());
+        let (disk, memory, (cpu_percent, cores), gpus, disks) =
+            tokio::join!(disk, read_memory(), self.cpu(), self.gpus(), self.disks());
         MachineMetrics {
             disk_used_bytes: disk.map(|d| d.used_bytes),
             disk_free_bytes: disk.map(|d| d.free_bytes),
@@ -141,24 +158,67 @@ impl MachineSampler {
             memory_total_bytes: memory.map(|m| m.total_bytes),
             cpu_percent,
             cpu_millicores: (cores * 1000.0).round() as u64,
-            gpu_percent: gpu,
+            gpu_percent: machine_devices::average_gpu_percent(&gpus),
+            gpus,
+            disks,
             checked_at: iso_time(SystemTime::now()),
         }
     }
 
-    async fn gpu(&self) -> Option<u32> {
-        let mut missing = self.gpu_missing.lock().await;
-        if *missing {
-            return None;
-        }
-        match read_gpu_percent().await {
-            GpuReading::Percent(value) => Some(value),
-            GpuReading::Failed => None,
-            GpuReading::Missing => {
-                *missing = true;
-                None
+    async fn gpus(&self) -> Vec<GpuUse> {
+        #[cfg(windows)]
+        {
+            let counters = std::sync::Arc::clone(&self.gpu_counters);
+            let gpus = tokio::task::spawn_blocking(move || {
+                let mut counters = counters.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                crate::windows_gpu::gpus(&mut counters)
+            })
+            .await
+            .unwrap_or_default();
+            if !gpus.is_empty() {
+                return gpus;
             }
         }
+        let mut missing = self.gpu_missing.lock().await;
+        if *missing {
+            return Vec::new();
+        }
+        match read_gpus().await {
+            GpuReading::Gpus(gpus) => gpus,
+            GpuReading::Failed => Vec::new(),
+            GpuReading::Missing => {
+                *missing = true;
+                Vec::new()
+            }
+        }
+    }
+
+    /// Every real drive (machine_devices.rs). macOS asks `hdiutil` for the disk images only when the `/Volumes`
+    /// mount points changed; a failed `hdiutil` is asked again next time.
+    async fn disks(&self) -> Vec<DriveSpace> {
+        let volumes = tokio::task::spawn_blocking(machine_devices::sysinfo_volumes).await.unwrap_or_default();
+        if cfg!(windows) {
+            return machine_devices::windows_drives(&volumes);
+        }
+        if !cfg!(target_os = "macos") {
+            return Vec::new();
+        }
+        let mut mounted: Vec<String> =
+            volumes.iter().filter(|v| v.mount.starts_with("/Volumes/")).map(|v| v.mount.clone()).collect();
+        mounted.sort();
+        let mut images = self.images.lock().await;
+        if images.0 != mounted {
+            let found = if mounted.is_empty() {
+                Some(Vec::new())
+            } else {
+                let text = run_text("hdiutil", &["info"], GPU_READ_TIMEOUT).await.ok();
+                text.map(|text| machine_devices::hdiutil_image_mounts(&text))
+            };
+            if let Some(found) = found {
+                *images = (mounted, found);
+            }
+        }
+        machine_devices::darwin_drives(&volumes, |mount| images.1.iter().any(|image| image == mount))
     }
 
     async fn cpu(&self) -> (Option<u32>, f64) {
@@ -469,26 +529,29 @@ fn parse_meminfo(text: &str) -> Option<MemoryReading> {
 
 // ---- GPU ----
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum GpuReading {
-    Percent(u32),
-    /// The command ran but failed (or timed out): `null` this time.
+    Gpus(Vec<GpuUse>),
+    /// The command ran but failed (or timed out): no GPU this time.
     Failed,
     /// The command does not exist, or printed no reading: never asked again.
     Missing,
 }
 
-/// The command that reads the GPU load on this platform, its arguments and the parser of its output.
-type GpuCommand = (&'static str, &'static [&'static str], fn(&str) -> Option<u32>);
+/// The command that reads the GPUs on this platform, its arguments and the parser of its output.
+type GpuCommand = (&'static str, &'static [&'static str], fn(&str) -> Vec<GpuUse>);
 
-async fn read_gpu_percent() -> GpuReading {
+async fn read_gpus() -> GpuReading {
     let (command, args, parse): GpuCommand = if cfg!(target_os = "macos") {
-        ("ioreg", &["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"], darwin_gpu_percent)
+        ("ioreg", &["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"], machine_devices::darwin_gpus)
     } else {
-        ("nvidia-smi", &["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"], nvidia_gpu_percent)
+        ("nvidia-smi", &["--query-gpu=name,utilization.gpu", "--format=csv,noheader,nounits"], machine_devices::nvidia_gpus)
     };
     match run_text(command, args, GPU_READ_TIMEOUT).await {
-        Ok(text) => parse(&text).map_or(GpuReading::Missing, GpuReading::Percent),
+        Ok(text) => {
+            let gpus = parse(&text);
+            if gpus.is_empty() { GpuReading::Missing } else { GpuReading::Gpus(gpus) }
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => GpuReading::Missing,
         Err(_) => GpuReading::Failed,
     }
@@ -661,12 +724,15 @@ Pages occupied by compressor:             50000.\n";
             cpu_percent: Some(6),
             cpu_millicores: 7000,
             gpu_percent: None,
+            gpus: vec![GpuUse { name: "Card".into(), percent: Some(1) }],
+            disks: vec![DriveSpace { name: "".into(), mount: "C:".into(), free_bytes: 1, total_bytes: 2 }],
             checked_at: "x".into(),
         };
         let reading = serde_json::to_value(load_reading(&metrics)).unwrap();
         assert_eq!(
             reading,
-            serde_json::json!({"cpuPercent": 6, "cpuMillicores": 7000, "memoryAvailableBytes": 4, "memoryTotalBytes": 5, "gpuPercent": null})
+            serde_json::json!({"cpuPercent": 6, "cpuMillicores": 7000, "memoryAvailableBytes": 4, "memoryTotalBytes": 5, "gpuPercent": null,
+                "gpus": [{"name": "Card", "percent": 1}], "disks": [{"name": "", "mount": "C:", "freeBytes": 1, "totalBytes": 2}]})
         );
     }
 
@@ -694,6 +760,10 @@ Pages occupied by compressor:             50000.\n";
         assert!(first.cpu_percent.unwrap() <= 100);
         assert!(first.cpu_millicores >= 1000);
         assert!(first.checked_at.ends_with('Z'));
+        if cfg!(target_os = "macos") {
+            assert!(!first.gpus.is_empty(), "no GPU in {value}");
+            assert_eq!(first.disks.first().map(|disk| disk.mount.as_str()), Some("/"), "{value}");
+        }
         // The second reading uses the first one as its start when it is at least a second old.
         let second = sampler.read().await;
         assert!(second.cpu_percent.is_some());

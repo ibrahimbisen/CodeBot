@@ -7,6 +7,8 @@ pub mod launcher;
 #[cfg(any(target_os = "linux", feature = "linux-secrets"))]
 pub mod linux;
 pub mod machine;
+/// Every GPU and every real drive (the lists of the machine reading).
+pub mod machine_devices;
 pub mod memory;
 /// Child processes with extra file descriptors passed like Node does on Windows (the control pipe of a local server).
 pub mod node_spawn;
@@ -19,3 +21,5 @@ pub mod secrets;
 pub mod system_key_store;
 #[cfg(windows)]
 pub mod windows;
+#[cfg(windows)]
+pub mod windows_gpu;

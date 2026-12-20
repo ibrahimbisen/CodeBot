@@ -140,10 +140,34 @@ pub async fn route_machine_load(
     let Some(borrow) = borrow.filter(|_| request.has(MACHINE_LOAD_CAPABILITY)) else {
         return Err(HttpError::new(400, text("error.team.machineResourcesUnsupported")));
     };
-    if !can_administer_server(Some(request.member.role)) && !borrow.is_borrowable_for(&request.member.id).await {
+    let admin = can_administer_server(Some(request.member.role));
+    if !admin && !borrow.is_borrowable_for(&request.member.id).await {
         return Err(HttpError::new(403, text("error.host.borrowLoadNotShared")));
     }
     request.body()?;
-    let load = borrow.machine_load().await;
-    Ok(Some(RouteAnswer::Json(200, if load.is_object() { load } else { json!({}) })))
+    Ok(Some(RouteAnswer::Json(200, load_for(borrow.machine_load().await, admin))))
+}
+
+/// The list of GPUs and drives (with the drive names) is for the owners and admins (My computers page); a member who
+/// borrows the computer gets the five load numbers only.
+fn load_for(mut load: Value, admin: bool) -> Value {
+    let Some(fields) = load.as_object_mut() else { return json!({}) };
+    if !admin {
+        fields.remove("gpus");
+        fields.remove("disks");
+    }
+    load
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_admins_get_the_gpu_and_drive_lists() {
+        let load = json!({ "cpuPercent": 1, "cpuMillicores": 1000, "gpus": [{ "name": "Card", "percent": 1 }], "disks": [] });
+        assert_eq!(load_for(load.clone(), true), load);
+        assert_eq!(load_for(load, false), json!({ "cpuPercent": 1, "cpuMillicores": 1000 }));
+        assert_eq!(load_for(Value::Null, false), json!({}));
+    }
 }
