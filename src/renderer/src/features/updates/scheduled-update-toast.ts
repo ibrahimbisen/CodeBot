@@ -1,6 +1,7 @@
 import type { UpdateStatus } from "@codebot/contracts/ipc";
 import { classifyFailure } from "@codebot/telemetry";
 import { toast } from "@codebot/ui";
+import { scheduledRestartText } from "@codebot/ui/features/updates/restart-reasons";
 import { currentText } from "@codebot/ui/text";
 import { type Accessor, createEffect, onCleanup } from "solid-js";
 import { actionToast } from "../../action-toast";
@@ -15,7 +16,10 @@ export function createScheduledUpdateToast(options: {
     () => {
       const restart = options.status().scheduledRestart;
       return restart && options.status().phase !== "installing"
-        ? { requestedBy: restart.requestedBy, mode: restart.mode }
+        ? {
+            requestedBy: restart.requestedBy,
+            description: scheduledRestartText(restart, { t: currentText().t, list: currentText().format.list }),
+          }
         : null;
     },
     (restart) => {
@@ -30,7 +34,7 @@ export function createScheduledUpdateToast(options: {
           : t("update.scheduled.title", { name: restart.requestedBy });
       toast(title, {
         id: TOAST_ID,
-        description: restart.mode === "now" ? t("update.scheduled.now") : t("update.scheduled.whenIdle"),
+        description: restart.description,
         duration: Number.POSITIVE_INFINITY,
         dismissible: false,
         action: {

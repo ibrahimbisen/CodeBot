@@ -1520,7 +1520,13 @@ impl ProviderRuntime {
         let hooks = self.hooks();
         let idle: Vec<String> = lock(&self.accounts.clients)
             .iter()
-            .filter(|(agent, client)| client.last_used.elapsed() >= PROVIDER_IDLE_RELEASE && !hooks.is_agent_busy(agent))
+            .filter(|(agent, client)| {
+                account_client_is_idle(
+                    client.last_used.elapsed(),
+                    hooks.is_agent_busy(agent),
+                    client.client.client.can_release_process(),
+                )
+            })
             .map(|(agent, _)| agent.clone())
             .collect();
         for agent in idle {
@@ -1602,9 +1608,27 @@ async fn read_client_limit(client: &Arc<ClientHandle>, provider: &str) -> Result
 }
 
 
+/// Whether the idle check may stop the CLI of an agent's own account: it was not used for [`PROVIDER_IDLE_RELEASE`], the
+/// agent runs no turn, and the CLI does not say that it still has work (`canReleaseProcess`: background subagents or
+/// commands of a thread whose turn ended), as for a shared provider CLI (`#releaseIdleProviders`).
+fn account_client_is_idle(unused: Duration, agent_busy: bool, can_release: Option<bool>) -> bool {
+    unused >= PROVIDER_IDLE_RELEASE && !agent_busy && can_release != Some(false)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::account_key;
+    use super::{PROVIDER_IDLE_RELEASE, account_client_is_idle, account_key};
+
+    /// The CLI of an agent's own account holds the background subagents of a thread whose turn ended. The idle check
+    /// stopped it after 10 minutes, because only a running turn counted.
+    #[test]
+    fn an_account_cli_with_background_work_is_not_idle() {
+        assert!(account_client_is_idle(PROVIDER_IDLE_RELEASE, false, Some(true)));
+        assert!(account_client_is_idle(PROVIDER_IDLE_RELEASE, false, None));
+        assert!(!account_client_is_idle(PROVIDER_IDLE_RELEASE, false, Some(false)));
+        assert!(!account_client_is_idle(PROVIDER_IDLE_RELEASE, true, Some(true)));
+        assert!(!account_client_is_idle(PROVIDER_IDLE_RELEASE / 2, false, Some(true)));
+    }
 
     #[test]
     fn an_account_key_is_the_same_on_each_computer_and_hides_the_email() {
