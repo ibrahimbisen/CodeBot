@@ -344,9 +344,8 @@ async function main(): Promise<void> {
     (text) => text.includes("Nova") && text.includes("Ann Guest’s agent"),
     30_000,
   ).catch(() => "");
-  // Open: in this test app the local server does not list `visiting-agents-v1`, so the owner's people list has no switch
-  // and no agents of other people. Not a check until the cause is known.
-  say(`The owner sees Nova in the people list: ${hostList !== ""}`);
+  checks.add("the owner sees Nova with the name of its owner", hostList !== "", (await host.body()).slice(-500));
+  checks.add("the owner sees the switch", (await host.body()).includes("May bring their own agents"));
 
   const before = { ann: guest.claude().length, ada: host.claude().length };
   await host.write("trip", "@Nova when is Ann free?");

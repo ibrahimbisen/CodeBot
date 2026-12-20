@@ -15,7 +15,12 @@ import { createSimpleContext } from "../../simple-context";
 import { useAuth } from "../account/account-context";
 import { useAgents } from "../agents/agents-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
-import { guestChatName, isGuestChatServer, serverSupportsCapability } from "../servers/server-capabilities";
+import {
+  guestChatName,
+  isGuestChatServer,
+  serverLacksCapability,
+  serverSupportsCapability,
+} from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { useWindowPage } from "../window/window-page-context";
 import { createChannelsController } from "./channels-controller";
@@ -81,6 +86,7 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
     groupChatSupported: () => serverSupportsCapability(env.server(), GROUP_CHAT_CAPABILITY),
     guestsReady: () => false,
     visitingReady: () => serverSupportsCapability(env.server(), VISITING_AGENTS_CAPABILITY),
+    visitingTooOld: () => serverLacksCapability(env.server(), VISITING_AGENTS_CAPABILITY),
     hostName: () => hostName() ?? "",
     selfMemberId: () => load.state.view?.memberId ?? null,
     canManagePeople: () => false,
