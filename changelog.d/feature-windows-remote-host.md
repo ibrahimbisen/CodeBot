@@ -6,3 +6,5 @@
   the viewer show which card and encoder are in use.
 - The viewer says why it shows no picture of a Windows PC: a security prompt or the sign-in screen, a disconnected
   session, or a PC without a monitor.
+- Control a Windows PC while its monitor is off, asleep or not connected. Before, the PC gave no picture in that
+  state and other computers showed that remote desktop was not set up.

@@ -82,7 +82,8 @@ fn probe() -> Result<String, String> {
         return Ok("no monitor; the viewer gets a message that says what to do".into());
     };
     let frame = screen::capture_jpeg(&monitor.id, PROBE_WIDTH)?;
-    Ok(format!("a test picture of {} has {}x{} pixels", monitor.id, frame.width, frame.height))
+    let method = if screen::second_capture_used() { "Windows.Graphics.Capture, because Desktop Duplication gave no picture: the monitor can be off or not connected" } else { "Desktop Duplication" };
+    Ok(format!("a test picture of {} has {}x{} pixels, from {method}", monitor.id, frame.width, frame.height))
 }
 
 fn software_only() -> bool {

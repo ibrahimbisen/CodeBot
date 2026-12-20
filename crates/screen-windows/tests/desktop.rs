@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use codebot_screen_windows::mouse::{Button, Rect};
 use codebot_screen_windows::{
     Desktop, EncodedFrame, Input, VideoOptions, adapters, capture_jpeg, clipboard_count, clipboard_text, computer_name, cursor_now, desktop_state, h264, hardware_encoders,
-    make_dpi_aware, monitors, pointer_shape, remote_session, set_clipboard_text, software_encoder_present, start_jpeg, start_video,
+    make_dpi_aware, monitors, pointer_shape, remote_session, second_capture_used, set_clipboard_text, software_encoder_present, start_jpeg, start_video,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
@@ -89,6 +89,21 @@ fn a3_the_jpeg_stream_gives_pictures_while_the_pointer_moves() {
     drop(stream);
     println!("REPORT jpeg_stream frames={}", count.load(Ordering::SeqCst));
     assert!(count.load(Ordering::SeqCst) >= 2);
+}
+
+#[test]
+fn a4_the_second_capture_gives_pictures_without_desktop_duplication() {
+    let monitor = primary().expect("a display");
+    unsafe { std::env::set_var("CODEBOT_REMOTE_CAPTURE", "graphics") };
+    let frame = capture_jpeg(&monitor.id, 1_600);
+    let again = capture_jpeg(&monitor.id, 320);
+    unsafe { std::env::remove_var("CODEBOT_REMOTE_CAPTURE") };
+    let frame = frame.expect("a picture of the second capture");
+    assert!(again.is_ok(), "the capture works again after its first thread ended");
+    println!("REPORT second_capture jpeg {}x{} bytes={} used={}", frame.width, frame.height, frame.jpeg.len(), second_capture_used());
+    assert!(second_capture_used());
+    assert_eq!(&frame.jpeg[..2], &[0xFF, 0xD8]);
+    assert!(frame.jpeg.len() > 1_000);
 }
 
 struct Decoder {

@@ -188,9 +188,10 @@ service.
 
 - No permission list. CodeBot captures the screen and sends the input itself; it installs no driver and no
   system service.
-- A user must be logged in and the session must show on a monitor. A PC without a monitor needs an HDMI or
-  DisplayPort dummy plug on its graphics card, or a virtual display. The viewer says so when no monitor is found.
-- The video comes from the encoder of the graphics card that drives the selected monitor (NVIDIA NVENC, AMD AMF,
+- A user must be logged in. The monitor can be off, asleep or not connected: when the normal capture (Desktop
+  Duplication) gives no picture, CodeBot uses Windows.Graphics.Capture. The log line `remote screen: ready` names
+  the method. Set `CODEBOT_REMOTE_CAPTURE=graphics` to use only the second method. When Windows has no display at
+  all, the viewer says so; then use an HDMI or DisplayPort dummy plug.
   Intel Quick Sync). Without one, CodeBot uses the software encoder of Windows, which uses more CPU. The details
   of the viewer and the log (`remote screen:` lines) name the card and the encoder. Set
   `CODEBOT_REMOTE_SOFTWARE_ENCODER=1` to force the software encoder.
