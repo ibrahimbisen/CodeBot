@@ -123,22 +123,30 @@ const ServerSettings = createSimpleContext({
         const canManage = server.kind === "local" ? hostStatus().configured : serverRoleCanAdminister(server);
         const canUseNetwork = server.kind === "local" || server.state === "online";
         const admin = serverAdminPort(server);
+        let partError: string | null = null;
+        const part = <T,>(result: Promise<T>): Promise<T | null> =>
+          result.catch((error: unknown) => {
+            const text = currentText();
+            partError ??= text.errorMessage(error, text.t("server.settings.loadFailed"));
+            return null;
+          });
         const [presence, members, invites] = await Promise.all([
-          admin.getPresence(),
-          canManage && canUseNetwork ? admin.listMembers() : Promise.resolve(null),
-          canManage && canUseNetwork ? admin.listInvites() : Promise.resolve([]),
+          part(admin.getPresence()),
+          canManage && canUseNetwork ? part(admin.listMembers()) : Promise.resolve(null),
+          canManage && canUseNetwork ? part(admin.listInvites()) : Promise.resolve([]),
         ]);
         if (request !== serverSettingsRequest || serverSettingsTargetId() !== serverId) return;
-        const presenceById = new Map(presence.members.map((member) => [member.id, member]));
+        const present = presence?.members ?? [];
+        const presenceById = new Map(present.map((member) => [member.id, member]));
         setServerSettingsMembers(
-          (members ?? presence.members).map((member) => ({
+          (members ?? present).map((member) => ({
             ...member,
             online: presenceById.get(member.id)?.online ?? false,
             typingAgentId: presenceById.get(member.id)?.typingAgentId ?? null,
           })),
         );
-        setServerSettingsInvites(invites);
-        if (identityError) setServerSettingsError(identityError);
+        setServerSettingsInvites(invites ?? []);
+        setServerSettingsError(identityError ?? partError);
       } catch (error) {
         if (request === serverSettingsRequest && serverSettingsTargetId() === serverId) {
           const text = currentText();

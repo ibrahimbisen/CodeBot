@@ -5,7 +5,7 @@ use codebot_app_services::{AppServices, CentralAuth, ServiceError};
 use codebot_servers::error::Outcome;
 use codebot_servers::manager::{ManagerConfig, RemoteServerManager};
 use codebot_servers::store::TokenCipher;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -78,4 +78,40 @@ async fn directory_refresh_fetches_the_hosts_list_and_joins_a_running_one() {
     wait_for(&lists, 2).await;
     assert_eq!(lists.load(Ordering::SeqCst), 2);
     assert_eq!(events.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_of_a_webrtc_computer_read_the_account_list_and_not_an_http_address() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("servers.json");
+    let host = "436be359-9459-41b2-9fb2-5db276b6d239";
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({
+            "version": 1,
+            "activeServerId": "local",
+            "servers": [{
+                "id": host,
+                "name": "Studio",
+                "apiUrl": format!("webrtc://{host}"),
+                "fingerprint": "",
+                "username": "owner@example.com",
+                "encryptedToken": "",
+                "remoteDesktopAvailable": false,
+                "logoVersion": null,
+                "role": "owner",
+                "transport": "webrtc-v2",
+            }],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let lists = Arc::new(AtomicUsize::new(0));
+    let services = AppServices::default();
+    services.install_account(Arc::new(Account { lists: lists.clone(), gate: Arc::new(tokio::sync::Semaphore::new(10)) }));
+    let manager = RemoteServerManager::new(ManagerConfig::new(path, Arc::new(Cipher), services));
+    manager.initialize().await.unwrap();
+    let summary = manager.refresh_identity(host).await.unwrap();
+    assert_eq!(summary["name"], "Studio");
+    assert_eq!(lists.load(Ordering::SeqCst), 1);
 }
