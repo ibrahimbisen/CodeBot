@@ -84,9 +84,22 @@ fn channel(browser: &Value) -> Value {
     })
 }
 
+fn provider_status() -> Value {
+    json!({
+        "phase": "ready", "cliVersion": "1.0.0", "auth": { "kind": "claude", "email": "owner-ai@example.test" },
+        "providers": [
+            { "id": "claude", "state": "available", "version": "1.0.0", "message": null, "email": "owner-ai@example.test", "displayName": "Claude",
+              "accounts": [{ "id": "second", "email": "owner-second@example.test" }], "accountPool": { "leftOut": [], "inUse": "second" } },
+            { "id": "kimi", "state": "available", "version": "1.0.0", "message": null, "email": null, "displayName": "Kimi" }
+        ],
+        "capabilities": { "chat": "ready", "browser": "ready", "computerUse": "unavailable" }, "message": null, "fullAccess": true
+    })
+}
+
 impl TeamAgentApi for Chat {
-    fn call<'a>(&'a self, _: &'a str, _: Value) -> Answer<'a, Value> {
-        Box::pin(async { Ok(Value::Null) })
+    fn call<'a>(&'a self, channel: &'a str, _: Value) -> Answer<'a, Value> {
+        let answer = if channel == "agent:get-status" { provider_status() } else { Value::Null };
+        Box::pin(async move { Ok(answer) })
     }
     fn call_as<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> Answer<'a, Value> {
         Box::pin(async { Ok(Value::Null) })
@@ -640,4 +653,16 @@ async fn a_member_cannot_approve_for_the_agent_of_the_owner() {
     assert_eq!(answer(2, "accept").await, [204, 204, 403, 403, 404]);
     assert_eq!(answer(2, "decline").await, [204, 204, 204, 403, 404]);
     assert_eq!(answer(1, "accept").await, [204; 5]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_does_not_get_the_ai_account_emails_of_the_owner() {
+    let setup = setup().await;
+    for who in PEOPLE {
+        let (status, body) = setup.send(who, "GET", "/v1/agents/status", None).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        let sees = body.contains("owner-ai@example.test") || body.contains("owner-second@example.test");
+        assert_eq!(sees, matches!(who, "owner" | "admin"), "{who}: {body}");
+        assert!(body.contains(r#""state":"available""#) && body.contains(r#""kind":"claude""#), "{who} keeps the state of the providers: {body}");
+    }
 }
