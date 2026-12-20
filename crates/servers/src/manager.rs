@@ -835,6 +835,13 @@ impl RemoteServerManager {
         let inner = &self.0;
         let _operation = inner.owned()?;
         let server = lock(&inner.store).require(server_id)?;
+        if server.is_webrtc() {
+            inner.sync_webrtc_hosts().await?;
+            inner.ensure_compatibility(&server, true).await?;
+            lock(&inner.connections).clear_issue(server_id);
+            inner.emit_changed();
+            return required_summary(inner.list(), server_id);
+        }
         let identity = inner.verify_identity(server.api_url(), server.id(), server.fingerprint()).await?;
         {
             let mut connections = lock(&inner.connections);
