@@ -1,0 +1,185 @@
+@font-face {
+  font-family: "CodeBot Caption Icons";
+  src: local("Segoe Fluent Icons"), local("Segoe MDL2 Assets");
+}
+
+:root[data-codebot-caption] {
+  --codebot-caption-unit: calc(1px / var(--window-zoom, 1));
+  --codebot-caption-height: calc(32 * var(--codebot-caption-unit));
+  --codebot-caption-ink: var(--codebot-text-primary);
+}
+
+:root[data-codebot-caption][data-codebot-caption-fullscreen] {
+  --codebot-caption-height: 0px;
+}
+
+:root[data-codebot-caption] #root {
+  height: calc(100% - var(--codebot-caption-height));
+  margin-top: var(--codebot-caption-height);
+}
+
+.window-caption {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 2147483647;
+  display: flex;
+  height: var(--codebot-caption-height);
+  align-items: stretch;
+  justify-content: space-between;
+  overflow: hidden;
+  background: var(--codebot-bg-frame);
+  color: var(--codebot-caption-ink);
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
+:root[data-codebot-caption-fullscreen] .window-caption {
+  display: none;
+}
+
+.window-caption-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  padding-inline: calc(12 * var(--codebot-caption-unit));
+  color: var(--codebot-text-muted);
+  font-size: calc(12 * var(--codebot-caption-unit));
+  line-height: var(--codebot-caption-height);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.window-caption-buttons {
+  display: flex;
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+}
+
+.window-caption-button {
+  display: grid;
+  width: calc(46 * var(--codebot-caption-unit));
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  place-items: center;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+  outline: none;
+  -webkit-app-region: no-drag;
+}
+
+.window-caption-button svg {
+  width: calc(10 * var(--codebot-caption-unit));
+  height: calc(10 * var(--codebot-caption-unit));
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.window-caption-button svg path {
+  vector-effect: non-scaling-stroke;
+}
+
+.window-caption-glyph {
+  display: none;
+  font-family: "CodeBot Caption Icons", sans-serif;
+  font-size: calc(10 * var(--codebot-caption-unit));
+  line-height: 1;
+}
+
+:root[data-codebot-caption-font] .window-caption-button svg {
+  display: none;
+}
+
+:root[data-codebot-caption-font] .window-caption-glyph {
+  display: block;
+}
+
+.window-caption-button [data-caption-icon="restore"],
+:root[data-codebot-caption-maximized] .window-caption-button [data-caption-icon="maximize"] {
+  display: none;
+}
+
+:root[data-codebot-caption-maximized]:not([data-codebot-caption-font])
+  .window-caption-button
+  svg[data-caption-icon="restore"],
+:root[data-codebot-caption-maximized][data-codebot-caption-font]
+  .window-caption-button
+  .window-caption-glyph[data-caption-icon="restore"] {
+  display: block;
+}
+
+:root[data-codebot-caption-inactive] .window-caption-button {
+  color: color-mix(in srgb, var(--codebot-caption-ink) 36%, transparent);
+}
+
+:root[data-codebot-caption-inactive] .window-caption-title {
+  opacity: 0.6;
+}
+
+.window-caption-button[data-caption-hover] {
+  background: color-mix(in srgb, var(--codebot-caption-ink) 8%, transparent);
+  color: var(--codebot-caption-ink);
+}
+
+.window-caption-button[data-caption-pressed],
+.window-caption-button:active {
+  background: color-mix(in srgb, var(--codebot-caption-ink) 5%, transparent);
+  color: color-mix(in srgb, var(--codebot-caption-ink) 70%, transparent);
+}
+
+.window-caption-button[data-caption="close"]:active {
+  background: color-mix(in srgb, var(--codebot-caption-close) 90%, transparent);
+  color: color-mix(in srgb, var(--codebot-caption-close-ink) 70%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .window-caption-button:hover:not(:active) {
+    background: color-mix(in srgb, var(--codebot-caption-ink) 8%, transparent);
+    color: var(--codebot-caption-ink);
+  }
+
+  .window-caption-button[data-caption="close"]:hover:not(:active) {
+    background: var(--codebot-caption-close);
+    color: var(--codebot-caption-close-ink);
+  }
+}
+
+.window-caption-button:focus-visible {
+  outline: 2px solid var(--codebot-border-focus);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .window-caption {
+    border-bottom: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .window-caption-title,
+  :root[data-codebot-caption-inactive] .window-caption-title {
+    color: CanvasText;
+    opacity: 1;
+  }
+
+  :root[data-codebot-caption-inactive] .window-caption-button {
+    color: GrayText;
+  }
+
+  .window-caption-button[data-caption-hover],
+  .window-caption-button[data-caption-pressed],
+  .window-caption-button:hover,
+  .window-caption-button:active,
+  .window-caption-button[data-caption="close"]:hover,
+  .window-caption-button[data-caption="close"]:active {
+    background: Highlight;
+    color: HighlightText;
+  }
+}

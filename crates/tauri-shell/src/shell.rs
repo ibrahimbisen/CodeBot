@@ -109,8 +109,9 @@ pub fn render_mode() -> String {
 }
 
 fn builder<'a>(app: &'a AppHandle, label: &str, query: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
-    let url = WebviewUrl::App(format!("index.html?mode={}{query}", render_mode()).into());
-    let builder = WebviewWindowBuilder::new(app, label, url);
+    let caption = crate::title_bar::caption_query();
+    let url = WebviewUrl::App(format!("index.html?mode={}{query}{caption}", render_mode()).into());
+    let builder = crate::title_bar::frame_builder(WebviewWindowBuilder::new(app, label, url));
     // Test mode: never shown and never focused. The rendering test mode (`test_render`) also turns off the background
     // throttling, and puts the window in the window list after `build`, invisible.
     let builder = if test_mode() { builder.visible(false).focused(false) } else { builder };

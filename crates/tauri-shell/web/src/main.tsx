@@ -20,12 +20,14 @@ import { useVelmGroup, velmGroup } from "./velm-group";
 import { markWebKitEngine } from "./webkit-engine";
 import { installImeKeyNormalization } from "./webkit-keys";
 import { installScrollFloor } from "./webkit-scroll-floor";
+import { installWindowControls } from "./window-controls";
 import { installWindowDrag } from "./window-drag";
 
 // requestIdleCallback is guarded in the renderer now (completion-sound.ts), so no polyfill here.
 markWebKitEngine();
 installImeKeyNormalization();
 installWindowDrag();
+installWindowControls();
 installDropPaths();
 installScrollFloor();
 installEyeDropper();

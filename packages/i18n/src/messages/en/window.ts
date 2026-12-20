@@ -1,6 +1,11 @@
 import { defineMessages } from "../../message";
 
 export const messages = defineMessages("window", {
+  "window.title": "CodeBot",
+  "window.minimize": "Minimize",
+  "window.maximize": "Maximize",
+  "window.restore": "Restore",
+  "window.close": "Close",
   "window.localHostTitle": "CodeBot Local Host",
   "window.localClientTitle": "CodeBot Local Client",
   "window.computerUsePermissionTitle": "Turn on Computer Use",
