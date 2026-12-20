@@ -32,6 +32,7 @@ export const messages = defineMessages("error.chat", {
   "error.chat.guestAgentsOwner": "Only the owner of this computer can let guests ask the agents.",
   "error.chat.guestNoAgents": "Guests cannot ask the agents in this chat.",
   "error.chat.guestClosed": "You can use only this chat.",
+  "error.chat.guestStopOwn": "You can stop an agent only when it works on your own question.",
   "error.chat.visitingGone": "This agent is not in the chat any more.",
   "error.chat.visitingGroup": "People can bring agents only into a group chat with people.",
   "error.chat.visitingOwner": "Only the owner of this computer can choose who may bring agents.",

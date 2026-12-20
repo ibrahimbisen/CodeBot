@@ -6,6 +6,7 @@ import {
   type TeamPresenceSnapshot,
 } from "@codebot/contracts/ipc";
 import { GROUP_CHAT_CAPABILITY } from "@codebot/contracts/team-protocol/group-chat-v1";
+import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
 import { VISITING_AGENTS_CAPABILITY } from "@codebot/contracts/team-protocol/visiting-agents-v1";
 import type { SidebarGuestChat } from "@codebot/ui/features/sidebar/SidebarGuestChat";
 import { createEffect, createMemo, createSignal, flush, mapArray, onSettled, untrack } from "solid-js";
@@ -15,7 +16,12 @@ import { createSimpleContext } from "../../simple-context";
 import { useAuth } from "../account/account-context";
 import { useAgents } from "../agents/agents-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
-import { guestChatName, isGuestChatServer, serverSupportsCapability } from "../servers/server-capabilities";
+import {
+  guestChatName,
+  isGuestChatServer,
+  serverLacksCapability,
+  serverSupportsCapability,
+} from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { useWindowPage } from "../window/window-page-context";
 import { createChannelsController } from "./channels-controller";
@@ -30,6 +36,7 @@ import {
   rememberedOpenGuestChat,
   rememberGuestHostName,
   rememberOpenGuestChat,
+  unknownGuestHostId,
 } from "./guest-chat-state";
 
 const GUEST_LOGO_FACES = 2;
@@ -70,7 +77,7 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
     writeSelection: () => undefined,
     supported: () => serverSupportsCapability(env.server(), CHANNEL_CHATS_CAPABILITY),
     deletionSupported: () => false,
-    messageDeletionSupported: () => false,
+    messageDeletionSupported: () => serverSupportsCapability(env.server(), MESSAGE_DELETE_CAPABILITY),
     deletesAnyMessage: () => false,
     taskCancelSupported: () => false,
     isolationSupported: () => false,
@@ -81,6 +88,7 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
     groupChatSupported: () => serverSupportsCapability(env.server(), GROUP_CHAT_CAPABILITY),
     guestsReady: () => false,
     visitingReady: () => serverSupportsCapability(env.server(), VISITING_AGENTS_CAPABILITY),
+    visitingTooOld: () => serverLacksCapability(env.server(), VISITING_AGENTS_CAPABILITY),
     hostName: () => hostName() ?? "",
     selfMemberId: () => load.state.view?.memberId ?? null,
     canManagePeople: () => false,
@@ -127,7 +135,7 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
   const host = createMemo((): TeamPerson => {
     const name = hostName();
     const listed = name ? controller.people().find((person) => person.name === name) : undefined;
-    return listed ?? { memberId: `host:${serverId}`, name: name ?? "" };
+    return listed ?? { memberId: unknownGuestHostId(serverId), name: name ?? "" };
   });
   const sidebarChannel = createMemo((): ChannelSummary => {
     const listed = channel();
@@ -170,14 +178,27 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
   let connected: string | null = null;
   createEffect(connection, (key) => {
     if (key === null) return;
-    if (connected !== null && connected !== key) {
+    if (connected !== key) {
+      const again = connected !== null;
       untrack(() => {
-        void controller.resync();
-        void controller.loadPeople();
+        if (again) void controller.resync();
+        if (again || controller.state.peopleState !== "ready") void controller.loadPeople();
       });
     }
     connected = key;
   });
+  let peopleRetried: string | null = null;
+  createEffect(
+    () =>
+      controller.state.peopleState === "failed" && load.state.view !== null && channel() !== undefined
+        ? `${connection()}:${channel()?.revision ?? 0}`
+        : null,
+    (key) => {
+      if (key === null || key === peopleRetried) return;
+      peopleRetried = key;
+      untrack(() => void controller.loadPeople());
+    },
+  );
   createEffect(
     () => (env.isOpen() ? (load.state.view?.channelId ?? null) : null),
     (channelId) => {

@@ -956,12 +956,16 @@ impl AgentService for AgentHost {
                 .filter(|(_, snapshot)| snapshot.get("activeTurnId").is_some_and(|turn| turn.is_string()))
                 .map(|(agent_id, _)| agent_id)
                 .collect();
+            // Background work after the turn (subagents, commands) is work too: quitting the app stops it.
+            let background = host.turns().background_agent_ids();
             let agents = crate::lifecycle::list_agents(&host)?;
             Ok(agents
                 .into_iter()
                 .filter(|agent| {
                     let id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
-                    turning.contains(id) || host.mailbox().with(|mailbox| mailbox.has_unfinished_delivery(id))
+                    turning.contains(id)
+                        || background.contains(id)
+                        || host.mailbox().with(|mailbox| mailbox.has_unfinished_delivery(id))
                 })
                 .map(Value::Object)
                 .collect())
@@ -995,6 +999,13 @@ impl AgentService for AgentHost {
             });
             if turning || started {
                 reasons.push("agent-turn".to_string());
+            }
+            // The turn ended, but its background subagents, background commands or waits still run (the sidebar's
+            // "Waiting for background work"). A restart cuts them off, so it waits for them as for a turn. The reason
+            // uses the name `drain-task` of `HOST_UPDATE_WAIT_REASONS`, whose text is "background agent work": a new
+            // name would reach older clients as "other work".
+            if host.turns().has_background_work() {
+                reasons.push("drain-task".to_string());
             }
             if crate::channels::has_active_work(&host).unwrap_or(false) {
                 reasons.push("channel-work".to_string());

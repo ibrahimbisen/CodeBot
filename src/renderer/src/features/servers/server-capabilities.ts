@@ -18,6 +18,13 @@ import { PROVIDERS_V8_CAPABILITY } from "@codebot/contracts/team-protocol/provid
 import { SIDEBAR_LAYOUT_CAPABILITY, supportsSidebarLayout } from "@codebot/contracts/team-protocol/sidebar-folders-v1";
 import { SIGN_IN_RELAY_PROVIDERS } from "@codebot/contracts/team-protocol/sign-in-relay-v1";
 
+/** True only when the list of the server is known and does not have the capability: an empty list proves nothing. */
+export function serverLacksCapability(server: ServerSummary | undefined, capability: TeamCurrentCapability): boolean {
+  if (server?.kind !== "remote" || server.state !== "online") return false;
+  const capabilities = server.compatibility?.capabilities ?? [];
+  return capabilities.length > 0 && !capabilities.includes(capability);
+}
+
 export function serverSupportsCapability(
   server: ServerSummary | undefined,
   capability: TeamCurrentCapability,

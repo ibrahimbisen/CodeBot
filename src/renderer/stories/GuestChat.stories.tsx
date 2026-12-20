@@ -373,6 +373,21 @@ const MANY_AGENTS = Array.from({ length: 50 }, (_, index) =>
   ownAgent(`own-${index + 1}`, `Agent ${index + 1}`, index % 7 === 3 ? "copilot" : index % 2 ? "codex" : "claude"),
 );
 
+const oldHost = guestServer();
+export const BringOnAnOldHost: Story = {
+  render: () => (
+    <GuestChatPlayground
+      visiting={MAY_BRING}
+      server={{
+        compatibility: oldHost.compatibility && {
+          ...oldHost.compatibility,
+          capabilities: GUEST_CAPABILITIES.filter((name) => name !== "visiting-agents-v1"),
+        },
+      }}
+    />
+  ),
+};
+
 export const BringOneAgent: Story = {
   render: () => <GuestChatPlayground visiting={MAY_BRING} ownAgents={async () => [ownAgent("own-atlas", "Atlas")]} />,
 };

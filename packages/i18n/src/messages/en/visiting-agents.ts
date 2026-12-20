@@ -17,6 +17,8 @@ export const messages = defineMessages("visiting-agents", {
   "visiting-agents.remove": "Remove {name} from this chat",
   "visiting-agents.settings": "Settings of {name}",
   "visiting-agents.bring": "Bring my agent",
+  "visiting-agents.hostOld":
+    "You cannot bring an agent here yet. The computer of this chat needs a newer version of CodeBot.",
   "visiting-agents.bring.title": "Bring your agent into this chat",
   "visiting-agents.bring.body":
     "Your agent only talks here. It has no tools, and it does not know your files, memories or other chats.",

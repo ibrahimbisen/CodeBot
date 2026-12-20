@@ -90,6 +90,32 @@ pub struct Png {
     pub height: u64,
 }
 
+/// The collection behavior of the window of the calling web view: `{ bits, stationary, ignoresCycle, managed }`. A
+/// test reads it to prove that its windows stay out of Mission Control. Only in the test mode.
+#[tauri::command]
+pub async fn shell_test_window_behavior(webview: tauri::Webview) -> Result<Value, String> {
+    if !shell::test_mode() {
+        return Err(format!("shell_test_window_behavior needs {}=1.", shell::TEST_MODE_ENV));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (done, read) = tokio::sync::oneshot::channel();
+        webview
+            .with_webview(move |webview| {
+                let _ = done.send(crate::overlays::macos::collection_behavior(webview.ns_window()));
+            })
+            .map_err(|error| error.to_string())?;
+        let bits = read.await.map_err(|error| error.to_string())?.ok_or("The window has no NSWindow.")?;
+        // NSWindowCollectionBehavior: Managed 4, Transient 8, Stationary 16, IgnoresCycle 64.
+        Ok(json!({ "bits": bits, "managed": bits & 4 != 0, "stationary": bits & 16 != 0, "ignoresCycle": bits & 64 != 0 }))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = webview;
+        Err("shell_test_window_behavior is not supported on this system.".into())
+    }
+}
+
 /// Writes a PNG of the calling web view to `<SPIKE_REPORT_DIR>/<name>.png` and answers `{file, width, height}`. Only in
 /// the rendering test mode.
 #[tauri::command]
@@ -174,6 +200,8 @@ pub(crate) mod macos {
         if let Some(window) = unsafe { ns_window.cast::<NSWindow>().as_ref() } {
             window.setAlphaValue(0.0);
             window.setIgnoresMouseEvents(true);
+            // A test window is in the window list, so Mission Control showed it as a see-through "CodeBot" window.
+            crate::overlays::macos::keep_out_of_sight(window);
             window.orderBack(None);
         }
         // SAFETY: as above, the live WKWebView.

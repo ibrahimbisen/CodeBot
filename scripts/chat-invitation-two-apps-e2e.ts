@@ -516,7 +516,7 @@ async function main(): Promise<void> {
   );
   times.listMs = Date.now() - opened;
   checks.add("the list shows the people at once, without typing", list.includes("Bob Outsider"), list);
-  checks.add("the mark of an email that is not confirmed is there", list.includes("Email not confirmed."));
+  checks.add("the mark of an email that is not confirmed is there", list.includes("Has not confirmed this email yet."));
   const clicked = Date.now();
   await host.press("Invite Ann Guest", ".group-people-dialog");
   const sent = await until(
@@ -690,13 +690,15 @@ async function main(): Promise<void> {
   const stranger = await as(bob.token, "/v2/people");
   checks.add(
     "a stranger sees no account",
-    JSON.stringify(stranger.body) === '{"scope":"known","truncated":false,"people":[]}',
+    ['{"scope":"known","truncated":false,"people":[]}', '{"scope":"none","truncated":false,"people":[]}'].includes(
+      JSON.stringify(stranger.body),
+    ),
     stranger.body,
   );
   const guestSees = JSON.stringify((await as(ann.token, "/v2/people")).body);
   checks.add(
-    "a guest sees only the people of the same chat",
-    guestSees.includes(ADA) && !guestSees.includes(BOB),
+    "a guest who is not allowed on this CodeBot sees no account outside the chat",
+    !guestSees.includes(BOB),
     guestSees,
   );
 

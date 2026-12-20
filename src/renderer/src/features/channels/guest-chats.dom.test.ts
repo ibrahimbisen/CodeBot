@@ -57,6 +57,7 @@ const GUEST_CALLS = [
   "agent.listChannels",
   "agent.readChannel",
   "agent.channelCommand",
+  "agent.deleteChannelMessage",
   "agent.channelTyping",
   "agent.channelVisitingAgents",
   "agent.chatGuestView",
@@ -169,6 +170,7 @@ function scopeHarness() {
   let channels = [summary()];
   let viewAnswer: () => ChatGuestView | Promise<ChatGuestView> = () => view;
   let listAnswer: () => ChannelSummary[] = () => channels;
+  let peopleFail = false;
   const reconnect = vi.fn(async () => undefined);
   const page = (): ChannelPage => ({
     channel: channels[0] ?? summary(),
@@ -182,11 +184,14 @@ function scopeHarness() {
     "agent.readChannel": page,
     "agent.channelCommand": () => channels[0],
     "agent.chatGuestView": () => viewAnswer(),
-    "servers.listPeople": () => [
-      { memberId: "me", name: "Norbert" },
-      { memberId: "ada", name: "Ada", avatarUrl: "https://pictures.example.com/ada.png" },
-      { memberId: "bob", name: "Bob" },
-    ],
+    "servers.listPeople": () => {
+      if (peopleFail) throw new Error("offline");
+      return [
+        { memberId: "me", name: "Norbert" },
+        { memberId: "ada", name: "Ada", avatarUrl: "https://pictures.example.com/ada.png" },
+        { memberId: "bob", name: "Bob" },
+      ];
+    },
   });
   const [open, setOpen] = createSignal(false);
   const [current, setCurrent] = createSignal(server);
@@ -215,6 +220,9 @@ function scopeHarness() {
       channels = next;
     },
     reconnect,
+    failPeople: (fail: boolean) => {
+      peopleFail = fail;
+    },
     refuse: (message: string) => {
       const fail = () => {
         throw new Error(message);
@@ -260,13 +268,21 @@ describe("calls for a chat on the computer of another person", () => {
     );
   });
 
-  it("refuses every command except send and read", async () => {
+  it("sends a stop of an agent to the host, which lets it pass only for the own question", async () => {
+    const { api, calls } = recordingApi();
+    const { port } = guestChatCalls(api, HOST);
+    const stop = { type: "stop", channelId: "c1", operationId: "two", taskId: "t", recipientAgentId: null } as const;
+    await port.agent.channelCommand(stop);
+    expect(calls).toEqual([{ name: "agent.channelCommand", args: [stop, HOST] }]);
+  });
+
+  it("refuses every command except send, read, try again and stop", async () => {
     const { api, calls } = recordingApi();
     const { port } = guestChatCalls(api, HOST);
     await expect(port.agent.channelCommand({ type: "archive", channelId: "c1", operationId: "one" })).rejects.toThrow();
     await expect(
       port.agent.channelCommand({
-        type: "stop",
+        type: "cancel",
         channelId: "c1",
         operationId: "two",
         taskId: "t",
@@ -359,6 +375,23 @@ describe("a guest chat scope", () => {
       expect(GUEST_CALLS).toContain(call.name);
       expect(call.args.at(-1), call.name).toBe(HOST);
     }
+    chat.dispose();
+  });
+
+  it("asks for the people again after the list did not load, so that it knows the host", async () => {
+    const chat = scopeHarness();
+    chat.failPeople(true);
+    await settle();
+    await chat.scope.controller.loadPeople();
+    await settle();
+    expect(chat.scope.controller.state.peopleState).toBe("failed");
+    expect(chat.scope.host().memberId).not.toBe("ada");
+    chat.failPeople(false);
+    chat.setChannels([summary({ revision: 2 })]);
+    chat.emit(changed(HOST));
+    await settle();
+    await settle();
+    expect(chat.scope.host().memberId).toBe("ada");
     chat.dispose();
   });
 

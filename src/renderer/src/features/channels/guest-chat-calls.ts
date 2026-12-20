@@ -44,9 +44,10 @@ export function guestChatCalls(api: CodeBotDesktopApi, serverId: string): GuestC
       listChannels: () => api.agent.listChannels(serverId),
       readChannel: (input) => api.agent.readChannel(input, serverId),
       channelCommand: (command) =>
-        command.type === "send" || command.type === "read" || command.type === "resume"
+        command.type === "send" || command.type === "read" || command.type === "resume" || command.type === "stop"
           ? api.agent.channelCommand(command, serverId)
           : refused(),
+      deleteChannelMessage: (input) => api.agent.deleteChannelMessage(input, serverId),
       chooseAttachments: (input) => api.agent.chooseAttachments(input, serverId),
       openAttachment: (input) => api.agent.openAttachment(input, serverId),
       discardDraftAttachment: (id) => api.agent.discardDraftAttachment(id, serverId),

@@ -114,4 +114,10 @@ async fn the_settings_of_a_webrtc_computer_read_the_account_list_and_not_an_http
     let summary = manager.refresh_identity(host).await.unwrap();
     assert_eq!(summary["name"], "Studio");
     assert_eq!(lists.load(Ordering::SeqCst), 1);
+    // `login` takes the same path: before, it sent a request to `webrtc://<host>` and set the host to "offline".
+    let state = summary["state"].clone();
+    let summary = manager.login(host).await.unwrap();
+    assert_eq!(summary["name"], "Studio");
+    assert_eq!(summary["state"], state);
+    assert_eq!(lists.load(Ordering::SeqCst), 2);
 }

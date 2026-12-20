@@ -902,6 +902,8 @@ function AppSettings(props: AccountProps) {
     appSettingsRestoreTarget,
     sendTestNotification,
     openNotificationSettings,
+    notificationsBlocked,
+    refreshNotificationPermission,
     preferencesLoadFailed,
     reloadPreferences,
   } = useSettings();
@@ -969,6 +971,8 @@ function AppSettings(props: AccountProps) {
         }}
         onTestNotification={sendTestNotification}
         onOpenNotificationSettings={openNotificationSettings}
+        notificationsBlocked={notificationsBlocked()}
+        onRefreshNotificationPermission={refreshNotificationPermission}
         onSetServerNotificationLevel={setServerNotificationLevel}
         onSetServerMuted={setServerMuted}
         notificationFocusRequest={notificationFocusRequest()}

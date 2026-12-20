@@ -16,6 +16,10 @@ const AUTO_MAX_KBPS: u32 = 40_000;
 const SMALLEST_KBPS: u32 = 1_500;
 const LARGEST_KBPS: u32 = 150_000;
 const FRAMES_IN_FLIGHT: u32 = 5;
+/// The most frames that the round trip of a long path can hold (one second at 60 frames a second).
+const ROUND_TRIP_FRAMES: u32 = 60;
+/// The frames that can wait for their answer on a long path, more than the round trip holds.
+const ROUND_TRIP_SPARE: u32 = 3;
 const ROOM_PATIENCE: Duration = Duration::from_millis(120);
 const BACKLOG: usize = 3;
 const FIRST_FRAME_PATIENCE: Duration = Duration::from_secs(6);
@@ -26,6 +30,7 @@ pub struct VideoOptions {
     pub max_width: u32,
     pub fps: u32,
     pub bitrate_kbps: u32,
+    pub show_pointer: bool,
 }
 
 pub struct VideoFrame {
@@ -54,11 +59,12 @@ pub(super) struct StreamChoice {
     pub fps: u32,
     pub max_width: u32,
     pub bitrate_kbps: Option<u32>,
+    pub pointer: bool,
 }
 
 impl StreamChoice {
     pub fn jpeg() -> Self {
-        Self { video: false, fps: super::FRAME_RATE, max_width: super::MAX_FRAME_WIDTH, bitrate_kbps: None }
+        Self { video: false, fps: super::FRAME_RATE, max_width: super::MAX_FRAME_WIDTH, bitrate_kbps: None, pointer: false }
     }
 
     pub fn from_hello(value: &Value) -> Self {
@@ -75,6 +81,7 @@ impl StreamChoice {
             fps: number("fps").map_or(AUTO_FRAME_RATE, |fps| fps.clamp(15, 60)),
             max_width: number("width").map_or(AUTO_MAX_WIDTH, |width| width.clamp(SMALLEST_WIDTH, LARGEST_WIDTH)),
             bitrate_kbps: number("bitrate").map(|kbps| kbps.clamp(SMALLEST_KBPS, LARGEST_KBPS)),
+            pointer: false,
         }
     }
 }
@@ -167,6 +174,16 @@ pub(super) enum VideoEnd {
     Unavailable,
 }
 
+/// How many frames can wait for their answer. A path whose round trip holds fewer than [`FRAMES_IN_FLIGHT`] frames
+/// at this frame rate keeps that fixed number: more frames on the way make the delay longer when the network is
+/// full. A longer path gets the frames that its round trip holds and [`ROUND_TRIP_SPARE`] more. With the fixed
+/// number only, a path of 100 ms held more frames than the limit at 60 frames a second: the host dropped frames,
+/// asked for key frames and lowered the bitrate without a slow network.
+pub(super) fn flight_window(round_trip: Option<Duration>, fps: u32) -> u32 {
+    let held = round_trip.map_or(0, |time| (time.as_secs_f64() * f64::from(fps)).ceil() as u32);
+    if held < FRAMES_IN_FLIGHT { FRAMES_IN_FLIGHT } else { held.min(ROUND_TRIP_FRAMES) + ROUND_TRIP_SPARE }
+}
+
 pub(super) async fn video_loop(
     gateway: &Arc<RemoteScreenGateway>,
     port: &Arc<dyn ScreenPort>,
@@ -185,7 +202,7 @@ pub(super) async fn video_loop(
             return VideoEnd::Closed;
         };
         let (sink, mut frames) = mpsc::unbounded_channel();
-        let options = VideoOptions { max_width: choice.max_width, fps: choice.fps, bitrate_kbps: rate.current() };
+        let options = VideoOptions { max_width: choice.max_width, fps: choice.fps, bitrate_kbps: rate.current(), show_pointer: !choice.pointer };
         let Ok(stream) = port.video(display.clone(), options, sink).await else { return VideoEnd::Unavailable };
         out.tell_stream("h264", choice, Some(rate.current()));
         let control = Arc::clone(&stream.control);
@@ -220,7 +237,7 @@ pub(super) async fn video_loop(
                         control.request_key_frame();
                         continue;
                     }
-                    if !out.acks.room_within(out.sequence, FRAMES_IN_FLIGHT, ROOM_PATIENCE).await {
+                    if !out.acks.room_within(out.sequence, flight_window(out.acks.round_trip(), choice.fps), ROOM_PATIENCE).await {
                         dropped += 1;
                         need_key = true;
                         control.request_key_frame();
@@ -299,6 +316,8 @@ mod tests {
         keys: Arc<AtomicU32>,
         videos: Arc<AtomicU32>,
         locked: Arc<std::sync::atomic::AtomicBool>,
+        /// The display gives a new frame 30 times a second, as a real one does.
+        steady: bool,
     }
 
     impl ScreenPort for FakePort {
@@ -328,6 +347,18 @@ mod tests {
             let _ = sink.send(VideoFrame { width: 1280, height: 720, key: false, description: None, data: vec![1; 10] });
             let _ = sink.send(VideoFrame { width: 1280, height: 720, key: true, description: Some(Arc::new(vec![1, 100, 0, 31])), data: vec![2; 50] });
             let _ = sink.send(VideoFrame { width: 1280, height: 720, key: false, description: None, data: vec![3; 10] });
+            if self.steady {
+                let frames = sink.clone();
+                tokio::spawn(async move {
+                    let delta = || VideoFrame { width: 1280, height: 720, key: false, description: None, data: vec![4; 10] };
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(33)).await;
+                        if frames.send(delta()).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
             let control = Arc::new(FakeControl { keys: Arc::clone(&self.keys), sink: std::sync::Mutex::new(Some(sink.clone())) });
             Box::pin(async move { Ok(VideoStream { guard: Box::new(sink), control }) })
         }
@@ -367,7 +398,7 @@ mod tests {
     async fn a_viewer_gets_h264_with_the_path_and_falls_back_to_jpeg() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let keys = Arc::new(AtomicU32::new(0));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)), locked: Arc::default() }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::new(AtomicU32::new(0)), locked: Arc::default(), steady: false }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -421,7 +452,7 @@ mod tests {
     async fn a_locked_screen_is_told_to_the_viewer_and_the_stream_goes_on_after_the_unlock() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let locked = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::clone(&locked) }));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::default(), videos: Arc::default(), locked: Arc::clone(&locked), steady: false }));
         let member = MemberSummary {
             id: "m1".into(),
             username: "owner".into(),
@@ -449,6 +480,68 @@ mod tests {
         let stream: Value = serde_json::from_str(next().await.to_text().expect("text")).expect("json");
         assert_eq!(stream["type"].as_str(), Some("stream"));
         assert_eq!(&next().await.into_data()[..4], b"OBH1");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_long_path_gets_each_frame_without_a_key_frame_request() {
+        let gateway = RemoteScreenGateway::new("darwin", None);
+        let keys = Arc::new(AtomicU32::new(0));
+        gateway.set_port(Arc::new(FakePort { keys: Arc::clone(&keys), videos: Arc::default(), locked: Arc::default(), steady: true }));
+        let member = MemberSummary {
+            id: "m1".into(),
+            username: "owner".into(),
+            email: None,
+            name: None,
+            avatar_url: None,
+            chat_color: None,
+            role: TeamRole::Owner,
+            created_at: "2026-01-02T03:04:05.000Z".into(),
+            disabled: false,
+        };
+        let session = gateway.create_session(&member, "team-1", Some("server".into()), "http://host").await.expect("a session");
+        let id = session["id"].as_str().expect("an id").to_string();
+        let server = listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
+        let mut request = format!("ws://127.0.0.1:{}/v1/remote-screen/sessions/{id}/stream", server.port()).into_client_request().expect("a request");
+        request.headers_mut().insert("X-CodeBot-WebRTC-Session", "team-1".parse().expect("a header"));
+        let (socket, _) = tokio_tungstenite::connect_async(request).await.expect("the stream socket");
+        let (mut write, mut read) = socket.split();
+        write.send(Message::text(json!({ "type": "hello", "video": ["h264"], "fps": 30, "width": 1920 }).to_string())).await.expect("hello");
+        // The answer to each frame comes 200 ms later, as on a path with that round trip: 6 frames are on the way
+        // at 30 frames a second, which is more than FRAMES_IN_FLIGHT.
+        let (late, mut answers) = mpsc::unbounded_channel::<(tokio::time::Instant, u32)>();
+        tokio::spawn(async move {
+            while let Some((at, sequence)) = answers.recv().await {
+                tokio::time::sleep_until(at).await;
+                if write.send(Message::text(json!({ "type": "ack", "sequence": sequence }).to_string())).await.is_err() {
+                    break;
+                }
+            }
+        });
+        // The host uses the round trip some seconds after the first answer. Then it asks for no more key frames.
+        let started = tokio::time::Instant::now();
+        let mut last = 0u32;
+        let mut settled = None;
+        let mut frames = 0u32;
+        while frames < 90 {
+            let message = tokio::time::timeout(Duration::from_secs(5), read.next()).await.expect("a frame in time").expect("open").expect("a message");
+            let Message::Binary(bytes) = message else { continue };
+            assert_eq!(&bytes[..4], b"OBH1");
+            let sequence = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+            assert_eq!(sequence, last + 1, "the frames have numbers without a gap");
+            last = sequence;
+            let _ = late.send((tokio::time::Instant::now() + Duration::from_millis(200), sequence));
+            if settled.is_none() && started.elapsed() >= Duration::from_secs(4) {
+                settled = Some(keys.load(Ordering::SeqCst));
+            }
+            if settled.is_some() {
+                frames += 1;
+            }
+        }
+        assert_eq!(Some(keys.load(Ordering::SeqCst)), settled, "the host asked for no key frame on the long path");
+        assert_eq!(flight_window(None, 60), FRAMES_IN_FLIGHT);
+        assert_eq!(flight_window(Some(Duration::from_millis(60)), 60), FRAMES_IN_FLIGHT, "a short path keeps the fixed number");
+        assert_eq!(flight_window(Some(Duration::from_millis(100)), 60), 6 + ROUND_TRIP_SPARE);
+        assert_eq!(flight_window(Some(Duration::from_secs(30)), 60), ROUND_TRIP_FRAMES + ROUND_TRIP_SPARE);
     }
 
     #[test]

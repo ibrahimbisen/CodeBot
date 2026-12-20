@@ -15,6 +15,7 @@ import { guestChatServerId } from "./features/channels/guest-chat-state";
 import { useGuestChats } from "./features/channels/guest-chats-context";
 import { useConversation } from "./features/conversation/conversation-context";
 import { useDirectMessages } from "./features/conversation/direct-messages-context";
+import { useServerSwitch } from "./features/servers/server-switch";
 import { useServers } from "./features/servers/servers-context";
 import { usePresence } from "./features/team/team-context";
 import { useWindowPage } from "./features/window/window-page-context";
@@ -108,6 +109,22 @@ const Navigation = createSimpleContext({
       setSettingsRequest(null);
       await openDirectConversation(memberId);
     }
+
+    const { pendingDirectSelection, setPendingDirectSelection } = useServerSwitch();
+    createEffect(
+      () => {
+        const pending = pendingDirectSelection();
+        if (!pending || pending.serverId !== activeServerId()) return null;
+        return currentTeamMember() && directPeople().some((member) => member.id === pending.memberId)
+          ? pending.memberId
+          : null;
+      },
+      (memberId) => {
+        if (!memberId) return;
+        setPendingDirectSelection(null);
+        void selectDirectMember(memberId);
+      },
+    );
 
     let globalSearchOpener: HTMLElement | null = null;
 

@@ -72,6 +72,20 @@ export function forgetGuestHostName(serverId: string): void {
   window.localStorage.removeItem(HOST_NAME_KEY + serverId);
 }
 
+const UNKNOWN_HOST_PREFIX = "host:";
+
+export function unknownGuestHostId(serverId: string): string {
+  return UNKNOWN_HOST_PREFIX + serverId;
+}
+
+export function guestHeaderNames(
+  others: readonly { memberId: string; name: string }[],
+  hostMemberId: string,
+): string[] {
+  if (hostMemberId.startsWith(UNKNOWN_HOST_PREFIX)) return [];
+  return others.filter((person) => person.memberId !== hostMemberId).map((person) => person.name);
+}
+
 const GUEST_CHAT_ID_PREFIX = "guest:";
 
 export function guestChatId(serverId: string): string {

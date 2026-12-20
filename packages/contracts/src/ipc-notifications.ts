@@ -1,6 +1,9 @@
+export type NotificationSystemPermission = "granted" | "denied" | "not-determined";
+
 export interface NotificationPreference {
   desktopNotifications: boolean;
   messagePreview: boolean;
+  systemPermission?: NotificationSystemPermission;
 }
 
 export interface NotificationOpenedEvent {
@@ -8,6 +11,7 @@ export interface NotificationOpenedEvent {
   agentId: string;
   threadId: string | null;
   channelId?: string;
+  directMemberId?: string;
 }
 
 export interface WorkflowNotificationOpenedEvent {

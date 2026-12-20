@@ -1102,7 +1102,7 @@
    },
    "outcome": {
     "error": {
-     "message": "This server cannot change its custom agents. Update CodeBot on it.",
+     "message": "Custom agents do not work on a joined server yet. Change them on the computer that runs the server.",
      "reference": null
     }
    }
@@ -1119,7 +1119,7 @@
    },
    "outcome": {
     "error": {
-     "message": "This server cannot change its custom agents. Update CodeBot on it.",
+     "message": "Custom agents do not work on a joined server yet. Change them on the computer that runs the server.",
      "reference": null
     }
    }
@@ -1149,7 +1149,7 @@
    },
    "outcome": {
     "error": {
-     "message": "This server cannot change its custom agents. Update CodeBot on it.",
+     "message": "Custom agents do not work on a joined server yet. Change them on the computer that runs the server.",
      "reference": null
     }
    }
