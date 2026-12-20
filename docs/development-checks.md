@@ -244,7 +244,8 @@ starts hidden test copies only: a local account service, a local Signal (`CODEBO
 folder of the servers repository), a hidden host app with an empty profile (the Mac Mini), a hidden client app (the
 MacBook) and a browser page with Team API peers, one for each person and role. It uses the real WebRTC path. It does not
 touch the installed app, a real account or the home server. At most 2 hidden copies of the app may run on this Mac over
-all agents: the test waits for its turn (`waitForTurn`).
+all agents: the test waits for its turn (`waitForTurn`, at most `SC_TURN_MINUTES`, default 60), and each app waits for
+a free place before it starts. When another test starts at the same moment, the app of this test stops and tries again.
 
 Commands (the app binary is `CODEBOT_E2E_SHELL_BIN`, else the debug build of the shell in `CARGO_TARGET_DIR`):
 

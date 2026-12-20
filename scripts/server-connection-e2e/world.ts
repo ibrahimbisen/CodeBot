@@ -32,10 +32,10 @@ export function hiddenCopies(): number {
 }
 
 /** At most 2 hidden copies of the app over all agents: wait until there are none, then start ours. */
-export async function waitForTurn(
-  needed: number,
-  limitMs = Number(process.env.SC_TURN_MINUTES ?? "60") * 60_000,
-): Promise<void> {
+/** How long the test waits for other hidden copies to stop: `SC_TURN_MINUTES`, default 60. */
+const turnLimitMs = () => Number(process.env.SC_TURN_MINUTES ?? "60") * 60_000;
+
+export async function waitForTurn(needed: number, limitMs = turnLimitMs()): Promise<void> {
   const end = Date.now() + limitMs;
   let told = 0;
   while (hiddenCopies() + needed > 2) {
@@ -155,7 +155,29 @@ export class World {
     await stopSignal(this.signal);
   }
 
+  /**
+   * Starts one app and keeps the limit of 2 hidden copies over all agents. It waits for a free place first. When
+   * another test started at the same moment and more than 2 copies run, this app stops, waits and tries again.
+   */
   private async app(name: string, shell: string, environment: Record<string, string>): Promise<AppHandle> {
+    const end = Date.now() + turnLimitMs();
+    for (;;) {
+      let told = 0;
+      while (hiddenCopies() >= 2) {
+        if (Date.now() > end) throw new Error("Other hidden copies of the app run and did not stop.");
+        if (Date.now() >= told) say(`waiting to start ${name}: ${hiddenCopies()} hidden copies of the app run`);
+        told = Date.now() + 60_000;
+        await sleep(3_000);
+      }
+      const handle = await this.startApp(name, shell, environment);
+      if (hiddenCopies() <= 2) return handle;
+      say(`more than 2 hidden copies of the app run: ${name} stops and waits`);
+      await handle.quit();
+      await sleep(10_000 + Math.random() * 20_000);
+    }
+  }
+
+  private async startApp(name: string, shell: string, environment: Record<string, string>): Promise<AppHandle> {
     const dir = join(this.runDir, name);
     const app = await startOwner(dir, this.origin, shell, environment);
     const handle: AppHandle = {
