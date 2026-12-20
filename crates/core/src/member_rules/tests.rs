@@ -265,6 +265,23 @@ async fn the_routines_and_servers_of_a_removed_person_stop_once_and_stay() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_host_of_the_app_stops_a_person_who_left_the_account_list() {
+    let world = World::new().await;
+    let own = world.agent("Ada").await;
+    world.claim(&own);
+    world.routine(&own).await;
+    app_host(&world.context).service.apply_account_directory(&[]).await.unwrap();
+    for _ in 0..200 {
+        if world.active(&own).await == [false] {
+            world.stop().await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the routine did not stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_person_who_is_switched_off_also_stops() {
     let world = World::new().await;
     let own = world.agent("Ada").await;

@@ -42,6 +42,7 @@ pub struct HostAppOptions {
     /// ticket request names it. Without it the account picks the home.
     pub signal_home: Option<crate::webrtc::SignalHomeChoice>,
     pub guest_gateway: Option<crate::guest_chats::GatewayFactory>,
+    pub members: Option<Arc<dyn crate::ports::MemberStores>>,
 }
 
 /// `() => remoteNetworkRoute.get().route === "private"`.
@@ -142,7 +143,7 @@ impl HostApp {
             webrtc: gateway.clone().map(|gateway| gateway as Arc<dyn crate::ports::WebRtcGateway>),
             browser,
             locked: Some(locked),
-            members: Arc::new(NoMemberStores),
+            members: options.members.clone().unwrap_or_else(|| Arc::new(NoMemberStores)),
         };
         let service = HostService::new(HostConfig {
             store,
