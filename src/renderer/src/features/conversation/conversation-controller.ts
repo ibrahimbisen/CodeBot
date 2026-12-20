@@ -257,6 +257,7 @@ export function createStableConversationState(
       editingDraftBackup,
       threadQueueEdit,
       unsentTexts: pendingSends.unsentTexts,
+      unsentChannelTexts: pendingSends.unsentChannelTexts,
     });
   const [composerErrors, setComposerErrors] = createSignal<Record<string, string>>({});
   const [composerErrorReferences, setComposerErrorReferences] = createSignal<Record<string, UserErrorDetails>>({});

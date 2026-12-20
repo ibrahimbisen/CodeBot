@@ -9,6 +9,7 @@ import { type Conversation, createConversationController } from "../src/features
 import { ConversationView } from "../src/features/conversation/ConversationView";
 import { ConversationControllerProvider } from "../src/features/conversation/conversation-controller-context";
 import { SetupProvider } from "../src/features/onboarding/onboarding-context";
+import { ServerSettingsProvider } from "../src/features/servers/server-settings";
 import { ServersProvider } from "../src/features/servers/servers-context";
 import { SettingsProvider } from "../src/features/settings/settings-context";
 import { UsageProvider } from "../src/features/usage/usage-context";
@@ -71,9 +72,11 @@ export function StoryAppProviders(props: ParentProps) {
         <SetupProvider>
           <SettingsProvider>
             <ServersProvider>
-              <AdvancedFeaturesProvider>
-                <UsageProvider>{props.children}</UsageProvider>
-              </AdvancedFeaturesProvider>
+              <ServerSettingsProvider>
+                <AdvancedFeaturesProvider>
+                  <UsageProvider>{props.children}</UsageProvider>
+                </AdvancedFeaturesProvider>
+              </ServerSettingsProvider>
             </ServersProvider>
           </SettingsProvider>
         </SetupProvider>
@@ -135,14 +138,21 @@ export const CONVERSATION_STORY_ARGS: Parameters<typeof Conversation>[0] = {
   onStop: fn(),
 };
 
+export function storyConversationApi(api: typeof window.codebot): typeof window.codebot {
+  const withoutPanels = { ...api };
+  for (const panel of ["terminal", "devServers", "projectScripts"]) Reflect.deleteProperty(withoutPanels, panel);
+  return withoutPanels;
+}
+
 export function StoryConversation(props: Partial<Parameters<typeof ConversationView>[0]>) {
   const previousApi = window.codebot;
   const mock = createMockCodeBot();
   const controller = createConversationController({ onTypingChange: CONVERSATION_STORY_ARGS.onTypingChange });
-  window.codebot = mock.api;
+  const api = storyConversationApi(mock.api);
+  window.codebot = api;
   onCleanup(() => {
     mock.dispose();
-    window.codebot = previousApi;
+    if (window.codebot === api) window.codebot = previousApi;
   });
   return (
     <div class="conversation-story-frame">

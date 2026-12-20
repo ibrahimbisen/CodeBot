@@ -91,6 +91,7 @@ export interface ChannelStoryProps {
   activeTurnId?: string | null;
   unreadCount?: number;
   firstUnreadMessageId?: string | null;
+  loaded?: boolean;
 }
 
 export function StoryChannelConversation(props: ChannelStoryProps) {
@@ -152,6 +153,7 @@ export function StoryChannelConversation(props: ChannelStoryProps) {
       activeTurnId={props.activeTurnId ?? null}
       unreadCount={props.unreadCount ?? 0}
       firstUnreadMessageId={props.firstUnreadMessageId ?? null}
+      loaded={props.loaded ?? true}
     />
   );
 }

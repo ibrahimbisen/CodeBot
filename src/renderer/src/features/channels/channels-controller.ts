@@ -102,6 +102,8 @@ const TYPING_RESEND_MS = 3_000;
 const TYPING_IDLE_MS = 3_000;
 const CHANGE_READ_GAP_MS = 250;
 
+const RECHECK_PAGE_LIMIT = 50;
+
 export function createChannelsController(env: ChannelsEnvironment) {
   const [state, setState] = createStore<ChannelsState>({
     channels: [],
@@ -225,6 +227,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
       const wasGroupChat = alreadyRemoved || (Boolean(previous?.people?.length) && groupChat() !== undefined);
       const previousName = alreadyRemoved ? (state.removed?.name ?? "") : (previous?.name ?? "");
       let closed: number[] = [];
+      let recheckBefore = 0;
       const readNow = selected !== null && selected === visitRead && env.canMarkRead();
       const listed = readNow
         ? channels.map((channel) =>
@@ -245,6 +248,8 @@ export function createChannelsController(env: ChannelsEnvironment) {
         if (page && state.page?.channel.id === page.channel.id) {
           const merged = mergeChannelPage(state.page.messages, page.messages);
           const kept = merged.messages.slice(0, merged.messages.length - page.messages.length);
+          if (kept.length && page.channel.revision !== state.page.channel.revision)
+            recheckBefore = page.messages[0]?.sequence ?? 0;
           const held = snapshot(state.page.tasks);
           const tasks = mergeChannelTasks(page.tasks, held, kept);
           closed = closedChannelTaskSequences(page.tasks, held, kept);
@@ -261,6 +266,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
         if (!failedCommand && withPage) state.error = null;
       });
       if (selected && closed.length) void loadClosedTasks(selected, closed, account);
+      if (selected && recheckBefore) void dropRemovedOlder(selected, recheckBefore, account);
       if (selected && !selectedExists) env.writeSelection(null);
       if (selected && page && env.canMarkRead()) visitRead = selected;
       if (selected && page && env.canMarkRead() && page.throughSequence > (readThrough.get(selected) ?? 0)) {
@@ -414,6 +420,33 @@ export function createChannelsController(env: ChannelsEnvironment) {
         reconcile(mergeChannelTasks(snapshot(page.tasks), fetched.tasks, snapshot(page.messages)), "id")(page.tasks);
       });
     }
+  }
+  async function dropRemovedOlder(channelId: string, before: number, account: string) {
+    const oldest = state.page?.messages[0]?.sequence ?? before;
+    const present = new Set<string>();
+    let cursor: number | null = before;
+    let covered = before;
+    try {
+      for (let pages = 0; cursor !== null && cursor > oldest && pages < RECHECK_PAGE_LIMIT; pages += 1) {
+        const older = await env.port().agent.readChannel({ channelId, beforeSequence: cursor });
+        for (const message of older.messages) present.add(message.id);
+        const next: number | null = older.olderCursor ?? null;
+        covered = next === null ? 0 : (older.messages[0]?.sequence ?? cursor);
+        if (next !== null && next >= cursor) break;
+        cursor = next;
+      }
+    } catch {
+      return;
+    }
+    if (disposed || account !== env.scopeKey() || state.selectedId !== channelId) return;
+    setState((state) => {
+      const page = state.page;
+      if (!page || page.channel.id !== channelId) return;
+      const messages = snapshot(page.messages).filter(
+        (message) => message.sequence >= before || message.sequence < covered || present.has(message.id),
+      );
+      if (messages.length !== page.messages.length) reconcile(messages, "id")(page.messages);
+    });
   }
   async function loadOlder() {
     const channelId = state.selectedId;

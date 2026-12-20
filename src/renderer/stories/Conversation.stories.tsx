@@ -26,6 +26,7 @@ import {
   CONVERSATION_STORY_ATTACHMENT,
   CONVERSATION_STORY_MESSAGES,
   StoryAppProviders,
+  storyConversationApi,
 } from "./conversation-story-support";
 import {
   requireFixture,
@@ -1200,7 +1201,7 @@ function MockedConversation(props: {
       setFirstUnreadMessageId(messageId);
     },
   );
-  window.codebot = mock.api;
+  window.codebot = storyConversationApi(mock.api);
   if (props.takeoverStateGallery) {
     onSettled(() => {
       const mount = storyFrameElement?.querySelector<HTMLElement>(".conversation-scroll") ?? null;
