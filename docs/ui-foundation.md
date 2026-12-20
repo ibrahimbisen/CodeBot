@@ -38,3 +38,15 @@ Isolated components are checked in Storybook under `Foundations`. Full flows, di
 ## Dependency boundaries
 
 `@kobalte/core@2.0.0-alpha.0` is pinned exactly and reachable only through `@codebot/ui`. The curated adapters in `packages/ui/src/complex.tsx` keep their public names regardless of the upstream structure and compensate for the alpha's lost focus after dialogs, menus and popovers close. A local Solid 2 RC compatibility fix is maintained by Bun in `patches/`; once Kobalte moves to a stable API, remove the patch first and confirm the wrappers behave without changing feature imports. Lucide icons also go through the shared `packages/ui/src/icons.ts` export; the logo, avatars and product artwork remain CodeBot's own assets.
+
+## Windows title bar
+
+On Windows the Tauri shell makes the main, chat and detached browser windows without the system title bar (`title_bar::frame_builder`: no decorations, with the window shadow) and adds `&caption=windows` to the page address. `crates/tauri-shell/web/src/window-controls.ts` then puts one 32 px bar above the app: the app name on the left, and Minimize, Maximize or Restore, and Close (46 x 32 px each) on the right. The bar has the frame colour, so it joins the top row of the app. It is a row of its own because each page has a different top right corner; a row of its own is the only layout where no page can lie under the buttons. macOS, the web client and the Electron shell never get the address part, so they do not change.
+
+- Icons: Segoe Fluent Icons, then Segoe MDL2 Assets (Windows 10), through the local font face `CodeBot Caption Icons`. When neither font loads, the bar keeps its SVG icons.
+- State: the shell sends `codebot://window-frame` (`maximized`, `fullscreen`, `focused`) on each resize and focus change. The page sets `data-codebot-caption-maximized`, `-fullscreen` (the bar hides) and `-inactive` (dimmer buttons) on the root element.
+- Sizes follow `--window-zoom`, so the bar keeps 32 px when the interface size changes.
+- Snap layouts: Windows shows them only when the window under the pointer answers the hit test with `HTMAXBUTTON`, and the WebView2 child window covers the page. `caption_overlay.rs` puts a small native child window over the Maximize button (the page sends the place of the button in physical pixels with `shell_window_maximize_place`). That window sends its pointer state back as `codebot://window-maximize-pointer` and does the click itself.
+- Drag, double click and right click on the bar: WebView2 does them through `-webkit-app-region: drag` (wry turns on its non-client region support). `window-drag.ts` and the `contextmenu` listener of the bar (`shell_window_menu`, the system menu) are the second path. Alt+Space, resize at the edges and the maximized size come from tao and Tauri, which keep the caption styles on a window without decorations.
+- The migration, start recovery and Computer Use help windows keep the system title bar: they are small system-style windows that load other pages.
+- Not yet checked on a Windows PC. `windows-title-bar/` in the notes folder of the job has the headless pictures.

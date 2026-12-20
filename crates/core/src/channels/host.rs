@@ -85,6 +85,7 @@ pub fn app_host(context: &Context) -> Arc<HostApp> {
                 }
             }),
             guest_gateway: None,
+            members: Some(super::host_admin::member_stores(context)),
         };
         let app = HostApp::with_options(&context.user_data, context.services.clone(), Some(on_status), options);
         app.bind();
