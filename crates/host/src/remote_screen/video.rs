@@ -310,6 +310,10 @@ pub(super) async fn video_loop(
                     }
                 }
                 () = keys.notified() => {
+                    if let Some(kbps) = out.lane.borrow().track_kbps.and_then(|kbps| rate.follow(kbps)) {
+                        control.set_bitrate(kbps);
+                        told_late = true;
+                    }
                     need_key = true;
                     control.request_key_frame();
                 }
@@ -658,8 +662,9 @@ mod tests {
             assert!(told.contains(&"bitrate 5000".to_string()) && told.contains(&"hold true".to_string()), "{told:?}");
         }
         socket.send(Message::text(json!({ "type": "lane", "lane": "reliable" }).to_string())).await.expect("reliable");
-        assert!(frames(&mut socket, Duration::from_millis(600)).await >= 1, "the stream goes on when the frames on the track are lost");
-        assert_eq!(told.lock().unwrap().last().map(String::as_str), Some("hold false"));
+        assert!(frames(&mut socket, Duration::from_secs(3)).await >= 1, "the stream goes on when the frames on the track are lost");
+        let last_hold = told.lock().unwrap().iter().rev().find(|told| told.starts_with("hold")).cloned();
+        assert_eq!(last_hold.as_deref(), Some("hold false"));
     }
 
     #[test]

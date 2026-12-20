@@ -178,6 +178,8 @@ export class VideoTrackLink {
     } else if (message.type === "full") {
       this.full = message.full;
       this.tellStreams();
+    } else if (message.type === "restart") {
+      for (const streamId of this.streams.keys()) this.tellGateway(streamId, { type: "keyframe" });
     } else if (message.type === "ready") this.setReady(message.ready);
     else if (message.type === "track") this.carrier?.(message.track ?? this.generator);
     else if (message.type === "failed") this.fail();

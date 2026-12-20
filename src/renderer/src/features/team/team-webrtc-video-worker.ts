@@ -19,6 +19,7 @@ export type VideoWorkerMessage =
   | { type: "ready"; ready: boolean }
   | { type: "rate"; kbps: number }
   | { type: "full"; full: boolean }
+  | { type: "restart" }
   | { type: "deliver"; data: ArrayBuffer }
   | { type: "feedback"; data: ArrayBuffer }
   | { type: "stats"; sender: object; receiver: object };
@@ -32,6 +33,7 @@ interface TransformEvent {
     readable: ReadableStream<EncodedFrame>;
     writable: WritableStream<EncodedFrame>;
     options: { role: "host" | "client" };
+    generateKeyFrame?: () => Promise<unknown>;
   };
 }
 
@@ -53,6 +55,7 @@ const tell = (message: VideoWorkerMessage, transfer: Transferable[] = []) =>
 const now = () => performance.now();
 let carrier: WritableStreamDefaultWriter<VideoFrame> | null = null;
 let carrierTime = 0;
+let renewCarrier: (() => void) | null = null;
 
 function poke(): void {
   if (!carrier) return;
@@ -72,6 +75,10 @@ const sender = new RemoteVideoTrackSender({
   rate: (kbps) => tell({ type: "rate", kbps }),
   ready: (ready) => tell({ type: "ready", ready }),
   full: (full) => tell({ type: "full", full }),
+  restart: () => {
+    renewCarrier?.();
+    tell({ type: "restart" });
+  },
 });
 
 const receiver = new RemoteVideoTrackReceiver({
@@ -125,6 +132,7 @@ function unload(frame: EncodedFrame, output: TransformStreamDefaultController<En
 
 globalThis.onrtctransform = ({ transformer }) => {
   const host = transformer.options.role === "host";
+  if (host) renewCarrier = () => void transformer.generateKeyFrame?.().catch(() => undefined);
   setInterval(() => (host ? sender.tick() : receiver.tick()), REMOTE_VIDEO_TRACK_TICK_MS);
   transformer.readable
     .pipeThrough(new TransformStream<EncodedFrame, EncodedFrame>({ transform: host ? carry : unload }))

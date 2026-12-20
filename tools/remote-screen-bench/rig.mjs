@@ -613,6 +613,10 @@ async function main() {
     const clicks = entry.clicks.filter((click) => click.second >= 3);
     const paints = frames.map((frame) => frame.painted).sort((a, b) => a - b);
     const gaps = paints.slice(1).map((at, index) => at - paints[index]);
+    const stops = paints
+      .slice(1)
+      .map((_at, index) => ({ second: Math.round((paints[index] - started) / 10) / 100, ms: Math.round(gaps[index]) }))
+      .filter((stop) => stop.ms > 100);
     const lane = {
       viewer: await entry.viewer.evaluate(() => (window.__lane ? window.__lane() : null)).catch(() => null),
       host: entry.bridge
@@ -660,6 +664,7 @@ async function main() {
         over100: gaps.filter((gap) => gap > 100).length,
         over250: gaps.filter((gap) => gap > 250).length,
       },
+      stops,
       lane,
       transports,
       displayToCanvasMs: summary(total),

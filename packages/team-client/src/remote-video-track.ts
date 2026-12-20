@@ -49,6 +49,18 @@ const FULL_MS = 70;
 const FULL_CLEAR_MS = 25;
 const REPEAT_SLACK_MS = 12;
 const MOST_REPEATS = 5;
+const COLLAPSE_DRAIN_MS = 150;
+const COLLAPSE_SHARE = 0.3;
+const COLLAPSE_WINDOW_MS = 100;
+const COLLAPSE_LATE_MS = 45;
+const COLLAPSE_FLOOR = 0.05;
+const COLLAPSE_CAUTION = 0.5;
+const STALL_MS = 30;
+const GROW_USED = 0.6;
+const COLLAPSE_EVERY_MS = 400;
+const COLLAPSE_AFTER_MS = 1_000;
+const CLIMB_AFTER_MS = 500;
+const CLIMB = 1.2;
 const TAIL_POKES_MS = [4, 12, 35, 100];
 
 export interface RemoteVideoFrameInfo {
@@ -160,6 +172,7 @@ export interface RemoteVideoTrackSenderPorts {
   rate(kbps: number): void;
   ready(ready: boolean): void;
   full(full: boolean): void;
+  restart(): void;
 }
 
 export class RemoteVideoTrackSender {
@@ -170,6 +183,8 @@ export class RemoteVideoTrackSender {
     cuts: 0,
     silences: 0,
     repeats: 0,
+    restarts: 0,
+    dropped: 0,
     kbps: START_KBPS,
     roundTripMs: 0,
     queueMs: 0,
@@ -204,6 +219,12 @@ export class RemoteVideoTrackSender {
   private probedAt = Number.NEGATIVE_INFINITY;
   private tail = TAIL_POKES_MS.length;
   private lastSentAt = 0;
+  private arrived: { at: number; bytes: number }[] = [];
+  private offered: { at: number; bytes: number }[] = [];
+  private restartedAt = Number.NEGATIVE_INFINITY;
+  private keyed: Set<string> | null = null;
+  private beganAt = 0;
+  private climbing = false;
 
   constructor(ports: RemoteVideoTrackSenderPorts) {
     this.ports = ports;
@@ -214,6 +235,10 @@ export class RemoteVideoTrackSender {
   }
 
   push(data: ArrayBuffer, after: number): void {
+    if (this.outdated(data)) {
+      this.stats.dropped += 1;
+      return;
+    }
     this.message += 1;
     this.waiting.push({ message: this.message, after, data: new Uint8Array(data), offset: 0 });
     this.waitingBytes += data.byteLength;
@@ -268,6 +293,7 @@ export class RemoteVideoTrackSender {
       this.newestHeard = Math.max(this.newestHeard, sequence);
       if (!sent) continue;
       const roundTrip = Math.max(0.1, now - sent.at - view.getFloat32(at + 4));
+      this.arrived.push({ at: now - view.getFloat32(at + 4), bytes: sent.bytes });
       if (sent.repeats === 0) {
         this.samples.push({ at: now, roundTrip });
         this.noteRoundTrip(now, roundTrip);
@@ -276,7 +302,7 @@ export class RemoteVideoTrackSender {
     }
     for (const [sequence, sent] of this.sent) if (sequence <= delivered) this.settle(sequence, sent);
     this.received.push({ at: view.getFloat64(16), bytes: view.getUint32(12) });
-    this.control(now);
+    if (!this.checkCollapse(now)) this.control(now);
     if (this.wantsMore()) this.ports.poke();
   }
 
@@ -296,7 +322,7 @@ export class RemoteVideoTrackSender {
       if (now - sent.at < LOST_MS) break;
       this.settle(sequence, sent);
     }
-    this.cutOverdue(now);
+    if (!this.checkCollapse(now)) this.cutOverdue(now);
     this.repeatLate(now);
     const tail = TAIL_POKES_MS[this.tail];
     if (this.wantsMore()) this.ports.poke();
@@ -304,6 +330,74 @@ export class RemoteVideoTrackSender {
       this.tail += 1;
       this.ports.poke();
     }
+  }
+
+  private outdated(data: ArrayBuffer): boolean {
+    if (!this.keyed) return false;
+    const info = remoteVideoFrameInfo(data);
+    if (!info || this.keyed.has(info.streamId)) return false;
+    if (!info.key) return true;
+    this.keyed.add(info.streamId);
+    return false;
+  }
+
+  private carried(now: number): number {
+    this.arrived = this.arrived.filter((entry) => now - entry.at <= COLLAPSE_WINDOW_MS);
+    return (this.arrived.reduce((sum, entry) => sum + entry.bytes, 0) * 8) / COLLAPSE_WINDOW_MS;
+  }
+
+  private sentRate(now: number, least: number): number {
+    const end = now - least / 2;
+    this.offered = this.offered.filter((entry) => end - entry.at <= COLLAPSE_WINDOW_MS);
+    return (this.offered.reduce((sum, entry) => sum + (entry.at <= end ? entry.bytes : 0), 0) * 8) / COLLAPSE_WINDOW_MS;
+  }
+
+  private checkCollapse(now: number): boolean {
+    const least = this.leastRoundTrip();
+    const [oldest] = this.sent.values();
+    if (!oldest || !Number.isFinite(least) || this.inFlight < SLOW_START_BYTES) return false;
+    if (this.slow || now - this.beganAt < COLLAPSE_AFTER_MS) return false;
+    if (now - oldest.at < least + COLLAPSE_LATE_MS) return false;
+    const carried = this.carried(now);
+    if (carried > this.sentRate(now, least) * COLLAPSE_SHARE || (this.inFlight * 8) / carried < COLLAPSE_DRAIN_MS)
+      return false;
+    const proven = (oldest.bytes * 8) / (now - oldest.at - least / 2);
+    return this.restart(now, Math.max(Math.min(carried, proven * COLLAPSE_CAUTION), this.kbps * COLLAPSE_FLOOR));
+  }
+
+  private restart(now: number, carried: number): boolean {
+    if (now - this.restartedAt < COLLAPSE_EVERY_MS + 2 * this.leastRoundTrip()) return false;
+    this.stats.restarts += 1;
+    this.restartedAt = now;
+    this.ceiling = { kbps: 0, at: 0 };
+    this.climbing = true;
+    this.kbps = Math.max(SMALLEST_KBPS, Math.min(this.kbps, carried * CUT_TO));
+    this.steadyKbps = this.kbps;
+    this.congestedAt = now;
+    this.cutAt = now + COLLAPSE_EVERY_MS / 2;
+    this.slow = false;
+    this.clear();
+    this.keyed = new Set();
+    this.tellRate(true);
+    this.ports.full(false);
+    this.ports.restart();
+    return true;
+  }
+
+  private clear(): void {
+    this.epoch += 1;
+    this.sequence = 0;
+    this.waiting = [];
+    this.waitingBytes = 0;
+    this.isFull = false;
+    this.sent.clear();
+    this.repeats = [];
+    this.newestHeard = 0;
+    this.inFlight = 0;
+    this.samples = [];
+    this.received = [];
+    this.arrived = [];
+    this.offered = [];
   }
 
   private tellFull(): void {
@@ -322,6 +416,8 @@ export class RemoteVideoTrackSender {
 
   private begin(now: number): void {
     this.isReady = true;
+    this.beganAt = now;
+    this.climbing = false;
     this.askedAt = now;
     this.sent.clear();
     this.inFlight = 0;
@@ -336,18 +432,9 @@ export class RemoteVideoTrackSender {
   private silence(): void {
     this.stats.silences += 1;
     this.isReady = false;
-    this.epoch += 1;
-    this.sequence = 0;
-    this.waiting = [];
-    this.waitingBytes = 0;
-    this.isFull = false;
-    this.sent.clear();
-    this.repeats = [];
-    this.newestHeard = 0;
-    this.inFlight = 0;
-    this.samples = [];
+    this.clear();
     this.buckets = [];
-    this.received = [];
+    this.keyed = null;
     this.slow = true;
     this.slowStart = SLOW_START_BYTES;
     this.ports.ready(false);
@@ -373,6 +460,7 @@ export class RemoteVideoTrackSender {
       repeats: 0,
     });
     this.inFlight += bytes.byteLength;
+    this.offered.push({ at: now, bytes: bytes.byteLength });
     this.stats.chunks += 1;
     return bytes;
   }
@@ -418,7 +506,15 @@ export class RemoteVideoTrackSender {
     return (this.kbps / 8) * (roundTrip + WINDOW_SLACK_MS) + 2 * SMALLEST_CHUNK_BYTES;
   }
 
+  private stalled(now: number): boolean {
+    const least = this.leastRoundTrip();
+    const [oldest] = this.sent.values();
+    if (this.slow || !oldest || !Number.isFinite(least) || this.inFlight < SLOW_START_BYTES) return false;
+    return now - oldest.at > least + STALL_MS && now - this.heardAt > STALL_MS;
+  }
+
   private room(): number {
+    if (this.stalled(this.ports.now())) return 0;
     const full = this.fullWindow();
     return (this.slow ? Math.min(full, this.slowStart) : full) - this.inFlight;
   }
@@ -456,6 +552,7 @@ export class RemoteVideoTrackSender {
     if (this.slow && (queue > SLOW_START_QUEUE_MS || this.slowStart >= this.fullWindow())) this.slow = false;
     if (queue > QUEUE_MS) {
       this.congestedAt = now;
+      this.climbing = false;
       this.cut(now, queue, measured);
     } else if (queue < QUEUE_CLEAR_MS) {
       this.idleCuts = 0;
@@ -500,10 +597,15 @@ export class RemoteVideoTrackSender {
   }
 
   private grow(now: number, measured: number): void {
-    if (now - this.grownAt < GROW_EVERY_MS || now - this.congestedAt < GROW_AFTER_MS) return;
+    const calm = this.climbing ? CLIMB_AFTER_MS : GROW_AFTER_MS;
+    if (now - this.grownAt < GROW_EVERY_MS || now - this.congestedAt < calm) return;
     this.grownAt = now;
     this.steadyKbps = this.kbps;
-    if (measured < this.kbps * 0.35) return;
+    if (measured < this.kbps * GROW_USED) return;
+    if (this.climbing) {
+      this.kbps = Math.min(LARGEST_KBPS, this.kbps * CLIMB);
+      return;
+    }
     const known = now - this.ceiling.at < CEILING_MS && this.kbps < this.ceiling.kbps * 1.1;
     const near = known && this.kbps > this.ceiling.kbps * 0.85;
     const far = known && this.kbps < this.ceiling.kbps * 0.5;
