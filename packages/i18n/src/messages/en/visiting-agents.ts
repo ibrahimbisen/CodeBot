@@ -17,13 +17,30 @@ export const messages = defineMessages("visiting-agents", {
   "visiting-agents.remove": "Remove {name} from this chat",
   "visiting-agents.settings": "Settings of {name}",
   "visiting-agents.bring": "Bring my agent",
+  "visiting-agents.hostOld":
+    "You cannot bring an agent here yet. The computer of this chat needs a newer version of CodeBot.",
   "visiting-agents.bring.title": "Bring your agent into this chat",
   "visiting-agents.bring.body":
     "Your agent only talks here. It has no tools, and it does not know your files, memories or other chats.",
   "visiting-agents.bring.cost": "It answers on this computer, on your own AI limit. This computer must be on.",
   "visiting-agents.bring.agent": "Agent",
   "visiting-agents.bring.choose": "Choose an agent",
-  "visiting-agents.bring.none": "You have no agent that uses Claude or Codex.",
+  "visiting-agents.bring.none":
+    "You have no agents on this computer. Create an agent that uses Claude or Codex, then open this window again.",
+  "visiting-agents.bring.noneFree":
+    "None of your agents can come. Create an agent that uses Claude or Codex, then open this window again.",
+  "visiting-agents.bring.loading": "Your agents load…",
+  "visiting-agents.bring.loadFailed": "The list of your agents did not load.",
+  "visiting-agents.bring.retry": "Try again",
+  "visiting-agents.bring.reason.here": "Already in this chat",
+  "visiting-agents.bring.reason.provider": "Cannot come: it does not use Claude or Codex",
+  "visiting-agents.bring.reason.name": "Cannot come: its name needs letters",
+  "visiting-agents.bring.reason.nameTaken": "Cannot come: an agent with this name is in the chat",
+  "visiting-agents.bring.full.mine": "You have {count} agents in this chat. Remove one before you bring another.",
+  "visiting-agents.bring.full.chat":
+    "This chat has {count} agents of its people. One must leave before you can bring yours.",
+  "visiting-agents.bring.missing.agent": "Choose an agent first.",
+  "visiting-agents.bring.missing.limit": "Answers a day must be a number from 1 to {max}.",
   "visiting-agents.bring.brief": "What it may tell about you",
   "visiting-agents.bring.briefPlaceholder": "For example: I am free on Saturday after 14:00.",
   "visiting-agents.bring.briefNote": "Everyone in this chat can learn what you write here.",

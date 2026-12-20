@@ -66,7 +66,17 @@ pub struct RemoteDirectoryMember {
     pub active: bool,
     /// Epoch milliseconds.
     pub created_at: f64,
+    pub rejoined_at: Option<f64>,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DirectorySync {
+    pub closed: Vec<String>,
+    pub without_access: Vec<String>,
+    pub newly_removed: Vec<String>,
+}
+
+const REJOINED_AT: &str = "rejoinedAt";
 
 /// `AvatarImageInput`: `{ mimeType, bytes }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -636,12 +646,16 @@ impl TeamStore {
         server_id: &str,
         remote_members: &[RemoteDirectoryMember],
         keep_owner: bool,
-    ) -> Result<Vec<String>> {
+    ) -> Result<DirectorySync> {
         let host = self.host()?;
         if host.server_id != server_id {
             return Err(StoreError::new(MSG_SERVER_NOT_ACTIVE));
         }
         let mut closed = Vec::new();
+        let mut without_access = Vec::new();
+        let mut newly_removed = Vec::new();
+        let active_before: Vec<String> =
+            host.members.iter().filter(|member| !member.disabled).map(|member| member.id.clone()).collect();
         self.commit(|store| {
             let host = store.host_mut()?;
             let remote_owner = remote_members.iter().find(|member| member.role == TeamRole::Owner);
@@ -685,13 +699,22 @@ impl TeamStore {
                             account_id: None,
                             password_salt: None,
                             password_hash: None,
-                            extra: Map::new(),
+                            extra: remote.rejoined_at.map(|at| (REJOINED_AT.to_string(), json!(at))).into_iter().collect(),
                         });
                     }
                     Some(index) => {
                         let name = normalize_name(remote.name.as_deref())?;
                         let avatar_url = normalize_avatar_url(remote.avatar_url.as_deref())?;
                         let member = &mut host.members[index];
+                        if let Some(at) = remote.rejoined_at
+                            && member.extra.get(REJOINED_AT).and_then(Value::as_f64) != Some(at)
+                        {
+                            member.extra.insert(REJOINED_AT.to_string(), json!(at));
+                            if member.role != TeamRole::Owner && !member.disabled {
+                                without_access.push(member.id.clone());
+                                newly_removed.push(member.id.clone());
+                            }
+                        }
                         member.username = email.clone();
                         member.email = Some(email);
                         member.name = name;
@@ -705,6 +728,14 @@ impl TeamStore {
             for member in &mut host.members {
                 if member.role != TeamRole::Owner && !remote_members.iter().any(|r| r.membership_id == member.id) {
                     member.disabled = true;
+                }
+                if member.role != TeamRole::Owner && member.disabled {
+                    if !without_access.contains(&member.id) {
+                        without_access.push(member.id.clone());
+                    }
+                    if active_before.contains(&member.id) && !newly_removed.contains(&member.id) {
+                        newly_removed.push(member.id.clone());
+                    }
                 }
             }
             let active_roles: Vec<(&str, TeamRole)> = remote_members
@@ -730,7 +761,7 @@ impl TeamStore {
             }
             Ok(())
         })?;
-        Ok(closed)
+        Ok(DirectorySync { closed, without_access, newly_removed })
     }
 
     /// `transferOwnership(serverId, user)`: the host of `server_id` gets the account as its owner (a member of the

@@ -36,6 +36,7 @@ const ServerSelection = createSimpleContext({
       setBrowserVisibilitySuspended,
       setPendingAgentSelection,
       setPendingChannelSelection,
+      setPendingDirectSelection,
       setPendingThreadSelection,
       setPreviousServerId,
     } = useServerSwitch();
@@ -147,6 +148,10 @@ const ServerSelection = createSimpleContext({
       if (!onServer && !(await selectServer(event.serverId, false))) throw new Error("notification_switch_refused");
       if (event.channelId) {
         setPendingChannelSelection(event.channelId);
+        return;
+      }
+      if (event.directMemberId) {
+        setPendingDirectSelection({ serverId: event.serverId, memberId: event.directMemberId });
         return;
       }
       if (event.threadId) setPendingThreadSelection({ agentId: event.agentId, threadId: event.threadId });

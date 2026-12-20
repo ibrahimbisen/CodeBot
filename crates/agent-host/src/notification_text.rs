@@ -44,6 +44,12 @@ pub const EN: &[(&str, Message)] = &[
     ("notification.channelTitle", Message::Text("{agent} in {channel}")),
     ("notification.onServer", Message::Text("{server}: {title}")),
     ("notification.channelMessage", Message::Text("Sent a message.")),
+    ("notification.newMessage", Message::Text("New message")),
+    ("notification.sentMessages", Message::Text("Sent {count} messages.")),
+    (
+        "notification.andMoreMessages",
+        Message::Plural { one: "{text} (and {count} more message)", other: "{text} (and {count} more messages)" },
+    ),
     ("notification.leftover.title", Message::Text("{provider}: use it or lose it")),
     ("notification.leftover.reminder", Message::Text("You have {left}% left on your own account. It resets {reset}.")),
     ("notification.leftover.reminderNoReset", Message::Text("You have {left}% left on your own account.")),

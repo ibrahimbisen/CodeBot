@@ -206,13 +206,20 @@ async fn call(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, action: 
         let person = crate::identity::chat_actor(host, Some(channel_id), true).await?;
         return visiting::act(host, person, channel_id, action).await;
     }
-    if !host.services().servers().supports_capability(server_id, CAPABILITY).await {
-        return Err(AgentError::text("error.chat.visitingHostUpdate"));
-    }
+    // The list of what the chat's computer can do is empty while the connection starts again. So an empty list
+    // does not prove an old version: ask, and say "needs a newer version" only when the computer does not know the route.
+    let listed = host.services().servers().supports_capability(server_id, CAPABILITY).await;
     request(host, server_id, channel_id, &action).await.map_err(|error| {
         let reference = error.reference.clone().unwrap_or_default();
+        if !listed && unknown_route(&reference) {
+            return AgentError::text("error.chat.visitingHostUpdate");
+        }
         AgentError::new(error.message).with_reference(&reference)
     })
+}
+
+fn unknown_route(reference: &str) -> bool {
+    reference == "http/404" || reference.starts_with("http/404/")
 }
 
 pub async fn act(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, wish: Wish) -> AgentResult<Value> {
@@ -656,6 +663,12 @@ mod tests {
     fn the_own_email_address_does_not_leave_the_computer() {
         assert_eq!(without_email("Write to Me@Home.org or me@home.org.", "me@home.org"), "Write to [email] or [email].");
         assert_eq!(without_email("nothing", ""), "nothing");
+    }
+
+    #[test]
+    fn only_a_missing_route_means_an_old_version() {
+        assert!(unknown_route("http/404") && unknown_route("http/404/not_found"));
+        assert!(!unknown_route("http/403/forbidden") && !unknown_route("transport/connect_failed") && !unknown_route(""));
     }
 
     #[test]

@@ -978,6 +978,26 @@ impl TurnRoute {
         agents.map(str::to_string).collect()
     }
 
+    /// The agents with background work after their turn ended: a thread that waits for background subagents, background
+    /// commands or a wait that wakes the agent (also a routine thread and the thread of a member's or guest's agent),
+    /// and a Codex subagent that still runs a turn. A restart of the app stops this work, as it stops a running turn.
+    pub fn background_agent_ids(&self) -> HashSet<String> {
+        let state = self.state();
+        let agent = |work: &Value| work.get("agentId").and_then(Value::as_str).map(str::to_string);
+        let mut agents: HashSet<String> = state.probe.waiting.values().filter_map(agent).collect();
+        for thread in state.probe.codex_child_turns.keys() {
+            agents.extend(state.probe.codex_children.get(thread).and_then(agent));
+        }
+        agents
+    }
+
+    /// Whether a thread has background work after its turn ended ([`Self::background_agent_ids`]; a Codex subagent
+    /// turn counts also when its parent is not known).
+    pub fn has_background_work(&self) -> bool {
+        let state = self.state();
+        !state.probe.waiting.is_empty() || !state.probe.codex_child_turns.is_empty()
+    }
+
     /// `earliestRunningTurnStartedAt()`.
     pub fn earliest_running_turn_started_at(&self) -> Option<f64> {
         let state = self.state();

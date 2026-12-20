@@ -116,7 +116,12 @@ impl Session {
 
 unsafe impl Send for Session {}
 
+#[path = "still.rs"]
+mod still;
+pub(super) use still::watch as watch_still;
+
 pub(super) struct Video {
+    still: still::Still,
     sink: Mutex<Option<VideoSink>>,
     session: Mutex<Session>,
     key_wanted: AtomicBool,
@@ -128,6 +133,7 @@ pub(super) struct Video {
 impl Video {
     pub fn new(fps: u32, bitrate_kbps: u32, sink: VideoSink) -> Self {
         Self {
+            still: still::Still::default(),
             sink: Mutex::new(Some(sink)),
             session: Mutex::new(Session {
                 session: std::ptr::null_mut(),
@@ -188,6 +194,7 @@ impl Video {
             }
         }
         session.keep(pixels, time);
+        self.still.moved();
         self.encode(&mut session, pixels, time);
     }
 
@@ -350,8 +357,14 @@ extern "C" fn encoded(refcon: *mut c_void, _frame: *mut c_void, status: i32, _fl
     if context.stopped.load(Ordering::SeqCst) {
         return;
     }
-    if status != 0 || sample.is_null() {
+    if status != 0 {
         video.key_wanted.store(true, Ordering::SeqCst);
+        return;
+    }
+    // No frame and no error: the encoder left this picture out to keep the bitrate. No later frame refers to it, so
+    // the stream needs no key frame. A key frame is large: when each left-out picture forced one, a low bitrate made
+    // the encoder leave out more pictures, and the stream became key frames only.
+    if sample.is_null() {
         return;
     }
     let format = unsafe { CMSampleBufferGetFormatDescription(sample) };

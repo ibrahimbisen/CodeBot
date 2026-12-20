@@ -20,15 +20,16 @@ export type GroupChatEvent =
 export interface OwnAgent {
   id: string;
   name: string;
+  canVisit: boolean;
 }
 
 export async function ownAgentsForChats(api: CodeBotDesktopApi): Promise<OwnAgent[]> {
   const agents = await api.agent.listAgents("local");
-  return agents.flatMap((agent) =>
-    VISITING_AGENT_PROVIDERS.some((provider) => provider === agent.provider)
-      ? [{ id: agent.id, name: agent.name }]
-      : [],
-  );
+  return agents.map((agent) => ({
+    id: agent.id,
+    name: agent.name,
+    canVisit: VISITING_AGENT_PROVIDERS.some((provider) => provider === agent.provider),
+  }));
 }
 
 export interface GroupChatApi {

@@ -19,6 +19,7 @@ pub const VIEW_CAPABILITY: &str = "chat-guest-view-v1";
 const CHATS: &str = "channel-chats-v1";
 const GROUP_CHAT: &str = "group-chat-v1";
 const LEVELS: &str = "agent-notification-levels-v1";
+const MESSAGE_DELETE: &str = "message-delete-v1";
 
 pub const CAPABILITIES: &[&str] = &[
     CHATS,
@@ -35,6 +36,7 @@ pub const CAPABILITIES: &[&str] = &[
     "eml-attachments",
     VIEW_CAPABILITY,
     VISITING_CAPABILITY,
+    MESSAGE_DELETE,
 ];
 
 const EVENT_CAPABILITIES: &[&str] = &[CHATS, GROUP_CHAT, LEVELS, VIEW_CAPABILITY];
@@ -76,6 +78,7 @@ enum GuestRoute {
     Channels,
     Read,
     Command,
+    DeleteMessage,
     Typing,
     People,
     Image,
@@ -96,6 +99,7 @@ fn guest_route(method: &str, path: &str) -> Option<GuestRoute> {
         ("GET", "/v1/channels") => GuestRoute::Channels,
         ("POST", "/v1/channels/read") => GuestRoute::Read,
         ("POST", "/v1/channels/commands") => GuestRoute::Command,
+        ("POST", "/v1/channels/messages/delete") => GuestRoute::DeleteMessage,
         ("POST", "/v1/channels/typing") => GuestRoute::Typing,
         ("POST", "/v1/team/people") => GuestRoute::People,
         ("GET", "/v1/channels/image") => GuestRoute::Image,
@@ -286,6 +290,7 @@ impl GuestGate {
             }
             GuestRoute::Read => self.read(request, &caller, may_ask).await,
             GuestRoute::Command => self.command(request, &caller, may_ask).await,
+            GuestRoute::DeleteMessage => self.delete_message(request, &caller, since).await,
             GuestRoute::Typing => {
                 let body = self.body(request)?;
                 let typing = body.get("typing").and_then(Value::as_bool).ok_or_else(|| HttpError::new(400, "Provide a valid chat and typing state."))?;
@@ -438,6 +443,15 @@ impl GuestGate {
                 input["taskId"] = field("taskId");
                 input["recipientAgentId"] = Value::Null;
             }
+            "stop" => {
+                let page = self.chats.channels("read", json!({ "channelId": self.channel_id }), caller).await.map_err(http)?;
+                let own = page.get("agentStates").and_then(Value::as_array).into_iter().flatten().any(|state| state["taskId"] == field("taskId") && own_run(state, &caller.id));
+                if !own {
+                    return Err(HttpError::new(403, text("error.chat.guestStopOwn")));
+                }
+                input["taskId"] = field("taskId");
+                input["recipientAgentId"] = Value::Null;
+            }
             _ => return Err(HttpError::new(403, text("error.chat.guestClosed"))),
         }
         let changed = self.chats.channels("command", input, caller).await.map_err(http)?;
@@ -447,6 +461,21 @@ impl GuestGate {
         }
         drop(drafts);
         Ok(RouteAnswer::Json(200, guest_channel(&changed, &caller.id, may_ask)))
+    }
+
+    async fn delete_message(&self, request: &RouteRequest<'_>, caller: &Caller, since: i64) -> Result<RouteAnswer, HttpError> {
+        let body = self.body(request)?;
+        let message_id = string_field(&body, "messageId", false, 128)?;
+        let messages = self.chats.channels("message-authors", json!(self.channel_id), caller).await.map_err(http)?;
+        let found = messages.as_array().into_iter().flatten().find(|message| {
+            message["id"].as_str() == Some(message_id.as_str()) && message["sequence"].as_i64().is_some_and(|sequence| sequence >= since)
+        });
+        let Some(found) = found else { return Err(HttpError::new(404, text("error.backend.messageDeleteNotFound"))) };
+        if found["author"]["kind"] != "member" || found["author"]["id"].as_str() != Some(caller.id.as_str()) {
+            return Err(HttpError::new(403, text("error.backend.messageDeleteForbidden")));
+        }
+        self.chats.channels("delete-message", json!({ "channelId": self.channel_id, "messageId": message_id }), caller).await.map_err(http)?;
+        Ok(RouteAnswer::Empty(204))
     }
 
     fn owns_draft(&self, id: &str, member_id: &str) -> bool {
@@ -642,8 +671,15 @@ fn work_note(item: &Value) -> bool {
         .is_some_and(|kind| kind == "commentary" || kind.starts_with("mcp-sign-in:") || kind.starts_with("setting-link:"))
 }
 
+fn own_run(state: &Value, member_id: &str) -> bool {
+    matches!(state["state"].as_str(), Some("working" | "approval")) && state["requestedBy"].as_str() == Some(member_id)
+}
+
 fn guest_agent_state(state: &Value, member_id: &str, may_ask: bool) -> Value {
     let mut shown = copied(state, &["taskId", "agentId", "name", "state", "reason"]);
+    if own_run(state, member_id) {
+        shown.insert("stop".into(), json!(true));
+    }
     if may_ask && state["state"] == "failed" && state["requestedBy"].as_str() == Some(member_id) {
         shown.insert("retry".into(), json!(true));
     }

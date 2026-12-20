@@ -15,7 +15,7 @@ import { useAdvancedFeatures } from "../advanced/advanced-features-context";
 import { useAgents } from "../agents/agents-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
 import { saveRemoteFrameChannels } from "../servers/remote-workspace-frame";
-import { serverRoleCanAdminister } from "../servers/server-capabilities";
+import { serverLacksCapability, serverRoleCanAdminister } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { usePresence } from "../team/team-context";
 import { useWindowPage } from "../window/window-page-context";
@@ -108,6 +108,7 @@ export function ChannelsProvider(props: ParentProps) {
     groupChatSupported: () => activeServerSupportsCapability(GROUP_CHAT_CAPABILITY),
     guestsReady: () => activeServerSupportsCapability(CHAT_GUESTS_CAPABILITY),
     visitingReady: () => activeServerSupportsCapability(VISITING_AGENTS_CAPABILITY),
+    visitingTooOld: () => serverLacksCapability(activeServer(), VISITING_AGENTS_CAPABILITY),
     hostName: () => activeServer()?.name ?? "",
     selfMemberId: () => readerMemberId(),
     canManagePeople: () => serverRoleCanAdminister(activeServer()),

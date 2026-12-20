@@ -39,7 +39,10 @@ use crate::ports::{
 };
 use crate::texts::{text, text_with};
 
+mod input;
 mod video;
+use input::checked_input;
+pub use input::{InputAbilities, PointerShape, PointerState, play};
 use video::StreamChoice;
 
 /// The capability of the remote screen routes.
@@ -132,6 +135,13 @@ pub trait ScreenPort: Send + Sync {
     fn input(&self, display_id: String, input: Value) -> BoxFuture<'_, Result<(), String>>;
     /// Lets go of every key and pointer button that a viewer holds down (its stream ended).
     fn release_input(&self) {}
+    fn input_abilities(&self) -> InputAbilities {
+        InputAbilities::default()
+    }
+    fn pointer(&self, display_id: String) -> BoxFuture<'_, Option<PointerState>> {
+        let _ = display_id;
+        Box::pin(std::future::ready(None))
+    }
     /// `askOnHost`: the person at this computer allows the session of `who`.
     fn confirm(&self, who: String) -> BoxFuture<'_, bool>;
 }
@@ -256,47 +266,6 @@ fn encode_frame(sequence: u32, frame: &CapturedFrame) -> Option<Vec<u8>> {
     bytes.extend_from_slice(&height.to_be_bytes());
     bytes.extend_from_slice(&frame.jpeg);
     Some(bytes)
-}
-
-/// A viewer input that the host takes: `None` when it is not one (it is then ignored).
-fn checked_input(value: &Value) -> Option<Value> {
-    let record = value.as_object()?;
-    let text_field = |name: &str, max: usize| {
-        record.get(name).and_then(Value::as_str).filter(|text| text.chars().count() <= max).map(str::to_string)
-    };
-    let number = |name: &str| record.get(name).and_then(Value::as_f64).filter(|n| n.is_finite());
-    let modifiers = number("modifiers").unwrap_or(0.0);
-    if modifiers.fract() != 0.0 || !(0.0..=15.0).contains(&modifiers) {
-        return None;
-    }
-    match record.get("type").and_then(Value::as_str)? {
-        "pointer" => {
-            let action = text_field("action", 8).filter(|a| matches!(a.as_str(), "move" | "down" | "up" | "wheel"))?;
-            let x = number("x").filter(|n| (0.0..=1.0).contains(n))?;
-            let y = number("y").filter(|n| (0.0..=1.0).contains(n))?;
-            let button = text_field("button", 8).unwrap_or_else(|| "left".into());
-            if !matches!(button.as_str(), "left" | "middle" | "right") {
-                return None;
-            }
-            let delta = |name: &str| number(name).unwrap_or(0.0).clamp(-COORDINATE_LIMIT, COORDINATE_LIMIT);
-            let clicks = number("clickCount").unwrap_or(1.0).clamp(1.0, 3.0).round();
-            Some(json!({
-                "type": "pointer", "action": action, "x": x, "y": y, "button": button, "clickCount": clicks as u64,
-                "deltaX": delta("deltaX"), "deltaY": delta("deltaY"), "modifiers": modifiers as u64,
-            }))
-        }
-        "key" => {
-            let action = text_field("action", 8).filter(|a| matches!(a.as_str(), "down" | "up"))?;
-            let key = text_field("key", 64)?;
-            let code = text_field("code", 64).unwrap_or_default();
-            Some(json!({ "type": "key", "action": action, "key": key, "code": code, "modifiers": modifiers as u64 }))
-        }
-        "text" => {
-            let input = text_field("text", MAX_TEXT_INPUT).filter(|t| !t.is_empty())?;
-            Some(json!({ "type": "text", "text": input }))
-        }
-        _ => None,
-    }
 }
 
 enum Control {
@@ -870,7 +839,10 @@ impl RemoteScreenGateway {
         let acks = Arc::new(Acks::default());
         let keys = Arc::new(tokio::sync::Notify::new());
         let (choose, choices) = tokio::sync::watch::channel(None::<StreamChoice>);
-        let out = FrameOut { gateway: Arc::clone(&self), id: id.clone(), sender: sender.clone(), acks: Arc::clone(&acks), sequence: 0, path };
+        let abilities = port.input_abilities();
+        let (pointer_mode, pointer_modes) = tokio::sync::watch::channel(false);
+        let mut pointers: Option<tokio::task::JoinHandle<()>> = None;
+        let out = FrameOut { gateway: Arc::clone(&self), id: id.clone(), sender: sender.clone(), acks: Arc::clone(&acks), sequence: 0, path, pointer: pointer_mode };
         let frames = tokio::spawn(stream_loop(Arc::clone(&self), Arc::clone(&port), out, choices, Arc::clone(&keys)));
         let (jobs, queue) = mpsc::unbounded_channel();
         let inputs = tokio::spawn(input_worker(Arc::clone(&self), Arc::clone(&port), id.clone(), queue));
@@ -893,7 +865,13 @@ impl RemoteScreenGateway {
                                 }
                             }
                             Some("hello") => {
-                                let _ = choose.send(Some(StreamChoice::from_hello(&value)));
+                                let (speaks, draws) = input::wanted(&value);
+                                let mut choice = StreamChoice::from_hello(&value);
+                                choice.pointer = draws && abilities.pointer;
+                                let _ = choose.send(Some(choice));
+                                if speaks && pointers.is_none() {
+                                    pointers = Some(tokio::spawn(input::pointer_loop(Arc::clone(&self), Arc::clone(&port), sender.clone(), pointer_modes.clone())));
+                                }
                             }
                             Some("video") if value.get("codec").and_then(Value::as_str) == Some("jpeg") => {
                                 choose.send_modify(|choice| *choice = Some(StreamChoice::jpeg()));
@@ -910,7 +888,7 @@ impl RemoteScreenGateway {
                                 }
                             }
                             _ => {
-                                if let Some(input) = checked_input(&value) {
+                                if let Some(input) = checked_input(&value, &abilities) {
                                     let _ = jobs.send(Job::Input(input));
                                 }
                             }
@@ -931,6 +909,9 @@ impl RemoteScreenGateway {
         frames.abort();
         inputs.abort();
         copies.abort();
+        if let Some(pointers) = pointers {
+            pointers.abort();
+        }
         // A key or button that is still down when the viewer goes would stay down on this computer.
         port.release_input();
         if peer_closed {
@@ -953,9 +934,17 @@ struct Acks {
     changed: tokio::sync::Notify,
     sent: Mutex<std::collections::VecDeque<(u32, tokio::time::Instant)>>,
     delays: Mutex<Vec<Duration>>,
+    /// The shortest time from a sent frame to its answer: the round trip of the path when nothing waits. It only
+    /// goes down: a number that followed the delays up would let more frames wait when the network is full.
+    quickest: Mutex<Option<Duration>>,
+    /// When the first answer came.
+    first: std::sync::OnceLock<tokio::time::Instant>,
 }
 
 const TIMED_FRAMES: usize = 240;
+/// How long after the first answer the round trip is not used. The first frames are a large key frame and the
+/// frames that wait behind it: on a slow link their answers come late, and they would show a long path.
+const ROUND_TRIP_TRUST: Duration = Duration::from_secs(3);
 
 impl Acks {
     fn note(&self, sequence: u32) {
@@ -968,9 +957,15 @@ impl Acks {
             }
             if let Some((number, at)) = newest.filter(|(number, _)| *number == sequence) {
                 let _ = number;
+                let delay = at.elapsed();
+                self.first.get_or_init(tokio::time::Instant::now);
                 let mut delays = self.delays.lock().unwrap_or_else(PoisonError::into_inner);
                 if delays.len() < TIMED_FRAMES {
-                    delays.push(at.elapsed());
+                    delays.push(delay);
+                }
+                let mut quickest = self.quickest.lock().unwrap_or_else(PoisonError::into_inner);
+                if quickest.is_none_or(|known| delay < known) {
+                    *quickest = Some(delay);
                 }
             }
         }
@@ -987,6 +982,12 @@ impl Acks {
 
     fn take_delays(&self) -> Vec<Duration> {
         std::mem::take(&mut *self.delays.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The round trip of the path, when the answers of [`ROUND_TRIP_TRUST`] showed it.
+    fn round_trip(&self) -> Option<Duration> {
+        self.first.get().filter(|first| first.elapsed() >= ROUND_TRIP_TRUST)?;
+        *self.quickest.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Waits until fewer than [`MAX_FRAMES_IN_FLIGHT`] frames after `sent` wait (at most [`ACK_PATIENCE`]).
@@ -1016,6 +1017,7 @@ struct FrameOut {
     acks: Arc<Acks>,
     sequence: u32,
     path: Option<String>,
+    pointer: tokio::sync::watch::Sender<bool>,
 }
 
 impl FrameOut {
@@ -1071,6 +1073,7 @@ async fn stream_loop(
         if video_failed {
             choice = StreamChoice::jpeg();
         }
+        out.pointer.send_replace(choice.video && choice.pointer);
         let run = async {
             if choice.video {
                 return video::video_loop(&gateway, &port, &mut out, &choice, &keys).await;
@@ -1343,8 +1346,10 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
                     continue;
                 }
             };
-            if input.get("action").and_then(Value::as_str) == Some("move") && input.get("type").and_then(Value::as_str) == Some("pointer") {
-                held_move = Some(input);
+            if input::is_move(&input) {
+                if let Some(earlier) = input::join_move(&mut held_move, input) {
+                    let _ = port.input(display.clone(), earlier).await;
+                }
                 continue;
             }
             if let Some(moving) = held_move.take() {
@@ -1413,6 +1418,7 @@ impl RemoteScreen for RemoteScreenGateway {
 fn viewer_page(id: &str) -> HttpResponse {
     let session_path = format!("{PREFIX}{id}");
     let html = VIEWER_HTML
+        .replace("__VIEWER_INPUT__", include_str!("remote_screen/viewer_input.js"))
         .replace("__SESSION_PATH__", &serde_json::to_string(&session_path).unwrap_or_default())
         .replace("__SESSION_ID__", &serde_json::to_string(id).unwrap_or_default())
         .replace("__CLIPBOARD_PART__", &CLIPBOARD_PART.to_string());
@@ -1472,7 +1478,6 @@ const videoReady = (async () => {
 })();
 const stats = { codec: "", path: "", bitrate: 0, painted: 0, bytes: 0, rtt: null, width: 0, height: 0 };
 const send = (value) => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
-const modifiers = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
 const point = (event) => {
   const rect = canvas.getBoundingClientRect();
   if (!canvas.width || !canvas.height || rect.width <= 0 || rect.height <= 0) return null;
@@ -1484,56 +1489,12 @@ const point = (event) => {
   const clamp = (value) => Math.min(1, Math.max(0, value));
   return { x: clamp((event.clientX - left) / width), y: clamp((event.clientY - top) / height) };
 };
-const BUTTONS = ["left", "middle", "right"];
-let moveFrame = 0;
-let lastMove = null;
-const pointer = (action, event, extra) => {
-  const at = point(event);
-  if (!at) return;
-  send(Object.assign({ type: "pointer", action, x: at.x, y: at.y, button: BUTTONS[event.button] || "left", clickCount: Math.max(1, event.detail || 1), deltaX: 0, deltaY: 0, modifiers: modifiers(event) }, extra || {}));
-};
-canvas.addEventListener("pointerdown", (event) => { if (!event.isPrimary) return; canvas.focus(); canvas.setPointerCapture?.(event.pointerId); event.preventDefault(); pointer("down", event); });
-canvas.addEventListener("pointerup", (event) => { if (!event.isPrimary) return; event.preventDefault(); pointer("up", event); });
-canvas.addEventListener("pointermove", (event) => {
-  if (!event.isPrimary) return;
-  lastMove = event;
-  if (moveFrame) return;
-  moveFrame = requestAnimationFrame(() => { moveFrame = 0; if (lastMove) pointer("move", lastMove); });
-});
-canvas.addEventListener("wheel", (event) => { event.preventDefault(); const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1; pointer("wheel", event, { deltaX: event.deltaX * unit, deltaY: event.deltaY * unit }); }, { passive: false });
-canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 const MAC_CLIENT = /Mac|iPhone|iPad/.test(navigator.platform);
 const PART = __CLIPBOARD_PART__;
 const isPaste = (event) =>
   (MAC_CLIENT ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.altKey &&
   (/^[a-z]$/i.test(event.key) ? event.key.toLowerCase() === "v" : event.code === "KeyV");
-const COMMANDS = new Set(["MetaLeft", "MetaRight", "OSLeft", "OSRight"]);
-const held = new Map();
-const sendKey = (action, key, code, mods) => send({ type: "key", action, key, code: code || "", modifiers: mods });
-const release = (code) => { const entry = held.get(code); held.delete(code); if (entry) sendKey("up", entry.key, code, entry.modifiers); };
-document.addEventListener("keydown", (event) => {
-  if (event.isComposing || event.key === "Dead" || event.key === "Process") return;
-  flushCopy();
-  if (isPaste(event)) return;
-  event.preventDefault();
-  const mods = modifiers(event);
-  sendKey("down", event.key, event.code, mods);
-  if (MAC_CLIENT && event.metaKey && !COMMANDS.has(event.code)) {
-    setTimeout(() => sendKey("up", event.key, event.code, mods));
-    return;
-  }
-  held.set(event.code, { key: event.key, modifiers: mods });
-});
-document.addEventListener("keyup", (event) => {
-  if (event.isComposing || event.key === "Dead" || event.key === "Process") return;
-  event.preventDefault();
-  if (MAC_CLIENT && COMMANDS.has(event.code)) for (const code of [...held.keys()]) if (!COMMANDS.has(code)) release(code);
-  held.delete(event.code);
-  sendKey("up", event.key, event.code, modifiers(event));
-});
-const releaseAll = () => { for (const code of [...held.keys()]) release(code); };
-addEventListener("blur", releaseAll);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") releaseAll(); });
+__VIEWER_INPUT__
 let pasteNumber = 0;
 const sendClipboard = (text) => {
   const value = String(text);
@@ -1557,7 +1518,7 @@ const flushCopy = () => {
   const text = copied;
   navigator.clipboard.writeText(text).then(() => { if (copied === text) copied = null; }, () => undefined);
 };
-canvas.addEventListener("pointerdown", flushCopy, true);
+canvas.addEventListener("pointerdown", () => flushCopy(), true);
 const receiveCopy = (message) => {
   if (typeof message.text !== "string" || typeof message.id !== "string") return;
   if (message.part === 0) { copyId = message.id; copyParts = []; }
@@ -1672,7 +1633,7 @@ const receiveFrame = (data) => {
   else void draw(data);
 };
 const hello = async () => {
-  const message = { type: "hello", video: (await videoReady) && !videoBroken ? ["h264"] : [] };
+  const message = Object.assign({ type: "hello", video: (await videoReady) && !videoBroken ? ["h264"] : [] }, viewerInput.hello());
   const fps = Math.round(Number(STREAM_SETTINGS.fps));
   if (fps > 0) message.fps = fps;
   const bitrate = Math.round(Number(STREAM_SETTINGS.bitrate));
@@ -1683,6 +1644,7 @@ const hello = async () => {
   send(message);
 };
 const receiveText = (message) => {
+  if (viewerInput.receive(message)) return;
   if (message.type === "clipboard") receiveCopy(message);
   else if (message.type === "pong" && typeof message.t === "number") stats.rtt = Math.max(0, performance.now() - message.t);
   else if (message.type === "locked") {
@@ -1720,6 +1682,7 @@ const open = () => {
     try { const message = JSON.parse(event.data); if (message && typeof message === "object") receiveText(message); } catch {}
   };
   socket.onclose = (event) => {
+    viewerInput.closed();
     connected = false;
     show(event.reason && event.reason !== "viewer replaced" ? event.reason : "Disconnected");
     report("error", event.reason || undefined);
@@ -1744,9 +1707,10 @@ mod tests {
 
     #[test]
     fn only_known_input_is_taken() {
-        assert!(checked_input(&json!({"type": "pointer", "action": "down", "x": 0.5, "y": 1, "button": "left"})).is_some());
-        assert!(checked_input(&json!({"type": "pointer", "action": "down", "x": 2, "y": 1})).is_none());
-        assert!(checked_input(&json!({"type": "key", "action": "down", "key": "a", "code": "KeyA"})).is_some());
-        assert!(checked_input(&json!({"type": "eval"})).is_none());
+        let abilities = InputAbilities::default();
+        assert!(checked_input(&json!({"type": "pointer", "action": "down", "x": 0.5, "y": 1, "button": "left"}), &abilities).is_some());
+        assert!(checked_input(&json!({"type": "pointer", "action": "down", "x": 2, "y": 1}), &abilities).is_none());
+        assert!(checked_input(&json!({"type": "key", "action": "down", "key": "a", "code": "KeyA"}), &abilities).is_some());
+        assert!(checked_input(&json!({"type": "eval"}), &abilities).is_none());
     }
 }

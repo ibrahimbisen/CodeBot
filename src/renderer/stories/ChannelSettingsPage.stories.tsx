@@ -114,11 +114,12 @@ function fakeController(scenario: Scenario): ChannelsController {
     },
     visiting: {
       supported: () => scenario.visiting !== undefined,
+      tooOld: () => false,
       of: () => visiting.chat,
       load: async () => {},
       ownAgents: async () => [
-        { id: "nova", name: "Nova" },
-        { id: "milo", name: "Milo" },
+        { id: "nova", name: "Nova", canVisit: true },
+        { id: "milo", name: "Milo", canVisit: true },
       ],
       act: async (input: VisitingAgentsInput) => {
         if (input.action === "trust")

@@ -299,6 +299,74 @@ impl Clients {
     }
 }
 
+struct PublicResolver;
+
+impl reqwest::dns::Resolve for PublicResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let host = name.as_str().to_owned();
+            let refused = || -> Box<dyn std::error::Error + Send + Sync> { PRIVATE_ADDRESS.into() };
+            if crate::net::is_local_name(&host) {
+                return Err(refused());
+            }
+            let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            if found.is_empty() || found.iter().any(|address| !crate::net::is_public_address(&address.ip().to_string())) {
+                return Err(refused());
+            }
+            let addresses: reqwest::dns::Addrs = Box::new(found.into_iter());
+            Ok(addresses)
+        })
+    }
+}
+
+const PRIVATE_ADDRESS: &str = "The address is not a public address.";
+
+fn public_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 20 {
+            return attempt.error("redirect count exceeded");
+        }
+        if !crate::net::names_public_host(attempt.url().as_str()) {
+            return attempt.error(PRIVATE_ADDRESS);
+        }
+        attempt.follow()
+    })
+}
+
+fn public_client(policy: reqwest::redirect::Policy) -> reqwest::Client {
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(TLS.clone())
+        .no_proxy()
+        .dns_resolver(Arc::new(PublicResolver))
+        .redirect(policy)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .expect("HTTP client")
+}
+
+static PUBLIC_CLIENTS: LazyLock<Clients> = LazyLock::new(|| Clients {
+    following: public_client(public_redirects()),
+    manual: public_client(reqwest::redirect::Policy::none()),
+});
+
+struct PublicFetch;
+
+impl Fetch for PublicFetch {
+    fn fetch(&self, request: FetchRequest) -> BoxFuture<'_, Result<FetchResponse, Failure>> {
+        Box::pin(async move {
+            if url::Url::parse(&request.url).is_ok() && !crate::net::names_public_host(&request.url) {
+                let cause = Failure::error(crate::texts::text("error.team.mcpPrivateAddressNotForMembers"));
+                return Err(Failure::type_error("fetch failed").with_cause(cause));
+            }
+            node_fetch(request, PUBLIC_CLIENTS.clone()).await
+        })
+    }
+}
+
+pub fn public_only() -> SharedFetch {
+    Arc::new(PublicFetch)
+}
+
 /// The global fetch as a [`SharedFetch`].
 pub fn global() -> SharedFetch {
     Arc::new(NodeFetch)
@@ -539,6 +607,30 @@ fn errno_name(code: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_public_fetch_does_not_connect_to_this_computer_or_follow_a_redirect_to_it() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&hits);
+        tokio::spawn(async move {
+            while listener.accept().await.is_ok() {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        for host in ["127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]"] {
+            let failure = public_only().fetch(FetchRequest::get(&format!("http://{host}:{port}/mcp"))).await;
+            assert!(failure.is_err(), "{host}");
+        }
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        use reqwest::dns::Resolve;
+        let name = |host: &str| host.parse::<reqwest::dns::Name>().unwrap();
+        assert!(PublicResolver.resolve(name("localhost")).await.is_err());
+        assert!(PublicResolver.resolve(name("printer.local")).await.is_err());
+        let target = url::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        assert!(!crate::net::names_public_host(target.as_str()));
+    }
 
     #[tokio::test]
     async fn refused_connections_fail_like_node() {

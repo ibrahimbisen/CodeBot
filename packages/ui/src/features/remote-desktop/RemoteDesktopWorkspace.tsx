@@ -17,7 +17,7 @@ import { useText } from "@codebot/ui/text";
 import { type JSX, Portal } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { z } from "zod";
-import { RemoteStreamMenuItems } from "./RemoteStreamMenu";
+import { RemoteStreamMenuItems, type RemoteViewerCommand, type RemoteViewerInputMenu } from "./RemoteStreamMenu";
 import { type RemoteStreamSettings, remoteStreamOverrides, remoteViewerSource } from "./remote-stream-settings";
 
 interface RemoteDesktopWorkspaceProps {
@@ -77,6 +77,21 @@ const viewerLockedSchema = z.object({
   locked: z.boolean(),
   detail: z.string().max(300).optional(),
 });
+const viewerInputSchema = z.object({
+  source: z.literal("codebot-moonlight"),
+  type: z.literal("viewer-input"),
+  sessionId: z.string().min(1),
+  known: z.boolean(),
+  platform: z.string().max(32),
+  relative: z.boolean(),
+  locked: z.boolean(),
+  armed: z.boolean(),
+  secureAttention: z.boolean(),
+});
+type ViewerInput = z.infer<typeof viewerInputSchema>;
+type ViewerOrder =
+  | RemoteViewerCommand
+  | { type: "input-options"; control: boolean; macShortcuts: boolean; actualSize: boolean };
 const viewerAudioMessageSchema = z.object({
   source: z.literal("codebot-moonlight"),
   type: z.literal("viewer-audio"),
@@ -94,6 +109,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
   const [lockedDetail, setLockedDetail] = createSignal<string | null>(null);
   const [soundAvailable, setSoundAvailable] = createSignal(false);
   const [viewerStats, setViewerStats] = createSignal<ViewerStats | null>(null);
+  const [viewerInput, setViewerInput] = createSignal<ViewerInput | null>(null);
   let workspaceElement: HTMLElement | undefined;
   let viewerFrame: HTMLIFrameElement | undefined;
   let activeSessionId = "";
@@ -138,6 +154,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
         activeSessionId = session.id;
         setSoundAvailable(false);
         setViewerStats(null);
+        setViewerInput(null);
         setHostLocked(false);
         setViewerError(null);
         setViewerState(
@@ -172,6 +189,42 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     );
   };
 
+  const sendToViewer = (message: ViewerOrder) => {
+    const session = props.session;
+    if (!session) return;
+    viewerFrame?.contentWindow?.postMessage(
+      { source: "codebot-remote-desktop", ...message },
+      viewerTargetOrigin(session.viewerUrl),
+    );
+  };
+  const sendInputOptions = () =>
+    sendToViewer({
+      type: "input-options",
+      control: !props.viewOnly,
+      macShortcuts: props.streamSettings?.macShortcuts ?? true,
+      actualSize: props.streamSettings?.actualSize ?? false,
+    });
+  createEffect(
+    () => [props.viewOnly, props.streamSettings?.macShortcuts, props.streamSettings?.actualSize, viewerInput()],
+    () => sendInputOptions(),
+  );
+  const sendViewerCommand = (command: RemoteViewerCommand) => {
+    if (!props.viewOnly) sendToViewer(command);
+  };
+  const inputMenu = createMemo<RemoteViewerInputMenu | undefined>(() => {
+    const input = viewerInput();
+    if (!input) return undefined;
+    const control = !props.viewOnly;
+    const otherSystem = input.known && input.platform !== "darwin";
+    return {
+      macShortcuts: control && otherSystem && props.platform === "darwin",
+      relativeMouse: control && input.relative,
+      relativeMouseOn: input.locked || input.armed,
+      keys: control && otherSystem,
+      secureAttention: input.secureAttention,
+    };
+  });
+
   const toggleSound = () => {
     setSoundMuted((muted) => !muted);
     sendSoundState();
@@ -195,6 +248,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
       }
       return;
     }
+    const input = viewerInputSchema.safeParse(event.data);
+    if (input.success) {
+      if (input.data.sessionId === session.id) setViewerInput(input.data);
+      return;
+    }
     const audio = viewerAudioMessageSchema.safeParse(event.data);
     if (audio.success) {
       if (audio.data.sessionId !== session.id) return;
@@ -205,6 +263,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     const parsed = viewerMessageSchema.safeParse(event.data);
     if (!parsed.success || parsed.data.sessionId !== session.id) return;
     sendSoundState();
+    sendInputOptions();
     setViewerState(parsed.data.state);
     props.onViewerState?.(parsed.data.state);
     setViewerError(
@@ -349,6 +408,8 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                         <RemoteStreamMenuItems
                           settings={settings()}
                           onChange={(next) => props.onStreamSettingsChange?.(next)}
+                          input={inputMenu()}
+                          onViewerCommand={sendViewerCommand}
                         />
                       </DropdownMenu.Content>
                     </DropdownMenu.Portal>

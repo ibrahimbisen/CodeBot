@@ -202,6 +202,8 @@ export const messages = defineMessages("error.team", {
   "error.team.adminRequired": "Administrator access is required.",
   "error.team.mcpAccessStale": "Someone changed the access to this MCP server. Make your change again.",
   "error.team.mcpServerNotYours": "Only the person who added this MCP server, or an admin, can change it.",
+  "error.team.mcpPrivateAddressNotForMembers":
+    "Only the owner or an admin can use an MCP server on this computer or on a private network. Use a server with a public address.",
   "error.team.mcpLocalNotForMembers":
     "Only the owner or an admin can use an MCP server that runs a program on this computer. Use a server with an http or https address.",
   "error.team.browserOwnAgentOnly": "You can open a browser tab only for an agent that you made.",
@@ -212,7 +214,7 @@ export const messages = defineMessages("error.team", {
   "error.team.requestTooLarge": "Request body is too large.",
   "error.team.signInRelayUnsupported": "This server cannot relay sign-ins. Update CodeBot on the host.",
   "error.team.connectorsUnsupported":
-    "This server cannot manage its connections from here. Update CodeBot on the host.",
+    "Connections do not work on a joined server yet. Manage them on the computer that runs the server.",
   "error.team.vaultUnsupported": "This server cannot open its Vault from here. Update CodeBot on the host.",
   "error.team.vaultResetReadable": "The Vault on this server can be read, so it was not reset.",
   "error.team.discordAccessUnsupported": "This server cannot set Discord roles. Update CodeBot on it.",

@@ -591,6 +591,7 @@ fn main() {
             attachment_import_data,
             spike_report,
             test_render::shell_test_snapshot,
+            test_render::shell_test_window_behavior,
             test_input::shell_test_input,
             test_input::shell_test_processes,
             test_input::shell_test_menu,

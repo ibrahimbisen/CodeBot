@@ -2,6 +2,8 @@ import {
   VISITING_AGENT_BRIEF_LIMIT,
   VISITING_AGENT_DAILY_LIMIT,
   VISITING_AGENT_DAILY_LIMIT_MAX,
+  VISITING_AGENTS_LIMIT,
+  VISITING_AGENTS_OF_PERSON,
   type VisitingAgent,
 } from "@codebot/contracts/visiting-agents";
 import {
@@ -30,7 +32,7 @@ import {
   X,
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createSignal, createStore, For, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, createStore, For, onSettled, Show, untrack } from "solid-js";
 import { useChannels } from "./channels-context";
 import type { OwnAgent } from "./group-chat-port";
 
@@ -161,7 +163,14 @@ export function VisitingAgentsBlock(props: { channelId: string; matches?: (name:
     });
   }
   return (
-    <Show when={channels.visiting.supported() && (chat().agents.length > 0 || chat().mayBring || chat().canTrust)}>
+    <Show
+      when={channels.visiting.supported() && (chat().agents.length > 0 || chat().mayBring || chat().canTrust)}
+      fallback={
+        <Show when={channels.visiting.tooOld()}>
+          <p class="gs-note visiting-old">{t("visiting-agents.hostOld")}</p>
+        </Show>
+      }
+    >
       <Show when={state.error}>
         {(message) => (
           <Alert tone="danger" role="alert" class="gs-alert">
@@ -266,14 +275,18 @@ export function VisitingAgentsBlock(props: { channelId: string; matches?: (name:
   );
 }
 
+type Choice = OwnAgent & { reason: string | null };
+
+const NAME_SIGNS = /[\s@[\]()<>`\\]/gu;
+
 function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; onClose: () => void }) {
   const channels = useChannels();
   const { t } = useText();
   const agent = untrack(() => props.agent);
-  const [own, setOwn] = createSignal<OwnAgent[] | null>(null);
+  const [own, setOwn] = createSignal<OwnAgent[] | "failed" | null>(null);
   const [layer, setLayer] = createSignal<HTMLElement>();
   const [state, setState] = createStore<{
-    picked: OwnAgent | null;
+    picked: Choice | null;
     brief: string;
     limit: string;
     paused: boolean;
@@ -287,17 +300,54 @@ function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; 
     pending: false,
     error: null,
   });
+  const loadOwn = () => {
+    setOwn(null);
+    void channels.visiting.ownAgents().then(setOwn, () => setOwn("failed"));
+  };
   onSettled(() => {
-    if (agent) return;
-    void channels.visiting.ownAgents().then(setOwn, () => setOwn([]));
+    if (!agent) loadOwn();
   });
-  const here = () => new Set(channels.visiting.of(props.channelId).agents.map((entry) => entry.mine?.localAgentId));
-  const choices = () => (own() ?? []).filter((entry) => !here().has(entry.id));
+  const chat = () => channels.visiting.of(props.channelId);
+  const full = (): string | null => {
+    if (agent) return null;
+    const self = channels.selfMemberId() ?? "";
+    const mine = chat().agents.filter((entry) => entry.mine !== undefined || entry.ownerMemberId === self).length;
+    if (mine >= VISITING_AGENTS_OF_PERSON)
+      return t("visiting-agents.bring.full.mine", { count: String(VISITING_AGENTS_OF_PERSON) });
+    if (chat().agents.length >= VISITING_AGENTS_LIMIT)
+      return t("visiting-agents.bring.full.chat", { count: String(VISITING_AGENTS_LIMIT) });
+    return null;
+  };
+  const choices = createMemo((): Choice[] => {
+    const list = own();
+    if (list === null || list === "failed") return [];
+    const here = new Set(chat().agents.map((entry) => entry.mine?.localAgentId));
+    const names = new Set(chat().agents.map((entry) => entry.name.trim().toLowerCase()));
+    const reason = (entry: OwnAgent): string | null => {
+      if (here.has(entry.id)) return t("visiting-agents.bring.reason.here");
+      if (!entry.canVisit) return t("visiting-agents.bring.reason.provider");
+      if (entry.name.replace(NAME_SIGNS, "") === "") return t("visiting-agents.bring.reason.name");
+      const name = entry.name.trim().toLowerCase();
+      return names.has(name) || name === "everyone" ? t("visiting-agents.bring.reason.nameTaken") : null;
+    };
+    const all = list.map((entry) => ({ ...entry, reason: reason(entry) }));
+    return [...all.filter((entry) => entry.reason === null), ...all.filter((entry) => entry.reason !== null)];
+  });
+  const free = () => choices().some((entry) => entry.reason === null);
   const limit = () => {
     const value = Number(state.limit);
     return Number.isInteger(value) && value >= 1 && value <= VISITING_AGENT_DAILY_LIMIT_MAX ? value : null;
   };
-  const ready = () => limit() !== null && (agent !== undefined || state.picked !== null) && !state.pending;
+  const missing = (): string | null => {
+    if (state.pending) return null;
+    if (!agent && state.picked === null)
+      return free() && full() === null ? t("visiting-agents.bring.missing.agent") : null;
+    return limit() === null
+      ? t("visiting-agents.bring.missing.limit", { max: String(VISITING_AGENT_DAILY_LIMIT_MAX) })
+      : null;
+  };
+  const ready = () =>
+    limit() !== null && (agent !== undefined || (state.picked !== null && full() === null)) && !state.pending;
   async function save(): Promise<void> {
     const dailyLimit = limit();
     if (dailyLimit === null || !ready()) return;
@@ -354,30 +404,76 @@ function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; 
                   </Alert>
                 )}
               </Show>
-              <Show when={!agent && own() !== null}>
-                <Show
-                  when={choices().length > 0}
-                  fallback={<p class="group-chat-hint">{t("visiting-agents.bring.none")}</p>}
-                >
-                  <Select<OwnAgent>
-                    class="visiting-select"
-                    options={choices()}
-                    optionValue="id"
-                    optionTextValue="name"
-                    value={state.picked}
-                    placeholder={t("visiting-agents.bring.choose")}
-                    onChange={(next) =>
-                      setState((draft) => {
-                        draft.picked = next;
-                      })
-                    }
-                    itemComponent={(item) => <SelectItem item={item.item}>{item.item.rawValue.name}</SelectItem>}
+              <Show when={!agent}>
+                <Show when={own() === null}>
+                  <p class="group-chat-hint visiting-loading" role="status">
+                    {t("visiting-agents.bring.loading")}
+                  </p>
+                </Show>
+                <Show when={own() === "failed"}>
+                  <Alert tone="danger" role="alert" class="visiting-load-failed">
+                    <AlertDescription>{t("visiting-agents.bring.loadFailed")}</AlertDescription>
+                    <Button type="button" size="sm" variant="secondary" onClick={loadOwn}>
+                      {t("visiting-agents.bring.retry")}
+                    </Button>
+                  </Alert>
+                </Show>
+                <Show when={Array.isArray(own())}>
+                  <Show when={full()}>
+                    {(message) => (
+                      <Alert tone="warning" role="status">
+                        <AlertDescription>{message()}</AlertDescription>
+                      </Alert>
+                    )}
+                  </Show>
+                  <Show
+                    when={choices().length > 0}
+                    fallback={<p class="group-chat-hint visiting-none">{t("visiting-agents.bring.none")}</p>}
                   >
-                    <SelectTrigger aria-label={t("visiting-agents.bring.agent")}>
-                      <SelectValue<OwnAgent>>{(value) => value.selectedOption()?.name}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent mount={layer()} />
-                  </Select>
+                    <Select<Choice>
+                      class="visiting-select"
+                      options={choices()}
+                      optionValue="id"
+                      optionTextValue="name"
+                      optionDisabled={(entry) => entry.reason !== null}
+                      disabled={full() !== null || !free()}
+                      value={state.picked}
+                      placeholder={t("visiting-agents.bring.choose")}
+                      onChange={(next) =>
+                        setState((draft) => {
+                          draft.picked = next;
+                        })
+                      }
+                      itemComponent={(item) => (
+                        <SelectItem item={item.item} class="visiting-choice">
+                          <span class="visiting-choice-name" dir="auto">
+                            {item.item.rawValue.name}
+                          </span>
+                          <Show when={item.item.rawValue.reason}>
+                            {(reason) => <span class="visiting-choice-reason">{reason()}</span>}
+                          </Show>
+                        </SelectItem>
+                      )}
+                    >
+                      <SelectTrigger aria-label={t("visiting-agents.bring.agent")}>
+                        <SelectValue<Choice>>{(value) => value.selectedOption()?.name}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent mount={layer()} class="visiting-choices" />
+                    </Select>
+                    <Show when={!free()}>
+                      <p class="group-chat-hint visiting-none">{t("visiting-agents.bring.noneFree")}</p>
+                      <ul class="visiting-blocked">
+                        <For each={choices()}>
+                          {(entry) => (
+                            <li class="visiting-blocked-row">
+                              <span dir="auto">{entry.name}</span>
+                              <span>{entry.reason}</span>
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </Show>
+                  </Show>
                 </Show>
               </Show>
               <Field label={t("visiting-agents.bring.brief")} description={t("visiting-agents.bring.briefNote")}>
@@ -421,6 +517,13 @@ function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; 
                   }
                   label={t("visiting-agents.edit.paused")}
                 />
+              </Show>
+              <Show when={missing()}>
+                {(text) => (
+                  <p class="group-chat-hint visiting-missing" role="status">
+                    {text()}
+                  </p>
+                )}
               </Show>
               <footer class="visiting-actions">
                 <Button type="button" variant="ghost" onClick={props.onClose}>

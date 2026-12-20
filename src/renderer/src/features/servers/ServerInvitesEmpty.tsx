@@ -44,6 +44,7 @@ export function ServerInvitesEmpty(props: {
 
   return (
     <div class="server-invites-empty">
+      <span class="server-invites-empty-example">{t("server.invite.emptyExample")}</span>
       <div class="server-invites-empty-board" aria-hidden="true" inert data-leaving={leaving() ? "" : undefined}>
         <For each={shown()} keyed={(invite) => `${cycle()}-${invite.id}`}>
           {(invite) => <div class="server-invites-empty-row">{props.row(invite())}</div>}

@@ -469,7 +469,22 @@ export const messages = defineMessages("server", {
   "server.settings.restartStepStart": "Start the server",
   "server.settings.restartStepStartDetail": "Files, chats and agents stay as they are.",
   "server.members.removeTitle": "Remove {name}?",
-  "server.members.removeDescription": "This person will lose access to the server and its shared conversations.",
+  "server.members.removeDescription":
+    "{name} loses all access to this server at once: the agents, the chats and the shared projects. The running work, the routines and the MCP servers of {name} stop. If {name} joins again, you must share each project again.",
+  "server.members.removeGuestChats": {
+    one: "{name} is also a guest in the chat {chats}. This access ends too.",
+    other: "{name} is also a guest in {count} chats: {chats}. This access ends too.",
+  },
+  "server.members.removeGuestChatsKept": {
+    one: "{name} stays a guest in the chat {chats}, and sees nothing else on this server.",
+    other: "{name} stays a guest in {count} chats: {chats}, and sees nothing else on this server.",
+  },
+  "server.members.removeGuestChatsUnknown": "If {name} is a guest in a chat of this server, this access ends too.",
+  "server.members.removeKeepChats": {
+    one: "Keep {name} as a guest in this chat",
+    other: "Keep {name} as a guest in these chats",
+  },
+  "server.members.removeUnnamedChat": "a chat that you are not in",
   "server.members.remove": "Remove member",
   "server.members.title": "Server members",
   "server.guests.title": "Guests",
@@ -551,7 +566,7 @@ export const messages = defineMessages("server", {
   "server.invite.invalidEmail": "Enter a valid email address.",
   "server.invite.title": "Invite people",
   "server.invite.description":
-    "Single-use invitations expire after 24 hours. A permanent link never expires and works for anyone who has it.",
+    "An invitation to a person lasts 30 days. A single-use link lasts 7 days. A permanent link never expires and works for anyone who has it.",
   "server.invite.method": "Invitation method",
   "server.invite.link": "Invite link",
   "server.invite.permaLink": "Perma link",
@@ -591,6 +606,7 @@ export const messages = defineMessages("server", {
   "server.invite.noPending": "No pending invitations.",
   "server.invite.emptyTitle": "Send the first {word}.",
   "server.invite.emptyWord": "one",
+  "server.invite.emptyExample": "Example. These are not real invitations.",
   "server.invite.neverExpires": { one: "Never expires · {count} join", other: "Never expires · {count} joins" },
   "server.invite.expires": "Expires {date}",
   "server.invite.revoke": "Revoke",
@@ -839,6 +855,35 @@ export const messages = defineMessages("server", {
   "server.sharing.waitNoticeHours": "Waiting: outside the hours of this computer",
   "server.sharing.waitNoticeNever": "Waiting: the owner does not share this computer now",
   "server.sharing.waitNoticePaused": "Waiting: the owner stopped member work for one hour",
+  "server.welcome.title": "This is {server}, the server of {owner}",
+  "server.welcome.titleNoOwner": "This is {server}, the server of another person",
+  "server.welcome.role": "Your role: {role}. This is not your own CodeBot.",
+  "server.welcome.canAgents": "You can make your own agents here. They run on the computer of the owner.",
+  "server.welcome.canShared": "You can use the projects and the chats that the owner shares with you.",
+  "server.welcome.canAdmin": "You can manage the members and the settings of this server.",
+  "server.welcome.nothingShared":
+    "Nothing is shared with you yet. Ask the owner to share a project, or make your first agent below.",
+  "server.name.own": "{name} (yours)",
+  "server.name.withOwner": "{name} ({owner})",
+  "server.memberNotice.waitOwnerActive": "Your message waits: the owner is using this computer",
+  "server.memberNotice.waitOwnerActiveBody": {
+    one: "The agent starts when the owner is away from this computer for {count} minute. Work that runs now can finish. The owner can change this rule in Server settings, Sharing.",
+    other:
+      "The agent starts when the owner is away from this computer for {count} minutes. Work that runs now can finish. The owner can change this rule in Server settings, Sharing.",
+  },
+  "server.memberNotice.waitOutsideHours": "Your message waits: it is outside the hours of this computer",
+  "server.memberNotice.waitOutsideHoursBody":
+    "The agent starts in the hours that the owner set. The owner can change the hours in Server settings, Sharing.",
+  "server.memberNotice.waitNever": "Your message waits: the owner does not share this computer now",
+  "server.memberNotice.waitNeverBody":
+    "The agent starts when the owner shares this computer again. The owner can change this in Server settings, Sharing.",
+  "server.memberNotice.waitPaused": "Your message waits: the owner stopped the work of members for one hour",
+  "server.memberNotice.waitPausedBody":
+    "The agent starts after that hour. The owner can end the stop in Server settings, Sharing.",
+  "server.memberNotice.noAccountTitle": "You have no AI account on this server",
+  "server.memberNotice.noAccountBody":
+    "An agent needs an AI account to answer. Sign in with your own account, or ask the owner to let you use the accounts of the owner (Server settings, Sharing).",
+  "server.memberNotice.noAccountAction": "Sign in to an AI account",
   "server.sharing.idleMinutes": "Idle after",
   "server.sharing.idleMinutesDescription": "Time with no keyboard or mouse input before members can start work.",
   "server.sharing.minutes": { one: "{count} minute", other: "{count} minutes" },

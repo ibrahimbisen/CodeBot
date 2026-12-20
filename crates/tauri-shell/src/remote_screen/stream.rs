@@ -185,6 +185,7 @@ pub(super) struct Context {
     encoder: Mutex<Encoder>,
     pub video: Option<super::video::Video>,
     pub stopped: AtomicBool,
+    pointer: bool,
 }
 
 impl Context {
@@ -512,7 +513,7 @@ fn build(
         let _: () = msg_send![&*config, setMinimumFrameInterval: interval];
         let format = if context.video.is_some() { YUV_420_VIDEO_RANGE } else { BGRA };
         let _: () = msg_send![&*config, setPixelFormat: format];
-        let _: () = msg_send![&*config, setShowsCursor: true];
+        let _: () = msg_send![&*config, setShowsCursor: context.pointer];
         let _: () = msg_send![&*config, setQueueDepth: 5isize];
         let output_class = output_class().ok_or("The screen stream output was not made.")?;
         let output: Option<Retained<AnyObject>> = msg_send![output_class, new];
@@ -583,6 +584,7 @@ pub async fn start(display: u32, size: (u32, u32), fps: u32, sink: FrameSink) ->
         encoder: Mutex::new(Encoder { session: std::ptr::null_mut(), size: (0, 0), software: false }),
         video: None,
         stopped: AtomicBool::new(false),
+        pointer: true,
     });
     Ok(Box::new(launch(display, size, fps, &context).await?))
 }
@@ -592,6 +594,7 @@ pub async fn start_video(
     size: (u32, u32),
     fps: u32,
     bitrate_kbps: u32,
+    show_pointer: bool,
     sink: VideoSink,
 ) -> Result<VideoStream, String> {
     let context = Arc::new(Context {
@@ -599,8 +602,10 @@ pub async fn start_video(
         encoder: Mutex::new(Encoder { session: std::ptr::null_mut(), size: (0, 0), software: true }),
         video: Some(super::video::Video::new(fps, bitrate_kbps, sink)),
         stopped: AtomicBool::new(false),
+        pointer: show_pointer,
     });
     let guard = launch(display, size, fps, &context).await?;
+    super::video::watch_still(Arc::downgrade(&context));
     Ok(VideoStream { guard: Box::new(guard), control: Arc::new(super::video::Control(context)) })
 }
 

@@ -146,6 +146,7 @@ pub trait TeamMcpOwners: Send + Sync {
     fn remove<'a>(&'a self, mcp_server_id: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>>;
     /// `signInKey(url)`: `mcpOAuthAccountKey(url) ?? url`.
     fn sign_in_key(&self, url: &str) -> String;
+    fn public_address<'a>(&'a self, url: &'a str) -> BoxFuture<'a, bool>;
 }
 
 /// `McpMemberAccess`: the member and the owners, or `None` for an owner or admin.
@@ -247,6 +248,14 @@ impl McpAccess<'_> {
 }
 
 impl McpAccess<'_> {
+    pub(crate) async fn require_public(&self, config: &Value) -> Result<(), HttpError> {
+        let Some(url) = http_url(config) else { return Ok(()) };
+        if self.owners.public_address(url).await {
+            return Ok(());
+        }
+        Err(HttpError::new(403, text("error.team.mcpPrivateAddressNotForMembers")))
+    }
+
     pub(crate) fn require_own_address(&self, servers: &[Value], url: &str) -> Result<(), HttpError> {
         let key = self.owners.sign_in_key(url);
         for server in servers {
@@ -339,6 +348,7 @@ pub async fn route_mcp(
             let id = server_field(&config, "id");
             if let Some(access) = &access {
                 require_remote_mcp(&config)?;
+                access.require_public(&config).await?;
                 if let Some(id) = id.filter(|id| has(Some(id))) {
                     access.require_own(id)?;
                 }
@@ -363,6 +373,7 @@ pub async fn route_mcp(
                     && let Some(server) = current.iter().find(|server| server_field(server, "id") == Some(id))
                 {
                     require_remote_mcp(server)?;
+                    access.require_public(server).await?;
                 }
             }
             require_mcp_list_fits(request, current.len())?
@@ -370,6 +381,7 @@ pub async fn route_mcp(
         _ => {
             if let Some(access) = &access {
                 require_remote_mcp(body.get("config").unwrap_or(&Value::Null))?;
+                access.require_public(body.get("config").unwrap_or(&Value::Null)).await?;
                 access.require_visible_test(&current, body.get("config").unwrap_or(&Value::Null))?;
             }
         }
@@ -624,6 +636,7 @@ pub async fn route_mcp_sign_in(
             let url = config.get("url").and_then(Value::as_str).unwrap_or_default();
             if let Some(access) = &access {
                 require_remote_mcp(body.get("config").unwrap_or(&Value::Null))?;
+                access.require_public(body.get("config").unwrap_or(&Value::Null)).await?;
                 access.require_own_address(&servers, url)?;
             }
             let key = sign_in_key(owners, url);
@@ -878,6 +891,9 @@ pub async fn route_storage(
             return Err(unsupported());
         };
         request.body()?;
+        if !admin {
+            return Ok(Some(RouteAnswer::Json(200, json!({ "freeBytes": null, "totalBytes": null, "userBytes": null }))));
+        }
         let mut disk = app.call("storage:get-disk", Value::Null).await.map_err(http)?;
         if capability == STORAGE_USER_FILES_CAPABILITY
             && let Some(fields) = disk.as_object_mut()
@@ -924,7 +940,12 @@ pub async fn route_storage(
         if let Some(files) = usage.get_mut("files").and_then(Value::as_array_mut) {
             files.retain(|file| !is_one_of(file, &chat_files));
         }
-        return Ok(Some(RouteAnswer::Json(200, visible_storage(usage, agent_visible.as_ref(), &shown))));
+        let mut shown_usage = visible_storage(usage, agent_visible.as_ref(), &shown);
+        if !admin && let Some(fields) = shown_usage.as_object_mut() {
+            fields.insert("freeBytes".into(), Value::Null);
+            fields.insert("breakdown".into(), json!([]));
+        }
+        return Ok(Some(RouteAnswer::Json(200, shown_usage)));
     }
     app.call(channel, Value::Object(body)).await.map_err(storage_failure)?;
     Ok(Some(RouteAnswer::Json(200, json!({}))))

@@ -246,6 +246,15 @@ section 9 of the plan, and "Chats for guests" in [servers](servers.md)).
 - When a person without earlier messages joins, the agents of the chat forget the chat before that point
   (`end_agent_memory`). The host refuses the change while an agent works in the chat.
 - Mute sets the member's notification level for the chat id (`/v1/agent-notification-levels/set`).
+- The desktop app shows a notification for a message of a person (`reply_notifications/people_messages.rs` in
+  `crates/agent-host`). It reads the channel list after each `channels-changed`, for the local server, a joined server
+  (`channel-attention-v1`) and a guest chat (`chat-guest-view-v1`). A new last message of a `member` that is unread and
+  not the reader's own (`reader_ids`, or `/v1/me` on another host) notifies once. The server mute, the server level
+  "Nothing", and the chat levels `nothing` and `needs-me` keep it silent; the list has no mentions, so a mention does not
+  pass a muted chat on the desktop. While a window has the focus, the app waits 1.5 s and reads the list again: the open
+  chat marks the message read, so it stays silent. A second message of one chat within 4 s waits, and one notification
+  then says the newest text and the count. A direct message notifies from its `team-direct-message` event with the same
+  rules, checked against the unread count of `/v1/direct/threads`; its click carries `directMemberId`.
 - `channels.read` and `/v1/channels/read` send `agentStates` for these chats: each asked agent that works, waits for an
   approval, or did not answer, with the reason only when it is a fixed app text. Both sides show it above the message
   box. Only the person who asked gets Try again in an invited chat.
@@ -278,6 +287,9 @@ that person. The account service has no part in this.
   24 hours. A question has at most 2 tries of 5 minutes.
 - Only Claude and Codex agents can visit. An agent whose Codex account has a filled `AGENTS.md` is refused, because Codex
   would add that text to each turn.
+- The window "Bring your agent into this chat" (`VisitingAgentDialog`) lists all agents of the person. An agent that cannot
+  come is off in the list and shows the reason. The list opens in the layer of the window (`mount`), because a list on the
+  page is behind a dialog. `scripts/bring-agent-clicks-e2e.ts` presses it with a real mouse.
 
 A channel can have a picture. `channel_json` keeps an optional icon (`{ name, hue }`) and an
 optional `imageUrl`. A channel save keeps both when its draft has no `icon` key. The image is a file
