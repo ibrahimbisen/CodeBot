@@ -41,6 +41,8 @@ const PROBE_EVERY_MS = 1_000;
 const LOST_MS = 2_000;
 const GAP_PATIENCE_MS = 800;
 const RELIABLE_PATIENCE_MS = 1_000;
+const REPEAT_SLACK_MS = 12;
+const MOST_REPEATS = 5;
 const TAIL_POKES_MS = [4, 12, 35, 100];
 
 export interface RemoteVideoFrameInfo {
@@ -141,6 +143,9 @@ interface Waiting {
 interface Sent {
   at: number;
   bytes: number;
+  chunk: Uint8Array;
+  repeatAt: number;
+  repeats: number;
 }
 
 export interface RemoteVideoTrackSenderPorts {
@@ -152,7 +157,16 @@ export interface RemoteVideoTrackSenderPorts {
 
 export class RemoteVideoTrackSender {
   private readonly ports: RemoteVideoTrackSenderPorts;
-  readonly stats = { messages: 0, chunks: 0, cuts: 0, silences: 0, kbps: START_KBPS, roundTripMs: 0, queueMs: 0 };
+  readonly stats = {
+    messages: 0,
+    chunks: 0,
+    cuts: 0,
+    silences: 0,
+    repeats: 0,
+    kbps: START_KBPS,
+    roundTripMs: 0,
+    queueMs: 0,
+  };
   private epoch = 1;
   private sequence = 0;
   private message = 0;
@@ -161,6 +175,8 @@ export class RemoteVideoTrackSender {
   private waitingBytes = 0;
   private readonly sent = new Map<number, Sent>();
   private inFlight = 0;
+  private repeats: Uint8Array[] = [];
+  private newestHeard = 0;
   private kbps = START_KBPS;
   private toldKbps = 0;
   private slowStart = SLOW_START_BYTES;
@@ -199,7 +215,8 @@ export class RemoteVideoTrackSender {
   take(): Uint8Array[] {
     const now = this.ports.now();
     if (!this.isReady) return this.probe(now);
-    const chunks: Uint8Array[] = [];
+    const chunks: Uint8Array[] = this.repeats;
+    this.repeats = [];
     let room = Math.min(this.room(), this.calm(now) ? LARGEST_FRAME_BYTES : CAREFUL_FRAME_BYTES);
     while (this.waiting.length > 0 && room > 0) {
       const next = this.waiting[0];
@@ -237,10 +254,13 @@ export class RemoteVideoTrackSender {
       if (at + FEEDBACK_ENTRY_BYTES > data.byteLength) break;
       const sequence = view.getUint32(at);
       const sent = this.sent.get(sequence);
+      this.newestHeard = Math.max(this.newestHeard, sequence);
       if (!sent) continue;
       const roundTrip = Math.max(0.1, now - sent.at - view.getFloat32(at + 4));
-      this.samples.push({ at: now, roundTrip });
-      this.noteRoundTrip(now, roundTrip);
+      if (sent.repeats === 0) {
+        this.samples.push({ at: now, roundTrip });
+        this.noteRoundTrip(now, roundTrip);
+      }
       this.settle(sequence, sent);
     }
     for (const [sequence, sent] of this.sent) if (sequence <= delivered) this.settle(sequence, sent);
@@ -265,6 +285,7 @@ export class RemoteVideoTrackSender {
       if (now - sent.at < LOST_MS) break;
       this.settle(sequence, sent);
     }
+    this.repeatLate(now);
     const tail = TAIL_POKES_MS[this.tail];
     if (this.wantsMore()) this.ports.poke();
     else if (tail !== undefined && now - this.lastSentAt >= tail) {
@@ -297,6 +318,8 @@ export class RemoteVideoTrackSender {
     this.waiting = [];
     this.waitingBytes = 0;
     this.sent.clear();
+    this.repeats = [];
+    this.newestHeard = 0;
     this.inFlight = 0;
     this.samples = [];
     this.buckets = [];
@@ -318,10 +341,33 @@ export class RemoteVideoTrackSender {
     view.setUint32(20, source.after);
     view.setUint32(24, size);
     bytes.set(source.data.subarray(source.offset, source.offset + size), CHUNK_HEADER_BYTES);
-    this.sent.set(this.sequence, { at: now, bytes: bytes.byteLength });
+    this.sent.set(this.sequence, {
+      at: now,
+      bytes: bytes.byteLength,
+      chunk: bytes,
+      repeatAt: now + this.repeatAfter(),
+      repeats: 0,
+    });
     this.inFlight += bytes.byteLength;
     this.stats.chunks += 1;
     return bytes;
+  }
+
+  private repeatAfter(): number {
+    const least = this.leastRoundTrip();
+    return Number.isFinite(least) ? 2 * least + REPEAT_SLACK_MS : LOST_MS;
+  }
+
+  private repeatLate(now: number): void {
+    for (const [sequence, sent] of this.sent) {
+      if (sequence >= this.newestHeard) break;
+      if (now < sent.repeatAt || sent.repeats >= MOST_REPEATS || this.stats.queueMs > QUEUE_MS) continue;
+      sent.repeats += 1;
+      sent.repeatAt = now + this.repeatAfter();
+      this.repeats.push(sent.chunk);
+      this.stats.repeats += 1;
+    }
+    if (this.repeats.length > 0) this.ports.poke();
   }
 
   private settle(sequence: number, sent: Sent): void {
