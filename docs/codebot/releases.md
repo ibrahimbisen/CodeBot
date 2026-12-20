@@ -21,13 +21,28 @@ Check for updates finds it. The app is signed, not notarized, as before.
   program, some minutes slower). The comment "Compiler settings" in the script has the measured numbers.
 - The Mac needs the Developer ID certificate in the keychain, the updater key in `~/.tauri`, `gh` with a login, `jq`,
   Bun, Rust and the Xcode Command Line Tools. The script stops with a message when the key or the certificate is missing.
-- Windows and Linux get no new files. `latest.yml` and `latest-linux.yml` of the last release that had them are carried
-  forward, so those apps see no update. The feed `tauri-latest.json` has only the Mac entry (the Windows app treats that
-  as no update). The download page sends Windows and Linux visitors to the releases page.
+- Windows and Linux: GitHub adds them to the same release afterwards (next section). Until a build finishes, those
+  apps see no update. `latest-linux.yml` stays the carried file of the old Electron apps and the Linux server script.
 - The script does not run while a GitHub Release run is active, or when `release.yml` starts on a push to `main`.
 
 To let GitHub build the releases again, restore the `push` trigger in `release.yml` and raise the minor version in
 `package.json`: GitHub uses its run number as the last part of the version, which is lower than the versions from the Mac.
+
+## Windows and Linux on GitHub
+
+`.github/workflows/platform-builds.yml` starts when the Mac release is published. It builds the Windows x64 installer
+(NSIS, `windows-latest`) and the Linux x64 AppImage and `.deb` (`ubuntu-22.04`) on free runners and adds them to that
+release, each with its entry (`windows-x86_64`, `linux-x86_64`) in `tauri-latest.json`. Rules:
+
+- The Mac release never waits for it, and it never removes, unpublishes or fails the Mac release. No required checks.
+- Newest wins: each platform has its own concurrency group with cancel-in-progress. A newer release cancels the older
+  build of that platform; Windows and Linux do not wait for each other. Users get the newest version that finished.
+- `tauri-feed.ts publish` merges entries, in any order, and reads back (5 attempts). The files are uploaded before the
+  feed entry; a failed or cancelled build deletes its own files of that version when its entry is not in the feed.
+- Skipped: an older release, a release whose feed has the entry already, and a release with only docs changes since the
+  one before. Start it by hand in the Actions tab (`tag`, `platforms`, `force`) to build again.
+- The release event only dispatches the workflow on `main`, so all builds share the Rust and Bun caches of `main`.
+- Not code-signed. The release text gets one line: SmartScreen may warn, More info > Run anyway.
 
 ## What the GitHub workflow does
 
@@ -85,7 +100,7 @@ newer than `0.79.12`.
 | --- | --- |
 | macOS (Apple silicon) | `CodeBot-<version>-arm64.dmg`, `CodeBot-<version>-arm64.zip`, their `.blockmap` files, `latest-mac.yml` |
 | Windows (x64) | `CodeBot-<version>-x64.exe` (Tauri NSIS installer, per user), its `.sig`, `latest.yml` (download page), entry `windows-x86_64` in `tauri-latest.json` |
-| Linux (x64) | `CodeBot-<version>-x86_64.AppImage`, `latest-linux.yml` |
+| Linux (x64) | `CodeBot-<version>-x86_64.AppImage` and its `.sig` (Tauri, entry `linux-x86_64`), `CodeBot-<version>-amd64.deb`; `latest-linux.yml` is carried |
 
 Each build contains the remote desktop runtime (Sunshine and Moonlight Web) in
 `resources/remote-desktop-runtime/` when `native-runtime.lock.json` pins one: the programs for that system,
