@@ -54,6 +54,8 @@ struct FakeCodex {
     turns: AtomicU64,
     threads: AtomicU64,
     requests: Arc<Mutex<Vec<String>>>,
+    prompts: Arc<Mutex<Vec<String>>>,
+    start_delay: Arc<Mutex<Option<Duration>>>,
     /// Turns whose `turn/started` was sent: a process never ends a turn before it announced it.
     started: Arc<Mutex<Vec<String>>>,
 }
@@ -113,6 +115,13 @@ impl RuntimeClient for FakeCodex {
     }
     async fn request(&self, method: &str, params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
         lock(&self.requests).push(method.to_string());
+        if matches!(method, "turn/start" | "turn/steer") {
+            lock(&self.prompts).push(params.to_string());
+            let delay = *lock(&self.start_delay);
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
+        }
         Ok(match method {
             "initialize" => json!({ "userAgent": "fake-codex/0" }),
             "account/read" => json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } }),
@@ -161,6 +170,8 @@ impl RuntimeClient for FakeCodex {
 #[derive(Default)]
 struct FakeFactory {
     requests: Arc<Mutex<Vec<String>>>,
+    prompts: Arc<Mutex<Vec<String>>>,
+    start_delay: Arc<Mutex<Option<Duration>>>,
 }
 
 impl ClientFactory for FakeFactory {
@@ -180,6 +191,8 @@ impl ClientFactory for FakeFactory {
             turns: AtomicU64::new(0),
             threads: AtomicU64::new(0),
             requests: Arc::clone(&self.requests),
+            prompts: Arc::clone(&self.prompts),
+            start_delay: Arc::clone(&self.start_delay),
             started: Arc::default(),
         }))
     }
@@ -310,7 +323,14 @@ fn interrupts(factory: &FakeFactory) -> usize {
 }
 
 async fn running_turns(host: &Arc<AgentHost>) -> usize {
-    host.run(|host| async move { host.conversation().with(&host, |runtime| runtime.active_snapshots().len()).unwrap_or(0) })
+    host.run(|host| async move {
+        host.conversation()
+            .with(&host, |runtime| {
+                let snapshots = runtime.active_snapshots();
+                snapshots.iter().filter(|(_, snapshot)| codebot_runtime::snapshot_cache::active_turn_id(snapshot).is_some()).count()
+            })
+            .unwrap_or(0)
+    })
         .await
         .unwrap_or(0)
 }
@@ -318,6 +338,11 @@ async fn running_turns(host: &Arc<AgentHost>) -> usize {
 async fn start_agent(host: &Arc<AgentHost>) {
     send(host, "hello", None, None).await;
     wait_for("the first turn ends", || open_rows(host).is_empty()).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while running_turns(host).await != 0 {
+        assert!(Instant::now() < deadline, "timeout: the chat is idle");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -426,4 +451,67 @@ async fn the_sweep_after_a_restart_removes_queued_messages_of_a_member_without_a
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows.iter().any(|row| row.people == vec!["cat".to_string()]));
     assert!(rows.iter().any(|row| row.people.is_empty()));
+}
+
+fn count(factory: &FakeFactory, method: &str) -> usize {
+    lock(&factory.requests).iter().filter(|sent| *sent == method).count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_message_does_not_start_when_the_access_ended_before_the_sweep() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory, rules) = open_with_rules(folder.path());
+    start_agent(&host).await;
+    host.ports().answer("drain", "routines.mayDrain", |_| Ok(json!(false)));
+    send(&host, "queued by ben", None, Some(ben())).await;
+    send(&host, "queued by the owner", None, None).await;
+    assert_eq!(open_rows(&host).iter().filter(|row| row.queued).count(), 2);
+    let starts = count(&factory, "turn/start");
+    rules.bar("ben");
+    host.ports().answer("drain", "routines.mayDrain", |_| Ok(json!(true)));
+    codebot_agent_host::engine_routes::drain::schedule_drain(&host, "agent-1");
+    wait_for("the queue is empty", || open_rows(&host).is_empty()).await;
+    assert_eq!(count(&factory, "turn/start"), starts + 1, "only the owner's message starts a turn");
+    let texts = lock(&factory.prompts).join("\n");
+    assert!(texts.contains("queued by the owner"));
+    assert!(!texts.contains("queued by ben"), "the message of Ben reached the provider");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_message_does_not_join_a_running_turn_when_the_access_ended_before_the_sweep() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory, rules) = open_with_rules(folder.path());
+    start_agent(&host).await;
+    let queue_mode = json!({ "agentId": "agent-1", "busyMessageMode": "queue" });
+    host.store().expect("the store").update_agent(queue_mode.as_object().expect("an object"), None).expect("the mode is saved");
+    send(&host, "please hang", None, None).await;
+    wait_for("the turn of the owner runs", || open_rows(&host).iter().any(|row| row.turn_id.is_some())).await;
+    send(&host, "queued by ben", None, Some(ben())).await;
+    let rows = open_rows(&host);
+    let turn = rows.iter().find_map(|row| row.turn_id.clone()).expect("the turn");
+    let waiting = rows.iter().find(|row| row.queued).expect("Ben's message waits").id.clone();
+    rules.bar("ben");
+    let input = json!({ "agentId": "agent-1", "deliveryId": waiting, "expectedTurnId": turn });
+    let joined = host
+        .run(move |host| async move { codebot_agent_host::queue_steer::steer_queued_message(&host, &input).await })
+        .await
+        .expect("the agent thread runs");
+    assert_eq!(count(&factory, "turn/steer"), 0, "the message of Ben reached the provider");
+    assert!(joined.is_err());
+    wait_for("the message of Ben is gone", || open_rows(&host).iter().all(|row| row.people.is_empty())).await;
+    assert_eq!(running_turns(&host).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_was_starting_when_the_access_ended_stops_after_its_start() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory, rules) = open_with_rules(folder.path());
+    start_agent(&host).await;
+    lock(&factory.start_delay).replace(Duration::from_millis(800));
+    send(&host, "please hang", None, Some(ben())).await;
+    wait_for("the message of Ben starts", || open_rows(&host).iter().any(|row| !row.queued && row.turn_id.is_none())).await;
+    rules.bar("ben");
+    access_end::schedule(&host);
+    wait_for("the turn of Ben stops", || interrupts(&factory) == 1).await;
+    wait_for("no work of Ben is left", || open_rows(&host).is_empty()).await;
 }

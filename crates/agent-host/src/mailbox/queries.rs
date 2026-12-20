@@ -1880,9 +1880,13 @@ impl MailboxStore {
     /// The open deliveries (queued, starting, running) of the chats of people, for the access end of project sharing:
     /// which member or members asked for each. Deliveries of channels, chat apps and routines are left out.
     pub fn access_end_deliveries(&self) -> Vec<EndDelivery> {
-        let msgs = self.msgs();
         let mut rows = Vec::new();
-        for delivery in self.state.deliveries.iter().filter(|d| matches!(status(d), "queued" | "starting" | "running")) {
+        let open: Vec<&Value> = self.state.deliveries.iter().filter(|d| matches!(status(d), "queued" | "starting" | "running")).collect();
+        if open.is_empty() {
+            return rows;
+        }
+        let msgs = self.msgs();
+        for delivery in open {
             let Some(message) = self.message_of(delivery, Some(&msgs)) else { continue };
             if truthy(message, "channelId") || truthy(message, "messaging") {
                 continue;

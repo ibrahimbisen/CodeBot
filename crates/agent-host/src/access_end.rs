@@ -50,12 +50,15 @@ const RETRY_WAITS: [std::time::Duration; 5] = [
     std::time::Duration::from_secs(30),
 ];
 
+const STARTING_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// What one sweep did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
     pub removed: usize,
     pub stopped: usize,
     pub failed: usize,
+    pub starting: usize,
 }
 
 fn chat_of(task: &Option<String>) -> SharedChat<'_> {
@@ -69,6 +72,25 @@ fn chat_of(task: &Option<String>) -> SharedChat<'_> {
 fn ended(service: &dyn HostService, row: &EndDelivery) -> bool {
     !row.people.is_empty()
         && row.people.iter().all(|person| !person.starts_with("local-user:") && service.channel_person_is_remote(person) && !service.sharing_can_write(person, &row.agent_id, chat_of(&row.task_id)))
+}
+
+pub fn holds_queue(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    let rows = host.mailbox().with(|mailbox| mailbox.access_end_deliveries());
+    holds(host, rows.iter().filter(|row| row.queued && row.agent_id == agent_id))
+}
+
+pub fn holds_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> bool {
+    let rows = host.mailbox().with(|mailbox| mailbox.access_end_deliveries());
+    holds(host, rows.iter().filter(|row| row.id == delivery_id))
+}
+
+fn holds<'a>(host: &Arc<AgentHost>, mut rows: impl Iterator<Item = &'a EndDelivery>) -> bool {
+    let service = host.services().host();
+    let held = service.sharing_ready() && rows.any(|row| ended(service.as_ref(), row));
+    if held {
+        schedule(host);
+    }
+    held
 }
 
 async fn stop_turn(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str, task_id: Option<&str>) -> bool {
@@ -156,6 +178,7 @@ pub async fn sweep(host: &Arc<AgentHost>) -> Outcome {
                 forget_ask(host, agent_id, turn_id);
             }
         }
+        total.starting = rows.iter().filter(|row| !row.queued && row.turn_id.is_none() && ended(service.as_ref(), row)).count();
         if !acted {
             break;
         }
@@ -193,6 +216,10 @@ pub fn schedule(host: &Arc<AgentHost>) {
         let mut retries = 0;
         loop {
             let outcome = sweep(&host).await;
+            if outcome.failed == 0 && outcome.starting > 0 {
+                tokio::time::sleep(STARTING_WAIT).await;
+                continue;
+            }
             if outcome.failed == 0 {
                 retries = 0;
             } else if let Some(wait) = RETRY_WAITS.get(retries) {

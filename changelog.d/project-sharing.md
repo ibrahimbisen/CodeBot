@@ -3,7 +3,8 @@
 - Share a project with members of the same server. In Project settings, tab People, pick a member, a level (view,
   chat or manage) and the chats that the member may read. Chats that are not picked stay hidden in the lists, the
   search, the events and the notifications. A member can leave a shared project.
-- When a share ends or a chat is unticked, the turns that the member started in those chats stop.
+- When a share ends or a chat is unticked, the turns that the member started in those chats stop. Their waiting messages do
+  not start and do not join a running turn, also when the change comes at the same moment.
 
 ### Changed
 
