@@ -414,6 +414,7 @@ function answerTurn(message) {
   if (jsonSchema !== null) return structuredTurn(started);
   if (text.startsWith("CodeBot finish check")) return finishCheckTurn(started);
   if (text.includes(DOORKEEPER)) return doorkeeperTurn(started, text);
+  if (/^\/(clear|quiet)\s*$/u.test(text.trim())) return emptySlashTurn(started, text.trim());
   const asked = requestText(text);
   const withTool = asked.includes("[claude tool]");
   if (withTool) toolStep(`toolu_e2e_${turns}`);
@@ -450,6 +451,29 @@ function answerTurn(message) {
   );
   write(frame({ type: "system", subtype: "session_state_changed", state: "idle", sdk_host_only: true }));
   log({ turnEnded: turns, session: sessionId, withTool });
+}
+
+function emptySlashTurn(started, command) {
+  if (command === "/clear") write(frame({ type: "conversation_reset", new_session_id: randomUUID() }));
+  write(
+    frame({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      duration_ms: Date.now() - started,
+      duration_api_ms: 0,
+      num_turns: 0,
+      result: "",
+      stop_reason: null,
+      total_cost_usd: 0,
+      usage: usage(),
+      modelUsage: {},
+      permission_denials: [],
+      terminal_reason: "completed",
+    }),
+  );
+  write(frame({ type: "system", subtype: "session_state_changed", state: "idle", sdk_host_only: true }));
+  log({ turnEnded: turns, session: sessionId, slash: command });
 }
 
 const DOORKEEPER = "You are the doorkeeper of a group chat";

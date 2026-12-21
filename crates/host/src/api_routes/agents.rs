@@ -32,6 +32,7 @@ pub const CAPABILITIES: &[&str] = &[
     "agent-duplication",
     "agent-memories-v1",
     "any-file-attachments",
+    "chat-commands-v1",
     "conversation-pagination",
     "conversation-unread",
     "eml-attachments",

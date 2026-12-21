@@ -392,6 +392,7 @@
     "test:claude-background-processes": "bun scripts/claude-background-processes-e2e.ts",
     "test:claude-turn-context": "bun scripts/claude-turn-context-e2e.ts",
     "test:slash-clear": "bun scripts/slash-clear-e2e.ts",
+    "test:slash-clear-shell": "bun scripts/slash-clear-shell-e2e.ts",
     "test:folder-lock": "bun scripts/folder-lock-e2e.ts",
     "test:folder-lock-confinement": "bun scripts/folder-lock-confinement-e2e.ts",
     "test:folder-lock-container": "bun scripts/folder-lock-container-e2e.ts",
