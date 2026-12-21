@@ -122,7 +122,7 @@ pub const PROVIDER_MODELS: &[ProviderModels] = &[
     ProviderModels {
         id: "claude",
         default_model: "claude-haiku-5-5",
-        new_agent_model: Some("claude-opus-5-5"),
+        new_agent_model: Some("claude-opus-5-6"),
         legacy_model_prefix: Some("claude-"),
     },
     ProviderModels { id: "grok", default_model: "grok-4.7", new_agent_model: None, legacy_model_prefix: Some("grok-") },

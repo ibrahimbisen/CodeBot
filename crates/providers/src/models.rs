@@ -362,17 +362,49 @@ pub fn fallback_models() -> Vec<ModelOption> {
     ]
 }
 
-/// `leadingModel`: only Claude has a "new agent" family.
+/// The version of a Claude Opus id: `claude-opus-<major>[-<minor>][-<date>][[variant]]` gives
+/// `(major, minor, plain)`, where `plain` is false for a `[variant]` id such as `[1m]`.
+pub fn opus_version(id: &str) -> Option<(u32, u32, bool)> {
+    let rest = id.strip_prefix("claude-opus-")?;
+    let (base, plain) = match rest.split_once('[') {
+        Some((base, _)) => (base, false),
+        None => (rest, true),
+    };
+    let mut parts = base.split('-');
+    let major_text = parts.next()?;
+    if major_text.is_empty() || major_text.len() > 3 || !major_text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let major = major_text.parse().ok()?;
+    // A short number is the minor version; a long one (a date such as `20250514`) is not.
+    let minor = parts
+        .next()
+        .filter(|part| !part.is_empty() && part.len() <= 2 && part.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|part| part.parse().ok())
+        .unwrap_or(0);
+    Some((major, minor, plain))
+}
+
+/// The index of the newest Claude Opus id (highest major, then minor; a plain id before its
+/// `[variant]`; the first in the list on a tie), so a new Opus release leads by itself.
+pub fn newest_opus_index<'a>(ids: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let mut best: Option<(usize, (u32, u32, bool))> = None;
+    for (index, id) in ids.into_iter().enumerate() {
+        let Some(version) = opus_version(id) else { continue };
+        if best.is_none_or(|(_, top)| version > top) {
+            best = Some((index, version));
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
+/// `leadingModel`: only Claude has a "new agent" family: its newest Opus.
 fn leading_index(provider: &str, models: &[ModelOption]) -> Option<usize> {
     if provider != "claude" {
         return None;
     }
-    let own = |m: &ModelOption| m.provider == provider;
-    models
-        .iter()
-        .position(|m| own(m) && m.id == "claude-opus-5-5")
-        .or_else(|| models.iter().position(|m| own(m) && m.id.starts_with("claude-opus-5-5[")))
-        .or_else(|| models.iter().position(|m| own(m) && m.id.starts_with("claude-opus-")))
+    let own: Vec<usize> = models.iter().enumerate().filter(|(_, m)| m.provider == provider).map(|(i, _)| i).collect();
+    newest_opus_index(own.iter().map(|&i| models[i].id.as_str())).map(|at| own[at])
 }
 
 fn service_tier_fields(server: &ServerModel) -> (Option<String>, Option<String>) {
@@ -498,7 +530,11 @@ pub fn build_models(provider: &str, spec: CatalogSpec, pages: &[ModelListPage]) 
     let ordered = match leading_index(provider, &sorted) {
         Some(at) => {
             let mut rest = sorted;
-            let lead = rest.remove(at);
+            let mut lead = rest.remove(at);
+            // A new agent starts on the newest Opus at High effort.
+            if lead.supported_reasoning_efforts.iter().any(|e| e == "high") {
+                lead.default_reasoning_effort = "high".into();
+            }
             std::iter::once(lead).chain(rest).collect()
         }
         None => sorted,

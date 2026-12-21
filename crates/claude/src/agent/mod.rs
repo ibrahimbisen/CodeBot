@@ -504,9 +504,8 @@ impl Inner {
             return model.to_string();
         }
         let ids: Vec<&str> = state.model_sdk_values.iter().map(|(id, _)| id.as_str()).collect();
-        let chosen = ids
-            .iter()
-            .find(|id| **id == options::CLAUDE_NEW_AGENT_MODEL)
+        let chosen = options::newest_opus(&ids)
+            .or_else(|| ids.iter().find(|id| **id == options::CLAUDE_NEW_AGENT_MODEL))
             .or_else(|| ids.iter().find(|id| id.starts_with(&format!("{}[", options::CLAUDE_NEW_AGENT_MODEL))))
             .or_else(|| ids.iter().find(|id| id.starts_with(options::CLAUDE_NEW_AGENT_MODEL_PREFIX)))
             .or_else(|| ids.iter().find(|id| **id == options::CLAUDE_DEFAULT_MODEL))

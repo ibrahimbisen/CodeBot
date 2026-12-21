@@ -50,7 +50,7 @@ pub const PICKER_PROVIDERS: [&str; 17] = [
 const DEFAULT_AGENT_PROVIDER: &str = "codex";
 
 /// `newAgentModelFamily` of the descriptors that have one: provider, model, id prefix.
-const NEW_AGENT_MODEL_FAMILIES: [(&str, &str, &str); 1] = [("claude", "claude-opus-5-5", "claude-opus-")];
+const NEW_AGENT_MODEL_FAMILIES: [(&str, &str, &str); 1] = [("claude", "claude-opus-5-6", "claude-opus-")];
 
 /// `DEVELOPMENT_DEFAULTS`: provider, model, reasoning effort.
 const DEVELOPMENT_DEFAULTS: [(&str, &str, &str); 2] =
@@ -93,6 +93,13 @@ fn leading_model<'a>(provider: &str, models: &'a [Value]) -> Option<&'a Value> {
     let (_, family, prefix) = NEW_AGENT_MODEL_FAMILIES.iter().find(|(id, _, _)| *id == provider)?;
     let own: Vec<&Value> = models.iter().filter(|model| is_provider(model, provider)).collect();
     let id = |model: &&Value| text_of(model, "id").unwrap_or_default().to_string();
+    // The newest Opus of the list leads, so a new Opus release is the default by itself.
+    if provider == "claude"
+        && let Some(at) =
+            codebot_providers::models::newest_opus_index(own.iter().map(|model| text_of(model, "id").unwrap_or_default()))
+    {
+        return Some(own[at]);
+    }
     own.iter()
         .find(|model| id(model) == *family)
         .or_else(|| own.iter().find(|model| id(model).starts_with(&format!("{family}["))))
@@ -472,6 +479,17 @@ mod tests {
         assert_eq!(text_of(new_agent_model("claude", &models).unwrap(), "id"), Some("claude-opus-5-5[1m]"));
         assert_eq!(text_of(new_agent_model("codex", &models).unwrap(), "id"), Some("gpt-6-luna"));
         assert!(new_agent_model("grok", &models).is_none());
+    }
+
+    #[test]
+    fn a_new_agent_starts_on_the_newest_opus() {
+        let models = vec![
+            model("claude", "claude-opus-5-5"),
+            model("claude", "claude-opus-5-6[1m]"),
+            model("claude", "claude-opus-5-6"),
+            model("claude", "claude-haiku-5-5"),
+        ];
+        assert_eq!(text_of(new_agent_model("claude", &models).unwrap(), "id"), Some("claude-opus-5-6"));
     }
 
     #[test]
