@@ -406,13 +406,14 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                     >
                       <SlidersHorizontal size={14} aria-hidden="true" />
                     </DropdownMenu.Trigger>
-                    <DropdownMenu.Portal mount={props.mount}>
+                    <DropdownMenu.Portal mount={workspaceElement ?? props.mount}>
                       <DropdownMenu.Content aria-label={t("remoteDesktop.stream.button")}>
                         <RemoteStreamMenuItems
                           settings={settings()}
                           onChange={(next) => props.onStreamSettingsChange?.(next)}
                           input={inputMenu()}
                           onViewerCommand={sendViewerCommand}
+                          mount={workspaceElement ?? props.mount}
                         />
                       </DropdownMenu.Content>
                     </DropdownMenu.Portal>
