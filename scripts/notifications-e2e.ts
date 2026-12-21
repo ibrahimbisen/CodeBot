@@ -323,10 +323,10 @@ async function main(): Promise<void> {
       `async ({ memberId, text }) => { await window.codebot.servers.sendDirectMessage({ memberId, text, clientMessageId: crypto.randomUUID() }); return true; }`,
       { memberId, text },
     );
-  const chatSend = (app: AppHandle, serverId: string, text: string, mentions: string[] = []) =>
+  const chatSend = (app: AppHandle, serverId: string, text: string, mentions: string[] = [], channelId = "trip") =>
     app.call(
-      `async ({ serverId, text, mentions }) => { await window.codebot.agent.channelCommand({ type: "send", operationId: crypto.randomUUID(), channelId: "trip", text, recipientAgentId: null, replyToMessageId: null, attachmentDraftIds: [], ...(mentions.length ? { mentionMemberIds: mentions } : {}) }, serverId); return true; }`,
-      { serverId, text, mentions },
+      `async ({ serverId, text, mentions, channelId }) => { await window.codebot.agent.channelCommand({ type: "send", operationId: crypto.randomUUID(), channelId, text, recipientAgentId: null, replyToMessageId: null, attachmentDraftIds: [], ...(mentions.length ? { mentionMemberIds: mentions } : {}) }, serverId); return true; }`,
+      { serverId, text, mentions, channelId },
     );
 
   if (wanted("agent")) {
@@ -479,11 +479,165 @@ async function main(): Promise<void> {
       chatSend(host, "local", "@Bob please answer", [bobId]).then(() => undefined),
     );
     const phoneMention = (mention.phone["bob-phone"] ?? []).length === 1;
-    const deskMention = (mention.desktop.client ?? []).length >= 1;
+    const deskMention = (mention.desktop.client ?? []).some((entry) => entry.body.includes("please answer"));
     checks.add("group, chat muted, a mention: a push to Bob", phoneMention, describe(mention));
-    say(`GAP muted chat with a mention on the desktop: ${deskMention ? "shown" : "not shown"}`);
-    row("muted chat, with a mention (desktop: gap)", deskMention, phoneMention, mention);
+    checks.add(
+      "group, chat muted, a mention: a desktop notification on Bob's computer",
+      deskMention,
+      describe(mention),
+    );
+    row("muted chat, with a mention", deskMention, phoneMention, mention);
     await setLevel(bob.name, "trip", null);
+  }
+
+  if (wanted("guest")) {
+    await host.call(
+      `async () => window.codebot.hostAdmin.setAdvancedFeature({ feature: "channels", enabled: true }, "local")`,
+    );
+    const save = (channelId: string, name: string, people: string[]) =>
+      host.call(
+        `async ({ channelId, name, people }) => window.codebot.agent.channelCommand({ type: "save", operationId: crypto.randomUUID(), channelId, draft: { name, title: "", instructions: "", members: [], leadAgentId: null, people: people.map((memberId) => ({ memberId })), talk: "people" } }, "local")`,
+        { channelId, name, people },
+      );
+    await save("picnic", "Picnic", []);
+    await save("secret-trip", "Secret trip", [bobId]);
+    const invited = await until(
+      "the invitation of the guest",
+      () =>
+        host.call<{ invites: Array<{ inviteUrl: string }> }>(
+          `async () => window.codebot.agent.channelGuests({ channelId: "picnic", action: "invite", email: "cleo@example.com", showEarlier: false }, "local")`,
+        ),
+      (value) => value.invites.length >= 1,
+      120_000,
+    );
+    const inviteToken = new URL(invited.invites[0]?.inviteUrl ?? "http://x/").searchParams.get("invite") ?? "";
+    const cleo = await world.signUp("Cleo Guest", "cleo@example.com");
+    const accepted = await world.api("/v2/remote/invites/accept", cleo.token, { token: inviteToken });
+    say(`guest accept: ${accepted.status}`);
+    const door = await until(
+      "the guest's account lists the chat",
+      () => world.useGuestChatHost(cleo.name),
+      (found) => found,
+      60_000,
+    );
+    checks.add("chat guest: the guest joins the host of the chat", door && accepted.status === 200, accepted.status);
+    await world.addPeer(cleo.name);
+    await world.online(cleo.name);
+    await until(
+      "the guest is in the chat",
+      () => world.ask(cleo.name, "POST", "/v1/channels/guest-view", {}),
+      (answer) => answer.status === 200,
+      60_000,
+    );
+    const cleoId = await idOf(cleo.name);
+    const doorId = world.targets.get(cleo.name)?.hostId ?? "";
+    const compatibility = JSON.stringify((await world.ask(cleo.name, "GET", "/v1/compatibility")).body);
+    checks.add(
+      "chat guest: the chat names push notifications",
+      compatibility.includes("push-notifications-v1"),
+      compatibility.slice(0, 400),
+    );
+    const cleoPhone: Phone = {
+      name: "cleo-phone",
+      peer: cleo.name,
+      token: "c1".repeat(32),
+      secret: randomBytes(32),
+      hostId: doorId,
+    };
+    phones.push(cleoPhone);
+    const registered = await registerPhone(cleoPhone).then(
+      () => true,
+      (error) => {
+        say(`guest registration: ${String(error)}`);
+        return false;
+      },
+    );
+    checks.add("chat guest: the phone registers with the chat", registered);
+    await quiet();
+
+    const first = await observe(apps, () =>
+      chatSend(host, "local", "picnic at noon?", [], "picnic").then(() => undefined),
+    );
+    const toCleo = first.phone["cleo-phone"] ?? [];
+    const guestOk =
+      toCleo.length === 1 &&
+      toCleo[0]?.opened?.kind === "chat-message" &&
+      toCleo[0]?.opened?.serverId === doorId &&
+      toCleo[0]?.opened?.agentId === "picnic" &&
+      toCleo[0]?.opened?.title === "Picnic" &&
+      toCleo[0]?.opened?.body === "Ada Owner: picnic at noon?";
+    checks.add(
+      "chat guest: one push to the guest's phone, for the chat on the chat's address",
+      guestOk,
+      describe(first),
+    );
+    checks.add(
+      "chat guest: no push to a member who is not in the chat",
+      (first.phone["bob-phone"] ?? []).length === 0,
+      describe(first),
+    );
+    row("chat guest gets a group message", true, guestOk, first);
+
+    const other = await observe(apps, () =>
+      chatSend(host, "local", "only for Bob", [], "secret-trip").then(() => undefined),
+    );
+    const privateOk = (other.phone["cleo-phone"] ?? []).length === 0;
+    checks.add("chat guest: no push for a chat that the guest is not in", privateOk, describe(other));
+    row("chat guest, another chat (privacy)", true, privateOk, other);
+
+    const back = await observe(apps, async () => {
+      await world.ask(cleo.name, "POST", "/v1/channels/commands", {
+        type: "send",
+        operationId: crypto.randomUUID(),
+        channelId: "picnic",
+        text: "noon is good",
+        recipientAgentId: null,
+        replyToMessageId: null,
+        attachmentDraftIds: [],
+      });
+    });
+    const senderQuiet = (back.phone["cleo-phone"] ?? []).length === 0;
+    const toAda = back.phone["ada-phone"] ?? [];
+    checks.add("chat guest sends: no push to the guest", senderQuiet, describe(back));
+    checks.add(
+      "chat guest sends: one push to the owner's phone",
+      toAda.length === 1 && (toAda[0]?.opened?.body ?? "").includes("noon is good"),
+      describe(back),
+    );
+    row("chat guest sends a message", (back.desktop.host ?? []).length >= 1, senderQuiet && toAda.length === 1, back);
+
+    await world.ask(cleo.name, "POST", "/v1/agent-notification-levels/set", { agentId: "picnic", level: "nothing" });
+    await sleep(1_500);
+    const muted = await observe(apps, () =>
+      chatSend(host, "local", "still there?", [], "picnic").then(() => undefined),
+    );
+    const mutedOk = (muted.phone["cleo-phone"] ?? []).length === 0;
+    checks.add("chat guest muted the chat: no push", mutedOk, describe(muted));
+    row("chat guest, muted chat", true, mutedOk, muted);
+    const called = await observe(apps, () =>
+      chatSend(host, "local", "@Cleo answer please", [cleoId], "picnic").then(() => undefined),
+    );
+    const calledOk = (called.phone["cleo-phone"] ?? []).length === 1;
+    checks.add("chat guest muted the chat, a mention: one push", calledOk, describe(called));
+    row("chat guest, muted chat with a mention", true, calledOk, called);
+    await world.ask(cleo.name, "POST", "/v1/agent-notification-levels/set", { agentId: "picnic", level: null });
+
+    await registerPhone(cleoPhone, { preview: false });
+    const hidden = await observe(apps, () =>
+      chatSend(host, "local", "secret picnic plan", [], "picnic").then(() => undefined),
+    );
+    const hiddenOk =
+      (hidden.phone["cleo-phone"] ?? []).length === 1 &&
+      !(hidden.phone["cleo-phone"]?.[0]?.opened?.body ?? "secret").includes("secret");
+    checks.add("chat guest, previews off: the push has no text", hiddenOk, describe(hidden));
+    row("chat guest, previews off", true, hiddenOk, hidden);
+
+    await registerPhone(cleoPhone, { away: false });
+    const open = await observe(apps, () => chatSend(host, "local", "app open?", [], "picnic").then(() => undefined));
+    const openOk = (open.phone["cleo-phone"] ?? []).length === 0;
+    checks.add("chat guest, phone app in front: no push", openOk, describe(open));
+    row("chat guest, phone app in front", true, openOk, open);
+    await removePhone(cleoPhone);
   }
 
   if (wanted("levels")) {

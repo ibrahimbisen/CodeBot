@@ -37,6 +37,9 @@ pub const CAPABILITIES: &[&str] = &[
     VIEW_CAPABILITY,
     VISITING_CAPABILITY,
     MESSAGE_DELETE,
+    crate::api_routes::push::PUSH_NOTIFICATIONS_CAPABILITY,
+    crate::api_routes::push::ANDROID_PUSH_NOTIFICATIONS_CAPABILITY,
+    crate::api_routes::push::COMPUTER_ACTIVITY_CAPABILITY,
 ];
 
 const EVENT_CAPABILITIES: &[&str] = &[CHATS, GROUP_CHAT, LEVELS, VIEW_CAPABILITY];
@@ -191,7 +194,7 @@ impl GuestGate {
         Caller { name: Some(guest_name(member)), ..Caller::of(member) }
     }
 
-    fn is_guest(member: &MemberSummary) -> bool {
+    pub fn is_guest(member: &MemberSummary) -> bool {
         member.role == TeamRole::Member && !member.disabled
     }
 
@@ -632,7 +635,7 @@ fn guest_channel(channel: &Value, member_id: &str, may_ask: bool) -> Value {
     }
     if let Some(last) = channel.get("lastMessage") {
         let last = if last.is_object() {
-            let mut preview = copied(last, &["authorName", "status", "text", "at"]);
+            let mut preview = copied(last, &["authorName", "status", "text", "at", "mentionsReader"]);
             if let Some(author) = last.get("author") {
                 preview.insert("author".into(), Value::Object(copied(author, &["kind", "id"])));
             }

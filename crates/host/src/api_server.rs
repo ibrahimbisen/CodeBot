@@ -972,6 +972,14 @@ impl Inner {
         };
         let request = crate::api_routes::RouteRequest::new(&self.front, &host_request, &path, &query, &session.member)
             .with_session(Some(session.session_id.as_str()));
+        if GuestGate::is_guest(&session.member) {
+            if crate::client_use::is_client_use(request.method, &path) {
+                self.routes.session_use().record(&session.session_id, &session.member.id);
+            }
+            if let Some(answer) = crate::api_routes::push::route_push(&request, self.routes.push()).await? {
+                return Ok(answer.into());
+            }
+        }
         guests.answer(&request, &|_| self.presence()).await.map(Into::into)
     }
 

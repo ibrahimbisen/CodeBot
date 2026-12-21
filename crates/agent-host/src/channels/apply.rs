@@ -442,6 +442,7 @@ fn stored_person_message(
     let author = json!({ "kind": "member", "id": actor["id"], "name": actor["name"] });
     let mut sent = message(host, &current_id, None, author, text, Some(id.to_string()), None);
     sent["message"]["replyToMessageId"] = command["replyToMessageId"].clone();
+    people::keep_mentions(&mut sent, command);
     if let Some(attached) = attached {
         sent["message"]["attachments"] = json!(attached.attachments);
     }
@@ -600,6 +601,7 @@ async fn stored_send(host: &Arc<AgentHost>, channel: &Value, command: &Value, ac
     let author = json!({ "kind": "member", "id": actor["id"], "name": actor["name"] });
     let mut sent = message(host, &current_id, task["id"].as_str(), author, &text, Some(id.to_string()), None);
     sent["message"]["replyToMessageId"] = command["replyToMessageId"].clone();
+    people::keep_mentions(&mut sent, command);
     if let Some(attached) = attached {
         sent["message"]["attachments"] = json!(attached.attachments);
     }
@@ -650,6 +652,12 @@ async fn send(host: &Arc<AgentHost>, channel: &Value, command: &Value, actor: &V
     }
     let people_chat = people::is_people_chat(channel);
     let mentions = if people_chat { people::mentioned(channel, &command)? } else { Vec::new() };
+    if let Some(fields) = command.as_object_mut() {
+        fields.remove("mentionMemberIds");
+        if !mentions.is_empty() {
+            fields.insert("mentionMemberIds".into(), json!(mentions));
+        }
+    }
     if people_chat && let Some(reply) = command["replyToMessageId"].as_str().filter(|reply| !reply.is_empty()) {
         let since = people::require_reader(channel, s(actor, "id"))?;
         let found = channels.message(s(channel, "id"), reply)?;

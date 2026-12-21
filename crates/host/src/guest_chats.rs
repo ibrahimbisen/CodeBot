@@ -28,6 +28,17 @@ const LEAVE_PAUSE: Duration = Duration::from_millis(500);
 pub const GUESTS_EVENT: &str = "chat-guests";
 
 pub type GatewayAttach = Box<dyn FnOnce(&Arc<HostService>) + Send>;
+pub type GuestLevel = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+pub type GuestUse = Arc<dyn Fn(&str, &str) -> Option<u64> + Send + Sync>;
+
+pub struct GuestDoorPush {
+    pub channel_id: String,
+    pub store: SharedTeamStore,
+    pub level: GuestLevel,
+    pub last_use: GuestUse,
+}
+
+pub type GuestPushFactory = Arc<dyn Fn(GuestDoorPush) -> Arc<dyn crate::api_routes::push::TeamPush> + Send + Sync>;
 pub type GatewayFactory = Arc<dyn Fn(&Path, &SharedTeamStore) -> Option<(Arc<dyn WebRtcGateway>, GatewayAttach)> + Send + Sync>;
 
 pub struct GuestChatsConfig {
@@ -71,6 +82,7 @@ struct State {
 pub struct GuestChats {
     config: GuestChatsConfig,
     chats: OnceLock<Arc<dyn TeamAgentApi>>,
+    push: OnceLock<GuestPushFactory>,
     state: Mutex<State>,
     turn: tokio::sync::Mutex<()>,
     watching: std::sync::atomic::AtomicBool,
@@ -103,6 +115,7 @@ impl GuestChats {
         Arc::new_cyclic(|me| Self {
             config,
             chats: OnceLock::new(),
+            push: OnceLock::new(),
             state: Mutex::default(),
             turn: tokio::sync::Mutex::new(()),
             watching: std::sync::atomic::AtomicBool::new(false),
@@ -124,6 +137,10 @@ impl GuestChats {
                 }
             });
         }
+    }
+
+    pub fn set_push(&self, factory: GuestPushFactory) {
+        let _ = self.push.set(factory);
     }
 
     pub fn available(&self) -> bool {
@@ -264,6 +281,18 @@ impl GuestChats {
             on_status: None,
         });
         api.attach(&service);
+        if let Some(factory) = self.push.get() {
+            let chats = self.me.clone();
+            let level_channel = record.channel_id.clone();
+            let uses = Arc::clone(api.routes().session_use());
+            let push = factory(GuestDoorPush {
+                channel_id: record.channel_id.clone(),
+                store: store.clone(),
+                level: Arc::new(move |member_id| chats.upgrade()?.record(&level_channel)?.levels.get(member_id).cloned()),
+                last_use: Arc::new(move |member_id, session_id| uses.last_elsewhere(member_id, session_id)),
+            });
+            api.routes().set_push(push);
+        }
         if let Some(choice) = self.config.signal_home.clone() {
             service.set_signal_home_choice(choice);
         }

@@ -98,6 +98,7 @@ pub fn app_host(context: &Context) -> Arc<HostApp> {
         let store = app.team_api().store();
         app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store, Arc::clone(&app.service)));
         if let Some(chats) = app.team_api().routes().chat_agents() {
+            app.guest_chats().set_push(team_api_routes::guest_push(context));
             app.guest_chats().set_chats(Arc::clone(chats));
             if app.guest_chats().available() {
                 app.team_api().install_routes(|routes| {

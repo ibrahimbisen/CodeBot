@@ -250,8 +250,9 @@ section 9 of the plan, and "Chats for guests" in [servers](servers.md)).
   `crates/agent-host`). It reads the channel list after each `channels-changed`, for the local server, a joined server
   (`channel-attention-v1`) and a guest chat (`chat-guest-view-v1`). A new last message of a `member` that is unread and
   not the reader's own (`reader_ids`, or `/v1/me` on another host) notifies once. The server mute, the server level
-  "Nothing", and the chat levels `nothing` and `needs-me` keep it silent; the list has no mentions, so a mention does not
-  pass a muted chat on the desktop. While a window has the focus, the app waits 1.5 s and reads the list again: the open
+  "Nothing", and the chat levels `nothing` and `needs-me` keep it silent, except for a mention of the reader: the host
+  keeps the mentioned people of a message (`mentions` of the entry), and the list marks the last message with
+  `mentionsReader` for each of them, so a mention passes a muted chat as on the phone. While a window has the focus, the app waits 1.5 s and reads the list again: the open
   chat marks the message read, so it stays silent. A second message of one chat within 4 s waits, and one notification
   then says the newest text and the count. A direct message notifies from its `team-direct-message` event with the same
   rules, checked against the unread count of `/v1/direct/threads`; its click carries `directMemberId`.

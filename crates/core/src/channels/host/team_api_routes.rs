@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use codebot_host::ports::BoxFuture;
 use codebot_host::api_routes::push::{PushViewer, TeamLiveActivity, TeamPush};
 use codebot_agent_host::live_activity::{LiveActivityPorts, LiveActivityPush, LiveActivityShowsOf, LiveViewer};
-use codebot_agent_host::push_notifications::{DESKTOP_USE_MS, Later, PushNotifications, PushPorts, Sent, Viewer};
+use codebot_agent_host::push_notifications::{DESKTOP_USE_MS, GuestChat, GuestDoor, Later, PushNotifications, PushPorts, Sent, Viewer};
 use codebot_agent_host::reply_notifications::content::Levels;
 use serde_json::{Value, json};
 
@@ -506,7 +506,8 @@ impl PushPorts for AppPushPorts {
 
     fn send(&self, request: Value) -> Sent<'_> {
         Box::pin(async move {
-            let host_id = self.agents().and_then(|agents| agents.store.lock().identity()).map(|identity| identity.server_id);
+            let door = request.get("hostId").and_then(Value::as_str).map(str::to_string);
+            let host_id = door.or_else(|| self.agents().and_then(|agents| agents.store.lock().identity()).map(|identity| identity.server_id));
             let Some(host_id) = host_id else {
                 return Err(codebot_host::texts::text("error.auth.hostCredentialUnavailable"));
             };
@@ -587,6 +588,52 @@ impl TeamLiveActivity for LiveActivityRoutes {
 }
 
 struct PushRoutes(Arc<PushNotifications>);
+
+pub fn guest_push(context: &Context) -> codebot_host::guest_chats::GuestPushFactory {
+    let service = Arc::clone(&push_notifications(context).service);
+    Arc::new(move |door: codebot_host::guest_chats::GuestDoorPush| {
+        service.add_guest_door(&door.channel_id, GuestDoor { level: door.level, last_use: door.last_use });
+        Arc::new(GuestPushRoutes { service: Arc::clone(&service), channel_id: door.channel_id, store: door.store }) as Arc<dyn TeamPush>
+    })
+}
+
+struct GuestPushRoutes {
+    service: Arc<PushNotifications>,
+    channel_id: String,
+    store: codebot_team::store::SharedTeamStore,
+}
+
+impl TeamPush for GuestPushRoutes {
+    fn register(&self, session_id: &str, viewer: PushViewer, android: bool, value: &Value) -> bool {
+        let Some(identity) = self.store.lock().identity() else { return false };
+        if value.get("serverId").and_then(Value::as_str) != Some(identity.server_id.as_str()) {
+            return false;
+        }
+        let guest = GuestChat { host_id: identity.server_id, channel_id: self.channel_id.clone() };
+        let viewer = Viewer { member_id: viewer.member_id, protocol: viewer.protocol, capabilities: viewer.capabilities };
+        self.service.register_guest(session_id, viewer, android, value, guest).is_ok()
+    }
+
+    fn remove(&self, session_id: &str) {
+        self.service.remove(session_id);
+    }
+
+    fn set_thread_replies(&self, _session_id: &str, _replies: bool) {}
+
+    fn disconnected(&self, session_id: &str) {
+        self.service.disconnected(session_id);
+    }
+
+    fn reconnected(&self, session_id: &str) {
+        self.service.reconnected(session_id);
+    }
+
+    fn computer_input(&self, session_id: &str, member_id: &str, idle_seconds: f64) -> bool {
+        self.service.computer_input(session_id, member_id, idle_seconds)
+    }
+
+    fn leftover(&self, _member_id: &str, _event: &Value) {}
+}
 
 impl TeamPush for PushRoutes {
     fn register(&self, session_id: &str, viewer: PushViewer, android: bool, value: &Value) -> bool {

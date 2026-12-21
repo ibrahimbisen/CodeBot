@@ -217,6 +217,16 @@ pub fn mentioned(channel: &Value, command: &Value) -> AgentResult<Vec<String>> {
     Ok(ids)
 }
 
+pub fn keep_mentions(entry: &mut Value, command: &Value) {
+    if let Some(ids) = command.get("mentionMemberIds").filter(|ids| ids.as_array().is_some_and(|ids| !ids.is_empty())) {
+        entry["mentions"] = ids.clone();
+    }
+}
+
+pub fn mentions_reader(entry: &Value, member_id: &str) -> bool {
+    entry.get("mentions").and_then(Value::as_array).is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(member_id)))
+}
+
 /// A channel for `member_id`: the stored value, or `error.backend.channelNotFound` when they may not read it.
 pub fn readable(host: &AgentHost, channel_id: &str, member_id: &str) -> AgentResult<(Value, i64)> {
     let channel = store(host).channel(channel_id)?;

@@ -795,7 +795,7 @@ impl Pipeline {
         let mut hold: Option<Duration> = None;
         for message in messages {
             let key = chat_key(server_id, None, Some(&message.channel_id));
-            if !people_messages::chat_notifies(level.as_deref(), &levels, &message.channel_id) {
+            if !people_messages::chat_notifies(level.as_deref(), &levels, &message.channel_id, message.mentioned) {
                 lock(&self.held).remove(&key);
                 continue;
             }
@@ -878,7 +878,7 @@ impl Pipeline {
         let count = lock(&self.direct_waiting).remove(&key).unwrap_or(1);
         let level = self.reply_level(services, server_id).await;
         let levels = self.agent_levels(services, server_id).await;
-        if !people_messages::chat_notifies(level.as_deref(), &levels, sender) {
+        if !people_messages::chat_notifies(level.as_deref(), &levels, sender, false) {
             return;
         }
         let threads = self.direct_threads(services, server_id).await;
