@@ -58,6 +58,10 @@ pub trait PushPorts: Send + Sync {
     /// `workflowAllows(viewer, graph, need)`.
     fn workflow_allows(&self, member_id: &str, protocol: i64, agents: &[Value], graph: &Value, need: &str) -> bool;
     fn send(&self, request: Value) -> Sent<'_>;
+    /// The shown name of a member of this host (for the push of a direct message). The default: none.
+    fn member_name(&self, _member_id: &str) -> Option<String> {
+        None
+    }
 }
 
 /// `liveActivityShows(sessionId, subject, alert, startedAt)`: the phone's Live Activity shows the event, so no
@@ -540,6 +544,18 @@ impl PushNotifications {
                 me.runtime.clone().spawn(me.deliver(event, None));
             })
             .keep();
+        // The direct messages of people (`team-direct-message`) of this host.
+        let me = Arc::downgrade(self);
+        host.services()
+            .host_events()
+            .subscribe(move |name, args| {
+                if name != DIRECT_PUSH_EVENT {
+                    return;
+                }
+                let (Some(me), Some(event)) = (me.upgrade(), args.get(0)) else { return };
+                me.runtime.clone().spawn(me.deliver_direct_message(event.clone()));
+            })
+            .keep();
         // `signInWaits.on("signInWait", ...)`.
         let me = Arc::downgrade(self);
         host.providers().sign_in_waits().on(Arc::new(move |wait| {
@@ -956,52 +972,106 @@ impl PushNotifications {
     /// of the person for this chat (`all`; `needs-me` and `nothing`, the mute, as "mentions only"; none set: `all`). A
     /// mention always sends the push.
     async fn deliver_chat_message(self: Arc<Self>, message: Value) {
-        let Some(host) = self.host.upgrade() else { return };
         let (Some(channel_id), Some(sender_id)) = (str_of(&message, "channelId"), str_of(&message, "senderId")) else { return };
         let list = |key: &str| -> HashSet<String> {
             message.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
         };
-        let (people, mentions) = (list("people"), list("mentions"));
-        let targets = self.targets(&message, None, true, |registration| {
-            let stored = &registration.stored;
-            people.contains(&stored.member_id)
-                && stored.member_id != sender_id
-                && stored.has_target()
-                && (stored.away() || !registration.connected)
-        });
-        if targets.is_empty() {
+        let people = PeopleMessage {
+            kind: crate::channels::people::CHAT_PUSH_KIND,
+            members: list("people"),
+            sender_id: sender_id.to_string(),
+            chat_key: channel_id.to_string(),
+            mentions: list("mentions"),
+            agent_id: channel_id.to_string(),
+            title: redact_text(str_of(&message, "channelName").unwrap_or_default()).trim().to_string(),
+            sender_name: redact_text(str_of(&message, "senderName").unwrap_or_default()),
+            text: redact_text(str_of(&message, "text").unwrap_or_default()),
+        };
+        self.deliver_people(&message, people).await;
+    }
+
+    /// A direct message of a person to a person (`team-direct-message`): the recipient's phones on this host get the
+    /// push, with the rules of `deliver_chat_message` (no mentions; the chat is the sender, as on the desktop). This
+    /// host owns the push: the phone registers with each server it uses, so the recipient's own computer does not
+    /// send one for a message of a remote server (no double push).
+    async fn deliver_direct_message(self: Arc<Self>, event: Value) {
+        let Some(message) = event.get("message") else { return };
+        let (Some(sender_id), Some(recipient_id)) = (str_of(message, "senderMemberId"), str_of(message, "recipientMemberId")) else {
             return;
+        };
+        let sender_name = self.ports.member_name(sender_id).unwrap_or_default();
+        let people = PeopleMessage {
+            kind: DIRECT_PUSH_KIND,
+            members: [recipient_id.to_string()].into(),
+            sender_id: sender_id.to_string(),
+            chat_key: sender_id.to_string(),
+            mentions: HashSet::new(),
+            agent_id: format!("direct:{sender_id}"),
+            title: redact_text(&sender_name).trim().to_string(),
+            sender_name: redact_text(&sender_name),
+            text: redact_text(str_of(message, "text").unwrap_or_default()),
+        };
+        self.deliver_people(&event, people).await;
+    }
+
+    async fn deliver_people(self: Arc<Self>, received: &Value, message: PeopleMessage) {
+        let Some(host) = self.host.upgrade() else { return };
+        let kind = message.kind;
+        let mut candidates = Vec::new();
+        {
+            let state = self.state();
+            for registration in &state.registrations {
+                let stored = &registration.stored;
+                if !message.members.contains(&stored.member_id) {
+                    continue;
+                }
+                let skip = people_push_skip(&PeopleFacts {
+                    sender: stored.member_id == message.sender_id,
+                    has_target: stored.has_target(),
+                    away: stored.away() || !registration.connected,
+                    server_level: None,
+                    chat_level: None,
+                    mentioned: false,
+                });
+                match skip {
+                    Some(reason) => log_push(kind, Some(reason)),
+                    None => candidates.push(registration.id),
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        let targets = self.targets(received, None, true, |registration| candidates.contains(&registration.id));
+        for _ in targets.len()..candidates.len() {
+            log_push(kind, Some("phone-muted-or-member-removed"));
         }
         let agents = host.services().agents().list_agents().await.unwrap_or_default();
         let delivery = Delivery { desktop_notifies: false, host_event: None, now: now_ms(), thread_id: None };
+        let count = targets.len();
         let targets = self.reached(targets, None, &agents, &delivery).await;
-        let sender = redact_text(str_of(&message, "senderName").unwrap_or_default());
-        let text = redact_text(str_of(&message, "text").unwrap_or_default());
+        for _ in targets.len()..count {
+            log_push(kind, Some("member-uses-a-computer"));
+        }
         for target in targets {
             let stored = &target.stored;
             let (server, levels) = self.ports.member_levels(&stored.member_id);
             let server_level = server.unwrap_or_else(|| stored.text("level").unwrap_or("all").to_string());
-            if server_level == "nothing" {
-                continue;
-            }
-            if !chat_message_pushes(&levels, channel_id, mentions.contains(&stored.member_id)) {
-                continue;
-            }
-            let preview = if stored.preview() {
-                crate::reply_notifications::plain_preview(&text).filter(|text| !text.is_empty())
-            } else {
-                None
-            };
-            let short = format!("{}: {}", sender.trim(), "Sent a message");
-            let body = preview.map_or_else(|| short.clone(), |preview| format!("{}: {preview}", sender.trim()));
-            let content = json!({
-                "serverId": stored.text("serverId").unwrap_or_default(),
-                "agentId": channel_id,
-                "threadId": null,
-                "kind": crate::channels::people::CHAT_PUSH_KIND,
-                "title": redact_text(str_of(&message, "channelName").unwrap_or_default()).trim(),
-                "body": body,
+            let skip = people_push_skip(&PeopleFacts {
+                sender: false,
+                has_target: true,
+                away: true,
+                server_level: Some(&server_level),
+                chat_level: levels.get(&message.chat_key).map(String::as_str),
+                mentioned: message.mentions.contains(&stored.member_id),
             });
+            if let Some(reason) = skip {
+                log_push(kind, Some(reason));
+                continue;
+            }
+            let content = people_push_content(stored.text("serverId").unwrap_or_default(), &message, stored.preview());
+            let short = format!("{}: {}", message.sender_name.trim(), "Sent a message");
+            log_push(kind, None);
             self.runtime.spawn(Arc::clone(&self).send(target, content, short));
         }
     }
@@ -1298,6 +1368,88 @@ pub(crate) async fn write_file(path: PathBuf, registrations: Vec<Value>) {
     }
 }
 
+/// The host event with each direct message of this host, for the push service only (not for the windows).
+pub const DIRECT_PUSH_EVENT: &str = "directMessagePush";
+/// The kind of the sealed push of a direct message of a person.
+pub const DIRECT_PUSH_KIND: &str = "direct-message";
+
+/// A message of a person, ready for the pushes: `members` may get it, `chat_key` is the key of its level.
+struct PeopleMessage {
+    kind: &'static str,
+    members: HashSet<String>,
+    sender_id: String,
+    chat_key: String,
+    mentions: HashSet<String>,
+    agent_id: String,
+    title: String,
+    sender_name: String,
+    text: String,
+}
+
+/// What decides the push of a message of a person to one phone.
+#[derive(Default)]
+struct PeopleFacts<'a> {
+    sender: bool,
+    has_target: bool,
+    away: bool,
+    server_level: Option<&'a str>,
+    chat_level: Option<&'a str>,
+    mentioned: bool,
+}
+
+/// `None`: the phone gets the push; else the reason that it does not.
+fn people_push_skip(facts: &PeopleFacts<'_>) -> Option<&'static str> {
+    if facts.sender {
+        return Some("sender");
+    }
+    if !facts.has_target {
+        return Some("no-push-token");
+    }
+    if !facts.away {
+        return Some("phone-app-open");
+    }
+    if facts.server_level == Some("nothing") {
+        return Some("server-muted");
+    }
+    let levels: Levels = facts.chat_level.map(|level| [("chat".to_string(), level.to_string())].into()).unwrap_or_default();
+    if !chat_message_pushes(&levels, "chat", facts.mentioned) {
+        return Some("chat-muted");
+    }
+    None
+}
+
+/// The sealed content of the push of a message of a person: "name: preview" with previews on, else "name: Sent a
+/// message".
+fn people_push_content(server_id: &str, message: &PeopleMessage, preview: bool) -> Value {
+    let sender = message.sender_name.trim();
+    let preview = if preview { crate::reply_notifications::plain_preview(&message.text).filter(|text| !text.is_empty()) } else { None };
+    // The title of a direct message is the sender already.
+    let named = !sender.is_empty() && message.kind != DIRECT_PUSH_KIND;
+    let body = match (preview, named) {
+        (Some(preview), true) => format!("{sender}: {preview}"),
+        (Some(preview), false) => preview,
+        (None, true) => format!("{sender}: Sent a message"),
+        (None, false) => "Sent a message".to_string(),
+    };
+    let title = if message.title.is_empty() { sender.to_string() } else { message.title.clone() };
+    json!({
+        "serverId": server_id,
+        "agentId": message.agent_id,
+        "threadId": null,
+        "kind": message.kind,
+        "title": title,
+        "body": body,
+    })
+}
+
+/// One line for each push of a message of a person: sent, or not sent and why. Never a token or a text.
+fn log_push(kind: &str, skipped: Option<&str>) {
+    match skipped {
+        None => tracing::info!(kind, "Phone push of a message of a person: sent"),
+        Some(reason) => tracing::info!(kind, reason, "Phone push of a message of a person: skipped"),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegisterFailure {
     Invalid,
@@ -1332,6 +1484,54 @@ mod tests {
         // The mute of another chat does not count.
         let other: crate::reply_notifications::content::Levels = [("other".to_string(), "nothing".to_string())].into();
         assert!(chat_message_pushes(&other, "chat", false));
+    }
+
+    fn people(kind: &'static str, title: &str) -> PeopleMessage {
+        PeopleMessage {
+            kind,
+            members: HashSet::new(),
+            sender_id: "pat".into(),
+            chat_key: "c1".into(),
+            mentions: HashSet::new(),
+            agent_id: "c1".into(),
+            title: title.into(),
+            sender_name: "Pat".into(),
+            text: "See you at **six**".into(),
+        }
+    }
+
+    #[test]
+    fn a_push_of_a_person_shows_the_name_and_a_preview_only_with_previews_on() {
+        let direct = people(DIRECT_PUSH_KIND, "Pat");
+        let shown = people_push_content("s1", &direct, true);
+        assert_eq!(shown["title"], "Pat");
+        assert_eq!(shown["kind"], DIRECT_PUSH_KIND);
+        assert!(shown["body"].as_str().unwrap().starts_with("See you"), "{shown}");
+        let hidden = people_push_content("s1", &direct, false);
+        assert_eq!(hidden["body"], "Sent a message");
+        let group = people(crate::channels::people::CHAT_PUSH_KIND, "Family");
+        let shown = people_push_content("s1", &group, true);
+        assert_eq!(shown["title"], "Family");
+        assert!(shown["body"].as_str().unwrap().starts_with("Pat: See you"), "{shown}");
+        assert_eq!(people_push_content("s1", &group, false)["body"], "Pat: Sent a message");
+        assert_eq!(shown["serverId"], "s1");
+        assert_eq!(shown["agentId"], "c1");
+    }
+
+    #[test]
+    fn a_push_of_a_person_is_skipped_for_the_sender_an_open_phone_and_a_mute() {
+        let away = PeopleFacts { has_target: true, away: true, ..PeopleFacts::default() };
+        assert_eq!(people_push_skip(&away), None);
+        assert_eq!(people_push_skip(&PeopleFacts { sender: true, ..away }), Some("sender"));
+        let away = PeopleFacts { has_target: true, away: true, ..PeopleFacts::default() };
+        assert_eq!(people_push_skip(&PeopleFacts { away: false, ..away }), Some("phone-app-open"));
+        let away = PeopleFacts { has_target: true, away: true, ..PeopleFacts::default() };
+        assert_eq!(people_push_skip(&PeopleFacts { server_level: Some("nothing"), ..away }), Some("server-muted"));
+        let away = PeopleFacts { has_target: true, away: true, ..PeopleFacts::default() };
+        assert_eq!(people_push_skip(&PeopleFacts { chat_level: Some("nothing"), ..away }), Some("chat-muted"));
+        let away = PeopleFacts { has_target: true, away: true, ..PeopleFacts::default() };
+        assert_eq!(people_push_skip(&PeopleFacts { chat_level: Some("needs-me"), mentioned: true, ..away }), None);
+        assert_eq!(people_push_skip(&PeopleFacts { away: true, ..PeopleFacts::default() }), Some("no-push-token"));
     }
 
     #[test]

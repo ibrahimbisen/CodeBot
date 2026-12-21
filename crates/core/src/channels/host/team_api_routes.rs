@@ -352,6 +352,11 @@ impl PushPorts for AppPushPorts {
         self.member()(member_id).is_some_and(|member| !member.disabled)
     }
 
+    fn member_name(&self, member_id: &str) -> Option<String> {
+        let member = self.member()(member_id)?;
+        member.name.filter(|name| !name.trim().is_empty()).or(Some(member.username))
+    }
+
     /// `hiddenAgentIds(protocol, capabilities, memberId)`: the agents of a provider the peer does not know, and for a
     /// member who does not administer the server, the agents with access "none".
     fn hidden_agents(&self, member_id: &str, protocol: i64, agents: &[Value]) -> HashSet<String> {

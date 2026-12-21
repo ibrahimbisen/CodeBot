@@ -337,6 +337,10 @@ impl Inner {
         let recipient = message.get("recipientMemberId").and_then(Value::as_str).unwrap_or_default();
         let event = json!({ "type": "team-direct-message", "message": message, "memberIds": [sender, recipient] });
         self.send_to_members(&[sender, recipient], &event);
+        // The push service of this host takes each direct message (`directMessagePush`), not only the owner's.
+        if let Some(listener) = self.on_direct.get() {
+            listener("directMessagePush", &event);
+        }
         if self.owner_among(&[sender, recipient])
             && let Some(listener) = self.on_direct.get()
         {
