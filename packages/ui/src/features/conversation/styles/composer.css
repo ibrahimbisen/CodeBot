@@ -607,7 +607,7 @@
 
 .composer[data-compact] .composer-editor-placeholder {
   top: 4px;
-  inset-inline-start: 0;
+  inset-inline: 0;
 }
 
 .composer[data-has-attachments] .composer-input-label,
@@ -726,10 +726,13 @@
 .composer-editor-placeholder {
   position: absolute;
   top: 2px;
-  inset-inline-start: 4px;
+  inset-inline: 4px;
+  overflow: hidden;
   color: var(--codebot-text-muted);
   font-size: var(--codebot-text-lg);
   line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   pointer-events: none;
   user-select: none;
 }
@@ -745,7 +748,7 @@
 
 .composer-editor-root[data-size="compact"] .composer-editor-placeholder {
   top: 4px;
-  inset-inline-start: 0;
+  inset-inline: 0;
 }
 
 .composer[data-resizing] {

@@ -253,10 +253,14 @@
   font: inherit;
   font-size: var(--codebot-text-md);
   line-height: 20px;
+  text-overflow: ellipsis;
 }
 
 .direct-composer textarea::placeholder {
+  overflow: hidden;
   color: var(--codebot-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .direct-composer > button {
