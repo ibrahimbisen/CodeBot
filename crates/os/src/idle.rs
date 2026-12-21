@@ -14,6 +14,11 @@ pub enum IdleError {
 }
 
 pub fn idle_duration() -> Result<Duration, IdleError> {
+    if crate::test_sink::test_mode()
+        && let Some(seconds) = crate::test_sink::idle_seconds()
+    {
+        return Ok(Duration::from_secs(seconds));
+    }
     user_idle::UserIdle::get_time()
         .map(|idle| idle.duration())
         .map_err(|error| IdleError::Unavailable(error.to_string()))

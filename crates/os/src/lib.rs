@@ -19,6 +19,7 @@ pub mod safe_storage;
 pub mod secrets;
 /// The permission of the process to use the system key stores (off in tests, tools and recorders).
 pub mod system_key_store;
+pub mod test_sink;
 #[cfg(windows)]
 pub mod windows;
 #[cfg(windows)]
