@@ -120,57 +120,126 @@ pub fn is_context_reset_busy(error: &AgentError) -> bool {
 /// `clearAgentContext(agentId, queuedRuns = [])`: the plan continuation of the main chat ends; when the agent is idle,
 /// a context reset marker ends the chat (unless the last message is one), then the thread engine ends the context.
 pub async fn clear_agent_context(host: &Arc<AgentHost>, agent_id: &str, queued_runs: &[String]) -> AgentResult<()> {
+    clear_main_context(host, agent_id, queued_runs).await.map(drop)
+}
+
+pub async fn clear_main_context(host: &Arc<AgentHost>, agent_id: &str, queued_runs: &[String]) -> AgentResult<Option<String>> {
     drain::end_plan_continuation(host, agent_id, None).await?;
     assert_idle(host, agent_id, queued_runs, CLEAR_BUSY).await?;
-    let thread_id = host
+    let (thread_id, marker_id) = host
         .conversation()
-        .with(host, |runtime| -> AgentResult<String> {
-            let mut transaction = runtime.begin_transaction(agent_id, None).map_err(AgentError::new)?;
+        .with(host, |runtime| -> AgentResult<(String, Option<String>)> {
+            let transaction = runtime.begin_transaction(agent_id, None).map_err(AgentError::new)?;
             let thread_id = transaction.thread_id.clone();
-            let mut messages = transaction.snapshot.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
-            if messages.last().is_none_or(is_context_reset_marker) {
-                runtime.end_transaction(transaction, true).map_err(AgentError::new)?;
-                return Ok(thread_id);
-            }
-            let message = json!({
-                "id": format!("context-reset-{}", crate::files::random_uuid()),
-                "author": "system",
-                "source": "system",
-                "text": text("status.agent.contextCleared"),
-                "createdAt": codebot_db::schema::now_iso(),
-                "status": "completed",
-                "itemType": CONTEXT_RESET_ITEM_TYPE,
-            });
-            messages.push(message.clone());
-            transaction.snapshot["messages"] =
-                Value::Array(codebot_runtime::conversation_order::sort_conversation_messages(&messages));
-            let event_type = "thread.context-cleared";
+            let marker_id = append_context_reset(host, runtime, transaction, agent_id, ResetThread::Main)?;
+            Ok((thread_id, marker_id))
+        })
+        .map_err(AgentError::new)??;
+    thread_calls::end_thread_context(host, &thread_id).await?;
+    crate::memory_review::chat_cleared(host, agent_id);
+    Ok(marker_id)
+}
+
+pub async fn clear_task_context(host: &Arc<AgentHost>, agent_id: &str, task_id: &str) -> AgentResult<Option<String>> {
+    let agent = require_known_agent(host, agent_id)?;
+    let task = crate::threads::tasks::require_open(host, agent_id, task_id)?;
+    let provider = field(&Value::Object(agent.clone()), "provider").unwrap_or_default().to_string();
+    let session = host
+        .store()?
+        .database()
+        .with(|db| codebot_db::thread_misc::ProviderSessions::new(db).active(&task.thread_id, &provider))?;
+    let external = session.as_ref().and_then(|session| field(session, "externalSessionId")).map(str::to_string);
+    let busy = crate::threads::tasks::loaded_active_turn(host, &task.thread_id)?.is_some_and(|turn| !turn.is_empty())
+        || crate::threads::tasks::turn_active(host, agent_id, &task.thread_id)?
+        || crate::threads::deps::task_busy(host, agent_id, &task.task_id)?
+        || external.as_ref().is_some_and(|thread| host.compaction().held_threads(agent_id).contains(thread));
+    if busy {
+        return Err(AgentError::text(CLEAR_BUSY));
+    }
+    let marker_id = host
+        .conversation()
+        .with(host, |runtime| -> AgentResult<Option<String>> {
+            let transaction = runtime.begin_transaction(agent_id, Some(&task.thread_id)).map_err(AgentError::new)?;
+            append_context_reset(host, runtime, transaction, agent_id, ResetThread::Task)
+        })
+        .map_err(AgentError::new)??;
+    thread_calls::end_thread_context(host, &task.thread_id).await?;
+    Ok(marker_id)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResetThread {
+    Main,
+    Task,
+}
+
+fn append_context_reset(
+    host: &Arc<AgentHost>,
+    runtime: &mut codebot_runtime::conversation_runtime::ConversationRuntime<crate::conversation::HostConversationStore>,
+    mut transaction: codebot_runtime::conversation_runtime::Transaction,
+    agent_id: &str,
+    thread: ResetThread,
+) -> AgentResult<Option<String>> {
+    let thread_id = transaction.thread_id.clone();
+    let mut messages = transaction.snapshot.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let Some(last) = messages.last() else {
+        runtime.end_transaction(transaction, true).map_err(AgentError::new)?;
+        return Ok(None);
+    };
+    if is_context_reset_marker(last) {
+        let id = field(last, "id").map(str::to_string);
+        runtime.end_transaction(transaction, true).map_err(AgentError::new)?;
+        return Ok(id);
+    }
+    let marker_id = format!("context-reset-{}", crate::files::random_uuid());
+    let message = json!({
+        "id": marker_id,
+        "author": "system",
+        "source": "system",
+        "text": text("status.agent.contextCleared"),
+        "createdAt": codebot_db::schema::now_iso(),
+        "status": "completed",
+        "itemType": CONTEXT_RESET_ITEM_TYPE,
+    });
+    messages.push(message.clone());
+    transaction.snapshot["messages"] = Value::Array(codebot_runtime::conversation_order::sort_conversation_messages(&messages));
+    let event_type = "thread.context-cleared";
+    let active_turn = transaction.snapshot.get("activeTurnId").cloned().unwrap_or(Value::Null);
+    let revision = match thread {
+        ResetThread::Main => {
             let input = json!({
                 "agentId": agent_id,
                 "threadId": thread_id,
-                "activeTurnId": transaction.snapshot.get("activeTurnId").cloned().unwrap_or(Value::Null),
+                "activeTurnId": active_turn,
                 "message": message,
                 "eventType": event_type,
                 "commandId": format!("conversation:{event_type}:{}", crate::files::random_uuid()),
                 "activityId": crate::files::random_uuid(),
                 "now": codebot_db::schema::now_iso(),
             });
-            match written(host.with_db(|db| conversation_writer::append_conversation_message(db, &input))) {
-                Ok(revision) => {
-                    transaction.snapshot["revision"] = json!(revision);
-                    runtime.end_transaction(transaction, true).map_err(AgentError::new)?;
-                    Ok(thread_id)
-                }
-                Err(error) => {
-                    runtime.end_transaction(transaction, false).map_err(AgentError::new)?;
-                    Err(error)
-                }
-            }
-        })
-        .map_err(AgentError::new)??;
-    thread_calls::end_thread_context(host, &thread_id).await?;
-    crate::memory_review::chat_cleared(host, agent_id);
-    Ok(())
+            written(host.with_db(|db| conversation_writer::append_conversation_message(db, &input)))
+        }
+        ResetThread::Task => {
+            let mut input = serde_json::Map::new();
+            input.insert("agentId".into(), json!(agent_id));
+            input.insert("threadId".into(), json!(thread_id));
+            input.insert("activeTurnId".into(), active_turn);
+            input.insert("changedMessages".into(), json!([message]));
+            input.insert("eventType".into(), json!(event_type));
+            written(host.with_db(|db| crate::ports::database::persist_conversation_changes(db, &input)))
+        }
+    };
+    match revision {
+        Ok(revision) => {
+            transaction.snapshot["revision"] = json!(revision);
+            runtime.end_transaction(transaction, true).map_err(AgentError::new)?;
+            Ok(Some(marker_id))
+        }
+        Err(error) => {
+            runtime.end_transaction(transaction, false).map_err(AgentError::new)?;
+            Err(error)
+        }
+    }
 }
 
 // ---------- delete history ----------

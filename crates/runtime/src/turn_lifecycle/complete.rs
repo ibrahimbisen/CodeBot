@@ -42,6 +42,18 @@ pub(crate) fn delivery_of(context: &Value) -> &Value {
     context.get("delivery").unwrap_or(&Value::Null)
 }
 
+fn slash_command_of(deliveries: &[Value]) -> Option<String> {
+    let [only] = deliveries else { return None };
+    slash_command_invocation(gs(delivery_of(only), "text").unwrap_or(""))
+}
+
+pub fn slash_command_invocation(text: &str) -> Option<String> {
+    let rest = js_trim(text).strip_prefix('/')?;
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let name = &rest[..end];
+    (!name.is_empty() && !name.contains('/')).then(|| format!("/{name}"))
+}
+
 pub(crate) fn delivery_id(context: &Value) -> &str {
     gs(delivery_of(context), "id").unwrap_or("")
 }
@@ -331,7 +343,12 @@ impl TurnLifecycle {
         } else {
             "error.provider.acpNoAnswer"
         };
-        let message = source_text(key, &[("provider", provider_descriptor(&source.provider).0)]);
+        let provider = provider_descriptor(&source.provider).0;
+        let command = if channel_task || teammate_results { None } else { slash_command_of(&deliveries) };
+        let message = match command {
+            Some(command) => source_text("error.provider.commandNoAnswer", &[("provider", provider), ("command", &command)]),
+            None => source_text(key, &[("provider", provider)]),
+        };
         let model = self.turn_model(ports, agent_id, turn_id)?;
         let context = json!({ "causeCode": "empty_answer", "provider": source.provider, "model": model, "turnId": turn_id, "severity": "error" });
         self.turn_errors.set(turn_id, message.clone());

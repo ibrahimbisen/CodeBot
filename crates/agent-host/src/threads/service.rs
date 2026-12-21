@@ -197,6 +197,9 @@ async fn start_new_task(
             &[("id", crate::texts::Param::Text(&input.agent_id))],
         )));
     }
+    if crate::delivery::clear_command(&input.text, input.attachment_draft_ids.as_ref().is_some_and(|ids| !ids.is_empty())) {
+        return Err(AgentError::text("error.agent.clearNewThread"));
+    }
     let first_draft = input.attachment_draft_ids.as_ref().and_then(|ids| ids.first());
     let trimmed = codebot_runtime::js_text::js_trim(&input.text);
     let title_text = if !trimmed.is_empty() {

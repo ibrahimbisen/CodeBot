@@ -38,6 +38,7 @@ mod capability {
     pub const PROVIDER_ACCOUNTS: &str = "provider-accounts-v1";
     pub const CREATE_OPERATION: &str = "agent-create-operation-v1";
     pub const FEEDBACK_WITHDRAW: &str = "feedback-withdraw-v1";
+    pub const CHAT_COMMANDS: &str = "chat-commands-v1";
     pub const INSTALLED_SKILLS: &str = "installed-skills";
     pub const MODEL_SCOPED_USAGE: &str = "model-scoped-usage";
     pub const USAGE_CREDITS: &str = "usage-credits-v1";
@@ -567,6 +568,11 @@ fn create_agent(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {
 
 fn send_message(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {
     let input = checked(codebot_agent_host::delivery::parse_send_message, payload)?;
+    if codebot_agent_host::delivery::clear_command(&input.text, !input.attachment_draft_ids.is_empty())
+        && !remote.supports(capability::CHAT_COMMANDS)
+    {
+        return Err(Failure::text(text("error.team.clearCommandUnsupported")));
+    }
     if let Some(task_id) = &input.task_id {
         let mut body = json!({ "agentId": input.agent_id, "taskId": task_id, "text": input.text });
         if let Some(reply) = &input.reply_to_message_id {

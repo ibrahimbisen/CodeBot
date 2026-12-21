@@ -482,11 +482,32 @@ pub async fn send_message(
     timezone: Option<String>,
     from_chrome: bool,
 ) -> AgentResult<Value> {
+    if clear_command(&input.text, !input.attachment_draft_ids.is_empty() || input.voice_recording_draft_id.is_some()) {
+        return run_clear_command(host, &input).await;
+    }
     let receipt = send_message_once(host, input, sender, timezone).await?;
     if from_chrome {
         host.delivery().note_from_chrome(&delivery_ids(&receipt));
     }
     Ok(receipt)
+}
+
+pub fn clear_command(text: &str, has_files: bool) -> bool {
+    if has_files {
+        return false;
+    }
+    matches!(js_trim(text).to_lowercase().as_str(), "/clear" | "/new" | "/reset")
+}
+
+async fn run_clear_command(host: &Arc<AgentHost>, input: &SendMessageInput) -> AgentResult<Value> {
+    let marker_id = match &input.task_id {
+        Some(task_id) => crate::lifecycle::context::clear_task_context(host, &input.agent_id, task_id).await?,
+        None => crate::lifecycle::context::clear_main_context(host, &input.agent_id, &[]).await?,
+    };
+    let message_id = marker_id
+        .or_else(|| input.client_message_id.clone())
+        .unwrap_or_else(crate::files::random_uuid);
+    Ok(json!({ "messageId": message_id, "deliveries": [] }))
 }
 
 /// The ids of `receipt.deliveries`.
