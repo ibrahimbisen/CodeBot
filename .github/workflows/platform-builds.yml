@@ -127,6 +127,8 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
       FEED_KEY: ${{ matrix.platform == 'windows' && 'windows-x86_64' || 'linux-x86_64' }}
       EXE: ${{ matrix.platform == 'windows' && '.exe' || '' }}
+      # Velm runs on macOS and Windows only (scripts/stage-rust-binaries.ts).
+      VELM_ON: ${{ matrix.platform != 'linux' && (vars.CODEBOT_VELM_RELEASE || '1') != '0' }}
     defaults:
       run:
         shell: bash
@@ -185,7 +187,7 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - name: Check out Velm
-        if: ${{ (vars.CODEBOT_VELM_RELEASE || '1') != '0' }}
+        if: env.VELM_ON == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ibrahimbisen/Velm
@@ -194,19 +196,26 @@ jobs:
           persist-credentials: false
 
       # Compiled dependencies of the app and of Velm. cache-bin is off: no program comes from a cache. Only main saves.
+      - name: Cache the Velm Rust build
+        if: env.VELM_ON == 'true'
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: velm
+          prefix-key: platform-velm-${{ matrix.platform }}-v1
+          shared-key: platform-velm-${{ matrix.platform }}
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Cache the Rust build
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         with:
-          workspaces: |
-            . -> target
-            velm -> target
           prefix-key: platform-${{ matrix.platform }}-v1
           shared-key: platform-${{ matrix.platform }}
           cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build Velm
-        if: ${{ (vars.CODEBOT_VELM_RELEASE || '1') != '0' }}
+        if: env.VELM_ON == 'true'
         working-directory: velm
         run: |
           version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/[",]/,""); print $3; exit}' Cargo.lock)
@@ -237,17 +246,15 @@ jobs:
           bun crates/tauri-shell/tools/verify-voice-runtime.ts .codebot-build/tauri-resources/voice/runtime
 
       - name: Stage Velm
-        if: ${{ (vars.CODEBOT_VELM_RELEASE || '1') != '0' }}
+        if: env.VELM_ON == 'true'
         run: |
           bun scripts/stage-velm-web.ts --source velm/web/dist --require
           bun scripts/stage-rust-binaries.ts --profile release --velmd "velm/target/release/velmd$EXE" --tauri
 
       - name: Build the page of the shell
-        env:
-          CODEBOT_VELM_RELEASE: ${{ vars.CODEBOT_VELM_RELEASE }}
         run: |
           bun x vite build --config crates/tauri-shell/web/vite.config.ts
-          if [ "${CODEBOT_VELM_RELEASE:-1}" != "0" ]; then test -f crates/tauri-shell/web/dist/velm/boards.html; fi
+          if [ "$VELM_ON" = true ]; then test -f crates/tauri-shell/web/dist/velm/boards.html; fi
 
       - name: Build the app
         working-directory: crates/tauri-shell
@@ -255,11 +262,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           CODEBOT_UPDATER_PUBKEY: ${{ vars.CODEBOT_UPDATER_PUBKEY }}
-          VELM_RELEASE: ${{ vars.CODEBOT_VELM_RELEASE }}
         run: |
           jq -n --arg key "$CODEBOT_UPDATER_PUBKEY" --arg v "$VERSION" '{version: $v, plugins: {updater: {pubkey: $key}}}' > "$RUNNER_TEMP/updater-key.json"
           configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$RUNNER_TEMP/updater-key.json")
-          if [ "${VELM_RELEASE:-1}" != "0" ]; then configs+=(--config tauri.velm.conf.json); fi
+          if [ "$VELM_ON" = true ]; then configs+=(--config tauri.velm.conf.json); fi
           if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
           if [ "$PLATFORM" = windows ]; then bundles=nsis; else bundles=appimage,deb; fi
           node ../../tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js build "${configs[@]}" --features updater --bundles "$bundles"
