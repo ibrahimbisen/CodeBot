@@ -556,6 +556,15 @@ fn decode_message_client_id(source: &Value) -> Res {
     Ok(obj(vec![("clientMessageId", id.clone())]))
 }
 
+/// The sender's busy message choice (`"queue"` or `"steer"`). An older host drops it and uses its own setting.
+fn decode_message_busy_mode(source: &Value) -> Res {
+    let Some(mode) = source.as_object().and_then(|m| m.get("busyMessageMode")) else { return Ok(empty()) };
+    if !matches!(mode.as_str(), Some("queue" | "steer")) {
+        return invalid("Invalid busy message mode.");
+    }
+    Ok(obj(vec![("busyMessageMode", mode.clone())]))
+}
+
 fn decode_agent_create_model(profile: &Profile, value: &Value) -> Res {
     let Some(map) = value.as_object() else { return invalid("Invalid agent creation request.") };
     let mut out = Obj::new();
@@ -674,7 +683,8 @@ impl Adapter {
         }
         if self.version >= 5 && is_agent_message_route(method, path) {
             let timezone = message_timezone(value)?;
-            return Ok(Some(spread(&timezone, &decode_message_client_id(value)?)));
+            let fields = spread(&timezone, &decode_message_client_id(value)?);
+            return Ok(Some(spread(&fields, &decode_message_busy_mode(value)?)));
         }
         Ok(None)
     }

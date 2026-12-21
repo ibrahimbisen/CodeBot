@@ -64,6 +64,9 @@ pub struct SendMessageInput {
     pub provider_starts_later: bool,
     /// The text is the late answer of a question: it does not close the other detached questions of the chat.
     pub late_answer: bool,
+    /// The sender's own busy message choice (`"queue"` or `"steer"`). A remote viewer sends its app setting, so a chat
+    /// on another computer acts as on this one. The agent's own setting still comes first; `None` uses the app setting.
+    pub busy_message_mode: Option<String>,
 }
 
 impl SendMessageInput {
@@ -87,9 +90,16 @@ impl SendMessageInput {
             plan_mode: value.get("planMode").and_then(Value::as_bool) == Some(true),
             provider_starts_later: false,
             late_answer: false,
+            busy_message_mode: value
+                .get("busyMessageMode")
+                .and_then(Value::as_str)
+                .filter(|mode| BUSY_MESSAGE_MODES.contains(mode))
+                .map(str::to_string),
         }
     }
 }
+
+const BUSY_MESSAGE_MODES: [&str; 2] = ["queue", "steer"];
 
 /// The state of the sends (`AgentService` fields).
 #[derive(Default)]
@@ -228,6 +238,11 @@ pub fn parse_send_message(value: &Value) -> AgentResult<SendMessageInput> {
             Some(_) => return Err(AgentError::invalid("Invalid plan mode.")),
         },
         provider_starts_later: false,
+        busy_message_mode: match object.get("busyMessageMode") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(mode)) if BUSY_MESSAGE_MODES.contains(&mode.as_str()) => Some(mode.clone()),
+            Some(_) => return Err(AgentError::invalid("Invalid busy message mode.")),
+        },
     })
 }
 
@@ -627,11 +642,12 @@ async fn send_user_message(
             release_questions(&host, &agent_id, task_id.as_deref(), thread_id.as_deref(), waiting_turn_id.as_deref(), welcome)
         }
     };
+    let sent_mode = input.busy_message_mode.as_deref();
     if provider == "claude" {
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, Some(Box::new(release))).await;
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, Some(Box::new(release))).await;
     } else {
         release();
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, None).await;
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, None).await;
     }
     if task.is_none() {
         crate::lifecycle::emit_agents_changed(host)?;
@@ -795,7 +811,12 @@ fn run_after_steer(after_steer: AfterSteer) {
 /// `#busyMessageMode()` under `agent.busyMessageMode`: `"steer"` or `"queue"` (the app setting; `"steer"` when the
 /// app does not answer).
 pub(crate) async fn busy_message_mode(host: &Arc<AgentHost>, agent: &Map<String, Value>) -> String {
-    if let Some(mode) = agent.get("busyMessageMode").and_then(Value::as_str) {
+    busy_message_mode_for(host, agent, None).await
+}
+
+/// [`busy_message_mode`] for one send: the agent's setting, else the sender's choice, else the app setting.
+pub(crate) async fn busy_message_mode_for(host: &Arc<AgentHost>, agent: &Map<String, Value>, sent: Option<&str>) -> String {
+    if let Some(mode) = chosen_busy_mode(agent, sent) {
         return mode.to_string();
     }
     crate::tools::app::call(host, "app:get-busy-message-mode", Value::Null)
@@ -803,6 +824,11 @@ pub(crate) async fn busy_message_mode(host: &Arc<AgentHost>, agent: &Map<String,
         .ok()
         .and_then(|answer| answer.get("mode").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_else(|| "steer".to_string())
+}
+
+/// The busy message mode that the agent or the sender chose, without the app setting.
+fn chosen_busy_mode<'a>(agent: &'a Map<String, Value>, sent: Option<&'a str>) -> Option<&'a str> {
+    agent.get("busyMessageMode").and_then(Value::as_str).or(sent)
 }
 
 /// `#markSteerFallback(agentId, deliveryId, reason)`: the queue row says why the message waits. A failure is logged.
@@ -822,6 +848,7 @@ async fn steer_when_busy(
     task: Option<&ThreadRecord>,
     snapshot: &Value,
     delivery_id: &str,
+    sent_mode: Option<&str>,
     after_steer: AfterSteer,
 ) {
     let agent_id = crate::store::agent::id(agent).to_string();
@@ -832,7 +859,7 @@ async fn steer_when_busy(
     let Some(turn_id) = steer_turn_id else {
         return run_after_steer(after_steer);
     };
-    let steers = busy_message_mode(host, agent).await == "steer";
+    let steers = busy_message_mode_for(host, agent, sent_mode).await == "steer";
     let model = crate::engine_routes::drain::model_for_turn(host, &agent_id, &turn_id)
         .ok()
         .flatten()
@@ -950,12 +977,33 @@ mod tests {
                 plan_mode: false,
                 provider_starts_later: false,
                 late_answer: false,
+                busy_message_mode: None,
             }
         );
         let replied = parse_send_message(&json!({ "agentId": "a", "text": "hi", "replyToMessageId": " m1 " })).unwrap();
         assert_eq!(replied.reply_to_message_id.as_deref(), Some("m1"));
         assert!(replied.attachment_draft_ids.is_empty());
         assert_eq!(SendMessageInput::from_value(&json!({ "agentId": "a", "text": "hi", "taskId": "t" })).task_id.as_deref(), Some("t"));
+    }
+
+    #[test]
+    fn a_send_keeps_the_senders_busy_message_mode() {
+        let queued = parse_send_message(&json!({ "agentId": "a", "text": "hi", "busyMessageMode": "queue" })).unwrap();
+        assert_eq!(queued.busy_message_mode.as_deref(), Some("queue"));
+        assert_eq!(parse_send_message(&json!({ "agentId": "a", "text": "hi", "busyMessageMode": null })).unwrap().busy_message_mode, None);
+        assert_eq!(invalid(json!({ "agentId": "a", "text": "hi", "busyMessageMode": "drop" })), "Invalid busy message mode.");
+        let from_value = SendMessageInput::from_value(&json!({ "agentId": "a", "text": "hi", "busyMessageMode": "queue" }));
+        assert_eq!(from_value.busy_message_mode.as_deref(), Some("queue"));
+    }
+
+    #[test]
+    fn the_agent_setting_comes_before_the_senders_busy_message_mode() {
+        let plain = Map::new();
+        assert_eq!(chosen_busy_mode(&plain, Some("queue")), Some("queue"));
+        assert_eq!(chosen_busy_mode(&plain, None), None);
+        let mut steering = Map::new();
+        steering.insert("busyMessageMode".into(), json!("steer"));
+        assert_eq!(chosen_busy_mode(&steering, Some("queue")), Some("steer"));
     }
 
     #[test]
