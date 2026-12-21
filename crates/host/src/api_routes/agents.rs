@@ -652,6 +652,7 @@ pub async fn route_agents(
             copy(&mut input, &body, "clientMessageId");
             copy(&mut input, &body, "taskId");
             copy(&mut input, &body, "timezone");
+            copy(&mut input, &body, "busyMessageMode");
             RouteAnswer::Json(202, call_as("agent:send-message", Value::Object(input)).await?)
         }
         ("POST", "reactions") => {

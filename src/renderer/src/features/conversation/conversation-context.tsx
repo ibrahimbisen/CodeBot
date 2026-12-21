@@ -37,6 +37,7 @@ import { appendLatestRuntimeMessages, attentionKey } from "../agents/agent-runti
 import { useAgents } from "../agents/agents-context";
 import { useChannels } from "../channels/channels-context";
 import { useServers } from "../servers/servers-context";
+import { useSettings } from "../settings/settings-context";
 import { notifyTeamTyping } from "../team/team-typing";
 import { useWindowPage } from "../window/window-page-context";
 import { takeAttachmentKinds } from "./attachment-analytics";
@@ -61,6 +62,7 @@ import type { ConversationMessagePins, SendMessageResult } from "./conversation-
 import { useDirectMessages } from "./direct-messages-context";
 import { planModeOn } from "./plan-mode-store";
 import { mainChatReadable } from "./project-scope";
+import { remoteBusyMessageMode } from "./remote-busy-message-mode";
 
 type ConversationDeltaEvent = Extract<AgentEvent, { type: "conversation-delta" }>;
 
@@ -115,7 +117,8 @@ const Conversation = createSimpleContext({
   init: () => {
     const windowPage = useWindowPage();
     const { appFocused, chatWindow } = usePlatform();
-    const { activeServerId, activeServer } = useServers();
+    const { activeServerId, activeServer, servers } = useServers();
+    const { generalSettings } = useSettings();
     const { agentChatsToMarkRead, agentChatsToRetryRead, autoReadAgentMessages } = useAgentReadTracking();
     const scopeIsCurrent = createScopeGuard();
     const agentTasks = useAgentTasks();
@@ -1015,6 +1018,10 @@ const Conversation = createSimpleContext({
           ...(clientMessageId ? { clientMessageId } : {}),
           ...(voiceRecordingDraftId ? { voiceRecordingDraftId } : {}),
           ...(planModeOn(serverId, agentId) ? { planMode: true } : {}),
+          ...remoteBusyMessageMode(
+            servers().find((server) => server.id === serverId),
+            generalSettings().busyMessageMode,
+          ),
         };
         noteAgentRequest(serverId, agentId);
         const receipt = await conversationPort().agent.sendMessage(input, serverId);

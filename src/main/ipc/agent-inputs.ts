@@ -600,12 +600,17 @@ export function parseSendMessage(value: unknown): SendMessageInput {
   if (planMode !== undefined && planMode !== null && typeof planMode !== "boolean") {
     throw new Error("Invalid plan mode.");
   }
+  const busyMessageMode = value.busyMessageMode;
+  if (busyMessageMode !== undefined && busyMessageMode !== null && !isBusyMessageMode(busyMessageMode)) {
+    throw new Error("Invalid busy message mode.");
+  }
   return {
     agentId: requireString(value.agentId, "agentId"),
     text: value.text,
     attachmentDraftIds,
     replyToMessageId: replyToMessageId?.trim() || null,
     ...(planMode === true ? { planMode } : {}),
+    ...(isBusyMessageMode(busyMessageMode) ? { busyMessageMode } : {}),
     ...(clientMessageId === undefined ? {} : { clientMessageId }),
     ...(taskId === undefined ? {} : { taskId }),
     ...(voiceRecordingDraftId === undefined ? {} : { voiceRecordingDraftId }),
