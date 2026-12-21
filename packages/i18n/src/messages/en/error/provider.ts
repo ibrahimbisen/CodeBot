@@ -306,6 +306,8 @@ export const messages = defineMessages("error.provider", {
     "The OpenCode model wrote its actions as text and did not do them. Try again, or choose another model.",
   "error.provider.acpNoAnswer":
     "{provider} ended the turn with no answer. Send the message again, or start a new chat.",
+  "error.provider.commandNoAnswer":
+    "{provider} ran {command} and showed no result. CodeBot cannot show the output of this command. Run it in a terminal, or send a normal message.",
   "error.provider.teammateResultsNoAnswer":
     "{provider} received the results from its teammates, then ended the turn with no answer. Ask the agent to continue.",
   "error.provider.noAnswerAfterSteps":

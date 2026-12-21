@@ -18,6 +18,7 @@ import { useCompactMessageActions } from "../../compact-message-actions-preferen
 import { usePlatform } from "../../platform";
 import { deviceQuoteShortcut, deviceSendShortcut } from "../../send-shortcut-preference";
 import { remoteAgentError } from "../agents/agent-error-text";
+import { serverSupportsCapability } from "../servers/server-capabilities";
 import { sideQuestionCommandEntry, withSideQuestionCommand } from "../slash-commands/side-question-command";
 import { createSlashCommandsFor } from "../slash-commands/slash-commands-source";
 import { useThreadVisualReplyCard } from "./ChatVisualReply";
@@ -336,6 +337,7 @@ export function ConversationThread() {
             context={contextUsageView(current().threads.contextState)}
             onCompactContext={current().threads.onCompactContext}
             onNewChat={current().threads.header.canStartNew ? current().threads.header.onNew : undefined}
+            hostClearsContext={serverSupportsCapability(props.server, "chat-commands-v1")}
             onSideQuestionCommand={sideQuestionCommand(current().threads)}
             waitsForAnswer={props.prompt !== undefined || props.browserTakeover !== undefined}
             attention={attention()}

@@ -109,6 +109,7 @@ const SERVICES = packageTests(
   "claude-background-hold",
   "claude-quiet-background",
   "claude-turn-context",
+  "slash-clear",
   "claude-late-steer",
   "claude-steer-now",
   "question-steer-order",

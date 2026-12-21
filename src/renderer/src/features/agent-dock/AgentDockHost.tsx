@@ -42,7 +42,7 @@ import {
   type AgentDockSeat as AgentDockUiSeat,
   agentDockSeatKey,
 } from "@codebot/ui/features/agent-dock/AgentDock";
-import { isDockMessage } from "@codebot/ui/features/agent-dock/AgentDockChat";
+import { isDockMessage, isDockRow } from "@codebot/ui/features/agent-dock/AgentDockChat";
 import type { UsageLimitAskCardProps } from "@codebot/ui/features/conversation/BackupModels";
 import { markdownPlainText } from "@codebot/ui/features/conversation/MarkdownMessageText";
 import { threadLists } from "@codebot/ui/features/conversation/threads/thread-items";
@@ -1225,7 +1225,7 @@ function openChats(
       threads: model.threads
         ? { activeId: model.threads.activeId, threads: model.threads.threads.map(dockThreadChoice) }
         : null,
-      messages: messages(seat).filter(isDockMessage).slice(-AGENT_DOCK_LIMITS.messages).map(dockMessage),
+      messages: messages(seat).filter(isDockRow).slice(-AGENT_DOCK_LIMITS.messages).map(dockMessage),
       working: model.working,
       wait: model.wait,
       approval: model.approval ? dockApproval(model.approval) : null,
