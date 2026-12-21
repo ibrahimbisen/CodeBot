@@ -7,7 +7,7 @@ import { SidebarSectionDraft } from "./SidebarSectionEditor";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { useSidebarScope } from "./sidebar-scope";
 
-export function SidebarAgentSection(sectionProps: { sectionId: string; depth: number }) {
+export function SidebarAgentSection(sectionProps: { sectionId: string; depth: number; stuckAbove?: number }) {
   const {
     customSectionById,
     dragOffset,
@@ -30,6 +30,10 @@ export function SidebarAgentSection(sectionProps: { sectionId: string; depth: nu
   const headed = () =>
     (Boolean(custom()) || props.layout.sections.length > 0) && !(listFiltered() && custom() && chats().length === 0);
   const collapsed = () => headed() && sectionIsCollapsed(sectionId());
+  // Sticky folder headers stack under the headers of their parent folders. A filter (for example Unread) can
+  // hide a parent header, so the offset counts only the headers that are drawn, not the nesting depth.
+  // Otherwise the header sticks too low and covers the chat row below it.
+  const stuckAbove = () => sectionProps.stuckAbove ?? 0;
   return (
     <Show when={name() && (chats().length > 0 || custom())}>
       <section
@@ -42,6 +46,7 @@ export function SidebarAgentSection(sectionProps: { sectionId: string; depth: nu
         aria-label={custom() ? sectionLabel(sectionId()) : name()}
         data-section-id={sectionId()}
         data-depth={custom() ? String(sectionProps.depth) : undefined}
+        data-sticky-depth={custom() ? String(stuckAbove()) : undefined}
       >
         <Show when={headed()}>
           <SidebarSectionHeader sectionId={sectionId()} name={name()} depth={sectionProps.depth} />
@@ -69,7 +74,13 @@ export function SidebarAgentSection(sectionProps: { sectionId: string; depth: nu
               )}
             </For>
             <For each={children()}>
-              {(childId) => <SidebarAgentSection sectionId={childId} depth={sectionProps.depth + 1} />}
+              {(childId) => (
+                <SidebarAgentSection
+                  sectionId={childId}
+                  depth={sectionProps.depth + 1}
+                  stuckAbove={stuckAbove() + (headed() ? 1 : 0)}
+                />
+              )}
             </For>
             <Show when={custom()}>
               <SidebarSectionDraft parentId={sectionId()} />

@@ -2041,12 +2041,12 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   background: var(--codebot-bg-sidebar);
 }
 
-.sidebar:not(.sidebar-compact) .sidebar-folder[data-depth="1"] > header {
+.sidebar:not(.sidebar-compact) .sidebar-folder[data-sticky-depth="1"] > header {
   top: calc(-4px + 32px);
   z-index: 3;
 }
 
-.sidebar:not(.sidebar-compact) .sidebar-folder[data-depth="2"] > header {
+.sidebar:not(.sidebar-compact) .sidebar-folder[data-sticky-depth="2"] > header {
   top: calc(-4px + 64px);
   z-index: 4;
 }
