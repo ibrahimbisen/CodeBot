@@ -168,6 +168,7 @@ import {
   DEFAULT_RESPONSE_STYLE,
   effectiveWorkingStyle,
   GITHUB_CONNECTOR_MCP_SERVER_NAME,
+  hostChatCommand,
   isContextResetMarker,
   isCustomProviderHarness,
   type MacPermissionId,
@@ -5026,13 +5027,17 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     return this.#threads.refreshAgentRuntime(agentId);
   }
 
-  readonly clearAgentContext = Effect.fn("AgentService.clearAgentContext")(function* (
+  clearAgentContext(agentId: string, queuedRuns: readonly string[] = []) {
+    return this.#clearMainContext(agentId, queuedRuns).pipe(Effect.asVoid);
+  }
+
+  readonly #clearMainContext = Effect.fn("AgentService.clearMainContext")(function* (
     this: AgentService,
     agentId: string,
-    queuedRuns: readonly string[] = [],
+    queuedRuns: readonly string[],
   ) {
     yield* this.#drain.endPlanContinuation(agentId, null);
-    const threadId = yield* lifecycleStep("clear agent context", () => {
+    const cleared = yield* lifecycleStep("clear agent context", () => {
       const agent = this.#conversation.requireKnownAgent(agentId);
       const activeTurn =
         this.#conversation.workingSnapshot(agentId)?.activeTurnId ??
@@ -5044,35 +5049,83 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       ) {
         throw new ContextResetBusyError(sourceText("error.agent.waitBeforeClearContext"));
       }
-      const database = this.#store.database;
-      const threadId = this.#conversation.withConversationTransaction(agentId, ({ threadId, snapshot }) => {
-        const last = snapshot.messages.at(-1);
-        if (!last || isContextResetMarker(last)) return { result: threadId, snapshot };
-        const message: ConversationMessage = {
-          id: `context-reset-${randomUUID()}`,
-          author: "system",
-          source: "system",
-          text: sourceText("status.agent.contextCleared"),
-          createdAt: new Date().toISOString(),
-          status: "completed",
-          itemType: CONTEXT_RESET_ITEM_TYPE,
-        };
-        snapshot.messages.push(message);
-        sortConversationMessages(snapshot.messages);
-        snapshot.revision = database.appendConversationMessage({
-          agentId,
-          threadId,
-          activeTurnId: snapshot.activeTurnId,
-          message,
-          eventType: "thread.context-cleared",
-        });
-        return { result: threadId, snapshot };
-      });
-      return threadId;
+      return this.#conversation.withConversationTransaction(agentId, ({ threadId, snapshot }) => ({
+        result: { threadId, markerId: this.#appendContextReset(agentId, threadId, snapshot, "main") },
+        snapshot,
+      }));
     });
-    yield* this.#threads.endThreadContext(threadId);
+    yield* this.#threads.endThreadContext(cleared.threadId);
     yield* this.#memoryReview.chatCleared(agentId);
+    return cleared.markerId;
   }, Effect.uninterruptible).bind(this);
+
+  #appendContextReset(
+    agentId: string,
+    threadId: string,
+    snapshot: ConversationSnapshot,
+    thread: "main" | "task",
+  ): string | null {
+    const last = snapshot.messages.at(-1);
+    if (!last) return null;
+    if (isContextResetMarker(last)) return last.id;
+    const message: ConversationMessage = {
+      id: `context-reset-${randomUUID()}`,
+      author: "system",
+      source: "system",
+      text: sourceText("status.agent.contextCleared"),
+      createdAt: new Date().toISOString(),
+      status: "completed",
+      itemType: CONTEXT_RESET_ITEM_TYPE,
+    };
+    snapshot.messages.push(message);
+    sortConversationMessages(snapshot.messages);
+    const write = { agentId, threadId, activeTurnId: snapshot.activeTurnId, eventType: "thread.context-cleared" };
+    snapshot.revision =
+      thread === "main"
+        ? this.#store.database.appendConversationMessage({ ...write, message })
+        : this.#store.database.persistConversationChanges({ ...write, changedMessages: [message] });
+    return message.id;
+  }
+
+  clearTaskContext(input: AgentTaskInput) {
+    return this.#clearTaskContext(input).pipe(Effect.asVoid);
+  }
+
+  readonly #clearTaskContext = Effect.fn("AgentService.clearTaskContext")(function* (
+    this: AgentService,
+    input: AgentTaskInput,
+  ) {
+    const cleared = yield* lifecycleStep("clear task context", () => {
+      const agent = this.#conversation.requireKnownAgent(input.agentId);
+      const task = this.#tasks.requireOpen(input.agentId, input.taskId);
+      const session = this.#store.database.activeProviderSession(task.threadId, agent.provider);
+      if (
+        this.#conversation.loadedExecutionSnapshot(task.threadId)?.activeTurnId ||
+        this.#store.database.readActiveTurnId(agent.id, task.threadId) ||
+        this.#mailbox.taskBusy(agent.id, task.taskId) ||
+        (session && this.#compaction.heldThreads(agent.id).includes(session.externalSessionId))
+      )
+        throw new ContextResetBusyError(sourceText("error.agent.waitBeforeClearContext"));
+      const markerId = this.#conversation.withThreadTransaction(agent.id, task.threadId, ({ threadId, snapshot }) => ({
+        result: this.#appendContextReset(agent.id, threadId, snapshot, "task"),
+        snapshot,
+      }));
+      return { threadId: task.threadId, markerId };
+    });
+    yield* this.#threads.endThreadContext(cleared.threadId);
+    return cleared.markerId;
+  }, Effect.uninterruptible).bind(this);
+
+  readonly #runClearCommand = Effect.fn("AgentService.runClearCommand")(function* (
+    this: AgentService,
+    input: SendMessageInput,
+  ): Effect.fn.Return<QueuedMessageReceipt, AgentLifecycleFailed> {
+    const taskId = input.taskId;
+    const markerId = yield* taskId
+      ? this.#clearTaskContext({ agentId: input.agentId, taskId })
+      : this.#clearMainContext(input.agentId, []);
+    return { messageId: markerId ?? input.clientMessageId ?? randomUUID(), deliveries: [] };
+  }).bind(this);
 
   readonly deleteAgentHistory = Effect.fn("AgentService.deleteAgentHistory")(function* (
     this: AgentService,
@@ -6816,6 +6869,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     const task = yield* lifecycleStep("start task", () => {
       if (!this.listAgents().some((agent) => agent.id === input.agentId))
         throw new Error(sourceText("error.agent.unknown", { id: input.agentId }));
+      if (clearCommandOf(input)) throw new Error(sourceText("error.agent.clearNewThread"));
       const firstDraft = input.attachmentDraftIds?.[0];
       const titleText = input.text.trim() || (firstDraft ? (this.#mailbox.draftName(firstDraft) ?? "") : "");
       return this.#tasks.create(input.agentId, titleText, "user");
@@ -7254,6 +7308,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     timezone?: string,
     fromChrome = false,
   ): Effect.fn.Return<QueuedMessageReceipt, AgentLifecycleFailed> {
+    if (clearCommandOf(input)) return yield* this.#runClearCommand(input);
     const receipt = yield* this.#sendMessageOnce(input, sender, timezone);
     if (fromChrome) this.#noteFromChrome(receipt.deliveries.map((delivery) => delivery.id));
     return receipt;
@@ -8149,6 +8204,15 @@ function refuseCompaction(operation: string, message: string): Effect.Effect<nev
   return lifecycleStep(operation, () => {
     throw new ContextCompactRefusedError(message);
   });
+}
+
+function clearCommandOf(input: {
+  readonly text: string;
+  readonly attachmentDraftIds?: readonly string[] | undefined;
+  readonly voiceRecordingDraftId?: string | undefined;
+}): boolean {
+  if ((input.attachmentDraftIds?.length ?? 0) > 0 || input.voiceRecordingDraftId) return false;
+  return hostChatCommand(input.text) === "clear";
 }
 
 function lifecycleStep<A>(operation: string, run: () => A): Effect.Effect<A, AgentLifecycleFailed> {

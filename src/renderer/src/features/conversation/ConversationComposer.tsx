@@ -11,6 +11,7 @@ import {
   canPreviewAttachment,
   customProviderOfModel,
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  hostChatCommand,
   LOCAL_SERVER_ID,
   type QueueSnapshot,
   queueHoldWorker,
@@ -96,8 +97,6 @@ import {
 } from "./prompt-history";
 import { conversationOwnerId, currentConversationTarget } from "./stores/composer-store";
 
-const NEW_CHAT_COMMANDS: ReadonlySet<string> = new Set(["/clear", "/new", "/reset"]);
-const COMPACT_COMMAND = "/compact";
 const [dismissedCompactions, setDismissedCompactions] = createSignal<Record<string, string>>({});
 const [dismissedUsageLimits, setDismissedUsageLimits] = createStore<Record<string, Record<string, string>>>({});
 
@@ -443,14 +442,9 @@ export function ConversationComposer() {
       askSideQuestionNow(sideQuestionText);
       return;
     }
+    const command = channel || editingDeliveryId() || draft.attachments.length > 0 ? null : hostChatCommand(draft.text);
     const compact = props.onCompactAgentContext;
-    if (
-      compact &&
-      !channel &&
-      !editingDeliveryId() &&
-      draft.attachments.length === 0 &&
-      draft.text.trim().toLowerCase() === COMPACT_COMMAND
-    ) {
+    if (command === "compact" && compact) {
       updateCurrentDraft({ text: "" });
       compact().catch((error) => {
         updateCurrentDraft({ text: draft.text });
@@ -459,13 +453,11 @@ export function ConversationComposer() {
       return;
     }
     const start = newChat()?.start;
-    if (
-      !start ||
-      channel ||
-      editingDeliveryId() ||
-      draft.attachments.length > 0 ||
-      !NEW_CHAT_COMMANDS.has(draft.text.trim().toLowerCase())
-    ) {
+    if (command !== null && !(command === "clear" && start)) {
+      toast.error(t("slash.command.unavailable", { command: draft.text.trim() }));
+      return;
+    }
+    if (command !== "clear" || !start) {
       recordPrompt(promptScope(), draft.text);
       promptHistory.reset();
       submitComposer();

@@ -540,6 +540,24 @@
   text-align: center;
 }
 
+.agent-dock-divider {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--codebot-space-2);
+  margin: 0;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+}
+
+.agent-dock-divider::before,
+.agent-dock-divider::after {
+  flex: 1;
+  height: 1px;
+  background: var(--codebot-border);
+  content: "";
+}
+
 .agent-dock-bubble {
   max-width: 85%;
   flex: none;

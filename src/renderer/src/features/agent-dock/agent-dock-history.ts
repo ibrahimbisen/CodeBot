@@ -1,6 +1,6 @@
 import { AGENT_DOCK_LIMITS, type AgentDockMessage, type AgentDockSeatRef } from "@codebot/contracts/ipc";
 import type { AgentMessage } from "@codebot/ui/data";
-import { isDockMessage } from "@codebot/ui/features/agent-dock/AgentDockChat";
+import { isDockRow } from "@codebot/ui/features/agent-dock/AgentDockChat";
 import { toAgentMessages } from "../../app-message-projection";
 import {
   channelConversationRows,
@@ -35,7 +35,7 @@ export async function readAgentDockHistory(
         const { senderMember: _own, ...own } = row;
         return own;
       })
-      .filter(isDockMessage)
+      .filter(isDockRow)
       .slice(-AGENT_DOCK_LIMITS.messages)
       .map(dockMessage);
 

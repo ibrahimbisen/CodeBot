@@ -12,6 +12,7 @@ import type {
   SlashCommandScreen,
   TurnStepDetail,
 } from "@codebot/contracts/ipc";
+import { hostChatCommand } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import { isAgentTaskActive } from "@codebot/team-client/agent-tasks";
 import { Button, CopyButton, toast } from "@codebot/ui";
@@ -147,10 +148,6 @@ function shownInThread(message: AgentMessage): boolean {
   );
 }
 
-/** The commands that start a new chat in the app (as `/clear` in the main composer). */
-const NEW_CHAT_COMMANDS: ReadonlySet<string> = new Set(["/clear", "/new", "/reset"]);
-/** The command that compacts the chat's context in the app. */
-const COMPACT_COMMAND = "/compact";
 /** `/btw <question>`: the app asks the side question (BTW) instead of sending the text to the agent. */
 const SIDE_QUESTION_COMMAND = /^\/btw(?:\s+([\s\S]*))?$/iu;
 
@@ -241,6 +238,7 @@ export interface AgentThreadViewProps {
   onCompactContext?: (() => Promise<void>) | undefined;
   /** Runs `/clear`, `/new` and `/reset` as an app action (a new chat) instead of sending them to the agent. */
   onNewChat?: (() => void) | undefined;
+  hostClearsContext?: boolean | undefined;
   /** Runs `/btw <question>` as the app's side question (BTW). An empty question opens the BTW panel. */
   onSideQuestionCommand?: ((question: string) => void) | undefined;
   waitsForAnswer?: boolean | undefined;
@@ -487,9 +485,19 @@ export function AgentThreadView(props: AgentThreadViewProps) {
     }
     const text = props.draft.trim();
     if (draftEmpty() || sending() || voiceBusy()) return;
-    const command = (props.draftAttachments ?? []).length === 0 ? text.toLowerCase() : "";
+    const command = (props.draftAttachments ?? []).length === 0 ? hostChatCommand(text) : null;
     const newChat = props.onNewChat;
-    if (newChat && NEW_CHAT_COMMANDS.has(command)) {
+    if (command === "clear" && props.task && props.hostClearsContext) {
+      props.onDraftChange("");
+      setSending(true);
+      try {
+        if (!(await props.onSend(text))) props.onDraftChange(text);
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+    if (newChat && command === "clear") {
       props.onDraftChange("");
       newChat();
       return;
@@ -502,7 +510,7 @@ export function AgentThreadView(props: AgentThreadViewProps) {
       return;
     }
     const compact = props.task ? props.onCompactContext : undefined;
-    if (compact && command === COMPACT_COMMAND) {
+    if (compact && command === "compact") {
       props.onDraftChange("");
       setSending(true);
       try {

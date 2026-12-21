@@ -201,3 +201,16 @@ export function findSlashCommand<Entry extends Pick<SlashCommandEntry, "name" | 
     commands.find((command) => command.name === name) ?? commands.find((command) => command.aliases.includes(name))
   );
 }
+
+export type HostChatCommand = "clear" | "compact";
+
+const HOST_CHAT_COMMANDS: ReadonlyMap<string, HostChatCommand> = new Map([
+  ["/clear", "clear"],
+  ["/new", "clear"],
+  ["/reset", "clear"],
+  ["/compact", "compact"],
+]);
+
+export function hostChatCommand(text: string): HostChatCommand | null {
+  return HOST_CHAT_COMMANDS.get(text.trim().toLowerCase()) ?? null;
+}

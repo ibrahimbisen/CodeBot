@@ -98,7 +98,7 @@ export interface AgentDockMessage {
   author: "you" | "agent";
   senderAgentId: string | null;
   senderMember: ConversationMessageSender | null;
-  kind: "text" | "error";
+  kind: "text" | "error" | "context-reset";
   body: string;
   attachments: AttachmentSummary[];
   visual?: boolean;
@@ -728,7 +728,7 @@ function isMessage(value: unknown): value is AgentDockMessage {
     isOneOf(["you", "agent"] as const, value.author) &&
     (value.senderAgentId === null || isIdentifier(value.senderAgentId)) &&
     (value.senderMember === null || isConversationMessageSender(value.senderMember)) &&
-    isOneOf(["text", "error"] as const, value.kind) &&
+    isOneOf(["text", "error", "context-reset"] as const, value.kind) &&
     isBoundedString(value.body, INPUT_LIMITS.messageText) &&
     isList(value.attachments, INPUT_LIMITS.attachments, isAttachmentSummary) &&
     (value.visual === undefined || isBoolean(value.visual))
