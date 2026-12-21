@@ -99,6 +99,7 @@ export const messages = defineMessages("error.team", {
   "error.team.agentPublishUnsupported": "Publishing agents is not supported by this connection.",
   "error.team.agentUpdateUnsupported": "Updating agents is not supported by this connection.",
   "error.team.contextResetUnsupported": "Starting a new chat is not supported by this connection.",
+  "error.team.clearCommandUnsupported": "This server cannot clear the context yet. Update the server first.",
   "error.team.contextCompactUnsupported": "Compacting the context is not supported by this connection.",
   "error.team.messageDeleteUnsupported": "Deleting messages is not supported by this connection.",
   "error.team.workspaceDirectoryUnsupported": "Showing folders is not supported by this connection.",

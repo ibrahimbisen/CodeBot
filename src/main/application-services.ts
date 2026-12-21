@@ -35,6 +35,7 @@ import {
   DEFAULT_DYNAMIC_ISLAND_PREFERENCE,
   decodeChannel,
   defaultVoiceSettings,
+  hostChatCommand,
   IPC_ENDPOINTS,
   isGroqVoiceModelId,
   isLocalVoiceModelId,
@@ -47,6 +48,7 @@ import { decodeRecord, requiredString } from "@codebot/contracts/ipc-decoding";
 import { isValidSemver } from "@codebot/contracts/release-version";
 import { AGENT_TASKS_ROUTES } from "@codebot/contracts/team-protocol/agent-tasks-v1";
 import { CHANNEL_ROUTES } from "@codebot/contracts/team-protocol/channels-v1";
+import { CHAT_COMMANDS_CAPABILITY } from "@codebot/contracts/team-protocol/chat-commands-v1";
 import { localeDirection } from "@codebot/i18n";
 import { sourceText } from "@codebot/i18n/source";
 import { createCodeBotLogger, redactSecrets, registerSecretValue, toLogValue } from "@codebot/logging";
@@ -1258,6 +1260,16 @@ export async function createApplicationServices({
           return Effect.fail(new AgentDockFailed({ cause: new Error(sourceText("error.app.notReady")) }));
         }
         const { agents, host, remoteServers } = criticalActionTargets;
+        if (
+          action.serverId !== LOCAL_SERVER_ID &&
+          (action.type === "start-thread" || action.seat.kind === "agent") &&
+          !action.attachmentDraftIds?.length &&
+          hostChatCommand(action.text) === "clear" &&
+          !remoteServers.supportsCapability(action.serverId, CHAT_COMMANDS_CAPABILITY)
+        )
+          return Effect.fail(
+            new AgentDockFailed({ cause: new Error(sourceText("error.team.clearCommandUnsupported")) }),
+          );
         if (action.type === "start-thread") {
           const input = {
             agentId: action.agentId,

@@ -2,7 +2,7 @@ import type { AgentProviderRef } from "@codebot/contracts/agent-providers";
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import { type AgentDockMessage, isAttachmentSummary } from "@codebot/contracts/ipc";
 import type { AgentMessage } from "@codebot/ui/data";
-import { isDockMessage, isDockVisualReply } from "@codebot/ui/features/agent-dock/AgentDockChat";
+import { isDockDivider, isDockMessage, isDockVisualReply } from "@codebot/ui/features/agent-dock/AgentDockChat";
 import { narrationRows, placeTurnRowsByTime } from "../conversation/narration-rows";
 
 export function dockMessage(message: AgentMessage): AgentDockMessage {
@@ -23,7 +23,7 @@ export function dockMessage(message: AgentMessage): AgentDockMessage {
     author: message.author,
     senderAgentId: message.senderAgentId ? message.senderAgentId.slice(0, INPUT_LIMITS.identifier) : null,
     senderMember: message.senderMember ? { id: message.senderMember.id, name: message.senderMember.name } : null,
-    kind: message.kind === "error" ? "error" : "text",
+    kind: isDockDivider(message) ? "context-reset" : message.kind === "error" ? "error" : "text",
     body: message.body.slice(0, INPUT_LIMITS.messageText),
     attachments,
     ...(isDockVisualReply({ ...message, attachments }) ? { visual: true } : {}),

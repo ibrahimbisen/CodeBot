@@ -263,6 +263,7 @@ function AgentDockStory(props: {
   results?: AgentDockShelfResult[];
   edgeStrip?: boolean;
   requests?: StoryRequests;
+  thread?: boolean;
 }) {
   const answered: string[] = [];
   const [state, setState] = createStore({
@@ -355,6 +356,7 @@ function AgentDockStory(props: {
       prompt,
       takeover,
       usageLimit,
+      thread: props.thread ? { taskId: `${seat.id}-story-thread`, title: "Why can I not open the launch plan?" } : null,
     };
   };
 
@@ -502,6 +504,10 @@ type Story = StoryObj<typeof meta>;
 
 export const States: Story = {
   render: () => <AgentDockStory seats={agentSeats("chief", "research", "sales", "design", "support")} />,
+};
+
+export const ThreadChat: Story = {
+  render: () => <AgentDockStory seats={agentSeats("design", "chief")} thread />,
 };
 
 export const Channels: Story = {

@@ -92,6 +92,7 @@ import { CHANNEL_PICTURE_CAPABILITY } from "./channel-picture-v1";
 import { CHANNEL_SEEN_SUBTASKS_CAPABILITY } from "./channel-seen-subtasks-v1";
 import { CHANNEL_TASK_WAITS_CAPABILITY } from "./channel-task-waits-v1";
 import { CHAT_COLORS_CAPABILITY } from "./chat-colors-v1";
+import { CHAT_COMMANDS_CAPABILITY } from "./chat-commands-v1";
 import { CHAT_EMAIL_INVITES_CAPABILITY } from "./chat-email-invites-v1";
 import { CHAT_GUEST_VIEW_CAPABILITY, CHAT_GUESTS_CAPABILITY } from "./chat-guests-v1";
 import { CHAT_HISTORY_CAPABILITY } from "./chat-history-v1";
@@ -956,6 +957,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [CHAT_INVITATIONS_CAPABILITY, V10],
   [VISITING_AGENTS_CAPABILITY, V10],
   [PROJECT_SHARING_CAPABILITY, V10],
+  [CHAT_COMMANDS_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);
