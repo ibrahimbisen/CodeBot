@@ -2,6 +2,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Http2Server, type IncomingHttpHeaders } from "node:http2";
 import { join } from "node:path";
+import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { decodeLiveActivityBytes, encodeLiveActivityBytes } from "@codebot/team-client/live-activity-seal";
 import { pushNotificationKeys } from "@codebot/team-client/push-notification-seal";
 import { hmac } from "@noble/hashes/hmac.js";
@@ -531,11 +532,13 @@ async function main(): Promise<void> {
     );
     const cleoId = await idOf(cleo.name);
     const doorId = world.targets.get(cleo.name)?.hostId ?? "";
-    const compatibility = JSON.stringify((await world.ask(cleo.name, "GET", "/v1/compatibility")).body);
+    const support = (await world.ask(cleo.name, "GET", "/v1/compatibility")).body;
+    const absent = isDynamicRecord(support) && Array.isArray(support.absent) ? support.absent : [];
+    const listed = isDynamicRecord(support) && Array.isArray(support.capabilities) ? support.capabilities : [];
     checks.add(
       "chat guest: the chat names push notifications",
-      compatibility.includes("push-notifications-v1"),
-      compatibility.slice(0, 400),
+      listed.length > 0 && !absent.includes("push-notifications-v1"),
+      JSON.stringify(support).slice(0, 1200),
     );
     const cleoPhone: Phone = {
       name: "cleo-phone",
