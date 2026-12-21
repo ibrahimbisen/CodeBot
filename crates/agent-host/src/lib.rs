@@ -56,6 +56,7 @@ pub mod home_skills;
 pub mod goals;
 pub mod host;
 pub mod identity;
+pub mod held_sessions;
 pub mod idle_sessions;
 pub mod images;
 pub mod instructions;

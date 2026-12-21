@@ -168,6 +168,11 @@ pub trait AgentClient {
     fn runs_background_work(&self) -> bool {
         false
     }
+    /// The process ids of the provider processes that run only this thread (empty when the process is shared or
+    /// unknown). The idle release looks at their process groups: programs that an agent started there end with it.
+    fn thread_process_ids(&self, _external_thread_id: &str) -> Vec<u32> {
+        Vec::new()
+    }
     /// `runsTurn?(externalThreadId, turnId)`; `None` when the client does not implement it.
     fn runs_turn(&self, _external_thread_id: &str, _turn_id: &str) -> Option<bool> {
         None
