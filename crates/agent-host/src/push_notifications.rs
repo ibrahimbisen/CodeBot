@@ -53,6 +53,9 @@ pub trait PushPorts: Send + Sync {
     fn last_use_elsewhere(&self, member_id: &str, session_id: &str) -> Option<u64>;
     /// `atHostComputer(memberId, event)`: the member is the owner and uses the host computer, which shows the event.
     fn at_host_computer<'a>(&'a self, member_id: &'a str, event: Option<&'a Value>) -> Later<'a, bool>;
+    fn at_host_computer_for_people<'a>(&'a self, _member_id: &'a str) -> Later<'a, bool> {
+        Box::pin(async { false })
+    }
     /// `workflowDetail(workflowId)`: the graph and the title, `None` for a missing workflow or one of a newer app.
     fn workflow_detail<'a>(&'a self, workflow_id: &'a str) -> Later<'a, Option<(Value, String)>>;
     /// `workflowAllows(viewer, graph, need)`.
@@ -1015,11 +1018,18 @@ impl PushNotifications {
     }
 
     async fn deliver_people(self: Arc<Self>, received: &Value, message: PeopleMessage) {
-        let Some(host) = self.host.upgrade() else { return };
+        if self.host.upgrade().is_none() {
+            return;
+        }
         let kind = message.kind;
         let mut candidates = Vec::new();
         {
             let state = self.state();
+            for member in &message.members {
+                if *member != message.sender_id && !state.registrations.iter().any(|registration| registration.stored.member_id == *member) {
+                    log_push(kind, Some("no-phone-registered"));
+                }
+            }
             for registration in &state.registrations {
                 let stored = &registration.stored;
                 if !message.members.contains(&stored.member_id) {
@@ -1046,14 +1056,15 @@ impl PushNotifications {
         for _ in targets.len()..candidates.len() {
             log_push(kind, Some("phone-muted-or-member-removed"));
         }
-        let agents = host.services().agents().list_agents().await.unwrap_or_default();
-        let delivery = Delivery { desktop_notifies: false, host_event: None, now: now_ms(), thread_id: None };
-        let count = targets.len();
-        let targets = self.reached(targets, None, &agents, &delivery).await;
-        for _ in targets.len()..count {
-            log_push(kind, Some("member-uses-a-computer"));
-        }
+        let now = now_ms();
+        let mut reached = Vec::with_capacity(targets.len());
         for target in targets {
+            match self.people_skip(&target, now).await {
+                Some(reason) => log_push(kind, Some(reason)),
+                None => reached.push(target),
+            }
+        }
+        for target in reached {
             let stored = &target.stored;
             let (server, levels) = self.ports.member_levels(&stored.member_id);
             let server_level = server.unwrap_or_else(|| stored.text("level").unwrap_or("all").to_string());
@@ -1074,6 +1085,21 @@ impl PushNotifications {
             log_push(kind, None);
             self.runtime.spawn(Arc::clone(&self).send(target, content, short));
         }
+    }
+
+    async fn people_skip(&self, target: &Target, now: u64) -> Option<&'static str> {
+        let stored = &target.stored;
+        let recent = |used: Option<u64>| used.is_some_and(|used| now.saturating_sub(used) < DESKTOP_USE_MS);
+        if recent(self.ports.last_use_elsewhere(&stored.member_id, &stored.session_id)) {
+            return Some("member-uses-another-device");
+        }
+        if recent(self.last_use_elsewhere(&stored.member_id, &stored.session_id)) {
+            return Some("member-at-another-computer");
+        }
+        if self.ports.at_host_computer_for_people(&stored.member_id).await {
+            return Some("owner-at-the-host-computer");
+        }
+        None
     }
 
     /// `#deliverSignInWait`: an agent waits for the sign-in of its provider.

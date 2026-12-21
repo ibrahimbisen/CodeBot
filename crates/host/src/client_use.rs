@@ -169,6 +169,7 @@ const PASSIVE_ROUTES: &[&str] = &[
     "/v1/storage/disk",
     "/v1/storage/usage",
     "/v1/storage/user-files",
+    "/v1/team/people",
     "/v1/usage-credits/list",
     "/v1/workflow-folders",
     "/v1/workflows/get",
@@ -261,6 +262,7 @@ mod tests {
         assert!(!is_client_use("POST", "/v1/direct/conversations/d1/read"));
         assert!(!is_client_use("POST", "/v1/push-notifications/registration"));
         assert!(!is_client_use("POST", "/v1/live-activity/computer"));
+        assert!(!is_client_use("POST", "/v1/team/people"));
         assert!(is_client_use("POST", "/v1/agents/a1/messages"));
     }
 }

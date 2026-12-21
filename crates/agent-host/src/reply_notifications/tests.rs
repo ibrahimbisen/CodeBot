@@ -496,6 +496,31 @@ async fn a_reply_notifies_with_the_agent_name_and_the_preview_of_the_answer() {
     assert_eq!(shown[0].opened_payload()["threadId"], "t1");
 }
 
+struct LocalAnswer;
+
+#[async_trait(?Send)]
+impl Local for LocalAnswer {
+    fn channel_for_thread(&self, _thread_id: &str) -> Option<Channel> {
+        None
+    }
+    async fn list_channels(&self) -> Option<Vec<Value>> {
+        None
+    }
+    async fn latest_messages(&self, _agent_id: &str) -> Option<Vec<Value>> {
+        Some(vec![json!({ "turnId": "u1", "author": "assistant", "text": "The local answer." })])
+    }
+}
+
+#[tokio::test]
+async fn a_local_reply_reads_the_answer_from_the_local_host() {
+    let (pipeline, shown) = pipeline(true, true, false);
+    let lost = World { answer: "", ..WORLD };
+    pipeline.handle(&services(&lost), Some(&LocalAnswer), "local", &turn("completed")).await;
+    let shown = shown.replies.lock().unwrap().clone();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].body, "The local answer.");
+}
+
 #[tokio::test]
 async fn without_a_preview_or_an_answer_the_catalog_text_says_it() {
     let body = |shown: Vec<Reply>| shown[0].body.clone();

@@ -318,8 +318,36 @@ function requestText(text) {
 
 let waitingTurn = null;
 
+const askedQuestions = new Map();
+
 function turn(message) {
   const asked = requestText(promptText(message));
+  if (asked.includes("[claude ask]")) {
+    sendInit();
+    const requestId = `e2e-ask-${turns + 1}`;
+    askedQuestions.set(requestId, message);
+    const question = {
+      header: "Trip",
+      question: "Which day works for you?",
+      options: [
+        { label: "Saturday", description: "" },
+        { label: "Sunday", description: "" },
+      ],
+      multiSelect: false,
+    };
+    write({
+      type: "control_request",
+      request_id: requestId,
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "AskUserQuestion",
+        input: { questions: [question] },
+        tool_use_id: `toolu_${requestId}`,
+      },
+    });
+    log({ asked: requestId });
+    return;
+  }
   const long = asked.includes("[claude long]");
   if (long || asked.includes("[claude slow]")) {
     sendInit();
@@ -525,6 +553,14 @@ process.stdin.on("data", (chunk) => {
         response: { subtype: "success", request_id: message.request_id, response: controlAnswer(message.request) },
       });
       if (subtype === "interrupt") interruptTurn();
+    } else if (message.type === "control_response") {
+      const id = message.response ? message.response.request_id : null;
+      const waiting = id ? askedQuestions.get(id) : undefined;
+      if (waiting) {
+        askedQuestions.delete(id);
+        log({ answered: id });
+        answerTurn(waiting);
+      }
     } else if (message.type === "user") turn(message);
   }
 });

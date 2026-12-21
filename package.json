@@ -446,6 +446,7 @@
     "test:slash-commands": "bun scripts/slash-commands-e2e.ts",
     "test:slash-commands-ui": "bun scripts/slash-commands-ui-e2e.ts --allow-mutations",
     "test:server-mode": "bun scripts/server-mode-e2e.ts",
+    "test:notifications": "bun scripts/notifications-e2e.ts",
     "test:server-connection": "bun scripts/server-connection-e2e.ts",
     "test:server-connection:long": "bun scripts/server-connection-e2e.ts --long",
     "test:server-connection:20": "bun scripts/server-connection-repeat.ts",

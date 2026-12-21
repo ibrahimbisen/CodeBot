@@ -75,6 +75,8 @@ export interface WorldOptions {
   /** Start no client app (only the host and the page). */
   noClientApp?: boolean;
   signalIdleSeconds?: number;
+  accountEnvironment?: Record<string, string>;
+  appEnvironment?: (name: string) => Record<string, string>;
 }
 
 export class World {
@@ -139,6 +141,7 @@ export class World {
         REMOTE_SIGNAL_URL: `ws://127.0.0.1:${this.signalPort}/v1/signal`,
         REMOTE_AUTH_WEBHOOK_URL: `http://127.0.0.1:${this.signalPort}/internal/auth-events`,
         REMOTE_AUTH_WEBHOOK_SECRET: this.webhookSecret,
+        ...this.options.accountEnvironment,
       },
     });
   }
@@ -179,7 +182,7 @@ export class World {
 
   private async startApp(name: string, shell: string, environment: Record<string, string>): Promise<AppHandle> {
     const dir = join(this.runDir, name);
-    const app = await startOwner(dir, this.origin, shell, environment);
+    const app = await startOwner(dir, this.origin, shell, { ...environment, ...this.options.appEnvironment?.(name) });
     const handle: AppHandle = {
       child: app.child,
       log: app.log,

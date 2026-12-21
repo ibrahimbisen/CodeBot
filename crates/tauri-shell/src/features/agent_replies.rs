@@ -11,7 +11,7 @@ use codebot_core::channels::agent::reply_notifications::{Ports, Preference, Repl
 use tauri::{AppHandle, Manager};
 
 /// A main or chat window has the focus (`appFocused`).
-fn app_focused(app: &AppHandle) -> bool {
+pub(crate) fn app_focused(app: &AppHandle) -> bool {
     app.webview_windows()
         .into_iter()
         .any(|(label, window)| crate::shell::is_app_window(&label) && window.is_focused().unwrap_or(false))

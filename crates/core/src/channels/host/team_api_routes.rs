@@ -439,6 +439,26 @@ impl PushPorts for AppPushPorts {
         })
     }
 
+    fn at_host_computer_for_people<'a>(&'a self, member_id: &'a str) -> Later<'a, bool> {
+        Box::pin(async move {
+            let owner = self.agents().and_then(|agents| agents.store.lock().owner_member_id());
+            if owner.as_deref() != Some(member_id) {
+                return false;
+            }
+            let Some(pipeline) = self.pipeline.get().cloned() else { return false };
+            let idle = tokio::task::spawn_blocking(codebot_os::idle::idle_seconds).await;
+            match idle {
+                Ok(Ok(seconds)) if seconds.saturating_mul(1_000) < DESKTOP_USE_MS => {}
+                _ => return false,
+            }
+            if pipeline.app_focused() {
+                return true;
+            }
+            let services = self.services.clone();
+            self.host.run(move |_| async move { pipeline.desktop_shows_people(&services).await }).await.unwrap_or(false)
+        })
+    }
+
     fn workflow_detail<'a>(&'a self, workflow_id: &'a str) -> Later<'a, Option<(Value, String)>> {
         Box::pin(async move {
             use codebot_host::api_routes::workflows::TeamWorkflows;

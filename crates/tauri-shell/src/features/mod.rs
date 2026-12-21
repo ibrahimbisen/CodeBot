@@ -12,6 +12,7 @@ pub mod app_input;
 pub mod app_menu;
 pub mod chat_invitation_notices;
 pub mod clipboard;
+pub mod computer_activity;
 pub mod crash_note;
 pub mod deep_links;
 pub mod keys;
@@ -316,6 +317,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     chat_invitation_notices::start(app);
     // `forwardAgentEvent` -> `notifyAgentEvent`: a reply notifies when the app is not focused.
     agent_replies::start(app);
+    computer_activity::start(app);
     working::start(app);
     tray::watch_remote_control(app);
     #[cfg(target_os = "macos")]
