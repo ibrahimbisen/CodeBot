@@ -296,6 +296,7 @@ const DESKTOP = [
 const STORYBOOK_SCRIPTS: CiE2eEntry[] = [
   "chat-search-long-chat-e2e",
   "hold-option-steer-e2e",
+  "composer-placeholder-one-line-e2e",
   "bring-agent-clicks-e2e",
   "side-panel-panes-e2e",
   "side-panel-joined-server-e2e",
