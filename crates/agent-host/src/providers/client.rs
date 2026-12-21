@@ -545,6 +545,15 @@ impl engine::AgentClient for EngineClient {
         self.client.runs_background_work()
     }
 
+    fn thread_process_ids(&self, external_thread_id: &str) -> Vec<u32> {
+        self.client
+            .processes()
+            .into_iter()
+            .filter(|process| process.thread.as_deref() == Some(external_thread_id))
+            .map(|process| process.pid)
+            .collect()
+    }
+
     fn release_thread(&mut self, external_thread_id: &str, resumes: bool) -> Result<(), engine::ClientError> {
         let thread = external_thread_id.to_string();
         self.call(move |client| async move { client.release_thread(&thread, resumes).await })

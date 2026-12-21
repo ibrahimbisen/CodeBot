@@ -190,6 +190,13 @@ export function DevServersChip(props: { scope: string; folder: string; agentId?:
                               <Show when={server().path}>
                                 {(path) => <span class="dev-servers-page"> · {path()}</span>}
                               </Show>
+                              <Show
+                                when={
+                                  server().agentId && (server().status === "running" || server().status === "starting")
+                                }
+                              >
+                                <span class="dev-servers-page"> · {t("panel.devServers.keepsAgentLoaded")}</span>
+                              </Show>
                             </span>
                           </div>
                           <For each={server().ports}>
