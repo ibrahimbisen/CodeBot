@@ -87,6 +87,19 @@
   fill: var(--agent-dock-fill);
 }
 
+/* The goo filter paints a soft edge a little outside each shape. WebKit repaints only the box of a shape that moves,
+   so in the transparent dock window that edge stayed on the screen as thin lines (one for each animation frame) until
+   the next full repaint, some seconds later. An invisible margin makes the repainted box larger than the reach of the
+   filter (blur 9 px), so each frame clears the edge of the frame before. */
+.agent-dock-liquid > div {
+  outline: 28px solid var(--codebot-transparent);
+}
+
+.agent-dock-liquid > .agent-dock-shapes path {
+  stroke: var(--codebot-transparent);
+  stroke-width: 56px;
+}
+
 .agent-dock-edge {
   position: absolute;
   top: -40px;
