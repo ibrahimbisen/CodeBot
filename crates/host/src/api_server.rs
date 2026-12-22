@@ -337,6 +337,10 @@ impl Inner {
         let recipient = message.get("recipientMemberId").and_then(Value::as_str).unwrap_or_default();
         let event = json!({ "type": "team-direct-message", "message": message, "memberIds": [sender, recipient] });
         self.send_to_members(&[sender, recipient], &event);
+        // The push service of this host takes each direct message (`directMessagePush`), not only the owner's.
+        if let Some(listener) = self.on_direct.get() {
+            listener("directMessagePush", &event);
+        }
         if self.owner_among(&[sender, recipient])
             && let Some(listener) = self.on_direct.get()
         {
@@ -968,6 +972,14 @@ impl Inner {
         };
         let request = crate::api_routes::RouteRequest::new(&self.front, &host_request, &path, &query, &session.member)
             .with_session(Some(session.session_id.as_str()));
+        if GuestGate::is_guest(&session.member) {
+            if crate::client_use::is_client_use(request.method, &path) {
+                self.routes.session_use().record(&session.session_id, &session.member.id);
+            }
+            if let Some(answer) = crate::api_routes::push::route_push(&request, self.routes.push()).await? {
+                return Ok(answer.into());
+            }
+        }
         guests.answer(&request, &|_| self.presence()).await.map(Into::into)
     }
 

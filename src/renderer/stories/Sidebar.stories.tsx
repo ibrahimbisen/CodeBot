@@ -1454,3 +1454,13 @@ export const MutedChats: Story = {
   },
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };
+
+export const FolderUnreadTab: Story = {
+  args: {
+    ...folderWorkArgs,
+    tabIds: ["unread"],
+    agentStates: { "stress-agent-2": { kind: "unread", count: 1 } },
+    people: [],
+  },
+  decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
+};

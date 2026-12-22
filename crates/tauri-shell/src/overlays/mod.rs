@@ -352,6 +352,12 @@ pub(crate) fn run_event(app: &AppHandle, event: Event) {
     }
 }
 
+pub fn cloak(app: &AppHandle, window: Option<&str>) {
+    let Some(overlays) = app.try_state::<Arc<Overlays>>() else { return };
+    let window = window.map(str::to_owned);
+    Arc::clone(overlays.inner()).run(Box::new(move |_, host| host.cloak(window.as_deref())));
+}
+
 /// The web content process of a web view ended (macOS): the dock closes that window and opens a new one, at most
 /// three times a minute (`render-process-gone` of `AgentDockWindowController`).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

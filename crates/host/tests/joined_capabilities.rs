@@ -593,6 +593,9 @@ async fn the_chat_of_a_joined_server_takes_pages_files_message_ids_and_previews(
     let message = json!({ "text": "Hi", "clientMessageId": "client-1" });
     assert_eq!(member.post("/v1/agents/quiet/messages", message.clone()).await.0, 202, "a hidden agent still works");
     assert_eq!(world.last("agent:send-message")["clientMessageId"], "client-1");
+    let queued = json!({ "text": "Later", "busyMessageMode": "queue" });
+    assert_eq!(member.post("/v1/agents/open/messages", queued).await.0, 202);
+    assert_eq!(world.last("agent:send-message")["busyMessageMode"], "queue", "a member's busy message choice reaches the host");
     let before = world.count();
     assert_eq!(member.post("/v1/agents/seen/messages", message).await.0, 403);
 

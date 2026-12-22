@@ -126,6 +126,11 @@
   object-fit: contain;
 }
 
+/* A notice covers the stage: the viewer page keeps running but is not drawn, so its own text cannot show through. */
+.remote-desktop-viewer-covered {
+  visibility: hidden;
+}
+
 .remote-desktop-stats {
   position: absolute;
   top: 8px;
@@ -241,4 +246,56 @@
   border: 1px solid var(--codebot-bg-sidebar);
   border-radius: var(--codebot-radius-pill);
   background: var(--codebot-success);
+}
+
+.remote-desktop-workspace-fullscreen {
+  z-index: calc(var(--codebot-layer-toast) + 1);
+}
+
+.remote-desktop-workspace-fullscreen .remote-desktop-stage,
+.remote-desktop-workspace-fullscreen .remote-desktop-viewer {
+  background: var(--codebot-bg-notch);
+}
+
+.remote-desktop-workspace-fullscreen .remote-desktop-header {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 3;
+  padding-inline-start: 8px;
+  visibility: hidden;
+  transform: translateY(calc(-100% - var(--remote-desktop-bar-top, 0px)));
+  transition:
+    transform var(--codebot-duration-overlay) var(--codebot-ease-out),
+    visibility 0s linear var(--codebot-duration-overlay);
+}
+
+.remote-desktop-workspace-fullscreen.remote-desktop-workspace-darwin .remote-desktop-header {
+  --remote-desktop-bar-top: calc(56px / var(--window-zoom, 1));
+
+  top: var(--remote-desktop-bar-top);
+  border-top: 1px solid var(--codebot-border);
+}
+
+.remote-desktop-workspace-fullscreen .remote-desktop-header-revealed {
+  visibility: visible;
+  transform: translateY(0);
+  transition-delay: 0s;
+}
+
+.remote-desktop-fullscreen-hint {
+  position: absolute;
+  bottom: 48px;
+  left: 50%;
+  z-index: 3;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-md);
+  background: var(--codebot-bg-surface);
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-sm);
+  white-space: nowrap;
+  pointer-events: none;
 }

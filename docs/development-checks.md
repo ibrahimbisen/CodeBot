@@ -257,6 +257,11 @@ Commands (the app binary is `CODEBOT_E2E_SHELL_BIN`, else the debug build of the
   soak of `SOAK_MINUTES` (default 30) with idle time and traffic.
 - `SC_NO_CLIENT=1` starts no client app (1 hidden copy, not 2). `--old-client=<tag>` runs the page of the peers with
   the team client of an older release (`git archive` of `packages/team-client/src`).
+- Time until a computer shows online again: `bun run test:host-reconnect`. It stops the local account service and Signal
+  for `HR_AWAY_SECONDS` (default 180) and starts them again. It also restarts the host app, freezes the client app, and
+  makes a Signal socket silent without a close. All timers of the app have their real values. `HR_ONLY=live,lost` runs
+  only these scenarios: `live`, `lost`, `first`, `silent`, `sleep`, `hover`.
+  `HR_HOST_SHELL=<binary>` runs an older app as the other computer.
 - `SC_ONLY=resilience,removal` runs only these scenarios, to find a cause: `sweep`, `settings`, `behaviour`, `many`,
   `resilience`, `afterwards`, `removal`, `soak`. `SC_CLIENT_SLEEPS=2,20` and `SC_HOST_SLEEPS=2` set the sleep times.
   When a peer cannot connect, the log shows its last steps (Signal, ICE, channels, sign-in).

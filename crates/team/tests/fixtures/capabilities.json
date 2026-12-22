@@ -1719,6 +1719,11 @@
    "name": "project-sharing-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "chat-commands-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3429,7 +3434,8 @@
     "chat-guest-view-v1",
     "chat-invitations-v1",
     "visiting-agents-v1",
-    "project-sharing-v1"
+    "project-sharing-v1",
+    "chat-commands-v1"
    ]
   },
   {
@@ -3779,7 +3785,8 @@
     "chat-guest-view-v1",
     "chat-invitations-v1",
     "visiting-agents-v1",
-    "project-sharing-v1"
+    "project-sharing-v1",
+    "chat-commands-v1"
    ]
   },
   {
@@ -4129,7 +4136,8 @@
     "chat-guest-view-v1",
     "chat-invitations-v1",
     "visiting-agents-v1",
-    "project-sharing-v1"
+    "project-sharing-v1",
+    "chat-commands-v1"
    ]
   },
   {
@@ -4479,7 +4487,8 @@
     "chat-guest-view-v1",
     "chat-invitations-v1",
     "visiting-agents-v1",
-    "project-sharing-v1"
+    "project-sharing-v1",
+    "chat-commands-v1"
    ]
   }
  ],

@@ -121,13 +121,17 @@ impl ChannelStore<'_> {
             summary.insert(
                 "lastMessage".into(),
                 latest.map_or(Value::Null, |entry| {
-                    json!({
+                    let mut last = json!({
                         "authorName": entry["author"]["name"],
                         "author": { "kind": entry["author"]["kind"], "id": entry["author"]["id"] },
                         "status": entry["message"]["status"],
                         "text": preview(&entry),
                         "at": entry["message"]["createdAt"],
-                    })
+                    });
+                    if super::people::mentions_reader(&entry, member_id) {
+                        last["mentionsReader"] = json!(true);
+                    }
+                    last
                 }),
             );
             summary.insert("threads".into(), Value::Array(kept));

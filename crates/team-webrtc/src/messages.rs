@@ -214,7 +214,7 @@ pub enum Command {
     DisconnectPeer { peer_id: String },
     RestartIce { peer_id: String },
     /// `peerId: "all"`.
-    RenewHostSignal,
+    RenewSignals,
     /// `peerId: "all"`.
     Close,
     OpenEgress { peer_id: String },
@@ -235,7 +235,7 @@ impl Command {
             Command::Disconnect { .. } => "disconnect",
             Command::DisconnectPeer { .. } => "disconnect-peer",
             Command::RestartIce { .. } => "restart-ice",
-            Command::RenewHostSignal => "renew-host-signal",
+            Command::RenewSignals => "renew-signals",
             Command::Close => "close",
             Command::OpenEgress { .. } => "open-egress",
             Command::CloseEgress { .. } => "close-egress",
@@ -279,7 +279,7 @@ impl Command {
             | Command::CloseEgress { peer_id } => {
                 map.insert("peerId".into(), json!(peer_id));
             }
-            Command::RenewHostSignal | Command::Close | Command::Ping => {
+            Command::RenewSignals | Command::Close | Command::Ping => {
                 map.insert("peerId".into(), json!("all"));
             }
             Command::SendEgress { peer_id, data: payload } => {

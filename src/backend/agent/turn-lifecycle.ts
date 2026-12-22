@@ -28,6 +28,7 @@ import {
   PLAN_CONTINUATION_ITEM_TYPE,
   type QueueDelivery,
   SIGN_IN_FAILURE_ITEM_TYPE_PREFIX,
+  slashCommandInvocation,
 } from "@codebot/contracts/ipc";
 import { type DynamicRecord, isString } from "@codebot/contracts/runtime-values";
 import { sourceText } from "@codebot/i18n/source";
@@ -1211,14 +1212,19 @@ export class TurnLifecycle {
     }
     if (deliveries.every(({ delivery }) => this.#mailbox.isAgentSetupDelivery(delivery.id))) return false;
     const channelTask = this.#channelTask(snapshot.threadId, deliveries);
-    const message = sourceText(
-      channelTask
-        ? "error.provider.channelNoAnswer"
-        : teammateResults
-          ? "error.provider.teammateResultsNoAnswer"
-          : "error.provider.acpNoAnswer",
-      { provider: agentProviderDescriptor(source.provider).displayName },
-    );
+    const provider = agentProviderDescriptor(source.provider).displayName;
+    const command = channelTask || teammateResults ? null : slashCommandOfDeliveries(deliveries);
+    const message =
+      command === null
+        ? sourceText(
+            channelTask
+              ? "error.provider.channelNoAnswer"
+              : teammateResults
+                ? "error.provider.teammateResultsNoAnswer"
+                : "error.provider.acpNoAnswer",
+            { provider },
+          )
+        : sourceText("error.provider.commandNoAnswer", { provider, command });
     const context = {
       causeCode: "empty_answer" as const,
       provider: source.provider,
@@ -4073,6 +4079,15 @@ function isRepeatedWork(item: { type?: unknown; phase?: unknown; text?: unknown;
   if (item.type !== "agentMessage") return true;
   if (item.failureReport === true) return false;
   return item.phase !== "commentary" && hasText(item);
+}
+
+function slashCommandOfDeliveries(
+  deliveries: readonly { readonly delivery: { readonly text: string } }[],
+): string | null {
+  const [only] = deliveries;
+  if (deliveries.length !== 1 || !only) return null;
+  const invocation = slashCommandInvocation(only.delivery.text);
+  return invocation ? `/${invocation.name}` : null;
 }
 
 const NO_ANSWER_CHECKED_PROVIDERS: ReadonlySet<AgentProviderId> = new Set([

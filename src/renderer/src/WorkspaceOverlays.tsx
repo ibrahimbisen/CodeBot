@@ -38,6 +38,7 @@ import { useSetup } from "./features/onboarding/onboarding-context";
 import { useKnownPeople } from "./features/people/use-known-people";
 import { useRemoteDesktop } from "./features/remote-desktop/remote-desktop-context";
 import { remoteStreamSettings } from "./features/remote-desktop/remote-stream-preference";
+import { tauriRemoteFullscreen } from "./features/remote-desktop/tauri-remote-fullscreen";
 import { AddServerOverlay } from "./features/servers/AddServerOverlay";
 import { InstallServerOverlay } from "./features/servers/InstallServerOverlay";
 import { mcpToolRuntimeNote } from "./features/servers/mcp-servers";
@@ -1042,6 +1043,7 @@ function RemoteDesktop() {
         {(server) => (
           <Loading>
             <RemoteDesktopWorkspace
+              fullscreen={tauriRemoteFullscreen(platform.appInfo()?.platform ?? "darwin")}
               visible={remoteDesktopWorkspaceVisible()}
               platform={platform.appInfo()?.platform ?? "darwin"}
               server={server()}

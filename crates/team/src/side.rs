@@ -1059,6 +1059,9 @@ fn with_summary_attention(projected: &Value, source: &Value) -> Res {
         }
         added.insert("status".into(), status.clone());
     }
+    if preview.get("mentionsReader") == Some(&Value::Bool(true)) {
+        added.insert("mentionsReader".into(), Value::Bool(true));
+    }
     let last = result.get("lastMessage").cloned().unwrap_or_default();
     result.insert("lastMessage".into(), spread(&[&last, &Value::Object(added)]));
     Ok(Value::Object(result))

@@ -1,5 +1,10 @@
 import type { RemoteDesktopSession } from "@codebot/contracts/ipc";
 import { RemoteDesktopWorkspace } from "@codebot/ui/features/remote-desktop/RemoteDesktopWorkspace";
+import type {
+  RemoteFullscreenListeners,
+  RemoteFullscreenPort,
+} from "@codebot/ui/features/remote-desktop/remote-fullscreen";
+import { DEFAULT_REMOTE_STREAM_SETTINGS } from "@codebot/ui/features/remote-desktop/remote-stream-settings";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import macDesktopMock from "./assets/remote-desktop-mac-mock.png";
@@ -89,7 +94,67 @@ export const UpdateRequired: Story = {
   args: { server: { ...server, remoteDesktopAvailable: false }, session: undefined },
 };
 
-function createMockViewerUrl(imageUrl: string, id: string) {
+/** The host screen is locked. The mock viewer also draws the text of an older host with another name: it must not show. */
+export const ScreenLocked: Story = {
+  args: { session: { ...session, viewerUrl: createMockViewerUrl(macDesktopMock, sessionId, true) } },
+};
+
+const streamArgs = { streamSettings: DEFAULT_REMOTE_STREAM_SETTINGS, onStreamSettingsChange: fn() };
+
+export const FullScreen: Story = {
+  args: { ...streamArgs, fullscreen: createStoryFullscreen() },
+};
+
+export const FullScreenWidePicture: Story = {
+  args: {
+    ...streamArgs,
+    fullscreen: createStoryFullscreen(),
+    session: { ...session, viewerUrl: createMockViewerUrl(createPicture(3440, 1440), sessionId) },
+  },
+};
+
+export const FullScreenNarrowPicture: Story = {
+  args: {
+    ...streamArgs,
+    fullscreen: createStoryFullscreen(),
+    session: { ...session, viewerUrl: createMockViewerUrl(createPicture(1200, 1600), sessionId) },
+  },
+};
+
+function createStoryFullscreen(): RemoteFullscreenPort {
+  let listeners: RemoteFullscreenListeners | undefined;
+  let on = false;
+  const apply = (next: boolean) => {
+    on = next;
+    listeners?.onChange(next);
+  };
+  return {
+    shortcut: "⌃⌘F",
+    setSession: (open) => {
+      if (!open && on) apply(false);
+    },
+    setFullscreen: apply,
+    subscribe: (next) => {
+      listeners = next;
+      Object.assign(window, { storyRemoteFullscreen: next });
+      return () => {
+        listeners = undefined;
+      };
+    },
+  };
+}
+
+function createPicture(width: number, height: number) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+    <rect width="100%" height="100%" fill="#1d3b6e"/>
+    <rect x="8" y="8" width="${width - 16}" height="${height - 16}" fill="none" stroke="#ffd34d" stroke-width="16"/>
+    <circle cx="${width / 2}" cy="${height / 2}" r="${Math.min(width, height) / 3}" fill="#e2603c"/>
+    <text x="50%" y="50%" fill="#fff" font-family="system-ui" font-size="80" text-anchor="middle">${width} × ${height}</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function createMockViewerUrl(imageUrl: string, id: string, locked = false) {
   const absoluteImageUrl = new URL(imageUrl, window.location.origin).href;
   const viewerState = JSON.stringify({
     source: "codebot-moonlight",
@@ -105,6 +170,12 @@ function createMockViewerUrl(imageUrl: string, id: string) {
     sessionId: id,
     available: true,
   });
+  const viewerLocked = JSON.stringify({
+    source: "codebot-moonlight",
+    type: "viewer-locked",
+    sessionId: id,
+    locked: true,
+  });
   const html = `<!doctype html>
 <html>
   <head>
@@ -117,11 +188,13 @@ function createMockViewerUrl(imageUrl: string, id: string) {
   </head>
   <body>
     <img src="${absoluteImageUrl}" alt="Mock Mac desktop" />
+    ${locked ? '<div style="position:absolute;inset:0;display:grid;place-items:center;color:#fff;font:14px system-ui">The screen on Other-Name is locked</div>' : ""}
     <script>
       window.addEventListener("load", () => {
         setTimeout(() => {
           parent.postMessage(${viewerState}, "*");
           parent.postMessage(${viewerAudio}, "*");
+          ${locked ? `parent.postMessage(${viewerLocked}, "*");` : ""}
         }, 0);
       });
     </script>

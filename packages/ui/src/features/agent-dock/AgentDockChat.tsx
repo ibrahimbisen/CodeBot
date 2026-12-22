@@ -109,6 +109,14 @@ export function isDockMessage(message: AgentMessage): boolean {
   return message.body.trim().length > 0;
 }
 
+export function isDockDivider(message: AgentMessage): boolean {
+  return message.kind === "action-marker" && message.actionMarker?.kind === "context-reset";
+}
+
+export function isDockRow(message: AgentMessage): boolean {
+  return isDockMessage(message) || isDockDivider(message);
+}
+
 export function isDockVisualReply(message: AgentMessage): boolean {
   return chatVisualReply(message) !== null;
 }
@@ -156,7 +164,7 @@ export function AgentDockChat(props: {
   let log: HTMLDivElement | undefined;
   const fades = createScrollFades();
   onCleanup(() => fades.stop());
-  const messages = createMemo(() => props.chat.messages.filter(isDockMessage).slice(-VISIBLE_MESSAGES));
+  const messages = createMemo(() => props.chat.messages.filter(isDockRow).slice(-VISIBLE_MESSAGES));
   const pending = createMemo(() =>
     props.pending.filter((message) => !pendingMessageDelivered(message, props.chat.messages)),
   );
@@ -465,6 +473,7 @@ export function AgentDockChat(props: {
             >
               <For each={messages()}>
                 {(message) => {
+                  if (isDockDivider(message)) return <p class="agent-dock-divider">{t("chat.marker.contextReset")}</p>;
                   const tint = createMemo(() => agentTint(message));
                   return (
                     <Bubble

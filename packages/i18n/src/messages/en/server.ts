@@ -136,6 +136,7 @@ export const messages = defineMessages("server", {
   "server.state.error": "error",
   "server.state.incompatible": "incompatible",
   "server.state.unreachable": "can't be reached",
+  "server.state.reconnecting": "Reconnecting…",
   "server.menu.open": "Open server menu for {name}",
   "server.menu.label": "Server menu",
   "server.menu.layout": "Server layout",

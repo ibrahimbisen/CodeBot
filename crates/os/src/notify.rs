@@ -89,6 +89,10 @@ pub fn show(request: &NotificationRequest) -> Result<(), NotifyError> {
     if request.title.trim().is_empty() {
         return Err(NotifyError::EmptyTitle);
     }
+    if crate::test_sink::test_mode() {
+        crate::test_sink::record_notification(&request.title, &request.body, request.silent, None);
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if crate::notify_click::in_app_bundle(std::env::current_exe().ok().as_deref()) {
         return crate::notify_click::macos::show(&request.title, &request.body, request.silent, Box::new(|| {})).map_err(NotifyError::Failed);
@@ -114,8 +118,21 @@ pub fn show(request: &NotificationRequest) -> Result<(), NotifyError> {
 /// delegate (only in an app bundle; elsewhere the plain notification without a click). Windows: toast activation.
 /// Returns whether the click can be reported.
 pub fn show_with_click(request: &NotificationRequest, on_click: impl FnOnce() + Send + 'static) -> Result<bool, NotifyError> {
+    show_with_click_opening(request, None, on_click)
+}
+
+pub fn show_with_click_opening(
+    request: &NotificationRequest,
+    opens: Option<&serde_json::Value>,
+    on_click: impl FnOnce() + Send + 'static,
+) -> Result<bool, NotifyError> {
     if request.title.trim().is_empty() {
         return Err(NotifyError::EmptyTitle);
+    }
+    if crate::test_sink::test_mode() {
+        crate::test_sink::record_notification(&request.title, &request.body, request.silent, opens);
+        drop(on_click);
+        return Ok(false);
     }
     #[cfg(target_os = "macos")]
     {

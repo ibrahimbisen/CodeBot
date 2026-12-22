@@ -260,9 +260,13 @@ impl IdleSessions {
         let thread = thread.to_string();
         let weak: Weak<AgentHost> = Arc::downgrade(host);
         host.spawn(move |host| async move {
-            let result = match release {
-                Some(release) => release(Arc::clone(&host), thread.clone(), client).await,
-                None => IdleRelease::Gone,
+            let result = if keeps_programs_running(&host, &thread, &client).await {
+                IdleRelease::Held
+            } else {
+                match release {
+                    Some(release) => release(Arc::clone(&host), thread.clone(), client).await,
+                    None => IdleRelease::Gone,
+                }
             };
             drop(host);
             let Some(host) = weak.upgrade() else { return };
@@ -281,4 +285,19 @@ impl IdleSessions {
             }
         });
     }
+}
+
+/// Whether the agent of the thread keeps a server running ([`crate::held_sessions`]): then its session stays loaded
+/// and the idle timer starts again.
+async fn keeps_programs_running(host: &Arc<AgentHost>, thread: &str, client: &SharedClient) -> bool {
+    let agent = host
+        .conversation()
+        .with(host, |runtime| runtime.registry.agent_for_thread(thread).map(str::to_string))
+        .ok()
+        .flatten();
+    if agent.as_deref().is_some_and(crate::held_sessions::agent_runs_dev_server) {
+        return true;
+    }
+    let leaders = client.lock().unwrap_or_else(PoisonError::into_inner).thread_process_ids(thread);
+    crate::held_sessions::group_listens(&leaders).await
 }

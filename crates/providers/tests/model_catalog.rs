@@ -49,3 +49,16 @@ fn claude_names_and_versions() {
     assert_eq!(claude_model_name("gpt-5"), None);
     assert!(!is_agent_model("bad id"));
 }
+
+#[test]
+fn newest_opus_leads() {
+    use codebot_providers::models::{newest_opus_index, opus_version};
+    assert_eq!(opus_version("claude-opus-5-6"), Some((5, 6, true)));
+    assert_eq!(opus_version("claude-opus-5-5[1m]"), Some((5, 5, false)));
+    assert_eq!(opus_version("claude-opus-4-20250514"), Some((4, 0, true)));
+    assert_eq!(opus_version("claude-sonnet-5"), None);
+    let ids = ["claude-haiku-5-5", "claude-opus-5-5", "claude-opus-5-6[1m]", "claude-opus-5-6", "claude-opus-5", "claude-opus-4-20250514"];
+    assert_eq!(newest_opus_index(ids), Some(3));
+    assert_eq!(newest_opus_index(["claude-opus-5-5[1m]", "claude-opus-6"]), Some(1));
+    assert_eq!(newest_opus_index(["claude-sonnet-5"]), None);
+}

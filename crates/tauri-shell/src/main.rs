@@ -553,6 +553,7 @@ fn main() {
             drops::on_window_event(window, event);
             terminal::on_window_event(window, event);
             windows::on_window_event(window, event);
+            features::remote_fullscreen::on_window_event(window, event);
         })
         // The link receiver of the main page (`features`) and the web permissions of the pages (Electron's session
         // permission handler).
@@ -562,6 +563,9 @@ fn main() {
             browser::on_page_load(webview, payload);
             // A new document of any window ends the watches and live voice sessions of the old one.
             windows::on_page_load(webview, payload);
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                features::remote_fullscreen::reset(webview.app_handle(), webview.label());
+            }
         })
         .on_permission_request(features::permissions::on_permission_request)
         .setup(move |app| {
@@ -614,7 +618,9 @@ fn main() {
             title_bar::shell_window_frame,
             title_bar::shell_window_control,
             title_bar::shell_window_menu,
-            title_bar::shell_window_maximize_place
+            title_bar::shell_window_maximize_place,
+            features::remote_fullscreen::shell_remote_fullscreen_session,
+            features::remote_fullscreen::shell_remote_fullscreen_set
         ])))
         .build(context)
         .expect("error while building the Tauri shell");

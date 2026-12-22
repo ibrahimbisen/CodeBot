@@ -99,7 +99,8 @@ pub fn emit_opened(app: &tauri::AppHandle, payload: serde_json::Value) -> bool {
 /// this platform reports the click.
 pub fn show_opened(app: &tauri::AppHandle, request: &codebot_os::notify::NotificationRequest, payload: serde_json::Value) -> Result<bool, String> {
     let handle = app.clone();
-    codebot_os::notify::show_with_click(request, move || {
+    let opens = payload.clone();
+    codebot_os::notify::show_with_click_opening(request, Some(&opens), move || {
         emit_opened(&handle, payload);
     })
     .map_err(|error| error.to_string())

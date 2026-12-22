@@ -30,6 +30,8 @@ interface RemoteStreamMenuProps {
   onChange: (settings: RemoteStreamSettings) => void;
   input?: RemoteViewerInputMenu | undefined;
   onViewerCommand?: ((command: RemoteViewerCommand) => void) | undefined;
+  /** Where the submenus open. The remote desktop layer lies over document.body, so pass it here. */
+  mount?: HTMLElement | undefined;
 }
 
 const SEND_KEYS = [
@@ -39,7 +41,11 @@ const SEND_KEYS = [
 ] as const satisfies readonly { key: string; text: AppTextKey }[];
 const FUNCTION_KEYS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
-function SendKeyMenu(props: { input: RemoteViewerInputMenu; onViewerCommand: (command: RemoteViewerCommand) => void }) {
+function SendKeyMenu(props: {
+  input: RemoteViewerInputMenu;
+  onViewerCommand: (command: RemoteViewerCommand) => void;
+  mount?: HTMLElement | undefined;
+}) {
   const { t } = useText();
   const press = (key: string) => props.onViewerCommand({ type: "key", key });
   return (
@@ -48,7 +54,7 @@ function SendKeyMenu(props: { input: RemoteViewerInputMenu; onViewerCommand: (co
         <span>{t("remoteDesktop.stream.sendKey")}</span>
         <ChevronRight size={14} aria-hidden="true" />
       </DropdownMenu.SubTrigger>
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal mount={props.mount}>
         <DropdownMenu.SubContent class="ui-action-menu" aria-label={t("remoteDesktop.stream.sendKey")}>
           <DropdownMenu.Item onSelect={() => press("windows")}>
             <span>{t("remoteDesktop.stream.key.windows")}</span>
@@ -100,7 +106,7 @@ function StreamChoice<K extends RemoteStreamChoiceField>(props: {
         <span class="ui-menu-trailing">{t(label(props.menu.settings[props.field]))}</span>
         <ChevronRight size={14} aria-hidden="true" />
       </DropdownMenu.SubTrigger>
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal mount={props.menu.mount}>
         <DropdownMenu.SubContent class="ui-action-menu" aria-label={t(title())}>
           <DropdownMenu.RadioGroup
             value={props.menu.settings[props.field]}
@@ -185,7 +191,7 @@ export function RemoteStreamMenuItems(props: RemoteStreamMenuProps) {
               </DropdownMenu.CheckboxItem>
             </Show>
             <Show when={input().keys ? props.onViewerCommand : undefined}>
-              {(command) => <SendKeyMenu input={input()} onViewerCommand={command()} />}
+              {(command) => <SendKeyMenu input={input()} onViewerCommand={command()} mount={props.mount} />}
             </Show>
           </>
         )}

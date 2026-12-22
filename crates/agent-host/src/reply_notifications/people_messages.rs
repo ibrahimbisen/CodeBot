@@ -33,6 +33,7 @@ pub struct NewMessage {
     pub sender: String,
     pub text: String,
     pub count: u64,
+    pub mentioned: bool,
 }
 
 pub fn new_messages(previous: Option<&[Value]>, next: &[Value], own_ids: Option<&[String]>) -> Vec<NewMessage> {
@@ -62,15 +63,16 @@ pub fn new_messages(previous: Option<&[Value]>, next: &[Value], own_ids: Option<
             sender: str_of(last, "authorName").unwrap_or_default().trim().to_owned(),
             text: str_of(last, "text").unwrap_or_default().to_owned(),
             count: if more >= 1.0 { more as u64 } else { 1 },
+            mentioned: last.get("mentionsReader") == Some(&Value::Bool(true)),
         });
     }
     messages
 }
 
-pub fn chat_notifies(server_level: Option<&str>, levels: &Levels, chat_id: &str) -> bool {
+pub fn chat_notifies(server_level: Option<&str>, levels: &Levels, chat_id: &str, mentioned: bool) -> bool {
     match server_level {
         None | Some("nothing") => false,
-        Some(_) => !matches!(levels.get(chat_id).map(String::as_str), Some("nothing" | "needs-me")),
+        Some(_) => mentioned || !matches!(levels.get(chat_id).map(String::as_str), Some("nothing" | "needs-me")),
     }
 }
 

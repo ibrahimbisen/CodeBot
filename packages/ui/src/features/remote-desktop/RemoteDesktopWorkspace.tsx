@@ -6,6 +6,8 @@ import {
   IconButton,
   LabelTooltip,
   LabelTooltipTrigger,
+  Maximize2,
+  Minimize2,
   Monitor,
   SlidersHorizontal,
   SlidingTabs,
@@ -18,11 +20,13 @@ import { type JSX, Portal } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { z } from "zod";
 import { RemoteStreamMenuItems, type RemoteViewerCommand, type RemoteViewerInputMenu } from "./RemoteStreamMenu";
+import { createRemoteFullscreen, type RemoteFullscreenPort } from "./remote-fullscreen";
 import { type RemoteStreamSettings, remoteStreamOverrides, remoteViewerSource } from "./remote-stream-settings";
 
 interface RemoteDesktopWorkspaceProps {
   mount?: HTMLElement | undefined;
   testControls?: JSX.Element;
+  fullscreen?: RemoteFullscreenPort | undefined;
   viewOnly?: boolean;
   onViewerState?: (state: ViewerState) => void;
   visible: boolean;
@@ -180,6 +184,24 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     },
   );
 
+  let headerElement: HTMLElement | undefined;
+  const fullscreen = createRemoteFullscreen({
+    get port() {
+      return props.fullscreen;
+    },
+    alive: () =>
+      props.visible &&
+      !props.testControls &&
+      (Boolean(props.reconnecting) ||
+        (props.server.state === "online" &&
+          effectiveState() !== "error" &&
+          !props.session?.errorCode &&
+          (Boolean(props.session) || props.connecting))),
+    barBottom: () => headerElement?.getBoundingClientRect().bottom ?? 0,
+    focusViewer: () =>
+      requestAnimationFrame(() => (viewerFrame?.isConnected ? viewerFrame : workspaceElement)?.focus()),
+  });
+
   const sendSoundState = () => {
     const session = props.session;
     if (!session) return;
@@ -188,6 +210,17 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
       viewerTargetOrigin(session.viewerUrl),
     );
   };
+
+  /** The one notice that covers the stage. Only one shows at a time, and it hides the viewer page under it, so
+   *  that the page's own status text (an older host draws its own "locked" text) never shows through. */
+  const notice = createMemo(() => {
+    if (props.reconnecting) return "reconnecting";
+    if (props.server.state !== "online") return "offline";
+    if (effectiveState() === "error" || props.session?.errorCode) return "error";
+    if (hostLocked()) return "locked";
+    if (effectiveState() === "connecting") return "connecting";
+    return null;
+  });
 
   const sendToViewer = (message: ViewerOrder) => {
     const session = props.session;
@@ -346,12 +379,22 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
           "remote-desktop-workspace",
           `remote-desktop-workspace-${props.platform}`,
           { "remote-desktop-workspace-visible": props.visible },
+          { "remote-desktop-workspace-fullscreen": fullscreen.on() },
         ]}
         aria-hidden={props.visible ? undefined : "true"}
         aria-label={t("remoteDesktop.workspaceLabel")}
         tabindex={-1}
       >
-        <header class="window-drag remote-desktop-header">
+        <header
+          ref={(element) => (headerElement = element)}
+          class={[
+            "remote-desktop-header",
+            {
+              "window-drag": !fullscreen.on(),
+              "remote-desktop-header-revealed": fullscreen.on() && fullscreen.barShown(),
+            },
+          ]}
+        >
           <Show when={!props.testControls}>
             <Show when={displays().length > 1}>
               <div
@@ -393,7 +436,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
             <div class="no-drag remote-desktop-actions">
               <Show when={props.streamSettings && props.onStreamSettingsChange ? props.streamSettings : undefined}>
                 {(settings) => (
-                  <DropdownMenu.Root placement="bottom-end" gutter={4}>
+                  <DropdownMenu.Root placement="bottom-end" gutter={4} onOpenChange={fullscreen.menuOpenChange}>
                     <DropdownMenu.Trigger
                       as={IconButton}
                       type="button"
@@ -403,18 +446,30 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                     >
                       <SlidersHorizontal size={14} aria-hidden="true" />
                     </DropdownMenu.Trigger>
-                    <DropdownMenu.Portal mount={props.mount}>
+                    <DropdownMenu.Portal mount={workspaceElement ?? props.mount}>
                       <DropdownMenu.Content aria-label={t("remoteDesktop.stream.button")}>
                         <RemoteStreamMenuItems
                           settings={settings()}
                           onChange={(next) => props.onStreamSettingsChange?.(next)}
                           input={inputMenu()}
                           onViewerCommand={sendViewerCommand}
+                          mount={workspaceElement ?? props.mount}
                         />
                       </DropdownMenu.Content>
                     </DropdownMenu.Portal>
                   </DropdownMenu.Root>
                 )}
+              </Show>
+              <Show when={fullscreen.available() && !fullscreen.on()}>
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  class="remote-desktop-fullscreen-button"
+                  label={t("remoteDesktop.fullscreen.enter")}
+                  onClick={fullscreen.toggle}
+                >
+                  <Maximize2 size={14} aria-hidden="true" />
+                </IconButton>
               </Show>
               <Show when={soundAvailable()}>
                 <IconButton
@@ -427,6 +482,18 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                 >
                   {soundMuted() ? <VolumeX size={14} aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
                 </IconButton>
+              </Show>
+              <Show when={fullscreen.on()}>
+                <Button
+                  type="button"
+                  class="remote-desktop-exit-fullscreen"
+                  size="sm"
+                  variant="ghost"
+                  onClick={fullscreen.exit}
+                >
+                  <Minimize2 size={14} aria-hidden="true" />
+                  {t("remoteDesktop.fullscreen.exit")}
+                </Button>
               </Show>
               <Button
                 type="button"
@@ -457,11 +524,17 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
           </Show>
         </header>
         <div class="remote-desktop-stage">
+          <Show when={fullscreen.hintShown()}>
+            <div class="remote-desktop-fullscreen-hint" role="status">
+              {t("remoteDesktop.fullscreen.hint", { shortcut: fullscreen.shortcut })}
+            </div>
+          </Show>
           <Show when={viewerSource()}>
             {(source) => (
               <iframe
                 ref={(element) => (viewerFrame = element)}
-                class="remote-desktop-viewer"
+                class={["remote-desktop-viewer", { "remote-desktop-viewer-covered": notice() !== null }]}
+                aria-hidden={notice() !== null ? "true" : undefined}
                 title={t("remoteDesktop.viewerTitle")}
                 inert={props.viewOnly}
                 tabindex={props.viewOnly ? -1 : undefined}
@@ -504,13 +577,13 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
               </div>
             )}
           </Show>
-          <Show when={!props.reconnecting && props.server.state !== "online"}>
+          <Show when={notice() === "offline"}>
             <DesktopEmptyState
               title={t("remoteDesktop.hostOfflineTitle")}
               message={t("remoteDesktop.hostOfflineMessage")}
             />
           </Show>
-          <Show when={!props.reconnecting && hostLocked() && effectiveState() !== "error"}>
+          <Show when={notice() === "locked"}>
             <div class="remote-desktop-overlay" role="status" aria-live="polite">
               <strong>
                 {lockedDetail() === null
@@ -520,7 +593,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
               <span>{lockedDetail() ?? t("remoteDesktop.lockedMessage")}</span>
             </div>
           </Show>
-          <Show when={!props.reconnecting && !hostLocked() && effectiveState() === "connecting"}>
+          <Show when={notice() === "connecting"}>
             <div class="remote-desktop-overlay" role="status">
               <AgentAvatar
                 seed={`${props.server.id}:remote-desktop-connecting`}
@@ -531,7 +604,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
               <strong>{t("common.connecting")}</strong>
             </div>
           </Show>
-          <Show when={!props.reconnecting && (effectiveState() === "error" || props.session?.errorCode)}>
+          <Show when={notice() === "error"}>
             <div class="remote-desktop-overlay remote-desktop-error" role="alert">
               <Show
                 when={failureCode() === "host_permissions_required"}
@@ -568,7 +641,7 @@ function viewerTargetOrigin(viewerUrl: string): string {
 
 function DesktopEmptyState(props: { title: string; message: string }) {
   return (
-    <div class="remote-desktop-overlay">
+    <div class="remote-desktop-overlay" role="status">
       <span class="remote-desktop-empty-mark">
         <Monitor aria-hidden="true" />
       </span>

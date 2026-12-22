@@ -17,7 +17,8 @@ export type PushNotificationKind =
   | "sign-in"
   | "workflow"
   | "leftover"
-  | "chat-message";
+  | "chat-message"
+  | "direct-message";
 
 export interface PushNotificationContent {
   serverId: string;

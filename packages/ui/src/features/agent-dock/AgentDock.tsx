@@ -141,7 +141,7 @@ function seatName(seat: AgentDockSeat): string {
   return seat.kind === "agent" ? seat.agent.name : seat.channel.name;
 }
 
-export type AgentDockSendResult = { messageId: string } | { error: string };
+export type AgentDockSendResult = { messageId: string } | { error: string } | { done: true };
 
 export interface AgentDockPastePreview extends ComposerPendingImage {
   draftKey: string;
@@ -1181,6 +1181,10 @@ export function AgentDock(props: AgentDockProps) {
         return;
       }
       for (const file of sent) used.add(file.id);
+      if ("done" in result) {
+        if (index >= 0) pending.splice(index, 1);
+        return;
+      }
       const delivered = pending[index];
       if (delivered) delivered.messageId = result.messageId;
     });

@@ -68,6 +68,7 @@ const AGENTS_ROUTE: &str = "/v1/agents";
 const CHANNELS_ROUTE: &str = "/v1/channels";
 const HIDDEN_ROUTE: &str = "/v1/hidden-agents";
 const GUEST_VIEW: &str = "chat-guest-view-v1";
+const GROUP_CHAT: &str = "group-chat-v1";
 const ME_ROUTE: &str = "/v1/me";
 const DIRECT_THREADS_ROUTE: &str = "/v1/direct/threads";
 const PEOPLE_ROUTE: &str = "/v1/team/people";
@@ -137,6 +138,9 @@ pub trait Local {
     async fn own_ids(&self) -> Vec<String> {
         Vec::new()
     }
+    async fn latest_messages(&self, _agent_id: &str) -> Option<Vec<Value>> {
+        None
+    }
 }
 
 struct HostLocal(Arc<AgentHost>);
@@ -161,6 +165,13 @@ impl Local for HostLocal {
 
     async fn own_ids(&self) -> Vec<String> {
         crate::identity::reader_ids(&self.0).await.unwrap_or_default()
+    }
+
+    async fn latest_messages(&self, agent_id: &str) -> Option<Vec<Value>> {
+        let reader = crate::identity::reader_ids(&self.0).await.ok()?.into_iter().next()?;
+        let latest = json!({ "type": "latest" });
+        let page = crate::reads::read_page_for(&self.0, agent_id, &reader, &latest, i64::from(ANSWER_LOOKUP_LIMIT), &json!({})).ok()?;
+        page.get("messages")?.as_array().cloned()
     }
 }
 
@@ -343,6 +354,10 @@ impl Pipeline {
         content::event_level(event, &server, enabled, Some(levels), None).is_some()
     }
 
+    pub async fn desktop_shows_people(&self, services: &AppServices) -> bool {
+        self.reply_level(services, LOCAL_SERVER_ID).await.is_some_and(|level| level != "nothing")
+    }
+
     /// An event of a server: its notification, the channel list it changed.
     pub async fn dispatch(&self, services: &AppServices, local: Option<&dyn Local>, server_id: &str, event: &Value) {
         self.handle(services, local, server_id, event).await;
@@ -447,7 +462,17 @@ impl Pipeline {
         let usage = str_of(event, "type") == Some("usage-limit-reached");
         let finished = str_of(event, "type") == Some("turn-completed") && str_of(event, "status") == Some("completed");
         let answer = match (preview && finished, str_of(event, "agentId")) {
-            (true, Some(agent)) => turn_answer(services, server_id, agent, str_of(event, "turnId").unwrap_or_default()).await,
+            (true, Some(agent)) => {
+                let turn = str_of(event, "turnId").unwrap_or_default();
+                let messages = match local.filter(|_| server_id == LOCAL_SERVER_ID) {
+                    Some(local) => local.latest_messages(agent).await,
+                    None => None,
+                };
+                match messages {
+                    Some(messages) => answer_of(&messages, turn),
+                    None => turn_answer(services, server_id, agent, turn).await,
+                }
+            }
             _ => None,
         };
         let agents = self.agents(services, server_id).await;
@@ -599,6 +624,7 @@ impl Pipeline {
         }
         if !services.servers().supports_capability(server_id, CHANNEL_ATTENTION).await
             && !services.servers().supports_capability(server_id, GUEST_VIEW).await
+            && !services.servers().supports_capability(server_id, GROUP_CHAT).await
         {
             return None;
         }
@@ -769,7 +795,7 @@ impl Pipeline {
         let mut hold: Option<Duration> = None;
         for message in messages {
             let key = chat_key(server_id, None, Some(&message.channel_id));
-            if !people_messages::chat_notifies(level.as_deref(), &levels, &message.channel_id) {
+            if !people_messages::chat_notifies(level.as_deref(), &levels, &message.channel_id, message.mentioned) {
                 lock(&self.held).remove(&key);
                 continue;
             }
@@ -852,7 +878,7 @@ impl Pipeline {
         let count = lock(&self.direct_waiting).remove(&key).unwrap_or(1);
         let level = self.reply_level(services, server_id).await;
         let levels = self.agent_levels(services, server_id).await;
-        if !people_messages::chat_notifies(level.as_deref(), &levels, sender) {
+        if !people_messages::chat_notifies(level.as_deref(), &levels, sender, false) {
             return;
         }
         let threads = self.direct_threads(services, server_id).await;
@@ -916,6 +942,11 @@ async fn turn_answer(services: &AppServices, server_id: &str, agent_id: &str, tu
         .await
         .ok()?;
     let messages = page.get("messages")?.as_array()?;
+    let answer = latest_turn_answer(messages, turn_id)?;
+    (!codebot_runtime::quiet_runs::is_no_update_answer(&answer)).then_some(answer)
+}
+
+fn answer_of(messages: &[Value], turn_id: &str) -> Option<String> {
     let answer = latest_turn_answer(messages, turn_id)?;
     (!codebot_runtime::quiet_runs::is_no_update_answer(&answer)).then_some(answer)
 }

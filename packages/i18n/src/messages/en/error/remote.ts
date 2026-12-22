@@ -13,7 +13,8 @@ export const messages = defineMessages("error.remote", {
   "error.remote.testPermissions": "Check permissions and the GUI session on the host before starting the test.",
   "error.remote.controlSessionEnded": "Remote control session ended.",
   "error.remote.testPanelFailed": "The host could not open the test panel.",
-  "error.remote.sessionCapacity": "The host already has four active sessions.",
+  "error.remote.sessionCapacity":
+    "Four remote screens are already open on this computer. Close one of them, then try again.",
   "error.remote.linuxNeedsX11": "Remote desktop on Linux needs an X11 session. Wayland is not supported.",
   "error.remote.runtimeMissing":
     "The Sunshine and Moonlight Web runtime is missing or is not supported on this host. Install the full CodeBot release on a Mac, a Windows x64 host or a Linux x64 host, then restart CodeBot.",

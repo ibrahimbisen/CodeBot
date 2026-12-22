@@ -62,12 +62,20 @@ impl Inner {
             TransportEvent::Connected(server_id) => self.on_transport_connected(&server_id),
             TransportEvent::Disconnected(server_id) => self.on_transport_disconnected(&server_id),
             TransportEvent::ConnectFailed(server_id, failure) => {
-                if !lock(&self.store).has(&server_id) || lock(&self.connections).has_issue(&server_id) {
+                if !lock(&self.store).has(&server_id) {
                     return;
                 }
-                lock(&self.connections).report_connect_failure(&server_id, &failure);
-                self.emit_changed();
+                self.report_failed_connect(&server_id, &failure);
+                self.schedule_reconnect(&server_id);
             }
+            TransportEvent::HostWaiting(server_id) => {
+                self.forget_reconnect_attempts(&server_id);
+                let offline = crate::texts::text("error.remote.hostOffline");
+                if lock(&self.connections).report_transport_error(&server_id, "host_unavailable", &offline).changed {
+                    self.emit_changed();
+                }
+            }
+            TransportEvent::ServiceAnswered => self.reconnect_after_service_return(),
             TransportEvent::Event(server_id, event) => self.handle_webrtc_event(&server_id, event),
             TransportEvent::Error(server_id, code, message) => {
                 let restarting = (code == "host_unavailable" || !self.webrtc.is_connected(&server_id))
@@ -89,6 +97,27 @@ impl Inner {
                     self.reconnect_after_revocation(&server_id);
                 }
             }
+        }
+    }
+
+    fn report_failed_connect(self: &Arc<Self>, server_id: &str, failure: &Failure) {
+        let service_away = crate::webrtc::is_service_reference(failure.reference().as_deref());
+        if service_away {
+            self.mark_service_away();
+        }
+        let changed = {
+            let mut connections = lock(&self.connections);
+            if service_away {
+                connections.report_service_away(server_id, failure).changed
+            } else if connections.has_issue(server_id) && !connections.waits_for_service(server_id) {
+                false
+            } else {
+                connections.report_connect_failure(server_id, failure);
+                true
+            }
+        };
+        if changed {
+            self.emit_changed();
         }
     }
 
@@ -665,32 +694,42 @@ impl Inner {
             lock(&self.connections).set_state(server_id, "connecting");
             self.emit_changed();
         }
+        self.webrtc.ask_waiting_host_again(server_id).await;
         self.webrtc.retry(server_id).await?;
-        let connecting = lock(&self.connections).state_for(server_id) == Some("connecting");
-        if connecting && self.webrtc.is_connected(server_id) {
-            let read = {
-                let mut connections = lock(&self.connections);
-                let restart = connections.host_restart_for(server_id);
-                let compatibility = connections.compatibility_for(server_id).cloned();
-                connections.mark_connected(server_id);
-                connections.set_host_restart(server_id, restart);
-                if let Some(compatibility) = compatibility {
-                    connections.set_compatibility(server_id, compatibility);
-                }
-                connections.start_capability_read(server_id)
-            };
-            self.emit_changed();
-            let this = Arc::clone(self);
-            let target = server.clone();
-            self.background(async move {
-                this.read_capabilities(&target, read).await;
-                this.check_remote_desktop(target.id()).await;
-                this.watch_remote_desktop(target.id());
-            });
-        } else if online && self.webrtc.is_connected(server_id) {
+        if !self.show_open_link(server) && online && self.webrtc.is_connected(server_id) {
             self.check_remote_desktop(server_id).await;
         }
         required_summary(self.list(), server_id)
+    }
+
+    pub(crate) fn show_open_link(self: &Arc<Self>, server: &StoredServer) -> bool {
+        let server_id = server.id();
+        if !self.webrtc.is_connected(server_id) || self.is_reconnect_suspended(server_id) {
+            return false;
+        }
+        let read = {
+            let mut connections = lock(&self.connections);
+            if connections.state_for(server_id) == Some("online") {
+                return false;
+            }
+            let restart = connections.host_restart_for(server_id);
+            let compatibility = connections.compatibility_for(server_id).cloned();
+            connections.mark_connected(server_id);
+            connections.set_host_restart(server_id, restart);
+            if let Some(compatibility) = compatibility {
+                connections.set_compatibility(server_id, compatibility);
+            }
+            connections.start_capability_read(server_id)
+        };
+        self.emit_changed();
+        let this = Arc::clone(self);
+        let target = server.clone();
+        self.background(async move {
+            this.read_capabilities(&target, read).await;
+            this.check_remote_desktop(target.id()).await;
+            this.watch_remote_desktop(target.id());
+        });
+        true
     }
 
     /// The `webrtc-v2` branch of `remove`: the owner removes the host from the account, a member leaves it.

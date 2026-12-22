@@ -11,7 +11,7 @@ import type {
   AgentDockSeatRef as AgentDockSeatContract,
   AgentRuntimeApproval,
 } from "@codebot/contracts/ipc";
-import { AGENT_DOCK_LIMITS, LOCAL_SERVER_ID } from "@codebot/contracts/ipc";
+import { AGENT_DOCK_LIMITS, hostChatCommand, LOCAL_SERVER_ID } from "@codebot/contracts/ipc";
 import type { AgentMessage } from "@codebot/ui/data";
 import {
   AgentDock,
@@ -594,7 +594,12 @@ export function AgentDockSurface() {
                 );
                 failed = null;
                 openChat.refresh();
-                return { messageId: clientMessageId };
+                return seat.kind === "agent" &&
+                  !draft &&
+                  attachmentDraftIds.length === 0 &&
+                  hostChatCommand(text) === "clear"
+                  ? { done: true }
+                  : { messageId: clientMessageId };
               } catch (error) {
                 failed = { seatKey, taskId, text, clientMessageId };
                 return {
@@ -664,6 +669,15 @@ const NO_CHAT: AgentDockChatModel = {
 };
 
 function shownMessage(message: AgentDockMessage): AgentMessage {
+  if (message.kind === "context-reset")
+    return {
+      id: message.id,
+      author: "agent",
+      kind: "action-marker",
+      actionMarker: { kind: "context-reset", timestamp: "" },
+      body: "",
+      time: "",
+    };
   return {
     id: message.id,
     author: message.author,

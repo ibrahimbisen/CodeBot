@@ -1,0 +1,350 @@
+name: Windows and Linux builds
+
+# Adds the Windows x64 and Linux x64 files to a release that the Mac release (scripts/release/mac-local.sh --publish) has
+# already published, on free GitHub runners. The Mac release never waits for this workflow, and nothing here can remove,
+# unpublish or block it: this workflow only adds assets and merges its own entry into tauri-latest.json
+# (scripts/release/tauri-feed.ts keeps every other entry, in any order). docs/codebot/releases.md.
+#
+# - `release: published` (made by mac-local.sh with the owner's login) only starts a workflow_dispatch of this workflow on
+#   `main`: runs on `main` share the Rust and Bun caches; runs on a tag ref cannot save a cache that the next tag reads.
+# - Newest wins: each platform job has its own concurrency group with cancel-in-progress, so a newer release cancels the
+#   older build of that platform. Windows and Linux never wait for each other.
+# - A cancelled or failed build removes its own half-uploaded files of that version when its feed entry is not in place.
+on:
+  release:
+    types: [published]
+  # The first build after a change of this file (the newest release).
+  push:
+    branches: [main]
+    paths: [.github/workflows/platform-builds.yml]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (for example v0.81.11). Empty = the latest release.
+        type: string
+        default: ""
+      platforms:
+        description: windows, linux or windows,linux
+        type: string
+        default: windows,linux
+      force:
+        description: Build even when the feed has the entry already, the tag is not the newest, or only docs changed
+        type: boolean
+        default: false
+      test_fail_before_feed:
+        description: Test only. Fail after the upload of the installer, before the feed entry
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    name: Start the build on main
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh workflow run platform-builds.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+
+  pick:
+    name: Pick the release
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      version: ${{ steps.pick.outputs.version }}
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - name: Pick the release and the platforms
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PLATFORMS: ${{ inputs.platforms || 'windows,linux' }}
+          FORCE: ${{ inputs.force && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          tag="${TAG:-$latest}"
+          case "$tag" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::Tag $tag is not vX.Y.Z."; exit 1 ;; esac
+          version="${tag#v}"
+          info="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "version=$version" >> "$GITHUB_OUTPUT"
+          skip() { echo "$1"; echo "### Nothing to build: $1" >> "$GITHUB_STEP_SUMMARY"; echo 'matrix={"platform":[]}' >> "$GITHUB_OUTPUT"; exit 0; }
+          [ "$(jq -r .isDraft <<<"$info")" = false ] || skip "$tag is a draft."
+          # An older release published late must not cancel the build of the newest one. Test prereleases are allowed.
+          if [ "$FORCE" != true ] && [ "$tag" != "$latest" ] && [ "$(jq -r .isPrerelease <<<"$info")" != true ]; then
+            skip "$tag is not the latest release ($latest)."
+          fi
+          feed="$(gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p tauri-latest.json -O - 2>/dev/null || echo '{}')"
+          # Docs only: no new build when nothing but docs changed since the release before (its builds stay current).
+          if [ "$FORCE" != true ]; then
+            previous="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq "[.[]|select(.draft|not)|select(.prerelease|not)|.tag_name]|map(select(. != \"$tag\"))|.[0] // empty")"
+            if [ -n "$previous" ]; then
+              files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$tag" --jq '.files[]?.filename' || true)"
+              if [ -n "$files" ] && ! grep -Evq '(^docs/|\.md$)' <<<"$files"; then skip "Only docs changed since $previous."; fi
+            fi
+          fi
+          list=()
+          for platform in ${PLATFORMS//,/ }; do
+            case "$platform" in windows) key=windows-x86_64 ;; linux) key=linux-x86_64 ;; *) echo "::error::Unknown platform $platform"; exit 1 ;; esac
+            if [ "$FORCE" != true ] && jq -e --arg v "$version" --arg k "$key" '.version == $v and (.platforms[$k] != null)' <<<"$feed" >/dev/null; then
+              echo "$tag has $key already."; continue
+            fi
+            list+=("\"$platform\"")
+          done
+          matrix="{\"platform\":[$(IFS=,; echo "${list[*]}")]}"
+          echo "Build $tag: $matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: pick
+    if: needs.pick.outputs.matrix != '' && !contains(needs.pick.outputs.matrix, '[]')
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.pick.outputs.matrix) }}
+    # One group per platform (and per branch, so that a test on a branch never cancels a build of main).
+    concurrency:
+      group: platform-build-${{ matrix.platform }}-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ${{ matrix.platform == 'windows' && 'windows-latest' || 'ubuntu-22.04' }}
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.pick.outputs.tag }}
+      VERSION: ${{ needs.pick.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      FEED_KEY: ${{ matrix.platform == 'windows' && 'windows-x86_64' || 'linux-x86_64' }}
+      EXE: ${{ matrix.platform == 'windows' && '.exe' || '' }}
+      # Velm runs on macOS and Windows only (scripts/stage-rust-binaries.ts).
+      VELM_ON: ${{ matrix.platform != 'linux' && (vars.CODEBOT_VELM_RELEASE || '1') != '0' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Allow long paths
+        if: matrix.platform == 'windows'
+        run: git config --global core.longpaths true
+
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/${{ needs.pick.outputs.tag }}
+          persist-credentials: false
+
+      # The scripts of this workflow's commit, so that a test on a branch uses its own scripts with an older release.
+      - name: Check out the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: ci-scripts
+          sparse-checkout: scripts/release
+          persist-credentials: false
+
+      - name: Check the updater key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          UPDATER_PUBKEY: ${{ vars.CODEBOT_UPDATER_PUBKEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$UPDATER_PUBKEY" ]; then
+            echo "::error::The build needs the secret TAURI_SIGNING_PRIVATE_KEY and the variable CODEBOT_UPDATER_PUBKEY."
+            exit 1
+          fi
+
+      - name: Install the Linux packages
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libssl-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            libxdo-dev libxss-dev libx11-dev libxtst-dev libxrandr-dev libdbus-1-dev libasound2-dev libpipewire-0.3-dev libclang-dev patchelf file
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+
+      - name: Pick the Velm commit
+        id: velm
+        env:
+          VELM_REF_OVERRIDE: ${{ vars.VELM_REF }}
+        run: |
+          ref="${VELM_REF_OVERRIDE:-5c8f72173f018799bfaf9cf62f72fef5ac2069b2}"
+          if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::VELM_REF must be a full 40-character commit SHA."
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Check out Velm
+        if: env.VELM_ON == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ibrahimbisen/Velm
+          ref: ${{ steps.velm.outputs.ref }}
+          path: velm
+          persist-credentials: false
+
+      # Compiled dependencies of the app and of Velm. cache-bin is off: no program comes from a cache. Only main saves.
+      - name: Cache the Velm Rust build
+        if: env.VELM_ON == 'true'
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: velm
+          prefix-key: platform-velm-${{ matrix.platform }}-v1
+          shared-key: platform-velm-${{ matrix.platform }}
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          prefix-key: platform-${{ matrix.platform }}-v1
+          shared-key: platform-${{ matrix.platform }}
+          cache-bin: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build Velm
+        if: env.VELM_ON == 'true'
+        working-directory: velm
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/[",]/,""); print $3; exit}' Cargo.lock)
+          cargo install --locked wasm-bindgen-cli --version "$version"
+          scripts/build-web.sh
+          cargo build --release -p velmd
+
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/setup-bun
+        with:
+          cache-prefix: release
+          install: ignore-scripts
+
+      - name: Install the Tauri command line tool
+        run: |
+          bun install --cwd tools/tauri-cli --frozen-lockfile --ignore-scripts
+          test "$(node tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js --version)" = "tauri-cli 2.13.0"
+
+      - name: Set the release version
+        run: |
+          node -e 'const f="package.json",fs=require("fs"),p=JSON.parse(fs.readFileSync(f,"utf8"));p.version=process.argv[1];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$VERSION"
+          test "$(jq -r .version package.json)" = "$VERSION"
+
+      - name: Prepare the voice runtime
+        run: |
+          bun scripts/prepare-voice.ts --runtime-only
+          bun crates/tauri-shell/tools/stage-voice-runtime.ts
+          bun crates/tauri-shell/tools/verify-voice-runtime.ts .codebot-build/tauri-resources/voice/runtime
+
+      - name: Stage Velm
+        if: env.VELM_ON == 'true'
+        run: |
+          bun scripts/stage-velm-web.ts --source velm/web/dist --require
+          bun scripts/stage-rust-binaries.ts --profile release --velmd "velm/target/release/velmd$EXE" --tauri
+
+      - name: Build the page of the shell
+        run: |
+          bun x vite build --config crates/tauri-shell/web/vite.config.ts
+          if [ "$VELM_ON" = true ]; then test -f crates/tauri-shell/web/dist/velm/boards.html; fi
+
+      - name: Build the app
+        working-directory: crates/tauri-shell
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          CODEBOT_UPDATER_PUBKEY: ${{ vars.CODEBOT_UPDATER_PUBKEY }}
+        run: |
+          jq -n --arg key "$CODEBOT_UPDATER_PUBKEY" --arg v "$VERSION" '{version: $v, plugins: {updater: {pubkey: $key}}}' > "$RUNNER_TEMP/updater-key.json"
+          configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$RUNNER_TEMP/updater-key.json")
+          if [ "$VELM_ON" = true ]; then configs+=(--config tauri.velm.conf.json); fi
+          if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
+          if [ "$PLATFORM" = windows ]; then bundles=nsis; else bundles=appimage,deb; fi
+          node ../../tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js build "${configs[@]}" --features updater --bundles "$bundles"
+
+      - name: Check that the app opens no terminal window
+        if: matrix.platform == 'windows'
+        run: bash scripts/release/check-windows-subsystem.sh target/release/codebot-tauri-shell.exe
+
+      - name: Package the update files
+        env:
+          CODEBOT_UPDATER_PUBKEY: ${{ vars.CODEBOT_UPDATER_PUBKEY }}
+        run: |
+          shopt -s nullglob
+          feed=(bun ci-scripts/scripts/release/tauri-feed.ts)
+          one() { [ "$#" -eq 1 ] || { echo "::error::Expected 1 file, found $#: $*"; ls -laR target/release/bundle || true; exit 1; }; }
+          if [ "$PLATFORM" = windows ]; then
+            set -- target/release/bundle/nsis/*-setup.exe; one "$@"
+            "${feed[@]}" package-windows --installer "$1" --version "$VERSION" --notes "CodeBot v$VERSION" \
+              --pubkey "$CODEBOT_UPDATER_PUBKEY" --out dist-platform --repository "$GITHUB_REPOSITORY"
+          else
+            set -- target/release/bundle/appimage/*.AppImage; one "$@"; image="$1"
+            set -- target/release/bundle/deb/*.deb; one "$@"
+            "${feed[@]}" package-linux --appimage "$image" --deb "$1" --version "$VERSION" --notes "CodeBot v$VERSION" \
+              --pubkey "$CODEBOT_UPDATER_PUBKEY" --out dist-platform --repository "$GITHUB_REPOSITORY"
+          fi
+          ls -la dist-platform
+
+      # Files first, the feed entry next, latest.yml (the download page) last: the app sees the version only when its
+      # files are all there.
+      - name: Upload the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(dist-platform/*.exe dist-platform/*.exe.sig dist-platform/*.AppImage dist-platform/*.AppImage.sig dist-platform/*.deb)
+          gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Test failure before the feed
+        if: inputs.test_fail_before_feed
+        run: |
+          echo "::error::test_fail_before_feed is set."
+          exit 1
+
+      - name: Add the entry to the update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun ci-scripts/scripts/release/tauri-feed.ts publish --tag "$TAG" --file dist-platform/tauri-latest.json \
+            --repository "$GITHUB_REPOSITORY" --restore-mac
+          if [ "$PLATFORM" = windows ]; then gh release upload "$TAG" dist-platform/latest.yml --repo "$GITHUB_REPOSITORY" --clobber; fi
+
+      - name: Add the note to the release text
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          case "$PLATFORM" in
+            windows) marker="Windows:"; note="Windows: the installer is not code-signed yet. If SmartScreen warns, choose More info > Run anyway." ;;
+            linux) marker="Linux:"; note="Linux: AppImage (updates in the app) or .deb." ;;
+          esac
+          if ! grep -q "^$marker" <<<"$body"; then
+            printf '%s\n\n%s\n' "$body" "$note" > "$RUNNER_TEMP/notes.md"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+
+      # A cancelled or failed build: when the feed has no entry of this platform for this version, its files of this
+      # version go away again, so no half set stays in the release. The other platforms' files and entries are untouched.
+      - name: Remove the half-uploaded files
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          feed="$(gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p tauri-latest.json -O - 2>/dev/null || echo '{}')"
+          if jq -e --arg v "$VERSION" --arg k "$FEED_KEY" '.version == $v and (.platforms[$k] != null)' <<<"$feed" >/dev/null; then
+            echo "The feed has $FEED_KEY: nothing to remove."; exit 0
+          fi
+          if [ "$PLATFORM" = windows ]; then names=("CodeBot-$VERSION-x64.exe" "CodeBot-$VERSION-x64.exe.sig")
+          else names=("CodeBot-$VERSION-x86_64.AppImage" "CodeBot-$VERSION-x86_64.AppImage.sig" "CodeBot-$VERSION-amd64.deb"); fi
+          have="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          for name in "${names[@]}"; do
+            if grep -qxF "$name" <<<"$have"; then gh release delete-asset "$TAG" "$name" --repo "$GITHUB_REPOSITORY" --yes; echo "Removed $name"; fi
+          done

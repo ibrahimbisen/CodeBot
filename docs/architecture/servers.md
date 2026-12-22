@@ -1117,6 +1117,18 @@ host event such as `runtime-snapshot`, or when a page loads. Put each such read 
 phone push. Keep a route that changes data out of the list. `scripts/computer-activity-e2e.ts` checks
 both cases through the Team API.
 
+### Push notifications of chat guests
+
+The address of a chat with guests (`crates/host/src/guest_door.rs`) advertises `push-notifications-v1`,
+`push-notifications-android-v1` and `computer-activity-v1`. A guest's phone registers with that address as with a
+server. The registration goes to the push service of the app (`register_guest` in
+`crates/agent-host/src/push_notifications.rs`) with the address and the chat id (`guestChat` in
+`codebot-push-notifications-v1.json`). It gets only the pushes of messages of people in that chat, and only while the
+guest is one of its people. The chat level of the guest is the level that the guest set at the address. The
+account service sends the push for the address of the chat (`hostId` of the relay request), because the guest's
+session is a session of that address. One phone gets one push for a message, also when it is registered with the
+server and with the address of the chat.
+
 ### Focus use
 
 `focus-use-v1` adds `POST /v1/client/focus` with an empty body. Only a hosted server advertises it

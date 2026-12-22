@@ -318,8 +318,36 @@ function requestText(text) {
 
 let waitingTurn = null;
 
+const askedQuestions = new Map();
+
 function turn(message) {
   const asked = requestText(promptText(message));
+  if (asked.includes("[claude ask]")) {
+    sendInit();
+    const requestId = `e2e-ask-${turns + 1}`;
+    askedQuestions.set(requestId, message);
+    const question = {
+      header: "Trip",
+      question: "Which day works for you?",
+      options: [
+        { label: "Saturday", description: "" },
+        { label: "Sunday", description: "" },
+      ],
+      multiSelect: false,
+    };
+    write({
+      type: "control_request",
+      request_id: requestId,
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "AskUserQuestion",
+        input: { questions: [question] },
+        tool_use_id: `toolu_${requestId}`,
+      },
+    });
+    log({ asked: requestId });
+    return;
+  }
   const long = asked.includes("[claude long]");
   if (long || asked.includes("[claude slow]")) {
     sendInit();
@@ -386,6 +414,7 @@ function answerTurn(message) {
   if (jsonSchema !== null) return structuredTurn(started);
   if (text.startsWith("CodeBot finish check")) return finishCheckTurn(started);
   if (text.includes(DOORKEEPER)) return doorkeeperTurn(started, text);
+  if (/^\/(clear|quiet)\s*$/u.test(text.trim())) return emptySlashTurn(started, text.trim());
   const asked = requestText(text);
   const withTool = asked.includes("[claude tool]");
   if (withTool) toolStep(`toolu_e2e_${turns}`);
@@ -422,6 +451,29 @@ function answerTurn(message) {
   );
   write(frame({ type: "system", subtype: "session_state_changed", state: "idle", sdk_host_only: true }));
   log({ turnEnded: turns, session: sessionId, withTool });
+}
+
+function emptySlashTurn(started, command) {
+  if (command === "/clear") write(frame({ type: "conversation_reset", new_session_id: randomUUID() }));
+  write(
+    frame({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      duration_ms: Date.now() - started,
+      duration_api_ms: 0,
+      num_turns: 0,
+      result: "",
+      stop_reason: null,
+      total_cost_usd: 0,
+      usage: usage(),
+      modelUsage: {},
+      permission_denials: [],
+      terminal_reason: "completed",
+    }),
+  );
+  write(frame({ type: "system", subtype: "session_state_changed", state: "idle", sdk_host_only: true }));
+  log({ turnEnded: turns, session: sessionId, slash: command });
 }
 
 const DOORKEEPER = "You are the doorkeeper of a group chat";
@@ -525,6 +577,14 @@ process.stdin.on("data", (chunk) => {
         response: { subtype: "success", request_id: message.request_id, response: controlAnswer(message.request) },
       });
       if (subtype === "interrupt") interruptTurn();
+    } else if (message.type === "control_response") {
+      const id = message.response ? message.response.request_id : null;
+      const waiting = id ? askedQuestions.get(id) : undefined;
+      if (waiting) {
+        askedQuestions.delete(id);
+        log({ answered: id });
+        answerTurn(waiting);
+      }
     } else if (message.type === "user") turn(message);
   }
 });

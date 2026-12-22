@@ -31,6 +31,12 @@ const RECONNECT_MAX_MS: f64 = 60_000.0;
 /// connection must be back soon after it answers again (not in TS, where the wait grows to 60 s).
 const RECENT_HOST_RECONNECT_MAX_MS: f64 = 15_000.0;
 const RECONNECT_JITTER: f64 = 0.2;
+const SERVICE_AWAY_FIRST_RETRY_MS: f64 = 10_000.0;
+const SERVICE_AWAY_RETRY_MS: f64 = 30_000.0;
+const SERVICE_RETURN_SPREAD_MS: f64 = 1_000.0;
+const RETRY_LOST_PAUSE_MS: f64 = 5_000.0;
+const LINK_CHECK: Duration = Duration::from_secs(5);
+const LINK_CHECK_LATE: Duration = Duration::from_secs(15);
 const HOST_OFFLINE_RETRY_MS: f64 = 5.0 * 60_000.0;
 const HOST_OFFLINE_UNFOCUSED_RETRY_MS: f64 = 15.0 * 60_000.0;
 const HOST_RECENTLY_ONLINE_MS: f64 = 10.0 * 60_000.0;
@@ -53,6 +59,29 @@ fn reconnect_limit(recently_online: bool) -> f64 {
 /// The wait before try number `attempt`, without the jitter: 1 s, 2 s, 4 s, ... to the limit.
 fn reconnect_wait(attempt: u32, recently_online: bool) -> f64 {
     reconnect_limit(recently_online).min(RECONNECT_BASE_MS * 2_f64.powi(attempt.saturating_sub(1).min(64) as i32))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LinkCheck {
+    at_ms: f64,
+    address: Option<std::net::IpAddr>,
+}
+
+impl LinkCheck {
+    fn now() -> Self {
+        Self { at_ms: js::now_ms(), address: route_address() }
+    }
+
+    fn needs_reconnect(self, before: Self) -> bool {
+        let late = self.at_ms - before.at_ms > (LINK_CHECK + LINK_CHECK_LATE).as_secs_f64() * 1_000.0;
+        self.address.is_some() && (late || self.address != before.address)
+    }
+}
+
+fn route_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    socket.connect(("1.1.1.1", 53)).ok()?;
+    socket.local_addr().ok().map(|address| address.ip())
 }
 
 /// What the writer of a socket sends.
@@ -112,6 +141,9 @@ pub(crate) struct StreamState {
     transport_connected_at: HashMap<String, f64>,
     transport_drops: HashMap<String, u32>,
     transport_attempts: HashSet<String>,
+    service_away: bool,
+    retried_lost_at: f64,
+    watches_link: bool,
 }
 
 impl Default for StreamState {
@@ -133,6 +165,9 @@ impl Default for StreamState {
             transport_connected_at: HashMap::new(),
             transport_drops: HashMap::new(),
             transport_attempts: HashSet::new(),
+            service_away: false,
+            retried_lost_at: 0.0,
+            watches_link: false,
         }
     }
 }
@@ -342,6 +377,28 @@ impl Inner {
         for id in ids {
             self.ensure(&id);
         }
+        self.watch_link();
+    }
+
+    fn watch_link(self: &Arc<Self>) {
+        if std::mem::replace(&mut self.stream().watches_link, true) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        self.spawn_task(async move {
+            let mut before = LinkCheck::now();
+            loop {
+                tokio::time::sleep(LINK_CHECK).await;
+                let Some(this) = weak.upgrade() else { return };
+                let now = LinkCheck::now();
+                if now.needs_reconnect(before) {
+                    tracing::info!("The network changed or this computer slept: the connections to other computers are checked.");
+                    this.webrtc.renew_signals().await;
+                    this.wake();
+                }
+                before = LinkCheck { address: now.address.or(before.address), ..now };
+            }
+        });
     }
 
     /// `stop()`.
@@ -361,6 +418,8 @@ impl Inner {
         stream.transport_connected_at.clear();
         stream.transport_drops.clear();
         stream.transport_attempts.clear();
+        stream.service_away = false;
+        stream.watches_link = false;
         for task in stream.tasks.drain(..) {
             task.abort();
         }
@@ -421,8 +480,54 @@ impl Inner {
     pub(crate) fn set_stream_focused(self: &Arc<Self>, focused: bool) {
         self.stream().app_focused = focused;
         if focused {
-            self.retry_offline_hosts();
+            self.retry_lost_servers();
         }
+    }
+
+    fn retry_lost_servers(self: &Arc<Self>) {
+        let ids: Vec<String> = lock(&self.store).servers.iter().map(|server| server.id().to_string()).collect();
+        {
+            let mut stream = self.stream();
+            let now = js::now_ms();
+            if now - stream.retried_lost_at < RETRY_LOST_PAUSE_MS {
+                return;
+            }
+            stream.retried_lost_at = now;
+            for id in &ids {
+                stream.cancel_timer(id);
+                stream.offline_hosts.retain(|(offline, _)| offline != id);
+            }
+        }
+        for id in ids {
+            self.ensure(&id);
+        }
+    }
+
+    pub(crate) fn mark_service_away(&self) {
+        self.stream().service_away = true;
+    }
+
+    pub(crate) fn forget_reconnect_attempts(&self, server_id: &str) {
+        self.stream().reconnect_attempts.remove(server_id);
+    }
+
+    pub(crate) fn reconnect_after_service_return(self: &Arc<Self>) {
+        let mut stream = self.stream();
+        if !std::mem::take(&mut stream.service_away) {
+            return;
+        }
+        let waiting: Vec<String> = stream.reconnect_timers.keys().cloned().collect();
+        for id in waiting {
+            stream.clear_reconnect_backoff(&id);
+            self.start_reconnect_timer(&mut stream, &id, random_unit() * SERVICE_RETURN_SPREAD_MS);
+        }
+    }
+
+    fn is_first_lost_server(&self, server_id: &str) -> bool {
+        let ids: Vec<String> =
+            lock(&self.store).servers.iter().filter(|server| server.is_webrtc()).map(|server| server.id().to_string()).collect();
+        let stream = self.stream();
+        ids.iter().find(|id| !self.webrtc.is_connected(id) && !stream.authentication_paused.contains(*id)).is_some_and(|id| id == server_id)
     }
 
     /// `wake()`.
@@ -620,10 +725,13 @@ impl Inner {
         let this = Arc::clone(self);
         let id = server_id.to_string();
         self.spawn_task(async move {
-            let result = if check_live { this.webrtc.retry(&id).await } else { this.webrtc.connect(&id).await };
+            let open = this.webrtc.is_connected(&id);
+            let result = if check_live { this.webrtc.retry_when_online(&id).await } else { this.webrtc.connect_when_online(&id).await };
             this.stream().transport_attempts.remove(&id);
             if result.is_err() {
                 this.schedule_reconnect(&id);
+            } else if open && let Some(server) = lock(&this.store).find(&id).cloned() {
+                this.show_open_link(&server);
             }
         });
     }
@@ -672,6 +780,7 @@ impl Inner {
         if !lock(&self.store).has(server_id) {
             return;
         }
+        let first_lost = self.is_first_lost_server(server_id);
         let mut stream = self.stream();
         if !stream.enabled || stream.reconnect_timers.contains_key(server_id) || stream.authentication_paused.contains(server_id) {
             return;
@@ -680,16 +789,21 @@ impl Inner {
         stream.reconnect_attempts.insert(server_id.to_string(), attempt);
         let now = js::now_ms();
         let recently_online = stream.seen_online_at.get(server_id).is_some_and(|seen| now - seen < HOST_RECENTLY_ONLINE_MS);
-        let host_offline = stream.offline_hosts.iter().any(|(id, _)| id == server_id) && !recently_online;
+        let service_limit = stream.service_away.then_some(if first_lost { SERVICE_AWAY_FIRST_RETRY_MS } else { SERVICE_AWAY_RETRY_MS });
+        let host_offline = service_limit.is_none() && stream.offline_hosts.iter().any(|(id, _)| id == server_id) && !recently_online;
         let offline_delay = if stream.app_focused { HOST_OFFLINE_RETRY_MS } else { HOST_OFFLINE_UNFOCUSED_RETRY_MS };
-        let maximum = if host_offline { offline_delay } else { reconnect_limit(recently_online) };
-        let exponential = if host_offline { offline_delay } else { reconnect_wait(attempt, recently_online) };
+        let maximum = if host_offline { offline_delay } else { service_limit.unwrap_or_else(|| reconnect_limit(recently_online)) };
+        let exponential = if host_offline { offline_delay } else { maximum.min(reconnect_wait(attempt, false)) };
         let jitter = exponential * RECONNECT_JITTER * (random_unit() * 2.0 - 1.0);
         let delay = if stream.starting_hosts.contains(server_id) {
             HOSTED_SERVER_START_RETRY_MS
         } else {
             maximum.min(RECONNECT_BASE_MS.max((exponential + jitter).round()))
         };
+        self.start_reconnect_timer(&mut stream, server_id, delay);
+    }
+
+    fn start_reconnect_timer(self: &Arc<Self>, stream: &mut StreamState, server_id: &str, delay: f64) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         let weak = Arc::downgrade(self);
         let target = server_id.to_string();
@@ -1084,6 +1198,18 @@ mod tests {
         let waits = |recent| (1..=8).map(|attempt| reconnect_wait(attempt, recent)).collect::<Vec<_>>();
         assert_eq!(waits(true), [1e3, 2e3, 4e3, 8e3, 15e3, 15e3, 15e3, 15e3]);
         assert_eq!(waits(false), [1e3, 2e3, 4e3, 8e3, 16e3, 32e3, 60e3, 60e3]);
+    }
+
+    #[test]
+    fn a_changed_network_or_a_sleep_starts_a_reconnect() {
+        let home = Some(std::net::IpAddr::from([192, 168, 1, 5]));
+        let phone = Some(std::net::IpAddr::from([172, 20, 10, 2]));
+        let at = |at_ms, address| LinkCheck { at_ms, address };
+        assert!(!at(5_000.0, home).needs_reconnect(at(0.0, home)));
+        assert!(at(5_000.0, phone).needs_reconnect(at(0.0, home)));
+        assert!(at(5_000.0, home).needs_reconnect(at(0.0, None)));
+        assert!(at(60_000.0, home).needs_reconnect(at(0.0, home)));
+        assert!(!at(60_000.0, None).needs_reconnect(at(0.0, home)));
     }
 
     #[test]

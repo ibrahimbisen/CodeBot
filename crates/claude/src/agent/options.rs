@@ -65,8 +65,29 @@ pub const CLAUDE_TERMINAL_CHANNEL_TOOLS: [&str; 2] = ["mcp__codebot__channel_res
 pub const CLAUDE_SESSION_TITLE: &str = "CodeBot";
 pub const MCP_STDIO_PROBE_TIMEOUT_MS: u64 = 60_000;
 pub const CLAUDE_DEFAULT_MODEL: &str = "claude-haiku-5-5";
-pub const CLAUDE_NEW_AGENT_MODEL: &str = "claude-opus-5-5";
+pub const CLAUDE_NEW_AGENT_MODEL: &str = "claude-opus-5-6";
 pub const CLAUDE_NEW_AGENT_MODEL_PREFIX: &str = "claude-opus-";
+
+/// The newest `claude-opus-<major>[-<minor>]` id (a plain id before its `[variant]`; a long
+/// number such as a date is no minor version), so a new Opus release leads by itself.
+pub fn newest_opus<'a, 'b>(ids: &'b [&'a str]) -> Option<&'b &'a str> {
+    let version = |id: &str| -> Option<(u32, u32, bool)> {
+        let rest = id.strip_prefix(CLAUDE_NEW_AGENT_MODEL_PREFIX)?;
+        let (base, plain) = rest.split_once('[').map_or((rest, true), |(base, _)| (base, false));
+        let mut parts = base.split('-');
+        let major = parts.next().filter(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))?;
+        let minor = parts.next().filter(|p| !p.is_empty() && p.len() <= 2 && p.bytes().all(|b| b.is_ascii_digit()));
+        Some((major.parse().ok()?, minor.and_then(|m| m.parse().ok()).unwrap_or(0), plain))
+    };
+    let mut best: Option<(&'b &'a str, (u32, u32, bool))> = None;
+    for id in ids {
+        let Some(v) = version(id) else { continue };
+        if best.is_none_or(|(_, top)| v > top) {
+            best = Some((id, v));
+        }
+    }
+    best.map(|(id, _)| id)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThreadConfig {
