@@ -1,5 +1,6 @@
 import type { AppTextKey } from "@codebot/i18n";
 import {
+  AppWindow,
   Archive,
   ArrowDown,
   ArrowUp,
@@ -76,6 +77,7 @@ function fileValue(key: string): string {
 
 const SIDE_PANEL_PANES = {
   browser: { label: "conversation.sidePanel.pane.browser", icon: () => <ComputerIcon /> },
+  live: { label: "conversation.sidePanel.pane.livePage", icon: () => <AppWindow aria-hidden="true" /> },
   files: { label: "conversation.sidePanel.pane.files", icon: () => <Folder aria-hidden="true" /> },
   explorer: { label: "explorer.pane.title", icon: () => <ListTree aria-hidden="true" /> },
   git: { label: "explorer.pane.changesAndGit", icon: () => <GitBranch aria-hidden="true" /> },
@@ -150,7 +152,13 @@ function FileTabIcon(props: { file: SidePanelFileTab }): JSX.Element {
   );
 }
 
-function paneLabel(t: TextValue["t"], pane: SidePanelPane, settingsLabel: string | undefined): string {
+function paneLabel(
+  t: TextValue["t"],
+  pane: SidePanelPane,
+  settingsLabel: string | undefined,
+  liveLabel?: string | undefined,
+): string {
+  if (pane === "live" && liveLabel !== undefined) return liveLabel;
   return pane === "settings" && settingsLabel !== undefined ? settingsLabel : t(SIDE_PANEL_PANES[pane].label);
 }
 
@@ -201,6 +209,7 @@ export interface SidePanelHeaderProps {
   badges?: Partial<Record<SidePanelPane, SidePanelPaneBadge>> | undefined;
   maximized: boolean;
   settingsLabel?: string | undefined;
+  liveLabel?: string | undefined;
   onSelect: (pane: SidePanelPane) => void;
   onClose: (pane: SidePanelPane) => void;
   onToggleMaximized: () => void;
@@ -533,7 +542,7 @@ function SidePanelTabRow(
   const hasTabs = () => props.panes.length + threads().length + files().length > 0;
   const newBrowserTab = () =>
     props.panes.includes("browser") && props.available.includes("browser") ? props.onNewBrowserTab : undefined;
-  const labelOf = (pane: SidePanelPane) => paneLabel(t, pane, props.settingsLabel);
+  const labelOf = (pane: SidePanelPane) => paneLabel(t, pane, props.settingsLabel, props.liveLabel);
   const actionPane = () =>
     props.threads?.selectedId == null &&
     props.files?.selectedKey == null &&

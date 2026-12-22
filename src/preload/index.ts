@@ -1290,6 +1290,7 @@ const codebotApi: CodeBotDesktopApi = {
     place: decodeVoid,
     folders: decodeLivePageFoldersFile,
     saveFolders: decodeLivePageFoldersFile,
+    openWindow: decodeVoid,
     changed: decodeLivePageState,
   }),
   livePageShares: bridgeGroup(IPC_ENDPOINTS.livePageShares, {

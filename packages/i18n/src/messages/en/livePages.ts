@@ -2,6 +2,10 @@ import { defineMessages } from "../../message";
 
 export const messages = defineMessages("livePages", {
   "livePages.title": "Live Pages",
+  "livePages.openPage": "Open",
+  "livePages.openWindow": "Open in new window",
+  "livePages.openWindowFailed": "The window could not be opened.",
+  "livePages.backToList": "Back to the list of live pages",
   "livePages.refresh": "Refresh",
   "livePages.refreshFailed": "The list of live pages could not be refreshed.",
   "livePages.loading": "Loading live pages",

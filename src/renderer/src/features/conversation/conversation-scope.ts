@@ -332,6 +332,7 @@ export function createConversationViewScope(props: ConversationProps) {
     sidePanel,
     sidePanelOpen,
     setSidePanelMaximized,
+    setSidePanelLivePage,
     removeSidePanelPane,
     removeSidePanelFile,
     moveSidePanelFile,
@@ -623,6 +624,7 @@ export function createConversationViewScope(props: ConversationProps) {
   const sidePanelPaneActions: { [Pane in SidePanelPane]?: { open?: () => void; release?: () => void } } = {
     browser: { open: showBrowserPanel },
     question: { release: () => deleteSideQuestion() },
+    live: { release: () => setSidePanelLivePage(null) },
   };
   function openSidePanelPane(pane: SidePanelPane) {
     const open = sidePanelPaneActions[pane]?.open;
@@ -2872,6 +2874,7 @@ export function createConversationViewScope(props: ConversationProps) {
     sidePanel,
     sidePanelOpen,
     setSidePanelMaximized,
+    setSidePanelLivePage,
     openSidePanelPane,
     toggleSidePanel,
     closeSidePanelPane,

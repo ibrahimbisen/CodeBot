@@ -132,6 +132,7 @@ export const messages = defineMessages("conversation", {
   "conversation.threads.deleteUndo.action": "Undo",
   "conversation.sidePanel.pane.settings": "Agent settings",
   "conversation.sidePanel.pane.question": "BTW",
+  "conversation.sidePanel.pane.livePage": "Live page",
   "conversation.sidePanel.pane.voice": "Voice",
   "conversation.sidePanel.pane.subagent": "Subagent",
   "conversation.sideQuestion.emptyTitle": "Ask about this chat",

@@ -42,6 +42,7 @@ function LivePagesStory(props: { seed?: MockLivePagesOptions; account?: CloudSyn
           activePath={activePath()}
           onActivePathChange={setActivePath}
           onOpen={ignore}
+          onOpenWindow={ignore}
           onSignIn={ignore}
           onClose={ignore}
         />

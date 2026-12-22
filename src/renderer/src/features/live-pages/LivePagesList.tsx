@@ -39,6 +39,7 @@ import { LivePageFolderPath } from "./LivePageFolderPath";
 import { LivePageShare } from "./LivePageShare";
 import { createLivePageDrag, type LivePageDragItem } from "./live-page-drag";
 import { LIVE_PAGE_FOLDER_OWNER, type LivePageFolders } from "./live-page-folders";
+import { LivePagesMessage, LivePagesSignInMessage } from "./live-page-messages";
 import { createLivePagePreviews } from "./live-page-previews";
 import type { LivePagesController } from "./live-pages-controller";
 import { CARD_GAP, livePagesGrid } from "./live-pages-grid";
@@ -71,6 +72,7 @@ export interface LivePagesListProps {
   onBack?: (() => void) | undefined;
   scrollRestore?: LivePagesScrollRestore | null | undefined;
   onScroll?: ((top: number) => void) | undefined;
+  onOpenWindow: (page: LivePage) => void;
   onOpen: (page: LivePage) => void;
   onSignIn: (button: HTMLElement) => void;
   onClose: () => void;
@@ -111,17 +113,17 @@ export function LivePagesList(props: LivePagesListProps): JSX.Element {
       <div class="live-pages-body">
         <Switch>
           <Match when={state().accountFailed}>
-            <Message tone="danger" title={t("cloudSync.loadFailed")}>
+            <LivePagesMessage tone="danger" title={t("cloudSync.loadFailed")}>
               <Button size="sm" variant="secondary" onClick={() => props.pages.readAccount()}>
                 {t("common.tryAgain")}
               </Button>
-            </Message>
+            </LivePagesMessage>
           </Match>
           <Match when={state().account !== null && !signedIn()}>
-            <SignInMessage account={state().account} onSignIn={props.onSignIn} />
+            <LivePagesSignInMessage account={state().account} onSignIn={props.onSignIn} />
           </Match>
           <Match when={state().phase === "error"}>
-            <Message
+            <LivePagesMessage
               tone="danger"
               title={t("livePages.loadFailed")}
               description={errorMessage(state().error, t("livePages.loadFailedDetail"))}
@@ -130,7 +132,7 @@ export function LivePagesList(props: LivePagesListProps): JSX.Element {
               <Button size="sm" variant="secondary" onClick={() => props.pages.retry()}>
                 {t("common.tryAgain")}
               </Button>
-            </Message>
+            </LivePagesMessage>
           </Match>
           <Match when={state().phase === "loading"}>
             <div class="live-pages-loading" role="status" aria-busy="true" aria-label={t("livePages.loading")}>
@@ -139,7 +141,7 @@ export function LivePagesList(props: LivePagesListProps): JSX.Element {
           </Match>
           <Match when={all().length === 0}>
             <IncompleteNotice pages={props.pages} />
-            <Message title={t("livePages.empty")} description={t("livePages.emptyDetail")} />
+            <LivePagesMessage title={t("livePages.empty")} description={t("livePages.emptyDetail")} />
           </Match>
           <Match when={all().length > 0}>
             <LivePagesResults {...props} all={all()} onShare={setSharing} />
@@ -158,47 +160,6 @@ export function LivePagesList(props: LivePagesListProps): JSX.Element {
         )}
       </Show>
     </section>
-  );
-}
-
-function Message(props: {
-  title: string;
-  description?: string | undefined;
-  tone?: "danger" | undefined;
-  children?: JSX.Element;
-}): JSX.Element {
-  return (
-    <div class="file-list-message" role={props.tone === "danger" ? "alert" : "status"}>
-      <Show when={props.tone === "danger"} fallback={<AppWindow class="live-pages-message-icon" aria-hidden="true" />}>
-        <TriangleAlert class="file-list-message-icon" aria-hidden="true" />
-      </Show>
-      <p class="file-list-message-title">{props.title}</p>
-      <Show when={props.description}>
-        <p class="file-list-message-description">{props.description}</p>
-      </Show>
-      {props.children}
-    </div>
-  );
-}
-
-function SignInMessage(props: {
-  account: LivePagesController["state"]["account"];
-  onSignIn: (button: HTMLElement) => void;
-}): JSX.Element {
-  const { t } = useText();
-  const description = () => {
-    if (props.account === "expired") return t("cloudSync.account.expired");
-    return props.account === "pending" ? t("cloudSync.account.waiting") : t("livePages.signedOutDetail");
-  };
-  return (
-    <Message
-      title={props.account === "expired" ? t("livePages.expired") : t("livePages.signedOut")}
-      description={description()}
-    >
-      <Button size="sm" onClick={(event) => props.onSignIn(event.currentTarget)}>
-        {t("livePages.openSettings")}
-      </Button>
-    </Message>
   );
 }
 
@@ -586,14 +547,14 @@ function LivePagesResults(
         {t("livePages.count", { count: rows().length })}
       </p>
       <Show when={empty() && filtered()}>
-        <Message title={t("livePages.noMatches")}>
+        <LivePagesMessage title={t("livePages.noMatches")}>
           <Button size="sm" variant="secondary" onClick={() => props.onQueryChange({ search: "", filter: "all" })}>
             {t("livePages.clearFilters")}
           </Button>
-        </Message>
+        </LivePagesMessage>
       </Show>
       <Show when={empty() && !filtered()}>
-        <Message title={t("livePages.folder.empty")} description={t("livePages.folder.emptyDetail")} />
+        <LivePagesMessage title={t("livePages.folder.empty")} description={t("livePages.folder.emptyDetail")} />
       </Show>
       <div
         class="live-pages-scroll"
@@ -654,6 +615,7 @@ function LivePagesResults(
                 onKeyDown={(event) => onRowKeyDown(event, card().index)}
                 onOpen={() => props.onOpen(card().page)}
                 onShare={() => props.onShare(card().page)}
+                onOpenWindow={() => props.onOpenWindow(card().page)}
                 dragging={drag.dragging(card().page.path) !== undefined}
                 onDragStart={(event) => drag.start(event, { kind: "page", page: card().page })}
                 moveMenu={() => moveMenu(card().page)}

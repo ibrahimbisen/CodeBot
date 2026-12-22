@@ -65,6 +65,7 @@ export interface SidePanelState {
   files: readonly SidePanelFile[];
   file: string | null;
   maximized: boolean;
+  livePage?: { path: string; name: string } | null | undefined;
 }
 
 export interface SideSplitState {
@@ -175,6 +176,10 @@ export function createPanelsStore(deps: PanelsStoreDeps) {
   function setSidePanelMaximized(maximized: boolean) {
     const agentId = conversationOwnerId(deps.props);
     if (agentId) updateSidePanel(agentId, (state) => ({ ...state, maximized }));
+  }
+  function setSidePanelLivePage(livePage: SidePanelState["livePage"]) {
+    const agentId = conversationOwnerId(deps.props);
+    if (agentId) updateSidePanel(agentId, (state) => ({ ...state, livePage }));
   }
   function removeSidePanelPane(pane: SidePanelPane): SidePanelPane | null {
     const agentId = conversationOwnerId(deps.props);
@@ -952,6 +957,7 @@ export function createPanelsStore(deps: PanelsStoreDeps) {
     sidePanel,
     sidePanelOpen,
     setSidePanelMaximized,
+    setSidePanelLivePage,
     removeSidePanelPane,
     removeSidePanelFile,
     moveSidePanelFile,
