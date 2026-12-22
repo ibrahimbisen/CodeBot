@@ -163,6 +163,7 @@ export function ConversationTimeline() {
     expandedEmojiMessageId,
     installedSkills,
     jumpToLatestMessage,
+    clearScreen,
     jumpToUnreadMessages,
     markMessageSeen,
     markUnreadMessages,
@@ -869,6 +870,7 @@ export function ConversationTimeline() {
         ref={(element) => {
           timelineScrollElement = element;
           setScrollElement(element);
+          clearScreen.scroller(element);
           rail.ref(element);
         }}
         onScroll={(event) => {
@@ -922,7 +924,10 @@ export function ConversationTimeline() {
             </Show>
           )}
           <div
-            ref={setVirtualRootElement}
+            ref={(element) => {
+              setVirtualRootElement(element);
+              clearScreen.content(element);
+            }}
             class={["virtual-chat-list", { "virtual-chat-list-static": !messageVirtualizer.isVirtualized() }]}
             style={{ height: messageVirtualizer.isVirtualized() ? `${messageVirtualizer.getTotalSize()}px` : "auto" }}
           >
@@ -1747,7 +1752,7 @@ export function ConversationTimeline() {
               }}
             </For>
           </div>
-          <div class="conversation-live">
+          <div class="conversation-live" ref={clearScreen.content}>
             <Show when={!compactionBefore()}>
               <CompactionMarker />
             </Show>
@@ -1834,6 +1839,7 @@ export function ConversationTimeline() {
             </div>
           </div>
         </Show>
+        <div aria-hidden="true" ref={clearScreen.spacer} />
       </div>
       <DeleteMessageDialog
         messageId={deleteTargetId()}

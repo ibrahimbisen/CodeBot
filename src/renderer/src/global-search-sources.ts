@@ -1,10 +1,21 @@
-import { BookMarked, Bot, CalendarClock, MessagesSquare, Server, Sparkles, Store, UsersRound } from "@codebot/ui";
+import {
+  ArrowUpToLine,
+  BookMarked,
+  Bot,
+  CalendarClock,
+  MessagesSquare,
+  Server,
+  Sparkles,
+  Store,
+  UsersRound,
+} from "@codebot/ui";
 import type {
   GlobalSearchAction,
   GlobalSearchFile,
   GlobalSearchPage,
   GlobalSearchRoutine,
 } from "@codebot/ui/components/GlobalSearch";
+import { visibleClearScreen } from "@codebot/ui/features/conversation/createClearScreen";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal } from "solid-js";
 import { formatMessageTime } from "./app-message-projection";
@@ -146,6 +157,18 @@ export function useGlobalSearchSources(open: () => boolean) {
           },
         },
       ];
+      // Read at each opening: the chat in view can be another one, and it is not a signal.
+      const clearScreen = open() ? visibleClearScreen() : undefined;
+      if (clearScreen) {
+        list.unshift({
+          id: "clear-screen",
+          label: t("composer.clearScreen.action"),
+          detail: t("composer.clearScreen.hint"),
+          group: "actions",
+          icon: ArrowUpToLine,
+          run: clearScreen,
+        });
+      }
       if (channels.supported()) {
         list.push({
           id: "new-channel",
